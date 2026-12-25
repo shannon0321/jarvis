@@ -32,6 +32,7 @@ var sealedTables = []sealedTable{
 	{"plugin_markets", []string{"id"}, []string{"token_sealed"}},                                          // internal/extmgr extension markets
 	{"a2a_peers", []string{"id"}, []string{"auth_token_sealed"}},                                          // internal/assistant/peera2a
 	{"a2a_peer_credentials", []string{"peer_id", "scheme_id"}, []string{"secret_sealed", "token_sealed"}}, // internal/assistant/peera2a
+	{"extension_bricks", []string{"kind", "id"}, []string{"sealed_env", "sealed_headers"}},                // internal/assistant/bricks
 }
 
 // SealedSetting is a settings value (jsonb) with sealed strings in it: a list of objects (List) or one object, and the

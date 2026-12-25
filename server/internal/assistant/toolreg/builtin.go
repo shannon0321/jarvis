@@ -22,6 +22,8 @@ func BuiltinProviders(invoke func(ToolManifest) Handler) []ToolProvider {
 	return providers
 }
 
+// builtins are the manager's own tools. MutatesExternal is whether a call changes something (the owner's tool policy
+// selects the others as tag:read).
 func builtins() []ToolManifest {
 	assistant := func(domain, channel, name string, guide, mutates bool, tags ...string) ToolManifest {
 		return ToolManifest{
@@ -32,8 +34,8 @@ func builtins() []ToolManifest {
 	out := []ToolManifest{
 		assistant("schedule", "schedule", "schedule_followup", false, true),
 		assistant("schedule", "schedule", "schedule_update", false, true),
-		assistant("schedule", "schedule", "schedule_state_set", false, false),
-		assistant("schedule", "schedule", "schedule_cancel", false, false),
+		assistant("schedule", "schedule", "schedule_state_set", false, true),
+		assistant("schedule", "schedule", "schedule_cancel", false, true),
 		assistant("schedule", "schedule", "list_followups", false, false),
 		assistant("machines", "", "machines_list", false, false),
 		assistant("machines", "", "machine_redeploy", false, true),
@@ -49,8 +51,8 @@ func builtins() []ToolManifest {
 		assistant("tasks", "supervision", "task_review", false, true, "supervision:review"),
 		assistant("todo", "", "todo_list", true, false, "todo:read"),
 		assistant("todo", "", "todo_get", true, false, "todo:read"),
-		assistant("todo", "", "todo_create", true, false, "todo:write"),
-		assistant("todo", "", "todo_update", false, false, "todo:write"),
+		assistant("todo", "", "todo_create", true, true, "todo:write"),
+		assistant("todo", "", "todo_update", false, true, "todo:write"),
 		{Name: "report_to_supervisor", SchemaName: "report_to_supervisor", Domain: "supervision", TargetChannel: "supervision",
 			CapabilitiesTag: []string{"worker", "supervision:report"}, AllowWorkNode: true, MutatesExternal: true},
 		// secret_store is called by the approved local CLI and deliberately has no MCP declaration.
@@ -61,10 +63,12 @@ func builtins() []ToolManifest {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "knowledge", CapabilitiesTag: []string{"knowledge"}, MutatesExternal: name == "knowledge_patch" || name == "knowledge_create"})
 	}
 	for _, name := range assistantwire.ConditionTools {
-		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "conditions", CapabilitiesTag: []string{"conditions"}})
+		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "conditions", CapabilitiesTag: []string{"conditions"},
+			MutatesExternal: name != "watch_list" && name != "lease_list"})
 	}
 	for _, name := range assistantwire.InboxTools {
-		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "inbox", CapabilitiesTag: []string{"inbox"}})
+		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "inbox", CapabilitiesTag: []string{"inbox"},
+			MutatesExternal: name == "inbox_mark"})
 	}
 	for _, name := range assistantwire.DecisionTools {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions"},
@@ -73,7 +77,8 @@ func builtins() []ToolManifest {
 	// The assistant's own (its profile includes "decisions:request"): never the workers' (they include "decisions") nor a
 	// supervisor's (its list is explicit).
 	for _, name := range assistantwire.DecisionRequestTools {
-		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions:request"}})
+		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions:request"},
+			MutatesExternal: true})
 	}
 	for _, name := range assistantwire.A2AToolNames {
 		tags := []string{"a2a"}

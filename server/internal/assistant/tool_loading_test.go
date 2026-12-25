@@ -225,7 +225,7 @@ func TestLoadAllToolsSetting(t *testing.T) {
 	}
 	get := func() string { out, _ := tool(`{"action":"get","key":"assistant.load_all_tools"}`); return out }
 	deferred := func() bool {
-		return s.withToolLoading(ctx, []proto.Tool{{Name: "model_profiles"}}, sessioncap.Assistant, sessioncap.KindAssistant)[0].DeferLoading
+		return loadingOf(s, ctx, []proto.Tool{{Name: "model_profiles"}}, sessioncap.Assistant, sessioncap.KindAssistant)[0].DeferLoading
 	}
 	if get() != "false" || !deferred() {
 		t.Fatalf("default: %s, deferred %v", get(), deferred())
@@ -300,11 +300,16 @@ func TestLoadAllToolsReachesRunningConversations(t *testing.T) {
 	}
 }
 
+// loadingOf discloses tools as for a conversation of role and kind with no owner's tool policy.
+func loadingOf(s *Service, ctx context.Context, tools []proto.Tool, role sessioncap.Role, kind sessioncap.Kind) []proto.Tool {
+	return s.withToolLoading(ctx, newToolRegistry(nil, nil, nil, nil), tools, sessioncap.Builtin(role, nil), kind)
+}
+
 // withToolLoading copies: the list it was given, which may be an extension's cached one, keeps its flags.
 func TestToolLoadingCopies(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	in := []proto.Tool{{Name: "agent_read", DeferLoading: true}, {Name: "model_profiles"}}
-	out := s.withToolLoading(context.Background(), in, sessioncap.Assistant, sessioncap.KindAssistant)
+	out := loadingOf(s, context.Background(), in, sessioncap.Assistant, sessioncap.KindAssistant)
 	if out[0].DeferLoading || !out[1].DeferLoading {
 		t.Fatalf("marked %+v", out)
 	}
@@ -319,7 +324,7 @@ func TestWorkGuideLoadingScope(t *testing.T) {
 	ctx := t.Context()
 	tools := []proto.Tool{{Name: "todo_get"}, {Name: "task_plan"}, {Name: "todo_extension"}, {Name: "persona_settings"}}
 	list := func(role sessioncap.Role, kind sessioncap.Kind) []proto.Tool {
-		return s.withToolLoading(ctx, tools, role, kind)
+		return loadingOf(s, ctx, tools, role, kind)
 	}
 	set(false, false)
 	baseline := list(sessioncap.Assistant, sessioncap.KindAssistant)

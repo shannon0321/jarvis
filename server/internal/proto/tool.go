@@ -48,6 +48,9 @@ type MCPToolsSnapshot struct {
 	// CallLedger: the node keeps its tool calls by attempt id (ToolResult.CallLedger), said here already so a
 	// `personad mcp` that just started may ask its first call again if its answer is lost.
 	CallLedger bool `json:"call_ledger,omitempty"`
+	// Disabled are the tools the owner's tool policy keeps from the conversation: a call of one says so. An older node
+	// or `personad mcp` drops it, and the Manager still refuses the call.
+	Disabled []string `json:"disabled,omitempty"`
 }
 
 // Content is an MCP tool result content block.

@@ -164,38 +164,53 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 }
 
 func (s *Service) toolResult(ctx context.Context, call ToolCall) proto.ToolResult {
-	if err := s.conversationAvailable(ctx, call.MachineID, call.SessionID); err != nil {
-		return proto.TextResult(i18n.English(err), true)
-	}
-	if s.recordedInbox(ctx, call.MachineID, call.SessionID) {
-		return proto.TextResult(i18n.T(i18n.En, "rpc-errors.retired_inbox"), true)
-	}
 	call.Name = compat.Tool(call.Name)
-	if err := s.guardRefusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
+	if err := s.assistantCeilings(ctx, call); err != nil {
 		return proto.TextResult(i18n.English(err), true)
-	}
-	if call.Name == "task_plan" {
-		if err := s.dispatchToolGuard(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
-			return proto.TextResult(i18n.English(err), true)
-		}
-		if err := s.workerRefusal(ctx, call.MachineID, call.SessionID); err != nil {
-			return proto.TextResult(i18n.English(err), true)
-		}
 	}
 	meta, err := s.toolSession(ctx, call.MachineID, call.SessionID, true, false)
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}
 	// This entry point is the authenticated assistant conversation's own catalog.
-	entry, ok := s.toolRegistry(nil, nil).Resolve(meta.Session, call.Name)
+	registry := s.toolRegistry(nil, nil)
+	entry, ok := registry.Resolve(meta.Session, call.Name)
 	if !ok || !s.isOwnTool(ctx, call.Name) {
-		return proto.TextResult(toolreg.Unknown(call.Name).Error(), true)
+		return proto.TextResult(registry.Refusal(meta.Session, call.Name).Error(), true)
 	}
+	if ctx, err = s.askFirst(ctx, registry, meta, call.Name, call.Arguments); err != nil {
+		return proto.TextResult(err.Error(), true)
+	}
+	return toolreg.Result(entry.Invoke(s.callerContext(ctx, call), meta.Call, call.Arguments))
+}
+
+// assistantCeilings are what a call of an assistant tool passes, however it was allowed.
+func (s *Service) assistantCeilings(ctx context.Context, call ToolCall) error {
+	if err := s.conversationAvailable(ctx, call.MachineID, call.SessionID); err != nil {
+		return err
+	}
+	if s.recordedInbox(ctx, call.MachineID, call.SessionID) {
+		return i18n.Err("rpc-errors.retired_inbox")
+	}
+	if err := s.guardRefusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
+		return err
+	}
+	if call.Name == "task_plan" {
+		if err := s.dispatchToolGuard(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
+			return err
+		}
+		return s.workerRefusal(ctx, call.MachineID, call.SessionID)
+	}
+	return nil
+}
+
+// callerContext is what an assistant tool's handler reads its caller from.
+func (s *Service) callerContext(ctx context.Context, call ToolCall) context.Context {
 	ctx = withToolCaller(ctx, call.MachineID, call.SessionID)
 	if s.outwardReader(ctx, call.MachineID, call.SessionID) {
 		ctx = withOutwardReader(ctx)
 	}
-	return toolreg.Result(entry.Invoke(ctx, meta.Call, call.Arguments))
+	return ctx
 }
 
 // appTool runs a tool that is app's (app.call app.tool).

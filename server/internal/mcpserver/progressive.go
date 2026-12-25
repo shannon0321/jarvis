@@ -137,6 +137,9 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 	}
 	tool := findTool(s, p.Name)
 	if tool == nil {
+		if slices.Contains(s.Disabled, p.Name) {
+			return toolResult(proto.TextResult(disabledByOwner(p.Name), true)), nil
+		}
 		return toolResult(proto.TextResult("This tool is unavailable in the current session: "+p.Name, true)), nil
 	}
 	if p.Describe {
@@ -148,6 +151,10 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 	return callTool(ctx, p.Name, p.Arguments), nil
 }
 
+// disabledByOwner is the Manager's refusal of a tool the owner's tool policy keeps from a conversation, said here for a
+// name its list does not carry.
+func disabledByOwner(name string) string { return name + " is disabled by the owner's tool policy" }
+
 func findTool(s toolSnapshot, name string) *declaration {
 	if i := slices.IndexFunc(s.Tools, func(t declaration) bool { return t.Name == name }); i >= 0 {
 		return &s.Tools[i]
@@ -157,7 +164,7 @@ func findTool(s toolSnapshot, name string) *declaration {
 
 func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[string]any {
 	definitions := make([]declaration, 0, len(names))
-	var loaded, unknown, selected []string
+	var loaded, unknown, selected, disabled []string
 	seen := make(map[string]bool)
 	for _, name := range names {
 		name = compat.MCPCallToolName(name)
@@ -171,18 +178,21 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 			if tool.deferred {
 				selected = append(selected, name)
 			}
+		} else if slices.Contains(s.Disabled, name) {
+			disabled = append(disabled, disabledByOwner(name))
 		} else {
 			unknown = append(unknown, name)
 		}
 	}
-	if len(loaded)+len(unknown) == 0 {
+	if len(loaded)+len(unknown)+len(disabled) == 0 {
 		return toolResult(proto.TextResult("Supply one or more exact tool names in load.", true))
 	}
 	if agy {
 		return catalogResult(struct {
-			Tools   []declaration `json:"tools"`
-			Unknown []string      `json:"unknown,omitempty"`
-		}{Tools: definitions, Unknown: unknown}, len(loaded) == 0)
+			Tools    []declaration `json:"tools"`
+			Unknown  []string      `json:"unknown,omitempty"`
+			Disabled []string      `json:"disabled,omitempty"`
+		}{Tools: definitions, Unknown: unknown, Disabled: disabled}, len(loaded) == 0)
 	}
 	var messages []string
 	if len(loaded) != 0 {
@@ -203,6 +213,9 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 	}
 	if len(unknown) != 0 {
 		messages = append(messages, "Unknown tools: "+strings.Join(unknown, ", ")+".")
+	}
+	for _, refusal := range disabled {
+		messages = append(messages, refusal+".")
 	}
 	return toolResult(proto.TextResult(strings.Join(messages, " "), len(loaded) == 0))
 }

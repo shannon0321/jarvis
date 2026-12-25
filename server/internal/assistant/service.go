@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentsdisplay"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
+	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
@@ -46,6 +47,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule/briefing"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionoverview"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionread"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
@@ -235,6 +237,9 @@ type Service struct {
 	runFloors    runFloorBook    // models_run.go: how fast a launcher's runs can be
 	settingsTool *settings.Domain[Settings]
 	modelConfig  *modelconfig.Domain
+	// toolPolicy is persona_settings' tool_policy and policies the compiled policy in force (tool_loading.go).
+	toolPolicy   *bricks.Domain
+	policies     sessioncap.Compiled
 	guard        dispatchGuardBook // dispatch_guard.go
 	main         mainBook          // start.go
 	archived     archiveBook       // conversations.go
@@ -448,6 +453,7 @@ func New(o Options) *Service {
 	s.scheduleRoutes()
 	savedHost := saved.Host{Store: func() any { return s.store() }, Event: s.event, Handle: s.handle, Full: fullRole, BodyErr: writeBodyErr}
 	s.savedPrompts = saved.NewPrompts(savedHost)
+	s.toolPolicy = s.newToolPolicy()
 	s.settingsTool = s.newSettingsTool()
 	s.toolUse = s.newToolUse()
 	saved.Register(savedHost)

@@ -1,0 +1,9 @@
+tool_policy (Tool policy): which Persona tools each kind of conversation may call, declares up front, and asks the owner before running.
+Actions: get (the policy in force, its activation_state and any change waiting), set (the whole document; dry_run: true shows its effects first and saves nothing), revert (value: a revert_token of this key), import and export (roles.json in Persona's home on the manager), list. Only the main conversation changes or exports it.
+Document: {"version": 1, "roles": {"<role>": {"allow": [], "deny": [], "eager": [], "lazy": [], "ask": [], "allow_exec": []}}}
+Roles: main, assistant (side chats), scheduled (runs of scheduled tasks, which do not take assistant's entry), supervisor, worker, guest.
+Selectors: a tool's name (demo_get_item), source:<id> (a tool source), or tag:<label> (a domain or capability such as tag:knowledge, tag:a2a, tag:conditions, tag:decisions, tag:inbox, tag:todo; tag:read or tag:write by whether it changes something). The closest selector wins: a name, then source:, then tag:. At one level deny, lazy and ask win.
+allow adds tools beyond a role's built-in ones, within the hard limits (a guest's grant, work computers, a mounted knowledge store, a supervisor's scope, the dispatch rules); deny takes them away. eager and lazy only say what is declared up front. ask holds each call until the owner allows it on a card; allow_exec lifts an ask.
+Floor, never denied, deferred or asked about: main persona_settings; supervisor task_review, report_to_supervisor, ask_escalate, interaction_answer; worker report_to_supervisor.
+Applies: a change that only narrows is saved at once and answers with a revert_token; one that gives a role more (a tool, a call that no longer asks, or a selector that may reach tools added later) waits on the owner's card while the policy in force stays.
+Example: {"version":1,"roles":{"worker":{"deny":["a2a_create"],"lazy":["tag:knowledge"],"ask":["machine_exec"]}}}

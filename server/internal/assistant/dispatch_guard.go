@@ -195,6 +195,8 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 type guardDecisionCapture struct {
 	denied  map[string]bool
 	sampled bool
+	// disabled are the tools the owner's tool policy keeps from the list, sent beside it.
+	disabled []string
 }
 
 type guardDecisionKey struct{}

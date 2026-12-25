@@ -50,6 +50,14 @@ type Connections interface {
 	ListHint(context.Context, assistantwire.ToolCall, json.RawMessage) string
 }
 
+// Owner is a key its own domain handles whole: every action of it, its dry run and its revert_token.
+type Owner interface {
+	Key() string
+	Setting() assistantwire.Setting
+	Owns(revertToken json.RawMessage) bool
+	Tool(context.Context, assistantwire.ToolCall, json.RawMessage) proto.ToolResult
+}
+
 type Registry interface {
 	Entries() []Entry
 	Authorize(context.Context, assistantwire.ToolCall, string, string) error
@@ -63,6 +71,7 @@ type Dependencies[P any] struct {
 	Hub                Hub
 	Connections        Connections
 	Launchers          func(context.Context, assistantwire.ToolCall, json.RawMessage) proto.ToolResult
+	Policy             Owner
 	Registry           Registry
 	Directory          Directory
 	Language           func(context.Context) i18n.Lang
@@ -96,6 +105,9 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 	}
 	if a.Active() && a.Action != "" && a.Action != "list" {
 		return proto.TextResult("paging is available only for list", true)
+	}
+	if o := d.deps.Policy; o != nil && (a.Key == o.Key() || a.Action == "revert" && o.Owns(a.Value)) {
+		return o.Tool(ctx, call, args)
 	}
 	if a.Action == "revert" {
 		key, value, err := revertOf(a.Value)
@@ -160,6 +172,9 @@ func (d *Domain[P]) list(ctx context.Context, call assistantwire.ToolCall, query
 	}
 	for _, e := range entries {
 		all = append(all, e.Setting)
+	}
+	if d.deps.Policy != nil {
+		all = append(all, d.deps.Policy.Setting())
 	}
 	return d.deps.Directory.Render(ctx, call, query, all, d.deps.Now())
 }

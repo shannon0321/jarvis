@@ -1,0 +1,20 @@
+{
+  "title": "Tool policy",
+  "header": "Change which tools Persona's conversations get:",
+  "role_main": "Main chat",
+  "role_assistant": "Side chats",
+  "role_scheduled": "Scheduled runs",
+  "role_supervisor": "Supervisor Agents",
+  "role_worker": "Worker Agents",
+  "role_guest": "Guest chats",
+  "gains": "{role}: may now use {tools}.",
+  "asks_less": "{role}: no longer asks you before {tools}.",
+  "later": "{role}: also reaches tools added later ({tools}).",
+  "loses": "{role}: may no longer use {tools}.",
+  "asks": "{role}: asks you before {tools}.",
+  "eager": "{role}: loads up front {tools}.",
+  "lazy": "{role}: loads when needed {tools}.",
+  "named": "Your rules or instructions name {tools}.",
+  "digest": "Policy {digest}",
+  "ask": "Your tool policy asks you before {tool} runs."
+}

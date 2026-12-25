@@ -100,7 +100,8 @@ parallel channel.
 2. Add the name to the tool list of the conversation kind that gets it (`toolNames` in `assistant/tools.go`, or the
    list of a narrower kind). The MCP server declares its own catalog tool, `persona_call`, from the authorized
    session snapshot. `TestEveryMCPToolIsUsed` fails for a description no Go code names. A tool waits behind
-   `persona_call` unless the kind's table in `assistant/sessioncap` declares it up front.
+   `persona_call` unless the kind's table in `assistant/sessioncap`, or the owner's tool policy over it, declares
+   it up front.
 3. Handle it in the domain: decode with `strictParams(name, args, &p)` (unknown fields are refused), return
    `(string, error)`. Results are text for a model: English, short, with the ids it needs for the next call; errors
    say what to do differently.

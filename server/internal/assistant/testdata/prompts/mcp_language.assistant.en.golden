@@ -826,6 +826,8 @@
             "test",
             "add",
             "remove",
+            "import",
+            "export",
             "revert"
           ],
           "description": "default list"
@@ -851,7 +853,7 @@
         },
         "dry_run": {
           "type": "boolean",
-          "description": "check a set, add or remove without saving it"
+          "description": "check a change without saving it"
         }
       },
       "additionalProperties": false

@@ -105,12 +105,14 @@ func (p RoleCapabilityProfile) Tools() []proto.Tool {
 	return tools
 }
 
-// Policy layers explicitly selected custom profiles over the verified built-in role. The built-in
-// profile is the authority ceiling, and restrictions inherited from any parent still apply.
+// Policy layers the owner's tool policy and explicitly selected custom profiles over the verified built-in role.
+// The built-in profile and the owner's policy are the authority ceiling, and restrictions inherited from any parent
+// still apply.
 type Policy struct {
 	base    RoleCapabilityProfile
 	layers  []RoleCapabilityProfile
 	guest   []string
+	owner   *KindPolicy
 	skipped error
 }
 
@@ -119,12 +121,48 @@ func (p Policy) Skipped() error { return p.skipped }
 
 func Builtin(role Role, guest []string) Policy { return Policy{base: builtin(role), guest: guest} }
 
+// Under lays the owner's tool policy for the conversation's kind over the profile.
+func (p Policy) Under(owner *KindPolicy) Policy { p.owner = owner; return p }
+
+// Owner is what the owner's tool policy says of this conversation, nil when nothing.
+func (p Policy) Owner() *KindPolicy { return p.owner }
+
 // ReadAccess binds receipts to the effective role and its restrictions.
-func (p Policy) ReadAccess() any { return []any{p.base.ID, p.layers, p.guest} }
+func (p Policy) ReadAccess() any {
+	if p.owner != nil {
+		return []any{p.base.ID, p.layers, p.guest, p.owner}
+	}
+	return []any{p.base.ID, p.layers, p.guest}
+}
 
 func (p Policy) Role() Role      { return p.base.ID }
 func (p Policy) Custom() bool    { return len(p.layers) > 0 }
 func (p Policy) Order() []string { return p.base.AllowTools }
+
+// Widens: the owner's tool policy allows something beyond the role.
+func (p Policy) Widens() bool { return p.owner != nil && len(p.owner.Allow) > 0 }
+
+// Disabled: the owner's tool policy, and nothing else, keeps name from this conversation.
+func (p Policy) Disabled(name string, tags []string, workNode bool) bool {
+	if p.owner.eligible(name, tags) >= 0 {
+		return false
+	}
+	_, _, kept := p.Select(name, tags, workNode)
+	_, _, without := p.Under(nil).Select(name, tags, workNode)
+	return !kept && without
+}
+
+// Asks: a call of name waits for the owner's card first. A floor tool never does: the control plane must not stall.
+func (p Policy) Asks(name string, tags []string) bool {
+	return !onFloor(p.base.ID, name) && p.owner.Approval(name, tags) == ApprovalAsk
+}
+
+// grants says the owner's policy may add a tool to this role: a role there is, off a work computer the role may not be
+// on, and for a supervisor nothing of the assistant's own, which its scope refuses whatever is declared.
+func (p Policy) grants(tags []string, workNode bool) bool {
+	return p.base.ID != "" && !(workNode && p.base.AllowOnWorkNode != nil && !*p.base.AllowOnWorkNode) &&
+		!(p.base.ID == Supervisor && slices.Contains(tags, "assistant"))
+}
 
 func (p Policy) QuestionRoute() string {
 	for i := len(p.layers) - 1; i >= 0; i-- {
@@ -139,15 +177,22 @@ func (p Policy) QuestionRoute() string {
 	return p.base.InteractionRoute.OwnQuestions
 }
 
+// Select is base + the owner's allow − deny ∪ floor, then the custom layers, under the ceilings: a guest's grant and
+// a work computer hold whatever the owner allows.
 func (p Policy) Select(name string, tags []string, workNode bool) (template string, schema json.RawMessage, allowed bool) {
-	if !p.base.selected(name, tags, workNode) || p.base.ID == Guest && !slices.Contains(p.guest, name) {
+	own := p.base.selected(name, tags, workNode)
+	verdict := p.owner.eligible(name, tags)
+	if p.base.ID == Guest && !slices.Contains(p.guest, name) || !own && (verdict <= 0 || !p.grants(tags, workNode)) {
 		return "", nil, false
 	}
 	if override := p.base.SchemaOverrides[name]; len(override) > 0 {
 		_ = json.Unmarshal(override, &template)
 	}
-	if onFloor(p.base.ID, name) {
+	if own && onFloor(p.base.ID, name) {
 		return template, nil, true
+	}
+	if verdict < 0 {
+		return "", nil, false
 	}
 	for _, layer := range p.layers {
 		if !layer.selected(name, tags, workNode) {

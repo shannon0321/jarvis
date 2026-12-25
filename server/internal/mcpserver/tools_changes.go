@@ -19,6 +19,7 @@ type toolSnapshot struct {
 	Ordered     bool // the Manager ranked the tools or said how each is disclosed (agyDeclarations)
 	Revision    string
 	Session     string
+	Disabled    []string // tools the owner's tool policy keeps from this conversation
 }
 
 func toolsChanged() notification {

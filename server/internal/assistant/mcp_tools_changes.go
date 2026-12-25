@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -87,7 +88,8 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	}
 	// Filter with a fresh capture and return its decision as the revision too. An admission read and a list read may
 	// disagree transiently, but the list and revision a client caches always come from the same effective decision.
-	ctx = context.WithValue(ctx, guardDecisionKey{}, &guardDecisionCapture{})
+	capture := &guardDecisionCapture{}
+	ctx = context.WithValue(ctx, guardDecisionKey{}, capture)
 	tools, verifiedAssistant, err := s.sessionMCPToolsChecked(ctx, machine, session, assistant, guest)
 	if err != nil {
 		return map[string]any{"error": err.Error()}
@@ -95,8 +97,12 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	if tools == nil {
 		tools = []proto.Tool{}
 	}
-	return map[string]any{"tools": tools,
+	list := map[string]any{"tools": tools,
 		"assistant": verifiedAssistant, "revision": s.toolsCursor(ctx, machine, session, assistant, base)}
+	if len(capture.disabled) > 0 {
+		list["disabled"] = capture.disabled
+	}
+	return list
 }
 
 // extensionToolsChanged is extmgr's word that the extensions' tools may have changed (extmgr Options.ToolsChanged: an
@@ -137,7 +143,7 @@ func (s *Service) extensionToolsDigest(ctx context.Context, assistant bool) stri
 }
 
 // toolsCursor is the revision of machine's conversation session's tool list: the guard's (guardDiscoveryCursor, on
-// base) and the extensions' tools (extensionToolsDigest).
+// base), the extensions' tools (extensionToolsDigest) and the owner's tool policy's revision.
 func (s *Service) toolsCursor(ctx context.Context, machine, session string, assistant bool, base string) string {
 	cursor := s.guardDiscoveryCursor(ctx, machine, session, assistant, base)
 	if s.knowledge.Mounted() {
@@ -145,6 +151,9 @@ func (s *Service) toolsCursor(ctx context.Context, machine, session string, assi
 	}
 	if digest := s.extensionToolsDigest(ctx, assistant); digest != "" {
 		cursor += ":ext=" + digest
+	}
+	if _, revision, _ := s.ownerPolicy(ctx); revision > 0 {
+		cursor += ":policy=" + strconv.FormatInt(revision, 10)
 	}
 	return cursor
 }

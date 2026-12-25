@@ -41,15 +41,48 @@ var upFront = map[Kind][]string{
 // CoreRanks ranks the tools among names that a conversation of role and kind declares up front, from 1: the role's
 // floor first, then the kind's table in its order. A guest's are all of names, in theirs.
 func CoreRanks(role Role, kind Kind, names []string) map[string]int {
-	order := slices.Concat(floor[role], upFront[kind])
-	if kind == KindGuest {
-		order = names
+	ranks, _ := Policy{base: RoleCapabilityProfile{ID: role}}.Ranks(kind, names, nil)
+	return ranks
+}
+
+// Ranks are CoreRanks with the owner's tool policy over the table: the floor, the tools it names eager in its order,
+// the kind's table without those it keeps behind persona_call, then those its source: and tag: selectors name eager.
+// chosen says which way the owner decided (true up front, false behind persona_call), the floor aside. tags are what a
+// selector matches a name by; nil while the policy says nothing.
+func (p Policy) Ranks(kind Kind, names []string, tags func(string) []string) (ranks map[string]int, chosen map[string]bool) {
+	role := p.base.ID
+	var named, selected []string
+	if p.owner != nil {
+		chosen = map[string]bool{}
+		for _, name := range names {
+			if verdict := p.owner.disclosed(name, tags(name)); verdict != 0 && !onFloor(role, name) {
+				chosen[name] = verdict > 0
+			}
+		}
+		for _, name := range p.owner.Eager {
+			if chosen[name] {
+				named = append(named, name)
+			}
+		}
+		for _, name := range names {
+			if chosen[name] {
+				selected = append(selected, name)
+			}
+		}
 	}
-	ranks := make(map[string]int, len(order))
+	table := upFront[kind]
+	if kind == KindGuest {
+		table = names
+	}
+	order := slices.Concat(floor[role], named, table, selected)
+	ranks = make(map[string]int, len(order))
 	for _, name := range order {
+		if up, decided := chosen[name]; decided && !up {
+			continue
+		}
 		if ranks[name] == 0 && slices.Contains(names, name) {
 			ranks[name] = len(ranks) + 1
 		}
 	}
-	return ranks
+	return ranks, chosen
 }

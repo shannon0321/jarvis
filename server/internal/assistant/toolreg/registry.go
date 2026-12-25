@@ -87,11 +87,78 @@ type Session struct {
 	ExtensionTags []string
 }
 
+// labels are the manifest's tags and what else the owner's tool policy selects it by: tag:<domain>, and tag:read or
+// tag:write by whether it changes something.
+func (m ToolManifest) labels() []string {
+	effect := "tag:read"
+	if m.MutatesExternal {
+		effect = "tag:write"
+	}
+	return append(slices.Clone(m.CapabilitiesTag), "tag:"+m.Domain, effect)
+}
+
+// ceiling is what no policy changes: a work computer takes only what may run there, and knowledge needs its store.
+func (s Session) ceiling(e Entry) bool {
+	return !(s.WorkNode && !e.AllowWorkNode || e.Domain == "knowledge" && !s.Knowledge)
+}
+
 func (s Session) permits(e Entry) (string, json.RawMessage, bool) {
-	if s.WorkNode && !e.AllowWorkNode || e.Domain == "knowledge" && !s.Knowledge {
+	if !s.ceiling(e) {
 		return "", nil, false
 	}
-	return s.Policy.Select(e.Name, e.CapabilitiesTag, s.WorkNode)
+	return s.Policy.Select(e.Name, e.labels(), s.WorkNode)
+}
+
+// disabled: the owner's tool policy, and nothing else, keeps e from the session.
+func (s Session) disabled(e Entry) bool {
+	p, ok := s.Policy.(interface {
+		Disabled(name string, tags []string, workNode bool) bool
+	})
+	return ok && s.ceiling(e) && p.Disabled(e.Name, e.labels(), s.WorkNode)
+}
+
+// DisabledNames are the listed tools the owner's tool policy keeps from the session.
+func (r Registry) DisabledNames(session Session) []string {
+	var names []string
+	for _, e := range r.entries {
+		if session.disabled(e) {
+			names = append(names, e.Name)
+		}
+	}
+	return names
+}
+
+// Tags are what a policy selects name by: its entry's labels, else those of a live extension tool no list carried.
+func (r Registry) Tags(name string) []string {
+	if e, ok := r.byName[name]; ok {
+		return e.labels()
+	}
+	return extensionManifest(name).labels()
+}
+
+// Lists says whether name is a tool of the registry's.
+func (r Registry) Lists(name string) bool {
+	_, ok := r.byName[name]
+	return ok
+}
+
+// Names are the tools that can be listed: every entry with a declaration.
+func (r Registry) Names() []string {
+	names := make([]string, 0, len(r.entries))
+	for _, e := range r.entries {
+		if e.SchemaName != "" || e.Domain == "extension" {
+			names = append(names, e.Name)
+		}
+	}
+	return names
+}
+
+// Tagged says whether a tag: selector for tag would match any listed tool.
+func (r Registry) Tagged(tag string) bool {
+	return slices.ContainsFunc(r.entries, func(e Entry) bool {
+		labels := e.labels()
+		return slices.Contains(labels, tag) || slices.Contains(labels, "tag:"+tag)
+	})
 }
 
 func (r Registry) Resolve(session Session, name string) (Entry, bool) {
@@ -177,6 +244,25 @@ var ErrNotOffered = errors.New("tool not offered")
 
 func Unknown(name string) error { return fmt.Errorf("unknown tool %s", name) }
 
+// Disabled is the refusal of a tool the owner's tool policy keeps from the caller.
+func Disabled(name string) error {
+	return fmt.Errorf("%s is disabled by the owner's tool policy", name)
+}
+
+// OwnerDisabled: the owner's tool policy, and nothing else, keeps name from the session.
+func (r Registry) OwnerDisabled(session Session, name string) bool {
+	e, ok := r.byName[name]
+	return ok && session.disabled(e)
+}
+
+// Refusal is why session may not call name: the owner's tool policy, or there is no such tool for it.
+func (r Registry) Refusal(session Session, name string) error {
+	if r.OwnerDisabled(session, name) {
+		return Disabled(name)
+	}
+	return Unknown(name)
+}
+
 // Invoke uses the same profile selection as Catalog. Dynamic extensions can resolve
 // a call against their live tool registry, without first fetching their declarations.
 func (r Registry) Invoke(ctx context.Context, session Session, call CallContext, name string, args json.RawMessage, extension, assistant Handler) (proto.ToolResult, error) {
@@ -185,6 +271,9 @@ func (r Registry) Invoke(ctx context.Context, session Session, call CallContext,
 	if !reserved && extension != nil && len(session.ExtensionTags) > 0 {
 		m := extensionManifest(name)
 		m.CapabilitiesTag = session.ExtensionTags
+		if entry.Domain == "extension" {
+			m = entry.ToolManifest // the list's own labels
+		}
 		if _, _, ok := session.permits(Entry{ToolManifest: m}); ok {
 			result, err := extension(ctx, call, name, args)
 			if !errors.Is(err, ErrNotOffered) {
@@ -193,7 +282,7 @@ func (r Registry) Invoke(ctx context.Context, session Session, call CallContext,
 		}
 	}
 	if !allowed {
-		return proto.ToolResult{}, Unknown(name)
+		return proto.ToolResult{}, r.Refusal(session, name)
 	}
 	if assistant != nil && entry.Domain != "extension" && slices.Contains(entry.CapabilitiesTag, "assistant") {
 		return assistant(ctx, call, name, args)

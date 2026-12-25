@@ -43,6 +43,10 @@ Use `key: "launchers"` on a direct owner request. `list` or `get` returns the ma
 
 `model_config.kb` keeps its older form: `set` and `test` take one provider ID from `purpose.provider_ids`.
 
+## Tool policy
+
+`tool_policy` says which Persona tools each kind of conversation may call, declares up front and asks the owner before running. `describe` it first; `set` takes the whole document. `dry_run: true` shows each kind's added and removed tools, its up-front bytes and whether the owner's card is needed. A change that only narrows saves at once with a `revert_token`; a wider one waits on the card while the policy in force stays.
+
 ## Standing authorizations
 
 `assistant.standing_authorizations`: only the main conversation may replace the list, at its current revision; changes apply immediately and return before → after. Each grant names `machine_id`, an absolute `directory`, `actions` (merge, push, deploy-test, deploy-production, send, delete, spend), `conditions`, the owner's exact `quote`, `source` and `reversible`.

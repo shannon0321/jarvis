@@ -95,11 +95,24 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	if skipped := access.Skipped(); skipped != nil {
 		s.logf("roles: left out: %v", skipped)
 	}
+	policy, _, unread := s.ownerPolicy(ctx)
+	if policy != nil && role != "" {
+		access.Policy = access.Policy.Under(policy.For(s.conversationKind(ctx, machine, session, role)))
+	}
+	err = errors.Join(err, unread)
 	return toolreg.ModelSession{
 		Session: toolreg.Session{Policy: access.Policy, Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
 		Call:    toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},
 		Custom:  access.Custom(),
 	}, err
+}
+
+// conversationKind is what the disclosure table and the owner's tool policy key a conversation of role by.
+func (s *Service) conversationKind(ctx context.Context, machine, session string, role sessioncap.Role) sessioncap.Kind {
+	if role == sessioncap.Assistant && s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled {
+		return sessioncap.KindScheduled
+	}
+	return sessioncap.Kind(role)
 }
 
 // Discovery with a cursor must distinguish a denied/empty list from a failed
@@ -126,7 +139,8 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 	}
 	var shared, own []proto.Tool
 	role := sessioncap.Role(meta.Call.Role)
-	if !meta.Session.WorkNode && role != "" && role != sessioncap.Supervisor {
+	policy := meta.Session.Policy.(sessioncap.Policy)
+	if !meta.Session.WorkNode && role != "" && (role != sessioncap.Supervisor || policy.Widens()) {
 		shared, own = s.extensionCatalog(ctx, meta.Call.Assistant)
 	}
 	if role == sessioncap.Supervisor && !supervision.PreparedCatalog(ctx) {
@@ -135,19 +149,19 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 		}
 	}
 	ranked := meta.Call.Assistant && role != sessioncap.Guest
-	kind := sessioncap.Kind(role)
-	if role == sessioncap.Assistant && s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled {
-		kind = sessioncap.KindScheduled
-	}
 	a2a := role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Worker && !meta.Session.WorkNode && s.agents.Discoverable(ctx, agents.Ref{Machine: s.canonical(machine), Session: session})
 	var denied map[string]bool
-	if ranked && (machine != "" || session != "") {
+	if (ranked || policy.Widens()) && (machine != "" || session != "") {
 		denied = s.guardDeniedForDiscovery(ctx, machine, session)
 	}
-	tools := newToolRegistry(shared, own, nil, nil).Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
+	registry := newToolRegistry(shared, own, nil, nil)
+	tools := registry.Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
 		return !denied[m.Name] && (m.Domain != "a2a" || a2a)
 	})
-	return s.withToolLoading(ctx, tools, role, kind), ranked, nil
+	if capture, ok := ctx.Value(guardDecisionKey{}).(*guardDecisionCapture); ok {
+		capture.disabled = registry.DisabledNames(meta.Session)
+	}
+	return s.withToolLoading(ctx, registry, tools, policy, s.conversationKind(ctx, machine, session, role)), ranked, nil
 }
 
 func withoutA2A(m toolreg.ToolManifest) bool { return m.Domain != "a2a" }
@@ -192,7 +206,8 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 		s.logf("mcp call %s: %v", name, err)
 		return proto.TextResult("tool unavailable for the moment: "+name, true)
 	}
-	ctx = readview.WithAccess(ctx, meta.Session.Policy.(sessioncap.Policy).ReadAccess())
+	policy := meta.Session.Policy.(sessioncap.Policy)
+	ctx = readview.WithAccess(ctx, policy.ReadAccess())
 	role := sessioncap.Role(meta.Call.Role)
 	if assistant && role != sessioncap.Supervisor && !meta.Session.WorkNode && !s.assistantCaller(ctx, machine, session) {
 		return proto.TextResult(i18n.T(i18n.En, "assistant-privacy.assistant_denied"), true)
@@ -201,16 +216,30 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	if meta.Custom && len(meta.Session.ExtensionTags) > 0 {
 		shared, assistantOnly = s.extensionCatalog(ctx, meta.Call.Assistant)
 		meta.Session.ExtensionTags = nil // custom tag rules use each live declaration's tags
+	} else if policy.Owner() != nil && !meta.Session.WorkNode && role != "" {
+		// The owner's tool policy selects a tool by its own labels: a refusal says so, and a grant reaches a role that
+		// has no extension tools.
+		shared, assistantOnly = s.extensionCatalog(ctx, meta.Call.Assistant)
 	}
 	registry := s.toolRegistry(shared, assistantOnly)
 	if meta.Session.WorkNode && role == sessioncap.Worker {
 		if _, allowed := registry.Resolve(meta.Session, name); !allowed {
+			if registry.OwnerDisabled(meta.Session, name) {
+				return proto.TextResult(toolreg.Disabled(name).Error(), true)
+			}
 			return proto.TextResult(i18n.T(i18n.En, "assistant-privacy.tool_denied"), true)
 		}
 	}
+	ctx, err = s.askFirst(ctx, registry, meta, name, args)
+	if err != nil {
+		return proto.TextResult(err.Error(), true)
+	}
 	var own toolreg.Handler
-	if meta.Call.Assistant {
+	switch {
+	case meta.Call.Assistant:
 		own = s.invokeAssistant
+	case role != sessioncap.Supervisor:
+		own = s.invokeGranted // an assistant tool the owner's tool policy gave an Agent
 	}
 	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
 	return toolreg.Result(result, err)
@@ -230,6 +259,38 @@ func (s *Service) invokeExtension(ctx context.Context, call toolreg.CallContext,
 
 func (s *Service) invokeAssistant(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
 	return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: call.MachineID, SessionID: call.SessionID}), nil
+}
+
+// invokeGranted runs an assistant tool the owner's tool policy gave a conversation that is not the assistant's, under
+// the ceilings every assistant call passes.
+func (s *Service) invokeGranted(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	own := ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID}
+	if err := s.assistantCeilings(ctx, own); err != nil {
+		return proto.ToolResult{}, err
+	}
+	entry, ok := s.toolRegistry(nil, nil).Builtin(name)
+	if !ok {
+		return proto.ToolResult{}, toolreg.Unknown(name)
+	}
+	return entry.Invoke(s.callerContext(ctx, own), call, args)
+}
+
+type ownerAskedKey struct{}
+
+// askFirst holds a call the owner's tool policy asks about until they allow it: once, however many entry points it
+// passes (mcpCallRun, then Service.Tool).
+func (s *Service) askFirst(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, name string, args json.RawMessage) (context.Context, error) {
+	if asked, _ := ctx.Value(ownerAskedKey{}).(string); asked == name {
+		return ctx, nil
+	}
+	ctx = context.WithValue(ctx, ownerAskedKey{}, name)
+	policy := meta.Session.Policy.(sessioncap.Policy)
+	_, allowed := registry.Resolve(meta.Session, name)
+	// A call refused anyway needs no card. A live extension tool no list carried is asked about by its name.
+	if allowed && policy.Asks(name, registry.Tags(name)) || !registry.Lists(name) && policy.Asks(name, nil) {
+		return ctx, s.toolPolicy.Confirm(ctx, ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}, name, args)
+	}
+	return ctx, nil
 }
 
 func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {

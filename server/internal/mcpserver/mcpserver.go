@@ -572,9 +572,28 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		cwd, err := os.Getwd()
 		guide = err == nil && assistantskills.WorkGuideReady(cwd)
 	}
+	return snapshotOf(res, assistant, guest, guide), nil
+}
+
+// Declared names the tools a conversation's `personad mcp` declares of the Manager's list, in order: to Claude Code, or
+// with agy to Antigravity, which takes only so many bytes. The manager says what would not fit before a change of the
+// owner's tool policy.
+func Declared(res proto.MCPToolsSnapshot, agy bool) []string {
+	snapshot := snapshotOf(res, res.Assistant != nil && *res.Assistant, false, false)
+	declared, _ := (&progressiveCatalog{}).declarations(snapshot, agy)
+	names := make([]string, len(declared))
+	for i, tool := range declared {
+		names[i] = tool.Name
+	}
+	return names
+}
+
+// snapshotOf is what this server makes of the Manager's list for a conversation: assistant or guest as verified, guide
+// when the work guide is ready to load.
+func snapshotOf(res proto.MCPToolsSnapshot, assistant, guest, guide bool) toolSnapshot {
 	ordered := slices.ContainsFunc(res.Tools, func(t proto.Tool) bool { return t.CoreRank > 0 || t.Exposure != "" })
 	snapshot := toolSnapshot{Tools: make([]declaration, 0, len(res.Tools)), Progressive: assistant, Ordered: ordered,
-		Revision: res.Revision, Session: res.Session}
+		Revision: res.Revision, Session: res.Session, Disabled: res.Disabled}
 	for _, t := range res.Tools {
 		if t.Name == prompts.PersonaCall { // An older manager may still send its own definition.
 			continue
@@ -598,7 +617,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		}
 		snapshot.Tools = append(snapshot.Tools, tool)
 	}
-	return snapshot, nil
+	return snapshot
 }
 
 func fetchTools(ctx context.Context, req map[string]any) (proto.MCPToolsSnapshot, error) {

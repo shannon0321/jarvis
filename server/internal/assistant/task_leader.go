@@ -500,11 +500,15 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 			return nil
 		}
 	}
-	profile := sessioncap.SupervisorProfile()
-	if s.knowledge.Mounted() {
-		profile.AllowTools = append(profile.AllowTools, prompts.KnowledgeTools...)
+	policy := sessioncap.Builtin(sessioncap.Supervisor, nil)
+	rules, _, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return nil
 	}
-	return s.withToolLoading(ctx, profile.Tools(), sessioncap.Supervisor, sessioncap.KindSupervisor)
+	policy = policy.Under(rules.For(sessioncap.KindSupervisor))
+	registry := newToolRegistry(nil, nil, nil, nil)
+	tools := registry.Catalog(toolreg.Session{Policy: policy, Knowledge: s.knowledge.Mounted()}, nil)
+	return s.withToolLoading(ctx, registry, tools, policy, sessioncap.KindSupervisor)
 }
 
 // ---- supervision messages ----

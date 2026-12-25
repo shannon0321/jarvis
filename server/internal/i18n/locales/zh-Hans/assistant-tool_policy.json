@@ -1,0 +1,20 @@
+{
+  "title": "工具策略",
+  "header": "修改各类对话可用的工具：",
+  "role_main": "主对话",
+  "role_assistant": "其他对话",
+  "role_scheduled": "定时任务",
+  "role_supervisor": "督办 Agent",
+  "role_worker": "执行 Agent",
+  "role_guest": "访客对话",
+  "gains": "{role}：新增可用 {tools}。",
+  "asks_less": "{role}：调用 {tools} 前不再问你。",
+  "later": "{role}：以后新增的工具也会涵盖（{tools}）。",
+  "loses": "{role}：不再可用 {tools}。",
+  "asks": "{role}：调用 {tools} 前先问你。",
+  "eager": "{role}：开场就加载 {tools}。",
+  "lazy": "{role}：用到时才加载 {tools}。",
+  "named": "你的规矩或指令里提到了 {tools}。",
+  "digest": "策略版本 {digest}",
+  "ask": "按你的工具策略，运行 {tool} 前先问你。"
+}
