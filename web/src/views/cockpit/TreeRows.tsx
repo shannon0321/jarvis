@@ -365,7 +365,7 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
   onToggle: () => void;
 }) {
   const { needs, tasks } = useMission();
-  const { state, why } = useLookOf()(part);
+  const { state, word, why } = useLookOf()(part);
   const titled = useId();
   const over = !freshDone && (state === "done" || state === "undone");
   const drawn = state !== "needs" && !over && counts.failed ? "failed" : state;
@@ -379,8 +379,10 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
   const end = over ? closedEnd(part) : total > 0 ? `${counts.done}/${total}` : "";
   const status = state === "needs" || counts.needs ? stateName("needs_you") : counts.failed ? t("cockpit.parts_failed", { count: counts.failed })
     : counts.live ? t("cockpit.parts_live", { count: counts.live }) : state === "away" ? t("sidebar.offline")
+    // at work with none of its parts at it, an Agent going on after one closed: the line says what the mark does
+    : state === "live" ? word
     // under the Waiting head only what it waits for is left to say
-    : why || tier !== "wait" && stateName("waiting");
+    : why || tier !== "wait" && word;
   const shut = !open && !over;
   return (
     <div

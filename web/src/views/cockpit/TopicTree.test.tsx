@@ -188,6 +188,15 @@ describe("a topic in a goal", () => {
     expect([row("layout"), q('[data-branch-head="gdone:polish"]')!.textContent]).toEqual([null, `${t("cockpit.finished")}·2`]);
   });
 
+  // the manager files the topic by its parts, which all wait; the Agent of a finished one goes on all the same
+  it.each([["a wait of its own", waits], ["nothing to say", { view: todoView("rest") }]])("shut, says it is at work under its working mark while only that Agent is: filed with %s", async (_, filed) => {
+    const later = task("polish", { title: "Visual polish", part_of: "swarm", ...filed });
+    await open([goal, later, { ...icons, agents: [link("icons")] }, contrast, solo], [session("icons", "working"), session("solo", "working")]);
+    await click(toggle("polish"));
+    expect([node("polish").querySelector("[data-mark]")!.getAttribute("data-mark"), node("polish").querySelector("[data-group-parts] .ck-words")!.textContent])
+      .toEqual(["live", t("cockpit.zone_active")]);
+  });
+
   it("draws an Agent that goes on after its part closed once, under the topic it was in", async () => {
     const closed = { ...icons, agents: [link("icons")] };
     await open([goal, topic, layout, closed, solo], [session("layout", "working"), session("icons", "working"), session("solo", "working")]);
