@@ -66,6 +66,9 @@ func deliveredNone(refusal *acp.Error) bool {
 // nativeSendFailure reports what became of input the CLI did not accept: an
 // error reply means the CLI refused it, anything else leaves its fate unknown.
 func nativeSendFailure(err error) error {
+	if errors.Is(err, acp.ErrUnwritten) {
+		return &rpc.Error{Code: "unavailable", Message: err.Error(), Data: []byte(`{"delivered":"none"}`)}
+	}
 	var refusal *acp.Error
 	if errors.As(err, &refusal) {
 		code := "invalid_argument"

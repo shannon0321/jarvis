@@ -335,6 +335,17 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	for _, method := range []string{"assistant.segment.restore", "assistant.segment.retire"} {
 		f.answerNode(method, func(string, json.RawMessage) (any, error) { return map[string]bool{"ok": true}, nil })
 	}
+	var closed []string
+	f.answerNode("session.close", func(_ string, raw json.RawMessage) (any, error) {
+		var p struct {
+			ID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		closed = append(closed, p.ID)
+		return map[string]bool{"ok": true}, nil
+	})
 	now := time.Now().UTC()
 	if _, err := s.insertTodo(ctx, db.TodoRow{ID: "task", Title: "Check staging", Origin: row.SessionID, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -397,6 +408,16 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	c, err = store.LogicalConversation(ctx, "server", row.SessionID)
 	if err != nil || c == nil || c.Epoch != 2 || c.Switch != nil || len(c.Segments) != 2 || c.Segments[1].SessionID != "fresh" || c.Segments[1].Offset != 6 || s.settings(ctx).Main != row.SessionID || s.isArchived(row.SessionID) {
 		t.Fatalf("public history discontinuous: %v", err)
+	}
+	if len(closed) != 0 || !c.Segments[0].ClosePending {
+		t.Fatalf("source closed before successor acceptance or lost its retirement intent: %v", closed)
+	}
+	if err := s.advanceLogicalConversation(ctx, store, c); err != nil {
+		t.Fatal(err)
+	}
+	c, err = store.LogicalConversation(ctx, "server", row.SessionID)
+	if err != nil || len(closed) != 1 || closed[0] != row.SessionID || c.Segments[0].ClosePending || c.Segments[1].SessionID != "fresh" {
+		t.Fatalf("source process close did not settle: closed=%v, conversation=%+v, err=%v", closed, c, err)
 	}
 	if err = s.drainLogicalInput(ctx, store, c); err != nil {
 		t.Fatal(err)

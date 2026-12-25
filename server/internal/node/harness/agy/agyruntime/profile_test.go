@@ -19,7 +19,7 @@ func TestProfileDiagnosisRequiresHostEvidence(t *testing.T) {
 	for _, signed := range []bool{false, true} {
 		r := newTestRuntime(t, RuntimeConfig{HostSignedIn: func(ctx context.Context, name string) bool { return signed && name == "example" }})
 		err := nativeStartFailure(&acp.Error{Code: acp.CodeAuthRequired})
-		got := r.diagnoseStart(t.Context(), "example", err)
+		got := r.diagnoseStart(t.Context(), "example", nil, err)
 		var re *rpc.Error
 		if !errors.As(got, &re) || re.Code != proto.TurnErrorNotLoggedIn || (got != err) != signed {
 			t.Fatal(got)
@@ -28,6 +28,52 @@ func TestProfileDiagnosisRequiresHostEvidence(t *testing.T) {
 			t.Fatal(string(re.Data))
 		}
 	}
+}
+
+type startupErrorServer struct{ Server }
+
+func (startupErrorServer) StderrTail() string {
+	return "demo host could not open https://example.com/config"
+}
+
+func TestEarlyHostExitPreservesTheStartupDiagnostic(t *testing.T) {
+	t.Parallel()
+	r := newTestRuntime(t, RuntimeConfig{})
+	got := r.diagnoseStart(t.Context(), "demo", startupErrorServer{}, acp.ErrClosed)
+	var re *rpc.Error
+	if !errors.As(got, &re) || re.Code != "unavailable" || string(re.Data) != `{"delivered":"none"}` ||
+		re.Message != "demo host could not open [url]" {
+		t.Fatalf("startup close reported %v", got)
+	}
+}
+
+func TestResumeMissingWorktreeReturnsWorkdirGoneBeforeStartingHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, nil)
+		f.stored(t)
+		_ = agent.Stop()
+		synctest.Wait()
+		if err := os.Remove(f.cwd); err != nil {
+			t.Fatal(err)
+		}
+		send := f.call(t, "session.send", id, map[string]any{"text": "demo routine", "supervision_delivery": true})
+		synctest.Wait()
+		select {
+		case <-f.agents:
+			t.Fatal("a host was started after the worktree was removed")
+		default:
+		}
+		var re *rpc.Error
+		if err := send.wait(t); !errors.As(err, &re) || re.Code != proto.CodeWorkdirGone ||
+			decode[map[string]string](t, re.Data)["delivered"] != "none" {
+			t.Fatalf("missing worktree returned %v", err)
+		}
+		if _, err := os.Stat(f.cwd); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("missing worktree was recreated: %v", err)
+		}
+	})
 }
 
 // A conversation is read, resumed and written in the one store that has it: its native database, or an export left of one.

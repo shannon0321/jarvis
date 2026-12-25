@@ -141,9 +141,16 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 	select {
 	case err := <-replied:
 		var refusal *acp.Error
-		if err != nil && (errors.As(err, &refusal) || errors.Is(err, acp.ErrClosed)) && !t.observed.Load() {
+		unwritten := errors.Is(err, acp.ErrUnwritten)
+		if (unwritten || errors.As(err, &refusal)) && !t.observed.Load() {
 			t.refused.Store(true)
 			r.turnRefused(id, cursor)
+			if unwritten {
+				return err
+			}
+			return nativeSendFailure(err)
+		}
+		if errors.Is(err, acp.ErrClosed) && !t.observed.Load() {
 			return nativeSendFailure(err)
 		}
 	case <-t.found:
@@ -415,6 +422,10 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	id := n.id
 	now := time.Now().UTC()
 	r.mu.Lock()
+	if n.reaped {
+		r.mu.Unlock()
+		return
+	}
 	var t *turn
 	for _, candidate := range r.turns[id] {
 		if candidate.n == n && !candidate.closed {

@@ -3,6 +3,7 @@ package agyruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -103,7 +104,20 @@ func (r *Runtime) send(ctx context.Context, id string, p parameters) error {
 	if s.Archived {
 		return &rpc.Error{Code: "not_found", Message: "Antigravity session is archived"}
 	}
-	return r.sendTurn(ctx, s, flight, p)
+	r.mu.Lock()
+	warm := r.natives[id]
+	quiet := warm != nil && r.quietBlockerLocked(id, r.sessions[id], flight) == ""
+	r.mu.Unlock()
+	err = r.sendTurn(ctx, s, flight, p)
+	if errors.Is(err, acp.ErrUnwritten) && quiet && flight.native == warm && ctx.Err() == nil {
+		// The idle server died between attachment and submission. The pipe
+		// took no input, so the same admission can open its successor once.
+		err = r.sendTurn(ctx, s, flight, p)
+	}
+	if errors.Is(err, acp.ErrUnwritten) {
+		return nativeSendFailure(err)
+	}
+	return err
 }
 
 func waitingForPriorityInput(s row) bool {
@@ -166,6 +180,10 @@ func (r *Runtime) closeTurn(ctx context.Context, id string) error {
 		return &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "Wait for Antigravity to finish"}
 	}
 	n := r.natives[id]
+	if n != nil {
+		n.reaped = true
+		delete(r.natives, id)
+	}
 	r.mu.Unlock()
 	if n != nil {
 		stop, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -173,9 +191,13 @@ func (r *Runtime) closeTurn(ctx context.Context, id string) error {
 		if err := n.conn.Call(stop, acp.MethodSessionClose, acp.SessionID{SessionID: n.conversation}, nil); err != nil {
 			r.cfg.Logf("agy: close conversation: %v", err)
 		}
-		r.detach(n)
+		_ = n.conn.Close()
 	}
-	return nil
+	return r.change(id, func(s *row) error {
+		s.clearForeground()
+		s.Status = proto.StatusOffline
+		return nil
+	})
 }
 
 func (r *Runtime) interrupt(id string) int {

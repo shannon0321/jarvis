@@ -266,6 +266,10 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	return map[string]any{"operation_id": p.OperationID, "phase": "preparing", "epoch": c.Epoch}, nil
 }
 
+// A close can spend five seconds on the native conversation and another
+// five shutting down its process before acknowledging.
+const logicalSegmentCloseTimeout = 12 * time.Second
+
 // The loop is independent of the switch-enable setting: disabling new switches
 // must not strand existing routing, queued messages or deferred closures.
 func (s *Service) logicalSweep(ctx context.Context) {
@@ -348,7 +352,7 @@ func (s *Service) logicalSweep(ctx context.Context) {
 		return
 	}
 	for _, key := range closures {
-		closeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		closeCtx, cancel := context.WithTimeout(ctx, logicalSegmentCloseTimeout)
 		_, err = s.logicalPhysical(closeCtx, key[0], "session.close", map[string]any{"session_id": key[1]})
 		cancel()
 		if err == nil {
@@ -360,7 +364,7 @@ func (s *Service) logicalSweep(ctx context.Context) {
 func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) error {
 	for _, seg := range c.Segments {
 		if seg.ClosePending {
-			closeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			closeCtx, cancel := context.WithTimeout(ctx, logicalSegmentCloseTimeout)
 			_, err := s.logicalPhysical(closeCtx, seg.MachineID, "session.close", map[string]any{"session_id": seg.SessionID})
 			cancel()
 			if err == nil {

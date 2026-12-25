@@ -11,6 +11,25 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
 
+func TestStderrTailOnlyReadsThisLaunch(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "host.stderr")
+	const old = "old startup failure\n"
+	p := Process{stderr: path, stderrFrom: int64(len(old))}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.StderrTail(); got != "" {
+		t.Fatalf("read another launch's stderr: %q", got)
+	}
+	if err := os.WriteFile(path, []byte(old+strings.Repeat("a", 600)+"\ndemo host failed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.StderrTail(); got != "demo host failed" {
+		t.Fatalf("last line of this launch: %q", got)
+	}
+}
+
 func TestHostLaunchUsesTheOwnerShellBeforeApplyingThePrivateProfile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

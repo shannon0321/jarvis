@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 var (
@@ -172,13 +173,37 @@ func darwinPath(home, path string) string {
 // Process is a running ACP server. Its standard input and output carry the
 // protocol; the controller owns it and ends it with Stop.
 type Process struct {
-	Profile Profile
-	in      io.WriteCloser
-	out     io.ReadCloser
-	id      string
-	pid     int
-	done    chan struct{}
-	stop    func() error
+	Profile    Profile
+	in         io.WriteCloser
+	out        io.ReadCloser
+	id         string
+	pid        int
+	done       chan struct{}
+	stop       func() error
+	stderr     string
+	stderrFrom int64
+}
+
+// StderrTail returns the final line written by this launch after the host exits.
+func (p *Process) StderrTail() string {
+	f, err := os.Open(p.stderr)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= p.stderrFrom {
+		return ""
+	}
+	const maxBytes = 512
+	start := max(p.stderrFrom, info.Size()-maxBytes)
+	var buf [maxBytes]byte
+	n, _ := f.ReadAt(buf[:info.Size()-start], start)
+	tail := string(buf[:n])
+	if start > p.stderrFrom {
+		_, tail, _ = strings.Cut(tail, "\n") // drop the line that may have been clipped
+	}
+	return textfmt.LastLines(strings.TrimSpace(tail), 1)
 }
 
 // Input carries protocol frames to the server.
@@ -219,11 +244,17 @@ func (m *Manager) Start(ctx context.Context, session, workspace string, launch L
 	if err := m.prepare(dir, workspace, launch, binding, profile); err != nil {
 		return nil, err
 	}
+	stderr := filepath.Join(dir, "host.stderr")
+	var stderrFrom int64
+	if info, err := os.Stat(stderr); err == nil {
+		stderrFrom = info.Size()
+	}
 	p, err := spawn(dir, m.config.Program)
 	if err != nil {
 		return nil, err
 	}
 	p.id, p.Profile = id, profile
+	p.stderr, p.stderrFrom = stderr, stderrFrom
 	if err := writeJSON(filepath.Join(dir, processRecord), record{PID: p.pid, Fingerprint: identify(p.pid)}); err != nil {
 		_ = p.Stop()
 		return nil, err

@@ -26,6 +26,7 @@
   "launcher_check_unsupported": "{runtime} 不支持从 Persona 测试启动器。可以直接用它启动一个 Agent 看看是否有回答。",
   "agy_external_terminal": "此会话已在 Antigravity CLI 中打开。请在原终端继续，或在原终端关闭会话后回到这里发送。",
   "agy_other_host": "另一个 Persona Antigravity 会话正在使用这段对话。等它释放后即可在这里发送。",
+  "agy_start_closed": "Antigravity 在打开对话前停止了。消息没有发出。",
   "agy_archived": "此 Antigravity 对话已归档。恢复后即可发送消息。",
   "agy_provider_quota": "Antigravity 已达到模型配额。",
   "agy_turn_failed": "Antigravity 报告本次回复失败。",

@@ -1,16 +1,65 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
+
+func TestRetiredAgySegmentCloseReachesItsRuntimeOnlyWhenRetired(t *testing.T) {
+	n, home := testNode(t)
+	const id = "agy-12345678-1234-4321-9876-123456789012"
+	n.state.Put(id, sessions.Record{Cwd: identity.AssistantDir(home), Launcher: "agy", IsMain: true})
+	n.runtimes = newRuntimeRegistry()
+	params := map[string]any{"session_id": id}
+	if _, err := nodeCall(t, n, "assistant.segment.retire", params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nodeCall(t, n, "session.close", params); rpcCode(err) != "runtime_away" {
+		t.Fatalf("close falsely acknowledged by an absent runner: %v", err)
+	}
+	node, driver := net.Pipe()
+	t.Cleanup(func() { node.Close(); driver.Close() })
+	client, server := rpc.New("node", node), rpc.New("driver", driver)
+	h := n.runtimes.add(nil)
+	h.peer, h.ready, h.builtinAgy = client, true, true
+	h.hello.Runtime, h.hello.Agent = "agy", "agy"
+	h.sessions = []proto.Session{{SessionID: id, Status: proto.StatusIdle}}
+	n.runtimes.owner[id] = h
+	var calls atomic.Int32
+	server.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+		var p runtimeCallParams
+		if err := json.Unmarshal(raw, &p); err != nil || method != "session.close" || p.SessionID != id || !p.OnlyIdle {
+			return nil, fmt.Errorf("unexpected request %s %s", method, raw)
+		}
+		calls.Add(1)
+		return nil, nil
+	}
+	go func() { _ = client.Serve(t.Context(), node) }()
+	go func() { _ = server.Serve(t.Context(), driver) }()
+	if _, err := nodeCall(t, n, "session.close", params); err != nil || calls.Load() != 1 {
+		t.Fatalf("retired close did not reach its runner: calls=%d, err=%v", calls.Load(), err)
+	}
+	if _, err := nodeCall(t, n, "assistant.segment.restore", params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nodeCall(t, n, "session.close", params); err != nil || calls.Load() != 1 {
+		t.Fatalf("resident Main was sent a process close: calls=%d, err=%v", calls.Load(), err)
+	}
+}
 
 func TestSegmentPreparationIsEmptyAndReceiptedAndRetirementIsReversible(t *testing.T) {
 	f := cliTest(t)

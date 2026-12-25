@@ -18,6 +18,25 @@ type segmentStarts struct {
 	seen map[string]bool
 }
 
+// A retired segment keeps its transcript and may be restored after a rejected
+// cutover. Its runtime owns the quiet boundary at which the process can exit.
+func (n *Node) closeRetiredRuntimeSegment(ctx context.Context, id string) error {
+	unlock := n.typing.lock(id)
+	defer unlock()
+	if st, _ := n.state.Get(id); !st.SegmentRetired {
+		return refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "assistant-conversation_segments.busy"), nil)
+	}
+	h, err := n.runtimeFor(ctx, "session.close", id)
+	if err != nil {
+		return err
+	}
+	if h == nil || !h.builtinAgy {
+		return errRuntimeAway(agyAgent)
+	}
+	_, err = runtimePeerCall(ctx, h, "session.close", map[string]any{"session_id": id, "only_idle": true})
+	return err
+}
+
 // A positive persisted receipt can reconcile a lost manager reply. Absence is
 // deliberately unknown after a node restart: it never authorizes a second start.
 func (n *Node) segmentReceipt(operation string) (string, bool) {

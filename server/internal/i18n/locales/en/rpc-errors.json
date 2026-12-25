@@ -24,6 +24,7 @@
   "launcher_check_unsupported": "{runtime} can’t test its launchers from Persona. Start an Agent on it to see whether it answers.",
   "agy_external_terminal": "This chat is open in Antigravity CLI. Continue in its terminal, or close it there to send here.",
   "agy_other_host": "Another Persona Antigravity session is using this conversation. You can send here once it releases the conversation.",
+  "agy_start_closed": "Antigravity stopped before opening the conversation. Nothing was sent.",
   "agy_archived": "This Antigravity conversation is archived. Restore it to send messages.",
   "agy_provider_quota": "Antigravity reached its model quota.",
   "agy_turn_failed": "Antigravity reported that the turn failed.",

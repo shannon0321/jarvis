@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -203,6 +204,9 @@ const openLimit = 2 * time.Minute
 
 // startServer starts one server and opens the session's conversation in it, within openLimit.
 func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile) (*native, error) {
+	if err := harness.CheckWorkdir(s.Cwd); err != nil {
+		return nil, harness.MissingDirectoryError(i18n.From(ctx), s.Cwd, s.Conversation != "")
+	}
 	ticket, err := r.sessionTicket(ctx, s.SessionID)
 	if err != nil {
 		return nil, err
@@ -224,7 +228,10 @@ func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile)
 			r.cfg.Logf("agy: %s: the server did not open the conversation within %s; ended", s.SessionID, openLimit)
 			return nil, errStartTimeout()
 		}
-		return nil, r.diagnoseStart(ctx, cmp.Or(s.Launcher, "agy"), err)
+		if errors.Is(err, acp.ErrClosed) && harness.CheckWorkdir(s.Cwd) != nil {
+			return nil, harness.MissingDirectoryError(i18n.From(ctx), s.Cwd, s.Conversation != "")
+		}
+		return nil, r.diagnoseStart(ctx, cmp.Or(s.Launcher, "agy"), server, err)
 	}
 	return n, nil
 }
@@ -326,7 +333,15 @@ func credentialSignIns(methods []acp.AuthMethod) []string {
 
 // diagnoseStart keeps the original refusal and delivery evidence. Only a
 // successful check in the same launcher's normal home proves a profile split.
-func (r *Runtime) diagnoseStart(ctx context.Context, name string, err error) error {
+func (r *Runtime) diagnoseStart(ctx context.Context, name string, server Server, err error) error {
+	if errors.Is(err, acp.ErrClosed) {
+		var detail string
+		if host, ok := server.(interface{ StderrTail() string }); ok {
+			detail = sanitizeNativeErrorLine(host.StderrTail())
+		}
+		return &rpc.Error{Code: "unavailable", Message: cmp.Or(detail, i18n.T(i18n.From(ctx), "rpc-errors.agy_start_closed")),
+			Data: json.RawMessage(`{"delivered":"none"}`)}
+	}
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code == proto.TurnErrorNotLoggedIn && r.cfg.HostSignedIn != nil && r.cfg.HostSignedIn(ctx, name) {
 		return &rpc.Error{Code: re.Code, Message: launcherdiag.Profile + ": sign-in is unavailable in the isolated profile", Data: []byte(`{"delivered":"none","reason":"launcher_profile_auth"}`)}

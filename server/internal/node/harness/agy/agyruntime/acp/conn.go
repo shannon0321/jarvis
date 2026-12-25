@@ -30,6 +30,9 @@ const maxLine = 64 << 20
 // or the connection was closed.
 var ErrClosed = errors.New("acp: connection closed")
 
+// ErrUnwritten is a closed connection that accepted no bytes of this frame.
+var ErrUnwritten = fmt.Errorf("%w", ErrClosed)
+
 // Error is a JSON-RPC error returned by the agent.
 type Error struct {
 	Code    int             `json:"code"`
@@ -159,7 +162,7 @@ func (c *Conn) call(ctx context.Context, method string, params any, observed fun
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
-		return nil, ErrClosed
+		return nil, ErrUnwritten
 	}
 	c.next++
 	id := strconv.FormatInt(c.next, 10)
@@ -213,8 +216,14 @@ func (c *Conn) write(f frame) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if _, err := c.w.Write(append(line, '\n')); err != nil {
+	if c.Err() != nil {
+		return ErrUnwritten
+	}
+	if n, err := c.w.Write(append(line, '\n')); err != nil {
 		c.finish(err)
+		if n == 0 {
+			return ErrUnwritten
+		}
 		return ErrClosed
 	}
 	return nil

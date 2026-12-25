@@ -11,10 +11,146 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
+
+func TestIdleSendAfterHandoverReopensAClosedPipeOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, first := old.started(t, nil)
+		old.turned(t, first, id)
+		old.stored(t)
+		next := old.beside(t)
+		defer next.close()
+		record, err := old.r.Release(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := next.r.Adopt(id, record); err != nil {
+			t.Fatal(err)
+		}
+		if !stopped(first) {
+			t.Fatal("old generation kept the host")
+		}
+
+		owner := next.call(t, "session.send", id, map[string]any{"text": "demo", "client_msg_id": "owner"})
+		warm := next.agent(t)
+		warm.open(t, acp.MethodSessionResume)
+		frame := warm.expect(t, acp.MethodSessionPrompt)
+		warm.reply(t, frame.ID, map[string]any{"stopReason": "end_turn"})
+		if err := owner.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		// Keep stdout open so the connection still looks alive at attachment.
+		if err := warm.clientW.Close(); err != nil {
+			t.Fatal(err)
+		}
+		routine := next.call(t, "session.send", id, map[string]any{
+			"text": "demo routine", "client_msg_id": "routine", "supervision_delivery": true, "wait_for_idle": true,
+		})
+		synctest.Wait()
+		select {
+		case err := <-routine.done:
+			t.Fatalf("routine failed before opening its replacement: %v", err)
+		default:
+		}
+		fresh := next.agent(t)
+		opened := fresh.open(t, acp.MethodSessionResume)
+		if p := decode[acp.SessionRequest](t, opened.Params); p.SessionID != fixtureConversation {
+			t.Fatalf("replacement resumed %q", p.SessionID)
+		}
+		frame = fresh.expect(t, acp.MethodSessionPrompt)
+		if p := decode[acp.PromptRequest](t, frame.Params); len(p.Prompt) != 1 || p.Prompt[0].Text != "demo routine" {
+			t.Fatalf("wrong routine prompt: %s", frame.Params)
+		}
+		fresh.reply(t, frame.ID, map[string]any{"stopReason": "end_turn"})
+		if err := routine.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if !stopped(warm) || next.session(id).Status != proto.StatusIdle {
+			t.Fatal("replacement did not finish the turn or retire the broken host")
+		}
+
+		// An EOF after the pipe accepted a prompt cannot authorize replay.
+		uncertain := next.call(t, "session.send", id, map[string]any{"text": "demo uncertain", "client_msg_id": "uncertain"})
+		fresh.expect(t, acp.MethodSessionPrompt)
+		_ = fresh.Stop()
+		var wire *rpc.Error
+		if err := uncertain.wait(t); !errors.As(err, &wire) || wire.Code != assistantwire.CodeDeliveryUnknown {
+			t.Fatalf("sent prompt lost its uncertain delivery outcome: %v", err)
+		}
+		synctest.Wait()
+		select {
+		case <-next.agents:
+			t.Fatal("a prompt with unknown delivery was replayed")
+		default:
+		}
+	})
+}
+
+func TestRetiredPreparedMainClosesAndReleasesDrainingRunner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, agent := old.started(t, map[string]any{"is_main": true})
+		if s := old.session(id); s.Status != proto.StatusIdle || s.StartPhase() != "" {
+			t.Errorf("an empty prepared Main has status %q and phase %q", s.Status, s.StartPhase())
+		}
+		old.stored(t)
+		prompt := old.prompted(t, agent, id, "demo history", "initial", 0)
+		if _, err := runtimeCall(t, old.r, "session.close", id, map[string]any{"only_idle": true}); err == nil || stopped(agent) {
+			t.Fatalf("close took an active Main: %v", err)
+		}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		// Replay a persisted phase left on idle rows by the previous generation.
+		old.r.mu.Lock()
+		stale := old.r.sessions[id]
+		stale.SetStartPhase(proto.StartSigningIn)
+		stale.SetTurnPhase(proto.TurnPhaseStarting, "")
+		old.r.sessions[id] = stale
+		old.r.mu.Unlock()
+
+		next := old.beside(t)
+		defer next.close()
+		close := old.call(t, "session.close", id, map[string]any{"only_idle": true})
+		synctest.Wait()
+		select {
+		case err := <-close.done:
+			t.Fatalf("idle retirement never reached ACP: %v", err)
+		default:
+		}
+		frame := agent.expect(t, acp.MethodSessionClose)
+		agent.reply(t, frame.ID, map[string]any{})
+		if err := close.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		if s := old.session(id); !stopped(agent) || s.Status != proto.StatusOffline || s.Archived ||
+			s.StartPhase() != "" || s.Conversation != fixtureConversation {
+			t.Fatalf("retirement lost the conversation or kept the host: %+v", s)
+		}
+		record, err := old.r.Release(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := next.r.Adopt(id, record); err != nil {
+			t.Fatal(err)
+		}
+		if held, draining := old.r.Held(); held != 0 || !draining {
+			t.Fatalf("retired Main still pins the old generation (held=%d)", held)
+		}
+		if s := next.session(id); s.Conversation != fixtureConversation || s.Archived || s.StartPhase() != "" {
+			t.Fatalf("history identity changed during drain: %+v", s)
+		}
+	})
+}
 
 // A session moves to the next generation once nothing of it runs: the draining runner writes no State (the current
 // generation's rows stand) and releases each session with its row once it is quiet, an idle one at once; the next

@@ -293,6 +293,11 @@ func (r *Runtime) restoreLocked(id string, s row) {
 	if s.Watermark != nil {
 		r.watermarks[id] = *s.Watermark
 	}
+	// Old builds saved the opening phase on prepared conversations that
+	// had already opened and were waiting for their first message.
+	if s.Status == proto.StatusIdle && !s.Starting && !s.hasInput() && s.StartPhase() != "" {
+		s.clearForeground()
+	}
 	// A timer runs in the server that set it, and this row's has ended. Left standing it was no server's to end: the chat
 	// showed its loop for good, and the session never counted as quiet, so no later build's runner could take it over.
 	if s.Loop = nil; s.Facets != nil && len(s.Facets.Timers) != 0 {
@@ -586,10 +591,14 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		s.Model, s.Effort = selection.ModelID, selection.Effort
 	}
 	r.startPhase(s.SessionID, proto.StartSpawned)
+	inline := !p.Deferred && (p.Prompt != "" || len(p.Images) > 0)
+	if !inline {
+		s.clearForeground()
+	}
 	if err := r.update(s); err != nil {
 		return row{}, err
 	}
-	if !p.Deferred && (p.Prompt != "" || len(p.Images) > 0) {
+	if inline {
 		p.Text = p.Prompt
 		if err := r.send(ctx, s.SessionID, p); err != nil {
 			return s, err
@@ -620,6 +629,11 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
+	if r.pending[s.SessionID] == flight {
+		flight.native = n
+	}
+	r.mu.Unlock()
 	s.setConversation(n.conversation)
 	if s.StartPhase() != "" {
 		r.startPhase(s.SessionID, proto.StartToolsReady)
@@ -635,6 +649,9 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	}
 	if s.Model != "" && s.Model != n.appliedModel() {
 		if err := n.conn.Call(ctx, acp.MethodSessionSetModel, acp.SetModelRequest{SessionID: n.conversation, ModelID: s.Model}, nil); err != nil {
+			if errors.Is(err, acp.ErrClosed) {
+				return acp.ErrUnwritten // model selection cannot submit a prompt
+			}
 			if !n.unlisted || !acp.IsCode(err, acp.CodeInvalidParams) {
 				return nativeSendFailure(err)
 			}
