@@ -1229,9 +1229,6 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if ps.h != nil {
 			secrets = ps.h.secretsFor(c.ID)
 		}
-		for kind, d := range c.KindDescriptions {
-			extensionKinds.Store(c.ID+"/"+kind, d)
-		}
 		if p.Record.Source == extension.SourceBuiltin {
 			extensionConnectors.Delete(c.ID)
 		} else {
@@ -1278,9 +1275,6 @@ func (ps *extensions) knownOnly(extensionID string, m connector.Manifest) connec
 }
 
 var unknownCapabilities sync.Map
-
-// extensionKinds are the plugin connectors' kinds of inbox things as they describe them: "<connector>/<kind>" → words.
-var extensionKinds sync.Map
 
 // extensionConnectors are the connectors a plugin provides (installed, or from hub.json), not a built-in plugin's: their
 // new inbox items are triaged before they enter (the manager's inbox_admit.go; a round says it: InboxSource.Extension).

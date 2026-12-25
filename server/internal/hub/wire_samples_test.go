@@ -148,6 +148,10 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.KnowledgeRules{}
 	case "knowledge_page":
 		target = &assistantwire.KnowledgePage{}
+	case "inbox_flow":
+		target = &assistantwire.InboxFlowSnapshot{}
+	case "inbox_flow_runs":
+		target = &assistantwire.InboxFlowRuns{}
 	case "assistant_recovery":
 		target = &assistantwire.Recovery{}
 	case "assistant_recovery_revert":
@@ -360,6 +364,20 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		return wireReceive(t, c)
 	}
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	add("inbox_flow", "inbox_flow_snapshot", "What became of the items that arrived in the last day, each counted in one bucket.", "inbox_flow",
+		httpJSON(assistantwire.InboxFlowSnapshot{Since: now.Add(-24 * time.Hour), Received: 6, Muted: 1, Waiting: 1, Delivered: 2, Attention: 1, Unrouted: 1}),
+		map[string]any{"/received": 6, "/muted": 1, "/unrouted": 1}, "server/internal/assistantwire/inbox_consumers.go")
+	add("inbox_flow", "inbox_flow_runs", "A rule's latest deliveries, newest first: one delivered to the main conversation, one refused.", "inbox_flow_runs",
+		httpJSON(assistantwire.InboxFlowRuns{Runs: []assistantwire.InboxDeliverySummary{
+			{RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: "http:00112233445566778899aabbccddeeff", Version: "0011223344556677",
+				RunID: "http-inbox-00112233445566778899aabbccddeeff", State: assistantwire.InboxDeliveryDelivered,
+				Ref: "session:m_example/s_example", NotBefore: now, CreatedAt: now, FinishedAt: &now},
+			{RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: "http:ffeeddccbbaa99887766554433221100", Version: "ffeeddccbbaa9988",
+				RunID: "http-inbox-ffeeddccbbaa99887766554433221100", State: assistantwire.InboxDeliveryFailed,
+				Error: "no main conversation is configured", NotBefore: now, CreatedAt: now, FinishedAt: &now},
+		}}),
+		map[string]any{"/runs/0/state": "delivered", "/runs/0/ref": "session:m_example/s_example", "/runs/1/state": "failed"},
+		"server/internal/assistant/inboxconsumers/view.go")
 	stamp := now.Format(time.RFC3339)
 	handoff := &proto.SessionHandoff{Checkpoint: "rov_abc", At: stamp, Reason: "context", ContextPercent: 94, FromSegment: "source", ToSegment: "rov_abc", Watermark: 42, Sections: []proto.HandoffSection{{Key: "notes", Text: "12% remains"}}}
 	add("item_events", "session_rollover", "A logical handoff preserves the public address.", "event", ws(proto.SessionRolloverWire{Type: assistantwire.SessionRolloverEvent, MachineID: "m1", Conversation: "s1", FromSessionID: "s1", ToSessionID: "s1", Auto: true, At: stamp, SegmentPending: true, RolloverID: handoff.Checkpoint, Handoff: handoff}), map[string]any{"/handoff/context_percent": 94, "/type": "session_rollover"}, "server/internal/assistant/rollover/domain.go: executeCutover")

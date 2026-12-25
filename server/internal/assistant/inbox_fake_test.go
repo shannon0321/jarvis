@@ -35,10 +35,9 @@ type fakeInbox struct {
 	mu        sync.Mutex
 	svc       *Service
 	conns     []connector.Connector
-	extension map[string]bool   // the plugins' connectors
-	kinds     map[string]string // "<connector>/<kind>" → how a plugin describes it
-	off       map[string]bool   // read with nothing: "Send to inbox" off, not signed in, waiting for the triage model
-	failing   map[string]error  // Collect fails
+	extension map[string]bool  // the plugins' connectors
+	off       map[string]bool  // read with nothing: "Send to inbox" off, not signed in, waiting for the triage model
+	failing   map[string]error // Collect fails
 	cfg       assistantwire.InboxConfig
 	// model is every inbox purpose's model (nil: none set up): manager.json's "ai" in the hello.
 	model   *ai.Client
@@ -63,7 +62,7 @@ type fakeMail struct {
 }
 
 func newFakeInbox() *fakeInbox {
-	return &fakeInbox{extension: map[string]bool{}, kinds: map[string]string{}, off: map[string]bool{}, failing: map[string]error{}}
+	return &fakeInbox{extension: map[string]bool{}, off: map[string]bool{}, failing: map[string]error{}}
 }
 
 // read is one round of the sources as the hub reads them.
@@ -115,16 +114,6 @@ func (in *fakeInbox) read(ctx context.Context, round string) assistantwire.Inbox
 		_, src.Meta = connector.As[connector.EventWriter](c)
 		src.MetaDescription = strings.TrimSpace(c.Manifest().MetaDescription)
 		_, src.Settles = connector.As[connector.InboxSettler](c)
-		in.mu.Lock()
-		for _, kind := range c.Manifest().Kinds {
-			if d := in.kinds[c.ID()+"/"+kind]; d != "" {
-				if src.Kinds == nil {
-					src.Kinds = map[string]string{}
-				}
-				src.Kinds[kind] = d
-			}
-		}
-		in.mu.Unlock()
 		r.Sources = append(r.Sources, src)
 	}
 	return r

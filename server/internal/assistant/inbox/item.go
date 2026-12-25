@@ -1,8 +1,6 @@
 package inbox
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -24,6 +22,9 @@ const (
 	// inboxPurgeEvery is how often the rounds delete those past it.
 	inboxKeepHistory = 90 * 24 * time.Hour
 	inboxPurgeEvery  = time.Hour
+	// The delivery ledger's rows: delivered and skipped ones stay this long, failed and uncertain ones longer.
+	inboxKeepDeliveries = 30 * 24 * time.Hour
+	inboxKeepAttention  = 90 * 24 * time.Hour
 )
 
 // Item kinds.
@@ -88,6 +89,8 @@ type InboxItem struct {
 	TodoID     string `json:"todo_id,omitempty"`
 	SentOf     string `json:"sent_of,omitempty"`
 	taskSignal inboxTaskSignal
+	// pendingReceive is what came in that no write has stored the consumers' plan of yet (consume.go).
+	pendingReceive *inboxArrival
 	// TodoForward records deterministic PR/Issue auto-forwarding of this item to a bound open to-do (#12492, forward_items.go).
 	TodoForward *InboxTodoForward `json:"todo_forward,omitempty"`
 	// Mutes are what it can be muted by (listed only; mutes.go).
@@ -286,10 +289,7 @@ func (it *InboxItem) arrived(now time.Time) {
 
 // inboxVersion names what an item holds now (its newest message / mail / notice): it changes when something new
 // comes into the item, not when it is triaged, read elsewhere or filed.
-func inboxVersion(it *InboxItem) string {
-	sum := sha256.Sum256([]byte(it.ID + "\x00" + it.Last))
-	return hex.EncodeToString(sum[:8])
-}
+func inboxVersion(it *InboxItem) string { return assistantwire.InboxItemVersion(it.ID, it.Last) }
 
 func (it *InboxItem) done(at time.Time, by string) {
 	t := at

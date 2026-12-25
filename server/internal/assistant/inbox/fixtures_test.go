@@ -353,6 +353,20 @@ func (s *inboxPutFailStore) PutInboxItem(ctx context.Context, id string, data []
 	return s.inboxBatchMemStore.PutInboxItem(ctx, id, data, updatedAt, doneAt)
 }
 
+// PutInboxItems refuses many rows at once and writes a lone one through this double's per-row write.
+func (s *inboxPutFailStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+	return writeLone(ctx, rows, s.batchFail, s.PutInboxItem)
+}
+
+// writeLone is PutInboxItems of a double that watches single writes: more than one row is refused (refuse), one row goes
+// through put.
+func writeLone(ctx context.Context, rows []db.InboxRow, refuse error, put func(context.Context, string, []byte, time.Time, *time.Time) error) error {
+	if len(rows) != 1 {
+		return refuse
+	}
+	return put(ctx, rows[0].ID, rows[0].Data, rows[0].UpdatedAt, rows[0].DoneAt)
+}
+
 func (s *inboxPutFailStore) hasRow(id string) bool {
 	s.imu.Lock()
 	defer s.imu.Unlock()

@@ -15,7 +15,7 @@ import (
 type inboxBatchMemStore struct {
 	*inboxMemStore
 	batches   [][]string
-	batchFail error // PutInboxItems fails, storing none
+	batchFail error // a batch of more than one row fails, storing none
 }
 
 func (s *inboxBatchMemStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
@@ -27,11 +27,13 @@ func (s *inboxBatchMemStore) PutInboxItems(ctx context.Context, rows []db.InboxR
 	s.batches = append(s.batches, ids)
 	fail := s.batchFail
 	s.imu.Unlock()
-	if fail != nil {
+	if fail != nil && len(rows) > 1 {
 		return fail
 	}
 	for _, r := range rows {
-		_ = s.PutInboxItem(ctx, r.ID, r.Data, r.UpdatedAt, r.DoneAt)
+		if err := s.PutInboxItem(ctx, r.ID, r.Data, r.UpdatedAt, r.DoneAt); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -85,8 +87,8 @@ func TestSaveInboxFallsBackOneByOne(t *testing.T) {
 	items := inboxSaveItems(3)
 	registerInboxSaveItems(s, items)
 	s.saveInbox(context.Background(), items)
-	if len(st.batches) != 1 {
-		t.Fatalf("batches = %d", len(st.batches))
+	if len(st.batches) != 4 || len(st.batches[0]) != 3 {
+		t.Fatalf("batches = %v, want the three at once, then each on its own", st.batches)
 	}
 	for i := range 3 {
 		if id := fmt.Sprintf("example:%d", i); !st.saved(id) || st.ids[id] != 1 {

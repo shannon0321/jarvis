@@ -244,6 +244,10 @@ func (b *inboxBook) noteReceived(it *InboxItem, prev inboxSeen, messages []Inbox
 	if !ok {
 		return
 	}
+	// The consumers hear of it before it is saved (planArrivals); Persona's own posts are not theirs.
+	if it.Source != inboxPostSource {
+		it.pendingReceive = &inboxArrival{version: inboxVersion(it)}
+	}
 	for _, msg := range batch.Messages {
 		messages = append(messages, InboxChainMessage{Sender: msg.Sender, Text: msg.Text})
 	}

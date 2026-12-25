@@ -210,8 +210,6 @@ func TestInboxRoundReadsTheSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	extensionKinds.Store("examplechat/group", "示例群里的新消息")
-	t.Cleanup(func() { extensionKinds.Delete("examplechat/group") })
 	fm := connectFakeManager(t, h)
 	ctx := context.Background()
 
@@ -227,7 +225,7 @@ func TestInboxRoundReadsTheSources(t *testing.T) {
 		t.Fatalf("the plain connector: %+v", src)
 	}
 	src, ok = sourceIn(r, "examplechat")
-	if !ok || !src.Group || !src.Meta || !src.Settles || src.MetaDescription != "示例 meta 说明" || src.Kinds["group"] != "示例群里的新消息" ||
+	if !ok || !src.Group || !src.Meta || !src.Settles || src.MetaDescription != "示例 meta 说明" ||
 		len(src.Things) != 1 || src.Things[0].Group == nil {
 		t.Fatalf("the grouping connector: %+v", src)
 	}

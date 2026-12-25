@@ -26,15 +26,23 @@ func (d *DB) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt
 	return err
 }
 
-// InboxRow is one inbox item for PutInboxItems.
+// InboxRow is one inbox item for PutInboxItems, with the ledger rows its new version is owed (InboxPlan).
 type InboxRow struct {
-	ID        string
-	Data      []byte
-	UpdatedAt time.Time
-	DoneAt    *time.Time
+	ID         string
+	Data       []byte
+	UpdatedAt  time.Time
+	DoneAt     *time.Time
+	Deliveries []InboxDelivery
 }
 
-// PutInboxItems stores inbox items in one round trip and one transaction: when one fails none is stored.
+// queueInboxRow writes an item and its ledger rows.
+func queueInboxRow(b *batch, r InboxRow) {
+	b.Queue(putInboxItemSQL, r.ID, string(r.Data), r.UpdatedAt, r.DoneAt)
+	queueInboxDeliveries(b, r.Deliveries)
+}
+
+// PutInboxItems stores inbox items and their ledger rows in one round trip and one transaction: when one fails none is
+// stored.
 func (d *DB) PutInboxItems(ctx context.Context, rows []InboxRow) error {
 	if err := checkInboxRows(rows); err != nil {
 		return err
@@ -51,7 +59,7 @@ func (d *DB) PutInboxItems(ctx context.Context, rows []InboxRow) error {
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	var b batch
 	for _, r := range rows {
-		b.Queue(putInboxItemSQL, r.ID, string(r.Data), r.UpdatedAt, r.DoneAt)
+		queueInboxRow(&b, r)
 	}
 	if err := b.run(ctx, tx); err != nil {
 		return err
@@ -76,7 +84,7 @@ func (d *DB) PutConversationInboxItems(ctx context.Context, machine, session str
 		}
 		var b batch
 		for _, row := range rows {
-			b.Queue(putInboxItemSQL, row.ID, string(row.Data), row.UpdatedAt, row.DoneAt)
+			queueInboxRow(&b, row)
 		}
 		return b.run(ctx, tx)
 	})
@@ -217,9 +225,9 @@ const insertInboxItemIfAbsentSQL = `INSERT INTO inbox_items (id, data, updated_a
 	ON CONFLICT (id) DO NOTHING`
 
 // ClaimInboxHTTPIngest atomically records a new external HTTP inbox push and
-// inserts its inbox_items row in a single immediate write transaction. If
-// (source, external_id) already exists, it returns the existing record with
-// created=false and leaves inbox_items untouched.
+// inserts its inbox_items row, and that row's ledger rows, in a single immediate
+// write transaction. If (source, external_id) already exists, it returns the
+// existing record with created=false and writes nothing.
 func (d *DB) ClaimInboxHTTPIngest(ctx context.Context, rec InboxHTTPIngest, item InboxRow) (InboxHTTPIngest, bool, error) {
 	if err := checkInboxJSON(item.Data); err != nil {
 		return InboxHTTPIngest{}, false, err
@@ -236,7 +244,10 @@ func (d *DB) ClaimInboxHTTPIngest(ctx context.Context, rec InboxHTTPIngest, item
 			created = false
 			return nil
 		}
-		if _, err := tx.Exec(ctx, insertInboxItemIfAbsentSQL, item.ID, string(item.Data), item.UpdatedAt, item.DoneAt); err != nil {
+		var b batch
+		b.Queue(insertInboxItemIfAbsentSQL, item.ID, string(item.Data), item.UpdatedAt, item.DoneAt)
+		queueInboxDeliveries(&b, item.Deliveries)
+		if err := b.run(ctx, tx); err != nil {
 			return err
 		}
 		deliverInt := 0

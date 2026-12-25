@@ -1,0 +1,71 @@
+[
+  {
+    "name": "inbox_flow_snapshot",
+    "description": "What became of the items that arrived in the last day, each counted in one bucket.",
+    "source": [
+      "server/internal/assistantwire/inbox_consumers.go"
+    ],
+    "derived": true,
+    "decoder": "inbox_flow",
+    "input": {
+      "since": "2026-01-01T03:04:05Z",
+      "received": 6,
+      "muted": 1,
+      "waiting": 1,
+      "delivered": 2,
+      "attention": 1,
+      "unrouted": 1
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/muted": 1,
+        "/received": 6,
+        "/unrouted": 1
+      }
+    }
+  },
+  {
+    "name": "inbox_flow_runs",
+    "description": "A rule's latest deliveries, newest first: one delivered to the main conversation, one refused.",
+    "source": [
+      "server/internal/assistant/inboxconsumers/view.go"
+    ],
+    "derived": true,
+    "decoder": "inbox_flow_runs",
+    "input": {
+      "runs": [
+        {
+          "rule_id": "builtin/deliver-to-main",
+          "item_id": "http:00112233445566778899aabbccddeeff",
+          "version": "0011223344556677",
+          "run_id": "http-inbox-00112233445566778899aabbccddeeff",
+          "state": "delivered",
+          "ref": "session:m_example/s_example",
+          "not_before": "2026-01-02T03:04:05Z",
+          "created_at": "2026-01-02T03:04:05Z",
+          "finished_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "rule_id": "builtin/deliver-to-main",
+          "item_id": "http:ffeeddccbbaa99887766554433221100",
+          "version": "ffeeddccbbaa9988",
+          "run_id": "http-inbox-ffeeddccbbaa99887766554433221100",
+          "state": "failed",
+          "error": "no main conversation is configured",
+          "not_before": "2026-01-02T03:04:05Z",
+          "created_at": "2026-01-02T03:04:05Z",
+          "finished_at": "2026-01-02T03:04:05Z"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/runs/0/ref": "session:m_example/s_example",
+        "/runs/0/state": "delivered",
+        "/runs/1/state": "failed"
+      }
+    }
+  }
+]

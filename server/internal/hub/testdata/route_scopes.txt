@@ -126,6 +126,8 @@ assistant.ask        GET /api/v1/assistant/conversations/{id}/feed
 -                    GET /api/v1/health
 -                    GET /api/v1/hub/update
 -                    GET /api/v1/hub/update/history
+-                    GET /api/v1/inbox/flow
+-                    GET /api/v1/inbox/flow/runs
 -                    GET /api/v1/inbox/items
 -                    GET /api/v1/inbox/items/{id}
 agents.read          GET /api/v1/interactions

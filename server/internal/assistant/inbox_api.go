@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/inboxconsumers"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -14,6 +16,19 @@ import (
 func (s *Service) inboxRoutes() {
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
+	s.inboxConsumers().RegisterRoutes(s.handle)
+}
+
+// inboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers); it keeps no state of its own.
+func (s *Service) inboxConsumers() *inboxconsumers.Domain {
+	return inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](s), Book: inboxArrivals{s}, Clock: inboxClock{}})
+}
+
+// inboxArrivals reads the Inbox, which is built after its consumers.
+type inboxArrivals struct{ s *Service }
+
+func (a inboxArrivals) RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error) {
+	return a.s.inbox.RecentArrivals(ctx, since)
 }
 
 // inboxView is the owner's Inbox view (assistant/inboxview), with its triage records; it keeps no state of its own.
@@ -76,6 +91,9 @@ func (a inboxIngestAdapter) DeliverMain(ctx context.Context, msg inboxingest.Mai
 		return inboxingest.MainTarget{}, "", err
 	}
 	if err := a.s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {
+		if sendUnknown(err) {
+			err = inboxingest.UnknownDelivery{Err: err}
+		}
 		return inboxingest.MainTarget{}, "", err
 	}
 	return inboxingest.MainTarget{MachineID: machine, SessionID: cfg.Main}, "", nil

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
 func filingItem(h *inboxHub, id string) *InboxItem {
@@ -143,6 +145,10 @@ func (s *filingProbeStore) PutInboxItem(ctx context.Context, id string, data []b
 		s.before(id, data)
 	}
 	return s.inboxPutFailStore.PutInboxItem(ctx, id, data, updated, done)
+}
+
+func (s *filingProbeStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+	return writeLone(ctx, rows, s.batchFail, s.PutInboxItem)
 }
 
 type filingSecondSave struct{}

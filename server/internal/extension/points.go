@@ -55,8 +55,8 @@ type ConnectorItem struct {
 	ConfirmAlways []string `json:"confirm_always,omitempty"`
 	PollSeconds   int      `json:"poll_seconds,omitempty"`
 	Kinds         []string `json:"kinds,omitempty"`
-	// KindDescriptions tell the models what each kind of its inbox things is (the "kind: ..." line in the inbox's prompts), by
-	// kind: a plugin's connector says it itself (a built-in one has prompts/inbox/kinds/<id>.md).
+	// KindDescriptions describe its kinds of inbox things, by kind: accepted and checked (only declared kinds), but no
+	// prompt reads them now.
 	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
 	// MetaDescription says what its inbox events' meta is, for the model that relates new messages to them: required
 	// with capability "meta" (the connector keeps its events' meta), refused without it (connector.Manifest.MetaDescription).

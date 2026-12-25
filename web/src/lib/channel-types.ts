@@ -41,3 +41,40 @@ export interface InboxViewPage {
   /** Items per state under the listing's source and addressee; absent from a manager before triage. */
   counts?: Partial<Record<InboxViewState | "all", number>>;
 }
+
+// ---- the Inbox consumers' flow (server/internal/assistantwire inbox_consumers.go) ----
+
+/** GET /inbox/flow: each item that arrived since `since` is in one bucket, so they add up to `received`. */
+export interface InboxFlowSnapshot {
+  since: string;
+  received: number;
+  muted: number;
+  waiting: number;
+  delivered: number;
+  attention: number;
+  unrouted: number;
+}
+
+export type InboxDeliveryState = "pending" | "running" | "delivered" | "failed" | "uncertain" | "skipped";
+
+/** One rule's handling of one item version. */
+export interface InboxDeliverySummary {
+  rule_id: string;
+  item_id: string;
+  version: string;
+  run_id?: string;
+  state: InboxDeliveryState;
+  reason?: string;
+  outcome?: string;
+  /** session:<machine>/<session>, todo:<id>, … */
+  ref?: string;
+  error?: string;
+  not_before: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+/** GET /inbox/flow/runs?rule_id=…: a rule's latest handlings, newest first. */
+export interface InboxFlowRuns {
+  runs: InboxDeliverySummary[];
+}

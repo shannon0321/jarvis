@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -23,10 +24,21 @@ type Store interface {
 	DeleteInboxSource(ctx context.Context, source string, ids []string) ([]string, error)
 }
 
-// inboxBatchStore is an inboxStore that writes many items in one round trip (the database's PutInboxItems).
+// inboxBatchStore is an inboxStore that writes many items in one round trip (the database's PutInboxItems), each
+// with its ledger rows in the same transaction.
 type batchStore interface {
 	PutInboxItems(ctx context.Context, rows []db.InboxRow) error
 }
+
+// deliveryPurger is an inboxStore that keeps the delivery ledger of the items (the database's).
+type deliveryPurger interface {
+	PurgeInboxDeliveries(ctx context.Context, settledBefore, attentionBefore time.Time) (int64, error)
+}
+
+var _ interface {
+	batchStore
+	deliveryPurger
+} = (*db.DB)(nil)
 
 type conversationInboxStore interface {
 	PutConversationInboxItems(ctx context.Context, machine, session string, rows []db.InboxRow) error
@@ -155,6 +167,11 @@ func (d *Domain) purgeInboxHistory(ctx context.Context, st Store, now time.Time)
 	if _, err := st.PurgeInboxItems(ctx, now.Add(-inboxKeepHistory)); err != nil {
 		d.deps.Logf("inbox: purge the done items past %s: %v", inboxKeepHistory, err)
 	}
+	if ledger, ok := st.(deliveryPurger); ok {
+		if _, err := ledger.PurgeInboxDeliveries(ctx, now.Add(-inboxKeepDeliveries), now.Add(-inboxKeepAttention)); err != nil {
+			d.deps.Logf("inbox: purge the old deliveries: %v", err)
+		}
+	}
 }
 
 // saveInbox persists changed items and tells the hub (it tells the extensions and the apps). It returns the ids
@@ -189,6 +206,7 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 	b.saving.Lock()
 	b.mu.Lock()
 	rows := make([]db.InboxRow, 0, len(changed))
+	planned := map[*InboxItem]*inboxArrival{} // the arrivals whose deliveries these rows write
 	now := d.deps.Clock.Now()
 	for i, it := range changed {
 		if current := b.items[it.ID]; current != it {
@@ -207,7 +225,11 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 			row.arrived(now) // the staged post, never the previously committed row
 		}
 		raw, _ := json.Marshal(row)
-		rows = append(rows, db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt})
+		r := db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
+		if a := row.pendingReceive; a.carries(row) {
+			r.Deliveries, planned[it] = a.deliveries, a
+		}
+		rows = append(rows, r)
 		if i < 50 { // a first round's hundreds: the plugin reads the inbox if it wants them all
 			told = append(told, assistantwire.InboxChangedItem{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title})
 		}
@@ -221,11 +243,16 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 	if st := d.deps.Store(); st != nil {
 		failed = d.putInboxRows(ctx, st, rows)
 	}
-	if finish != nil {
-		b.mu.Lock()
-		finish(failed)
-		b.mu.Unlock()
+	b.mu.Lock()
+	for it, a := range planned {
+		if !failed[it.ID] && it.pendingReceive == a {
+			it.pendingReceive = nil
+		}
 	}
+	if finish != nil {
+		finish(failed)
+	}
+	b.mu.Unlock()
 	b.saving.Unlock()
 	if len(failed) > 0 {
 		// What was not stored is not announced: the apps would otherwise drop items the database still holds open.
@@ -236,8 +263,9 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 }
 
 // putInboxRows writes rows in one go when the store can (a round's hundreds are one round trip, not hundreds); when
-// that fails, or the store can't, each row is written on its own so one that fails does not keep the others out. It
-// returns the ids that were not written anywhere.
+// that fails, or the store can't, each row is written on its own so one that fails does not keep the others out. A
+// batch store writes a lone row as a batch of one, so its ledger rows share its transaction. It returns the ids that
+// were not written anywhere.
 func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []db.InboxRow) map[string]bool {
 	if source, post := ctx.Value(inboxPostConversation{}).([2]string); post {
 		if guarded, ok := st.(conversationInboxStore); ok {
@@ -252,7 +280,8 @@ func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []db.InboxRow)
 			return nil
 		}
 	}
-	if bs, ok := st.(batchStore); ok && len(rows) > 1 {
+	bs, batched := st.(batchStore)
+	if batched && len(rows) > 1 {
 		err := bs.PutInboxItems(ctx, rows)
 		if err == nil {
 			return nil
@@ -261,7 +290,16 @@ func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []db.InboxRow)
 	}
 	var failed map[string]bool
 	for _, r := range rows {
-		if err := st.PutInboxItem(ctx, r.ID, r.Data, r.UpdatedAt, r.DoneAt); err != nil {
+		var err error
+		switch {
+		case batched:
+			err = bs.PutInboxItems(ctx, []db.InboxRow{r})
+		case len(r.Deliveries) == 0:
+			err = st.PutInboxItem(ctx, r.ID, r.Data, r.UpdatedAt, r.DoneAt)
+		default:
+			err = errors.New("the store keeps no delivery ledger")
+		}
+		if err != nil {
 			d.deps.Logf("inbox: save %s: %v", r.ID, err)
 			if failed == nil {
 				failed = map[string]bool{}

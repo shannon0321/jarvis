@@ -44,6 +44,7 @@ type Dependencies struct {
 	TaskLinks    TaskLinks
 	ForwardStore ForwardStore
 	GroupSource  GroupSource
+	Consumers    Consumers
 	Clock        Clock
 	Logf         func(string, ...any)
 }

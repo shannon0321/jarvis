@@ -130,7 +130,7 @@ func TestHTTPInboxIngestEndToEndPersistenceAndZeroBackgroundLLM(t *testing.T) {
 
 func TestHTTPInboxIngestDeliverToMainUntrustedIsolation(t *testing.T) {
 	dsn := dbtest.Path(t)
-	svc, f, _ := newIngestService(t, dsn)
+	svc, f, store := newIngestService(t, dsn)
 	setSettings(t, svc, func(v *Settings) { v.Main = "main-sess" })
 	f.setSessions("server", proto.Session{SessionID: "main-sess", Assistant: true, Status: proto.StatusIdle})
 	f.mu.Lock()
@@ -240,6 +240,41 @@ func TestHTTPInboxIngestDeliverToMainUntrustedIsolation(t *testing.T) {
 	f.mu.Unlock()
 	if sendCount != 1 {
 		t.Fatalf("duplicate push triggered %d DeviceAssistantSend calls, want 1", sendCount)
+	}
+
+	// Its receipt is in the ledger, settled, and the flow counts the push once, as delivered.
+	rows, err := store.InboxRuleDeliveries(context.Background(), assistantwire.InboxRuleDeliverToMain, 5)
+	if err != nil || len(rows) != 1 || rows[0].ItemID != res.ItemID || rows[0].State != assistantwire.InboxDeliveryDelivered ||
+		rows[0].OutcomeRef != "session:server/main-sess" || rows[0].RunID != onceID {
+		t.Fatalf("receipt: %+v %v", rows, err)
+	}
+	var flow assistantwire.InboxFlowSnapshot
+	code, body := callRoute(t, mux, http.MethodGet, "/api/v1/inbox/flow", "", "")
+	if code != http.StatusOK || json.Unmarshal(body, &flow) != nil || flow.Received != 1 || flow.Delivered != 1 {
+		t.Fatalf("flow: %d %s", code, body)
+	}
+}
+
+// A send whose answer was lost may have arrived: the push says failed, its receipt uncertain.
+func TestHTTPInboxIngestDeliverToMainLostAnswerIsUncertain(t *testing.T) {
+	svc, f, store := newIngestService(t, dbtest.Path(t))
+	setSettings(t, svc, func(v *Settings) { v.Main = "main-sess" })
+	f.setSessions("server", proto.Session{SessionID: "main-sess", Assistant: true, Status: proto.StatusIdle})
+	f.mu.Lock()
+	f.known["main-sess"] = true
+	f.failAssistant = context.DeadlineExceeded
+	f.mu.Unlock()
+
+	status, raw := callRoute(t, svc, http.MethodPost, assistantwire.InboxMessagesPath, "scoped",
+		`{"source":"alert-hook","external_id":"inc-56","sender":"Pager","content":"down","deliver_to_main":true}`)
+	var res inboxingest.Result
+	_ = json.Unmarshal(raw, &res)
+	if status != http.StatusCreated || res.MainDelivery.Status != inboxingest.MainStatusFailed {
+		t.Fatalf("%d %s", status, raw)
+	}
+	rows, err := store.InboxRuleDeliveries(context.Background(), assistantwire.InboxRuleDeliverToMain, 5)
+	if err != nil || len(rows) != 1 || rows[0].State != assistantwire.InboxDeliveryUncertain || rows[0].Error == "" {
+		t.Fatalf("receipt: %+v %v", rows, err)
 	}
 }
 

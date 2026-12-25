@@ -62,7 +62,7 @@ func (b *inboxBook) restore(w *inboxWrite) {
 	cv, pv := reflect.ValueOf(cur).Elem(), reflect.ValueOf(&p).Elem()
 	for i := range cv.NumField() {
 		switch name := cv.Type().Field(i).Name; name {
-		case "ArrivedOf", "ArrivedAt", "taskSignal": // state outside the stored snapshot
+		case "ArrivedOf", "ArrivedAt", "taskSignal", "pendingReceive": // state outside the stored snapshot
 		default:
 			if !reflect.DeepEqual(cv.Field(i).Interface(), pv.Field(i).Interface()) {
 				cv.Field(i).Set(pv.Field(i))

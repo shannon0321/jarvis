@@ -75,6 +75,7 @@ func (c *inboxCollection) commit(ctx context.Context) {
 	changed = b.followMerged(append(changed, b.releaseMembers()...), now)
 	changed = b.sortBatch(batch, changed, now)
 	b.applyRuledPolicies(changed)
+	d.planArrivals(changed, b.roundWrite)
 	b.settleRound()
 	ws := b.roundSaved(changed)
 	b.batch = nil

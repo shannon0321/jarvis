@@ -151,8 +151,6 @@ type InboxSource struct {
 	// Counts: its things' extra.count says how many messages a move brings (a subscription's row of several items,
 	// #5671); another connector's is ignored there, and each move counts one.
 	Counts bool `json:"counts,omitempty"`
-	// Kinds are its kinds of things as it describes them, for the models.
-	Kinds map[string]string `json:"kinds,omitempty"`
 	// Via, ViaSource and Chats are a subscription's (#6222): the connector it reads, the source's name,
 	// and the knowledge-base chat of each thread it hands while its knowledge base is on, under its archive
 	// (kb.ChatID(ID, chat)).

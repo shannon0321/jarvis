@@ -3,14 +3,17 @@ package inbox
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
-// EncodeExternal builds the Inbox row for the HTTP ingestion transaction.
-func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, error) {
+// EncodeExternal builds the Inbox row for the HTTP ingestion transaction, with what the consumers planned for it:
+// when a rule filed it (doneAt, archivedByGate) and the ledger rows written in that transaction.
+func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []db.InboxDelivery, archivedByGate bool, err error) {
 	it := InboxItem{
 		ID: spec.ID, Source: "http", Kind: "external", Account: "http:" + spec.Source, AccountName: spec.Source,
 		Where: spec.Source, Title: spec.Title, Sender: spec.SenderDisplay, Preview: spec.Preview, Context: spec.Context,
@@ -25,7 +28,13 @@ func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, error
 		Link:     sourceLink(&it),
 		Messages: []InboxChainMessage{{Sender: it.Sender, Text: textfmt.Clip(it.Preview, chainMessageText)}},
 	}}
-	return json.Marshal(&it)
+	if d.deps.Consumers != nil {
+		plan := d.deps.Consumers.Received(pushEvent(&it, spec))
+		d.applyPlan(&it, plan, d.deps.Clock.Now())
+		deliveries, archivedByGate = plan.Deliveries, plan.Archive
+	}
+	raw, err = json.Marshal(&it)
+	return raw, it.DoneAt, deliveries, archivedByGate, err
 }
 
 // PublishExternal installs the row already committed by the ingestion transaction.

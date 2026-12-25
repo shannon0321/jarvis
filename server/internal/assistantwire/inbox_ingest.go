@@ -49,4 +49,12 @@ type InboxHTTPItem struct {
 	Metadata      json.RawMessage
 	Timestamp     time.Time
 	ArrivedAt     time.Time
+
+	// The channel a push names: AdapterID only when the credential was verified to speak for it, the rest as that
+	// adapter said (none without one). ClaimedTrust grants nothing.
+	AdapterID    string
+	ChannelKind  string
+	Conversation *ChannelConversation
+	AddressedTo  string
+	ClaimedTrust string
 }

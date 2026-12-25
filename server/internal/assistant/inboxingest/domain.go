@@ -41,6 +41,10 @@ const (
 	CodeWorkAssistant      = "work_assistant"
 	CodeMainUnavailable    = "main_unavailable"
 	CodeMainDeliveryFailed = "main_delivery_failed"
+	CodeGateArchived       = "gate_archived" // a rule filed the push, so it did not go to the main conversation
+
+	// mainLease is how long a running main delivery may take before its receipt stands as uncertain.
+	mainLease = 3 * time.Minute
 
 	maxSourceLen     = 64
 	maxExternalIDLen = 256
@@ -58,16 +62,21 @@ const (
 
 var sourcePattern = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// Store persists HTTP-ingested messages atomically with their idempotency key.
+// Store persists HTTP-ingested messages atomically with their idempotency key and ledger rows.
 type Store interface {
 	ClaimInboxHTTPIngest(ctx context.Context, ingest db.InboxHTTPIngest, item db.InboxRow) (db.InboxHTTPIngest, bool, error)
 	UpdateInboxHTTPIngestMain(ctx context.Context, source, externalID, status, machineID, sessionID, errCode, errMsg string, updatedAt time.Time) error
+	SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error
 }
+
+var _ Store = (*db.DB)(nil)
 
 // Book bridges ingested items into the live Inbox book and change feed.
 type Book interface {
 	Ready(ctx context.Context) error
-	EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, error)
+	// EncodeExternal builds the item's row and what the Inbox's consumers planned for it: when a rule filed it and
+	// the ledger rows written with it.
+	EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []db.InboxDelivery, archivedByGate bool, err error)
 	PublishExternal(ctx context.Context, raw []byte) error
 	RecordMainForward(ctx context.Context, itemID, machineID, sessionID string)
 }
@@ -93,6 +102,12 @@ type MainMessage struct {
 type MainDeliverer interface {
 	DeliverMain(ctx context.Context, msg MainMessage) (target MainTarget, code string, err error)
 }
+
+// UnknownDelivery is a DeliverMain error after which the message may or may not have reached the conversation.
+type UnknownDelivery struct{ Err error }
+
+func (u UnknownDelivery) Error() string { return u.Err.Error() }
+func (u UnknownDelivery) Unwrap() error { return u.Err }
 
 // Dependencies injects all collaborators needed by the HTTP inbox ingestion domain.
 type Dependencies struct {
@@ -312,7 +327,7 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	itemData, err := d.deps.Book.EncodeExternal(n.spec)
+	itemData, doneAt, deliveries, archived, err := d.deps.Book.EncodeExternal(n.spec)
 	if err != nil {
 		return Result{}, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_encode_failed", Err: err}
 	}
@@ -331,11 +346,21 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
+	var receipt *db.InboxDelivery
+	switch {
+	case n.deliverToMain && archived: // the rule wins over the push's deliver_to_main
+		row.MainStatus, row.MainErrorCode = MainStatusSkipped, CodeGateArchived
+	case n.deliverToMain:
+		r := mainReceipt(n, now)
+		receipt, deliveries = &r, append(deliveries, r)
+	}
 
 	stored, created, err := d.claim(ctx, key, row, db.InboxRow{
-		ID:        n.spec.ID,
-		Data:      itemData,
-		UpdatedAt: n.spec.Timestamp,
+		ID:         n.spec.ID,
+		Data:       itemData,
+		UpdatedAt:  n.spec.Timestamp,
+		DoneAt:     doneAt,
+		Deliveries: deliveries,
 	})
 	if err != nil {
 		return Result{}, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_persist_failed", Err: err}
@@ -356,10 +381,11 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		d.logf("inbox ingest: publish %s: %v", n.spec.ID, err)
 	}
 
-	delivery := MainDelivery{Requested: n.deliverToMain, Status: MainStatusSkipped}
-	if n.deliverToMain {
-		delivery = d.deliverMain(ctx, n)
-		d.recordMainOutcome(ctx, key, n.spec.Source, n.spec.ExternalID, delivery)
+	delivery := deliveryFromRow(row)
+	if receipt != nil {
+		var unknown bool
+		delivery, unknown = d.deliverMain(ctx, n)
+		d.recordMainOutcome(ctx, key, n, delivery, settled(*receipt, delivery, unknown, d.now().UTC()))
 		if delivery.Status == MainStatusDelivered {
 			d.deps.Book.RecordMainForward(ctx, n.spec.ID, delivery.MachineID, delivery.SessionID)
 		}
@@ -389,13 +415,41 @@ func (d *Domain) claim(ctx context.Context, key string, row db.InboxHTTPIngest, 
 	return row, true, nil
 }
 
-func (d *Domain) recordMainOutcome(ctx context.Context, key, source, externalID string, delivery MainDelivery) {
+// mainReceipt is the ledger row of the main delivery a push asked for, written with the item: running until the
+// send answers.
+func mainReceipt(n normalized, now time.Time) db.InboxDelivery {
+	lease := now.Add(mainLease)
+	return db.InboxDelivery{
+		RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: n.spec.ID, Version: assistantwire.InboxItemVersion(n.spec.ID, n.spec.Last),
+		Source: assistantwire.InboxPushSource + n.spec.Source, AdapterID: n.spec.AdapterID, BatchKey: n.spec.ID,
+		Trust: assistantwire.TrustExternalUntrusted, State: assistantwire.InboxDeliveryRunning, RunID: n.onceID, Attempts: 1,
+		NotBefore: now, LeaseUntil: &lease, StartedAt: &now, CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+// settled is the receipt once the send answered at.
+func settled(r db.InboxDelivery, delivery MainDelivery, unknown bool, at time.Time) db.InboxDelivery {
+	r.State, r.Error, r.FinishedAt = assistantwire.InboxDeliveryFailed, delivery.Error, &at
+	switch {
+	case delivery.Status == MainStatusDelivered:
+		r.State, r.OutcomeRef = assistantwire.InboxDeliveryDelivered, "session:"+delivery.MachineID+"/"+delivery.SessionID
+	case unknown:
+		r.State = assistantwire.InboxDeliveryUncertain
+	}
+	return r
+}
+
+func (d *Domain) recordMainOutcome(ctx context.Context, key string, n normalized, delivery MainDelivery, receipt db.InboxDelivery) {
 	updatedAt := d.now().UTC()
 	if st := d.store(); st != nil {
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		source, externalID := n.spec.Source, n.spec.ExternalID
 		if err := st.UpdateInboxHTTPIngestMain(persistCtx, source, externalID, delivery.Status, delivery.MachineID, delivery.SessionID, delivery.Code, delivery.Error, updatedAt); err != nil {
 			d.logf("inbox ingest: update main status %s/%s: %v", source, externalID, err)
+		}
+		if err := st.SettleInboxDelivery(persistCtx, receipt); err != nil {
+			d.logf("inbox ingest: settle the receipt of %s: %v", receipt.ItemID, err)
 		}
 		return
 	}
@@ -412,14 +466,15 @@ func (d *Domain) recordMainOutcome(ctx context.Context, key, source, externalID 
 	d.mu.Unlock()
 }
 
-func (d *Domain) deliverMain(ctx context.Context, n normalized) MainDelivery {
+// deliverMain sends the push to the main conversation; unknown says a failed send may still have arrived.
+func (d *Domain) deliverMain(ctx context.Context, n normalized) (delivery MainDelivery, unknown bool) {
 	if d.deps.Deliverer == nil {
 		return MainDelivery{
 			Requested: true,
 			Status:    MainStatusFailed,
 			Code:      CodeNoMainConversation,
 			Error:     "no main conversation is configured",
-		}
+		}, false
 	}
 	lang := ""
 	if d.deps.Language != nil {
@@ -450,19 +505,20 @@ func (d *Domain) deliverMain(ctx context.Context, n normalized) MainDelivery {
 		if code == "" {
 			code = classifyMainError(err)
 		}
+		var lost UnknownDelivery
 		return MainDelivery{
 			Requested: true,
 			Status:    MainStatusFailed,
 			Code:      code,
 			Error:     clipRunes(collapseLine(err.Error()), maxErrMsgRunes),
-		}
+		}, errors.As(err, &lost)
 	}
 	return MainDelivery{
 		Requested: true,
 		Status:    MainStatusDelivered,
 		MachineID: target.MachineID,
 		SessionID: target.SessionID,
-	}
+	}, false
 }
 
 func classifyMainError(err error) string {
@@ -556,7 +612,7 @@ func normalizeRequest(req Request, now time.Time) (normalized, error) {
 	body := clipRunes(content, maxBodyRunes)
 	ctxText := buildContext(source, externalID, senderDetail, ts, explicitTitle, content, string(meta))
 
-	return normalized{
+	n := normalized{
 		spec: assistantwire.InboxHTTPItem{
 			ID:            itemID,
 			Last:          last,
@@ -578,7 +634,12 @@ func normalizeRequest(req Request, now time.Time) (normalized, error) {
 		deliverToMain: req.DeliverToMain,
 		explicitTitle: explicitTitle,
 		channel:       channel,
-	}, nil
+	}
+	if channel != nil { // the handler let adapter_id through only for a credential that speaks for it
+		n.spec.AdapterID, n.spec.ChannelKind, n.spec.Conversation = channel.AdapterID, channel.ChannelKind, channel.Conversation
+		n.spec.AddressedTo, n.spec.ClaimedTrust = channel.AddressedTo, req.TrustLevel
+	}
+	return n, nil
 }
 
 func badReq(code, msg string) error {

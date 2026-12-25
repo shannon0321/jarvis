@@ -47,6 +47,7 @@ func (d *Domain) WriteGrouping(ctx context.Context, source assistantwire.InboxSo
 	// The connector already spent the batch. Keep accepted events in memory if writing fails.
 	d.mu.Lock()
 	saved = d.followMerged(saved, d.deps.Clock.Now())
+	d.planArrivals(saved, func(*InboxItem) {}) // no round to undo: a failed event stays in memory as planned
 	d.mu.Unlock()
 	for id := range d.saveInbox(ctx, saved) {
 		d.deps.Logf("inbox: %s: event %s could not be saved; it stays in memory until its next save", source.ID, id)

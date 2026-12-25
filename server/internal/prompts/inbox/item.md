@@ -1,5 +1,4 @@
-{{if .Described}}Type: {{.Described}}
-{{else if eq .Source "github"}}{{template "inbox/kinds/github" .}}
+{{if eq .Source "github"}}{{template "inbox/kinds/github" .}}
 {{else if eq .Source "imessage"}}{{template "inbox/kinds/imessage" .}}
 {{else if eq .Source "larkcli"}}{{template "inbox/kinds/larkcli" .}}
 {{else if eq .Kind "dm"}}Type: Lark direct message

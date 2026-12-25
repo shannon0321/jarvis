@@ -27,6 +27,7 @@ type fakeStore struct {
 	claimErr error
 	claims   int
 	updates  int
+	settled  []db.InboxDelivery
 }
 
 func newFakeStore() *fakeStore {
@@ -69,7 +70,15 @@ func (s *fakeStore) UpdateInboxHTTPIngestMain(_ context.Context, source, externa
 	return nil
 }
 
+func (s *fakeStore) SettleInboxDelivery(_ context.Context, row db.InboxDelivery) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settled = append(s.settled, row)
+	return nil
+}
+
 type fakeBook struct {
+	plan      db.InboxPlan // what the consumers plan for every push
 	mu        sync.Mutex
 	readyErr  error
 	specs     []assistantwire.InboxHTTPItem
@@ -79,11 +88,16 @@ type fakeBook struct {
 
 func (b *fakeBook) Ready(context.Context) error { return b.readyErr }
 
-func (b *fakeBook) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, error) {
+func (b *fakeBook) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, *time.Time, []db.InboxDelivery, bool, error) {
 	b.mu.Lock()
 	b.specs = append(b.specs, spec)
 	b.mu.Unlock()
-	return json.Marshal(spec)
+	var doneAt *time.Time
+	if b.plan.Archive {
+		doneAt = &spec.ArrivedAt
+	}
+	raw, err := json.Marshal(spec)
+	return raw, doneAt, b.plan.Deliveries, b.plan.Archive, err
 }
 
 func (b *fakeBook) PublishExternal(_ context.Context, raw []byte) error {
