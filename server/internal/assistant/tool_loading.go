@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
@@ -164,28 +165,64 @@ func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap
 	return view
 }
 
-func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsources.Tool) (json.RawMessage, error) {
+func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsources.Tool, candidates []mcpsources.Candidate) (mcpsources.RoleChanges, error) {
 	policy, _, err := s.ownerPolicy(ctx)
 	if err != nil {
-		return nil, err
+		return mcpsources.RoleChanges{}, err
 	}
+	sourceOf := make(map[string]string, len(after))
+	for _, tool := range after {
+		sourceOf[tool.Name] = tool.Source
+	}
+	roles := mcpsources.RoleChanges{Added: map[string][]string{}, OnDiscovery: map[string][]string{}}
 	c := toolPolicyCompiler{s}
 	var effects []bricks.RoleDiff
-	for _, kind := range sessioncap.Kinds {
+	compare := func(kind sessioncap.Kind, work bool) {
 		owner := policy.For(kind)
-		if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, false), c.viewWithSources(ctx, kind, owner, after, false)); diff != nil {
+		next := c.viewWithSources(ctx, kind, owner, after, work)
+		if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, work), next); diff != nil {
 			effects = append(effects, *diff)
+			for _, name := range diff.Added {
+				if id, ok := sourceOf[name]; ok && !slices.Contains(roles.Added[id], next.Role) {
+					roles.Added[id] = append(roles.Added[id], next.Role)
+				}
+			}
+		}
+		for _, candidate := range candidates {
+			if (!work || candidate.WorkComputers) && mcpSourceMayDisclose(kind, owner, candidate.ID, work) {
+				roles.OnDiscovery[candidate.ID] = append(roles.OnDiscovery[candidate.ID], next.Role)
+			}
 		}
 	}
-	kind := sessioncap.KindWorker
-	owner := policy.For(kind)
-	if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, true), c.viewWithSources(ctx, kind, owner, after, true)); diff != nil {
-		effects = append(effects, *diff)
+	for _, kind := range sessioncap.Kinds {
+		compare(kind, false)
 	}
-	if len(effects) == 0 {
-		return nil, nil
+	compare(sessioncap.KindWorker, true)
+	if len(effects) != 0 {
+		roles.Diff, err = json.Marshal(effects)
 	}
-	return json.Marshal(effects)
+	return roles, err
+}
+
+// A pending source has no verified tool names yet. Show explicit grants that could apply once it is discovered.
+func mcpSourceMayDisclose(kind sessioncap.Kind, owner *sessioncap.KindPolicy, id string, work bool) bool {
+	if owner == nil {
+		return false
+	}
+	source := "source:" + id
+	for _, selector := range owner.Allow {
+		name := selector
+		if selector == source {
+			name = "" // only a source-wide selector can match before a specific tool name is known
+		} else if !strings.HasPrefix(selector, id+"_") {
+			continue
+		}
+		policy := sessioncap.Builtin(kind.Role(), []string{name}).Under(owner)
+		if _, _, allowed := policy.Select(name, []string{"mcp", source, "tag:mcp", "tag:write"}, work); allowed {
+			return true
+		}
+	}
+	return false
 }
 
 // everyTool is every tool there is now, live extensions' included.

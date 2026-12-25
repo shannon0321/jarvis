@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 	"github.com/shannon0321/jarvis/server/internal/pasteparse"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -62,11 +62,11 @@ type document struct {
 }
 
 var (
-	sourceID       = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
-	envName        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	headerName     = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|` + "\x60" + `~-]+$`)
-	hostName       = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
-	normalizedTool = regexp.MustCompile(`[^a-z0-9]+`)
+	sourceID       = lazyre.New(`^[a-z][a-z0-9]{0,15}$`)
+	envName        = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	headerName     = lazyre.New(`^[A-Za-z0-9!#$%&'*+.^_|` + "\x60" + `~-]+$`)
+	hostName       = lazyre.New(`^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+	normalizedTool = lazyre.New(`[^a-z0-9]+`)
 	reserved       = []string{"persona", "ext", "mcp", "task", "tasks", "todo", "todos", "agent", "agents", "a2a",
 		"knowledge", "machine", "machines", "schedule", "decision", "decisions", "condition", "conditions", "report",
 		"session", "secret", "secrets", "inbox", "ask", "interaction", "list", "computer", "browser", compat.MCPServer}

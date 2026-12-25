@@ -67,7 +67,7 @@ type Dependencies struct {
 	Open      func(string) (string, error)
 	Connector func(string) bool
 	CardLive  func(string) bool
-	Effects   func(context.Context, []Tool, []Tool) (json.RawMessage, error)
+	Effects   func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error)
 	Changed   func()
 	Language  func(context.Context) i18n.Lang
 	Now       func() time.Time
@@ -84,8 +84,7 @@ type Domain struct {
 }
 
 func New(deps Dependencies) *Domain {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
+	transport := &http.Transport{ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second}
 	return &Domain{deps: deps, http: transport, sources: map[string]*source{}}
 }
 

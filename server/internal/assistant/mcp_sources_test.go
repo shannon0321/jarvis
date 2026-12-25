@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -51,7 +52,7 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	t.Cleanup(s.mcpSources.Close)
-	created := onCard(t, s, "persona_settings", true, func() proto.ToolResult {
+	created := onCard(t, s, approvalops.LauncherTool, true, func() proto.ToolResult {
 		return settings(fmt.Sprintf(`{"action":"add","key":"mcp_sources","value":{"id":"demo","transport":"streamable-http","url":%q}}`, upstream.URL))
 	})
 	if created.IsError {
@@ -91,7 +92,7 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 		t.Fatal("the source was listed before a role received a grant")
 	}
 	granted := onCard(t, s, "persona_settings", true, func() proto.ToolResult {
-		return settings(setPolicy(`{"version":1,"roles":{"main":{"allow":["source:demo"]},"supervisor":{"allow":["source:demo"]}}}`))
+		return settings(setPolicy(`{"version":1,"roles":{"main":{"allow":["source:demo"]},"supervisor":{"allow":["source:demo"]},"worker":{"allow":["demo_get_item"]}}}`))
 	})
 	if !policyReportOf(t, granted).Saved {
 		t.Fatalf("grant: %+v", granted)
@@ -106,6 +107,25 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 				t.Fatalf("lazy tool was declared eagerly (agy=%t)", agy)
 			}
 		}
+	}
+	workEdit := make(chan proto.ToolResult, 1)
+	go func() {
+		workEdit <- settings(fmt.Sprintf(`{"action":"set","key":"mcp_sources","value":{"id":"demo","transport":"streamable-http","url":%q,"work_computers":true}}`, upstream.URL))
+	}()
+	waitFor(t, "the source settings approval", func() bool { return len(s.pendingInteractions()) == 1 })
+	workCard := s.pendingInteractions()[0]
+	for _, line := range []string{"Streamable HTTP URL: " + upstream.URL, "Work computers: enabled", "Roles gaining known tools: work_node",
+		"Roles with grants for matching tools after discovery: main, supervisor, worker, work_node"} {
+		if !strings.Contains(workCard.Summary, line) {
+			t.Errorf("settings card missing %q: %q", line, workCard.Summary)
+		}
+	}
+	allowWork := true
+	if err := s.resolveApproved(devicewire.WithOwnerAnswer(t.Context()), workCard.ID, proto.Resolution{Allow: &allowWork}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if edited := <-workEdit; edited.IsError {
+		t.Fatalf("edit source: %+v", edited)
 	}
 	invoke := func() proto.ToolResult {
 		const args = `{"name":"demo_get_item","args":{},"session_id":"conv1","assistant":true}`

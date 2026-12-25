@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,10 +151,30 @@ type proposal struct {
 	Revert           *revert         `json:"revert_token,omitempty"`
 }
 
+// Candidate is a source whose inventory cannot be discovered before approval.
+type Candidate struct {
+	ID            string
+	WorkComputers bool
+}
+
+// RoleChanges pairs the structured dry-run diff with the source-level access shown on the card.
+type RoleChanges struct {
+	Diff        json.RawMessage
+	Added       map[string][]string
+	OnDiscovery map[string][]string
+}
+
 type edit struct {
-	old, next definition
-	brick     db.ExtensionBrick
-	change    db.SourceChange
+	old, next     definition
+	change        db.SourceChange
+	rotateSecrets bool
+}
+
+func (e edit) reusesSecrets() bool {
+	return !e.rotateSecrets && e.old.ID != "" && e.old.Transport == e.next.Transport && e.old.URL == e.next.URL &&
+		slices.Equal(e.old.Command, e.next.Command) && !slices.ContainsFunc(e.next.AllowedHosts, func(host string) bool {
+		return !slices.Contains(e.old.AllowedHosts, host)
+	})
 }
 
 func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []db.ExtensionBrick, a settingsArgs) (string, error) {
@@ -168,6 +189,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	report := proposal{DryRun: a.DryRun, Changes: []effect{}}
 	undo := revert{Key: Key}
 	var edits []edit
+	var candidates []Candidate
 	for _, target := range desired {
 		b := current[target.ID]
 		var old definition
@@ -181,7 +203,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			a.Action == "add" && b.Body != "" {
 			return "", db.ErrBrickChanged
 		}
-		e := edit{old: old, brick: b, change: db.SourceChange{ID: target.ID, Revision: b.Revision}}
+		e := edit{old: old, change: db.SourceChange{ID: target.ID, Revision: b.Revision}}
 		if target.Source != nil {
 			e.next = *target.Source
 			if e.next.ID != target.ID {
@@ -198,7 +220,8 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 				e.change.Catalog = b.ToolCatalog
 			}
 		}
-		reasons := approvalReasons(e, target.rotateSecrets)
+		e.rotateSecrets = target.rotateSecrets && e.change.Body == b.Body
+		reasons := approvalReasons(e)
 		if e.change.Body == b.Body && len(reasons) == 0 && b.PendingCardID == "" {
 			continue
 		}
@@ -218,34 +241,37 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0
 		if len(reasons) > 0 {
 			report.PendingDiscovery = append(report.PendingDiscovery, target.ID)
+			candidates = append(candidates, Candidate{ID: target.ID, WorkComputers: e.next.WorkComputers})
 		}
 		undo.Restore = append(undo.Restore, targetFor(target.ID, b.Revision+1, old))
 		edits = append(edits, e)
 	}
+	var roles RoleChanges
 	if len(edits) != 0 {
 		changes := make([]db.SourceChange, 0, len(edits))
 		for _, e := range edits {
 			changes = append(changes, e.change)
 		}
-		report.Roles, err = d.effects(ctx, rows, changes)
+		roles, err = d.effects(ctx, rows, changes, candidates)
 		if err != nil {
 			return "", err
 		}
+		report.Roles = roles.Diff
 	}
 	if a.DryRun || len(edits) == 0 {
 		return jsonString(report), nil
 	}
 	report.Revert = &undo
 	if report.RequiresApproval {
-		return d.prepare(ctx, call, st, edits, report)
+		return d.prepare(ctx, call, st, edits, report, roles)
 	}
 	return d.save(ctx, st, edits, report, "", nil)
 }
 
-func (d *Domain) effects(ctx context.Context, rows []db.ExtensionBrick, changes []db.SourceChange) (json.RawMessage, error) {
+func (d *Domain) effects(ctx context.Context, rows []db.ExtensionBrick, changes []db.SourceChange, candidates []Candidate) (RoleChanges, error) {
 	before, err := toolCatalog(rows)
 	if err != nil {
-		return nil, err
+		return RoleChanges{}, err
 	}
 	afterRows := slices.Clone(rows)
 	for _, c := range changes {
@@ -261,9 +287,9 @@ func (d *Domain) effects(ctx context.Context, rows []db.ExtensionBrick, changes 
 	slices.SortFunc(afterRows, func(a, b db.ExtensionBrick) int { return strings.Compare(a.ID, b.ID) })
 	after, err := toolCatalog(afterRows)
 	if err != nil {
-		return nil, err
+		return RoleChanges{}, err
 	}
-	return d.deps.Effects(ctx, before, after)
+	return d.deps.Effects(ctx, before, after, candidates)
 }
 
 func targetFor(id string, rev int64, def definition) target {
@@ -347,7 +373,7 @@ func checkTargets(targets []target) ([]target, error) {
 	return targets, nil
 }
 
-func approvalReasons(e edit, allowRotation bool) []string {
+func approvalReasons(e edit) []string {
 	before, after := e.old, e.next
 	if after.ID == "" {
 		return nil
@@ -369,7 +395,7 @@ func approvalReasons(e edit, allowRotation bool) []string {
 		reasons = append(reasons, "read_only_tools")
 	}
 	if !slices.Equal(before.SecretEnv, after.SecretEnv) || !slices.Equal(before.SecretHeaders, after.SecretHeaders) ||
-		allowRotation && e.brick.Body == e.change.Body && len(after.SecretEnv)+len(after.SecretHeaders) > 0 {
+		len(after.SecretEnv)+len(after.SecretHeaders) > 0 && !e.reusesSecrets() {
 		reasons = append(reasons, "secret_grant")
 	}
 	if after.WorkComputers && !before.WorkComputers {
@@ -378,24 +404,32 @@ func approvalReasons(e edit, allowRotation bool) []string {
 	return reasons
 }
 
-func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal) (string, error) {
+func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, roles RoleChanges) (string, error) {
 	id := "ix_" + d.deps.Random()
+	lang := d.deps.Language(ctx)
 	changes := make([]db.SourceChange, 0, len(edits))
+	summaries := make([]string, 0, len(edits))
 	var fields []proto.Field
 	for _, e := range edits {
 		changes = append(changes, e.change)
-		fields = append(fields, secretFields(e.next.ID, "env", e.next.SecretEnv, e.old.SecretEnv)...)
-		fields = append(fields, secretFields(e.next.ID, "header", e.next.SecretHeaders, e.old.SecretHeaders)...)
+		var oldEnv, oldHeaders []string
+		if e.reusesSecrets() {
+			oldEnv, oldHeaders = e.old.SecretEnv, e.old.SecretHeaders
+		}
+		env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
+		headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
+		inputs := append(env, headers...)
+		fields = append(fields, inputs...)
+		summaries = append(summaries, e.summary(lang, roles, inputs, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
 	}
 	if err := st.StageExtensionSources(ctx, changes, id); err != nil {
 		return "", err
 	}
 	discard := func(ctx context.Context, _ string) { _ = st.DiscardExtensionSources(ctx, id) }
-	lang := d.deps.Language(ctx)
 	now := d.deps.Now().UTC()
 	ix := proto.Interaction{ID: id, MachineID: call.MachineID, SessionID: call.SessionID, Kind: proto.IxPermission,
-		ToolName: "persona_settings", CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute), Fields: fields,
-		Summary: i18n.T(lang, "assistant-mcp_sources.card")}
+		ToolName: approvalops.LauncherTool, ToolTitle: i18n.T(lang, "assistant-mcp_sources.card_title"), Private: true,
+		CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute), Fields: fields, Summary: strings.Join(summaries, "\n\n")}
 	pinned := struct {
 		Changes          []effect        `json:"changes"`
 		Roles            json.RawMessage `json:"roles,omitempty"`
@@ -410,7 +444,11 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 			if !r.UserAllowed() {
 				return "", approvalops.ErrStale
 			}
-			return d.save(ctx, st, edits, report, id, r.Values)
+			answers := make(map[string]string, len(fields))
+			for _, field := range fields {
+				answers[field.Key] = r.Values[field.Key]
+			}
+			return d.save(ctx, st, edits, report, id, answers)
 		},
 	})
 	if err != nil {
@@ -419,15 +457,55 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 	return out.Text, err
 }
 
+func (e edit) summary(lang i18n.Lang, roles RoleChanges, fields []proto.Field, keep []string, pending bool) string {
+	def := e.next
+	if def.ID == "" {
+		return i18n.T(lang, "assistant-mcp_sources.card_remove", i18n.Args{"id": e.change.ID})
+	}
+	var enter []string
+	for _, field := range fields {
+		enter = append(enter, field.Label)
+	}
+	list := func(items []string) string {
+		if len(items) == 0 {
+			return i18n.T(lang, "assistant-mcp_sources.card_none")
+		}
+		return strings.Join(items, ", ")
+	}
+	endpoint := i18n.T(lang, "assistant-mcp_sources.card_url", i18n.Args{"url": def.URL})
+	hosts := i18n.T(lang, "assistant-mcp_sources.card_http_hosts")
+	if def.Transport == stdio {
+		argv := make([]string, 0, len(def.Command))
+		for _, arg := range def.Command {
+			argv = append(argv, strconv.Quote(arg))
+		}
+		endpoint = i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(argv, " ")})
+		hosts = list(def.AllowedHosts)
+	}
+	work := i18n.T(lang, "assistant-mcp_sources.card_no")
+	if def.WorkComputers {
+		work = i18n.T(lang, "assistant-mcp_sources.card_yes")
+	}
+	text := i18n.T(lang, "assistant-mcp_sources.card", i18n.Args{"id": def.ID, "endpoint": endpoint, "hosts": hosts,
+		"enter": list(enter), "keep": list(keep), "read_only": list(def.ReadOnlyTools), "work": work, "roles": list(roles.Added[def.ID])})
+	if pending {
+		text += "\n" + i18n.T(lang, "assistant-mcp_sources.card_discover", i18n.Args{"roles": list(roles.OnDiscovery[def.ID])})
+	}
+	return text
+}
+
 func fieldKey(id, kind, name string) string { return id + "." + kind + "." + name }
 
-func secretFields(id, kind string, names, old []string) []proto.Field {
-	fields := make([]proto.Field, 0, len(names))
+func secretFields(id, kind string, names, old []string) (fields []proto.Field, kept []string) {
 	for _, name := range names {
-		fields = append(fields, proto.Field{Key: fieldKey(id, kind, name), Label: id + " · " + name,
-			Secret: true, Optional: slices.Contains(old, name)})
+		label := id + " · " + name
+		if slices.Contains(old, name) {
+			kept = append(kept, label)
+		} else {
+			fields = append(fields, proto.Field{Key: fieldKey(id, kind, name), Label: label, Secret: true})
+		}
 	}
-	return fields
+	return fields, kept
 }
 
 func (d *Domain) save(ctx context.Context, st Store, edits []edit, report proposal, card string, answers map[string]string) (string, error) {
@@ -452,7 +530,10 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 		if e.next.ID != "" {
 			b := byID[change.ID]
 			if !b.Approved() {
-				b.ToolCatalog, b.SealedEnv, b.SealedHeaders = "", "", ""
+				b.ToolCatalog = ""
+			}
+			if !b.Approved() || !e.reusesSecrets() {
+				b.SealedEnv, b.SealedHeaders = "", ""
 			}
 			change.Catalog = b.ToolCatalog
 			var err error
@@ -479,10 +560,11 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 		}
 		changes = append(changes, change)
 	}
-	report.Roles, err = d.effects(ctx, rows, changes)
+	roles, err := d.effects(ctx, rows, changes, nil)
 	if err != nil {
 		return "", err
 	}
+	report.Roles = roles.Diff
 	if err := st.SaveExtensionSources(ctx, changes, card); err != nil {
 		if errors.Is(err, db.ErrBrickChanged) {
 			return "", approvalops.ErrStale

@@ -85,7 +85,7 @@ func newBroker(t *testing.T) *brokerRig {
 		},
 		Seal: box.Seal, Open: box.Open, Connector: func(id string) bool { return id == "installed" },
 		CardLive: func(string) bool { return true },
-		Effects:  func(context.Context, []Tool, []Tool) (json.RawMessage, error) { return nil, nil },
+		Effects:  func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error) { return RoleChanges{}, nil },
 		Language: func(context.Context) i18n.Lang { return i18n.En },
 		Changed:  func() { r.changes.Add(1) },
 		Now:      func() time.Time { return time.Unix(0, r.stamp.Load()) },
@@ -235,6 +235,112 @@ func TestSourceDocumentSetKeepsUnchangedSecretGrants(t *testing.T) {
 	}
 	if res := r.settings("set", demo, nil); res.IsError || len(r.cards) != 4 || len(r.cards[3].ix.Fields) != 1 {
 		t.Fatalf("single-source set lost secret rotation: %+v cards=%d", res, len(r.cards))
+	}
+}
+
+func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
+	t.Parallel()
+	old := httptest.NewServer(http.HandlerFunc((&upstream{}).serve))
+	defer old.Close()
+	var received atomic.Value
+	newSite := &upstream{}
+	next := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Store(r.Header.Get("Authorization"))
+		newSite.serve(w, r)
+	}))
+	defer next.Close()
+	r := newBroker(t)
+	r.broker.deps.Effects = func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error) {
+		return RoleChanges{Added: map[string][]string{"demo": {"work_node"}}, OnDiscovery: map[string][]string{"demo": {"worker", "work_node"}}}, nil
+	}
+	def := definition{ID: "demo", Transport: streamableHTTP, URL: old.URL, SecretHeaders: []string{"Authorization"}}
+	const key = "demo.header.Authorization"
+	r.add(def, map[string]string{key: "demo-original"})
+	if summary := r.cards[0].ix.Summary; !strings.Contains(summary, "Streamable HTTP URL: "+old.URL) || strings.Contains(summary, "demo-original") {
+		t.Fatalf("initial approval summary did not show the URL safely: %q", summary)
+	}
+	def.URL, def.WorkComputers, def.ReadOnlyTools = next.URL, true, []string{"get-item"}
+	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 2 {
+		t.Fatalf("replacement stage: %+v", res)
+	}
+	ix := r.cards[1].ix
+	for _, line := range []string{"MCP source demo", "Streamable HTTP URL: " + next.URL, "Allowed hosts: the Streamable HTTP URL above",
+		"Secrets to enter: demo · Authorization", "Secrets kept: none", "Read-only tools: get-item", "Work computers: enabled",
+		"Roles gaining known tools: work_node", "Roles with grants for matching tools after discovery: worker, work_node"} {
+		if !strings.Contains(ix.Summary, line) {
+			t.Errorf("approval summary missing %q: %q", line, ix.Summary)
+		}
+	}
+	if ix.ToolName != approvalops.LauncherTool || !ix.Private || len(ix.Fields) != 1 || !ix.Fields[0].Secret || ix.Fields[0].Optional || strings.Contains(ix.Summary, "demo-original") {
+		t.Fatalf("replacement did not require masked input: %+v", ix.Fields)
+	}
+	if _, err := r.allow(nil); err == nil || newSite.starts.Load() != 0 || received.Load() != nil {
+		t.Fatalf("replacement received credentials without a fresh value: starts=%d err=%v", newSite.starts.Load(), err)
+	}
+	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+	if err != nil || row.Revision != 1 || !row.Approved() || !strings.Contains(row.Body, old.URL) {
+		t.Fatalf("failed replacement interrupted the active source: revision=%d err=%v", row.Revision, err)
+	}
+	if _, err := r.allow(map[string]string{key: "demo-replacement"}); err != nil || received.Load() != "demo-replacement" {
+		t.Fatalf("freshly approved replacement was not used: starts=%d err=%v", newSite.starts.Load(), err)
+	}
+	def.ReadOnlyTools = nil
+	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 3 {
+		t.Fatalf("read-only change stage: %+v", res)
+	}
+	ix = r.cards[2].ix
+	if len(ix.Fields) != 0 || !strings.Contains(ix.Summary, "Secrets kept: demo · Authorization") {
+		t.Fatalf("same destination could not keep its grant: %q", ix.Summary)
+	}
+}
+
+func TestStdioSourceApprovalRequiresFreshSecretsForCommandOrNewHost(t *testing.T) {
+	t.Parallel()
+	for _, change := range []struct {
+		name, line string
+		edit       func(*definition)
+	}{
+		{"command", `Command: "/bin/demo" "--other"`, func(d *definition) { d.Command = []string{"/bin/demo", "--other"} }},
+		{"host", "Allowed hosts: api.example.com, other.example.com", func(d *definition) { d.AllowedHosts = append(d.AllowedHosts, "other.example.com") }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			r := newBroker(t)
+			def := definition{ID: "demo", Transport: stdio, Command: []string{"/bin/demo"}, AllowedHosts: []string{"api.example.com"}, SecretEnv: []string{"DEMO_TOKEN"}}
+			if err := def.check(r.broker.deps.Connector); err != nil {
+				t.Fatal(err)
+			}
+			row, err := r.db.CommitExtensionBrick(t.Context(), db.BrickSource, def.ID, jsonString(def), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant, err := r.broker.deps.Seal(`{"DEMO_TOKEN":"demo-original"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.db.Exec(t.Context(), `UPDATE extension_bricks SET sealed_env = $1 WHERE kind = 'source' AND id = 'demo'`, grant); err != nil {
+				t.Fatal(err)
+			}
+			launched := false
+			r.broker.deps.Runner = runnerFunc(func(context.Context, Launch) (io.ReadWriteCloser, error) {
+				launched = true
+				return nil, errors.New("demo sandbox unavailable")
+			})
+			change.edit(&def)
+			if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 1 {
+				t.Fatalf("stdio replacement stage: %+v", res)
+			}
+			ix := r.cards[0].ix
+			if !strings.Contains(ix.Summary, change.line) || len(ix.Fields) != 1 || !ix.Fields[0].Secret || ix.Fields[0].Optional {
+				t.Fatalf("stdio destination approval: %q, fields=%+v", ix.Summary, ix.Fields)
+			}
+			if _, err := r.allow(nil); err == nil || launched {
+				t.Fatalf("stdio replacement received stored credentials: launched=%t err=%v", launched, err)
+			}
+			still, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			if err != nil || still.Revision != row.Revision || still.Body != row.Body {
+				t.Fatalf("stdio active revision changed after refusing the edit: %v", err)
+			}
+		})
 	}
 }
 
