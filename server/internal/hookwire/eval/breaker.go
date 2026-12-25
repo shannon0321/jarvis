@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// A rule that fails breakerFailures times in a row within breakerWindow is paused: it runs no more until it is edited
-// or the process starts again, and a stored one stays paused until the owner resumes it.
+// A rule that fails breakerFailures times in a row within breakerWindow is paused: it runs no more in this process
+// until it is edited, and a stored one the store keeps paused until the owner resumes it.
 const (
 	breakerFailures = 5
 	breakerWindow   = time.Minute
