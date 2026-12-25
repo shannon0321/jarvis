@@ -202,7 +202,7 @@ function RecapChip({ items }: { items: Item[] }) {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={items.length > 1 ? t("chat-lines.recap_open_many", { count: items.length }) : t("chat-lines.recap_open")}
-        className="flex w-fit max-w-full items-center gap-1.5 rounded-full bg-inset px-3 py-1 text-[12px] whitespace-nowrap text-ink-2 shadow-hairline transition-colors hover:bg-hover-2"
+        className="touch-hit flex w-fit max-w-full items-center gap-1.5 rounded-full bg-inset px-3 py-1 text-[12px] whitespace-nowrap text-ink-2 shadow-hairline transition-colors hover:bg-hover-2"
       >
         <Icon name="retry" size={12} className="shrink-0 text-accent" />
         {t("chat-lines.recap")}

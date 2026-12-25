@@ -12,8 +12,8 @@ export function SidebarButton() {
   const label = t("chat-chatview.sidebar");
   return <>
     {!usePhonePage()?.under && <span className="relative flex shrink-0 max-sm:z-1 lg:hidden">
-      <IconButton icon="sidebar" nav label={waiting ? t("shellswitch.waiting_label", { label, count: waiting }) : label} onClick={showSidebar} className="max-sm:-ml-2 max-sm:size-11!" />
-      {waiting > 0 && <span aria-hidden data-sidebar-waiting className="pointer-events-none absolute -top-1 -right-1 max-sm:top-1 max-sm:right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums">{waiting}</span>}
+      <IconButton icon="sidebar" nav label={waiting ? t("shellswitch.waiting_label", { label, count: waiting }) : label} onClick={showSidebar} className="max-sm:-ml-2 max-sm:size-11! max-sm:focus-ring-inset" />
+      {waiting > 0 && <span aria-hidden data-sidebar-waiting className="pointer-events-none absolute -top-1 -right-1 max-sm:top-1.5 max-sm:right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums ring-2 ring-page">{waiting}</span>}
     </span>}
     <BackButton />
   </>;

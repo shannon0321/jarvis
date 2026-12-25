@@ -26,7 +26,7 @@ export function GoalBar({ goal }: { goal: GoalInfo }) {
         title={t("agent-goal.chip_title", { status, headline })}
         data-goal-bar={goal.status}
         className={cx(
-          "flex w-full min-w-0 shrink-0 items-center gap-2 rounded-[8px] border bg-field px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
+          "touch-hit flex w-full min-w-0 shrink-0 pointer-coarse:my-0.5 items-center gap-2 rounded-[8px] border bg-field px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
           held ? "border-red/40" : "border-line",
         )}
       >

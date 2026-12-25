@@ -13,6 +13,7 @@ const finePointer = vi.hoisted(() => {
   const resizeObservers = new Set<{ cb: ResizeObserverCallback; targets: Set<Element> }>();
   const state = {
     matches: true,
+    phone: false,
     set(matches: boolean) {
       state.matches = matches;
       for (const l of [...listeners]) l();
@@ -30,7 +31,7 @@ const finePointer = vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
   g.matchMedia = (query: string) => ({
     get matches() {
-      return query === "(any-pointer: fine)" ? state.matches : true;
+      return query === "(any-pointer: fine)" ? state.matches : query === "(max-width: 767px)" ? state.phone : true;
     },
     addEventListener(_type: string, l: () => void) { listeners.add(l); },
     removeEventListener(_type: string, l: () => void) { listeners.delete(l); },
@@ -78,6 +79,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   finePointer.matches = true;
+  finePointer.phone = false;
   act(() => root.unmount());
   finePointer.clearResizeObservers();
   host.remove();
@@ -116,6 +118,20 @@ describe("NavRail", () => {
     act(() => root.render(<NavRail ticks={[tick(1), tick(2)]} scroller={overlay} onJump={() => {}} reset="example/overlay" />));
     await settle();
     expect(host.querySelector<HTMLElement>("[data-nav-rail]")!.style.right).toBe(`${M.edgeGap}px`);
+  });
+
+  it("draws none on a phone, even with a mouse, and leaves the words their margin", async () => {
+    finePointer.phone = true;
+    const sc = scrollerWith(390, 700);
+    Object.defineProperty(sc, "offsetWidth", { value: 390 });
+    const content = document.createElement("div");
+    content.dataset.chatContent = "";
+    Object.defineProperty(content, "clientWidth", { value: 390 });
+    sc.append(content);
+    act(() => root.render(<NavRail ticks={[tick(1), tick(2), tick(3)]} scroller={sc} onJump={() => {}} reset="example/phone" />));
+    await settle();
+    expect(host.querySelector("[data-nav-rail]")).toBeNull();
+    expect(sc.style.getPropertyValue("--chat-nav-clearance")).toBe("");
   });
 
   it("rearms a frame cancelled by StrictMode's initial effect replay", async () => {

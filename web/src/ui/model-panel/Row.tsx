@@ -197,7 +197,7 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
         )}
       </div>
       {!saved && second && !(dense && describes) && (keepSecond || idLine !== "always") && (
-        <div title={second} className={cx("min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2", describes && "max-w-[30ch]", !keepSecond && idLine === "touch" && "[@media(hover:none)]:hidden")}>
+        <div title={second} className={cx("min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2", describes && "max-w-[30ch] max-[480px]:max-w-none", !keepSecond && idLine === "touch" && "[@media(hover:none)]:hidden")}>
           {second}
         </div>
       )}

@@ -6,8 +6,8 @@ import { t } from "../../i18n";
 import type { VoiceOffer } from "./voice/VoiceParts";
 
 const TOOL = "touch-hit flex size-8 shrink-0 items-center justify-center rounded-[9px] border border-transparent transition-[background-color,color,scale,transform] duration-150 ease-(--ease-out-strong) hover:bg-hover hover:text-ink active:scale-[0.94] aria-expanded:bg-hover-2 aria-expanded:text-ink motion-reduce:transition-none";
-const GO = "touch-hit relative flex size-8 shrink-0 items-center justify-center rounded-[10px] shadow-2xs transition-[background-color,color,opacity,scale,transform,filter] duration-(--dur-state) ease-(--ease-out-strong) enabled:active:scale-[0.94] motion-reduce:transition-none";
-const SEND = "bg-accent text-[#faf9f5] enabled:hover:brightness-105 disabled:bg-ink/12 disabled:text-ink-3";
+const GO = "touch-hit relative flex size-8 shrink-0 items-center justify-center rounded-[10px] transition-[background-color,color,opacity,scale,transform] duration-(--dur-state) ease-(--ease-out-strong) enabled:active:scale-[0.94] motion-reduce:transition-none";
+const SEND = "bg-accent text-[#faf9f5] enabled:hover:opacity-90 disabled:bg-ink/12 disabled:text-ink-3";
 const STOP = "bg-ink text-page enabled:hover:opacity-90";
 const ROUND = "touch-hit flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-ink text-surface transition-[opacity,scale,transform] duration-150 ease-(--ease-out-strong) enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40 motion-reduce:transition-none";
 
@@ -120,10 +120,10 @@ export function ComposerActions({ voice, roundVoice, editingPrompt, onStop, send
           onClick={blocked.onClick}
           disabled={!blocked.onClick}
           className={blocked.onNudge ? cx(TOOL, "bg-ink/12 text-ink-3")
-            : "touch-hit flex h-8 max-w-[60%] shrink-0 items-center gap-1 rounded-[10px] bg-ink px-3 text-[12px] font-medium whitespace-nowrap text-surface transition-[opacity,scale,transform] duration-150 ease-(--ease-out-strong) enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40 motion-reduce:transition-none"}
+            : "touch-hit flex h-8 max-w-[60%] shrink-0 items-center gap-1 rounded-[10px] bg-ink px-3 text-[12px] font-medium whitespace-nowrap text-surface transition-[opacity,scale,transform] duration-150 ease-(--ease-out-strong) enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:bg-ink/12 disabled:text-ink-3 motion-reduce:transition-none"}
           style={{ animation: nudge ? "nudge-x 420ms ease-out both" : "pop-in 180ms var(--ease-out-strong) both" }}
         >
-          {blocked.onNudge ? <Icon name="arrowUp" size={16} /> : <><span className="truncate">{blocked.label}</span><Icon name="chevronRight" size={11} className="shrink-0" /></>}
+          {blocked.onNudge ? <Icon name="arrowUp" size={16} /> : <><span className="truncate">{blocked.label}</span>{blocked.onClick && <Icon name="chevronRight" size={11} className="shrink-0" />}</>}
         </button>
       ) : (
         <SendStop key="go" onStop={onStop} sending={sending} stopping={stopping} steer={steer} canSend={canSend} onSend={onSend} />

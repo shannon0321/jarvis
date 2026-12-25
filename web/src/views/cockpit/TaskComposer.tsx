@@ -91,7 +91,7 @@ export function TaskComposer({ todo }: { todo: Todo }) {
           }}
           className="block w-full resize-none bg-transparent p-0 text-[length:var(--chat-body)] leading-6 text-ink outline-none placeholder:text-ink-3" />
         <button type="button" aria-label={t("chat-composer.send")} title={t("chat-composer.send")} disabled={!says || Boolean(offline)} onClick={send}
-          className="touch-hit !absolute right-2 bottom-1.5 flex size-8 items-center justify-center rounded-[10px] bg-accent text-[#faf9f5] shadow-2xs transition-[background-color,scale,filter] duration-150 ease-(--ease-out-strong) enabled:hover:brightness-105 enabled:active:scale-[0.94] disabled:bg-ink/12 disabled:text-ink-3 motion-reduce:transition-none">
+          className="touch-hit !absolute right-2 bottom-1.5 flex size-8 items-center justify-center rounded-[10px] bg-accent text-[#faf9f5] transition-[background-color,scale,opacity] duration-150 ease-(--ease-out-strong) enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:bg-ink/12 disabled:text-ink-3 motion-reduce:transition-none">
           <Icon name="arrowUp" size={16} />
         </button>
       </div>

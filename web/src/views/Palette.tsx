@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { credentialOwner, subscribeCredentialOwner, enc, api } from "../lib/api";
 import { machineWithHub } from "../lib/mesh";
 import { createPortal } from "react-dom";
-import { ago, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortPath, stateOf, tabLabel } from "../lib/format";
+import { ago, baseName, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortPath, stateOf, tabLabel } from "../lib/format";
 import { inMadeUpFolder, placeWords as sessionPlace } from "../lib/session-place";
 import { useHerdrTabName } from "../lib/agents-display";
 import { contextCommands, parseQuery, openPaletteWith, setPaletteQuery, usePalette, type PaletteCommand } from "../lib/palette";
@@ -354,38 +354,43 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       <div ref={card} role="dialog" aria-modal="true" tabIndex={-1} data-shortcut-layer={open || undefined} aria-label={label} className={page ? "flex min-h-0 flex-1 flex-col outline-none" : "w-full max-w-[560px] overflow-hidden rounded-[14px] bg-surface shadow-overlay outline-none max-lg:flex max-lg:max-h-full max-lg:flex-col"} style={page ? undefined : { animation: `slide-up 200ms ${EASE} both` }}>
         {/* on the way out it shows what it showed when open: closed, the lists below come back empty */}
         {open ? (kept.current = <>
-        <label className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
-          {page ? <BackButton to={page.name} onBack={onClose} /> : <Icon name="search" size={15} className="text-ink-3" />}
-          <input
-            ref={input}
-            role="combobox"
-            aria-label={label}
-            aria-autocomplete="list"
-            aria-expanded={shown.length > 0}
-            aria-controls={shown.length > 0 ? listId : undefined}
-            aria-activedescendant={shown[active] ? optionId(active) : undefined}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (composing(e.nativeEvent)) {
-                if (e.key === "Escape") e.stopPropagation(); // it ends the input method's word, not the palette
-                return;
-              }
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                if (shown.length) setActive(active < 0 ? (e.key === "ArrowDown" ? 0 : shown.length - 1) : (active + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length);
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                const row = shown[active];
-                if (row?.kind === "file" && (e.metaKey || e.ctrlKey)) {
-                  onClose();
-                  void copyFileMention(row);
-                } else if (row) pick(row);
-              }
-            }}
-            placeholder={command ? t("palette.command_placeholder") : files.ctx ? t("files-find.searching_placeholder") : t("palette.search_placeholder")}
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
-          />
+        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
+          {page && <BackButton to={page.name} onBack={onClose} />}
+          {/* a press on the magnifier or beside the words writes here; the buttons after it are their own */}
+          <label className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch">
+            {!page && <Icon name="search" size={15} className="text-ink-3" />}
+            <input
+              ref={input}
+              role="combobox"
+              aria-label={label}
+              aria-autocomplete="list"
+              aria-expanded={shown.length > 0}
+              aria-controls={shown.length > 0 ? listId : undefined}
+              aria-activedescendant={shown[active] ? optionId(active) : undefined}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (composing(e.nativeEvent)) {
+                  if (e.key === "Escape") e.stopPropagation(); // it ends the input method's word, not the palette
+                  return;
+                }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  if (shown.length) setActive(active < 0 ? (e.key === "ArrowDown" ? 0 : shown.length - 1) : (active + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length);
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  const row = shown[active];
+                  if (row?.kind === "file" && (e.metaKey || e.ctrlKey)) {
+                    onClose();
+                    void copyFileMention(row);
+                  } else if (row) pick(row);
+                }
+              }}
+              placeholder={command ? t("palette.command_placeholder") : files.ctx ? t("files-find.searching_placeholder") : t("palette.search_placeholder")}
+              className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
+            />
+          </label>
+          {q && <IconButton icon="x" iconSize={13} size={24} label={t("ui-searchfield.clear")} onClick={() => { setQ(""); input.current?.focus({ preventScroll: true }); }} />}
           {/* the Agents list's filter choices, written into the query as its operators (#6589) */}
           {!command && <AgentConditions query={text} onQuery={(next) => setQ(next && `${next} `)} search={agentSearch} want={saved.retry} sessions={sessions} onDone={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <IconButton icon="book" label={t("palette.saved_searches")} disabled={!saved.module || !saved.model} onClick={() => manage()} />}
@@ -393,9 +398,9 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
           <span className="contents [@media(pointer:coarse)]:hidden">
             <Kbd>Esc</Kbd>
           </span>
-        </label>
+        </div>
         <div ref={list} className={cx("relative overflow-y-auto p-1.5", page ? "min-h-0 flex-1" : "max-h-[52vh]")} onMouseLeave={() => {}}>
-          <span aria-hidden className="pointer-events-none absolute inset-x-1.5 rounded-[8px] bg-side-on" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `top 180ms ${EASE}, height 180ms ${EASE}` }} />
+          <span aria-hidden className="pointer-events-none absolute inset-x-1.5 rounded-[8px] bg-side-on shadow-(--side-on-edge)" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `top 180ms ${EASE}, height 180ms ${EASE}` }} />
           {shown.length > 0 && (
           <div role="listbox" id={listId} aria-label={label}>
           {sections(shown.map((r, i): Section => {
@@ -489,10 +494,12 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
             }
             const h = r.hit;
             const st = stateOf(h.s);
-            // an Agent says where it runs, or in a folder made up for it where it works, as its own page does
+            // an Agent says where it runs, or in a folder made up for it where it works, as its own page does; its folder's
+            // path follows, unless the space or the tab (in the line or as the title) already says its last name
             const cli = sessionTitleDetail(h.s, preferTab), computer = machineWithHub(h.s.machine_id, machines);
             const tab = sessionDisplayTab(h.s, preferTab) ? "" : tabLabel(h.s);
-            const meta = [cli, ...inMadeUpFolder(h.s) ? [sessionPlace(h.s, computer)] : [[computer, h.s.space_name, tab].filter(Boolean).join(" › "), shortPath(h.s.cwd)]].filter(Boolean).join(" · ");
+            const path = shortPath(h.s.cwd), named = [h.s.space_name, tabLabel(h.s)].includes(baseName(path));
+            const meta = [cli, ...inMadeUpFolder(h.s) ? [sessionPlace(h.s, computer)] : [[computer, h.s.space_name, tab].filter(Boolean).join(" › "), named ? "" : path]].filter(Boolean).join(" · ");
             return {
               key: h.key,
               heading: sessionsHeading,

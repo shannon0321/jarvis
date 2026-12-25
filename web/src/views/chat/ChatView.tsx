@@ -224,7 +224,8 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
                       </div>
                     )}
                     {picker && pickParts.Bar && <pickParts.Bar pick={picker} chat={forwardFrom} onEnd={endPick} />}
-                    <ChatComposerSlot
+                    {/* a conversation that is not found has nothing to write to: the notice over it has the ways on */}
+                    {!notFound && <ChatComposerSlot
                       mid={mid} sid={sid} session={session} isMain={isMain}
                       access={{
                         offline: offlineLine, recovering, disabled: chat.composerDisabled, blocked: composerBlocked,
@@ -232,7 +233,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
                       }}
                       voiceOffer={voiceEntry.offer} turn={turn} composer={composer} edits={messageActions} focus={focus}
                       sending={pending.length > 0} onSend={send} openTerminal={openTerminal} hidden={voiceState === "live" || Boolean(picker)}
-                    />
+                    />}
                   </>
                 }
               >

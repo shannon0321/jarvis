@@ -21,6 +21,8 @@ const captured = vi.hoisted(() => ({
   loading: false,
   /** Set: the hub could not say what this chat is (useRuntimeSession's notice, no row). */
   noDetails: "",
+  /** Set: the hub has no such conversation, and this browser has nothing of it. */
+  gone: false,
   /** The manager a link tapped in the chat opens what it opens as (useLinkManager under ChatView). */
   linkManager: undefined as string | undefined,
 }));
@@ -54,6 +56,7 @@ vi.mock("../../lib/runtime-session", async (importOriginal) => {
     ...real,
     useRuntimeSession: (...args: Parameters<typeof real.useRuntimeSession>) => {
       const found = real.useRuntimeSession(...args);
+      if (captured.gone) return { session: undefined, detail: { loading: false, error: "gone", missing: true, legacy: false }, retry: () => {}, known: false, recovering: false };
       return captured.noDetails ? { session: undefined, detail: { loading: false, error: captured.noDetails, missing: false, legacy: true }, retry: () => {} } : found;
     },
   };
@@ -318,5 +321,19 @@ describe("ChatView opening line over an empty chat (#2450)", () => {
     } finally {
       captured.noDetails = "";
     }
+  });
+});
+
+describe("ChatView of a conversation that is not found", () => {
+  it("draws no message box under it: the notice and its ways on are all there is", () => {
+    captured.gone = true;
+    try {
+      const html = renderToStaticMarkup(<ChatView mid="hub" sid="c1" />);
+      expect(html).toContain(t("chat-chatview.not_found_title"));
+      expect(html).not.toContain('data-testid="composer"');
+    } finally {
+      captured.gone = false;
+    }
+    expect(renderToStaticMarkup(<ChatView mid="hub" sid="c1" />)).toContain('data-testid="composer"');
   });
 });

@@ -327,7 +327,7 @@ export const Composer = memo(function Composer({
             "relative flex flex-col gap-1.5 rounded-[16px] border border-line bg-float px-2.5 py-2 transition-[background-color,border-color,box-shadow,translate,transform] duration-200 ease-(--ease-out-strong) motion-reduce:transition-none",
             dragging
               ? "border-accent shadow-[0_0_0_2px_var(--accent),var(--shadow-float)]"
-              : "shadow-2xs focus-within:border-line-strong focus-within:bg-surface",
+              : "focus-within:border-line-strong focus-within:bg-surface",
           )}
         >
           {editingLast && (

@@ -172,3 +172,27 @@ describe("recent conversations", () => {
     expect(html).toMatch(/回到上一个对话<span[^>]*>Release notes<\/span>/);
   });
 });
+
+describe("the header and a row's second line", () => {
+  const agent = (sid: string, folder: string, names: Partial<Session> = {}): Session =>
+    ({ machine_id: "m1", session_id: sid, title: `Title ${sid}`, cwd: `/home/user/code/${folder}`, status: "idle", state: "idle", updated_at: "2026-01-02T03:04:00Z", ...names });
+  beforeEach(() => Object.assign(getState(), { sessions: { m1: [agent("a", "weather", { space_name: "weather" }), agent("b", "notes", { space_name: "work", slot_name: "notes" }),
+    agent("c", "collector/web", { space_name: "collector", slot_name: "Build" }), agent("d", "orders")] } }));
+  afterEach(() => Object.assign(getState(), { sessions: {} }));
+
+  it("says a folder once: its path goes only where the space or the tab is named after its last folder", () => {
+    const html = render("");
+    expect(html).not.toContain("~/code/weather");
+    expect(html).not.toContain("~/code/notes");
+    expect(html).toContain("~/code/collector/web");
+    expect(html).toContain("~/code/orders");
+  });
+
+  it("offers 清除 only with something typed, and keeps the field's buttons out of its label", () => {
+    expect(render("")).not.toContain('aria-label="清除"');
+    const html = render("widget");
+    expect(html).toContain('aria-label="清除"');
+    for (const [label] of html.matchAll(/<label[^>]*>.*?<\/label>/gs)) expect(label).not.toContain("<button");
+    expect(html).toMatch(/<label[^>]*>.*?role="combobox".*?<\/label>/s);
+  });
+});

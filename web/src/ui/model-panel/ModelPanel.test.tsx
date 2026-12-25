@@ -25,12 +25,13 @@ const { ModelPanel } = await import("./ModelPanel");
 const { panelStoreKey } = await import("./store");
 const backStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
 const media = vi.hoisted(() => {
-  const m = { narrow: true, phone: false };
+  const m = { narrow: true, phone: false, full: false };
   // a precise pointer; the widths are read live (lib/viewport.ts keeps one list per query)
   backStubs.matchMedia = (q: string) => ({
     get matches() {
       if (q === "(max-width: 1023px)") return m.narrow;
       if (q === "(max-width: 767px)") return m.phone;
+      if (q === "(max-width: 479px)") return m.full;
       return q === "(any-pointer: fine)";
     },
     media: q,
@@ -1007,6 +1008,7 @@ describe("back", () => {
   beforeEach(() => {
     media.narrow = true;
     media.phone = false;
+    media.full = false;
     localStorage.clear();
     navigatedBack.length = 0;
     anchor = document.createElement("button");
@@ -1156,6 +1158,18 @@ describe("back", () => {
       expect(navigatedBack).toEqual([]);
       await settle();
       expect(navigatedBack).toEqual([{ to: "/settings?tab=models#settings-providers", depth: 0 }]);
+    });
+
+    it("spans a narrow phone, the same edge each side, instead of standing by its pill", async () => {
+      vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(242, 650, 80, 24));
+      media.phone = true;
+      await mount();
+      expect(panel()!.style.left).toBe("322px"); // by the pill's right edge (jsdom draws it 0 wide)
+      act(() => root.render(null));
+      media.full = true;
+      await mount();
+      expect(panel()!.style.left).toBe("8px");
+      expect(panel()!.style.width).toBe("calc(100vw - 16px)");
     });
 
     it("adds no entry on a wide screen, where Configure models goes at once", async () => {

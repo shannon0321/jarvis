@@ -244,7 +244,7 @@ export function UsagePopover({
             disabled={refreshing}
             aria-busy={refreshing || undefined}
             onClick={refreshAccounts}
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-3 transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] disabled:opacity-60"
+            className="touch-hit inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-3 transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] disabled:opacity-60"
           >
             <RefreshMark busy={refreshing} size={14} />
           </TooltipTrigger>
@@ -519,7 +519,7 @@ function PinButton({ a, pinned, tooltip }: { a: UsageAccount; pinned: boolean; t
       aria-label={pinned ? tr("usage.unpin_account", { name: a.name }) : tr("usage.pin_account", { name: a.name })}
       onClick={() => togglePinnedUsageAccount(a.id)}
       className={cx(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-chip transition-[background-color,color,transform] duration-150 active:scale-[0.94]",
+        "touch-hit inline-flex size-6 shrink-0 items-center justify-center rounded-chip transition-[background-color,color,transform] duration-150 active:scale-[0.94]",
         pinned ? "bg-hover/80 text-accent-ink" : "text-ink-3/75 hover:bg-hover hover:text-ink",
       )}
     >
@@ -589,7 +589,7 @@ function ProviderTimeline({ accounts, now }: { accounts: UsageAccount[]; now: nu
   return (
     <div data-usage-timeline className="@container/usage-timeline border-t border-line/50 pt-2">
       <Disclosure>
-        <DisclosureTrigger className="group/timeline flex w-full items-center justify-between gap-2 py-0.5 text-submeta font-medium text-ink-3 select-none transition-colors duration-150 hover:text-ink">
+        <DisclosureTrigger className="group/timeline touch-hit flex w-full items-center justify-between gap-2 py-0.5 text-submeta font-medium text-ink-3 select-none transition-colors duration-150 hover:text-ink">
           <span className="inline-flex items-center gap-1.5">
             <Icon name="clock" size={12} className="shrink-0 text-ink-3" />
             <span>{tr("usage.timeline_title")}</span>

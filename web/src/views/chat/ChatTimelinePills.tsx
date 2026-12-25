@@ -28,7 +28,7 @@ export function ReturnPill({ open, onClick }: { open: boolean; onClick: () => vo
           type="button"
           onClick={onClick}
           data-search-return
-          className="touch-hit flex h-8 items-center gap-1.5 rounded-full bg-float px-3 py-1.5 text-label leading-none font-medium whitespace-nowrap text-ink shadow-float transition-[background-color,box-shadow,translate,scale,transform] duration-200 ease-(--ease-out-strong) hover:-translate-y-0.5 hover:bg-surface active:translate-y-0 active:scale-[0.97] motion-reduce:hover:translate-y-0"
+          className="touch-hit flex h-8 items-center gap-1.5 rounded-full bg-float px-3 py-1.5 text-label leading-none font-medium whitespace-nowrap text-ink shadow-float transition-[background-color,box-shadow,scale,transform] duration-200 ease-(--ease-out-strong) hover:bg-surface active:scale-[0.97]"
         >
           <Icon name="arrowLeft" size={14} className="shrink-0" />
           <span className="translate-y-[0.5px]">{t("chat-chatview.search_return")}</span>
@@ -53,7 +53,7 @@ export function JumpPill({ open, label, onClick, inline }: { open: boolean; labe
           onClick={onClick}
           aria-label={shownLabel}
           data-jump-pill
-          className="touch-hit flex h-8 items-center gap-1.5 rounded-full bg-float px-3 py-1.5 text-label leading-none font-medium whitespace-nowrap text-ink shadow-float transition-[background-color,box-shadow,translate,scale,transform] duration-200 ease-(--ease-out-strong) hover:-translate-y-0.5 hover:bg-surface active:translate-y-0 active:scale-[0.97] motion-reduce:hover:translate-y-0"
+          className="touch-hit flex h-8 items-center gap-1.5 rounded-full bg-float px-3 py-1.5 text-label leading-none font-medium whitespace-nowrap text-ink shadow-float transition-[background-color,box-shadow,scale,transform] duration-200 ease-(--ease-out-strong) hover:bg-surface active:scale-[0.97]"
         >
           <Icon name="arrowDown" size={14} className="shrink-0" />
           <span className="translate-y-[0.5px]">{shownLabel}</span>

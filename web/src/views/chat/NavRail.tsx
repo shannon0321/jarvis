@@ -2,7 +2,7 @@
 // cached content offsets are rebuilt on transcript/layout changes, never once per tick on a scroll frame.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activeNavRailOffset, navRailMark, NAV_RAIL_MIN_HEIGHT, planNavRailTicks, type NavRailTick } from "../../lib/nav-rail";
-import { useFinePointer } from "../../lib/viewport";
+import { PHONE, useFinePointer, useMedia } from "../../lib/viewport";
 import { NAV_RAIL_METRICS as M } from "../../lib/nav-rail-metrics";
 import { cx } from "../../ui/atoms";
 import { t } from "../../i18n";
@@ -66,7 +66,9 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
   onJump: (id: string) => void | Promise<void>;
   reset: string;
 }) {
-  const fine = useFinePointer();
+  // a mouse on a wider screen: a phone's margin has no room for the ticks, which stood beside the replies' words there
+  const fine = useFinePointer(), phone = useMedia(PHONE);
+  const shows = fine && !phone;
   const [height, setHeight] = useState(0);
   const [right, setRight] = useState(0);
   const [visible, setVisible] = useState(false);
@@ -128,7 +130,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
 
   const measure = useCallback(() => {
     frame.current = 0;
-    if (!scroller || !fine || !list.current.length) return;
+    if (!scroller || !shows || !list.current.length) return;
     if (!dirty.current && checkResize.current) {
       checkResize.current = false;
       const tail = lastTick.current;
@@ -179,7 +181,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
     }
     const index = activeNavRailOffset(offsets.current, scroller.scrollTop + M.activeOffset);
     setActive(index === null ? null : list.current[index]?.id ?? null);
-  }, [scroller, fine]);
+  }, [scroller, shows]);
 
   const schedule = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(measure);
@@ -192,7 +194,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
 
   const hasTicks = ticks.length > 0;
   useEffect(() => {
-    if (!scroller || !fine || !hasTicks) return;
+    if (!scroller || !shows || !hasTicks) return;
     const content = scroller.querySelector<HTMLElement>("[data-chat-content]") ?? scroller.firstElementChild;
     const parent = chatContent(scroller);
     const runObserver = () => {
@@ -277,7 +279,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
       if (frame.current) cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [scroller, fine, hasTicks, schedule, wake]);
+  }, [scroller, shows, hasTicks, schedule, wake]);
 
   useLayoutEffect(() => {
     hovered.current = focused.current = byHand.current = false;
@@ -298,7 +300,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
     checkResize.current = false;
     dirty.current = true;
     schedule();
-  }, [reset, fine, schedule]);
+  }, [reset, shows, schedule]);
 
   useEffect(() => () => {
     clearTimeout(idleTimer.current);
@@ -362,7 +364,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
   };
 
   // one message alone has nowhere to go
-  if (!fine || (total ?? ticks.length) < 2 || height < NAV_RAIL_MIN_HEIGHT) return null;
+  if (!shows || (total ?? ticks.length) < 2 || height < NAV_RAIL_MIN_HEIGHT) return null;
 
   return (
     <nav

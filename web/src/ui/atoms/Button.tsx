@@ -48,15 +48,17 @@ export function Button({
   /** The button, for a page that hands the focus back to it (not the link's: `href` draws an <a>). */
   ref?: React.Ref<HTMLButtonElement>;
 }) {
-  const base = cx("touch-hit inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 text-meta font-medium transition-[background-color,color,box-shadow,scale,transform,opacity,filter] duration-(--dur-touch) ease-out-strong", size === "sm" ? "h-7" : "h-8");
+  // one line, centred on its words alone; a label in a span keeps room below for its letters' tails, which a cut one
+  // would clip at leading-none
+  const base = cx("touch-hit inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 text-meta leading-none font-medium transition-[background-color,color,box-shadow,scale,transform,opacity] duration-(--dur-touch) ease-out-strong [&>span]:leading-snug", size === "sm" ? "h-7" : "h-8");
   if (href && !disabled && !busy) {
     // an <a> is never :enabled, so the link has its own hover / press
     const links: Record<BtnTone, string> = {
-      primary: "bg-ink text-page shadow-2xs hover:opacity-90",
-      accent: "bg-accent-ink text-page shadow-2xs hover:brightness-105",
+      primary: "bg-ink text-page hover:opacity-90",
+      accent: "bg-accent-ink text-page hover:opacity-90",
       secondary: "bg-field text-ink shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover-2 hover:shadow-[inset_0_0_0_1px_var(--line-strong)]",
       quiet: "text-ink-2 hover:bg-hover hover:text-ink",
-      danger: "bg-danger-fill text-white shadow-2xs hover:brightness-105",
+      danger: "bg-danger-fill text-white hover:opacity-90",
     };
     return (
       <a href={href} target="_blank" rel="noopener noreferrer" title={title} data-testid={testId} onClick={onClick} className={cx(base, "motion-safe:active:scale-[0.98]", links[tone], className)}>
@@ -66,11 +68,11 @@ export function Button({
     );
   }
   const tones: Record<BtnTone, string> = {
-    primary: "bg-ink text-page shadow-2xs enabled:hover:opacity-90",
-    accent: "bg-accent-ink text-page shadow-2xs enabled:hover:brightness-105",
+    primary: "bg-ink text-page enabled:hover:opacity-90",
+    accent: "bg-accent-ink text-page enabled:hover:opacity-90",
     secondary: "bg-field text-ink shadow-[inset_0_0_0_1px_var(--line)] enabled:hover:bg-hover-2 enabled:hover:shadow-[inset_0_0_0_1px_var(--line-strong)] dark:disabled:bg-transparent dark:disabled:text-ink-3 dark:disabled:shadow-none",
     quiet: "text-ink-2 enabled:hover:bg-hover enabled:hover:text-ink",
-    danger: "bg-danger-fill text-white shadow-2xs enabled:hover:brightness-105",
+    danger: "bg-danger-fill text-white enabled:hover:opacity-90",
   };
   return (
     <button

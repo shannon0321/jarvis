@@ -1,13 +1,14 @@
 // "Search in chat" (the chat's ⋯ menu, Android ChatSearchScreen, parity N26): searches what is loaded of the chat (words,
 // quoted contexts, thoughts, tool names, tool input and output, system events; the work the hub folded too, fetched while
-// the panel is open), the hits by category with the match marked; picking one closes the panel and goes to it (ChatView).
+// the panel is open), the hits by category with the match marked; picking one (a press, or ↑/↓ and Enter in the field)
+// closes the panel and goes to it (ChatView).
 // "Load earlier and keep searching" pages back through the history, up to 20 pages a go.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "../../lib/chat-search";
 import { groupHits, searchChat, snippetParts } from "../../lib/chat-search-match";
 import type { Item } from "../../lib/types";
 import { t } from "../../i18n";
-import { Button, Dialog, Spinner } from "../../ui/atoms";
+import { Button, cx, Dialog, IconButton, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Empty } from "../assistant/parts";
 import { composing } from "../../lib/send-history";
@@ -66,7 +67,28 @@ export function ChatSearch({
   const searching = applied !== query;
   // only while the panel shows: the query stays after a pick, and the chat keeps changing under it
   const results = useMemo(() => (open ? searchChat(items, applied) : NO_RESULTS), [open, items, applied]);
-  const groups = useMemo(() => groupHits(results.hits), [results.hits]);
+  // the hits as they are listed, by category. Each is known by its item, category and which of them it is there, so
+  // that more of the chat arriving keeps the chosen one
+  const groups = useMemo(() => {
+    const seen = new Map<string, number>();
+    let index = 0;
+    return groupHits(results.hits).map(([category, hits]) => ({
+      category,
+      rows: hits.map((hit) => {
+        const base = `${category}/${hit.itemId}`, nth = seen.get(base) ?? 0;
+        seen.set(base, nth + 1);
+        return { key: `${base}/${nth}`, hit, index: index++ };
+      }),
+    }));
+  }, [results.hits]);
+  const listed = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  // the hit Enter goes to: the first, until the arrows or the pointer choose another; new words start at the first
+  const [chosen, setChosen] = useState({ query: "", key: "" });
+  const active = listed.find((row) => chosen.query === applied && row.key === chosen.key) ?? listed[0];
+  const choose = (key: string) => setChosen({ query: applied, key });
+  const listId = useId();
+  const optionId = (index: number) => `${listId}-${index}`;
+  const field = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(false);
   const [pages, setPages] = useState(0);
@@ -130,26 +152,40 @@ export function ChatSearch({
   return (
     <Dialog open={open} onClose={onClose} title={t("chat-chatsearch.title")} width={640} footer={footer}>
       <div className="flex flex-col gap-2" data-chat-search>
-        <label className="flex min-w-0 items-center gap-2 rounded-control bg-field px-3 py-2">
-          <Icon name="search" size={14} className="shrink-0 text-ink-3" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => onQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || composing(e.nativeEvent)) return;
-              const first = results.hits[0];
-              if (first && !searching) {
-                e.preventDefault();
-                onPick(first);
-              }
-            }}
-            placeholder={t("chat-chatsearch.placeholder")}
-            aria-label={t("chat-chatsearch.placeholder")}
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
-          />
+        <div className={cx("flex min-w-0 items-center gap-2 rounded-control bg-field", query ? "pr-2" : "pr-3")}>
+          <label className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3">
+            <Icon name="search" size={14} className="shrink-0 text-ink-3" />
+            <input
+              ref={field}
+              autoFocus
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={listed.length > 0}
+              aria-controls={listed.length > 0 ? listId : undefined}
+              aria-activedescendant={active ? optionId(active.index) : undefined}
+              value={query}
+              onChange={(e) => onQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (composing(e.nativeEvent)) return;
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  if (!active) return;
+                  const next = listed[(active.index + (e.key === "ArrowDown" ? 1 : listed.length - 1)) % listed.length];
+                  choose(next.key);
+                  document.getElementById(optionId(next.index))?.scrollIntoView?.({ block: "nearest" });
+                } else if (e.key === "Enter" && active && !searching) {
+                  e.preventDefault();
+                  onPick(active.hit);
+                }
+              }}
+              placeholder={t("chat-chatsearch.placeholder")}
+              aria-label={t("chat-chatsearch.placeholder")}
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+            />
+          </label>
           {searching && <Spinner size={12} />}
-        </label>
+          {query && <IconButton icon="x" iconSize={12} size={22} label={t("ui-searchfield.clear")} onClick={() => { onQuery(""); field.current?.focus(); }} />}
+        </div>
         <div className="flex flex-col gap-0.5 px-1 text-[12px] text-ink-3">
           <span>{t("chat-chatsearch.summary", { hits: count, rounds })}</span>
           {results.truncated && <span>{t("chat-chatsearch.truncated")}</span>}
@@ -167,32 +203,37 @@ export function ChatSearch({
             </div>
           )}
         </div>
-        <div className="-mx-1 max-h-[52vh] overflow-y-auto px-1 max-sm:max-h-none" role="list">
+        <div className="-mx-1 max-h-[52vh] overflow-y-auto px-1 max-sm:max-h-none">
           {!searching && results.hits.length === 0 ? (
             <Empty icon="search" title={applied.trim() ? t("chat-chatsearch.no_hits") : t("chat-chatsearch.enter_keyword")}>
               {t("chat-chatsearch.scope")}
             </Empty>
-          ) : (
-            groups.map(([category, hits]) => (
-              <section key={category} className="flex flex-col gap-1 pb-3">
-                <h3 className="px-1 pt-1 text-[11.5px] font-semibold text-ink-3">{t(CATEGORY[category])}</h3>
-                {hits.map((hit, i) => (
-                  <button
-                    key={`${hit.itemId}/${i}`}
-                    type="button"
-                    role="listitem"
-                    onClick={() => onPick(hit)}
-                    className="flex w-full min-w-0 items-start gap-2 rounded-control px-2 py-2 text-left transition-colors hover:bg-hover"
-                    data-search-result={category}
-                  >
-                    <Icon name="search" size={13} className="mt-[3px] shrink-0 text-ink-3" />
-                    <span className="line-clamp-3 min-w-0 text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]">
-                      {snippetParts(hit).map(([text, match], k) => (match ? <mark key={k} className="rounded-[3px] bg-accent-tint text-ink">{text}</mark> : <span key={k}>{text}</span>))}
-                    </span>
-                  </button>
-                ))}
-              </section>
-            ))
+          ) : listed.length > 0 && (
+            <div id={listId} role="listbox" aria-label={t("chat-chatsearch.title")}>
+              {groups.map(({ category, rows }) => (
+                <div key={category} role="group" aria-labelledby={`${listId}-${category}`} className="flex flex-col gap-1 pb-3">
+                  <h3 id={`${listId}-${category}`} role="presentation" className="px-1 pt-1 text-[11.5px] font-semibold text-ink-3">{t(CATEGORY[category])}</h3>
+                  {rows.map(({ key, hit, index }) => (
+                    <button
+                      key={key}
+                      id={optionId(index)}
+                      type="button"
+                      role="option"
+                      aria-selected={key === active?.key}
+                      onMouseMove={() => key !== active?.key && choose(key)}
+                      onClick={() => onPick(hit)}
+                      className={cx("flex w-full min-w-0 scroll-mt-7 items-start gap-2 rounded-control px-2 py-2 text-left transition-colors", key === active?.key && "bg-hover")}
+                      data-search-result={category}
+                    >
+                      <Icon name="search" size={13} className="mt-[3px] shrink-0 text-ink-3" />
+                      <span className="line-clamp-3 min-w-0 text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]">
+                        {snippetParts(hit).map(([text, match], k) => (match ? <mark key={k} className="rounded-[3px] bg-accent-tint text-ink">{text}</mark> : <span key={k}>{text}</span>))}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
           )}
           <p className="px-1 py-2 text-[11.5px] leading-relaxed text-ink-3">{t("chat-chatsearch.footnote")}</p>
         </div>

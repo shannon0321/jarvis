@@ -11,6 +11,9 @@ const GAP = 6;
 const EDGE = 8;
 const COLUMNS_QUERY = "(min-width: 768px)";
 const COLUMNS_BODY = 352;
+/** Narrower than this it spans the screen, the same edge on each side: under its pill it stood off to one side, with a
+ *  sliver of the chat beside it and its models' words cut short. */
+const FULL_QUERY = "(max-width: 479px)";
 
 interface Geometry {
   left: number;
@@ -32,6 +35,7 @@ export function usePanelOverlay(
   const body = useRef<HTMLDivElement>(null);
   const columns = useMedia(COLUMNS_QUERY);
   const phone = useMedia(SHEET_QUERY);
+  const full = useMedia(FULL_QUERY);
   const narrow = useMedia(NARROW_QUERY);
 
   const [geo, setGeo] = useState<Geometry | null>(null);
@@ -58,7 +62,7 @@ export function usePanelOverlay(
     const bodyH = Math.max(BODY_MIN, Math.min(natural, Math.max(cap, BODY_MIN + chrome), room) - chrome);
     const h = chrome + bodyH;
     const w = Math.max(el.offsetWidth, width);
-    const left = Math.max(EDGE, Math.min(a.right - w, innerWidth - w - EDGE));
+    const left = full ? EDGE : Math.max(EDGE, Math.min(a.right - w, innerWidth - w - EDGE));
     let top = up ? a.top - GAP - h : a.bottom + GAP;
     top = Math.max(lo, Math.min(top, hi - h));
     setGeo((was) => {
@@ -153,8 +157,9 @@ export function usePanelOverlay(
   const style: CSSProperties & Record<string, string | number | undefined> = {
     left: geo?.left ?? 0,
     top: geo?.top ?? 0,
-    // three columns: wide enough for long launcher + model names without clipping; one column: as wide as it has been
-    ...(columns ? { width: `min(860px, ${room})` } : { minWidth: width ? `max(300px, min(${width}px, ${room}))` : undefined, maxWidth: `min(520px, ${room})` }),
+    // three columns: wide enough for long launcher + model names without clipping; one column: as wide as it has been, or
+    // on a narrow phone the whole width
+    ...(columns ? { width: `min(860px, ${room})` } : full ? { width: room } : { minWidth: width ? `max(300px, min(${width}px, ${room}))` : undefined, maxWidth: `min(520px, ${room})` }),
     visibility: geo && !(phone && flyAnchor) ? undefined : "hidden",
     "--model-panel-from": geo?.from,
     "--model-panel-shift": geo?.shift === undefined ? undefined : `${geo.shift}px`,

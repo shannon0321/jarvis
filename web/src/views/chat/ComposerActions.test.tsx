@@ -89,3 +89,15 @@ it("is Stop from the press that sends, with nothing to stop until the turn begin
   expect(button.dataset.testid).toBe("composer-send");
   expect(button.disabled).toBe(false);
 });
+
+it("draws the arrow only on a blocked button that leads somewhere", () => {
+  const blocked = (onClick?: () => void) => act(() => root.render(<ComposerActions roundVoice={false} editingPrompt={false} blocked={{ label: "不可用", onClick }} nudge={0} steer={false} canSend={false} onSend={send} />));
+  blocked();
+  const button = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-blocked"]')!;
+  expect(button().disabled).toBe(true);
+  expect(button().textContent).toBe("不可用");
+  expect(button().querySelector("svg")).toBeNull();
+  blocked(stop);
+  expect(button().disabled).toBe(false);
+  expect(button().querySelector("svg")).not.toBeNull();
+});

@@ -106,6 +106,41 @@ describe("ChatSearch", () => {
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ itemId: "tr#0", category: "tool_output" }));
   });
 
+  it("walks the listed hits with ↑/↓, goes to the chosen one with Enter, and starts over on new words", () => {
+    vi.useFakeTimers();
+    const onPick = vi.fn();
+    panel({ query: "parser", onPick });
+    act(() => vi.advanceTimersByTime(250));
+    const input = () => document.querySelector<HTMLInputElement>("[data-chat-search] input")!;
+    const options = () => [...document.querySelectorAll('[role="option"]')];
+    const chosen = () => options().findIndex((o) => o.getAttribute("aria-selected") === "true");
+    const key = (k: string) => act(() => { input().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
+    expect(options()).toHaveLength(3);
+    expect(chosen()).toBe(0);
+    expect(input().getAttribute("aria-activedescendant")).toBe(options()[0].id);
+    key("ArrowUp"); // round the end
+    expect(chosen()).toBe(2);
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(chosen()).toBe(1);
+    expect(input().getAttribute("aria-activedescendant")).toBe(options()[1].id);
+    key("Enter");
+    expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: "tu#0", category: "tool_input" }));
+    panel({ query: "parse", onPick });
+    act(() => vi.advanceTimersByTime(250));
+    expect(chosen()).toBe(0);
+  });
+
+  it("empties the words with 清除, offered only while there are some", () => {
+    const onQuery = vi.fn();
+    panel({ onQuery });
+    expect(document.querySelector('[data-chat-search] button[aria-label="清除"]')).toBeNull();
+    panel({ query: "parser", onQuery });
+    act(() => document.querySelector<HTMLButtonElement>('[data-chat-search] button[aria-label="清除"]')!.click());
+    expect(onQuery).toHaveBeenCalledExactlyOnceWith("");
+    expect(document.activeElement).toBe(document.querySelector("[data-chat-search] input"));
+  });
+
   it("says when nothing matched", () => {
     vi.useFakeTimers();
     panel({ query: "nothing-like-this" });
