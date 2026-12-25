@@ -328,3 +328,77 @@ func (s *Service) toldRecipient(to string, now time.Time) {
 	b.ToldRecipient(to, now)
 	b.mu.Unlock()
 }
+
+func TestLeaderWaitsHoldsRoutineNewsAndDeliversMidTurnFaultAtOnce(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "alpha", "beta")
+	_, lead := attach(t, s, f, root.ID)
+	ctx := t.Context()
+	freezeDigestTimers(ctx, s)
+	setSuperviseTimingsForTest(s, superviseTimings{gather: 15 * time.Second, every: 2 * time.Minute, urgent: 2 * time.Minute, cooldown: 10 * time.Minute})
+	target := supervision.LeaderTarget{Machine: lead.MachineID, Session: lead.SessionID}
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	run := &digestRun{s: s}
+	now := time.Now()
+
+	// 1. Supervisor is actively working: routine news waits (no mid-turn barge), bounded by routineCooldown.
+	f.setSessions(lead.MachineID,
+		proto.Session{SessionID: lead.SessionID, MachineID: lead.MachineID, Status: proto.StatusWorking},
+		proto.Session{SessionID: parts[0].Agents[0].SessionID, MachineID: "box", Status: proto.StatusIdle, UpdatedAt: now.Add(-time.Minute)},
+		proto.Session{SessionID: parts[1].Agents[0].SessionID, MachineID: "box", Status: proto.StatusIdle, TurnError: "beta hit a time-limited block", UpdatedAt: now},
+	)
+	if !run.LeaderWaits(ctx, target, now.Add(-time.Minute), now) {
+		t.Fatal("expected routine signal to wait while supervisor is working")
+	}
+	if run.LeaderWaits(ctx, target, now.Add(-11*time.Minute), now) {
+		t.Fatal("expected wait to stop after routineCooldown cap")
+	}
+
+	// End-to-end Dispatch check while supervisor is working:
+	// - routine worker_stopped is held (does not barge mid-turn)
+	// - urgent worker_fault raised mid-turn goes at once and carries the held worker_stopped along
+	s.reviewStoppedWorkers(ctx, todoNow(s, parts[0].ID))
+	edit := s.todos.Edit()
+	p0 := edit.Item(parts[0].ID)
+	p0.CreatedAt = now.Add(-5 * time.Minute)
+	p0.Agents[0].LinkedAt = now.Add(-5 * time.Minute)
+	edit.Close()
+	beforeSends := len(sendsTo(f, lead.MachineID, lead.SessionID))
+	s.queueSignal(superviseSignal{Todo: parts[0].ID, Kind: sigWorkerStopped, Machine: "box", Session: parts[0].Agents[0].SessionID, Key: "stop-mid-turn", Detail: "alpha finished", At: now.Add(-time.Minute)})
+	s.sendDigest(ctx)
+	if got := len(sendsTo(f, lead.MachineID, lead.SessionID)); got != beforeSends {
+		t.Fatalf("routine worker_stopped barged mid-turn into working supervisor: %d sends (before %d)", got, beforeSends)
+	}
+	s.queueSignal(superviseSignal{Todo: parts[1].ID, Kind: sigWorkerFault, FaultKind: "turn_error", Machine: "box", Session: parts[1].Agents[0].SessionID, Key: "fault-mid-turn", Detail: "beta hit a time-limited block", At: now})
+	s.sendDigest(ctx)
+	after := sendsTo(f, lead.MachineID, lead.SessionID)
+	if len(after) != beforeSends+1 {
+		t.Fatalf("urgent worker_fault raised mid-turn did not deliver at once: got %d sends (before %d)", len(after), beforeSends)
+	}
+	msg := after[len(after)-1]
+	if !strings.Contains(msg, parts[1].ID) || !strings.Contains(msg, parts[0].ID) {
+		t.Fatalf("mid-turn fault delivery did not include fault and held stop:\n%s", msg)
+	}
+
+	// 2. Supervisor is idle and was told 1m ago (< 3m leaderSpacing) with 2 open supervised subtasks:
+	// routine worker_stopped (even with Session set / WorkerReview=true) waits for 3m batching through sendDigest,
+	// then releases once 3m passes.
+	f.setSessions(lead.MachineID,
+		proto.Session{SessionID: lead.SessionID, MachineID: lead.MachineID, Status: proto.StatusIdle},
+		proto.Session{SessionID: parts[0].Agents[0].SessionID, MachineID: "box", Status: proto.StatusIdle, UpdatedAt: now.Add(-time.Minute)},
+		proto.Session{SessionID: parts[1].Agents[0].SessionID, MachineID: "box", Status: proto.StatusIdle, UpdatedAt: now.Add(-time.Minute)},
+	)
+	toldAt := time.Now()
+	s.toldRecipient(ref, toldAt)
+	if !run.LeaderWaits(ctx, target, toldAt.Add(30*time.Second), toldAt.Add(time.Minute)) {
+		t.Fatal("expected routine worker_stopped to batch within 3m leaderSpacing for multi-subtask supervisor")
+	}
+	if run.LeaderWaits(ctx, target, toldAt.Add(30*time.Second), toldAt.Add(3*time.Minute)) {
+		t.Fatal("expected routine signal to release after 3m leaderSpacing")
+	}
+	beforeSpaced := len(sendsTo(f, lead.MachineID, lead.SessionID))
+	s.queueSignal(superviseSignal{Todo: parts[0].ID, Kind: sigWorkerStopped, Machine: "box", Session: parts[0].Agents[0].SessionID, Key: "stop-spaced", Detail: "alpha spaced", At: toldAt.Add(-time.Minute)})
+	s.sendDigest(ctx)
+	if got := len(sendsTo(f, lead.MachineID, lead.SessionID)); got != beforeSpaced {
+		t.Fatalf("routine worker_stopped skipped 3m leaderSpacing during sendDigest: %d sends (before %d)", got, beforeSpaced)
+	}
+}

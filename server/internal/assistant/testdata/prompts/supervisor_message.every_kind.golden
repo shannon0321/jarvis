@@ -1,7 +1,7 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_14c7172a2e92dc0ebb0e249389432b14","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_59df2226da4e14ee1e367a63e9fa0052","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
 Persona · supervision: 9 of your to-do's tasks need you. This message is not from the user.
 
 1. Task “Example task” (todo_worker_stopped, signal=worker_stopped): the worker ended its turn; on box session_id=s1
@@ -34,4 +34,5 @@ How to handle these signals:
 - `parent_closeout`: verify the closed pieces against the parent criteria and record your review with `task_review`.
 - `accepted`: the to-do ended. Stop. Persona handles closeout.
 
+Reply and write task_review summaries in Simplified Chinese.
 Stop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).

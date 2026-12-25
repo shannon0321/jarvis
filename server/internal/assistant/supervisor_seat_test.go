@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -455,4 +456,75 @@ func TestASupervisorGoneTellsEveryConversationItsSubtasks(t *testing.T) {
 		}
 		return told["conv1"] && told["conv2"]
 	})
+}
+
+func TestASupervisorsMachinesListIsDeferredReadOnlyAndExcludesWorkMachines(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	devs := &resourceDevs{
+		fleetDevs: newFleetDevs(),
+		machines:  map[string]*proto.Machine{"box": {ID: "box"}, "mac": {ID: "mac", Error: "connection lost"}},
+	}
+	devs.add("server", "server")
+	devs.add("box", "box")
+	s.devs = devs
+	s.SetExtensions(&controlsExt{controls: map[string]extmgr.MachineControl{
+		"box": {ComputerUse: "on", Driver: "native", Browser: true, Reported: true, ScreenSharing: true},
+	}})
+	f.mu.Lock()
+	f.devices = []Device{
+		{ID: "server", Name: "server", Online: true, Reachable: true},
+		{ID: "box", Name: "box", Online: true, Reachable: true},
+		{ID: "mac", Name: "Mac Mini", Online: false, Reachable: false},
+		{ID: "corp-box", Name: "Work Laptop", Online: true, Reachable: true},
+	}
+	f.hello.Assistant.WorkMachines = []string{"corp-box"}
+	f.mu.Unlock()
+	root, err := s.createTodo(t.Context(), "Release checklist", "Track the release", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(t.Context(), root.ID, "box", "sup-1", "supervisor", "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	lead := TodoAgent{MachineID: "box", SessionID: "sup-1", Source: sourceLeader}
+
+	var found *proto.Tool
+	for _, tool := range s.sessionMCPTools(t.Context(), lead.MachineID, lead.SessionID, false, false) {
+		if tool.Name == "machines_list" {
+			tc := tool
+			found = &tc
+			break
+		}
+	}
+	if found == nil || !found.DeferLoading {
+		t.Fatalf("supervisor catalog machines_list = %+v, want deferred tool", found)
+	}
+
+	res := leadCall(s, lead, "machines_list", map[string]any{})
+	if res.IsError {
+		t.Fatalf("supervisor machines_list failed: %s", resultText(res))
+	}
+	var payload struct {
+		Machines []struct {
+			ID       string `json:"id"`
+			State    string `json:"state"`
+			Controls any    `json:"controls"`
+		} `json:"machines"`
+	}
+	if err := json.Unmarshal([]byte(resultText(res)), &payload); err != nil {
+		t.Fatalf("decode machines_list: %v\n%s", err, resultText(res))
+	}
+	seen := map[string]string{}
+	for _, m := range payload.Machines {
+		seen[m.ID] = m.State
+		if m.Controls != nil {
+			t.Errorf("supervisor machines_list exposed controls on %s", m.ID)
+		}
+	}
+	if seen["box"] != "online" || seen["mac"] != "offline" {
+		t.Fatalf("supervisor machines_list missing online/offline personal machines: %+v", seen)
+	}
+	if _, leaked := seen["corp-box"]; leaked {
+		t.Fatalf("supervisor machines_list leaked work machine corp-box: %+v", seen)
+	}
 }

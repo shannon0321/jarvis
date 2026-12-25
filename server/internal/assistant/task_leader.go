@@ -868,7 +868,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 	}
 	ordered := s.withSpecNotices(digestfmt.Sorted(slices.Clone(entries)), ref)
 	receipt := s.supervise.seenRules.Prepare(ref, ordered)
-	text := prompts.RenderWorkerSupervise(ordered)
+	text := prompts.RenderWorkerSuperviseIn(ordered, s.replyLang(ctx, s.hello(ctx).Locale))
 	settle := func(ctx context.Context, err error) bool { // dedupMu held
 		release()
 		if err == nil {
@@ -1099,6 +1099,8 @@ func (s *Service) leaderScopedTool(ctx context.Context, machine, session, name s
 		return toolreg.Result(withRefusalReceipt(name, s.lang(ctx), res, err))
 	case machineexec.Tool:
 		res, err = s.leaderMachineExec(ctx, lead, args)
+	case "machines_list":
+		res, err = s.toolMachinesListFor(ctx, args, true)
 	default:
 		res, err = s.leaderSubtreeTool(ctx, root, lead, name, args)
 	}
@@ -1303,7 +1305,7 @@ func (s *Service) leaderAgentRead(ctx context.Context, lead TodoAgent, args json
 	if err != nil {
 		return "", err
 	}
-	q := readsize.Query{Turns: a.Turns, Since: a.Since, History: a.History, Full: a.Full, Mode: a.Mode, Brief: a.Brief, ReplyVersion: a.ReplyVersion}
+	q := readsize.Query{Turns: a.Turns, Since: a.Since, History: a.History, Full: a.Full, Mode: a.Mode, Brief: a.Brief, ReplyVersion: a.ReplyVersion, IncludeToolOutput: a.IncludeToolOutput}
 	w, err := s.leaderWorker(ctx, lead, a.TodoID)
 	if err != nil {
 		answer, peerErr := s.leaderReadRelated(ctx, lead, a.TodoID, a.SessionID, q)

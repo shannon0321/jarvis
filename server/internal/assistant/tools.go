@@ -1430,12 +1430,44 @@ func (s *Service) readAgentPage(ctx context.Context, machine, session string, q 
 	if err := s.call(ctx, machine, DeviceSessionItems, params, &page); err != nil {
 		return "", err
 	}
-	return page.Render(q, head, observed, func(id string) string {
+	link := func(id string) string {
 		if id == "" {
 			return ""
 		}
 		return deeplink.At(sessionPath(machine, session, conversation), id)
-	}), nil
+	}
+	if q.Since != nil && page.MoreAfter && !page.Partial && page.ToSeq != nil && *page.ToSeq > *q.Since && q.MatchesHistory(page.History, *page.ToSeq) {
+		budget := q.RenderBudget(len(head))
+		count, size := q.RenderedSize(page.Items, link)
+		for steps := 1; steps < readsize.MaxSinceSeqPages && page.MoreAfter && !page.Partial && page.ToSeq != nil; steps++ {
+			if count > 0 && size >= budget {
+				break
+			}
+			nextParams := map[string]any{
+				"session_id":  session,
+				"lazy_images": true,
+				"after_seq":   *page.ToSeq,
+				"limit":       readsize.SinceSeqPageLimit,
+			}
+			var next readsize.Page
+			if err := s.call(ctx, machine, DeviceSessionItems, nextParams, &next); err != nil {
+				break
+			}
+			if next.Partial || next.History != page.History || next.ToSeq == nil || *next.ToSeq <= *page.ToSeq {
+				break
+			}
+			combined := make([]proto.Item, 0, len(page.Items)+len(next.Items))
+			combined = append(combined, page.Items...)
+			combined = append(combined, next.Items...)
+			nextCount, nextSize := q.RenderedSize(combined, link)
+			if count > 0 && nextSize > budget {
+				break
+			}
+			page.Items, page.ToSeq, page.MoreAfter = combined, next.ToSeq, next.MoreAfter
+			count, size = nextCount, nextSize
+		}
+	}
+	return page.Render(q, head, observed, link), nil
 }
 
 // permissionSummary is what an approval card asks and, when the agent said, why it asks.

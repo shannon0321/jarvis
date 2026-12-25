@@ -209,6 +209,9 @@
             "final_reply"
           ]
         },
+        "include_tool_output": {
+          "type": "boolean"
+        },
         "since_seq": {
           "type": "integer",
           "minimum": 0
@@ -366,7 +369,7 @@
   },
   {
     "name": "report_to_supervisor",
-    "description": "Wake Main with a blocker or decision on one to-do. Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After a question or block, leave that to-do for the reply; no task_review wait.",
+    "description": "Wake Main with blocked/question on one to-do (progress logs silently without waking Main). Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After blocked/question, leave that to-do for the reply; no task_review wait.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -381,7 +384,8 @@
             "blocked",
             "question",
             "progress"
-          ]
+          ],
+          "description": "blocked/question wakes Main; progress logs silently and does not wake Main"
         },
         "todo_id": {
           "type": "string"
@@ -441,6 +445,20 @@
           "minimum": 1,
           "maximum": 120,
           "description": "default 20"
+        }
+      }
+    },
+    "defer_loading": true
+  },
+  {
+    "name": "machines_list",
+    "description": "List computer connections, resources, launchers, machine_policy and controls; samples over 30s are stale. Use only reported facts and reasons. model_profile names task_plan tier_names (include_models=true adds each tier's launcher and model); timezone is the owner's IANA zone.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "include_models": {
+          "type": "boolean",
+          "description": "Also list each model tier's launcher, model and guidance."
         }
       }
     },

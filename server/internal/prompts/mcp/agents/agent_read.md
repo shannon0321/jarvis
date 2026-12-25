@@ -23,6 +23,10 @@ Read an Agent or conversation. brief returns final_reply. Echo reply_version for
       "description": "final_reply shows only the latest assistant reply and read metadata.",
       "enum": ["default", "final_reply"]
     },
+    "include_tool_output": {
+      "type": "boolean",
+      "description": "Include bounded previews of successful tool outputs."
+    },
     "conversation": {
       "type": "string",
       "description": "Persona conversation id (8+ prefix), instead of session_id"

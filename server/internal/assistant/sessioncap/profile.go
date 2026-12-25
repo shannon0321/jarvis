@@ -50,7 +50,7 @@ func SupervisorProfile() RoleToolProfile {
 	return RoleToolProfile{
 		ID:          Supervisor,
 		IncludeTags: []string{"knowledge"},
-		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
+		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
 		EagerTools:  assistantwire.ManagedSupervisorTools(),
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),

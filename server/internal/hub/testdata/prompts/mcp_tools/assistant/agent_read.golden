@@ -34,6 +34,10 @@
           "final_reply"
         ]
       },
+      "include_tool_output": {
+        "type": "boolean",
+        "description": "Include bounded previews of successful tool outputs."
+      },
       "conversation": {
         "type": "string",
         "description": "Persona conversation id (8+ prefix), instead of session_id"

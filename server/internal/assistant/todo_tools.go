@@ -272,6 +272,9 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	if cursor.Brief && !cursor.History {
 		ids = nil
 	}
+	if cursor.Brief {
+		view.Subtasks = nil
+	}
 	if cursor.Brief && !cursor.IncludeNotes {
 		view.Agents = nil
 		view.Decisions = nil
@@ -402,6 +405,7 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		}
 		view.Agents = append(view.Agents, todoread.AgentReading{Machine: ag.MachineID, Session: ag.SessionID, Title: clip(oneLine(memberTitle(t, ag.SessionID)), 80), State: state})
 	}
+	view.Subtasks = s.openSubtaskReadings(ctx, t)
 	if st := s.todoDB(); st != nil {
 		if ds, err := st.ListTodoDecisions(ctx, t.ID, false); err == nil {
 			for _, d := range ds {
@@ -420,6 +424,77 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		}
 	}
 	return view, nil
+}
+
+// openSubtaskReadings builds the compact open-subtask roster attached to non-brief parent todo_get reads.
+func (s *Service) openSubtaskReadings(ctx context.Context, parent Todo) []todoread.SubtaskReading {
+	todoRead := s.todos.Read()
+	var children []Todo
+	for _, child := range todoRead.Entries() {
+		if child.ID == parent.ID || child.DoneAt != nil || child.Cancelled() {
+			continue
+		}
+		if workerParentOf(*child, parent.ID) == parent.ID {
+			children = append(children, copyTodoLocked(child))
+		}
+	}
+	todoRead.Close()
+	if len(children) == 0 {
+		return nil
+	}
+	slices.SortFunc(children, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+	out := make([]todoread.SubtaskReading, 0, len(children))
+	for _, child := range children {
+		vis := s.visibleTodoReferences(child)
+		var sessions []string
+		workerStatus := ""
+		for _, ag := range vis.Agents {
+			if ag.SessionID == "" || ag.Source == sourceLeader || !ag.Active() || s.isWorkMachine(ag.MachineID) {
+				continue
+			}
+			sessions = append(sessions, ag.MachineID+"/"+ag.SessionID)
+			if c, ok := s.session(ctx, ag.MachineID, ag.SessionID); ok && c.Status != "" {
+				if workerStatus == "" || c.Status == proto.StatusWorking {
+					workerStatus = string(c.Status)
+				}
+			}
+		}
+		out = append(out, todoread.SubtaskReading{
+			ID:       child.ID,
+			Title:    child.Title,
+			State:    subtaskReadingState(child, workerStatus),
+			Sessions: sessions,
+		})
+	}
+	return out
+}
+
+func subtaskReadingState(child Todo, workerStatus string) string {
+	state := "open"
+	switch {
+	case child.FailedStart():
+		state = "start_failed"
+	case child.AwaitingMain():
+		state = "verified"
+	case child.Supervision != nil && child.Supervision.ParkedState() != nil:
+		state = "parked"
+	case child.Supervision != nil && child.Supervision.State == reviewPending:
+		state = "pending"
+	case child.Supervision != nil && child.Supervision.State == reviewRework:
+		state = "rework"
+	case workerStatus != "":
+		state = workerStatus
+	case len(child.After) > 0 && !hasWorker(child):
+		state = "queued"
+	}
+	if q, _ := openTodoEscalation(child); q != nil {
+		state += ", escalated"
+	} else if child.Supervision != nil && child.Supervision.Progress != nil &&
+		(child.Supervision.Progress.Kind == upReportQuestion || child.Supervision.Progress.Kind == upReportBlocked) &&
+		state != "pending" && state != "verified" {
+		state += ", " + child.Supervision.Progress.Kind
+	}
+	return state
 }
 
 // ---- writing ----

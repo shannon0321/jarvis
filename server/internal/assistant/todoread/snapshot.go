@@ -8,10 +8,16 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/repositorywire"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 type AgentReading struct {
 	Machine, Session, Title, State string
+}
+
+type SubtaskReading struct {
+	ID, Title, State string
+	Sessions         []string
 }
 
 type DecisionReading struct {
@@ -28,6 +34,7 @@ type Snapshot struct {
 	Zone, Layout                  string
 	Phase, Escalation, DecisionID string
 	Agents                        []AgentReading
+	Subtasks                      []SubtaskReading
 	Decisions                     []DecisionReading
 	Repositories                  repositorywire.TaskSet
 	Reports                       []Report `json:"-"` // include_reports=true (nil: not asked for)
@@ -47,6 +54,16 @@ func (s Snapshot) Render(loc *time.Location) string {
 		b.WriteString("agents:\n")
 		for _, a := range s.Agents {
 			fmt.Fprintf(&b, "- %s/%s %q %s\n", a.Machine, a.Session, a.Title, a.State)
+		}
+	}
+	if !s.Brief && len(s.Subtasks) > 0 {
+		fmt.Fprintf(&b, "open_subtasks (%d):\n", len(s.Subtasks))
+		for _, sub := range s.Subtasks {
+			fmt.Fprintf(&b, "- %s [%s] %q", sub.ID, sub.State, textfmt.Clip(textfmt.OneLine(sub.Title), 80))
+			if len(sub.Sessions) > 0 {
+				fmt.Fprintf(&b, " (%s)", strings.Join(sub.Sessions, ", "))
+			}
+			b.WriteByte('\n')
 		}
 	}
 	if len(s.Decisions) > 0 {

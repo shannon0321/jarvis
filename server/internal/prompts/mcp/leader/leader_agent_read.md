@@ -27,6 +27,9 @@ Read worker or peer. brief returns final_reply. Echo reply_version or since_seq 
       "type": "string",
       "enum": ["default", "final_reply"]
     },
+    "include_tool_output": {
+      "type": "boolean"
+    },
     "since_seq": {
       "type": "integer",
       "minimum": 0

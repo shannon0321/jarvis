@@ -28,7 +28,7 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 	root := startTaskLeader(t, s, f)
 	ext := &privacyExt{}
 	s.SetExtensions(ext)
-	want := slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools, assistantwire.DecisionTools)
+	want := slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools)
 	for _, tools := range [][]proto.Tool{
 		s.sessionMCPTools(ctx, "box", "s1", false, false),
 		s.sessionMCPTools(ctx, "box", "s1", true, false),
@@ -42,7 +42,7 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 	if got := s.mcpCallRun(ctx, "box", "s1", "task_plan", nil, true); !got.IsError || got.Content[0].Text != "unknown tool task_plan" {
 		t.Fatalf("an assistant claim let the supervisor dispatch: %+v", got)
 	}
-	disabled := []string{"task_plan", "todo_update", "todo_list", "machines_list", "agents_list",
+	disabled := []string{"task_plan", "todo_update", "todo_list", "agents_list",
 		"agent_archive", "schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "list_followups",
 		"mail_search", "ask_user", "notify_user", "persona_call"}
 	for _, name := range append(disabled, assistantwire.A2AToolNames...) {

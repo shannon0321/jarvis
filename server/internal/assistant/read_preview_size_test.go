@@ -118,3 +118,82 @@ func TestAgentReadDefaultIsAPreview(t *testing.T) {
 	}
 	t.Logf("agent_read full=true %d bytes", len(big))
 }
+
+func TestAgentReadSinceSeqAdvancesPastEmptyPagesAndSupportsToolOutputAndImages(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "inspect")
+	_, lead := attach(t, s, f, root.ID)
+	worker := todoNow(s, parts[0].ID).Agents[0]
+
+	// Build 90 raw items: items 1..60 are non-error tool results (render to 0 blocks by default),
+	// items 61..63 are an image read + test command + final assistant text.
+	var all []proto.Item
+	for i := 1; i <= 60; i++ {
+		all = append(all, proto.Item{ID: fmt.Sprintf("r%d", i), Seq: i, Kind: proto.KindToolResult, ToolUseID: fmt.Sprintf("u%d", i), Text: "quiet output"})
+	}
+	exitOK := 0
+	all = append(all,
+		proto.Item{ID: "tu-img", Seq: 61, Kind: proto.KindToolUse, ToolUseID: "call-img", ToolName: "Read", ToolInput: []byte(`{"file_path":"/work/screenshots/dark.png"}`)},
+		proto.Item{ID: "img-dark", Seq: 62, Kind: proto.KindImage, ToolUseID: "call-img", Image: &proto.Image{Mime: "image/png", Lazy: true, Width: 1280, Height: 720, Size: 65536}},
+		proto.Item{ID: "tu-test", Seq: 63, Kind: proto.KindToolUse, ToolUseID: "call-test", ToolName: "Bash", ToolInput: []byte(`{"command":"go test -race ./internal/textfmt"}`)},
+		proto.Item{ID: "tr-test", Seq: 64, Kind: proto.KindToolResult, ToolUseID: "call-test", ToolName: "Bash", Text: "ok github.com/example/pkg 0.42s", Outcome: &proto.ToolOutcome{ExitCode: &exitOK}},
+		proto.Item{ID: "msg-end", Seq: 65, Kind: proto.KindText, Role: "assistant", Text: "All tests and dark screenshot verified."},
+	)
+
+	var seenLimits []int
+	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct {
+			AfterSeq *int `json:"after_seq"`
+			Limit    int  `json:"limit"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		seenLimits = append(seenLimits, p.Limit)
+		start := 0
+		if p.AfterSeq != nil {
+			start = min(max(*p.AfterSeq, 0), len(all))
+		}
+		lim := p.Limit
+		if lim <= 0 {
+			lim = 80
+		}
+		end := min(start+lim, len(all))
+		return map[string]any{
+			"items":      all[start:end],
+			"to_seq":     end,
+			"history":    "hist-1",
+			"more_after": end < len(all),
+		}, nil
+	})
+
+	// 1. Default since_seq=0 must advance past the 60 empty-rendering items instead of returning an empty page.
+	res := leadCall(s, lead, "agent_read", map[string]any{"todo_id": parts[0].ID, "since_seq": 0})
+	if res.IsError {
+		t.Fatalf("supervisor agent_read(since_seq=0) failed: %s", resultText(res))
+	}
+	got := resultText(res)
+	for _, want := range []string{
+		"next_seq: 65",
+		"/work/screenshots/dark.png",
+		"image/png 1280x720 64KB item=img-dark",
+		"All tests and dark screenshot verified.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("since_seq=0 output missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "ok github.com/example/pkg") {
+		t.Fatalf("default agent_read unexpectedly included non-error tool output:\n%s", got)
+	}
+	if len(seenLimits) < 2 || seenLimits[0] != readsize.SinceSeqPageLimit {
+		t.Fatalf("expected multi-page scan with limit=%d, got limits=%v", readsize.SinceSeqPageLimit, seenLimits)
+	}
+
+	// 2. include_tool_output=true exposes bounded successful test output for remote verification.
+	resWithOut := leadCall(s, lead, "agent_read", map[string]any{"todo_id": parts[0].ID, "since_seq": 60, "include_tool_output": true})
+	if resWithOut.IsError {
+		t.Fatalf("supervisor agent_read(include_tool_output=true) failed: %s", resultText(resWithOut))
+	}
+	outText := resultText(resWithOut)
+	if !strings.Contains(outText, "✓ [exit 0] ok github.com/example/pkg 0.42s") || !strings.Contains(outText, "/s/"+worker.MachineID+"/"+worker.SessionID+"?at=img-dark") {
+		t.Fatalf("include_tool_output output missing expected tool/image details:\n%s", outText)
+	}
+}

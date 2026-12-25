@@ -283,3 +283,31 @@ func TestRepeatReadDefaultsToTheCompactAnswer(t *testing.T) {
 		t.Fatalf("a cursor without history: %q", got)
 	}
 }
+
+func TestSinceSeqUsesLargerScanWindowAndIncludeToolOutput(t *testing.T) {
+	t.Parallel()
+	q := Query{Since: new(600), IncludeToolOutput: true}
+	params, err := q.Params("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := params["limit"].(int); got != SinceSeqPageLimit || got < 20 {
+		t.Fatalf("since_seq limit = %v, want %d (>=20)", params["limit"], SinceSeqPageLimit)
+	}
+	page := Page{
+		History: "h1",
+		ToSeq:   new(602),
+		Items: []proto.Item{
+			{Seq: 601, Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Bash", ToolInput: []byte(`{"command":"go test"}`)},
+			{Seq: 602, Kind: proto.KindToolResult, ToolUseID: "t1", ToolName: "Bash", Text: "PASS\nok example 0.2s"},
+		},
+	}
+	withoutOut := page.Render(Query{Since: new(600)}, "head", "", nil)
+	if strings.Contains(withoutOut, "ok example") {
+		t.Fatalf("default render leaked non-error tool output:\n%s", withoutOut)
+	}
+	withOut := page.Render(q, "head", "", nil)
+	if !strings.Contains(withOut, "✓ PASS") || !strings.Contains(withOut, "ok example 0.2s") {
+		t.Fatalf("include_tool_output render missing tool result:\n%s", withOut)
+	}
+}

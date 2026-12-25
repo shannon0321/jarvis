@@ -81,9 +81,10 @@ func AgentHeading(label, machine, state string, c proto.Session) string {
 
 // Options configures transcript rendering in TranscriptWithOptions.
 type Options struct {
-	Turns int
-	Full  bool
-	Mode  string
+	Turns             int
+	Full              bool
+	Mode              string
+	IncludeToolOutput bool
 }
 
 // Transcript renders a bounded transcript preview (within TranscriptPreview) regardless of turns.
@@ -95,7 +96,7 @@ func Transcript(head string, items []proto.Item, turns int, link func(id string)
 // Without full=true, output is always bounded by TranscriptPreview even when turns > 0, and each message by
 // textfmt.PreviewMessageRunes; full=true keeps whole messages.
 func TranscriptWithOptions(head string, items []proto.Item, opts Options, link func(id string) string) string {
-	blocks, cut := Blocks(items, opts.Mode, opts.Full, link)
+	blocks, cut := BlocksWithOptions(items, opts, link)
 	if opts.Full {
 		return textfmt.JoinTranscript(head, blocks)
 	}
@@ -105,14 +106,22 @@ func TranscriptWithOptions(head string, items []proto.Item, opts Options, link f
 // Blocks are the transcript blocks of mode, each message whole when full, else cut to textfmt.PreviewMessageRunes;
 // cut is how many messages were.
 func Blocks(items []proto.Item, mode string, full bool, link func(id string) string) (blocks []string, cut int) {
+	return BlocksWithOptions(items, Options{Mode: mode, Full: full}, link)
+}
+
+// BlocksWithOptions renders transcript blocks using opts (mode, full message length, optional bounded tool outputs).
+func BlocksWithOptions(items []proto.Item, opts Options, link func(id string) string) (blocks []string, cut int) {
 	limit := textfmt.PreviewMessageRunes
-	if full {
+	if opts.Full {
 		limit = 0
 	}
-	if mode == textfmt.ModeFinalReply {
+	if opts.Mode == textfmt.ModeFinalReply {
 		return textfmt.TranscriptFinalReplyBlocks(items, link, limit)
 	}
-	return textfmt.TranscriptBlocks(items, link, limit)
+	return textfmt.TranscriptBlocksWithOptions(items, link, textfmt.TranscriptOptions{
+		MaxRunes:          limit,
+		IncludeToolOutput: opts.IncludeToolOutput,
+	})
 }
 
 // Preview keeps the newest blocks within TranscriptPreview after head and prefix, and says first what it left out:

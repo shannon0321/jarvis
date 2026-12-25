@@ -20,8 +20,18 @@ const (
 // only by TranscriptMaxBytes.
 const PreviewMessageRunes = 4000
 
+// ToolOutputPreviewRunes caps each tool result preview when IncludeToolOutput is enabled, keeping head and tail.
+const ToolOutputPreviewRunes = 1000
+
 // TranscriptMaxBytes is the most a transcript returns: its newest part, cut at a rune boundary.
 const TranscriptMaxBytes = 40000
+
+// TranscriptOptions configures TranscriptBlocksWithOptions.
+type TranscriptOptions struct {
+	MaxRunes          int
+	IncludeToolOutput bool
+	ToolOutputRunes   int // 0 defaults to ToolOutputPreviewRunes when IncludeToolOutput is true
+}
 
 // Transcript is a conversation's recent items for a model to read (agent_read): the
 // messages, tool calls in one line each, failed results, cut to at most the last TranscriptMaxBytes at a rune
@@ -139,11 +149,22 @@ func TranscriptFinalReplyBlocks(items []proto.Item, linkToItem func(string) stri
 // TranscriptBlocks is Transcript's body, one string per message or one-line item, so a caller can keep whole ones; each
 // message is cut to maxRunes (0: whole), and cut is how many were.
 func TranscriptBlocks(items []proto.Item, linkToItem func(string) string, maxRunes int) (blocks []string, cut int) {
+	return TranscriptBlocksWithOptions(items, linkToItem, TranscriptOptions{MaxRunes: maxRunes})
+}
+
+// TranscriptBlocksWithOptions formats transcript items into blocks, optionally including bounded previews of
+// successful tool outputs and preserving image paths and item references.
+func TranscriptBlocksWithOptions(items []proto.Item, linkToItem func(string) string, opts TranscriptOptions) (blocks []string, cut int) {
 	add := func(format string, args ...any) { blocks = append(blocks, fmt.Sprintf(format, args...)) }
+	var toolUses map[string]proto.Item
+	toolLimit := opts.ToolOutputRunes
+	if toolLimit <= 0 {
+		toolLimit = ToolOutputPreviewRunes
+	}
 	for _, it := range items {
 		switch it.Kind {
 		case proto.KindText:
-			block, clipped := formatTextBlock(it, linkToItem, maxRunes)
+			block, clipped := formatTextBlock(it, linkToItem, opts.MaxRunes)
 			blocks = append(blocks, block)
 			cut += btoi(clipped)
 		case proto.KindThinking:
@@ -151,9 +172,19 @@ func TranscriptBlocks(items []proto.Item, linkToItem func(string) string, maxRun
 				add("(agent, progress summary) %s\n", Clip(OneLine(t), 400))
 			}
 		case proto.KindToolUse:
+			if it.ToolUseID != "" {
+				if toolUses == nil {
+					toolUses = make(map[string]proto.Item)
+				}
+				toolUses[it.ToolUseID] = it
+			}
 			add("→ %s %s\n", it.ToolName, Clip(OneLine(ToolSummary(it.ToolName, it.ToolInput)), 200))
 		case proto.KindToolResult:
-			if it.IsError {
+			if opts.IncludeToolOutput {
+				if line := formatToolResultBlock(it, toolLimit); line != "" {
+					blocks = append(blocks, line)
+				}
+			} else if it.IsError {
 				add("  ✗ %s\n", Clip(OneLine(it.Text), 300))
 			}
 		case proto.KindNotice, proto.KindRecap:
@@ -161,10 +192,141 @@ func TranscriptBlocks(items []proto.Item, linkToItem func(string) string, maxRun
 				add("(%s)\n", Clip(OneLine(it.Text), 300))
 			}
 		case proto.KindImage:
-			add("[image]\n")
+			var use proto.Item
+			if it.ToolUseID != "" && toolUses != nil {
+				use = toolUses[it.ToolUseID]
+			}
+			blocks = append(blocks, formatImageBlock(it, use, linkToItem))
 		}
 	}
 	return blocks, cut
+}
+
+func formatToolResultBlock(it proto.Item, maxRunes int) string {
+	body := strings.TrimSpace(it.Text)
+	if it.Outcome != nil && it.Outcome.Tail != "" {
+		tail := strings.TrimSpace(it.Outcome.Tail)
+		if tail != "" && !strings.HasSuffix(body, tail) {
+			if body == "" {
+				body = tail
+			} else {
+				body += "\n…\n" + tail
+			}
+		}
+	}
+	persisted := ""
+	if it.Outcome != nil && it.Outcome.Persisted != nil && strings.TrimSpace(it.Outcome.Persisted.Path) != "" {
+		persisted = strings.TrimSpace(it.Outcome.Persisted.Path)
+	}
+	if !it.IsError && body == "" && persisted == "" {
+		return ""
+	}
+	prefix := "  ✓ "
+	if it.IsError {
+		prefix = "  ✗ "
+	}
+	if it.Outcome != nil && it.Outcome.ExitCode != nil {
+		prefix += fmt.Sprintf("[exit %d] ", *it.Outcome.ExitCode)
+	}
+	clipped := clipMultilineMiddle(body, maxRunes)
+	if persisted != "" {
+		if clipped != "" {
+			clipped += " "
+		}
+		clipped += fmt.Sprintf("(full output: %s)", persisted)
+	}
+	if strings.Contains(clipped, "\n") {
+		clipped = strings.ReplaceAll(clipped, "\n", "\n    ")
+	}
+	return prefix + clipped + "\n"
+}
+
+// clipMultilineMiddle keeps up to maxRunes preserving line breaks; when longer, it keeps the first two-thirds and
+// last third so both headers and final PASS/FAIL summaries remain readable.
+func clipMultilineMiddle(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	const sep = "\n…\n"
+	const sepRunes = 3
+	if maxRunes <= sepRunes+2 {
+		return string(r[:maxRunes])
+	}
+	tail := (maxRunes - sepRunes) / 3
+	head := maxRunes - sepRunes - tail
+	return strings.TrimRight(string(r[:head]), " \t\r\n") + sep + strings.TrimLeft(string(r[len(r)-tail:]), " \t\r\n")
+}
+
+func formatImageBlock(it, use proto.Item, linkToItem func(string) string) string {
+	var parts []string
+	if path := imagePathFromToolUse(use); path != "" {
+		parts = append(parts, Clip(OneLine(path), 200))
+	} else if t := strings.TrimSpace(it.Text); t != "" {
+		parts = append(parts, Clip(OneLine(t), 200))
+	} else if use.ToolName != "" {
+		parts = append(parts, "via="+use.ToolName)
+	}
+	if it.Image != nil {
+		if it.Image.Mime != "" {
+			parts = append(parts, it.Image.Mime)
+		}
+		if it.Image.Width > 0 && it.Image.Height > 0 {
+			parts = append(parts, fmt.Sprintf("%dx%d", it.Image.Width, it.Image.Height))
+		}
+		if it.Image.Size > 0 {
+			parts = append(parts, formatImageSize(it.Image.Size))
+		}
+	}
+	if it.ID != "" {
+		parts = append(parts, "item="+it.ID)
+	}
+	if linkToItem != nil && it.ID != "" {
+		if l := linkToItem(it.ID); l != "" {
+			parts = append(parts, "("+l+")")
+		}
+	}
+	if len(parts) == 0 {
+		return "[image]\n"
+	}
+	return "[image " + strings.Join(parts, " ") + "]\n"
+}
+
+func imagePathFromToolUse(use proto.Item) string {
+	if use.Facets != nil && use.Facets.Tool != nil && len(use.Facets.Tool.Locations) > 0 {
+		if p := strings.TrimSpace(use.Facets.Tool.Locations[0].Path); p != "" {
+			return p
+		}
+	}
+	if len(use.ToolInput) == 0 {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal(use.ToolInput, &m) != nil {
+		return ""
+	}
+	for _, k := range []string{"file_path", "path", "image_path", "file"} {
+		if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func formatImageSize(n int) string {
+	const kib = 1024
+	const mib = 1024 * kib
+	switch {
+	case n >= mib:
+		return fmt.Sprintf("%.1fMB", float64(n)/float64(mib))
+	case n >= kib:
+		return fmt.Sprintf("%dKB", n/kib)
+	default:
+		return fmt.Sprintf("%dB", n)
+	}
 }
 
 func btoi(b bool) int {

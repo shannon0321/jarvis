@@ -246,11 +246,21 @@ func RenderTaskHandoff(h TaskHandoff) string { return render("agents/task_handof
 // its own to-do (agents/worker_supervise, assistant/task_leader.go): what each of its tasks needs, from the same entries
 // a conversation's message lists, with each signal's handling rule once.
 func RenderWorkerSupervise(entries []SuperviseEntry) string {
-	return RenderWorkerSuperviseBlocks(SuperviseBlocks(entries, SuperviseForLeader))
+	return RenderWorkerSuperviseIn(entries, "")
+}
+
+// RenderWorkerSuperviseIn renders RenderWorkerSupervise with the owner's reply language anchor.
+func RenderWorkerSuperviseIn(entries []SuperviseEntry, language string) string {
+	return RenderWorkerSuperviseBlocksIn(SuperviseBlocks(entries, SuperviseForLeader), language)
 }
 
 // RenderWorkerSuperviseBlocks is that message from blocks (assistant/digestfmt).
 func RenderWorkerSuperviseBlocks(blocks []SuperviseBlock) string {
+	return RenderWorkerSuperviseBlocksIn(blocks, "")
+}
+
+// RenderWorkerSuperviseBlocksIn renders RenderWorkerSuperviseBlocks with the owner's reply language anchor.
+func RenderWorkerSuperviseBlocksIn(blocks []SuperviseBlock, language string) string {
 	var rules []string
 	for _, b := range blocks {
 		for _, g := range b.Signals {
@@ -264,9 +274,10 @@ func RenderWorkerSuperviseBlocks(blocks []SuperviseBlock) string {
 		}
 	}
 	body := render("agents/worker_supervise", struct {
-		Blocks []SuperviseBlock
-		Rules  []string // each signal's handling rule, once (agents/worker_supervise_signal), as superviseRules does
-	}{blocks, rules})
+		Blocks   []SuperviseBlock
+		Rules    []string // each signal's handling rule, once (agents/worker_supervise_signal), as superviseRules does
+		Language string
+	}{blocks, rules, language})
 	return PersonaAuthoredText(renderSupervisionEnvelope("worker_supervise", "triage", blocks, body))
 }
 

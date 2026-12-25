@@ -420,3 +420,73 @@ func TestTodoReminderPatchReturnsRevisionForImmediateConditionalCompletion(t *te
 		}
 	})
 }
+
+func TestTodoGetParentListsCompactOpenSubtasksAndTracksNewAdditions(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "alpha", "beta")
+	_, lead := attach(t, s, f, root.ID)
+	ctx := t.Context()
+
+	// Park parts[0] via real task_review(wait) with external wait, put parts[1] in pending review state, and add a closed subtask that must be excluded.
+	if res := leadCall(s, lead, "task_review", map[string]any{"todo_id": parts[0].ID, "wait": map[string]any{"in": "1h", "label": "Waiting on CI", "actor": "external_system"}}); res.IsError {
+		t.Fatalf("park parts[0]: %s", resultText(res))
+	}
+	if _, _, err := s.updateSupervision(ctx, parts[1].ID, func(v *Supervision) bool {
+		v.State = reviewPending
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closedChild, err := s.createTodo(ctx, "done child", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.editTodo(ctx, closedChild.ID, db.TodoEdit{PartOf: &root.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.editTodo(ctx, closedChild.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(args map[string]any) (string, string) {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		res := s.mcpCall(ctx, lead.MachineID, lead.SessionID, "todo_get", raw, false)
+		if res.IsError {
+			t.Fatalf("todo_get(%v) failed: %s", args, resultText(res))
+		}
+		var sc struct {
+			StateVersion string `json:"state_version"`
+		}
+		_ = json.Unmarshal(res.StructuredContent, &sc)
+		return resultText(res), sc.StateVersion
+	}
+
+	fullText, ver1 := read(map[string]any{"id": root.ID})
+	w0 := todoNow(s, parts[0].ID).Agents[0]
+	w1 := todoNow(s, parts[1].ID).Agents[0]
+	for _, want := range []string{
+		"open_subtasks (2):",
+		parts[0].ID + ` [parked] "alpha" (` + w0.MachineID + "/" + w0.SessionID + ")",
+		parts[1].ID + ` [pending] "beta" (` + w1.MachineID + "/" + w1.SessionID + ")",
+	} {
+		if !strings.Contains(fullText, want) {
+			t.Errorf("todo_get(parent) missing %q:\n%s", want, fullText)
+		}
+	}
+	if strings.Contains(fullText, closedChild.ID) {
+		t.Fatalf("todo_get(parent) leaked closed subtask %s:\n%s", closedChild.ID, fullText)
+	}
+
+	// brief=true omits the open_subtasks roster.
+	briefText, _ := read(map[string]any{"id": root.ID, "brief": true})
+	if strings.Contains(briefText, "open_subtasks") {
+		t.Fatalf("todo_get(parent, brief=true) unexpectedly included open_subtasks:\n%s", briefText)
+	}
+
+	// Adding a new subtask (like #45/PM1/PM2) shows up immediately and bumps state_version.
+	late := planWithTool(t, s, f, part(root.ID, "gamma", nil))
+	afterText, ver2 := read(map[string]any{"id": root.ID, "state_version": ver1})
+	if ver2 == ver1 || !strings.Contains(afterText, late.ID) || !strings.Contains(afterText, `"gamma"`) {
+		t.Fatalf("newly added subtask %s not visible on next parent todo_get (ver %s -> %s):\n%s", late.ID, ver1, ver2, afterText)
+	}
+}

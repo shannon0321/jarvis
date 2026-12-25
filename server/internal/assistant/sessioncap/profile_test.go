@@ -98,7 +98,7 @@ func TestRoleEagerAndSupervisorDeferredTools(t *testing.T) {
 	if !slices.Equal(eager, assistantwire.ManagedSupervisorTools()) {
 		t.Fatalf("supervisor eager tools = %v, want %v", eager, assistantwire.ManagedSupervisorTools())
 	}
-	if want := slices.Concat([]string{"machine_exec"}, assistantwire.ConditionTools, assistantwire.DecisionTools); !slices.Equal(deferred, want) {
+	if want := slices.Concat([]string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools); !slices.Equal(deferred, want) {
 		t.Fatalf("supervisor deferred tools = %v, want %v", deferred, want)
 	}
 

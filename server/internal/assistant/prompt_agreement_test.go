@@ -299,11 +299,20 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 func TestSupervisorMessagesSeparateEscalationFromActiveChecks(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		role := prompts.RenderTaskLeader(lang)
-		for _, want := range []string{"Independently verify", "Fill gaps", "delivery_gate=live", "Owner-only", "report_to_supervisor", "ask_escalate"} {
+		for _, want := range []string{"Independently verify", "Fill gaps", "delivery_gate=live", "task_review(rework)", "Owner-only", "report_to_supervisor", "ask_escalate"} {
 			if !strings.Contains(role, want) {
 				t.Errorf("missing %q in %s", want, role)
 			}
 		}
+	}
+	if d := prompts.Tool("leader_report_to_supervisor").Description; !strings.Contains(d, "progress logs silently without waking Main") {
+		t.Errorf("leader_report_to_supervisor description should warn that progress is silent: %q", d)
+	}
+	if zh := prompts.RenderWorkerSuperviseIn([]prompts.SuperviseEntry{{ID: "todo_1", Title: "Inspect", Kind: "worker_stopped"}}, "zh-Hans"); !strings.Contains(zh, "Reply and write task_review summaries in Simplified Chinese.") {
+		t.Errorf("worker_supervise missing zh-Hans language anchor:\n%s", zh)
+	}
+	if en := prompts.RenderWorkerSuperviseIn([]prompts.SuperviseEntry{{ID: "todo_1", Title: "Inspect", Kind: "worker_stopped"}}, "en"); !strings.Contains(en, "Reply and write task_review summaries in English.") {
+		t.Errorf("worker_supervise missing en language anchor:\n%s", en)
 	}
 	for _, kind := range []string{"worker_stopped", "worker_input", "check_due", "accepted"} {
 		msg := prompts.RenderWorkerSupervise([]prompts.SuperviseEntry{{ID: "todo_1", Title: "Inspect", Kind: kind}})

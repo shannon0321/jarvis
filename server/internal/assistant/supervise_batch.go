@@ -28,8 +28,9 @@ func (p superviseTimings) routineCooldown() time.Duration {
 // their stops make one turn of it, not one each.
 const leaderSpacing = 3 * time.Minute
 
-// LeaderWaits: while the supervisor Agent's turn runs, which could not take the news up anyway, and within leaderSpacing
-// of its last message. Never longer than a conversation's cooldown.
+// LeaderWaits holds routine news (worker_stopped, check_due) for a supervisor Agent while its turn runs (preventing
+// mid-turn barges) and within leaderSpacing (3m) of its last message when it supervises several open to-dos. Urgent
+// news (worker_input, worker_fault) never calls LeaderWaits and goes at once. Never holds longer than routineCooldown.
 func (r *digestRun) LeaderWaits(ctx context.Context, to supervision.LeaderTarget, since, now time.Time) bool {
 	s, most := r.s, r.s.superviseTimings().routineCooldown()
 	if now.Sub(since) >= most {
@@ -42,6 +43,9 @@ func (r *digestRun) LeaderWaits(ctx context.Context, to supervision.LeaderTarget
 	s.supervise.mu.Lock()
 	told := s.supervise.Told[ref]
 	s.supervise.mu.Unlock()
+	if told.IsZero() {
+		return false
+	}
 	return now.Sub(told) < min(leaderSpacing, most) && len(s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })) > 1
 }
 
@@ -56,6 +60,8 @@ func (s *Service) directReview(t Todo) bool {
 }
 
 // supervisionBatchImmediate bypasses the optional per-recipient batch and the routine cooldown (taskleader.BatchImmediate).
+// It governs conversation batches (GateBatches); supervisor Agents are gated separately by GateLeaders/LeaderWaits,
+// where routine worker_stopped signals wait while busy or within leaderSpacing.
 func supervisionBatchImmediate(g superviseSignal) bool {
 	return supervision.Signal(g).WorkerReview() || g.SupervisorUp || taskleader.BatchImmediate(g.Kind, g.Report)
 }

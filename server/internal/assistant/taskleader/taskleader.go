@@ -68,15 +68,16 @@ func Route(kind, report, fault string) Destination {
 
 // ReadArgs is the supervisor's agent_read: one of its workers and how many recent exchanges.
 type ReadArgs struct {
-	Brief        bool   `json:"brief"`
-	ReplyVersion string `json:"reply_version"`
-	TodoID       string `json:"todo_id"`
-	SessionID    string `json:"session_id"` // the member of a to-do with several
-	Turns        int    `json:"turns"`
-	Since        *int   `json:"since_seq"`
-	History      string `json:"history"`
-	Full         bool   `json:"full"`
-	Mode         string `json:"mode"`
+	Brief             bool   `json:"brief"`
+	ReplyVersion      string `json:"reply_version"`
+	TodoID            string `json:"todo_id"`
+	SessionID         string `json:"session_id"` // the member of a to-do with several
+	Turns             int    `json:"turns"`
+	Since             *int   `json:"since_seq"`
+	History           string `json:"history"`
+	Full              bool   `json:"full"`
+	Mode              string `json:"mode"`
+	IncludeToolOutput bool   `json:"include_tool_output"`
 }
 
 // SendArgs is the supervisor's agent_send: one of its workers and the message.
@@ -100,7 +101,7 @@ const (
 func DecodeRead(raw json.RawMessage) (ReadArgs, error) {
 	var a ReadArgs
 	if err := strict(raw, &a); err != nil {
-		return a, fmt.Errorf("agent_read takes todo_id, session_id, turns, since_seq, history, brief, reply_version, full and mode for a worker you supervise (%v)", err)
+		return a, fmt.Errorf("agent_read takes todo_id, session_id, turns, since_seq, history, brief, reply_version, full, mode and include_tool_output for a worker you supervise (%v)", err)
 	}
 	a.TodoID = strings.TrimSpace(a.TodoID)
 	if a.TodoID == "" {

@@ -113,3 +113,53 @@ func TestJoinTranscriptKeepsTheNewestBytesWithinItsBudget(t *testing.T) {
 		t.Fatalf("unexpected join: len=%d", len(got))
 	}
 }
+
+func TestTranscriptBlocksWithToolOutputPreviewsAndImageReferences(t *testing.T) {
+	t.Parallel()
+	exitOK := 0
+	longOut := "HEAD_MARKER " + strings.Repeat("line\n", 400) + "TAIL_MARKER"
+	items := []proto.Item{
+		{Kind: proto.KindToolUse, ToolUseID: "u1", ToolName: "Bash", ToolInput: []byte(`{"command":"go test ./..."}`)},
+		{Kind: proto.KindToolResult, ToolUseID: "u1", ToolName: "Bash", Text: longOut,
+			Outcome: &proto.ToolOutcome{ExitCode: &exitOK, Tail: "PASS\nok pkg 0.1s", Persisted: &proto.OutcomePersisted{Path: "/work/tool-results/out.txt"}}},
+		{Kind: proto.KindToolUse, ToolUseID: "u2", ToolName: "Bash", ToolInput: []byte(`{"command":"true"}`)},
+		{Kind: proto.KindToolResult, ToolUseID: "u2", ToolName: "Bash", Text: "   "},
+		{Kind: proto.KindToolUse, ToolUseID: "u3", ToolName: "Read", ToolInput: []byte(`{"file_path":"/work/ui/desktop.png"}`)},
+		{ID: "img-1", Kind: proto.KindImage, ToolUseID: "u3", Image: &proto.Image{Mime: "image/png", Lazy: true, Width: 1440, Height: 900, Size: 84 * 1024}},
+		{ID: "img-2", Kind: proto.KindToolUse, ToolUseID: "u4", ToolName: "mcp__persona__computer_state"},
+		{ID: "img-3", Kind: proto.KindImage, ToolUseID: "u4", Image: &proto.Image{Mime: "image/jpeg", Lazy: true, Width: 800, Height: 600, Size: 2048}},
+		{Kind: proto.KindImage},
+	}
+	link := func(id string) string { return "/s/box/s1?at=" + id }
+
+	// Default mode hides non-error tool outputs but preserves image paths and references.
+	defaultBlocks, _ := TranscriptBlocks(items, link, PreviewMessageRunes)
+	defaultText := strings.Join(defaultBlocks, "")
+	if strings.Contains(defaultText, "HEAD_MARKER") || strings.Contains(defaultText, "PASS") {
+		t.Fatalf("default mode unexpectedly included non-error tool output:\n%s", defaultText)
+	}
+	for _, want := range []string{
+		"[image /work/ui/desktop.png image/png 1440x900 84KB item=img-1 (/s/box/s1?at=img-1)]",
+		"[image via=mcp__persona__computer_state image/jpeg 800x600 2KB item=img-3 (/s/box/s1?at=img-3)]",
+		"\n[image]\n",
+	} {
+		if !strings.Contains(defaultText, want) {
+			t.Errorf("default mode missing image reference %q:\n%s", want, defaultText)
+		}
+	}
+
+	// IncludeToolOutput renders bounded head+tail previews with exit code and persisted path, skipping empty outputs.
+	withOut, _ := TranscriptBlocksWithOptions(items, link, TranscriptOptions{MaxRunes: PreviewMessageRunes, IncludeToolOutput: true, ToolOutputRunes: 240})
+	outText := strings.Join(withOut, "")
+	for _, want := range []string{"  ✓ [exit 0] HEAD_MARKER", "PASS", "ok pkg 0.1s", "(full output: /work/tool-results/out.txt)"} {
+		if !strings.Contains(outText, want) {
+			t.Errorf("include_tool_output missing %q:\n%s", want, outText)
+		}
+	}
+	if strings.Count(outText, "  ✓ ") != 1 {
+		t.Fatalf("expected empty non-error result to be skipped, got:\n%s", outText)
+	}
+	if len(outText) > 900 {
+		t.Fatalf("tool output preview was not bounded (%d bytes):\n%s", len(outText), outText)
+	}
+}

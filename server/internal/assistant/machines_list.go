@@ -89,13 +89,17 @@ func (s *Service) silentNode(d Device, sample *proto.MetricSample, now time.Time
 }
 
 func (s *Service) toolMachinesList(ctx context.Context, args json.RawMessage) (string, error) {
+	return s.toolMachinesListFor(ctx, args, false)
+}
+
+func (s *Service) toolMachinesListFor(ctx context.Context, args json.RawMessage, supervisor bool) (string, error) {
 	var a struct {
 		IncludeModels bool `json:"include_models"`
 	}
 	if err := json.Unmarshal(args, &a); len(args) > 0 && err != nil {
 		return "", fmt.Errorf("arguments: %w", err)
 	}
-	rows, complete, excluded, err := s.collectToolMachines(ctx, false)
+	rows, complete, excluded, err := s.collectToolMachines(ctx, supervisor)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +156,7 @@ func (s *Service) collectToolMachines(ctx context.Context, supervisor bool) ([]m
 	}
 	if supervisor {
 		listed.Devices = slices.DeleteFunc(listed.Devices, func(d Device) bool {
-			return s.isWorkMachine(d.ID) || !d.Reachable
+			return s.isWorkMachine(d.ID)
 		})
 		listed.Others = nil
 	}

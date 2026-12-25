@@ -132,14 +132,28 @@ func (b *Queue[S]) GateBatches(order []string, groups map[string][]S, now time.T
 	return out
 }
 
-// GateLeaders holds routine news (Signal.Routine) for a supervisor Agent while waits says so, looking again after every
-// recheck; since is when the first of it was raised. News that does not wait takes along what does.
+// GateLeaders holds routine news (Signal.Routine) for a supervisor Agent while waits says so (busy or within spacing),
+// looking again after every recheck; since is when the earliest held or current signal for this supervisor was raised.
+// Urgent news (worker_input, worker_fault, etc.) and retries never wait and take along what waited.
 func (b *Queue[S]) GateLeaders(order []LeaderTarget, lists map[LeaderTarget][]S, now time.Time, mu sync.Locker, recheck time.Duration, waits func(to LeaderTarget, since time.Time) bool) []LeaderTarget {
 	out := make([]LeaderTarget, 0, len(order))
 	for _, ref := range order {
 		to, list := ref.Machine+"/"+ref.Session, lists[ref]
 		routine := !slices.ContainsFunc(list, func(g S) bool { return !g.SignalValue().Routine() || g.SignalValue().Delivery != nil })
-		if routine && waits(ref, EarliestAt(list, func(g S) time.Time { return g.SignalValue().At })) {
+		since := EarliestAt(list, func(g S) time.Time { return g.SignalValue().At })
+		mu.Lock()
+		for _, g := range b.Pending {
+			if sig := g.SignalValue(); sig.BatchTo == to {
+				if !sig.At.IsZero() && (since.IsZero() || sig.At.Before(since)) {
+					since = sig.At
+				}
+				if sig.Delivery != nil || !sig.Routine() {
+					routine = false
+				}
+			}
+		}
+		mu.Unlock()
+		if routine && waits(ref, since) {
 			mu.Lock()
 			b.holdLocked(to, list, func(signal *Signal) { signal.BatchUntil, signal.NotBefore = now.Add(recheck), now.Add(recheck) })
 			mu.Unlock()
