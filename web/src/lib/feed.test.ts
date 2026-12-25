@@ -298,6 +298,11 @@ describe("rule and memory receipt grouping and in-place undo folding", () => {
     expect(out[1].kind === "feed" && out[1].item.id === "u_orphan" && !out[1].undone).toBe(true);
   });
 
+  it("keeps a rule and a knowledge page of one turn as two lines, so that the new rule stays open", () => {
+    const out = displayLines([], [memory("m1", noon(1, 1), "A page"), rule("r1", noon(1, 2), "A rule")]).filter((row) => row.kind !== "day");
+    expect(out.map((row) => row.kind === "feed" && row.item.id)).toEqual(["m1", "r1"]);
+  });
+
   it("does not merge receipts across a day divider", () => {
     const out = displayLines([], [rule("r_y", noon(2), "Yesterday"), rule("r_t", noon(1), "Today")]);
     expect(out.filter((r) => r.kind === "rule_group")).toHaveLength(0);

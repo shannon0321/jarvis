@@ -30,6 +30,7 @@ vi.mock("../../lib/router", async (orig) => ({
   navigate: vi.fn(),
 }));
 
+import { forgetExpanded } from "./expanded";
 import { MemoryRuleGroup, MemoryRuleReceipt } from "./MemoryRuleReceipt";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,6 +42,7 @@ beforeEach(() => {
   vi.mocked(changeKnowledgeRule).mockClear();
   vi.mocked(openPanel).mockClear();
   vi.mocked(navigate).mockClear();
+  forgetExpanded();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -76,6 +78,10 @@ const memoryItem = (id: string, overrides: Record<string, unknown> = {}): FeedIt
   },
 });
 
+const icons = () => [...host.querySelectorAll("svg")].map((svg) => svg.dataset.icon);
+const toggle = () => host.querySelector<HTMLButtonElement>("[data-receipt-toggle]")!;
+const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+
 describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
   it("renders a single replaced rule framelessly, anchors Undo top-right, and marks undone in place", async () => {
     const line = ruleItem("feed_1", "Use the tiers in Settings.", "repo:persona", "replaced", ["Use the old model."]);
@@ -100,9 +106,36 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
       conversation: "c1",
       item: { ...line, id: "feed_2", ref: "feed_1", body: { action: "undone", rule: "Use the tiers in Settings.", applies_to: "repo:persona" } },
     })));
-    expect(host.querySelector("button")).toBeNull();
+    expect(button(t("knowledge-settings.line_undo"))).toBeUndefined();
     expect(host.querySelector('[data-receipt-status="undone"]')?.textContent).toBe(t("knowledge-settings.receipt_undone"));
     expect(el.getAttribute("data-receipt-undone")).toBe("true");
+  });
+
+  it("opens a single rule from the start, and folds it to one line that keeps Undo", async () => {
+    await act(async () => root.render(<MemoryRuleReceipt item={ruleItem("feed_fold", "Subtract before adding.")} />));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("[data-receipt-rail]")!.textContent).toBe("Subtract before adding.");
+    expect(host.querySelector("[data-receipt-preview]")).toBeNull();
+    expect(toggle().contains(button(t("knowledge-settings.line_undo"))!)).toBe(false); // no button inside a button
+
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-receipt-preview]")!.textContent).toContain("Subtract before adding.");
+    await act(async () => button(t("knowledge-settings.line_undo"))!.click());
+    expect(changeKnowledgeRule).toHaveBeenCalledWith({ op: "undo", line: "feed_fold" });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false"); // Undo does not fold or unfold
+  });
+
+  it("opens no fold, and draws no arrow, for a page with nothing beyond its title", async () => {
+    await act(async () => root.render(<MemoryRuleReceipt item={memoryItem("mem_bare", { summary: "" })} />));
+    expect(host.querySelector("[data-receipt-toggle]")).toBeNull();
+    expect(host.querySelector("[aria-expanded]")).toBeNull();
+    expect(icons()).toEqual(["book", "chevronRight"]); // the mark, and View's own arrow
+    expect(host.textContent).toContain("桌面浏览器自动化");
+
+    // a summary that only says the title again is nothing beyond it
+    await act(async () => root.render(<MemoryRuleReceipt item={memoryItem("mem_same", { summary: "桌面浏览器自动化" })} />));
+    expect(host.querySelector("[data-receipt-toggle]")).toBeNull();
   });
 
   it("renders a single memory receipt with brand-orange View only and strictly no Undo button", async () => {
@@ -113,11 +146,22 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
     expect(el.querySelector("svg")!.dataset.icon).toBe("book");
     expect(el.textContent).toContain(t("knowledge-settings.receipt_memory_added"));
     expect(el.textContent).toContain("工作偏好");
-    expect(el.textContent).toContain("轻量模式");
     expect(el.textContent).not.toContain(t("knowledge-settings.line_undo"));
     expect(el.textContent).not.toContain("knowledge/entities");
 
-    const buttons = [...host.querySelectorAll("button")];
+    // folded from the start: the title and View, not the summary
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-receipt-preview]")!.textContent).toContain("桌面浏览器自动化");
+    expect(el.textContent).not.toContain("轻量模式");
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("[data-receipt-rail]")!.className).toContain("border-tool-rail");
+    expect(host.querySelector("[data-receipt-rail]")!.textContent).toContain("轻量模式");
+    expect(toggle().textContent).not.toContain("桌面浏览器自动化"); // said once, under the rail
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+    const buttons = [...host.querySelectorAll("button")].filter((b) => b !== toggle());
     expect(buttons).toHaveLength(1);
     expect(buttons[0].textContent).toContain(t("knowledge-settings.receipt_memory_view"));
     expect(buttons[0].className).toContain("text-accent-ink");
@@ -140,7 +184,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
 
     await act(async () => root.render(<MemoryRuleReceipt item={page!.items[0]} />));
     expect(host.querySelector('[data-testid="memory-line"]')?.textContent).toContain("问答记忆");
-    expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(host.querySelectorAll("button:not([data-receipt-toggle])")).toHaveLength(1);
     expect(host.querySelector("[data-memory-view]")).not.toBeNull();
   });
 
@@ -208,6 +252,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
     await act(async () => root.render(<MemoryRuleGroup receiptKind={group.receiptKind} items={group.items} />));
 
     const toggle = host.querySelector<HTMLButtonElement>("[data-receipt-group-toggle]")!;
+    expect(toggle.querySelector("svg")!.dataset.icon).toBe("book");
     expect(toggle.textContent).toContain(t("knowledge-settings.receipt_memory_group_added", { count: 3 }));
     expect(toggle.textContent).toContain("工作偏好 2");
     expect(toggle.textContent).toContain("流程手册 1");

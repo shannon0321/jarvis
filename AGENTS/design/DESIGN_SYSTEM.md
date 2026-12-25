@@ -379,6 +379,11 @@ a new screen reuses the one beside it.
 - A link to an Agent's own words (`ui/ReplyLink.tsx`), which Main gives instead of telling a long reply again, has a line to
   itself: a card of the receipt family (3.2) with the Agent's glyph and ›. It says what Main calls it, else the Agent's title,
   never an address or an id.
+- What a conversation wrote to the knowledge base is a frameless line on the page (`chat/MemoryRuleReceipt.tsx`): a rule
+  has the bookmark and Undo, a knowledge page the open book and View, and no Undo, which it has not. Its first line folds
+  it over the thin tool rail. A single rule stands open, so that what is in force stays in sight; a single page starts
+  folded (its summary runs to several lines); two or more of one kind in a row fold as one. A rule and a page never fold
+  together.
 - A link stands in the brand's orange with a hairline under it (`text-link`), whatever it leads to: a page, a file, a task or an Agent; without a
   frame or an arrow. A file named in a row of work has the orange too, since the row opens it.
 - What the owner is taken to (a search hit, a link to a message, a task's row) is lit in the accent for three seconds: a ring

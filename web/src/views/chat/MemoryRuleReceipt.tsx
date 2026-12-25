@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { useFeed, type FeedItem, type ReceiptFeedEntry } from "../../lib/feed";
@@ -8,7 +8,7 @@ import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { mediaMatches, PHONE } from "../../lib/viewport";
 import { Collapse, cx, Spinner, toast } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { useExpanded } from "./expanded";
 
@@ -32,6 +32,16 @@ interface MemoryChange {
 }
 
 const VALID_REF = /^[^/\\\x00]+$/;
+
+// A receipt's first line, and the thin rail that holds what it folds: the text under it starts where the line's words do.
+const HEAD = "flex min-h-8 items-center gap-2 rounded-control px-2 py-1 text-left [@media(pointer:coarse)]:min-h-11";
+const TOGGLE = cx(HEAD, "group cursor-pointer select-none transition-colors duration-(--dur-touch) hover:bg-hover");
+const LABEL = "shrink-0 text-label font-medium text-ink-2 transition-colors duration-(--dur-touch) group-hover:text-ink";
+const RAIL = "ml-[6px] border-l border-tool-rail pl-[14px]";
+const BODY = "text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]";
+const STRUCK = "line-through decoration-ink-3/60";
+// a group row's action column has the text's own line box, so the two share a baseline
+const ACTIONS = "shrink-0 text-right text-meta leading-[1.55]";
 
 function safePageRef(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -155,7 +165,36 @@ function ViewMemoryAction({ onView }: { onView: () => void }) {
   );
 }
 
-/** L1 frameless whisper-light receipt for a single rule change or a single non-rule memory write. */
+/** A receipt's first line: what folds it open, or only the line when nothing is folded away. What can be done with it stays
+ *  at the far end, outside the toggle. `batch`: it is the line of a group. */
+function Head({ mark, open, onToggle, batch, action, children }: { mark: IconName; open?: boolean; onToggle?: () => void; batch?: boolean; action?: ReactNode; children: ReactNode }) {
+  const words = (
+    <>
+      <Icon name={mark} size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink-2" />
+      <span className="flex min-w-0 items-baseline gap-1.5">{children}</span>
+      {onToggle && <Chevron open={open} from="down" size={13} className="text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink" />}
+    </>
+  );
+  return (
+    <div className="flex items-center justify-between gap-2">
+      {onToggle ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          data-receipt-toggle={batch ? undefined : true}
+          data-receipt-group-toggle={batch || undefined}
+          onClick={onToggle}
+          className={cx(TOGGLE, "-ml-2 min-w-0")}
+        >
+          {words}
+        </button>
+      ) : <div className={cx(HEAD, "-ml-2 min-w-0")}>{words}</div>}
+      {action && <span className="flex shrink-0 pl-2">{action}</span>}
+    </div>
+  );
+}
+
+/** L1 frameless receipt for a single rule change or a single knowledge-page write. */
 export function MemoryRuleReceipt({ item, undone }: { item: FeedItem; undone?: boolean }) {
   if (item.kind === "memory") return <SingleMemoryReceipt item={item} />;
   return <SingleRuleReceipt item={item} undone={undone} />;
@@ -165,6 +204,8 @@ function SingleRuleReceipt({ item, undone }: { item: FeedItem; undone?: boolean 
   const storeUndone = useFeed((s) =>
     !!s.feeds[item.conversation]?.some((other) => other.kind === "rule" && other.ref === item.id));
   const [busy, setBusy] = useState(false);
+  // open from the start: a rule holds for every dispatch from now on, and it is short
+  const [open, setOpen] = useExpanded(`receipt-single:${item.id}`, true);
   const change = item.body as RuleChange | undefined;
   if (!change?.rule) return null;
   const orphanUndone = change.action === "undone";
@@ -187,64 +228,77 @@ function SingleRuleReceipt({ item, undone }: { item: FeedItem; undone?: boolean 
       data-receipt-undone={isUndone ? "true" : undefined}
       className={cx("w-full min-w-0 max-w-[680px] text-left transition-opacity duration-(--dur-state)", isUndone && "opacity-55")}
     >
-      <div className="flex min-h-5 items-center gap-2">
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <Icon name="bookmark" size={13} className="shrink-0 text-ink-3" />
-          <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="shrink-0 text-label font-medium text-ink-2">{ruleActionLabel(change.action)}</span>
-            <span className="min-w-0 truncate text-label text-ink-3">· {scope}</span>
-          </span>
-        </span>
-        {!orphanUndone && (
-          <span className="ml-auto shrink-0 pl-3">
-            <UndoAction undone={isUndone} busy={busy} onUndo={() => void undo()} />
-          </span>
-        )}
-      </div>
-      <div className="mt-0.5 pl-0 sm:pl-[21px]">
-        <p className={cx("text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]", isUndone && "text-ink-3 line-through decoration-ink-3/60")}>
-          {change.rule}
-        </p>
-        {!orphanUndone && change.old?.map((old) => (
-          <p key={old} className="mt-0.5 text-label leading-snug text-ink-3 [overflow-wrap:anywhere]">
-            {t("knowledge-settings.line_replaces", { old })}
-          </p>
-        ))}
-      </div>
+      <Head
+        mark="bookmark"
+        open={open}
+        onToggle={() => setOpen(!open)}
+        action={!orphanUndone && <UndoAction undone={isUndone} busy={busy} onUndo={() => void undo()} />}
+      >
+        <span className={LABEL}>{ruleActionLabel(change.action)}</span>
+        <span className="min-w-0 truncate text-label text-ink-3">· {scope}</span>
+        {/* gives way first: the scope is whole for as long as the line has room for it */}
+        {!open && <span data-receipt-preview className="min-w-0 shrink-[1000000] truncate text-label text-ink-3">· <span className={isUndone ? STRUCK : undefined}>{change.rule}</span></span>}
+      </Head>
+      <Collapse open={open}>
+        <div data-receipt-rail className={cx("mt-0.5 py-0.5", RAIL)}>
+          <p className={cx(BODY, isUndone && cx("text-ink-3", STRUCK))}>{change.rule}</p>
+          {!orphanUndone && change.old?.map((old) => (
+            <p key={old} className="mt-0.5 text-label leading-snug text-ink-3 [overflow-wrap:anywhere]">
+              {t("knowledge-settings.line_replaces", { old })}
+            </p>
+          ))}
+        </div>
+      </Collapse>
     </div>
   );
 }
 
 function SingleMemoryReceipt({ item }: { item: FeedItem }) {
+  // folded from the start: a page's summary runs to several lines, and the page itself is one press away
+  const [open, setOpen] = useExpanded(`receipt-single:${item.id}`, false);
   const change = item.body as MemoryChange | undefined;
   const content = change ? memoryBodyText(change) : null;
   if (!change || !content) return null;
   const category = memoryCategoryLabel(change);
   const pageRef = safePageRef(change.page);
+  const title = typeof change.title === "string" ? change.title.trim() : "";
+  const summary = typeof change.summary === "string" ? change.summary.trim() : "";
+  // with nothing beyond the title there is nothing to open, and no arrow that would do nothing
+  const folds = !!summary && summary !== title;
+  const titled = !(folds && open);
   return (
     <div data-testid="memory-line" data-receipt-kind="memory" className="w-full min-w-0 max-w-[680px] text-left">
-      <div className="flex min-h-5 items-center gap-2">
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <Icon name="book" size={13} className="shrink-0 text-ink-3" />
-          <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="shrink-0 text-label font-medium text-ink-2">{memoryActionLabel(change.action)}</span>
-            {category && <span className="min-w-0 truncate text-label text-ink-3">· {category}</span>}
-          </span>
-        </span>
-        {pageRef && (
-          <span className="ml-auto shrink-0 pl-3">
-            <ViewMemoryAction onView={() => openKnowledgePage(pageRef, change.title, category)} />
-          </span>
-        )}
-      </div>
-      <div className="mt-0.5 pl-0 sm:pl-[21px]">
-        <p className="text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]">
-          {content.lead && <><span className="font-medium">{content.lead}</span> · </>}
-          {content.body}
-        </p>
-      </div>
+      <Head
+        mark="book"
+        open={open}
+        onToggle={folds ? () => setOpen(!open) : undefined}
+        action={pageRef && <ViewMemoryAction onView={() => openKnowledgePage(pageRef, change.title, category)} />}
+      >
+        <span className={LABEL}>{memoryActionLabel(change.action)}</span>
+        {titled && <span data-receipt-preview className="min-w-0 truncate text-label text-ink-2">· {title || content.body}</span>}
+        {/* beside the title it keeps a short name whole and cuts a long one: shrinking with the title would cut the short one too.
+            A phone gives the folded line to the title; the category is there once it opens */}
+        {category && <span className={cx("truncate text-label text-ink-3", titled ? "max-w-[10em] shrink-0" : "min-w-0", folds && !open && "hidden sm:inline")}>· {category}</span>}
+      </Head>
+      {folds && (
+        <Collapse open={open} lazy>
+          <div data-receipt-rail className={cx("mt-0.5 py-0.5", RAIL)}>
+            <p className={BODY}>
+              {content.lead && <><span className="font-medium">{content.lead}</span> · </>}
+              {content.body}
+            </p>
+          </div>
+        </Collapse>
+      )}
     </div>
   );
+}
+
+/** The quiet word after a row's text, its scope or its category. It moves to the next line whole, so that a long name
+ *  cannot overflow the column. */
+function Cue({ word, struck }: { word: string; struck?: boolean }) {
+  // the word alone is struck (a line through the dot reads as a dash); the paragraph's line stops at an inline block
+  return <>{" "}<span className="inline-block max-w-full text-label text-ink-3">· <span className={struck ? STRUCK : undefined}>{word}</span></span></>;
 }
 
 /** L1 collapsible batch receipt for >=2 contiguous rule changes or >=2 contiguous memory writes. */
@@ -289,23 +343,12 @@ export function MemoryRuleGroup({ receiptKind, items }: { receiptKind: "rule" | 
 
   return (
     <div data-testid="rule-group" data-receipt-group={receiptKind} className="w-full min-w-0 max-w-[680px] text-left">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        data-receipt-group-toggle
-        className="group -mx-2 flex min-h-8 max-w-[calc(100%+16px)] cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-left select-none transition-colors duration-(--dur-touch) hover:bg-hover [@media(pointer:coarse)]:min-h-11"
-      >
-        <Icon name={isMemory ? "book" : "bookmark"} size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink-2" />
-        <span className="shrink-0 text-meta font-medium text-ink-2 transition-colors duration-(--dur-touch) group-hover:text-ink">{heading}</span>
+      <Head mark={isMemory ? "book" : "bookmark"} open={open} onToggle={() => setOpen(!open)} batch>
+        <span className={LABEL}>{heading}</span>
         {breakdown && <span className="min-w-0 truncate text-label text-ink-3">· {breakdown}</span>}
-        <Chevron open={open} from="down" size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink" />
-      </button>
+      </Head>
       <Collapse open={open} lazy>
-        <div
-          data-receipt-rail
-          className="mt-1 ml-[6px] flex flex-col gap-2.5 border-l border-tool-rail pt-1 pb-0.5 pl-3 sm:pl-[15px]"
-        >
+        <div data-receipt-rail className={cx("mt-1 flex flex-col gap-2.5 pt-1 pb-0.5", RAIL)}>
           {items.map(({ item, undone }) => {
             if (isMemory) {
               const change = (item.body as MemoryChange | undefined) ?? {};
@@ -320,13 +363,13 @@ export function MemoryRuleGroup({ receiptKind, items }: { receiptKind: "rule" | 
                   className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 sm:gap-x-4"
                 >
                   <div className="min-w-0">
-                    <p className="text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]">
+                    <p className={BODY}>
                       {content.lead && <><span className="font-medium">{content.lead}</span> · </>}
                       {content.body}
-                      {category && <span className="ml-1.5 text-label whitespace-nowrap text-ink-3">· {category}</span>}
+                      {category && <Cue word={category} />}
                     </p>
                   </div>
-                  <div className="shrink-0 text-right">
+                  <div className={ACTIONS}>
                     {pageRef && <ViewMemoryAction onView={() => openKnowledgePage(pageRef, change.title, category)} />}
                   </div>
                 </div>
@@ -347,9 +390,9 @@ export function MemoryRuleGroup({ receiptKind, items }: { receiptKind: "rule" | 
                 )}
               >
                 <div className="min-w-0">
-                  <p className={cx("text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]", itemUndone && "text-ink-3 line-through decoration-ink-3/60")}>
+                  <p className={cx(BODY, itemUndone && cx("text-ink-3", STRUCK))}>
                     {change.rule}
-                    <span className="ml-1.5 text-label whitespace-nowrap text-ink-3">· {scope}</span>
+                    <Cue word={scope} struck={itemUndone} />
                   </p>
                   {change.action !== "undone" && change.old?.map((old) => (
                     <p key={old} className="mt-0.5 text-label leading-snug text-ink-3 [overflow-wrap:anywhere]">
@@ -357,7 +400,7 @@ export function MemoryRuleGroup({ receiptKind, items }: { receiptKind: "rule" | 
                     </p>
                   ))}
                 </div>
-                <div className="shrink-0 text-right">
+                <div className={ACTIONS}>
                   {change.action !== "undone" && (
                     <UndoAction undone={itemUndone} busy={busyId === item.id} onUndo={() => void undo(item.id)} />
                   )}
