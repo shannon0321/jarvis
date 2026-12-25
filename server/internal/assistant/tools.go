@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentrows"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
@@ -522,6 +523,13 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	if handoff != nil {
 		text = prompts.RenderTodoHandoff(prompts.TodoHandoff{Text: text, Head: handoff.Head, Until: handoff.until.Format(time.RFC3339)})
+	}
+	if a.Task != nil { // the work handed to it brings the rules of its repository along (tellRules)
+		work := knowledge.Place{Origin: s.folderOrigin(am.ID, c.Cwd), Texts: append([]string{a.Text, a.Task.Title}, a.Task.DoneWhen...)}
+		if t, ok := s.todoNow(a.Task.TodoID); ok {
+			work.Texts = append(work.Texts, t.Title)
+		}
+		ctx = knowledge.HandingOver(ctx, s.sessionKey(am.ID, c.SessionID), work)
 	}
 	params := sendParams(c.SessionID, text, true) // a notice that Enter only closes goes first; the node refuses any other dialog
 	if handoff == nil && s.nodeTakesAgentSendSettings(am.ID) {

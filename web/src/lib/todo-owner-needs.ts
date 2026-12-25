@@ -3,6 +3,7 @@
 // the current assistant's to-dos and one minute clock, which turns an overdue wait into a nudge for both at once.
 
 import { useMemo } from "react";
+import { computerListed, pushedSession, pushedSessions } from "./rows/sessions";
 import { answeredLookup } from "./session-answers";
 import { sharedClock } from "./shared-clock";
 import { useAgentSessions } from "./sessions";
@@ -21,5 +22,12 @@ export function useTodoLookup(): SessionLookup {
   const taskRows = useStore((s) => s.taskRows);
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
-  return useMemo(() => answeredLookup(withTaskRows(makeSessionLookup(sessions), taskRows), interactions, answered), [sessions, taskRows, interactions, answered]);
+  return useMemo(() => {
+    const lookup = answeredLookup(withTaskRows(makeSessionLookup(sessions), taskRows), interactions, answered);
+    // A listed computer's pushed rows have every session it lists, folded and filtered ones too, under its id or among a row's
+    // aliases. The lookup also has a session this page has just started, before its row.
+    lookup.gone = (mid, sid) => computerListed(mid) && !pushedSession(mid, sid) && !lookup(mid, sid)
+      && !pushedSessions().some((s) => s.machine_id === mid && s.aliases?.includes(sid));
+    return lookup;
+  }, [sessions, taskRows, interactions, answered]);
 }

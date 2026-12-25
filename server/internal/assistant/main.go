@@ -326,8 +326,11 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			}
 			return svc.NodeRequest(ctx, machine, method, params) // the interactions, the MCP tools (fleet_events.go)
 		},
-		Event:                  func(machine, event string, params json.RawMessage) bool { return svc.NodeEvent(machine, event, params) },
-		Detached:               func(machine string) { svc.NodeDetached(machine) },
+		Event:    func(machine, event string, params json.RawMessage) bool { return svc.NodeEvent(machine, event, params) },
+		Detached: func(machine string) { svc.NodeDetached(machine) },
+		UpdatesStopped: func(ctx context.Context, machine, name, why string) error {
+			return svc.nodeUpdatesStopped(ctx, machine, name, why)
+		},
 		HiddenAgentDirsChanged: func(machine string) { svc.HiddenAgentDirsChanged(machine) },
 		Location:               func() *time.Location { return svc.location(context.Background()) },
 		UpdateHandoffGrace:     func() time.Duration { return nodeUpdateHandoffGraceOf(svc.hello(context.Background())) },

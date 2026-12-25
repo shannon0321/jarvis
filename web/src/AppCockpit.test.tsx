@@ -31,7 +31,7 @@ import { resetCachedDecisions } from "./lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "./lib/entity-reference-live";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
-import { refresh, reset } from "./lib/store";
+import { getState, refresh, reset } from "./lib/store";
 import type { Todo } from "./lib/todos";
 import type { ExternalDecision } from "./lib/types";
 import { App } from "./App";
@@ -92,6 +92,7 @@ beforeEach(() => {
   answers["/api/v1/todos"] = { todos: [todo] };
   setRail("open");
   setToken("tok");
+  Object.assign(getState(), { conn: "online" }); // the socket is not opened here: what is read is from a hub in reach
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json(answers[new URL(url, "http://x").pathname] ?? {}))));
   host = document.createElement("div");
   document.body.append(host);

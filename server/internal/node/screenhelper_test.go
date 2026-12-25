@@ -349,7 +349,10 @@ func TestScreenPermissionIsAskedOncePerMinute(t *testing.T) {
 type fakeSigner struct {
 	signs atomic.Int32
 	fail  error
+	keeps bool // the installed helper's own signature is kept
 }
+
+func (f *fakeSigner) Keeps(context.Context, string) bool { return f.keeps }
 
 func (f *fakeSigner) Sign(_ context.Context, path string) error {
 	f.signs.Add(1)
@@ -407,6 +410,13 @@ func TestTheSignedHelperCopy(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(want, "Contents", "MacOS", "PersonaScreen")); string(b) != "v2" {
 		t.Fatalf("the copy runs %q, want the new helper", b)
 	}
+
+	// A release signed the installed helper itself: it runs there, its grant follows that signature.
+	signer.keeps = true
+	if got := (&helperResolver{}).helper(ctx, logf); got != app || signer.signs.Load() != 2 {
+		t.Fatalf("a release's helper: %q, signed %d times; want the installed one, not signed again", got, signer.signs.Load())
+	}
+	signer.keeps = false
 
 	// Signing fails (keychain locked, certificate expired): the installed helper runs, the node goes on.
 	if err := os.WriteFile(filepath.Join(app, "Contents", "MacOS", "PersonaScreen"), []byte("v3"), 0o755); err != nil {

@@ -279,6 +279,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 		f.Brief = &projection.Brief{ID: t.Brief.ID}
 	}
 	f.RestoredAt, f.SomedayUntil = t.RestoredAt, t.SomedayUntil // the owner's marks on the hub
+	f.Watched, f.WatchedWhat = t.Holds.Outside, t.Holds.What
 	if t.Agents != nil {
 		f.Agents = make([]projection.Agent, len(t.Agents))
 	}
@@ -293,7 +294,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 		}
 	}
 	if v := t.Supervision; v != nil {
-		f.Supervision = &projection.Supervision{Supervisor: v.Supervisor, State: v.State, PendingSince: v.PendingSince, UpdatedAt: v.UpdatedAt}
+		f.Supervision = &projection.Supervision{Supervisor: v.Supervisor, State: v.State, PendingSince: v.PendingSince, UpdatedAt: v.UpdatedAt, NextCheckAt: v.NextCheckAt}
 		if e := v.Escalation; e != nil {
 			f.Supervision.Escalation = &projection.Escalation{Text: e.Text, At: e.At}
 		}

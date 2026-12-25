@@ -60,11 +60,14 @@ type PlanTask struct {
 	backendRequest     *taskworkspace.Request
 	WorkspaceInferred  bool   `json:"workspace_inferred,omitempty"`
 	Launcher           string `json:"launcher,omitempty"`
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	Speed              string `json:"speed,omitempty"`
-	Tier               string `json:"tier,omitempty"`
-	Permission         string `json:"permission,omitempty"`
+	// NamedLauncher: the launcher Main named for the task, for the owner (nameTaskLauncher). While Launcher is still that
+	// one it goes with the task to every computer; any other was fitted to, or picked on, the task's own.
+	NamedLauncher string `json:"named_launcher,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	Speed         string `json:"speed,omitempty"`
+	Tier          string `json:"tier,omitempty"`
+	Permission    string `json:"permission,omitempty"`
 	// Ultracode: the agent starts with Claude Code's ultracode on (#12). A pointer so that an edit from the card can
 	// turn it off, and one from a client that does not know it keeps the assistant's choice.
 	Ultracode *bool  `json:"ultracode,omitempty"`
@@ -156,6 +159,14 @@ type PlanTask struct {
 	// failure receipt) and the admission queue loop retries it on a timer (task_queue.go, #6909). Cleared the moment
 	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
 	Queue *TaskQueue `json:"queue,omitempty"`
+
+	// RepoHint is task_plan's repo. StandingRepos and Rules are the repositories recognized for the task and the names of
+	// the owner's rules it is handed (assistant/knowledge); rulesReceipt is what task_plan's answer says of them.
+	RepoHint      string   `json:"repo_hint,omitempty"`
+	StandingRepos []string `json:"standing_repos,omitempty"`
+	Rules         []string `json:"rules,omitempty"`
+	rulesReceipt  string
+
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).
 	defaulted bool
@@ -259,6 +270,8 @@ const (
 	feedReceipt  = "receipt"  // ref: the todo id; body: title, state, summary, pr, machine
 	feedRouted   = "routed"   // ref: the todo id; body: text, interrupted (agent_send with interrupt stopped its turn first), from
 	feedReport   = "report"   // ref: the todo id; body: reportBody (a supervised task's agent reported, agent_control.go)
+	feedRule     = "rule"     // ref: the line it undoes, else empty; body: knowledge.RuleChange (fleet_tools.go)
+	feedMemory   = "memory"   // body: knowledge.MemoryChange (fleet_tools.go)
 )
 
 // routedFromAssistant is a routed item's from when Persona wrote it to the task's agent (agent_send with a task,
@@ -287,6 +300,8 @@ type tasksState struct {
 	// receipt is due when the task settles after working since the last one.
 	working   map[string]time.Time
 	receipted map[string]time.Time
+	// wakes: the turns that Agents of parked to-dos began on their own and that are not decided yet (tasks_follow.go).
+	wakes supervision.Wakes
 	// awaitingAnswer remembers a stopped status whose transcript still ends in a tool.
 	awaitingAnswer map[SessionRef]bool
 	awaiting       supervision.AwaitingBook

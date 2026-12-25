@@ -107,7 +107,7 @@ export function segmentInput(segment: Segment, trace?: boolean): SegmentInput {
     return { kind: "trace", items: raw };
   }
   if (!user) return { kind: "none" };
-  if (user.source) return { kind: "source", message: user };
+  if (user.source || isSupervisionWake(user)) return { kind: "source", message: user };
   if (user.injected) return { kind: "injected", message: user };
   if (user.parts) return { kind: "merged", message: user };
   if (user.from) return { kind: "peer", message: user };

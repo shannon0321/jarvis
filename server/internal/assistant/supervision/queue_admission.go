@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 )
 
 // AdmitLocked coalesces a new occurrence and records which older durable stretches it supersedes.
@@ -249,6 +250,10 @@ func (b *Queue[S]) RehomeLocked(old, redirect string, ids map[string]bool, apply
 			signal := cur.SignalValue()
 			if redirect != "" && ids[signal.Todo] && signal.To == old {
 				signal.To = redirect
+				cur = cur.WithSignal(signal)
+			}
+			if ids[signal.Todo] && signal.BatchTo == old { // held for the one before: it is due as news of the new one
+				signal.BatchTo, signal.BatchUntil, signal.NotBefore = "", time.Time{}, time.Time{}
 				cur = cur.WithSignal(signal)
 			}
 			if before, exists := pending[id]; !exists || before.SignalValue().Key != signal.Key || before.SignalValue().To != signal.To {

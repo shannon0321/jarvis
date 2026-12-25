@@ -347,6 +347,8 @@ func transcriptNotice(item *proto.Item, native string) *proto.NoticeFacet {
 		notice.Code = proto.NoticeCodeInterrupted
 	case item.ModelRefusal != nil:
 		notice.Code = proto.NoticeCodeModelFallback
+	case native == "system/model_fallback" || native == "system/model_consent_fallback":
+		notice.Code, notice.Severity = proto.NoticeCodeModelFallback, proto.NoticeSeverityWarning
 	case native == "system/api_error" || strings.HasPrefix(item.Text, APIErrorPrefix):
 		notice.Code, notice.Severity = proto.NoticeCodeAPIError, proto.NoticeSeverityError
 		notice.Args = map[string]string{"error": strings.TrimSpace(strings.TrimPrefix(item.Text, APIErrorPrefix))}

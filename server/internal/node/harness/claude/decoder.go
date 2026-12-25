@@ -10,23 +10,32 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 type envelope struct {
-	Type           string `json:"type"`
-	Subtype        string `json:"subtype"`
-	UUID           string `json:"uuid"`
-	Parent         string `json:"parent_tool_use_id"`
-	Model          string `json:"model"`
-	Version        string `json:"claude_code_version"`
-	PermissionMode string `json:"permissionMode"`
-	Message        struct {
+	Type                   string          `json:"type"`
+	Subtype                string          `json:"subtype"`
+	UUID                   string          `json:"uuid"`
+	SessionID              string          `json:"session_id"`
+	NewConversationID      string          `json:"new_conversation_id"`
+	NewConversationIDCamel string          `json:"newConversationId"`
+	Trigger                string          `json:"trigger"`
+	Key                    string          `json:"key"`
+	Text                   string          `json:"text"`
+	Content                json.RawMessage `json:"content"`
+	Parent                 string          `json:"parent_tool_use_id"`
+	Model                  string          `json:"model"`
+	Version                string          `json:"claude_code_version"`
+	PermissionMode         string          `json:"permissionMode"`
+	Message                struct {
 		ID      string          `json:"id"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -138,6 +147,7 @@ type decoder struct {
 	seen            map[string]bool
 	rateLimitWarned map[string]bool
 	started         bool
+	saveState       bool
 	lastAnswer      string
 }
 
@@ -185,9 +195,6 @@ func (c *connection) follow(s *session, w *worker) {
 		}
 	}
 	s.worker = nil
-	for _, task := range slices.Clone(s.row.Background) {
-		d.finishTask(task.ID, "", nativeTask{Status: proto.TaskStatusCancelled})
-	}
 	c.finishTurn(s, proto.StatusOffline)
 	s.discardQueue()
 	s.cancelCards(w)
@@ -257,7 +264,7 @@ func (d *decoder) consume(line []byte, large bool) {
 			reason = "invalid_control_response"
 		}
 	}
-	if reason == "" && (transcript.ClaudeTelemetry(e.Type) || e.Type == "system" && transcript.ClaudeSystemTelemetry(e.Subtype) || e.Type == "stream_event" && e.Event.Type == "ping") {
+	if reason == "" && (e.Type == "keep_alive" || transcript.ClaudeTelemetry(e.Type) || e.Type == "system" && transcript.ClaudeSystemTelemetry(e.Subtype) || e.Type == "stream_event" && e.Event.Type == "ping") {
 		return
 	}
 	if d.s == nil {
@@ -291,7 +298,7 @@ func (d *decoder) consume(line []byte, large bool) {
 				return
 			}
 			// Detached task notifications still belong to their native tasks.
-			changed, _, _ := d.project(e)
+			changed, _, _ := d.project(e, line)
 			s.mu.Unlock()
 			if changed {
 				d.publishSoon()
@@ -318,7 +325,7 @@ func (d *decoder) consume(line []byte, large bool) {
 	}
 	changed := false
 	if reason == "" {
-		changed, kind, reason = d.project(e)
+		changed, kind, reason = d.project(e, line)
 	}
 	turn := s.turn
 	id, launcher := s.row.SessionID, s.row.Launcher
@@ -327,10 +334,19 @@ func (d *decoder) consume(line []byte, large bool) {
 		if reason == "unrecognized_control_request" {
 			severity = proto.NoticeSeverityWarning
 		}
-		d.noticeWithSeverity("", "", kind, proto.NoticeCodeUnknownEvent, severity, "", map[string]string{"event": kind, "event_kind": kind, "reason": reason})
+		d.noticeWithSeverity("", "", kind, proto.NoticeCodeUnknownEvent, severity, "", map[string]string{"type": kind, "event": kind, "event_kind": kind, "reason": reason})
 		changed = true
 	}
+	var saveRec *stored
+	if d.saveState && s.modelResult == nil {
+		v := s.record()
+		saveRec = &v
+	}
+	d.saveState = false
 	s.mu.Unlock()
+	if saveRec != nil {
+		d.keepLogged(*saveRec)
+	}
 	if reason != "" {
 		d.unhandled(id, turn, kind, reason, line)
 	} else if e.Type == "rate_limit_event" || (e.Type == "assistant" && e.UsageReport != nil) {
@@ -349,7 +365,7 @@ func (d *decoder) unhandled(sessionID, turn, kind, reason string, line []byte) {
 	}
 }
 
-func (d *decoder) project(e envelope) (bool, string, string) {
+func (d *decoder) project(e envelope, line []byte) (bool, string, string) {
 	s := d.s
 	child := ""
 	if e.Parent != "" {
@@ -363,8 +379,26 @@ func (d *decoder) project(e envelope) (bool, string, string) {
 		changed, reason := d.message(child, e)
 		return changed, e.Type, reason
 	case "system":
-		changed, reason := d.system(child, e)
+		changed, reason := d.system(child, e, line)
 		return changed, "system." + e.Subtype, reason
+	case "conversation_reset":
+		if child == "" {
+			if next := cmp.Or(e.NewConversationID, e.NewConversationIDCamel, e.SessionID); validUUID(next) {
+				s.launch.NativeID = next
+				s.launch.ResumeID, s.launch.ResumeAt, s.launch.Fork = "", "", false
+				s.pending = nil
+				s.native = false
+				d.saveState = true
+			}
+			s.row.ModelFallback = nil
+			s.row.Compaction = nil
+			s.row.ContextTokens = 0
+			s.setFacets(func(f *proto.SessionFacets) { f.Context, f.ContextTelemetry = nil, nil })
+			s.nativeIDs = make(map[string]string)
+			delete(d.streams, "")
+			d.lastAnswer = ""
+		}
+		d.mark(child, e.Type, e.Trigger)
 	case "result":
 		d.result(child, e)
 		return true, e.Type, ""
@@ -470,6 +504,12 @@ func (d *decoder) stream(child string, e streamEvent) (bool, string) {
 		}
 		if child == "" && s.turn != "" {
 			phaseChanged = s.row.SetTurnPhase(claudeBlockPhase(e.Content.Type), "")
+			switch e.Content.Type {
+			case "text":
+				phaseChanged = d.clearActivity() || phaseChanged
+			case "tool_use", "server_tool_use":
+				phaseChanged = d.startToolActivity(e.Content.ID, e.Content.Name, e.Content.Input) || phaseChanged
+			}
 		}
 		part := &partialBlock{block: e.Content}
 		msg.blocks[e.Index] = part
@@ -504,6 +544,10 @@ func (d *decoder) stream(child string, e streamEvent) (bool, string) {
 	case "content_block_stop":
 		if msg == nil || msg.blocks[e.Index] == nil {
 			return false, "missing_block_start"
+		}
+		if part := msg.blocks[e.Index]; child == "" && s.turn != "" && (part.Type == "tool_use" || part.Type == "server_tool_use") {
+			done := part.completed()
+			phaseChanged = d.startToolActivity(done.ID, done.Name, done.Input) || phaseChanged
 		}
 	case "message_delta":
 		if child == "" && e.Usage.Output != nil && s.row.Facets != nil && s.row.Facets.Context != nil {
@@ -631,8 +675,13 @@ func (d *decoder) message(child string, e envelope) (bool, string) {
 	}
 	if e.Type == "assistant" && child == "" {
 		d.begin(s, e.Message.ID)
-		if u := e.Message.Usage; u != nil && !e.Synthetic && !e.Replay && e.Message.Model != "<synthetic>" {
-			d.setContext(u.contextSize(), 0, u)
+		if !e.Synthetic && !e.Replay && e.Message.Model != "<synthetic>" {
+			if e.Message.Model != "" && s.row.ModelFallback != nil && s.row.ModelFallback.FallbackModel != e.Message.Model {
+				s.row.ModelFallback = nil
+			}
+			if u := e.Message.Usage; u != nil {
+				d.setContext(u.contextSize(), 0, u)
+			}
 		}
 	}
 	if child == "" && !e.Synthetic && !e.Replay {
@@ -701,9 +750,13 @@ func (d *decoder) content(child, native, role, model string, b block, meta json.
 		item.Kind, item.Text = proto.KindText, b.Text
 		if child == "" && role == "assistant" && !b.synthetic && model != "<synthetic>" && strings.TrimSpace(b.Text) != "" {
 			d.lastAnswer = b.Text
+			d.clearActivity()
 		}
 		if role == "user" {
 			d.begin(d.s, native)
+			if child == "" {
+				d.clearActivity()
+			}
 			item.Facets.Input = &proto.InputFacet{Via: proto.InputViaTyped}
 		}
 		if child != "" {
@@ -744,23 +797,47 @@ func (d *decoder) setContext(used, window int, request *usage) {
 	}
 	s.setFacets(func(f *proto.SessionFacets) {
 		meter := proto.ContextMeter{Source: proto.ContextSourceReported}
-		f.ContextTelemetry = nil
+		prev := f.ContextTelemetry
 		if f.Context != nil {
 			meter = *f.Context
 		}
 		meter.Used, meter.Window = int64(s.row.ContextTokens), int64(s.row.ContextWindow)
+		telemetry := proto.ContextTelemetry{}
+		if s.row.ContextWindow > 0 {
+			telemetry.ContextWindow = int64(s.row.ContextWindow)
+		}
+		if prev != nil {
+			if prev.ContextWindow == 0 || int64(s.row.ContextWindow) == 0 || prev.ContextWindow == int64(s.row.ContextWindow) {
+				telemetry.CompactThresholdTokens = prev.CompactThresholdTokens
+			}
+			if request != nil || used == 0 {
+				telemetry.Segments = prev.Segments
+			}
+			if request == nil && used == 0 {
+				telemetry.CacheWriteTokens = prev.CacheWriteTokens
+			}
+		}
 		if request != nil {
 			meter.InputTokens, meter.OutputTokens, meter.CacheReadTokens = request.Input, request.Output, request.CacheRead
-			f.ContextTelemetry = &proto.ContextTelemetry{CacheWriteTokens: request.CacheWrite}
+			telemetry.CacheWriteTokens = request.CacheWrite
+		}
+		if telemetry.CacheWriteTokens != nil || telemetry.CompactThresholdTokens > 0 || len(telemetry.Segments) > 0 {
+			f.ContextTelemetry = &telemetry
+		} else {
+			f.ContextTelemetry = nil
 		}
 		f.Context = &meter
 	})
 }
 
-func (d *decoder) system(child string, e envelope) (bool, string) {
+func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 	s := d.s
 	switch e.Subtype {
 	case "init":
+		if child == "" && validUUID(e.SessionID) && e.SessionID != s.transcript() {
+			s.launch.NativeID = e.SessionID
+			d.saveState = true
+		}
 		s.overviewControl = claudeplugin.VersionAtLeast(e.Version, overviewControlVersion)
 		s.row.Model = cmp.Or(e.Model, s.row.Model)
 		s.row.PermissionMode = cmp.Or(e.PermissionMode, s.row.PermissionMode)
@@ -787,6 +864,27 @@ func (d *decoder) system(child string, e envelope) (bool, string) {
 		}
 	case "api_retry":
 		d.notice(child, e.UUID, "system.api_retry", proto.NoticeCodeRetrying, "", nil)
+	case "model_refusal_fallback", "model_refusal_no_fallback":
+		d.modelRefusal(child, e.UUID, e.Subtype, line)
+	case "model_fallback", "model_consent_fallback":
+		d.modelFallback(child, e.UUID, e.Subtype, line)
+	case "notification":
+		if child == "" && e.Key == "error-compacting-conversation" {
+			s.row.Compaction = nil
+		}
+		if text := strings.TrimSpace(cmp.Or(e.Text, stringContent(e.Content))); text != "" {
+			d.append(s, child, e.UUID, proto.Item{Role: "system", Kind: proto.KindNotice, Text: text,
+				Facets: &proto.ItemFacets{Native: &proto.NativeRef{Agent: "claude", Type: "system", Name: e.Subtype}}})
+		} else {
+			d.mark(child, e.Type, e.Subtype)
+		}
+	case "informational":
+		if text := strings.TrimSpace(stringContent(e.Content)); text != "" {
+			d.append(s, child, e.UUID, proto.Item{Role: "system", Kind: proto.KindNotice, Text: text,
+				Facets: &proto.ItemFacets{Native: &proto.NativeRef{Agent: "claude", Type: "system", Name: e.Subtype}}})
+		} else {
+			d.mark(child, e.Type, e.Subtype)
+		}
 	case "task_started", "task_notification":
 		d.task(child, e.UUID, e.nativeTask)
 	case "task_progress", "task_updated":
@@ -801,6 +899,146 @@ func (d *decoder) system(child string, e envelope) (bool, string) {
 		return false, "unrecognized_system_subtype"
 	}
 	return true, ""
+}
+
+func stringContent(raw json.RawMessage) string {
+	var text string
+	if len(raw) == 0 || json.Unmarshal(raw, &text) != nil {
+		return ""
+	}
+	return text
+}
+
+func (d *decoder) modelRefusal(child, native, subtype string, line []byte) {
+	var fields struct {
+		OriginalModel       string          `json:"original_model"`
+		OriginalModelCamel  string          `json:"originalModel"`
+		FallbackModel       string          `json:"fallback_model"`
+		FallbackModelCamel  string          `json:"fallbackModel"`
+		Category            string          `json:"api_refusal_category"`
+		CategoryCamel       string          `json:"apiRefusalCategory"`
+		Scope               string          `json:"scope"`
+		Explanation         string          `json:"api_refusal_explanation"`
+		ExplanationCamel    string          `json:"apiRefusalExplanation"`
+		Content             json.RawMessage `json:"content"`
+		RetractedUUIDs      []string        `json:"retracted_message_uuids"`
+		RetractedUUIDsCamel []string        `json:"retractedMessageUuids"`
+	}
+	// Malformed or future fields keep the notice with whatever could be decoded.
+	_ = json.Unmarshal(line, &fields)
+	r := &proto.ModelRefusal{
+		Subtype:       subtype,
+		OriginalModel: cmp.Or(fields.OriginalModel, fields.OriginalModelCamel),
+		FallbackModel: cmp.Or(fields.FallbackModel, fields.FallbackModelCamel),
+		Category:      cmp.Or(fields.Category, fields.CategoryCamel),
+		Scope:         fields.Scope,
+		Explanation:   cmp.Or(fields.Explanation, fields.ExplanationCamel),
+		Text:          stringContent(fields.Content),
+	}
+	s := d.s
+	retracted := fields.RetractedUUIDs
+	if len(retracted) == 0 {
+		retracted = fields.RetractedUUIDsCamel
+	}
+	if subtype == "model_refusal_fallback" {
+		delete(d.streams, child)
+		if child == "" {
+			d.lastAnswer = ""
+		}
+		d.delta(child, "answer", "")
+		if child == "" && len(retracted) > 0 && d.retractMessages(s, retracted) && s.watches[""] {
+			d.replay(s, "", 0, len(s.items[""]), true)
+		}
+		if child == "" && r.FallbackModel != "" && (r.Scope == "" || r.Scope == "session") {
+			s.row.Model = r.FallbackModel
+			s.row.ModelFallback = r
+		}
+	}
+	d.append(s, child, native, proto.Item{
+		Role:         "system",
+		Kind:         proto.KindNotice,
+		Text:         cmp.Or(r.Text, r.Explanation, r.Subtype),
+		ModelRefusal: r,
+		Facets: &proto.ItemFacets{
+			Native: &proto.NativeRef{Agent: "claude", Type: "system", Name: subtype},
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeModelFallback, Severity: proto.NoticeSeverityWarning},
+		},
+	})
+}
+
+func (d *decoder) retractMessages(s *session, uuids []string) bool {
+	drop := make(map[string]bool, len(uuids))
+	for _, id := range uuids {
+		if id != "" {
+			drop[id] = true
+		}
+	}
+	items := s.items[""]
+	if len(drop) == 0 || !slices.ContainsFunc(items, func(it proto.Item) bool { return drop[s.nativeIDs[it.ID]] }) {
+		return false
+	}
+	kept := make([]proto.Item, 0, len(items))
+	nativeIDs := make(map[string]string, len(items))
+	lastText := ""
+	for _, it := range items {
+		native := s.nativeIDs[it.ID]
+		if drop[native] {
+			continue
+		}
+		it.Seq = len(kept) + 1
+		it.ID = strconv.Itoa(it.Seq)
+		nativeIDs[it.ID] = native
+		if it.Kind == proto.KindText && it.Text != "" {
+			lastText = shortText(it.Text)
+		}
+		kept = append(kept, it)
+	}
+	s.items[""] = kept
+	s.nativeIDs = nativeIDs
+	s.row.LastText = lastText
+	s.history = uuid()
+	s.row.Rev++
+	return true
+}
+
+func (d *decoder) modelFallback(child, native, subtype string, line []byte) {
+	var fields struct {
+		Trigger            string          `json:"trigger"`
+		OriginalModel      string          `json:"original_model"`
+		OriginalModelCamel string          `json:"originalModel"`
+		FallbackModel      string          `json:"fallback_model"`
+		FallbackModelCamel string          `json:"fallbackModel"`
+		Content            json.RawMessage `json:"content"`
+	}
+	_ = json.Unmarshal(line, &fields)
+	original := cmp.Or(fields.OriginalModel, fields.OriginalModelCamel)
+	fallback := cmp.Or(fields.FallbackModel, fields.FallbackModelCamel)
+	text := transcript.ModelFallbackText(stringContent(fields.Content), original, fallback, fields.Trigger)
+	if child == "" && fallback != "" {
+		d.s.row.Model = fallback
+	}
+	var args map[string]string
+	if original != "" || fallback != "" || fields.Trigger != "" {
+		args = map[string]string{}
+		if original != "" {
+			args["original_model"] = original
+		}
+		if fallback != "" {
+			args["fallback_model"] = fallback
+		}
+		if fields.Trigger != "" {
+			args["trigger"] = fields.Trigger
+		}
+	}
+	d.append(d.s, child, native, proto.Item{
+		Role: "system",
+		Kind: proto.KindNotice,
+		Text: text,
+		Facets: &proto.ItemFacets{
+			Native: &proto.NativeRef{Agent: "claude", Type: "system", Name: subtype},
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeModelFallback, Severity: proto.NoticeSeverityWarning, Args: args},
+		},
+	})
 }
 
 func (d *decoder) result(child string, e envelope) {
@@ -895,11 +1133,16 @@ func (c *connection) finishTurn(s *session, status string) {
 		_ = c.peer.Notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: s.liveTurn.Turn})
 	}
 	s.resetTurn(status)
+	if status == proto.StatusOffline {
+		harness.EndWork(&s.row, c.cfg.Clock.Now().UTC())
+	}
 }
 
 func (s *session) resetTurn(status string) {
 	s.liveTurn = proto.LiveAnchor{}
 	s.recovery = recoveryState{}
+	s.activeTools = nil
+	s.row.Activity, s.row.ActivityAt = "", nil
 	s.row.SetStartPhase("")
 	s.row.SetTurnPhase("", "")
 	s.turn, s.row.Status = "", status

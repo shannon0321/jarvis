@@ -44,6 +44,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/doctor"
 	"github.com/shannon0321/jarvis/server/internal/node/eventdiag"
 	"github.com/shannon0321/jarvis/server/internal/node/files"
+	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
 	"github.com/shannon0321/jarvis/server/internal/node/gates"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude/terminal"
@@ -235,7 +236,6 @@ type Node struct {
 
 	profileSeeder   assistantrt.ProfileSeeder
 	hooks           *hookTurns // per-session turn counters from Persona's hooks (hookturn.go)
-	bgWait          terminal.BackgroundWatch
 	codices         *codexRegistry
 	oldCache        map[string]oldCodexLookup // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
 	takeovers       codexTakeovers
@@ -402,6 +402,9 @@ type Node struct {
 	// (screenhelper.go), nil elsewhere, where screen.dial returns video_unavailable and the screen stays RFB only.
 	screens     *screenLogins
 	screenStart func(ctx context.Context, id, pair string, keepAwake bool, done func()) error
+
+	// folders: asks for a folder's list before it is used, on a Mac, which can hold one back; nil elsewhere.
+	folders *folderaccess.Gate
 }
 
 func New(version string) (*Node, error) {
@@ -482,6 +485,7 @@ func New(version string) (*Node, error) {
 	n.loadBlockedAgentDirs() // before the first hook or replay: the hub tells them again once connected (agentdirs.go)
 	if runtime.GOOS == "darwin" {
 		n.screenStart = n.startScreenHelper // Persona Screen, the live screen's video helper (#3954)
+		n.folders = folderaccess.New(folderaccess.List, folderaccess.Wait)
 	}
 	n.configureCodex(proto.CodexConfig{})
 	n.loadUsageWindows(n.bootAt)
@@ -1421,6 +1425,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			Terminal bool `json:"terminal"` // cwd as a terminal here opens it (workspaces.go)
 		}
 		_ = json.Unmarshal(params, &a)
+		if err := n.folderReadable(ctx, p.Path); err != nil {
+			return nil, err
+		}
 		return n.resolveWorkspace(p.Path, a.Terminal)
 	case "sessions.list":
 		var handoff struct {
@@ -2092,6 +2099,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		case methodWorktreeStatus:
 			var in worktreeStatusParams
 			_ = json.Unmarshal(params, &in)
+			if err := n.folderReadable(ctx, in.Cwd); err != nil { // task_plan asks this of a folder first
+				return nil, err
+			}
 			return n.machineService().WorktreeStatus(ctx, in.Kind, in.Cwd)
 		}
 		var in worktreeRemoveParams

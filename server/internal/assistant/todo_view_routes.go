@@ -76,7 +76,7 @@ func (s *Service) listedTodosOf(ctx context.Context, briefs bool, ids map[string
 	for i := range list {
 		piece := &list[i]
 		piece.SupervisorPending = settings.Main != "" && piece.Supervision != nil &&
-			piece.Supervision.Supervisor == settings.Main && s.canAutoSupervise(piece.Todo)
+			piece.Supervision.Supervisor == settings.Main && s.awaitsSupervisor(ctx, piece.Todo)
 		unstarted := pendingTodoStart(piece.Todo)
 		if unstarted || piece.DoneAt == nil && len(piece.After) != 0 { // a closed one waits for nothing
 			task, assigned, err := s.prerequisiteTask(ctx, piece.Todo, history)

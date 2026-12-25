@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -22,23 +23,60 @@ type workEvent struct {
 	task  *proto.TaskFacet
 }
 
+var subagentUUIDPattern = lazyre.New(`(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
+
+type subagentSpawn struct {
+	callID    string
+	name      string
+	agentType string
+	startedAt time.Time
+	assigned  bool
+}
+
+type liveChild struct {
+	id         string
+	name       string
+	agentType  string
+	toolUseID  string
+	startedAt  time.Time
+	updatedAt  time.Time
+	steps      int
+	seenCalls  map[string]bool
+	calls      map[string]*liveCall
+	lastTool   *proto.WorkflowTool
+	activity   string
+	activityAt *time.Time
+}
+
+type liveActivity struct {
+	id, doing string
+	at        time.Time
+}
+
 // liveWork projects the background tasks, subagents and timers a session's
 // tool calls start, until the transcript records their outcome.
 type liveWork struct {
-	seq      int
-	items    []proto.Item
-	latest   map[string]int
-	reducer  *turnmodel.Reducer
-	calls    map[string]*liveCall
-	children map[string]bool
-	role     string
+	seq           int
+	items         []proto.Item
+	latest        map[string]int
+	reducer       *turnmodel.Reducer
+	calls         map[string]*liveCall
+	children      map[string]bool
+	childStats    map[string]*liveChild
+	subagentCalls map[string]*subagentSpawn
+	pendingSpawns []string
+	childSpawns   map[string]subagentSpawn
+	running       []liveActivity
 }
 
 // liveCall is a tool call the CLI reported and has not finished.
 type liveCall struct {
 	name       string
+	title      string
+	kind       string
 	input      json.RawMessage
 	status     string
+	startedAt  time.Time
 	background bool
 	receipt    turnmodel.MCPReceipt
 	outputSeen bool
@@ -48,7 +86,15 @@ type liveCall struct {
 func (r *Runtime) liveLocked(id string) *liveWork {
 	work := r.live[id]
 	if work == nil {
-		work = &liveWork{latest: make(map[string]int), reducer: turnmodel.NewReducer(), calls: make(map[string]*liveCall), children: make(map[string]bool)}
+		work = &liveWork{
+			latest:        make(map[string]int),
+			reducer:       turnmodel.NewReducer(),
+			calls:         make(map[string]*liveCall),
+			children:      make(map[string]bool),
+			childStats:    make(map[string]*liveChild),
+			subagentCalls: make(map[string]*subagentSpawn),
+			childSpawns:   make(map[string]subagentSpawn),
+		}
 		r.live[id] = work
 	}
 	return work
@@ -137,26 +183,188 @@ func (w *liveWork) compact() {
 	w.items, w.latest, w.reducer = kept, latest, reducer
 }
 
+type toolUpdateResult struct {
+	changed     bool
+	liveChanged bool
+	receipt     proto.Item
+	activitySet bool
+	activity    string
+	activityAt  time.Time
+}
+
+func (w *liveWork) childTool(child string, u acp.SessionUpdate, now time.Time) (bool, bool) {
+	before := w.seq
+	liveChanged := false
+	c := w.childStats[child]
+	if c == nil {
+		sp, ok := w.childSpawns[child]
+		if !ok {
+			for _, callID := range w.pendingSpawns {
+				if candidate := w.subagentCalls[callID]; candidate != nil && !candidate.assigned {
+					candidate.assigned = true
+					sp, ok = *candidate, true
+					break
+				}
+			}
+		}
+		startedAt := now
+		if ok && !sp.startedAt.IsZero() {
+			startedAt = sp.startedAt
+		}
+		c = &liveChild{
+			id:        child,
+			name:      sp.name,
+			agentType: sp.agentType,
+			toolUseID: sp.callID,
+			startedAt: startedAt,
+			updatedAt: now,
+			seenCalls: make(map[string]bool),
+			calls:     make(map[string]*liveCall),
+		}
+		w.childStats[child] = c
+		liveChanged = true
+	}
+	if !w.children[child] {
+		w.children[child] = true
+		w.record(workEvent{item: proto.Item{TS: c.startedAt}, child: &proto.SubagentFacet{
+			ID: child, SessionID: "agy-" + child, Name: c.name, AgentType: c.agentType,
+			Status: proto.SubagentStatusRunning, Relation: proto.SubagentRelationSpawn,
+		}})
+	}
+	call := c.calls[u.ToolCallID]
+	if call == nil {
+		call = &liveCall{startedAt: now}
+		c.calls[u.ToolCallID] = call
+	}
+	call.name = cmp.Or(u.Name, call.name)
+	if u.Title != nil && *u.Title != "" {
+		call.title = *u.Title
+	}
+	call.kind = cmp.Or(u.ToolKind, call.kind)
+	if len(u.RawInput) != 0 {
+		call.input = u.RawInput
+	}
+	if u.Status != "" {
+		call.status = u.Status
+	}
+	if u.ToolCallID != "" && !c.seenCalls[u.ToolCallID] {
+		c.seenCalls[u.ToolCallID] = true
+		c.steps++
+		liveChanged = true
+	}
+	summary := agy.ToolActivity(call.name, call.input, call.title, call.kind)
+	toolName := cmp.Or(call.name, call.kind, call.title)
+	if toolName != "" || summary != "" {
+		next := proto.WorkflowTool{ID: u.ToolCallID, Name: toolName, Summary: summary}
+		if c.lastTool == nil || *c.lastTool != next {
+			c.lastTool = &next
+			liveChanged = true
+		}
+	}
+	if summary != "" && (c.activity != summary || c.activityAt == nil || !c.activityAt.Equal(call.startedAt)) {
+		c.activity = summary
+		at := call.startedAt
+		c.activityAt = &at
+		liveChanged = true
+	}
+	c.updatedAt = now
+	if call.status == acp.ToolCompleted || call.status == acp.ToolFailed {
+		delete(c.calls, u.ToolCallID)
+	}
+	return w.seq != before, liveChanged
+}
+
+func (w *liveWork) clearRunning() {
+	w.running = nil
+}
+
+func (w *liveWork) bindSubagentOutput(spawn *subagentSpawn, u acp.SessionUpdate, finished bool, now time.Time) bool {
+	if spawn == nil {
+		return false
+	}
+	seen := make(map[string]bool)
+	var ids []string
+	for _, source := range []string{toolText(u), string(u.RawOutput)} {
+		for _, match := range subagentUUIDPattern.FindAllString(source, -1) {
+			cid := strings.ToLower(match)
+			if cid == "" || cid == strings.ToLower(u.ToolCallID) || seen[cid] {
+				continue
+			}
+			seen[cid] = true
+			ids = append(ids, cid)
+		}
+	}
+	liveChanged := false
+	for _, cid := range ids {
+		spawn.assigned = true
+		w.childSpawns[cid] = *spawn
+		if c := w.childStats[cid]; c != nil {
+			changedName := false
+			if spawn.name != "" && c.name != spawn.name {
+				c.name = spawn.name
+				changedName = true
+			}
+			if spawn.agentType != "" && c.agentType != spawn.agentType {
+				c.agentType = spawn.agentType
+				changedName = true
+			}
+			c.toolUseID = cmp.Or(spawn.callID, c.toolUseID)
+			if changedName {
+				liveChanged = true
+				if w.children[cid] {
+					w.record(workEvent{item: proto.Item{TS: now}, child: &proto.SubagentFacet{
+						ID: cid, SessionID: "agy-" + cid, Name: c.name, AgentType: c.agentType,
+						Status: proto.SubagentStatusRunning, Relation: proto.SubagentRelationSpawn,
+					}})
+				}
+			}
+		} else if finished {
+			startedAt := spawn.startedAt
+			if startedAt.IsZero() {
+				startedAt = now
+			}
+			c = &liveChild{
+				id:        cid,
+				name:      spawn.name,
+				agentType: spawn.agentType,
+				toolUseID: spawn.callID,
+				startedAt: startedAt,
+				updatedAt: now,
+				seenCalls: make(map[string]bool),
+				calls:     make(map[string]*liveCall),
+			}
+			w.childStats[cid] = c
+			w.children[cid] = true
+			w.record(workEvent{item: proto.Item{TS: startedAt}, child: &proto.SubagentFacet{
+				ID: cid, SessionID: "agy-" + cid, Name: c.name, AgentType: c.agentType,
+				Status: proto.SubagentStatusRunning, Relation: proto.SubagentRelationSpawn,
+			}})
+			liveChanged = true
+		}
+	}
+	return liveChanged
+}
+
 // tool applies a tool call update and reports whether the session's work changed.
-func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) (bool, proto.Item) {
+func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	before := w.seq
 	// A subagent's calls show that it runs; its commands and tools are its own.
 	if child := childConversation(u.ToolCallID); child != "" {
-		if !w.children[child] {
-			w.children[child] = true
-			w.record(workEvent{item: proto.Item{TS: now}, child: &proto.SubagentFacet{ID: child, SessionID: "agy-" + child,
-				AgentType: w.role, Status: proto.SubagentStatusRunning, Relation: proto.SubagentRelationSpawn}})
-		}
-		return w.seq != before, proto.Item{}
+		changed, liveChanged := w.childTool(child, u, now)
+		return toolUpdateResult{changed: changed, liveChanged: liveChanged}
 	}
 	call := w.calls[u.ToolCallID]
 	if call == nil {
-		call = &liveCall{}
+		call = &liveCall{startedAt: now}
 		w.calls[u.ToolCallID] = call
 		// A command that runs while the agent moves on was sent to the background.
 		w.background(now, u.ToolCallID)
 	}
 	call.name = cmp.Or(u.Name, call.name)
+	if u.Title != nil && *u.Title != "" {
+		call.title = *u.Title
+	}
+	call.kind = cmp.Or(u.ToolKind, call.kind)
 	if len(u.RawInput) != 0 {
 		call.input = u.RawInput
 	}
@@ -176,15 +384,28 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) (bool, proto.Item) {
 	}
 	var input struct {
 		Role          string   `json:"Role"`
+		TypeName      string   `json:"TypeName"`
+		ToolSummary   string   `json:"toolSummary"`
 		Action        string   `json:"Action"`
 		Conversations []string `json:"ConversationIds"`
 		Recipient     string   `json:"Recipient"`
 	}
 	_ = json.Unmarshal(call.input, &input)
 	finished := call.status == acp.ToolCompleted || call.status == acp.ToolFailed
+	liveChanged := false
 	switch call.name {
 	case "invoke_subagent":
-		w.role = cmp.Or(input.Role, w.role)
+		spawn := w.subagentCalls[u.ToolCallID]
+		if spawn == nil {
+			spawn = &subagentSpawn{callID: u.ToolCallID, startedAt: call.startedAt}
+			w.subagentCalls[u.ToolCallID] = spawn
+			w.pendingSpawns = append(w.pendingSpawns, u.ToolCallID)
+		}
+		spawn.name = cmp.Or(input.Role, input.ToolSummary, spawn.name)
+		spawn.agentType = cmp.Or(input.TypeName, spawn.agentType)
+		if w.bindSubagentOutput(spawn, u, finished && call.status == acp.ToolCompleted, now) {
+			liveChanged = true
+		}
 	case "schedule":
 		// The call runs for as long as its timer does: it ends when the timer fires or is cancelled.
 		switch handle := agy.BackgroundResult(toolText(u)); {
@@ -219,11 +440,34 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) (bool, proto.Item) {
 			w.record(workEvent{item: proto.Item{TS: now, Text: strings.Clone(textfmt.Clip(toolText(u), 4096))}, task: &task})
 		}
 	}
-	var receipt proto.Item
+	res := toolUpdateResult{liveChanged: liveChanged}
+	if !call.background && call.name != "schedule" {
+		doing := agy.ToolActivity(call.name, call.input, call.title, call.kind)
+		if !finished {
+			if doing != "" {
+				if idx := slices.IndexFunc(w.running, func(a liveActivity) bool { return a.id == u.ToolCallID }); idx >= 0 {
+					w.running[idx].doing = doing
+				} else {
+					w.running = append(w.running, liveActivity{id: u.ToolCallID, doing: doing, at: call.startedAt})
+				}
+				top := w.running[len(w.running)-1]
+				res.activitySet, res.activity, res.activityAt = true, top.doing, top.at
+			}
+		} else {
+			had := slices.IndexFunc(w.running, func(a liveActivity) bool { return a.id == u.ToolCallID }) >= 0
+			w.running = slices.DeleteFunc(w.running, func(a liveActivity) bool { return a.id == u.ToolCallID })
+			if len(w.running) > 0 {
+				top := w.running[len(w.running)-1]
+				res.activitySet, res.activity, res.activityAt = true, top.doing, top.at
+			} else if !had && doing != "" {
+				res.activitySet, res.activity, res.activityAt = true, doing, call.startedAt
+			}
+		}
+	}
 	if call.status == acp.ToolCompleted && u.ToolCallID != "" {
 		// Native history keeps only successful receipts (receiptItems): a refusal's code is not recorded here.
 		if value := call.receipt.ForTool(tool); value != nil && !call.receipt.IsError {
-			receipt = proto.Item{TS: now, ToolUseID: u.ToolCallID, ToolName: name, ToolInput: call.input, WorkReceipt: value}
+			res.receipt = proto.Item{TS: now, ToolUseID: u.ToolCallID, ToolName: name, ToolInput: call.input, WorkReceipt: value}
 		}
 		if waitingForCall && call.receipt.HasWorkReceipt() || tool != "" && !call.outputSeen {
 			// ACP can send the declaration, terminal status, and output in separate updates.
@@ -234,7 +478,8 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) (bool, proto.Item) {
 		delete(w.calls, u.ToolCallID)
 	}
 	w.expireTimers(now)
-	return w.seq != before, receipt
+	res.changed = w.seq != before
+	return res
 }
 
 // background marks the commands still running, other than except, as
@@ -253,11 +498,30 @@ func (w *liveWork) background(now time.Time, except string) bool {
 			continue
 		}
 		call.background = true
+		w.running = slices.DeleteFunc(w.running, func(a liveActivity) bool { return a.id == id })
 		task := w.command(id, call)
 		task.Status = proto.TaskStatusRunning
 		w.record(workEvent{item: proto.Item{TS: now}, task: &task})
 	}
 	return w.seq != before
+}
+
+// runsInFront reports that one of calls, a model step's that are not over, holds the agent: it is neither a timer nor
+// a command sent to the background. A subagent's call, which w does not keep, holds it too.
+func (w *liveWork) runsInFront(calls map[string]bool) bool {
+	for id := range calls {
+		if call := w.calls[id]; call == nil || call.name != "schedule" && !call.background {
+			return true
+		}
+	}
+	return false
+}
+
+// behind reports a call that runs behind the agent, whose end starts work of the CLI's own: a timer, or a command
+// sent to the background.
+func (w *liveWork) behind(id string) bool {
+	call := w.calls[id]
+	return call != nil && (call.name == "schedule" || call.background)
 }
 
 // holdsPrompt reports that all the CLI still runs is behind the agent: timers
@@ -326,6 +590,10 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 		w.record(workEvent{item: proto.Item{TS: now}, child: &proto.SubagentFacet{ID: child, SessionID: "agy-" + child, Status: status, Relation: relation}})
 	}
 	clear(w.children)
+	clear(w.subagentCalls)
+	clear(w.childSpawns)
+	w.pendingSpawns = nil
+	w.running = nil
 	w.expireTimers(now)
 	return w.seq != before
 }
@@ -472,6 +740,27 @@ func (r *Runtime) applyWorkLocked(current *row, w *liveWork) {
 	parent.Background = slices.DeleteFunc(snapshot.Background, func(task proto.BackgroundTask) bool { return w.timer(task.ID) != nil })
 	parent.SetBackgroundEnded(snapshot.BackgroundEnded)
 	parent.Subagents = snapshot.Subagents
+	for i := range parent.Subagents {
+		agent := &parent.Subagents[i]
+		if live := w.childStats[agent.ID]; live != nil {
+			agent.Description = cmp.Or(live.name, agent.Description)
+			agent.Type = cmp.Or(live.agentType, agent.Type)
+			agent.ToolUseID = cmp.Or(live.toolUseID, agent.ToolUseID)
+			if agent.StartedAt.IsZero() && !live.startedAt.IsZero() {
+				agent.StartedAt = live.startedAt
+			}
+			if live.updatedAt.After(agent.UpdatedAt) {
+				agent.UpdatedAt = live.updatedAt
+			}
+			if live.steps > agent.Steps {
+				agent.Steps = live.steps
+			}
+			if live.lastTool != nil {
+				lt := *live.lastTool
+				agent.LastTool = &lt
+			}
+		}
+	}
 	parent.BackgroundWorking = len(parent.Background) > 0
 	for _, agent := range parent.Subagents {
 		id := agent.SessionID
@@ -484,12 +773,24 @@ func (r *Runtime) applyWorkLocked(current *row, w *liveWork) {
 				SourceInstanceID: "agy", Cwd: current.Cwd, Launcher: current.Launcher},
 				nativeRow: nativeRow{Conversation: agent.ID, discovered: true}}
 		}
+		if (*proto.Session)(&child.sessionRow).StartedAt().IsZero() && !agent.StartedAt.IsZero() {
+			child.SetStartedAt(agent.StartedAt)
+		}
 		child.IsSubagent, child.ParentSessionID = true, parent.SessionID
 		child.RootSessionID = cmp.Or(parent.RootSessionID, parent.SessionID)
 		child.UpdatedAt, child.Title = agent.UpdatedAt, cmp.Or(agent.Description, child.Title)
-		child.Status = proto.StatusIdle
 		if agent.Running {
 			child.Status = proto.StatusWorking
+			if live := w.childStats[agent.ID]; live != nil && live.activity != "" {
+				child.Activity = live.activity
+				if live.activityAt != nil {
+					at := *live.activityAt
+					child.ActivityAt = &at
+				}
+			}
+		} else {
+			child.Status = proto.StatusIdle
+			child.Activity, child.ActivityAt = "", nil
 		}
 		r.sessions[id] = child
 	}

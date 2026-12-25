@@ -185,15 +185,16 @@ func TestAgyDefersSupervisorConditionsBehindPersonaCall(t *testing.T) {
 		"agent_send":           "leader_agent_send",
 		"ask_escalate":         "leader_ask_escalate",
 		"report_to_supervisor": "leader_report_to_supervisor",
+		"machine_exec":         "leader_machine_exec",
 	}
-	for _, name := range slices.Concat(supCore, assistantwire.ConditionTools) {
+	for _, name := range slices.Concat(supCore, []string{"machine_exec"}, assistantwire.ConditionTools) {
 		tmpl := name
 		if alias, ok := overrides[name]; ok {
 			tmpl = alias
 		}
 		spec := prompts.Tool(tmpl)
 		snapshot.Tools = append(snapshot.Tools, declaration{
-			Name: name, Description: spec.Description, InputSchema: spec.InputSchema, deferred: assistantwire.IsConditionTool(name),
+			Name: name, Description: spec.Description, InputSchema: spec.InputSchema, deferred: !slices.Contains(supCore, name),
 		})
 	}
 	listed, exposed := (&progressiveCatalog{}).declarations(snapshot, true)
@@ -240,10 +241,10 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 
 	supOverrides := map[string]string{
 		"agent_read": "leader_agent_read", "agent_send": "leader_agent_send", "ask_escalate": "leader_ask_escalate",
-		"report_to_supervisor": "leader_report_to_supervisor",
+		"report_to_supervisor": "leader_report_to_supervisor", "machine_exec": "leader_machine_exec",
 	}
 	var supTools []proto.Tool
-	for _, name := range slices.Concat(assistantwire.ManagedSupervisorTools(), assistantwire.ConditionTools) {
+	for _, name := range slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools) {
 		tmpl := name
 		if alias, ok := supOverrides[name]; ok {
 			tmpl = alias
@@ -251,7 +252,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 		spec := prompts.Tool(tmpl)
 		supTools = append(supTools, proto.Tool{
 			Name: name, Description: spec.Description, InputSchema: spec.InputSchema,
-			DeferLoading: assistantwire.IsConditionTool(name),
+			DeferLoading: !slices.Contains(assistantwire.ManagedSupervisorTools(), name),
 		})
 	}
 
@@ -303,9 +304,10 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 			assistant:    false,
 			tools:        supTools,
 			mustEager:    append(slices.Clone(assistantwire.ManagedSupervisorTools()), prompts.PersonaCall),
-			mustLazy:     assistantwire.ConditionTools,
-			unauthorized: []string{"task_plan", "machine_exec", "a2a_create", "a2a_send", "computer_run"},
+			mustLazy:     slices.Concat([]string{"machine_exec"}, assistantwire.ConditionTools),
+			unauthorized: []string{"task_plan", "todo_update", "a2a_create", "a2a_send", "computer_run"},
 			invocations: []lazyCall{
+				{name: "machine_exec", args: `{"machine":"sample","command":"git log -1"}`},
 				{name: "watch_register", args: `{"kind":"event","subject":"todo_id","subject_id":"todo_1","target":"done"}`},
 				{name: "lease_acquire", args: `{"key":"repo:main","mode":"exclusive"}`},
 			},
@@ -333,12 +335,6 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 			agy := mode == "agy"
 			t.Run(role.name+"/"+mode, func(t *testing.T) {
 				eager, lazy, invocations := role.mustEager, role.mustLazy, role.invocations
-				if agy && role.name == "main" {
-					// The current catalog fits todo_create and defers list_followups.
-					eager = slices.DeleteFunc(slices.Clone(eager), func(name string) bool { return name == "list_followups" })
-					lazy = append(slices.Clone(lazy), "list_followups")
-					invocations = append(slices.Clone(invocations), lazyCall{name: "list_followups", args: `{}`})
-				}
 				var called []string
 				saved := dialNode
 				t.Cleanup(func() { dialNode = saved })
@@ -386,9 +382,6 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 					for _, tool := range listed {
 						if strings.Contains(tool.Description, "Full rules: persona_call") {
 							t.Errorf("AGY eager tool %s was unexpectedly compacted under budget", tool.Name)
-						}
-						if role.name == "main" && tool.Name == prompts.PersonaCall && !strings.Contains(tool.Description, "list_followups") {
-							t.Error("AGY gateway did not name the deferred list_followups")
 						}
 					}
 				}

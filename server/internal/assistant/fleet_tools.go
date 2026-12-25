@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -22,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
@@ -221,10 +225,7 @@ func (s *Service) invokeAssistant(ctx context.Context, call toolreg.CallContext,
 func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 	switch m.Domain {
 	case "knowledge":
-		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-			text, failed := s.knowledge.Session(call.MachineID+"\x00"+call.SessionID).Text(ctx, name, args)
-			return proto.TextResult(text, failed), nil
-		}
+		return s.knowledgeTool
 	case "secrets":
 		return func(ctx context.Context, call toolreg.CallContext, _ string, args json.RawMessage) (proto.ToolResult, error) {
 			return s.toolSecretStore(ctx, call.MachineID, call.SessionID, args), nil
@@ -270,6 +271,109 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 		}
 		return handler(s, ctx, machine, self, args)
 	}
+}
+
+// knowledgeTool answers a session's knowledge tools: only the main conversation writes the owner's rules, and the
+// pages a session opens are recorded.
+func (s *Service) knowledgeTool(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	identity := call.MachineID + "\x00" + call.SessionID
+	server := s.knowledge.Session(identity)
+	if call.Role == string(sessioncap.Main) {
+		server = s.knowledge.Owner(identity)
+	}
+	text, failed := server.Text(ctx, name, args)
+	if name == "knowledge_read" && !failed {
+		s.knowledge.Opened(ctx, s.canonical(call.MachineID), call.SessionID, args)
+	}
+	return proto.TextResult(text, failed), nil
+}
+
+// ownerRecords are the owner's answers to cards, which a rule's quote may name, and their About me.
+type ownerRecords struct{ s *Service }
+
+func (o ownerRecords) Card(ctx context.Context, id string) (string, bool, error) {
+	d, err := o.s.decisions.Get(ctx, id)
+	if err != nil {
+		return "", false, err
+	}
+	answer, answered := decisions.OwnerAnswer(d)
+	return answer, answered, nil
+}
+
+func (o ownerRecords) AboutMe(ctx context.Context) string { return o.s.notes(ctx) }
+
+// ruleLines are the main conversation's lines about changes of the owner's rules, in its feed.
+type ruleLines struct{ s *Service }
+
+func (l ruleLines) Add(ctx context.Context, change engine.RuleChange) error {
+	_, err := l.s.appendFeed(ctx, l.s.settings(ctx).Main, feedRule, "", change)
+	return err
+}
+
+func (l ruleLines) AddMemory(ctx context.Context, change engine.MemoryChange) error {
+	_, err := l.s.appendFeed(ctx, l.s.settings(ctx).Main, feedMemory, "", change)
+	return err
+}
+
+func (l ruleLines) Line(ctx context.Context, id string) (engine.RuleChange, bool, error) {
+	var change engine.RuleChange
+	it, err := l.s.feedItem(ctx, id)
+	if err != nil || it == nil || it.Kind != feedRule || it.Ref != "" {
+		return change, false, cmp.Or(err, errors.New("there is no such rule change"))
+	}
+	if err := json.Unmarshal(it.Body, &change); err != nil {
+		return change, false, err
+	}
+	undone, err := l.s.feedByRef(ctx, id, []string{feedRule}, 1)
+	return change, len(undone) > 0, err
+}
+
+func (l ruleLines) AddUndo(ctx context.Context, id string, change engine.RuleChange) error {
+	it, err := l.s.feedItem(ctx, id)
+	if err != nil || it == nil {
+		return cmp.Or(err, errors.New("there is no such rule change"))
+	}
+	change.Action, change.Pages = "undone", nil
+	_, err = l.s.appendFeed(ctx, it.Conversation, feedRule, id, change)
+	return err
+}
+
+// knowledgeMemory keeps the knowledge store's reads, what sessions were told of the rules and the owner's typed words.
+type knowledgeMemory struct{ s *Service }
+
+func (k knowledgeMemory) PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error {
+	if st, ok := k.s.store().(knowledge.Memory); ok {
+		return st.PutKnowledgeRead(ctx, machine, session, page, at)
+	}
+	return nil
+}
+
+func (k knowledgeMemory) KnowledgeTold(ctx context.Context, session string) ([]byte, error) {
+	if st, ok := k.s.store().(knowledge.Memory); ok {
+		return st.KnowledgeTold(ctx, session)
+	}
+	return nil, nil
+}
+
+func (k knowledgeMemory) PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error {
+	if st, ok := k.s.store().(knowledge.Memory); ok {
+		return st.PutKnowledgeTold(ctx, session, told, at)
+	}
+	return nil
+}
+
+func (k knowledgeMemory) PutOwnerWords(ctx context.Context, words string, at time.Time) error {
+	if st, ok := k.s.store().(knowledge.Memory); ok {
+		return st.PutOwnerWords(ctx, words, at)
+	}
+	return nil
+}
+
+func (k knowledgeMemory) OwnerWordsSince(ctx context.Context, since time.Time) ([]string, error) {
+	if st, ok := k.s.store().(knowledge.Memory); ok {
+		return st.OwnerWordsSince(ctx, since)
+	}
+	return nil, nil
 }
 
 func (s *Service) invokeA2A(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {

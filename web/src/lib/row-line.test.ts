@@ -1,5 +1,6 @@
 // What an Agent's row may say beside its name: how it stands, or that your own words wait. Never the Agent's.
 import { describe, expect, it } from "vitest";
+import { agentLook } from "./agent-look";
 import { draftLine, rowEnd, rowReason } from "./row-line";
 import type { Session } from "./types";
 
@@ -22,8 +23,9 @@ describe("why a row's Agent stands as it does", () => {
 });
 
 describe("the end of its row", () => {
-  const NOW = Date.parse("2026-12-25T12:00:00Z"), ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
-  const end = (over: Partial<Session>) => rowEnd(s({ ...spoken, ...over }), over.state ?? "idle", NOW);
+  // from the real clock: what a row waits for is read with it (agentLook), so a fixed day turns a time to come into a past one
+  const NOW = Date.now(), ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+  const end = (over: Partial<Session>) => rowEnd(s({ ...spoken, ...over }), agentLook(s({ ...spoken, ...over }), undefined), NOW);
   it("says for how long it has rested, in one unit", () => {
     expect([0.5, 1, 44, 59, 60, 119, 1439, 1440, 9000].map((minutes) => end({ updated_at: ago(minutes) }))).toEqual(["刚刚", "1 分钟", "44 分钟", "59 分钟", "1 小时", "1 小时", "23 小时", "1 天", "6 天"]);
     expect(end({ state: "unread", updated_at: ago(5) })).toBe("5 分钟");

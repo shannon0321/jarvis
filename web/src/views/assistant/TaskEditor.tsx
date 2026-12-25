@@ -18,7 +18,7 @@ import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { Field, inputClass, Segmented, SectionTitle, Switch, textareaClass } from "./parts";
 import { lazyPage } from "../../lib/lazy-page";
-import { formatDate, t } from "../../i18n";
+import { formatDate, hasKey, t } from "../../i18n";
 
 const TaskPromptEditor = lazyPage(() => import("./TaskPromptEditor").then((m) => m.TaskPromptEditor));
 const TaskExecutionFields = lazyPage(() => import("./TaskExecutionFields").then((m) => m.TaskExecutionFields));
@@ -558,6 +558,8 @@ function LinkRow({ icon, label, onClick, busy, disabled, chevron = true }: { ico
 export function RunLine({ run, now, onOpen, showTitle }: { run: Run; now: Date; onOpen?: () => void; showTitle?: boolean }) {
   const at = parseTime(run.at);
   const outcome = runOutcome(run);
+  // Why the run did not go on where the one before it did. A reason this page has no words for is left unsaid.
+  const why = `assistant-taskeditor.reason_${run.conversation_reason}`;
   const body = (
     <>
       <RunMark outcome={outcome} />
@@ -580,7 +582,7 @@ export function RunLine({ run, now, onOpen, showTitle }: { run: Run; now: Date; 
   )}
     {run.execution && <details className="px-3.5 pb-2 text-[11.5px] text-ink-3">
       <summary className="cursor-pointer">{t("assistant-taskeditor.execution_used")}</summary>
-      {run.conversation && <p>{t(`assistant-taskeditor.conversation_${run.conversation}`)}{run.conversation_reason ? ` · ${t("assistant-taskeditor.conversation_changed")}` : ""}</p>}
+      {run.conversation && <p>{t(`assistant-taskeditor.conversation_${run.conversation}`)}{run.conversation_reason && hasKey(why) ? ` · ${t(why)}` : ""}</p>}
       <p className="break-all">{[run.execution.agent, run.execution.launcher, run.execution.model || t("settings-modelconfiguration.provider_default"), run.execution.effort, run.execution.machine_id, run.execution.cwd, run.execution.permission_mode].filter(Boolean).join(" · ")}</p>
     </details>}
   </div>;

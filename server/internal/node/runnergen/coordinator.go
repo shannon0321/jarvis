@@ -24,19 +24,44 @@ type Runner interface {
 	Owns(id string) bool
 }
 
+// WedgedOfflineAfter is how long a draining runner with zero live sessions (every listed row is offline, or none left)
+// may make zero handover progress before RetireEmpty retires it. Longer than noderunner's 10s asideAfter so healthy
+// runners always step aside on their own first.
+const WedgedOfflineAfter = 30 * time.Second
+
+// offlineRunner is an optional Runner capability reporting that a runner has listed its sessions and every listed
+// session is offline (zero live processes or turns).
+type offlineRunner interface {
+	AllOffline() bool
+}
+
 // Coordinator moves a node's sessions from the runners that drain to the current runner of their kind.
 type Coordinator struct {
 	Moves *Moves
 	Logf  func(string, ...any)
 	// OnMoved tells the host a session moved, before either runner lists it so: its calls go to the new one at once.
 	OnMoved func(id string, from, to Runner)
+	// Leaving says that the host is about to be replaced: a pass moves nothing more. A computer keeps hundreds of quiet
+	// sessions and moves them one after the other, for minutes, and the host's exec waits for the move under way. The
+	// next host moves them; a message still moves its own session (Move).
+	Leaving func() bool
+	// RetireEmpty, when set, retires a draining runner that holds zero live sessions (AllOffline) yet makes no
+	// handover progress for WedgedOfflineAfter (for example an older runner refusing runtime.release on an offline row
+	// with stale work metadata).
+	RetireEmpty func(Runner)
+	// Clock supplies the current time for WedgedOfflineAfter (defaults to time.Now).
+	Clock func() time.Time
 
-	pass    sync.Mutex       // one pass at a time
-	retries map[string]retry // background attempts only, owned by Pass
+	pass    sync.Mutex          // one pass at a time
+	retries map[string]retry    // background attempts only, owned by Pass
+	wedged  map[int64]time.Time // draining runners observed all-offline with zero progress, by registration
 }
 
+func (c *Coordinator) leaving() bool { return c.Leaving != nil && c.Leaving() }
+
 // Pass tells each runner to drain or to stop draining (Plan), then moves the quiet sessions of each draining runner
-// to its kind's current one. A busy session is left for a later pass, at its turn's end.
+// to its kind's current one, unless the host is about to be replaced (Leaving). A busy session is left for a later pass,
+// at its turn's end.
 func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	c.pass.Lock()
 	defer c.pass.Unlock()
@@ -69,15 +94,24 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	for _, r := range runners {
 		kinds[r.Conn().Kind] = append(kinds[r.Conn().Kind], r.Conn())
 	}
+	now := time.Now()
+	if c.Clock != nil {
+		now = c.Clock()
+	}
+	seenDraining := map[int64]bool{}
 	for _, r := range runners {
 		from := r.Conn()
 		cur, found := Current(kinds[from.Kind])
 		if !from.Draining || !found || cur.Serial == from.Serial || cur.Draining {
 			continue
 		}
+		target := bySerial[cur.Serial]
+		pair := handoff{Kind: from.Kind, From: registration(from), To: registration(cur)}
+		moved := false
 		for _, id := range r.Quiet() {
-			target := bySerial[cur.Serial]
-			pair := handoff{Kind: from.Kind, From: registration(from), To: registration(cur)}
+			if c.leaving() {
+				return
+			}
 			if c.Moves.confirmed(id, pair) && target.Owns(id) {
 				continue
 			}
@@ -87,7 +121,39 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 			if err := c.move(ctx, r, target, id); err != nil {
 				c.failed(id, pair, previous)
 				c.logf("move %s from runner %d to %d: %v", id, from.Serial, cur.Serial, err)
+			} else {
+				moved = true
 			}
+		}
+		if c.leaving() {
+			return
+		}
+		reg := registration(from)
+		if c.RetireEmpty == nil || reg == 0 {
+			continue
+		}
+		off, ok := r.(offlineRunner)
+		if !ok || moved || c.Moves.Busy() || !off.AllOffline() {
+			delete(c.wedged, reg)
+			continue
+		}
+		seenDraining[reg] = true
+		if c.wedged == nil {
+			c.wedged = map[int64]time.Time{}
+		}
+		since, tracked := c.wedged[reg]
+		if !tracked {
+			c.wedged[reg] = now
+			continue
+		}
+		if now.Sub(since) >= WedgedOfflineAfter {
+			c.wedged[reg] = now
+			c.RetireEmpty(r)
+		}
+	}
+	for reg := range c.wedged {
+		if !seenDraining[reg] {
+			delete(c.wedged, reg)
 		}
 	}
 }
@@ -167,6 +233,9 @@ func (c *Coordinator) adopt(ctx context.Context, r Runner, id string, epoch int6
 // finish gives each move cut after its release (Moves.Unfinished) to the current runner of its kind.
 func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int]Runner, previous map[string]retry) {
 	for id, p := range c.Moves.Unfinished() {
+		if c.leaving() {
+			return
+		}
 		var kind []Conn
 		var source Runner
 		for _, conn := range conns {

@@ -189,7 +189,7 @@ func TestTheSettingDecidesWhatRuns(t *testing.T) {
 		r.setting.Confirm, r.card = true, tc.card
 		_, err := r.run(t, mainCaller, args)
 		if len(r.cards) != 1 || r.cards[0].Command != "brew services list | grep -i redis" || r.cards[0].Cwd != "/opt" ||
-			r.cards[0].Machine.ID != "mac" || r.cards[0].Caller != mainCaller || r.cards[0].Timeout != defaultTimeout {
+			r.cards[0].Machine.ID != "mac" || r.cards[0].Caller.label() != mainCaller.label() || r.cards[0].Timeout != defaultTimeout {
 			t.Fatalf("%s: the card %+v", tc.name, r.cards)
 		}
 		if ran := len(r.calls) == 1; ran != tc.runs || ran != (err == nil) {

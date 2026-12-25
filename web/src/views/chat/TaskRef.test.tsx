@@ -54,7 +54,7 @@ describe("a message about a task", () => {
     expect(ref.textContent).toBe("Collector›Renamed since");
     expect(ref.title).toBe("Collector › Renamed since");
     expect(ref.getAttribute("aria-label")).toBe(t("cockpit.about_task", { title: "Collector › Renamed since" }));
-    expect(ref.querySelector<HTMLElement>("[data-mark]")?.dataset.mark).toBe("quiet");
+    expect(ref.querySelector<HTMLElement>("[data-mark]")?.dataset.mark).toBe("live");
     // the row that opened an empty box is gone
     expect(host.querySelector("[aria-expanded]")).toBeNull();
     expect(host.textContent).not.toContain(t("chat-contextgroup.no_content"));
@@ -65,7 +65,7 @@ describe("a message about a task", () => {
   it("keeps the title it was sent with, and a mark, for a task no longer listed", async () => {
     await draw(messages(said(about("gone", "One more case")), said(about("t2", "Send it to me"))));
     expect(refs()[0].textContent).toBe("As sent: gone");
-    expect(refs().map((ref) => ref.querySelector<HTMLElement>("[data-mark]")!.dataset.mark)).toEqual(["next", "done"]);
+    expect(refs().map((ref) => ref.querySelector<HTMLElement>("[data-mark]")!.dataset.mark)).toEqual(["unknown", "done"]);
   });
 
   it("leaves other contexts, and one with words of its own, in the row that opens them", async () => {

@@ -83,6 +83,7 @@
   "modes_effort_busy": "The agent is working. Change thinking effort after this turn finishes.",
   "modes_model_busy": "The agent is working. Switch models after this turn finishes.",
   "launcher_model_unavailable": "The launcher doesn’t offer {model} with the selected settings. Refresh the model list or make another selection.",
+  "model_catalog_unavailable": "Antigravity has not loaded its model list yet. Try again in a moment.",
   "agent_stopped": "This agent has stopped. Its conversation and terminal stay; it doesn’t take messages, and nothing was sent. To run it again, use Resume on its terminal page.",
   "resume_not_allowed": "This agent cannot be resumed automatically. Use Resume on its terminal page.",
   "stop_not_saved": "The stop state could not be saved. Nothing was started, stopped or closed; try again.",
@@ -137,5 +138,7 @@
   "conversation_retired": "This session no longer runs the conversation.",
   "agent_assistant_workspace": "Cannot start an agent in the assistant workspace. Choose the project folder or a separate worktree; no agent was started.",
   "codex_writable_symlink": "Cannot start Codex in workspace-write mode: {name} is a symlink under a writable root, so its sandbox cannot enforce the read-only path. Choose a project folder as cwd or use read-only mode. Nothing was started; the symlink was not changed.",
-  "workdir_gone": "The folder {path} is no longer on this computer, so the agent cannot start or resume there. Put the folder back, or start a new agent in one that exists. Nothing was sent."
+  "workdir_gone": "The folder {path} is no longer on this computer, so the agent cannot start or resume there. Put the folder back, or start a new agent in one that exists. Nothing was sent.",
+  "folder_unreadable": "This computer is not letting Persona read {path}, so nothing was done. On a Mac this is common after a node update: answer the dialog on that Mac with Allow, or turn {program} on in System Settings › Privacy & Security › Files and Folders, then try again.",
+  "agy_start_timeout": "Antigravity did not open the conversation within {seconds} seconds, so this start was ended. Nothing was sent; try again."
 }

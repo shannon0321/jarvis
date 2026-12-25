@@ -21,10 +21,11 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
           "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank assignment."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID; check machine_policy."},
           "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "fixed (default) or flexible (reroute if unhealthy)."},
+          "repo": {"type": "string"},
           "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
           "supervisor": {
             "type": "boolean",
-            "description": "true: Supervisor Agent, else Main."
+            "description": "true: Supervisor Agent for the whole request, else as it is."
           },
           "done_when": {
             "type": "array",
@@ -75,27 +76,13 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
             }
           },
           "on_done": {
-            "type": "string", "enum": ["wake"],
-            "description": "wake or omit."
+            "type": "string", "enum": ["wake"]
           },
           "attachments": {
             "type": "array",
             "maxItems": 8,
             "items": {"type": "integer", "minimum": 1},
             "description": "Up to 8 owner files, numbered from 1 this turn."
-          },
-          "workers": {
-            "type": "array", "minItems": 2, "maxItems": 8,
-            "description": "One to-do, one supervisor, 2–8 Agents; #1 runs as this task.",
-            "items": {
-              "type": "object", "additionalProperties": false, "required": ["title", "prompt"],
-              "properties": {
-                "title": {"type": "string", "maxLength": 60, "description": "Role."},
-                "prompt": {"type": "string", "description": "Its part."},
-                "machine": {"type": "string"}, "cwd": {"type": "string"}, "tier": {"type": "string"},
-                "done_when": {"type": "array", "items": {"type": "string"}, "description": "Its criteria: numbers or text."}
-              }
-            }
           }
         }
       }

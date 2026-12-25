@@ -86,6 +86,8 @@ type Options struct {
 type Signer interface {
 	// Meets says whether path is signed as configured.
 	Meets(ctx context.Context, path string) bool
+	// Keeps says path has a signature the signer leaves as it is (another certificate's, under the Mac's own).
+	Keeps(ctx context.Context, path string) bool
 	// Sign signs path, a file nothing has run yet, with the certificate, and checks the result meets the setting.
 	Sign(ctx context.Context, path string) error
 	// AdHoc signs path ad hoc under the configured identifier: what an update installs when Sign fails.
@@ -493,7 +495,8 @@ func (m *Manager) Confirm(version string) error {
 	if version != m.version {
 		return errors.New("confirmation does not match the running node version")
 	}
-	return locked(m.exe, func() error {
+	confirmed := false
+	err := locked(m.exe, func() error {
 		p, err := loadPending(markerPath(m.exe))
 		if os.IsNotExist(err) {
 			return nil
@@ -517,11 +520,19 @@ func (m *Manager) Confirm(version string) error {
 		if err := os.Remove(markerPath(m.exe)); err != nil {
 			return err
 		}
+		confirmed = true
 		discard(p.Backup) // the watchdog runs from it until it sees the marker gone
 		_ = os.Remove(p.Stage)
 		removeRetired(filepath.Dir(m.exe)) // the old program's file, moved aside on Windows: nothing runs it now
 		return syncDir(filepath.Dir(m.exe))
 	})
+	if err == nil && confirmed && m.signer != nil {
+		// An update the node before this one installed without this signer (an older build, or none then): SignInstalled
+		// left it alone while it awaited this. The resident sees the signed file and reloads. Not waited for: codesign
+		// takes seconds, and this call takes m.mu.
+		go m.SignInstalled(context.Background())
+	}
+	return err
 }
 
 // Close removes abandoned uploads; an accepted transaction belongs to the watchdog.

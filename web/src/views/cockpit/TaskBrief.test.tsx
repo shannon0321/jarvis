@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A task as a page of the right column, with parts or without: its mark and its name, who is on it with the step they are at, its
+// A task as a page of the right column, with parts or without: its mark and its name, who is on it by what they run on, its
 // parts as rows of the list it was opened from, what it must meet, and the box that talks to Main. A question it asks is answered
 // in the tray, which the word beside its name leads to. The store is real, the hub faked, the data made up.
 import { act } from "react";
@@ -16,13 +16,15 @@ import { column } from "../../lib/entry";
 import { openTask, useDispatchMessageJump } from "../../lib/handoff";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
+import { missionOf } from "../../lib/mission";
 import { stateName } from "../../lib/state-labels";
 import { getState, putTodo, reset, upsertSession } from "../../lib/store";
-import type { Todo, TodoAgent } from "../../lib/todos";
+import { makeSessionLookup, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Interaction, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
 import { MissionProvider } from "./mission-context";
 import { TaskPage } from "./TaskBrief";
+import { AgentRow } from "./TaskRow";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,10 +78,10 @@ afterEach(async () => {
 describe("a task without parts", () => {
   const building = task("t", { agents: [link("work"), lead], ...supervised("") });
 
-  it("is its name, what its Agent runs on and the step it is at, what it must meet, a record behind a line, and one box; nothing an Agent said", async () => {
+  it("is its name, what its Agent runs on, what it must meet, a record behind a line, and one box; nothing an Agent said or its live step", async () => {
     await open([{ ...building, notes: "Mind the old clients" }], [session("work", "working", { activity: "npm run build" }), session("lead", "idle")]);
     expect([...host.querySelectorAll("h2")].map((el) => el.textContent)).toEqual(["Task t"]);
-    expect([checks()!.textContent, people().map((el) => el.textContent)]).toEqual([t("todos.verdict_by_agent"), ["MacBook · wnpm run build"]]);
+    expect([checks()!.textContent, people().map((el) => el.textContent)]).toEqual([t("todos.verdict_by_agent"), ["MacBook · w"]]);
     expect(host.innerHTML).not.toContain("said this");
     // what it must meet stands open, what was written down is a click away
     expect(fold("todo-section-criteria")!.textContent).toBe(t("todos.detail_criteria") + t("todos.criteria_checked", { count: "0/1" }));
@@ -94,7 +96,7 @@ describe("a task without parts", () => {
 
   it("never says the title of the one that does the work, which its tip has, and tells several apart by theirs", async () => {
     await open([building], [session("work", "working", { title: "Task  t", activity: "npm run build" }), session("lead", "idle")]);
-    expect([people()[0].textContent, people()[0].title]).toEqual(["MacBook · wnpm run build", "Task t\n/w"]);
+    expect([people()[0].textContent, people()[0].title]).toEqual(["MacBook · w", "Task t\n/w"]);
     await open([task("t", { agents: [link("bare"), link("gone", { title: "Collector retries" })] })], [session("bare", "working", { title: "", cwd: "/code/collector" })]);
     expect(people().map((el) => el.querySelector("[data-agent-name]")!.textContent)).toEqual(["collector", "Collector retries"]);
   });
@@ -113,7 +115,7 @@ describe("a task without parts", () => {
     const busy = [session("work", "working", { activity: "Running the tests" }), session("helper", "working", { activity: "Reading" })];
     await open([pair], busy);
     const before = people().map((el) => el.textContent);
-    expect(before).toEqual(["MacBook · wRunning the tests", "Title of helperReading"]);
+    expect(before).toEqual(["MacBook · w", "Title of helper"]);
     for (const sid of ["helper", "work"]) {
       await click(q(`[data-agent-row="mac/${sid}"]`));
       expect([location.pathname, column().task]).toEqual([`/s/mac/${sid}`, null]);
@@ -126,7 +128,7 @@ describe("a task without parts", () => {
   it("marks where it stands and says at the end what is wrong, and what else the mark leaves open", async () => {
     const says = () => [mark(heading()), q("[data-task-end]")?.textContent];
     await open([task("t", { view: todoView("rest"), launch_state: "queued" })]);
-    expect(says()).toEqual(["next", undefined]);
+    expect(says()).toEqual(["waits", stateName("waiting")]);
     await open([task("t", { start_error: "The port is taken", view: todoView("failed_start") })]);
     expect([says(), q("[data-testid=todo-detail-start-failed]") !== null]).toEqual([["failed", stateName("failed")], true]);
     await open([task("t", { done_at: at, cancelled_at: at, done_by: "cancelled", view: todoView("canceled") })]);
@@ -137,7 +139,7 @@ describe("a task without parts", () => {
     // a wait outside stands in the page with all there is to it
     const gate = { label: "PR review", summary: "Merge once it is approved", actor: "@reviewer", link: "https://github.com/example/app/pull/530", until: ago(180) };
     await open([task("t", { view: todoView("parked", { since: ago(300), gate }) })]);
-    expect(says()).toEqual(["quiet", undefined]);
+    expect(says()).toEqual(["waits", stateName("waiting")]);
     for (const said of [gate.label, gate.summary, gate.actor]) expect(q("[data-task-evidence]")!.textContent).toContain(said);
     expect(q("[data-task-evidence] a")!.getAttribute("href")).toBe(gate.link);
   });
@@ -211,17 +213,17 @@ describe("a goal", () => {
   const still = task("still", { part_of: "p", agents: [link("quiet")], updated_at: ago(44), view: todoView("rest") });
   const sessions = [session("work", "working", { activity: "npm run build" }), session("lead", "idle"), session("early", "idle"), session("asker", "needs_you"), session("quiet", "idle", { updated_at: ago(44) })];
 
-  it("lists its parts as the list it was opened from does: who needs the owner, who is at work with the step, who waits; what is over is one line that opens downwards", async () => {
+  it("lists its parts as the list it was opened from does: who needs the owner, who is at work by what they run on, who waits; what is over is one line that opens downwards", async () => {
     await open([goal, past, still, next, busy, asks], sessions, [question("one", "asker")]);
     expect([heading().querySelector("h2")!.textContent, q("[data-task-end]")!.textContent]).toEqual(["Collector", stateName("needs_you")]);
     // a dot for each part under its name, and what they count to
     expect([[...host.querySelectorAll<HTMLElement>("[data-task-heading] [data-part]")].map((dot) => dot.dataset.part), q("[data-task-parts-line]")!.textContent]).toEqual([["done", "live", "needs", "rest", "rest"],
-      ["done", "at", "needs", "waiting", "next"].map((kind) => t(`cockpit.parts_${kind}`, { count: 1 })).join(" · ")]);
+      [t("cockpit.parts_done", { count: 1 }), t("cockpit.parts_at", { count: 1 }), t("cockpit.parts_needs", { count: 1 }), t("cockpit.parts_waiting", { count: 2 })].join(" · ")]);
     expect(parts()).toEqual(["asks", "busy", "next", "still"]);
     // what asks or is under way stands on a ground of its own, what waits on the page
     expect(["asks", "busy", "next", "still"].map((id) => row(id)!.closest(".ck-ground") !== null)).toEqual([true, true, false, false]);
-    expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["npm run build", "Title of work"]);
-    expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "quiet", "next"]);
+    expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["w", "Title of work"]);
+    expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "waits", "waits"]);
     expect([end("busy"), row("still")!.parentElement!.querySelector(".ck-words")!.textContent]).toEqual(["", `w · ${shortDuration(44 * 60_000)}`]);
     // neither the goal's mark nor a part's turns: whoever is at it does
     expect(turning()).toEqual(["mac/work"]);
@@ -245,11 +247,60 @@ describe("a goal", () => {
     expect(getCockpit().openNeed).toContain("one");
   });
 
-  it("says who has a part for as long as they are at it, by their last step while they write", async () => {
-    await open([goal, busy], sessions);
-    await act(async () => { upsertSession(session("work", "working", { updated_at: new Date(Date.now() + 1).toISOString(), activity: undefined })); });
+  it("keeps folder · model · effort on working parts, never switching to session activity or background command progress", async () => {
+    const claudeTask = task("p-claude", { part_of: "p", agents: [link("c1"), lead], ...supervised("") });
+    const agyTask = task("p-agy", { part_of: "p", agents: [link("a1", { agent: "agy" }), lead], ...supervised("") });
+    const bareTask = task("p-bare", { part_of: "p", agents: [link("b1", { machine_id: "unknown" })] });
+    const claudeSession = session("c1", "idle", {
+      agent: "claude", cwd: "/home/u/code/persona", model: "claude-sonnet-5-6", effort: "max",
+      background_working: true, background_tasks_count: 1, activity: "Running bash",
+    });
+    const agySession = session("a1", "working", {
+      agent: "agy", cwd: "/home/u/code/persona", model: "Gemini Neon (XHigh)", effort: "xhigh",
+      activity: "在调用 a2a_send",
+    });
+    const bareSession = session("b1", "working", {
+      machine_id: "unknown", cwd: "", model: undefined, effort: undefined, activity: "在调用 tool",
+    });
+    await open([goal, claudeTask, agyTask, bareTask], [claudeSession, agySession, bareSession, session("lead", "idle")]);
+    const words = (id: string) => row(id)!.parentElement!.querySelector(".ck-words")!.textContent;
+    expect(words("p-claude")).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_max")}`);
+    expect(words("p-agy")).toBe(`persona · Gemini Neon · ${t("chat-modelpill.effort_xhigh_short")}`);
+    expect(words("p-bare")).toBe(stateName("working"));
+    expect(words("p-bare")).not.toContain("tool");
+    // changing or clearing activity never replaces folder · model · effort
+    await act(async () => { upsertSession({ ...agySession, updated_at: new Date(Date.now() + 1).toISOString(), activity: "在调用 bash" }); });
     await settle();
-    expect(q("[data-task-parts] .ck-holder")!.textContent).toBe("npm run build");
+    expect(words("p-agy")).toBe(`persona · Gemini Neon · ${t("chat-modelpill.effort_xhigh_short")}`);
+  });
+
+  it("shows folder · model · effort instead of session activity on a released Agent still running in a goal, even when mission and lookup snapshots carry different activities", async () => {
+    const handed = task("handed", { part_of: "p", agents: [link("old", { released_at: ago(2) }), link("work")] });
+    const oldSession = session("old", "working", { cwd: "/home/u/code/persona", model: "claude-sonnet-5-6", effort: "high", activity: "在调用 a2a_send" });
+    await open([goal, handed], [oldSession, session("work", "working")]);
+    const agentLine = () => q('[data-task-parts] [data-agent-row="mac/old"]')!;
+    expect(agentLine().querySelector(".ck-more")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
+    expect(agentLine().textContent).not.toContain("a2a_send");
+
+    // mission row built from an earlier activity snapshot, while lookup already holds a newer activity
+    const earlier = { ...oldSession, activity: "在调用 a2a_send" };
+    const newer = { ...oldSession, updated_at: new Date(Date.now() + 1).toISOString(), activity: "在调用 read_file" };
+    const [rowFromMission] = missionOf({
+      loaded: true,
+      todos: [goal, handed],
+      needsYou: { actions: [], entries: { needsYou: [], agents: [earlier] } },
+      lookup: makeSessionLookup([earlier, session("work", "working")]),
+      interactions: [],
+      now: Date.now(),
+    }).tasks.get("p")!.group!.agents;
+    expect(rowFromMission.line).toBe("");
+    load([goal, handed], [newer, session("work", "working")]);
+    await act(async () => root.render(<MissionProvider><AgentRow {...rowFromMission.session!} name={rowFromMission.title} step={rowFromMission.line} /></MissionProvider>));
+    await settle();
+    const standalone = q('[data-agent-row="mac/old"]')!;
+    expect(standalone.querySelector(".ck-more")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
+    expect(standalone.textContent).not.toContain("a2a_send");
+    expect(standalone.textContent).not.toContain("read_file");
   });
 
   it("a part's row opens the part, and the line under it goes to its Agent", async () => {
@@ -280,7 +331,7 @@ describe("a goal", () => {
   it("a part that waits for others says for which, in the list and with links on its own page", async () => {
     const after = task("after", { part_of: "p", title: "③ Release", view: todoView("parked", { reason: "queued", next_actor: "system", waiting_on: [{ id: "busy", title: "① Build" }, { id: "far", title: "Rollout", parent: "Another goal" }] }) });
     await open([goal, busy, after], sessions);
-    expect(end("after")).toBe(`${t("cockpit.waits_for")} ① ${t("cockpit.subtask_path", { parent: "Another goal", title: "Rollout" })}`);
+    expect(end("after")).toBe(t("lib-state-labels.wait_tasks", { what: "①", count: 2 }));
     await draw("after");
     await click(q('[data-task-link="busy"]'));
     expect(column().task).toMatchObject({ id: "busy" });
@@ -294,6 +345,23 @@ describe("a goal", () => {
     expect(q("[data-task-evidence]")).toBeNull();
     await open([parked, past], []);
     expect(q("[data-task-evidence]")!.textContent).toContain("Release desk");
+  });
+
+  it("says under its title who checks its parts now, how many, and the latest concluded of one of them", async () => {
+    const supervisorIsTheAgent = { ...goal, agents: [lead] } as Todo;
+    const page = task("page", { part_of: "p", title: "Page", agents: [link("work")], supervision: { supervisor: "mac/lead", state: "ready_for_main_closeout", round: 0, done_when: ["x"], reviews: [{ at: ago(3), verdict: "ready_for_main_closeout" }] } });
+    const kept = task("kept", { part_of: "p", supervision: { supervisor: "main", state: "", round: 0, done_when: ["y"] } });
+    const line = () => [checks()!.querySelector<HTMLElement>("[data-verdict], [data-mark]")!.dataset.verdict, checks()!.querySelector("[data-verdict-line]")?.textContent ?? "", checks()!.querySelector("[data-verdict-meta]")!.textContent];
+    await open([supervisorIsTheAgent, page, busy, kept], sessions);
+    expect(checks()!.dataset.supervisor).toBe("mac/lead");
+    expect(line()).toEqual(["verified", t("todos.verdict_line", { word: t("todos.verdict_checked"), says: "Page" }),
+      [t("todos.verdict_by_agent"), clock(page.supervision!.reviews![0].at), t("todos.verdict_parts", { count: 2 })].join(" · ")]);
+    // without a supervisor Agent Main checks what is not an Agent's
+    await open([goal, page, kept], sessions);
+    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["main", [t("todos.verdict_by_main"), clock(page.supervision!.reviews![0].at), t("todos.verdict_parts", { count: 1 })].join(" · ")]);
+    // and a goal that nobody checks a part of, and none was concluded of, has no line
+    await open([goal, next], sessions);
+    expect(checks()).toBeNull();
   });
 });
 

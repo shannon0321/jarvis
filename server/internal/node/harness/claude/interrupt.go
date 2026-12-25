@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -118,8 +119,8 @@ func (c *connection) endWorker(s *session) int {
 	cancelled := len(s.order)
 	s.discardQueue()
 	c.clearDeltas(s)
-	s.row.Compaction, s.row.Background, s.row.BackgroundWorking = nil, nil, false
 	s.row.UpdatedAt = c.cfg.Clock.Now().UTC()
+	harness.EndWork(&s.row, s.row.UpdatedAt)
 	rec := s.record()
 	s.mu.Unlock()
 	if w != nil {
@@ -156,11 +157,30 @@ func (c *connection) finishInterrupt(s *session, stop *interruptFlight) {
 		}
 		w.stop()
 	}
+	var rec *stored
+	detached := false
 	s.mu.Lock()
 	if err != nil && s.worker == w {
+		// follow() returns early once s.worker != w, so settle the stopped worker's offline state here;
+		// otherwise stale background tasks, subagents or queued inputs keep s.quiet() false forever.
 		s.worker = nil
+		detached = true
+		c.finishTurn(s, proto.StatusOffline)
+		s.discardQueue()
+		s.cancelCards(w)
+		c.clearDeltas(s)
+		if s.modelResult == nil && c.ctx.Err() == nil {
+			v := s.record()
+			rec = &v
+		}
 	}
 	s.interruption = nil
 	close(stop.finished)
 	s.mu.Unlock()
+	if rec != nil {
+		c.keepLogged(*rec)
+	}
+	if detached {
+		c.publishSoon()
+	}
 }

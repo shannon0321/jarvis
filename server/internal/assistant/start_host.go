@@ -88,6 +88,10 @@ func (a agentLaunchers) admit(launcher string) error {
 	if a.profile == nil || a.has(launcher, "") {
 		return nil
 	}
+	return notAnAgentsLauncher(launcher)
+}
+
+func notAnAgentsLauncher(launcher string) error {
 	return fmt.Errorf("launcher %q is not the Agents' launcher or one of an active tier; choose an active tier", launcher)
 }
 
@@ -96,16 +100,15 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	if err != nil {
 		return err
 	}
-	if err := own.admit(run.Launcher); err != nil {
-		if !named.Launcher {
-			return err
-		}
-		// The owner's word opens a launcher to one start, not a computer to a launcher its scope refuses.
+	if named.Launcher { // the owner's word opens a launcher to one start, not a computer to a launcher its scope refuses
 		cwd, _ := params["cwd"].(string)
-		if err := s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: cwd,
-			Launcher: run.Launcher, Tags: launchpolicy.TaskTags("worker", false, "", "")}); err != nil {
-			return err
-		}
+		err = s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: cwd,
+			Launcher: run.Launcher, Tags: launchpolicy.TaskTags("worker", false, "", "")})
+	} else {
+		err = own.admit(run.Launcher)
+	}
+	if err != nil {
+		return err
 	}
 	provider, defaults := launcherProvider(run.Launcher), own.binding
 	if h, unavailable := s.launcherUnusableFor(ctx, m.ID, run.Launcher, run.Model); unavailable {

@@ -48,6 +48,8 @@ type agyTranscriptUsage struct {
 	contextTokens, outputTokens int
 	contextWindow               int
 	compactions, turns          int
+	checkpointAt                time.Time
+	checkpointPreTokens         int
 	hasUsage                    bool
 	latest                      proto.TokenUsage
 }
@@ -172,8 +174,12 @@ func tokenCounter(counts ...*int64) (value int64, present bool) {
 	return 0, present
 }
 
-func (u *agyTranscriptUsage) observeCheckpoint() {
+func (u *agyTranscriptUsage) observeCheckpoint(at time.Time) {
 	u.compactions++
+	if !at.IsZero() {
+		u.checkpointAt = at
+	}
+	u.checkpointPreTokens = u.contextTokens
 	u.contextTokens = 0
 }
 
@@ -240,7 +246,18 @@ func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy Context
 	default:
 		window = WindowForModel(model, 0)
 	}
-	s.ContextTokens, s.ContextWindow = proto.Tokens32(u.contextTokens), proto.Tokens32(window)
+	contextTokens := u.contextTokens
+	if !pane && int(s.ContextTokens) > contextTokens {
+		// Live ACP usage_update can run ahead of the disk transcript export.
+		// Keep the higher runtime reading unless the transcript recorded a checkpoint superseding it.
+		checkpointStale := u.compactions > 0 && u.checkpointPreTokens > 0 && int(s.ContextTokens) >= u.checkpointPreTokens &&
+			(u.contextTokens == 0 || (!u.checkpointAt.IsZero() && u.checkpointAt.After(s.UpdatedAt)))
+		if !checkpointStale {
+			contextTokens = int(s.ContextTokens)
+		}
+	}
+	liveContext := contextTokens > u.contextTokens
+	s.ContextTokens, s.ContextWindow = proto.Tokens32(contextTokens), proto.Tokens32(window)
 	s.OutputTokens, s.Rev = u.outputTokens, h.rev
 	liveTasks, liveEnded := h.asRecorded(s.Background), h.asRecorded(s.BackgroundEnded())
 	if s.Facets != nil {
@@ -253,9 +270,13 @@ func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy Context
 	} else {
 		s.LastText = textfmt.TranscriptPreview(s.LastText)
 	}
-	s.Activity, s.ActivityAt = h.doing, nil
-	if h.doing != "" && !h.doingAt.IsZero() {
-		s.ActivityAt = new(h.doingAt)
+	keepLiveActivity := !pane && s.Status == proto.StatusWorking && s.Activity != "" && s.ActivityAt != nil &&
+		(h.lastStepAt.IsZero() || !s.ActivityAt.Before(h.lastStepAt))
+	if !keepLiveActivity {
+		s.Activity, s.ActivityAt = h.doing, nil
+		if h.doing != "" && !h.doingAt.IsZero() {
+			s.ActivityAt = new(h.doingAt)
+		}
 	}
 	ended := mergeEndedTasks(h.row.BackgroundEnded, liveEnded)
 	if len(liveTasks) != 0 || len(ended) != 0 {
@@ -280,12 +301,12 @@ func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy Context
 		s.Facets = &proto.SessionFacets{}
 	}
 	s.Facets.Context = &proto.ContextMeter{
-		Used:          int64(u.contextTokens),
+		Used:          int64(contextTokens),
 		Window:        int64(window),
 		AutoCompactAt: int64(cmp.Or(policy.compactAt(), window)),
 		Source:        source,
 	}
-	if u.hasUsage {
+	if u.hasUsage && !liveContext {
 		meter := s.Facets.Context
 		fields := u.latest.ReportedFields
 		if fields == nil || fields.Input {
@@ -306,10 +327,10 @@ func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy Context
 	if at := policy.compactAt(); at > 0 {
 		telemetry.CompactThresholdTokens = int64(at)
 	}
-	if u.contextTokens > 0 {
-		telemetry.UsedTokens = proto.Int64(int64(u.contextTokens))
+	if contextTokens > 0 {
+		telemetry.UsedTokens = proto.Int64(int64(contextTokens))
 	}
-	if u.hasUsage {
+	if u.hasUsage && !liveContext {
 		meter := s.Facets.Context
 		telemetry.InputTokens, telemetry.CachedInputTokens, telemetry.OutputTokens = meter.InputTokens, meter.CacheReadTokens, meter.OutputTokens
 	}

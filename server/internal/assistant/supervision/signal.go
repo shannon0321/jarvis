@@ -60,6 +60,8 @@ type Signal struct {
 	Minutes   int
 	// SupervisorUp stamps a supervisor report with its explicit originating conversation.
 	SupervisorUp bool `json:"supervisor_up,omitempty"`
+	// HandedOver: the to-dos a lost supervisor Agent gives back; the message says where each stands when it is written.
+	HandedOver []string `json:"handed_over,omitempty"`
 	// The worker input's report kind and evidence.
 	SourcePermission proto.SourcePermission
 	Report           string

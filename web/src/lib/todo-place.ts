@@ -1,6 +1,6 @@
 // Where a to-do goes in every list of work (the To-dos page, the conversation's dock and its board, the
 // sidebar's badge): one of three zones by whose move it is, and Done. Needs you is the owner's; In progress is Persona's
-// or an Agent's at work; Parked ("Waiting on something external" on screen) waits on something outside (its gate) or was set aside. The manager's view
+// or an Agent's; Parked is nobody's here now: it waits, whatever for ("Waiting" on screen), or was set aside. The manager's view
 // (`todo.view`) decides: its section, its next actor and its gate. A gate is drawn as its producer wrote it: nothing here
 // reads a kind of wait from its words.
 
@@ -10,11 +10,11 @@ import { isCancelled, todoClosedAt, todoDueBy, type Todo } from "./todos";
 export type TodoZone = "needs_you" | "active" | "parked" | "done";
 
 /** A row's place within its zone: Needs you's own asks (`now`) before what can wait (`later`); In progress (`work`);
- *  Parked's waits outside (`outside`) above what was set aside (`aside`); Done's results nobody has seen (`fresh`) above
+ *  Parked's waits (`waits`) above what was set aside (`aside`); Done's results nobody has seen (`fresh`) above
  *  the rest (`past`). */
-export type TodoTier = "now" | "later" | "work" | "outside" | "aside" | "fresh" | "past";
+export type TodoTier = "now" | "later" | "work" | "waits" | "aside" | "fresh" | "past";
 
-const TIER_ORDER: readonly TodoTier[] = ["now", "later", "work", "outside", "aside", "fresh", "past"];
+const TIER_ORDER: readonly TodoTier[] = ["now", "later", "work", "waits", "aside", "fresh", "past"];
 
 export interface TodoPlace {
   zone: TodoZone;
@@ -61,7 +61,6 @@ function viewPlace(todo: Todo, now: number): TodoPlace {
     const fresh = v.section === "just_finished" || v.section === "waiting" && now - closed < FRESH_MS && !(ms(todo.seen_at) >= closed);
     return placed("done", fresh ? "fresh" : "past", since);
   }
-  if ((v.waiting_on ?? todo.prerequisite_blockers)?.length && (v.section === "waiting" && !v.gate || v.section === "todo")) return placed("active", "work", since);
   switch (v.section) {
     case "needs_you":
       return placed("needs_you", "now", since);
@@ -70,11 +69,7 @@ function viewPlace(todo: Todo, now: number): TodoPlace {
     case "working":
       return placed("active", "work", since);
     case "waiting":
-      // a usage limit or the hub's retry is Persona's own to wait out; a run that waits on another Agent or an
-      // outside event it named carries the to-do on by itself
-      if (v.next_actor === "system" || v.line?.key === "run_waits") return placed("active", "work", since);
-      if (v.next_actor === "owner") return placed("needs_you", "now", since);
-      return placed("parked", "outside", since, v.gate);
+      return v.next_actor === "owner" ? placed("needs_you", "now", since) : placed("parked", "waits", since, v.gate);
     case "todo":
       if (v.inactive) return placed("parked", "aside", ms(v.inactive));
       return v.next_actor === "owner" ? placed("needs_you", "later", since) : placed("active", "work", since);
@@ -92,7 +87,7 @@ function viewPlace(todo: Todo, now: number): TodoPlace {
 /** Where todo goes at now. A wait outside that is overdue floats into Needs you with a nudge. */
 export function placeOf(todo: Todo, now: number): TodoPlace {
   const p = viewPlace(todo, now);
-  if (p.zone === "parked" && p.tier === "outside" && overdue(p.gate, now)) {
+  if (p.zone === "parked" && p.tier === "waits" && overdue(p.gate, now)) {
     return { ...p, zone: "needs_you", tier: "now", nudge: true };
   }
   return p;
@@ -102,7 +97,7 @@ const PRIORITY: Record<string, number> = { high: 0, low: 2 };
 
 /** Orders two placed rows of one zone, stable over time: the tier first, then the zone's own rule —
  *  Needs you: real asks before nudges, the soonest due, the oldest reason; In progress: the soonest due, the highest
- *  priority, the earliest started; Parked: what waits outside longest, then what comes back soonest; Done: the latest
+ *  priority, the earliest started; Parked: what waits longest, then what comes back soonest; Done: the latest
  *  closed. Ties go by id, so a minute passing never reorders the list. */
 export function comparePlaced(a: { todo: Todo; place: TodoPlace }, b: { todo: Todo; place: TodoPlace }): number {
   const tier = TIER_ORDER.indexOf(a.place.tier) - TIER_ORDER.indexOf(b.place.tier);

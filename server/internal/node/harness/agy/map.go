@@ -46,7 +46,7 @@ func (h *Projection) continueProjection(before *Projection) {
 	h.seq, h.usage = before.seq, before.usage
 	h.summary, h.summarySeq = before.summary, before.summarySeq
 	h.lastText, h.firstAt = before.lastText, before.firstAt
-	h.doing, h.doingAt = before.doing, before.doingAt
+	h.doing, h.doingAt, h.lastStepAt = before.doing, before.doingAt, before.lastStepAt
 	h.turnError, h.turnErrorAfterWork = before.turnError, before.turnErrorAfterWork
 	h.invokesChild, h.children = before.invokesChild, maps.Clone(before.children)
 	h.outputs, h.media = before.outputs.fork(), maps.Clone(before.media)
@@ -96,6 +96,9 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 	for _, step := range steps {
 		h.seq = max(h.seq, step.seq)
 		at := nativeTime(step.CreatedAt)
+		if !at.IsZero() && at.After(h.lastStepAt) {
+			h.lastStepAt = at
+		}
 		if at.IsZero() {
 			h.fallbackTimes = true
 			at = fallback
@@ -190,7 +193,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				it.Usage = []proto.TokenUsage{usage}
 				h.usage.outputTokens = addSaturatingInt(h.usage.outputTokens, usage.Output)
 			}
-			h.usage.observeCheckpoint()
+			h.usage.observeCheckpoint(nativeTime(step.CreatedAt))
 			h.summary, h.summarySeq = step.Content, step.seq
 			foreignSlots++
 		case "PLANNER_RESPONSE":

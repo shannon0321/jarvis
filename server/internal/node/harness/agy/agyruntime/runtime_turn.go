@@ -29,6 +29,7 @@ func (s row) tracksInput(c *turnCursor) bool {
 
 func (s *row) clearForeground() {
 	s.Status, s.ActiveTurn, s.PendingInputs, s.ActiveApplied = proto.StatusIdle, nil, nil, false
+	s.Activity, s.ActivityAt = "", nil
 	s.SetStartPhase("")
 	s.SetTurnPhase("", "")
 }
@@ -205,11 +206,14 @@ func (r *Runtime) interrupt(id string) int {
 	if s.Compaction != nil && s.Compaction.State == proto.CompactionRunning {
 		s.Compaction = nil
 	}
-	r.sessions[id] = s
-	if wake := r.wakes[id]; wake != nil {
-		wake.Stop()
-		delete(r.wakes, id)
+	r.stopped[id] = true
+	if r.wakes[id] != nil {
+		r.dropWakeLocked(id)
+		if work := r.liveLocked(id); len(r.turns[id]) == 0 && work.settle(at, true) { // no reply will settle it
+			r.applyWorkLocked(&s, work)
+		}
 	}
+	r.sessions[id] = s
 	r.mu.Unlock()
 	r.closeInteractions(id)
 	go func() {
@@ -254,9 +258,14 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 			s.PendingInputs = append(s.PendingInputs, flight.cursor)
 		} else {
 			s.ActiveTurn, s.ActiveApplied = flight.cursor, false
-			s.SetTurnPhase(proto.TurnPhaseSubmitting, "")
+			// What the CLI is at on its own goes into this turn (prompt): a call of it that runs is still what it does.
+			if wake := r.wakes[sent.SessionID]; wake == nil || !r.liveLocked(sent.SessionID).runsInFront(wake.calls) {
+				s.SetTurnPhase(proto.TurnPhaseSubmitting, "")
+			}
 		}
 		s.Status, s.UpdatedAt = proto.StatusWorking, at
+		s.WokeByTask = false
+		delete(r.stopped, sent.SessionID)
 	}
 	if s.Model == before.Model && s.Effort == before.Effort {
 		s.Model, s.Effort = sent.Model, sent.Effort

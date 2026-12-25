@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
@@ -56,6 +57,8 @@ type native struct {
 	profile      ServerProfile
 	conversation string
 	a2a          bool
+	// unlisted: the reply that opened the conversation named no model (startListed).
+	unlisted bool
 	// tools is the Persona catalog the CLI listed when the server started.
 	tools string
 	// signIns are the sign-ins tried when the CLI asks for one.
@@ -152,6 +155,54 @@ func (r *Runtime) attach(ctx context.Context, s row, profile ServerProfile, poli
 	if n != nil {
 		r.detach(n)
 	}
+	n, err := r.startListed(ctx, s, profile)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.natives[s.SessionID] = n
+	delete(r.elders, s.SessionID)
+	r.mu.Unlock()
+	go r.watchNative(n)
+	return n, nil
+}
+
+// modelWaits are the pauses before a server that listed no model is replaced. modelPatience ends the replacing: the
+// caller of a send waits half a minute for it.
+var modelWaits = []time.Duration{time.Second, 4 * time.Second}
+
+const modelPatience = 20 * time.Second
+
+// startListed starts the session's server, one that has read its account's models if the session asks for a model.
+// A server whose upstream failed while it started lists none, refuses every session/set_model as unknown and reads
+// the table again only on a timer of its own, minutes later. Another server reads it at once and resumes the
+// conversation the first one opened. One that still lists none is used as it is.
+func (r *Runtime) startListed(ctx context.Context, s row, profile ServerProfile) (*native, error) {
+	begun := time.Now()
+	asked := s.Model != "" || s.Effort != ""
+	for attempt := 0; ; attempt++ {
+		n, err := r.startServer(ctx, s, profile)
+		if err != nil || !n.unlisted || !asked || attempt == len(modelWaits) || time.Since(begun)+modelWaits[attempt] > modelPatience {
+			return n, err
+		}
+		r.cfg.Logf("agy: %s: the server listed no model; starting another", s.SessionID)
+		_ = n.conn.Close()
+		s.Conversation = n.conversation
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(modelWaits[attempt]):
+		}
+	}
+}
+
+// openLimit is how long a server may take to open its conversation before it is ended. One that never does holds its
+// session's locks, so every later send waits behind it: nothing tells this runner that a caller gave up. Callers do so
+// after half a minute to a minute, so the limit leaves a slow but healthy resume far more than that.
+const openLimit = 2 * time.Minute
+
+// startServer starts one server and opens the session's conversation in it, within openLimit.
+func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile) (*native, error) {
 	ticket, err := r.sessionTicket(ctx, s.SessionID)
 	if err != nil {
 		return nil, err
@@ -162,18 +213,19 @@ func (r *Runtime) attach(ctx context.Context, s row, profile ServerProfile, poli
 	if err != nil {
 		return nil, err
 	}
-	n = &native{id: s.SessionID, server: server, profile: profile}
+	n := &native{id: s.SessionID, server: server, profile: profile}
 	n.used.Touch(time.Now())
 	n.conn = acp.Start(server.Output(), server.Input(), stopper{server}, &handler{r: r, n: n})
-	if err := r.open(ctx, n, s); err != nil {
+	opening, opened := context.WithTimeout(ctx, openLimit)
+	defer opened()
+	if err := r.open(opening, n, s); err != nil {
 		_ = n.conn.Close()
+		if ctx.Err() == nil && opening.Err() != nil {
+			r.cfg.Logf("agy: %s: the server did not open the conversation within %s; ended", s.SessionID, openLimit)
+			return nil, errStartTimeout()
+		}
 		return nil, r.diagnoseStart(ctx, cmp.Or(s.Launcher, "agy"), err)
 	}
-	r.mu.Lock()
-	r.natives[s.SessionID] = n
-	delete(r.elders, s.SessionID)
-	r.mu.Unlock()
-	go r.watchNative(n)
 	return n, nil
 }
 
@@ -224,9 +276,11 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 		return errors.New("Antigravity returned an invalid conversation ID")
 	}
 	n.conversation = state.SessionID
+	catalog := catalogOf(state.Models)
+	n.unlisted = len(catalog.Models) == 0
 	if state.Models != nil {
 		n.model = state.Models.CurrentModelID
-		r.storeCatalog(cmp.Or(s.Launcher, "agy"), catalogOf(state.Models))
+		r.storeCatalog(cmp.Or(s.Launcher, "agy"), catalog)
 	}
 	if state.Modes != nil {
 		n.mode = state.Modes.CurrentModeID
@@ -317,6 +371,9 @@ func (r *Runtime) detach(n *native) {
 	if r.natives[n.id] == n {
 		delete(r.natives, n.id)
 	}
+	if wake := r.wakes[n.id]; wake != nil && wake.n == n {
+		r.dropWakeLocked(n.id) // the message that replaces the server takes over; at a shutdown the next start settles it
+	}
 	r.mu.Unlock()
 	_ = n.conn.Close()
 }
@@ -336,7 +393,12 @@ func (r *Runtime) watchNative(n *native) {
 	}
 	var settled bool
 	var cancels []context.CancelFunc
+	after := func() {}
 	if !n.reaped && (current == nil || current == n) {
+		if wake := r.wakes[n.id]; wake != nil && wake.n == n { // cut off in the work the CLI began on its own
+			after = r.endWakeLocked(n.id, true, &turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient,
+				Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")})
+		}
 		settled = r.settleServerWorkLocked(n.id)
 		cancels = r.cardCancelsLocked(n.id, func(proto.Interaction) bool { return true })
 	}
@@ -345,6 +407,7 @@ func (r *Runtime) watchNative(n *native) {
 	for _, cancel := range cancels {
 		cancel()
 	}
+	after()
 	if settled {
 		r.publish()
 	}

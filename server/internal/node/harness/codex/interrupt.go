@@ -131,6 +131,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 			s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 			s.row.SetStartPhase("")
 			s.row.SetTurnPhase("", "")
+			s.toolsOver()
 			s.liveTurn, s.liveInputTurn = proto.LiveAnchor{}, ""
 			r.mu.Unlock()
 			go func() {
@@ -165,6 +166,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 	s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 	s.row.SetStartPhase("")
 	s.row.SetTurnPhase("", "")
+	s.toolsOver()
 	s.liveTurn, s.liveInputTurn = proto.LiveAnchor{}, ""
 	clear(s.deltas)
 	clear(s.reasoning)

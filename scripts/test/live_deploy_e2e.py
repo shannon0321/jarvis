@@ -11,11 +11,15 @@ through turns gated by phase files, while four builds are installed over the pro
   3. v2 -> v3 while v2 runs turns: idle sessions move to v3 at once, the working ones at their turns' end;
   4. v3 -> v4 while v2 still drains: no third generation of a kind runs meanwhile; once v2 is done, v4 takes over.
 
+The node keeps 200 idle Claude sessions, which every swap moves on to the next runner: the host takes a new build in the
+middle of that and leaves the rest to the next one. With --one-process the service definition is one from before `node
+--service` (`node --attach`, started by systemd): the build runs as the service all the same.
+
 Each swap's controller serves the new build within 10 s, and its first list has every turn that runs on at work; every
 frame of every turn is served after its sessions' moves (epochs 3 and 2), each turn from one CLI process; no attempt runs
 twice; nothing is left draining; no older runner or CLI of a finished turn is left (running or a zombie); the service and
 its host end on retire.
-Usage: live_deploy_e2e.py <personad built as fixture-v1> ... <fixture-v4>
+Usage: live_deploy_e2e.py [--one-process] <personad built as fixture-v1> ... <fixture-v4>
 """
 
 import argparse
@@ -39,6 +43,7 @@ FIXTURE = Path(__file__).resolve().parent / "node_restart_e2e.py"
 KINDS = ("codex", "claude")  # the drivers whose synthetic CLIs stream turns
 RUNNERS = KINDS + ("agy",)  # every kind a runner runs: the service runs them all by default
 GENS = ("fixture-v1", "fixture-v2", "fixture-v3", "fixture-v4")
+IDLE = 200  # sessions nobody uses, as a computer keeps them
 
 
 class Calls:
@@ -178,7 +183,7 @@ def alive(pid):
     return True
 
 
-def exercise(builds):
+def exercise(builds, one_process):
     with tempfile.TemporaryDirectory(prefix="persona-live-") as directory:
         root = Path(directory)
         state, bin_dir = root / "state", root / "bin"
@@ -197,6 +202,12 @@ def exercise(builds):
             "CODEX_HOME": str(root / "codex"), "CLAUDE_CONFIG_DIR": str(root / "claude"),
             "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache"), "TZ": "UTC",
         }
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        idle = [str(uuid.uuid4()) for _ in range(IDLE)]
+        (state / "companions").mkdir(mode=0o700)
+        (state / "companions" / "claude.json").write_text(json.dumps([
+            {"session_id": s, "launcher": "claude", "cwd": str(root), "title": "Example", "last_status": "idle",
+             "started_at": now, "updated_at": now} for s in idle]))
         registry = state / "run" / "runners"
         managers, runner_pids, calls, swaps, most = [], set(), Calls(), [], {"alive": 0}
         peer = {}
@@ -324,7 +335,10 @@ def exercise(builds):
             return pids
 
         try:
-            service = subprocess.Popen([executable, "node", "--service"], env=env, stdout=log, stderr=log)
+            command = [executable, "node", "--service"]
+            if one_process:  # systemd names the process it starts; the shell becomes it
+                command = ["/bin/sh", "-c", 'SYSTEMD_EXEC_PID=$$ exec "$0" node --attach', executable]
+            service = subprocess.Popen(command, env=env, stdout=log, stderr=log)
             until("resident did not answer", lambda: (state / "node-attach.sock").exists(), 30)
             connect()
             assert version() == GENS[0]
@@ -391,7 +405,9 @@ def exercise(builds):
             until("turns b were not shown draining on v2", lambda: on(b.values(), True), 20)
             assert runners(GENS[1], KINDS), "turns b left v2 mid-turn"
 
-            # Swap 3, v3 -> v4, with v2 still draining: no third generation of a stream kind runs meanwhile.
+            # Swap 3, v3 -> v4, with v2 still draining: no third generation of a stream kind runs meanwhile. v3's host is
+            # still moving the idle sessions, and does not finish that first.
+            moving = sum(epochs([s], 2) for s in idle)
             install(3, b)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
@@ -403,10 +419,12 @@ def exercise(builds):
             until("turns b did not finish", lambda: frames("b", 2), 30)
             until("every session did not end up on v4", lambda: epochs(a.values(), 3) and epochs(b.values(), 2), 60)
             until("v4's runners did not take over", lambda: runners(GENS[3]), 30)
-            until("an older runner was left", lambda: not any(g != GENS[3] for _, g, _ in records()), 30)
+            until("an older runner was left", lambda: not any(g != GENS[3] for _, g, _ in records()), 90)
             sessions = list(a.values()) + list(b.values())
             until("a session was still shown draining", lambda: on(sessions, False), 20)
             got = rows()
+            lost = [s for s in idle if s not in got or got[s].get("runner_stale")]
+            assert not lost, ("idle sessions lost on the way", len(lost), lost[:3])
             draining = sum(1 for s in sessions if got[s].get("runner_stale") and got[s].get("state") == "working")
             served("a", a)
             served("b", b)
@@ -424,6 +442,8 @@ def exercise(builds):
             until("the host outlived its retired service", lambda: serving is None or not alive(serving), 20)
             print(json.dumps({"swaps": len(swaps), "controller_seconds": swaps, "controller_within_10s": max(swaps) <= 10,
                               "default_runners": True, "max_generations_alive": most["alive"],
+                              "definition": "one process" if one_process else "service",
+                              "idle_sessions": IDLE, "idle_moved_before_last_swap": moving,
                               "epochs": {"a": 3, "b": 2}, "turns": 2 * len(KINDS), "frames_per_turn": 3, "lost_frames": 0,
                               "tool_attempts": len(calls.runs), "attempts_run_twice": 0, "held_call_prior": True,
                               "long_call_through_swap": True, "draining_sessions": draining, "agy_adoptions": adopted(),
@@ -459,5 +479,7 @@ def exercise(builds):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--one-process", action="store_true", help="start from a service definition before `node --service`")
     parser.add_argument("builds", type=Path, nargs=len(GENS), help="personad built as " + ", ".join(GENS))
-    exercise(parser.parse_args().builds)
+    options = parser.parse_args()
+    exercise(options.builds, options.one_process)

@@ -20,8 +20,8 @@ import (
 // prompt before it reports the prompt as accepted.
 const acceptWait = 1500 * time.Millisecond
 
-// wakeQuiet is how long work the CLI starts on its own, such as a finished
-// background task waking the agent, stays visible after its last update.
+// wakeQuiet is how long a turn stays open after its last model step's usage when no prompt's reply ends it: the
+// CLI holds the prompt behind the agent's back (releaseTurn), or started the work on its own (releaseWake).
 const wakeQuiet = 3 * time.Second
 
 type generationState uint8
@@ -32,11 +32,11 @@ const (
 	usageReported
 )
 
-// turn follows one prompt from its send to its reply.
+// turn follows one prompt from its send to its reply, or the work the CLI does on its own (woke, wake.go).
 type turn struct {
 	n       *native
-	cursor  *turnCursor
-	input   int64 // native step index of its user input; -1 until exported
+	cursor  *turnCursor // nil: the CLI started the work itself
+	input   int64       // native step index of its user input; -1 until exported
 	inputAt time.Time
 	started bool
 	saved   bool
@@ -57,7 +57,10 @@ type turn struct {
 	startPending bool // the input is applied while an older turn still ends
 	generation   generationState
 	calls        map[string]bool // its latest model step's calls that are not over
-	quiet        *time.Timer     // ends the turn once its reply has, while the CLI holds the prompt (releaseTurn)
+	quiet        *time.Timer     // ends the turn once its reply has, while the CLI holds the prompt (releaseTurn), or a woke one (releaseWake)
+	woke         bool
+	silent       *time.Timer // a woke turn's end when it says nothing more (silentWake)
+	took         *turn       // the woke turn whose work this prompt's turn took over; its own again if the CLI refuses
 
 	observed atomic.Bool
 	refused  atomic.Bool
@@ -88,6 +91,11 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 		if other.n == n && !other.draining && !other.closed {
 			taken = other.answered
 		}
+	}
+	// The CLI takes a message into what it is at: the work it started on its own goes on in this turn.
+	if wake := r.wakes[id]; wake != nil && wake.n == n {
+		t.calls, t.generation, t.took = wake.calls, wake.generation, wake
+		r.dropWakeLocked(id)
 	}
 	r.turns[id] = append(r.turns[id], t)
 	r.mu.Unlock()
@@ -368,7 +376,9 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 	return false
 }
 
+// observeGenerationText follows the model as it writes or thinks: the calls of its step before are behind it now.
 func (t *turn) observeGenerationText() {
+	clear(t.calls)
 	if t.generation == usageReported {
 		t.generation = awaitingUsage
 	}
@@ -418,21 +428,28 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	var unhandled []UnhandledEvent
 	var workReceipt proto.Item
 	if t != nil {
-		t.observed.Store(true)
+		// Before its input is in the conversation, what a turn that took over the CLI's own work hears is that work:
+		// no sign that the CLI took the message.
+		if t.took == nil || t.input >= 0 {
+			t.observed.Store(true)
+		}
 		// Cancellation withdraws the input before the server stops streaming.
 		// Usage still closes a draining generation.
 		if !current.tracksInput(t.cursor) && u.Kind != acp.UpdateUsage {
 			r.mu.Unlock()
 			return
 		}
-		if t.quiet != nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
-			t.quiet.Stop()
-			t.quiet = nil
+	} else if wake, opened := r.wakeLocked(id, n, u); wake != nil {
+		t = wake
+		t.silent.Reset(wakeSilence)
+		if opened {
+			current.WokeByTask, current.TurnErrorCode, current.TurnError, current.TurnErrorKind = true, "", "", ""
+			changed = true
 		}
-	} else {
-		r.wakeLocked(id, n, u, now)
-		current = r.sessions[id]
-		live = current.Status != before.Status
+	}
+	if t != nil && t.quiet != nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
+		t.quiet.Stop()
+		t.quiet = nil
 	}
 	switch u.Kind {
 	case acp.UpdateAgentChunk:
@@ -450,13 +467,23 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		}
 		if t.holding {
 			t.warning.WriteString(block.Text)
+			if t.woke {
+				t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseWake(id, t) }) // no prompt's reply says it failed
+			}
 			break
 		}
 		t.segment.WriteString(block.Text)
+		if current.Activity != "" || current.ActivityAt != nil {
+			current.Activity, current.ActivityAt = "", nil
+			live = true
+		}
 		live = current.SetTurnPhase(proto.TurnPhaseResponding, "") || live
-		if work := r.liveLocked(id); work.background(now, "") {
-			r.applyWorkLocked(&current, work)
-			changed = true
+		if work := r.liveLocked(id); work != nil {
+			work.clearRunning()
+			if work.background(now, "") {
+				r.applyWorkLocked(&current, work)
+				changed = true
+			}
 		}
 		if t.started {
 			t.rev++
@@ -489,11 +516,20 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			t.generation = awaitingUsage
 		}
 		work := r.liveLocked(id)
-		workChanged, receipt := work.tool(u, now)
-		workReceipt = receipt
-		if workChanged {
+		res := work.tool(u, now)
+		workReceipt = res.receipt
+		if res.activitySet && (current.Activity != res.activity || current.ActivityAt == nil || !current.ActivityAt.Equal(res.activityAt)) {
+			current.Activity = res.activity
+			at := res.activityAt
+			current.ActivityAt = &at
+			live = true
+		}
+		if res.changed {
 			r.applyWorkLocked(&current, work)
 			changed = true
+		} else if res.liveChanged {
+			r.applyWorkLocked(&current, work)
+			live = true
 		}
 		if child := childConversation(u.ToolCallID); child != "" || u.Name == "invoke_subagent" {
 			if current.ForkHistory != forkInvokedSubagents {
@@ -506,10 +542,19 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			answered := t.open && !t.holding
 			r.closeSegmentLocked(id, t)
 			t.generation = usageReported
-			if t.draining {
+			switch {
+			case t.draining:
 				t.draining, t.closed = false, true
 				close(t.drained)
-			} else if answered && t.quiet == nil && r.liveLocked(id).holdsPrompt() {
+			case t.quiet != nil:
+			case t.woke: // needs no words: the step is over, and what runs on is looked at then
+				quiet := wakeQuiet
+				if !answered {
+					quiet = wakeThinking
+				}
+				t.quiet = time.AfterFunc(quiet, func() { r.releaseWake(id, t) })
+			// A turn that took over the CLI's own work is not answered before its input is in the conversation.
+			case answered && (t.took == nil || t.input >= 0) && r.liveLocked(id).holdsPrompt():
 				t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseTurn(id, t) })
 			}
 		}
@@ -580,49 +625,9 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	}
 }
 
-// wakeLocked keeps a session working while the CLI acts without a prompt,
-// such as when a background task finishes, and settles it once quiet.
-func (r *Runtime) wakeLocked(id string, n *native, u acp.SessionUpdate, now time.Time) {
-	// Only actual work extends an unsolicited wake. Usage, titles and
-	// other periodic metadata can continue indefinitely after the reply.
-	switch u.Kind {
-	case acp.UpdateAgentChunk, acp.UpdateThoughtChunk, acp.UpdateToolCall, acp.UpdateToolCallUpdate:
-	default:
-		return
-	}
-	current := r.sessions[id]
-	if current.Status == proto.StatusIdle && current.ActiveTurn == nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
-		current.Status, current.UpdatedAt = proto.StatusWorking, now
-		r.sessions[id] = current
-	}
-	if wake := r.wakes[id]; wake != nil {
-		wake.Reset(wakeQuiet)
-	} else if current.Status == proto.StatusWorking && current.ActiveTurn == nil {
-		r.wakes[id] = time.AfterFunc(wakeQuiet, func() { r.settleWake(id, n) })
-	}
-}
-
-func (r *Runtime) settleWake(id string, n *native) {
-	r.mu.Lock()
-	delete(r.wakes, id)
-	current := r.sessions[id]
-	if current.ActiveTurn != nil || current.Status != proto.StatusWorking || len(r.turns[id]) != 0 || r.hasPendingInteractionLocked(id) {
-		r.mu.Unlock()
-		return
-	}
-	current.Status, current.UpdatedAt = proto.StatusIdle, time.Now().UTC()
-	current.SetTurnPhase("", "")
-	if err := r.persistLocked(current); err != nil {
-		r.cfg.Logf("agy: save settled wake: %v", err)
-		r.sessions[id] = current
-	}
-	r.mu.Unlock()
-	r.publish()
-}
-
 // releaseTurn ends a turn whose reply is over while the CLI holds its prompt
-// open for a timer or a background command: that work goes on without a turn,
-// as wakeLocked expects. The prompt's own reply then finds the turn gone.
+// open for a timer or a background command: what that starts later is a turn
+// of the CLI's own (wake.go). The prompt's own reply then finds the turn gone.
 func (r *Runtime) releaseTurn(id string, t *turn) {
 	r.mu.Lock()
 	over := t.quiet != nil && !t.closed && r.liveLocked(id).holdsPrompt() && !r.hasPendingInteractionLocked(id)
@@ -640,9 +645,11 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	r.discoverInput(id, t)
 	now := time.Now().UTC()
 	r.mu.Lock()
-	if !slices.Contains(r.turns[id], t) {
+	if !slices.Contains(r.turns[id], t) { // released before the prompt's reply
+		after := r.answeredWakeLocked(id, t, resp, err)
 		r.mu.Unlock()
-		return // released before the prompt's reply
+		after()
+		return
 	}
 	defer close(t.done)
 	r.turns[id] = slices.DeleteFunc(r.turns[id], func(other *turn) bool { return other == t })

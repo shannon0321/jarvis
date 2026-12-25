@@ -110,6 +110,7 @@ type Projection struct {
 	lastText           string
 	doing              string // what the latest tool call does, while no words and no input came after it (Session.Activity)
 	doingAt            time.Time
+	lastStepAt         time.Time
 	seq                int
 	items              []proto.Item
 	workItems          []proto.Item

@@ -3,11 +3,11 @@
 //  1. Stage: every artifact is in place and checked before anything serving changes: the hub's binary and the programs
 //     beside it, the web client, and the node package of every platform the machines run.
 //  2. SwitchHub: the hub's edge moves to the new build (overlapped when it changes no schema, internal/hubedge).
-//  3. SwapControllers: the node packages go where Redeploy takes them, the manager redeploys each connected machine
-//     whose node is not this build through its resident updater (devices.update_nodes), and the hub's own machine's
-//     resident activates the build already installed there (its Redeploy). Each controller activates as soon as the
-//     work its host runs itself ends; the node service starts the new runner generation by itself, and sessions in
-//     runners of the old one finish there.
+//  3. SwapControllers: the node packages go where Redeploy takes them. deploy.sh swaps each node's controller then; an
+//     update the hub makes by itself leaves that to the manager's automatic update (internal/devices/rollout: once the
+//     release has stood, one computer after another, the hub's own first) or to Redeploy. Each controller activates as
+//     soon as the work its host runs itself ends; the node service starts the new runner generation by itself, and
+//     sessions in runners of the old one finish there.
 //  4. Report: per machine, whether its controller is current, and how many sessions still drain in old runners.
 //
 // The hub's update runs 1 and 2 in the process the switch replaces (selfupdate_install.go) and 3 and 4 in the new one
@@ -30,54 +30,20 @@ type Node struct {
 	Sessions []proto.Session
 }
 
-// Fleet is what steps 3 and 4 need of the hub.
+// Fleet is what step 4 needs of the hub.
 type Fleet struct {
-	// SwapPackages puts the release's node packages where Redeploy takes them and has the managers redeploy the
-	// machines whose node is not this build (they skip the hub's own machine).
-	SwapPackages func(context.Context) error
-	// Redeploy is one machine's Redeploy: for the hub's own machine its resident activates the installed build.
-	Redeploy func(ctx context.Context, machine string) error
 	// Machines is every machine now.
 	Machines func() []Node
-	// Off: node updates are off (hub.json auto_update_nodes, the update settings): the packages go in place and no
-	// controller is swapped.
-	Off  bool
-	Logf func(format string, args ...any)
+	Logf     func(format string, args ...any)
 	// Within is how long the report waits for the controllers (zero: SettleWithin), Every how often it looks (zero:
 	// two seconds).
 	Within, Every time.Duration
 }
 
 // SettleWithin is how long a release's report waits for every reachable controller to be current: a policy budget, not
-// a measurement. A controller whose host still runs work of its own activates later; the report says so.
+// a measurement. A controller that updates later (its turn has not come, or its host still runs work of its own) is
+// reported as it is.
 const SettleWithin = 2 * time.Minute
-
-// Swap is step 3. The packages come first, so that the hub's own machine and every Redeploy after it take this
-// release's build; then the hub's machine, which the managers' update skips, is redeployed when its controller is
-// not current. A packages error ends the step before any controller is asked; the hub machine's error is logged (the
-// report shows its controller as it is).
-func Swap(ctx context.Context, f Fleet) error {
-	if err := f.SwapPackages(ctx); err != nil {
-		return err
-	}
-	if f.Off {
-		return nil
-	}
-	for _, n := range f.Machines() {
-		m := Classify(n)[0]
-		if n.Machine.Kind != "local" || !m.Reachable || m.Current == nil || *m.Current {
-			continue
-		}
-		if c := n.Machine.CanDeploy; c != nil && !*c {
-			f.logf("release: %s: its controller cannot be swapped from here: %s", m.Name, n.Machine.DeployReason)
-			continue
-		}
-		if err := f.Redeploy(ctx, n.Machine.ID); err != nil {
-			f.logf("release: %s: swap its controller: %v", m.Name, err)
-		}
-	}
-	return nil
-}
 
 // Settle is step 4: it waits, up to f.Within, for every reachable machine's controller to be current, then reports
 // each machine as it is, a line each in f's log ("release: <name>: controller current / 0 draining sessions"), and

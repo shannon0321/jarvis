@@ -144,6 +144,10 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &proto.SlashCommandCatalog{}
 	case "knowledge_store":
 		target = &assistantwire.KnowledgeStoreStatus{}
+	case "knowledge_rules":
+		target = &assistantwire.KnowledgeRules{}
+	case "knowledge_page":
+		target = &assistantwire.KnowledgePage{}
 	case "assistant_recovery":
 		target = &assistantwire.Recovery{}
 	case "assistant_recovery_revert":
@@ -315,6 +319,17 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	add("knowledge_store", "knowledge_store_status", "A redacted Git knowledge mount reports its mode and index counts.", "knowledge_store",
 		httpJSON(assistantwire.KnowledgeStoreStatus{Mode: "remote", Mounted: true, GitRepo: true, Branch: "knowledge", Sync: "up_to_date", Documents: 3, Chunks: 7, Revision: "example-revision"}),
 		map[string]any{"/mounted": true, "/mode": "remote", "/documents": 3}, "server/internal/assistantwire/knowledge.go")
+	add("knowledge_store", "knowledge_rules", "The owner's standing rules, in force and ended, as Settings lists them.", "knowledge_rules",
+		httpJSON(assistantwire.KnowledgeRules{
+			Rules: []assistantwire.KnowledgeRule{{Page: "knowledge/entities/decisions/example-rule.md", Rule: "Delete before you add.", Scope: "global",
+				Since: "2026-01-02", Quotes: []string{"“delete before you add”"}}},
+			Ended: []assistantwire.KnowledgeRule{{Page: "knowledge/entities/decisions/example-repo-rule.md", Rule: "Keep the sidebar grouped.",
+				Scope: "repo:example", Since: "2026-01-01", Until: "2026-01-31"}}}),
+		map[string]any{"/rules/0/applies_to": "global", "/ended/0/until": "2026-01-31"}, "server/internal/assistantwire/knowledge.go")
+	add("knowledge_store", "knowledge_page", "A single knowledge page opened by its logical ref, without repository or filesystem paths.", "knowledge_page",
+		httpJSON(assistantwire.KnowledgePage{Ref: "qa:example-memory", Title: "Example memory", Summary: "示例摘要 Example summary.",
+			Domain: "tooling", Category: "问答记忆", Kind: "qa", LastConfirmed: "2026-01-02", Text: "# Example memory\n\nBody.\n"}),
+		map[string]any{"/ref": "qa:example-memory", "/category": "问答记忆", "/kind": "qa"}, "server/internal/assistantwire/knowledge.go")
 	recoveryAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	onProbation := assistantwire.Recovery{Current: assistantwire.MainSetup{Launcher: "example-new", Model: "example-model", Effort: "high", MachineID: "m_example"},
 		LastKnownGood: &assistantwire.MainGoodSetup{MainSetup: assistantwire.MainSetup{Launcher: "example-old", MachineID: "m_example"}, At: recoveryAt},
@@ -479,6 +494,23 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			{ID: "example-explicit", Title: "Example manual review", Supervision: &assistant.Supervision{Supervisor: "example-main", SupervisorSource: "explicit"}},
 			{ID: "example-asked", Title: "Example supervised review", Supervision: &assistant.Supervision{Supervisor: "example-main", AutoSupervisor: true}},
 		}}), map[string]any{"/todos/0/supervisor_pending": true, "/todos/1/supervision/supervisor_source": "explicit", "/todos/2/supervision/auto_supervisor": true},
+		"server/internal/assistant/todos.go: Todo")
+	supervised := func(state string) *assistant.Supervision {
+		v := &assistant.Supervision{Supervisor: "example-host/example-supervisor"}
+		if state != "" {
+			v.State, v.Reviews = state, []assistant.TaskReview{{At: now, Verdict: state, Reviewer: "example-host/example-supervisor"}}
+		}
+		return v
+	}
+	add("todos", "todo_supervisor_choice", "A request whose supervisor Agent was chosen: its row carries the choice and the Agent, and each subtask's ledger names who supervises it now.", "todo_supervision",
+		httpJSON(map[string]any{"todos": []assistant.Todo{
+			{ID: "todo_release", Title: "Example release", SupervisorChoice: "agent",
+				Agents: []assistant.TodoAgent{{MachineID: "example-host", SessionID: "example-supervisor", Source: "leader", LinkedAt: now}}},
+			{ID: "todo_page", Title: "Example page", PartOf: "todo_release", Supervision: supervised("ready_for_main_closeout")},
+			{ID: "todo_docs", Title: "Example docs", PartOf: "todo_release", Supervision: supervised("")},
+			{ID: "todo_kept", Title: "Example review", PartOf: "todo_release", SupervisorChoice: "main", Supervision: &assistant.Supervision{Supervisor: "example-main"}},
+		}}), map[string]any{"/todos/0/supervisor_choice": "agent", "/todos/0/agents/0/source": "leader",
+			"/todos/1/supervision/supervisor": "example-host/example-supervisor", "/todos/3/supervisor_choice": "main"},
 		"server/internal/assistant/todos.go: Todo")
 	add("todos", "todo_decision_actors", "A historical agent row retains its source while the view names its supervisor actor.", "todo_decisions",
 		httpJSON(map[string]any{"decisions": []assistant.TodoDecisionView{
@@ -1067,12 +1099,13 @@ func wireSessionSummaryOwnership(add wireAdder, httpJSON func(any) json.RawMessa
 		ParentAgentID: "parent", HiddenByDirectory: true,
 	}
 	active.Queued = []string{"Next input"}
+	active.Wait = &proto.SessionWait{Kind: assistantwire.TodoWaitKindModel, Who: "Example service", What: "Example limit", Until: now.Add(time.Hour), Since: now, More: 1}
 
 	add("sessions", "sessions_summary_ownership", "Populated and sparse compact rows expose the state the chat refresh owns.", "sessions",
 		httpJSON(map[string]any{"sessions": []runtimeRowSummary{runtimeSummary(active), runtimeSummary(base)}}),
 		map[string]any{"/sessions/0/queued": nil, "/sessions/0/work/artifacts": nil, "/sessions/0/loop/prompt": nil,
 			"/sessions/0/waiting": true, "/sessions/1/waiting": false, "/sessions/1/background_tasks_count": 0,
-			"/sessions/1/capabilities": nil, "/sessions/1/children": nil, "/sessions/1/work": nil},
+			"/sessions/0/wait/kind": "model", "/sessions/1/capabilities": nil, "/sessions/1/children": nil, "/sessions/1/work": nil, "/sessions/1/wait": nil},
 		"server/internal/hub/sessions_list.go: runtimeSummary")
 }
 
@@ -1549,4 +1582,10 @@ func wireFeed(t *testing.T, add func(file, name, description, decoder string, in
 			"/items/2/body/items/0/todo_id": "todo_example", "/items/2/body/items/1/action_id": "__custom__", "/items/2/ref": nil},
 		"server/internal/assistant/answered.go: answeredBody, answeredItems", "server/internal/assistant/outside_decisions.go: KeepAnswers",
 		"AGENTS/protocol/protocol.md: 任务和对话动态")
+	memoryBody, _ := json.Marshal(map[string]any{"action": "added", "title": "Example memory", "summary": "Remember the preference.",
+		"domain": "tooling", "category": "问答记忆", "kind": "qa", "page": "qa:example-memory"})
+	add("feed", "feed_memory_receipt", "Non-rule knowledge writes from the main conversation append a lightweight memory receipt with a path-free logical page reference.", "feed",
+		httpJSON(map[string]any{"items": []assistant.FeedItem{{ID: "feed_mem_1", Conversation: "conv_example", At: now, Kind: "memory", Body: memoryBody}}, "plans": map[string]*assistant.TaskPlan{}}),
+		map[string]any{"/items/0/kind": "memory", "/items/0/body/action": "added", "/items/0/body/category": "问答记忆", "/items/0/body/page": "qa:example-memory"},
+		"server/internal/knowledge/memory.go: MemoryChange", "server/internal/assistant/fleet_tools.go: ruleLines.AddMemory")
 }

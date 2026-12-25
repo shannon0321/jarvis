@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { stateOf } from "./format";
 import { isSupervisorSession, unopened } from "./seen-outbox";
-import type { Session, WorkState } from "./types";
+import type { Session } from "./types";
 import { usageLimitLabel } from "./usage-limit";
 
 export { endedUnexpectedly } from "./session-list-state";
@@ -37,18 +37,6 @@ export interface AgentMutes {
   allowed?: string[];
 }
 
-/** The hub waits it out: it wakes it (wake_at), or it wakes itself (its background tasks, a /loop). */
-function hubWaits(w?: WorkState): boolean {
-  if (!w || w.phase !== "blocked" || w.on === "user") return false;
-  return Boolean(w.wake_at) || (w.on === "external" && !w.wait && !w.agent);
-}
-
-export function isWaiting(s: Session): boolean {
-  const waiting = typeof s.waiting === "boolean" ? s.waiting
-    : Boolean(s.loop || s.background?.length || s.subagents?.some((a) => a.running) || s.workflows?.some((w) => w.running) || hubWaits(s.work));
-  return ["idle", "unknown"].includes(stateOf(s)) && waiting;
-}
-
 const NO_MUTES: AgentMutes = { spaces: [], sessions: [] };
 
 /** Awaiting Reply (#5096, AGENTS/protocol/agent-states.md): seen, but it stopped on a question to the user nobody has answered yet
@@ -71,12 +59,6 @@ export function justFinished(s: Session, mutes: AgentMutes = NO_MUTES): boolean 
  *  and counts as Seen. */
 export function finishedUnopened(s: Session, mutes: AgentMutes = NO_MUTES): boolean {
   return unopened(s) && !usageLimitLabel(s) && !isMuted(s, mutes);
-}
-
-/** Nothing to look at: seen (or unknown), not waiting on the hub or itself, not waiting for the user's reply, not
- *  just finished, and not finished since the owner last opened it. */
-export function isQuiet(s: Session, mutes: AgentMutes = NO_MUTES): boolean {
-  return ["idle", "unknown"].includes(stateOf(s)) && !isWaiting(s) && !awaitsReply(s, mutes) && !justFinished(s, mutes) && !finishedUnopened(s, mutes);
 }
 
 function isMuted(s: Session, mutes: AgentMutes): boolean {

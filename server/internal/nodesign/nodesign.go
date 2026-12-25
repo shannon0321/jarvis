@@ -1,5 +1,6 @@
 // Package nodesign signs the resident node's own program on a Mac with a code signing certificate of that Mac, under a
-// fixed identifier (AGENTS/operations/mac-node-signing.md).
+// fixed identifier: one node-signing.json names, else one the Mac makes for itself
+// (AGENTS/operations/mac-node-signing.md).
 //
 // Go's linker signs darwin builds ad hoc and names them a.out. macOS privacy permissions (TCC: Full Disk Access,
 // Accessibility, Documents, ...) remember a program by its designated requirement, which for ad-hoc code is the cdhash
@@ -26,7 +27,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 )
 
-// File is the setting in the data directory (~/.persona/node-signing.json). Without it builds run as they come.
+// File is the setting in the data directory (~/.persona/node-signing.json). Without it a Mac signs with the certificate
+// it makes for itself (local.go); {"off": true} signs nothing.
 const File = "node-signing.json"
 
 // Config is that file.
@@ -36,6 +38,10 @@ type Config struct {
 	Identity string `json:"identity"`
 	// Identifier is the code signing identifier; empty is DefaultIdentifier of the program.
 	Identifier string `json:"identifier,omitempty"`
+	// Off signs nothing: builds run with the signature they come with.
+	Off bool `json:"off,omitempty"`
+	// keychain and password are set for the certificate this Mac made for itself: codesign looks for it there alone.
+	keychain, password string
 }
 
 var (
@@ -58,7 +64,7 @@ func Path() string {
 	return filepath.Join(identity.DataDir(home), File)
 }
 
-// Load reads the setting at path. No file is the zero Config: no signing.
+// Load reads the setting at path. No file is the zero Config.
 func Load(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -82,6 +88,8 @@ func Load(path string) (Config, error) {
 // in the certificate's name, an identifier that is not a bundle-identifier-like name, ad hoc ("-") as the certificate.
 func (c Config) check() error {
 	switch {
+	case c.Off:
+		return nil
 	case c.Identity == "":
 		return errors.New(`"identity" is empty: the certificate's name as security find-identity -v -p codesigning prints it, or its SHA-1`)
 	case c.Identity == "-":
@@ -97,8 +105,12 @@ func (c Config) check() error {
 // Signer signs files as one Config says, with /usr/bin/codesign.
 type Signer struct {
 	identity, identifier string
-	// codesign runs codesign with args for at most timeout; a variable for tests.
+	// keychain and password are those of the certificate this Mac made for itself; empty for a named one, whose key is in
+	// the login keychain.
+	keychain, password string
+	// codesign runs codesign with args for at most timeout, security runs /usr/bin/security; variables for tests.
 	codesign func(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error)
+	security func(ctx context.Context, args ...string) ([]byte, error)
 }
 
 const (
@@ -111,18 +123,39 @@ const (
 
 // New is the signer c sets up for program, nil when it sets up none or this is not a Mac.
 func New(c Config, program string) *Signer {
-	if c.Identity == "" || runtime.GOOS != "darwin" {
+	if c.Off || c.Identity == "" || runtime.GOOS != "darwin" {
 		return nil
 	}
 	return newSigner(c, program, runCodesign)
 }
 
-// FromFile is New with this computer's setting (Path).
-func FromFile(program string) (*Signer, error) {
+// Current is what this computer signs with: node-signing.json, and without one the certificate this Mac made for itself,
+// made now when there is none. The zero Config off a Mac, and when the file says off.
+func Current() (Config, error) {
 	if runtime.GOOS != "darwin" {
-		return nil, nil
+		return Config{}, nil
 	}
-	c, err := Load(Path())
+	home, _ := os.UserHomeDir()
+	return current(Path(), identity.DataDir(home))
+}
+
+func current(path, dataDir string) (Config, error) {
+	c, err := Load(path)
+	switch {
+	case err != nil || c.Off:
+		return Config{}, err
+	case c != (Config{}):
+		return c, nil
+	}
+	if c, err = localIdentity(dataDir); err != nil {
+		return Config{}, fmt.Errorf("this Mac's own certificate: %w", err)
+	}
+	return c, nil
+}
+
+// Resident is the signer the resident node signs program with (Current), nil when this computer signs nothing.
+func Resident(program string) (*Signer, error) {
+	c, err := Current()
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +167,7 @@ func newSigner(c Config, program string, run func(context.Context, time.Duration
 	if id == "" {
 		id = DefaultIdentifier(program)
 	}
-	return &Signer{identity: c.Identity, identifier: id, codesign: run}
+	return &Signer{identity: c.Identity, identifier: id, keychain: c.keychain, password: c.password, codesign: run, security: runSecurity}
 }
 
 // Identifier is the identifier builds are signed under.
@@ -158,7 +191,17 @@ func (s *Signer) Meets(ctx context.Context, path string) bool {
 // Sign signs path with the certificate under the identifier, and checks the result meets Requirement. path must be a
 // file nothing has run yet: macOS keeps what it read of a running program's signature.
 func (s *Signer) Sign(ctx context.Context, path string) error {
-	if out, err := s.codesign(ctx, signTimeout, "--force", "--sign", s.identity, "--identifier", s.identifier, "--timestamp=none", path); err != nil {
+	args := []string{"--force", "--sign", s.identity, "--identifier", s.identifier, "--timestamp=none"}
+	if s.keychain != "" {
+		release, err := s.useKeychain(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		// The designated requirement is written, not left to what this macOS would derive: permissions follow it.
+		args = append(args, "--keychain", s.keychain, "--requirements", "=designated => "+s.Requirement())
+	}
+	if out, err := s.codesign(ctx, signTimeout, append(args, path)...); err != nil {
 		return explain("codesign with the certificate", out, err)
 	}
 	if err := s.satisfies(ctx, path, s.Requirement()); err != nil {
@@ -174,6 +217,27 @@ func (s *Signer) AdHoc(ctx context.Context, path string) error {
 		return explain("codesign ad hoc", out, err)
 	}
 	return s.satisfies(ctx, path, `identifier "`+s.identifier+`"`)
+}
+
+// Keeps says path has a signature this signer leaves as it is. Under the Mac's own certificate that is any other
+// certificate's, such as a release's Developer ID, whose permissions the owner already gave; a certificate the owner
+// named signs whatever does not meet it.
+func (s *Signer) Keeps(ctx context.Context, path string) bool {
+	if s.keychain == "" {
+		return false
+	}
+	out, err := s.codesign(ctx, verifyTimeout, "-d", "-r-", path)
+	if err != nil || !CertificateRequirement(string(out)) {
+		return false
+	}
+	_, err = s.codesign(ctx, verifyTimeout, "--verify", "--strict", path)
+	return err == nil
+}
+
+// CertificateRequirement says whether what codesign -d -r- printed is a designated requirement made of a certificate,
+// not of one build's cdhash.
+func CertificateRequirement(text string) bool {
+	return strings.Contains(text, "designated => identifier ") && strings.Contains(text, "certificate") && !strings.Contains(text, "cdhash")
 }
 
 func (s *Signer) satisfies(ctx context.Context, path, requirement string) error {
@@ -194,7 +258,7 @@ func explain(what string, out []byte, err error) error {
 	}
 	switch {
 	case strings.Contains(text, "errSecInternalComponent") || strings.Contains(text, "User interaction is not allowed"):
-		text += ": the login keychain is not open to this process; the node signs as the launchd agent of the logged-in user (gui/<uid>), with the login keychain unlocked"
+		text += ": codesign cannot use the key; a named certificate's login keychain is not open to this process unless the node runs as the launchd agent of the logged-in user (gui/<uid>)"
 	case strings.Contains(text, "no identity found") || strings.Contains(text, "ambiguous"):
 		text += ": security find-identity -v -p codesigning lists the certificates this keychain can sign with"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -204,9 +268,17 @@ func explain(what string, out []byte, err error) error {
 }
 
 func runCodesign(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	return runTool(ctx, "/usr/bin/codesign", timeout, args...)
+}
+
+func runSecurity(ctx context.Context, args ...string) ([]byte, error) {
+	return runTool(ctx, "/usr/bin/security", securityTimeout, args...)
+}
+
+func runTool(ctx context.Context, tool string, timeout time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/codesign", args...)
+	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {

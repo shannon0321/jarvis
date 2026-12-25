@@ -1,4 +1,4 @@
-Pass a supervised task's pending cards up with your recommendation. A supervisor forwards to Main for review. Main can answer what it can decide and hand the cards only the Owner can decide to them with this tool. Owner answers return to the original Agents.
+Pass a supervised task's pending cards up to Main with your recommendation. Main answers what it can decide and hands the Owner the rest. The answers return to the original Agents.
 
 ```json
 {
@@ -7,7 +7,7 @@ Pass a supervised task's pending cards up with your recommendation. A supervisor
   "properties": {
     "todo_id": {
       "type": "string",
-      "description": "the task's todo id (todo_…), from the supervision message"
+      "description": "from the supervision message"
     },
     "reason": {
       "type": "string",
@@ -19,7 +19,7 @@ Pass a supervised task's pending cards up with your recommendation. A supervisor
     },
     "urgent": {
       "type": "boolean",
-      "description": "true: the user must do or decide this themselves now, so it pushes even in push grading"
+      "description": "true: only the user can, and now: it pushes even in push grading"
     }
   }
 }

@@ -2,5 +2,21 @@
   "title": "知识库",
   "config_invalid": "请检查本地仓库、分支和 Git 远端设置。",
   "config_changed": "知识库配置已更改。请重新加载后重试。",
-  "store_unavailable": "知识库当前不可用。"
+  "store_unavailable": "知识库当前不可用。",
+  "rule_changed": "这条规矩之后又改过了，请直接作废或修改它。",
+  "rule_refused": "规矩没有改成：{reason}",
+  "page_invalid": "无效的知识页引用。",
+  "page_not_found": "找不到这篇知识页。",
+  "kind_person": "协作人",
+  "kind_team": "团队",
+  "kind_project": "项目",
+  "kind_service": "服务",
+  "kind_repo": "代码库",
+  "kind_infra": "基础设施",
+  "kind_tool": "工具",
+  "kind_runbook": "流程手册",
+  "kind_incident": "事件复盘",
+  "kind_decision": "决策记录",
+  "kind_qa": "问答记忆",
+  "kind_memory": "知识记忆"
 }

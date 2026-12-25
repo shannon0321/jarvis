@@ -99,7 +99,6 @@ func leaderWithAcceptedWorker(t *testing.T) (*Service, *fakeHub, Todo, Todo) {
 	if res := s.mcpCall(context.Background(), "box", "s1", "task_review", raw, false); res.IsError {
 		t.Fatalf("accept worker: %+v", res)
 	}
-	mainAcceptsVerified(t, s, worker.ID)
 	f.answerNode("workspace.close", func(_ string, raw json.RawMessage) (any, error) {
 		var params map[string]any
 		_ = json.Unmarshal(raw, &params)

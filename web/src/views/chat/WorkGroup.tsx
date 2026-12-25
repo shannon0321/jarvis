@@ -116,11 +116,11 @@ export interface WorkProps {
   failedAgents?: string[];
 }
 
-/** What a stretch is about, where something started it that has a name (a report of a task, SupervisionReportCard): its line
- *  says that instead of the kinds of work, and it opens to what was said before the steps. */
+/** What a stretch is about, where something started it that has a name (a task that came in to be supervised,
+ *  SupervisionReportCard): its line says that instead of the kinds of work, and it opens to what was said before the steps. */
 export interface WorkHead {
   name: string;
-  /** Read out before the name; the mark says it to the eye. */
+  /** What came in and why, before the name and quieter than it, as the line of a task handed out has its verb. */
   label: string;
   /** Where its spinner was, once it is over. */
   mark: ReactNode;
@@ -270,7 +270,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   const since = (own && tsMs(own.use.ts)) ?? g.startedAt;
   const took = only ? only.ms : g.ms;
   // the row says what kinds of work it did; its hover title adds how many calls ran, unless the row already says it
-  const says = head ? [head.name, head.word, summary].filter(Boolean).join(" · ") : heading;
+  const says = head ? [head.label, head.name, head.word, summary].filter(Boolean).join(" · ") : heading;
   const title = counted && !says.includes(counted) ? `${says} · ${counted}` : says;
   const opens = Boolean(head?.said) || groupOpens(g) && orderedChildren.length > 0;
   const press = opens || head?.onGo;
@@ -320,8 +320,8 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
       </span>
       {/* a screen reader is told that it is still going: the spinner says it to the eye */}
       {g.live && <span className="sr-only">{t("lib-work-groups.in_progress")}</span>}
-      {head && <span className="sr-only">{head.label}</span>}
-      {/* one line: where it is cut, what it is doing gives way before the name does */}
+      {head && <span data-work-label className="shrink-0 text-[length:var(--chat-secondary)] whitespace-nowrap">{head.label}</span>}
+      {/* one line: where it is cut, what it is doing gives way before the name does, and what came in never */}
       <span className="flex min-w-0">
         {head && <span data-work-name className={cx(HEADING, "text-ink-2", press && FADE_IN_HOVER)}>{head.name}</span>}
         <span data-work-heading className={cx(HEADING, head && "shrink-[9999]")}>
@@ -365,11 +365,11 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   );
 });
 
-/** A live line's mark. It turns while something may still come: not where it only waits (`quiet`), nor, as the clock beside
- *  it, with the hub out of reach. */
-function LiveMark({ quiet }: { quiet?: boolean }) {
+/** A live line's mark. It turns while something may still come: not where nothing was heard for a while (`quiet`), nor, as the clock
+ *  beside it, with the hub out of reach. What `waits` has the clock of every wait. */
+function LiveMark({ quiet, waits }: { quiet?: boolean; waits?: boolean }) {
   const online = useStore((s) => s.conn === "online");
-  return <Spinner size={13} className="text-status-working" still={quiet || !online} />;
+  return waits ? <Icon name="clock" size={13} className="text-status-waiting" /> : <Spinner size={13} className="text-status-working" still={quiet || !online} />;
 }
 
 /** A live line of the stream that is no stretch of steps (WorkPending, the context's compaction), drawn as a live
@@ -377,12 +377,12 @@ function LiveMark({ quiet }: { quiet?: boolean }) {
  *  takes it without anything moving. Without `words` it says that it is in progress. The clock counts from `since`. A
  *  control only with `onOpen`, where the words name something to open. `whole`: they say who has the work, and wrap
  *  where a phone has no room for them on one line. */
-export function LiveWorkLine({ words, preview, since, localSince, quiet, whole, onOpen }: { words?: string; preview?: string; since?: number; localSince?: number; quiet?: boolean; whole?: boolean; onOpen?: () => void }) {
+export function LiveWorkLine({ words, preview, since, localSince, quiet, waits, whole, onOpen }: { words?: string; preview?: string; since?: number; localSince?: number; quiet?: boolean; waits?: boolean; whole?: boolean; onOpen?: () => void }) {
   const Line = onOpen ? "button" : "div";
   return (
     <Line type={onOpen ? "button" : undefined} onClick={onOpen} className={cx(HEAD_LINE, HEAD_TOUCH, HEAD_ROOM, "text-tool-ink", onOpen && "cursor-pointer rounded-[8px] text-left hover:text-ink")}>
       <span aria-hidden data-work-state="live" className={STATE_SLOT}>
-        <LiveMark quiet={quiet} />
+        <LiveMark quiet={quiet} waits={waits} />
       </span>
       <span className={whole ? WORDS : HEADING} title={preview ?? (onOpen ? words : undefined)} data-turn-phase-label>
         {preview ? <><span className="sr-only">{words}</span>{preview}</> : words ?? t("lib-work-groups.in_progress")}

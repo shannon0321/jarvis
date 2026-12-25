@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedagent"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -127,11 +128,14 @@ func (h schedAgentHost) StartNewAgent(ctx context.Context, req schedagent.StartA
 	h.s.setPlanThen(ctx, am.ID, p)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
 	defer cancel()
+	prompt, told := h.s.rulesFirst(sctx, am.ID, req.Prompt, knowledge.Place{Origin: h.s.folderOrigin(am.ID, cwd), Texts: []string{title, req.Prompt}})
+	p["prompt"] = prompt
 	var res struct{ Session proto.Session }
 	err = h.s.call(sctx, am.ID, DeviceSessionStart, p, &res)
 	if err != nil {
 		return proto.Session{}, "", err
 	}
+	told(res.Session.SessionID)
 	res.Session.MachineID, res.Session.Cwd = cmp.Or(res.Session.MachineID, am.ID), cmp.Or(res.Session.Cwd, cwd)
 	used, _ := p["launcher"].(string)
 	h.s.nameStartedAgent(sctx, am.ID, res.Session, cmp.Or(title, tab))

@@ -528,6 +528,124 @@
     }
   },
   {
+    "name": "todo_supervisor_choice",
+    "description": "A request whose supervisor Agent was chosen: its row carries the choice and the Agent, and each subtask's ledger names who supervises it now.",
+    "source": [
+      "server/internal/assistant/todos.go: Todo"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision",
+    "input": {
+      "todos": [
+        {
+          "id": "todo_release",
+          "title": "Example release",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": [
+            {
+              "machine_id": "example-host",
+              "session_id": "example-supervisor",
+              "linked_at": "2026-01-02T03:04:05Z",
+              "title": "",
+              "cwd": "",
+              "agent": "",
+              "source": "leader"
+            }
+          ],
+          "quiet": false,
+          "supervisor_choice": "agent"
+        },
+        {
+          "id": "todo_page",
+          "title": "Example page",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-host/example-supervisor",
+            "done_when": null,
+            "criteria": null,
+            "state": "ready_for_main_closeout",
+            "round": 0,
+            "reviews": [
+              {
+                "at": "2026-01-02T03:04:05Z",
+                "verdict": "ready_for_main_closeout",
+                "reviewer": "example-host/example-supervisor"
+              }
+            ],
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          "part_of": "todo_release"
+        },
+        {
+          "id": "todo_docs",
+          "title": "Example docs",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-host/example-supervisor",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          "part_of": "todo_release"
+        },
+        {
+          "id": "todo_kept",
+          "title": "Example review",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-main",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          "part_of": "todo_release",
+          "supervisor_choice": "main"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/agents/0/source": "leader",
+        "/todos/0/supervisor_choice": "agent",
+        "/todos/1/supervision/supervisor": "example-host/example-supervisor",
+        "/todos/3/supervisor_choice": "main"
+      }
+    }
+  },
+  {
     "name": "todo_decision_actors",
     "description": "A historical agent row retains its source while the view names its supervisor actor.",
     "source": [

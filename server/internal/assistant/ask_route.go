@@ -335,8 +335,7 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 			return !ok || !worker(ix.MachineID, ix.SessionID)
 		})
 	}
-	root := s.escalationTask(ctx, t)
-	open, _ := openTodoEscalation(root)
+	open, _ := openTodoEscalation(t)
 	if len(ids) == 0 && (open == nil || !main || worker != nil) {
 		return "", fmt.Errorf("task %s has no card waiting that the user has not been told of", t.ID)
 	}
@@ -349,11 +348,11 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 		return "", err
 	}
 	if len(ids) == 0 { // the question reached Main as a report, which no card carries: the owner's queue holds it
-		res, err := s.decisions.Ask(ctx, decisions.OpenQuestion(root.ID, open.At, cmp.Or(open.Body, open.Text), a.Reason, a.Recommend, a.Options))
+		res, err := s.decisions.Ask(ctx, decisions.OpenQuestion(t.ID, open.At, cmp.Or(open.Body, open.Text), a.Reason, a.Recommend, a.Options))
 		if err != nil {
 			return "", err
 		}
-		return prompts.RenderDecisionQueued(prompts.DecisionQueued{ID: res.Decision.ID, Todo: root.ID, Created: res.Created}), nil
+		return prompts.RenderDecisionQueued(prompts.DecisionQueued{ID: res.Decision.ID, Todo: t.ID, Created: res.Created}), nil
 	}
 	if !main {
 		to := s.settings(ctx).Main

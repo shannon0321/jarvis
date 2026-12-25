@@ -1,4 +1,4 @@
-Edit to-do metadata, criteria or hub checks. Criteria and checks require why. Supervisors edit their own workers.
+Edit to-do metadata, supervisor, criteria or hub checks. Criteria and checks require why.
 
 Use state alone: done for unsupervised items, open to reopen or deleted when asked. Close concerns with done and report. Use task_review for supervised work.
 
@@ -28,6 +28,11 @@ Use state alone: done for unsupervised items, open to reopen or deleted when ask
     "project": {
       "type": "string",
       "description": "Reuse the existing work-area label if clear. \"\" clears."
+    },
+    "supervisor": {
+      "type": "string",
+      "enum": ["agent", "main", "parent"],
+      "description": "Main only, any time: who supervises it and its subtasks. agent: a Supervisor Agent. main: you. parent: as its parent. Workers go on."
     },
     "related_to": {
       "type": "array",

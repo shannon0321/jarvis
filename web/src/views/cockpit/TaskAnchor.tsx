@@ -24,9 +24,9 @@ export function useTaskAnchor(id: string | undefined, verb: string, at?: string,
   return { "data-task-anchor": id, "data-task-children": linked.length ? linked.join(" ") : undefined, "data-anchor-verb": verb, "data-anchor-at": at, "data-lit": lit ? state === "needs" ? "needs" : "work" : undefined, ...litBy(ids, "chat") };
 }
 
-/** Where the task stands now, beside the words that named it. `always`: a task no longer listed keeps an empty mark. */
+/** Where the task stands now, beside the words that named it. `always`: also of a task no longer listed, that nobody knows. */
 export function TaskMark({ id, always }: { id: string; always?: boolean }) {
-  const state = useTaskState(id) ?? (always ? "next" : undefined);
+  const state = useTaskState(id) ?? (always ? "unknown" : undefined);
   return state && <Mark state={state} inline />;
 }
 

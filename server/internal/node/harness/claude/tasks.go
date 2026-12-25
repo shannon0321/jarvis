@@ -34,6 +34,67 @@ type nativeTask struct {
 	} `json:"patch"`
 }
 
+type activeTool struct {
+	id, activity string
+	at           time.Time
+}
+
+func (d *decoder) startToolActivity(id, name string, input json.RawMessage) bool {
+	if name == "" || name == transcript.HandbackTool {
+		return false
+	}
+	act := transcript.Activity(name, input)
+	if act == "" {
+		return false
+	}
+	s := d.s
+	now := d.cfg.Clock.Now().UTC()
+	if id != "" {
+		if i := slices.IndexFunc(s.activeTools, func(t activeTool) bool { return t.id == id }); i >= 0 {
+			prev := s.activeTools[i]
+			s.activeTools[i].activity = act
+			if i == len(s.activeTools)-1 {
+				changed := s.row.Activity != act || s.row.ActivityAt == nil
+				s.row.Activity = act
+				at := prev.at
+				s.row.ActivityAt = &at
+				return changed
+			}
+			return false
+		}
+	}
+	run := activeTool{id: id, activity: act, at: now}
+	s.activeTools = append(s.activeTools, run)
+	changed := s.row.Activity != run.activity || s.row.ActivityAt == nil || !s.row.ActivityAt.Equal(run.at)
+	s.row.Activity = run.activity
+	at := run.at
+	s.row.ActivityAt = &at
+	return changed
+}
+
+func (d *decoder) finishToolActivity(id string) {
+	s := d.s
+	if id == "" || len(s.activeTools) == 0 {
+		return
+	}
+	s.activeTools = slices.DeleteFunc(s.activeTools, func(t activeTool) bool { return t.id == id })
+	if len(s.activeTools) == 0 {
+		return
+	}
+	top := s.activeTools[len(s.activeTools)-1]
+	s.row.Activity = top.activity
+	at := top.at
+	s.row.ActivityAt = &at
+}
+
+func (d *decoder) clearActivity() bool {
+	s := d.s
+	changed := s.row.Activity != "" || s.row.ActivityAt != nil
+	s.activeTools = nil
+	s.row.Activity, s.row.ActivityAt = "", nil
+	return changed
+}
+
 type tool struct {
 	name, kind, parent, description, agentType, model, command, target string
 	background                                                         bool
@@ -80,14 +141,20 @@ func (d *decoder) toolUse(child string, b block, it *proto.Item) {
 	d.tools[b.ID] = call
 	d.planEvent(child, it, nil)
 	if child != "" {
+		summary := transcript.Activity(b.Name, b.Input)
 		d.updateChild(child, func(a *proto.Subagent) {
 			a.Steps++
-			a.LastTool = &proto.WorkflowTool{ID: b.ID, Name: b.Name}
+			a.LastTool = &proto.WorkflowTool{ID: b.ID, Name: b.Name, Summary: summary}
 		})
+	} else if !b.synthetic && it.Model != "<synthetic>" {
+		d.startToolActivity(b.ID, b.Name, b.Input)
 	}
 }
 
 func (d *decoder) toolResult(child, native string, b block, meta json.RawMessage) {
+	if child == "" {
+		d.finishToolActivity(b.ToolUseID)
+	}
 	call := d.tools[b.ToolUseID]
 	if call.timer != nil && call.parent == child && !b.synthetic {
 		if !b.IsError {

@@ -28,7 +28,7 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 	root := startTaskLeader(t, s, f)
 	ext := &privacyExt{}
 	s.SetExtensions(ext)
-	want := slices.Concat(assistantwire.ManagedSupervisorTools(), assistantwire.ConditionTools, assistantwire.DecisionTools)
+	want := slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools, assistantwire.DecisionTools)
 	for _, tools := range [][]proto.Tool{
 		s.sessionMCPTools(ctx, "box", "s1", false, false),
 		s.sessionMCPTools(ctx, "box", "s1", true, false),
@@ -44,7 +44,7 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 	}
 	disabled := []string{"task_plan", "todo_update", "todo_list", "machines_list", "agents_list",
 		"agent_archive", "schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "list_followups",
-		"mail_search", "machine_exec", "ask_user", "notify_user", "persona_call"}
+		"mail_search", "ask_user", "notify_user", "persona_call"}
 	for _, name := range append(disabled, assistantwire.A2AToolNames...) {
 		if got := leaderCall(s, name, nil); !got.IsError || got.Content[0].Text != "unknown tool "+name {
 			t.Errorf("stale supervisor call of %s: %+v", name, got)
@@ -186,7 +186,7 @@ func TestASupervisedTodosRoutineSignalsNeverReachMain(t *testing.T) {
 		t.Fatalf("the main conversation was told of the supervisor's own to-do: %q", got)
 	}
 	for _, kind := range []string{sigWorkerStopped, sigWorkerInput, sigWorkerFault, sigCheckDue} {
-		if taskleader.Route(kind, "") == taskleader.ToMain {
+		if taskleader.Route(kind, "", "") == taskleader.ToMain {
 			t.Fatalf("%s goes to main", kind)
 		}
 	}
@@ -557,7 +557,7 @@ func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
 		proto.Session{SessionID: "unrelated", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	for _, kind := range []string{"blocked", "question"} {
 		body := "Origin needs to see this " + kind + " report."
-		res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": kind, "text": body, "evidence": []string{"build evidence"}})
+		res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": kind, "text": body, "evidence": []string{"build evidence"}, "todo_id": root.ID})
 		if res.IsError {
 			t.Fatalf("%s: %s", kind, resultText(res))
 		}

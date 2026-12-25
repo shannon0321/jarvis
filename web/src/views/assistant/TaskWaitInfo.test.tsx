@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDate, initI18n, t } from "../../i18n";
-import { waitName } from "../../lib/state-labels";
+import { stateName } from "../../lib/state-labels";
 import { reset } from "../../lib/store";
 import { todoLook, TODO_STATUS_INFO, type Todo } from "../../lib/todos";
 import { todoView } from "../../test-support/todo-view";
@@ -59,7 +59,7 @@ describe("task wait information", () => {
       },
     });
     // a handoff park waits on its prerequisite to-do, outside it (Pillar 4): Waiting on external, not Paused
-    expect(todoLook(todo, "follow_up").label).toBe(waitName("external"));
+    expect(todoLook(todo, "follow_up").label).toBe(stateName("waiting"));
     expect(todoLook(todo, "needs_you").label).toBe(TODO_STATUS_INFO.needs_you.label);
     await render(todo);
     expect(text("[data-wait-target]")).toBe("Release verification");

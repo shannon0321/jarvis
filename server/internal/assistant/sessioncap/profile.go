@@ -50,13 +50,14 @@ func SupervisorProfile() RoleToolProfile {
 	return RoleToolProfile{
 		ID:          Supervisor,
 		IncludeTags: []string{"knowledge"},
-		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), assistantwire.ConditionTools, assistantwire.DecisionTools),
+		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
 		EagerTools:  assistantwire.ManagedSupervisorTools(),
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),
 			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // Main's queueing of open questions is not theirs
 			"agent_send":           json.RawMessage(`"leader_agent_send"`),
 			"report_to_supervisor": json.RawMessage(`"leader_report_to_supervisor"`),
+			"machine_exec":         json.RawMessage(`"leader_machine_exec"`),
 		},
 		AllowOnWorkNode:  &off,
 		InteractionRoute: InteractionRoute{OwnQuestions: SupervisorFirst, WorkerQuestions: "self_first_then_main"},
@@ -69,7 +70,9 @@ func builtin(role Role) RoleCapabilityProfile {
 		p := builtin(Assistant)
 		p.ID = Main
 		p.IncludeTags = append(slices.Clone(p.IncludeTags), "rollover")
-		p.SchemaOverrides = map[string]json.RawMessage{"persona_settings": json.RawMessage(`"main_persona_settings"`)}
+		p.SchemaOverrides = map[string]json.RawMessage{"persona_settings": json.RawMessage(`"main_persona_settings"`),
+			// Only Main writes the owner's rules, so only its declarations carry their arguments.
+			"knowledge_patch": json.RawMessage(`"main_knowledge_patch"`), "knowledge_create": json.RawMessage(`"main_knowledge_create"`)}
 		return p
 	case Assistant:
 		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"assistant", "knowledge", "extension:assistant", "extension:shared", "secret", "conditions", "decisions", "decisions:request", "inbox", "a2a"}}

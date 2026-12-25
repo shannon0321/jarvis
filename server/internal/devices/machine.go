@@ -121,10 +121,13 @@ type Machine struct {
 	kick      chan struct{}
 	// deploying: the manager is sending this machine the hub's node build (deploy.go); deployErr: why the last try
 	// failed. deployRun ties each waiter to one run's outcome, including one the card does not retain.
-	deploying       bool
-	deployErr       string
-	deployPhase     string
-	deployRun       *deployRun
+	deploying   bool
+	deployErr   string
+	deployPhase string
+	deployRun   *deployRun
+	// dropped: how often the connection broke before this computer had build droppedBuild (deploy.go rolloutWait).
+	dropped         int
+	droppedBuild    string
 	deployPreflight *nodeDeployPreflight
 	updateHandoff   bool // grace expired while waiting for idle: no new headless turns until the update settles
 	// via is how the connection runs (local | ssh | tailcat | link | service | hub), path how tailcat's packets go.

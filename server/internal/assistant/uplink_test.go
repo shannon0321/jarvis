@@ -141,7 +141,7 @@ func TestTheHubsVerificationOfASupervisorRunRootRequiresMain(t *testing.T) {
 	}
 }
 
-func TestAPieceUnderAnOpenParentAwaitsMainWithoutAConclusion(t *testing.T) {
+func TestAPieceUnderAnOpenParentClosesWithoutWakingMainOrAConclusion(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
 	root, err := s.createTodo(ctx, "login rework", "all of it", "conv1", "")
@@ -184,11 +184,11 @@ func TestAPieceUnderAnOpenParentAwaitsMainWithoutAConclusion(t *testing.T) {
 	n := len(f.notices())
 	leadAccepts(t, s, lead, piece.ID)
 	s.sendDigest(ctx)
-	if !todoNow(s, piece.ID).AwaitingMain() || askOf(s, piece.ID) != nil {
-		t.Fatal("premature conclusion")
+	if cur := todoNow(s, piece.ID); cur.DoneBy != "review" || cur.Supervision.LastReview().Reviewer != leaderRef(lead.MachineID, lead.SessionID) || askOf(s, piece.ID) != nil {
+		t.Fatalf("not closed by its supervisor, or with a conclusion of its own: %+v", cur.Supervision)
 	}
-	if got := f.notices()[n:]; len(got) != 1 || !strings.Contains(got[0], piece.ID) {
-		t.Fatalf("missing piece review: %q", got)
+	if got := f.notices()[n:]; len(got) != 0 || len(eventsOf(testEvents(s), taskReviewedEvent)) != 1 {
+		t.Fatalf("Main was woken for it, or it was counted twice: %q", got)
 	}
 }
 
@@ -224,7 +224,7 @@ func TestOnDoneWakeSendsTheConversationAboveExactlyOneMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, todo.ID)))
-	if res.IsError || !strings.Contains(resultText(res), "still open") || !strings.Contains(resultText(res), "Only Main") {
+	if res.IsError || !strings.Contains(resultText(res), "still open") || !strings.Contains(resultText(res), "for Main, which closes this one") {
 		t.Fatalf("unexpected receipt: %+v", res)
 	}
 	s.sendDigest(t.Context())

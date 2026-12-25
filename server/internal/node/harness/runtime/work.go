@@ -14,7 +14,7 @@ const (
 
 // projectWork keeps a row's subagents and background tasks to what the apps can use: subagents with a valid id, each
 // addressable by the adapter, using "<session>@<id>" for older runtimes, background tasks with an id; text clipped, the
-// lists bounded. A runtime's background task has no output file of this machine's to open.
+// lists bounded. Only built-in local runtimes carry output files on this machine; external and daemon runtimes do not.
 func (p Profile) projectWork(s *proto.Session, detailedWork bool) {
 	clip := func(t string) string {
 		if r := []rune(t); len(r) > MaxTaskText {
@@ -39,6 +39,7 @@ func (p Profile) projectWork(s *proto.Session, detailedWork bool) {
 	if len(s.Subagents) == 0 {
 		s.Subagents = nil
 	}
+	localOutput := p.Builtin && !p.Daemon
 	tasks := func(source []proto.BackgroundTask, limit int) []proto.BackgroundTask {
 		bg := source[:0:0]
 		for _, t := range source {
@@ -51,7 +52,11 @@ func (p Profile) projectWork(s *proto.Session, detailedWork bool) {
 			default:
 				t.Kind = "shell"
 			}
-			t.ID, t.Description, t.Command, t.OutputFile = clip(t.ID), clip(t.Description), clip(t.Command), ""
+			outputFile := ""
+			if localOutput {
+				outputFile = strings.TrimSpace(t.OutputFile)
+			}
+			t.ID, t.Description, t.Command, t.OutputFile = clip(t.ID), clip(t.Description), clip(t.Command), outputFile
 			bg = append(bg, t)
 		}
 		if len(bg) == 0 {

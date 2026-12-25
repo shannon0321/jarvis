@@ -97,6 +97,16 @@ func (v *Supervision) Assigned() bool {
 	return v != nil && v.Supervisor != "" && v.SupervisorSource != ""
 }
 
+// Supervise gives v to supervisor: a supervisor Agent ("machine/session") with the conversation above it, or a
+// conversation, above "". Nothing else writes who supervises a to-do that has one. Work that was verified and waits for
+// Main stays verified, and what the one before asked above is asked no more.
+func (v *Supervision) Supervise(supervisor, source, above string) {
+	v.Supervisor, v.SupervisorSource, v.Above, v.Escalation = supervisor, source, above, nil
+	if c := v.Control.Closeout; c != nil {
+		c.Supervisor = supervisor
+	}
+}
+
 // LookedSince reports whether the supervisor took a turn on the task, or ruled on it, after at.
 func (v *Supervision) LookedSince(at time.Time) bool {
 	last := v.LastReview()

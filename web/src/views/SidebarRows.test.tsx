@@ -58,10 +58,10 @@ describe("an Agent's mark", () => {
     ["finished just now, seen as far as its state goes", { work: { phase: "done", just_finished: true } }, "just_finished"],
     ["finished after the owner last looked", { status: "done", work: { phase: "done" }, seen_at: ago(80) }, "unopened"],
     ["asked something in words", { awaits_reply: true }, "awaits_reply"],
-    ["waits for its own commands", { state: "working", status: "working", waiting: true, background_waiting: true } as Partial<Session>, "bg_waiting"],
+    ["waits for its own commands", { state: "working", status: "working", waiting: true, background_waiting: true } as Partial<Session>, "waiting"],
     ["rests", {}, "idle"],
     ["not running", { state: "offline", status: "offline" }, "offline"],
-    ["stopped by a usage limit: that is a wait", { state: "unread", turn_error: "limit", turn_error_kind: "usage_limit", turn_error_resets_at: ago(-90) }, "idle"],
+    ["stopped by a usage limit: that is a wait", { state: "unread", turn_error: "limit", turn_error_kind: "usage_limit", turn_error_resets_at: ago(-90) }, "waiting"],
     ["cut off, with its task still open", { state: "offline", status: "offline", todo: { id: "t", title: "Release" }, turn_error: "boom" }, "ended_unexpectedly"],
     ["cut off, and nothing hangs on it", { state: "offline", status: "offline", turn_error: "boom" }, "offline"],
   ])("%s", async (_, over, mark) => {

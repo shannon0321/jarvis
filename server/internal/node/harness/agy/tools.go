@@ -224,6 +224,43 @@ func mapCall(call *nativeCall, it *proto.Item) toolArgs {
 	return args
 }
 
+// ToolActivity formats a live native tool call as a short Session.Activity line.
+func ToolActivity(name string, rawInput json.RawMessage, title, kind string) string {
+	if name == "" {
+		if trimmed := strings.TrimSpace(title); trimmed != "" && toolName(trimmed) != trimmed {
+			name = trimmed
+		}
+	}
+	if name != "" {
+		if name == "schedule" {
+			return transcript.Activity("ScheduleWakeup", nil)
+		}
+		it := proto.Item{Facets: &proto.ItemFacets{Native: &proto.NativeRef{Agent: "agy"}}}
+		mapCall(&nativeCall{Name: name, Args: rawInput}, &it)
+		return transcript.Activity(it.ToolName, it.ToolInput)
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "execute":
+		if desc := strings.TrimSpace(title); desc != "" {
+			raw, _ := json.Marshal(map[string]string{"description": desc})
+			return transcript.Activity("Bash", raw)
+		}
+		return transcript.Activity("Bash", nil)
+	case "read":
+		return transcript.Activity("Read", nil)
+	case "edit":
+		return transcript.Activity("Edit", nil)
+	case "search":
+		return transcript.Activity("Grep", nil)
+	case "fetch":
+		return transcript.Activity("WebFetch", nil)
+	}
+	if desc := strings.TrimSpace(title); desc != "" {
+		return transcript.Activity(desc, nil)
+	}
+	return ""
+}
+
 // Agy's compact exporter serializes each argument value before applying its
 // field-size limit. A clipped value is still displayable as a preview.
 func (c *nativeCall) expandCompactArgs() {

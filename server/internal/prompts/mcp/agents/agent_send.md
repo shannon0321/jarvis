@@ -72,7 +72,7 @@ Details: .claude/skills/persona-work/references/agent-send.md.
         },
         "supervisor": {
           "type": "boolean",
-          "description": "true: Supervisor Agent, else Main. With todo_id omit or match current mode."
+          "description": "true: Supervisor Agent for the whole request, else as it is."
         }
       }
     }

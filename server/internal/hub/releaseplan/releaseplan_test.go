@@ -2,7 +2,6 @@ package releaseplan
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,57 +12,29 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// fakeFleet is a hub with the machines it is given; a Redeploy makes that machine's controller current after the
-// given number of looks (its host's own work ending).
+// fakeFleet is a hub with the machines it is given; after the given number of looks, the hub's own machine's
+// controller is current (its host's own work ending).
 type fakeFleet struct {
 	mu       sync.Mutex
-	calls    []string
 	nodes    map[string]*Node
 	order    []string
 	after    int
-	pending  map[string]int
-	pkgErr   error
 	looks    int
 	reported []string
 }
 
-func (f *fakeFleet) call(s string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, s)
-}
-
-func (f *fakeFleet) fleet(off bool) Fleet {
+func (f *fakeFleet) fleet() Fleet {
 	return Fleet{
-		Off: off,
-		SwapPackages: func(context.Context) error {
-			f.call("packages")
-			return f.pkgErr
-		},
-		Redeploy: func(_ context.Context, id string) error {
-			f.call("redeploy " + id)
-			f.mu.Lock()
-			f.pending[id] = f.after
-			f.mu.Unlock()
-			return nil
-		},
 		Machines: func() []Node {
-			f.call("machines")
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.looks++
+			if f.after >= 0 && f.looks > f.after {
+				f.nodes["hub-mac"].Machine.NodeMismatch = false
+			}
 			var out []Node
 			for _, id := range f.order {
-				n := f.nodes[id]
-				if left, ok := f.pending[id]; ok {
-					if left <= 0 {
-						n.Machine.NodeMismatch = false
-						delete(f.pending, id)
-					} else {
-						f.pending[id] = left - 1
-					}
-				}
-				out = append(out, *n)
+				out = append(out, *f.nodes[id])
 			}
 			return out
 		},
@@ -77,7 +48,7 @@ func (f *fakeFleet) fleet(off bool) Fleet {
 }
 
 func newFake() *fakeFleet {
-	f := &fakeFleet{nodes: map[string]*Node{}, pending: map[string]int{}, after: 2}
+	f := &fakeFleet{nodes: map[string]*Node{}, after: 2}
 	add := func(id, kind string, online, mismatch bool, sessions ...proto.Session) {
 		f.order = append(f.order, id)
 		f.nodes[id] = &Node{Machine: proto.Machine{ID: id, Name: id, Kind: kind, Online: online, NodeVersion: "v1", NodeMismatch: mismatch},
@@ -89,22 +60,10 @@ func newFake() *fakeFleet {
 	return f
 }
 
-// Past the switch a release swaps the packages first (every Redeploy after takes this build), then the hub's own
-// machine's controller (the managers' update skips it; the other machines are theirs), and reports once the
-// controllers are current.
-func TestSwapThenReport(t *testing.T) {
+// The report waits for every reachable controller to be current, then says each machine in a line.
+func TestSettleReports(t *testing.T) {
 	f := newFake()
-	fleet := f.fleet(false)
-	if err := Swap(context.Background(), fleet); err != nil {
-		t.Fatal(err)
-	}
-	machines := Settle(context.Background(), fleet)
-	if got := f.calls[:3]; !slices.Equal(got, []string{"packages", "machines", "redeploy hub-mac"}) {
-		t.Fatalf("calls %v: want the packages, then the hub's machine redeployed", f.calls)
-	}
-	if slices.Contains(f.calls, "redeploy linux-box") || slices.Contains(f.calls, "redeploy asleep") {
-		t.Fatalf("calls %v: only the hub's own machine is redeployed here", f.calls)
-	}
+	machines := Settle(context.Background(), f.fleet())
 	if f.looks < 3 {
 		t.Fatalf("the report looked %d times: it did not wait for the hub machine's controller", f.looks)
 	}
@@ -121,24 +80,12 @@ func TestSwapThenReport(t *testing.T) {
 	}
 }
 
-// Packages that do not go in place end the step before any controller is asked; with node updates off, the packages go
-// in place and no controller is swapped.
-func TestSwapStopsAndHolds(t *testing.T) {
-	f := newFake()
-	f.pkgErr = errors.New("disk full")
-	if err := Swap(context.Background(), f.fleet(false)); err == nil || !slices.Equal(f.calls, []string{"packages"}) {
-		t.Fatalf("Swap = %v after %v; want the packages' error and nothing after", err, f.calls)
-	}
-	f = newFake()
-	if err := Swap(context.Background(), f.fleet(true)); err != nil || !slices.Equal(f.calls, []string{"packages"}) {
-		t.Fatalf("Swap with node updates off = %v after %v; want the packages only", err, f.calls)
-	}
-}
-
-// A controller that stays outdated (its host still runs work of its own) is reported so once the wait is over.
+// A controller that stays outdated (its turn has not come, or its host still runs work of its own) is reported so once
+// the wait is over.
 func TestSettleReportsAnOutdatedControllerAfterItsWait(t *testing.T) {
 	f := newFake()
-	fleet := f.fleet(true)
+	f.after = -1
+	fleet := f.fleet()
 	fleet.Within = 20 * time.Millisecond
 	start := time.Now()
 	machines := Settle(context.Background(), fleet)

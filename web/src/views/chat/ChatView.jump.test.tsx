@@ -21,11 +21,14 @@ const transcript = vi.hoisted(() => ({ items: [] as Item[], loading: false, erro
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
 vi.mock("../../lib/panel", async (original) => ({ ...await original<typeof import("../../lib/panel")>(), usePanel: () => null }));
 const code = vi.hoisted(() => { let arrive = () => {}; return { late: new Promise<void>((r) => { arrive = r; }), arrive: () => arrive() }; });
-vi.mock("./SubagentCard", async (original) => { await code.late; return original(); });
+vi.mock("./SubagentCard", async () => { await code.late; return vi.importActual("./SubagentCard"); });
+await vi.importActual("./SubagentCard");
+// how long it looks is a matter of real time, which a busy machine has less of
+vi.mock("./chat-line-element", async (original) => ({ ...await original<typeof import("./chat-line-element")>(), GIVE_UP_MS: 60_000 }));
 
 const { ChatView } = await import("./ChatView");
 const { getState, reset, upsertSession } = await import("../../lib/store");
-const { getToasts, removeToast } = await import("../../lib/toast");
+const { getToasts, removeToast, subscribeToasts } = await import("../../lib/toast");
 const { backgroundChat } = await import("../../lib/background-panel");
 const { loadPages } = await import("../../lib/lazy-page");
 const { forgetExpanded } = await import("./expanded");
@@ -49,12 +52,16 @@ const folded = () => {
 };
 const running = (call: string): Subagent => ({ id: "helper", session_id: "s@helper", running: true, tool_use_id: call, steps: 3 } as Subagent);
 
-let host: HTMLDivElement, root: Root;
+let host: HTMLDivElement, root: Root, frames = 0;
+/** All that was said in a toast, also those that are gone. */
+let said: string[] = [], unsubscribe = () => {};
 const lit = vi.fn();
-/** In short steps: what React has to draw waits for the end of an act. */
-const wait = async (ms: number) => {
-  for (const until = performance.now() + ms; performance.now() < until;) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+/** Waits for what must come, in short steps: what React has to draw waits for the end of an act. */
+const until = async (there: () => unknown, ms = 10_000) => {
+  for (const end = performance.now() + ms; !there() && performance.now() < end;) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
 };
+/** For what must not come. */
+const wait = (ms: number) => until(() => false, ms);
 const line = () => host.querySelector<HTMLButtonElement>("[data-work-pending] button");
 const row = (call: string) => host.querySelector<HTMLElement>(`[data-tool-use="${call}"]`);
 const openGroups = () => host.querySelectorAll('[data-work-group] > button[aria-expanded="true"]').length;
@@ -70,7 +77,7 @@ async function chat(role: "main" | "agent", call: string, items: Item[]) {
     draw();
   });
   act(draw);
-  await wait(20);
+  await until(line);
   expect(line()?.textContent).toContain("1 个子 Agent");
   expect(openGroups()).toBe(0);
   transcript.setFollowing.mockClear();
@@ -78,10 +85,14 @@ async function chat(role: "main" | "agent", call: string, items: Item[]) {
 
 beforeEach(() => {
   n = 0;
+  said = [];
+  const heard = new Set<number>();
+  unsubscribe = subscribeToasts(() => { for (const { id, text } of getToasts()) if (!heard.has(id)) { heard.add(id); said.push(text); } });
   localStorage.clear();
   forgetExpanded();
-  // a frame each millisecond: how long a frame is says nothing of how long the code takes
-  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => setTimeout(() => f(performance.now()), 1));
+  // a frame each millisecond, and counted: how many go by says nothing of how long the code takes
+  frames = 0;
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => setTimeout(() => { frames++; f(performance.now()); }, 1));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } })));
   HTMLElement.prototype.animate = function (this: HTMLElement) { lit(this); } as unknown as typeof HTMLElement.prototype.animate;
@@ -91,6 +102,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  unsubscribe();
   for (const { id } of getToasts()) removeToast(id);
   reset();
   vi.clearAllMocks();
@@ -105,10 +117,10 @@ it("keeps the panel a chat is drawn in: a command left behind is a control only 
     background: [{ id: "b", kind: "shell", description: "npm run build", started_at: "2026-12-25T06:50:00Z" }] } as Session);
   const control = () => host.querySelector("[data-background-work] button");
   act(() => root.render(<ChatView mid="m" sid="s" />));
-  await wait(20);
+  await until(control);
   expect(control()?.textContent).toContain("npm run build");
   act(() => root.render(<ChatView mid="m" sid="s" embedded />));
-  await wait(20);
+  await until(() => !control());
   expect(host.querySelector("[data-background-work]")?.textContent).toContain("npm run build");
   expect(control()).toBeNull();
 });
@@ -117,18 +129,19 @@ describe("the line for a running subagent", () => {
   it("opens its card in Main's chat after a handover, however late the card's code comes", async () => {
     const call = "segment:rov_2:call_225@62b0_0";
     await chat("main", call, [asks("Status?"), folded(), says("All is well."), asks("Clean up."), ...launches(call), says("A helper is on it."), asks("And the review?"), says("It is done.")]);
+    const clicked = frames;
     act(() => line()!.click());
-    await wait(300);
-    expect(getToasts()).toEqual([]);
+    await until(() => frames > clicked + 100 || said.length);
+    expect(said).toEqual([]);
     code.arrive();
-    await wait(200);
+    await until(() => lit.mock.calls.length || said.length);
     expect(row(call)?.querySelector("[data-subagent-details]")).not.toBeNull();
     expect(row(call)?.textContent).not.toContain("conversationId");
     expect(row(call)?.textContent).toContain("3 次工具调用"); // as the conversation's row counts them
     expect(lit).toHaveBeenCalledWith(row(call));
     expect(openGroups()).toBe(1);
     expect(transcript.expandFold).not.toHaveBeenCalled();
-    expect(getToasts()).toEqual([]);
+    expect(said).toEqual([]);
   });
 
   it("opens the background round of an Agent that holds the call", async () => {
@@ -138,10 +151,10 @@ describe("the line for a running subagent", () => {
     const round = () => host.querySelector("[data-supervision] > button");
     expect(round()?.getAttribute("aria-expanded")).toBe("false");
     act(() => line()!.click());
-    await wait(150);
+    await until(() => lit.mock.calls.length || said.length);
     expect(round()?.getAttribute("aria-expanded")).toBe("true");
     expect(lit).toHaveBeenCalledWith(row("call-1"));
-    expect(getToasts()).toEqual([]);
+    expect(said).toEqual([]);
   });
 
   it("fetches the folded work that holds a command, and unfolds that alone", async () => {
@@ -149,19 +162,20 @@ describe("the line for a running subagent", () => {
     const [older] = [...work.values()].slice(-2);
     const call = older![0]!.tool_use_id!;
     act(() => backgroundChat("m", "s")!.jumpToCall!(call)); // "Jump to the step that started it", "Show in chat"
-    await wait(200);
+    await until(() => lit.mock.calls.length || said.length);
     expect(transcript.expandFold).toHaveBeenCalledTimes(2); // the newest first
     expect(openGroups()).toBe(1);
     expect(row(call)?.closest("[data-work-group]")).not.toBeNull();
     expect(lit).toHaveBeenCalledWith(row(call));
-    expect(getToasts()).toEqual([]);
+    expect(said).toEqual([]);
   });
 
   it("says that a call further up is not loaded, and leaves the chat as it is", async () => {
     await chat("main", "segment:rov_2:call_9@00_0", [asks("Status?"), folded(), says("All is well."), asks("The logs?"), folded(), says("Clean."), asks("And the review?"), says("It is done.")]);
     act(() => line()!.click());
-    for (let i = 0; i < 20 && !getToasts().length; i++) await wait(50);
-    expect(getToasts().map(({ text }) => text)).toEqual(["这一步不在已载入的记录里，往上翻一翻再试"]);
+    await until(() => said.length);
+    await wait(50);
+    expect(said).toEqual(["这一步不在已载入的记录里，往上翻一翻再试"]);
     expect(transcript.expandFold).toHaveBeenCalledTimes(2); // a background command could be in one of them
     expect(openGroups()).toBe(0);
     expect(transcript.setFollowing).not.toHaveBeenCalledWith(false);

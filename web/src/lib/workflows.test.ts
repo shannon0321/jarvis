@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session, Workflow, WorkflowAgent } from "./types";
-import { backgroundCommandLine, backgroundWaitLine, backgroundCount, backgroundLine, otherBackground, recentWorkflows, workflowAgentFor, workflowCalls, workflowCallsKey, workflowCounts, waitingOnWorkflow, WORKFLOW_KEEP_MS } from "./workflows";
+import { backgroundCommandLine, backgroundCount, backgroundLine, otherBackground, recentWorkflows, workflowAgentFor, workflowCalls, workflowCallsKey, workflowCounts, waitingOnWorkflow, WORKFLOW_KEEP_MS } from "./workflows";
 import { agentDetail, agentElapsed, agentRunState, phaseCount, phaseRows, phaseTitle, tallyParts, workflowCurrent, workflowPhaseBlocks, workflowTally, workflowDurationMs, workflowProgress, workflowStrip, workflowTaskStatus, STRIP_CELLS } from "./workflow-run";
 
 const start = Date.parse("2026-11-05T13:46:57Z");
@@ -216,16 +216,6 @@ describe("the run's card (#3434)", () => {
     expect(waitingOnWorkflow(session({ workflows: [{ ...run, running: false, status: "completed" }], background_working: true }))).toBe(false);
     // a turn of its own is live (the hub leaves background_working out when it is false): nothing
     for (const background_working of [false, undefined]) expect(backgroundLine(session({ workflows: [run], background_working }))).toBeNull();
-  });
-});
-
-describe("backgroundWaitLine (#6045)", () => {
-  it("names what an agent waiting in the background waits on, and since when", () => {
-    const s = { machine_id: "m", session_id: "s", state: "working", background_waiting: true, state_since: "2026-01-01T00:00:00Z",
-      background: [{ id: "b1", kind: "shell", command: "until gh pr checks 7 --watch\ndo sleep 60; done", started_at: "" }, { id: "b2", kind: "monitor", description: "tail the log", started_at: "" }, { id: "b3", kind: "agent", started_at: "" }] } as Session;
-    expect(backgroundWaitLine(s)).toEqual({ what: "until gh pr checks 7 --watch", more: 1, since: "2026-01-01T00:00:00Z" });
-    expect(backgroundWaitLine({ ...s, background_waiting: false })).toBeNull();
-    expect(backgroundWaitLine({ ...s, state: "idle" })).toBeNull();
   });
 });
 

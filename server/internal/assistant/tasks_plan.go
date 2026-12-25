@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
@@ -34,7 +35,7 @@ func planTaskOf(w planwire.Task) PlanTask {
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
 		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
-		Workers: slices.Clone(w.Workers)}
+		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo)}
 	if len(t.Workers) > 0 { // the first worker is the task's own Agent: where it runs is where the task runs
 		first := t.Workers[0]
 		t.Machine, t.Cwd, t.Tier = cmp.Or(strings.TrimSpace(first.Machine), t.Machine), cmp.Or(strings.TrimSpace(first.Cwd), t.Cwd), cmp.Or(strings.TrimSpace(first.Tier), t.Tier)
@@ -240,6 +241,11 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
 		return proto.ToolResult{}, err
 	}
+	seated := map[string]bool{} // the to-dos a supervisor Agent was chosen for before this plan
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return t.SupervisorChoice == string(taskleader.ByAgent) }) {
+		seated[t.ID] = true
+	}
+	s.planRules(ctx, p.Tasks)
 	dups := s.planDuplicates(ctx, p.Tasks, parent.first) // before the plan's own todos exist
 	started, err := s.dispatchPlan(ctx, p, parent)
 	if err != nil {
@@ -249,7 +255,8 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	dispatch := proto.WorkReceipt{V: 1, Tool: "task_plan", PlanID: started.ID, Count: len(started.Tasks)}
 	for _, t := range started.Tasks {
 		row := prompts.PlanReceiptTask{
-			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID]}
+			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
+			Rules: t.rulesReceipt}
 		if t.TodoID != "" && t.Error == "" {
 			dispatch.TodoIDs = append(dispatch.TodoIDs, t.TodoID)
 		}
@@ -264,6 +271,10 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		}
 		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && todo.Supervision != nil {
 			receipt.Supervisor = todo.Supervision.Supervisor
+			if seat := s.seatOf(todo); seat != "" {
+				receipt.Supervisor = "agent"
+				receipt.Unasked = !seated[seat] && !slices.ContainsFunc(started.Tasks, func(t PlanTask) bool { return t.AutoSupervisor })
+			}
 		}
 		receipt.Tasks = append(receipt.Tasks, row)
 	}
@@ -314,17 +325,14 @@ func (t *PlanTask) checkWorkers() error {
 // computer, directory and tier, run in that directory as it is (its workspace, leases and queue are the task's own start's),
 // outside the plan (nothing it does is written back to the task).
 func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
-	d := t
-	if own := t.callerPick; own != nil { // as it was planned: what its own Agent's start filled in from its tier is that one's
-		d.Launcher, d.Model, d.Effort, d.Speed, d.Tier = own.launcher, own.model, own.effort, own.speed, own.tier
-	}
-	ownTier := w.Tier != "" && w.Tier != d.Tier
-	d.Machine, d.Cwd, d.Tier = cmp.Or(w.Machine, t.Machine), cmp.Or(w.Cwd, t.Cwd), cmp.Or(w.Tier, d.Tier)
-	if d.Machine != t.Machine || ownTier { // a mode fitted to the task's computer is its own
-		d.Permission = ""
-	}
-	if d.Launcher != "" && (ownTier || t.defaulted && d.Machine != t.Machine) { // and so is a launcher, with its model
-		d.Launcher, d.Model = "", ""
+	d, own := t, t.storedLaunch() // as the plan keeps it: what its own Agent's start filled in from a tier or a policy is that one's
+	d.Launcher, d.Model, d.Effort, d.Speed, d.Permission, d.Ultracode = own.launcher, own.model, own.effort, own.speed, own.permission, own.ultracode
+	d.Machine, d.Cwd, d.Tier = cmp.Or(w.Machine, t.Machine), cmp.Or(w.Cwd, t.Cwd), cmp.Or(w.Tier, own.tier)
+	if d.Machine != t.Machine || d.Tier != own.tier { // a launcher and mode fitted to the task's computer are its own
+		d.Permission, d.defaulted = "", false
+		if d.Launcher != "" && (d.Tier != own.tier || d.Launcher != t.NamedLauncher) {
+			d.Launcher, d.Model = "", "" // the model is that launcher's
+		}
 	}
 	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred, d.WorkspaceError = &TaskWorkspace{Mode: workspaceNone}, nil, false, nil
 	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
@@ -349,10 +357,13 @@ func (s *Service) workerPlacementProblems(ctx context.Context, i int, t PlanTask
 			err = proto.RefuseWork(proto.WorkErrorComputer, fmt.Errorf("unknown machine %q (machines: %s)", d.Machine, s.machineIDs(ctx)))
 		} else if d.Cwd == "" {
 			err = proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required"))
-		} else if m, known := s.machineByName(ctx, d.Machine); known && assistantWorkspace(m, d.Cwd) {
+		} else if m, _ := s.machineByName(ctx, d.Machine); assistantWorkspace(m, d.Cwd) {
 			err = i18n.Err("rpc-errors.agent_assistant_workspace")
 		} else {
-			err = s.applyTaskTier(ctx, &d)
+			own := d.launchPick()
+			if err = s.applyTaskTier(ctx, &d); err == nil {
+				err = s.taskModelRefusal(ctx, m.ID, s.startLauncher(ctx, d.Launcher), own.model, own.launcher != "")
+			}
 		}
 		if err != nil {
 			problems = appendTaskError(problems, i, fmt.Errorf("worker %d: %w", j+1, err))

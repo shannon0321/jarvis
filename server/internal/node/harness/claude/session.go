@@ -187,6 +187,9 @@ func (s *session) findInput(client string) *input {
 
 func (c *connection) begin(s *session, id string) {
 	if s.turn == "" {
+		if s.row.ModelFallback != nil && s.row.ModelFallback.Scope != "" && s.row.ModelFallback.Scope != "session" {
+			s.row.ModelFallback = nil
+		}
 		s.turn = cmp.Or(id, uuid())
 		now := c.cfg.Clock.Now()
 		s.setFacets(func(f *proto.SessionFacets) { f.Turn = &proto.TurnState{ID: s.turn, StartedAt: now, Open: true} })

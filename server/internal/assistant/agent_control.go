@@ -352,7 +352,7 @@ func (s *Service) repeatedTask(ctx context.Context, self string, am Device, c pr
 
 // agreedOf is what to-do t holds for its Agent machine/session that agent_send's task may name again.
 func (s *Service) agreedOf(t Todo, machine, session string) agentguard.Agreed {
-	a := agentguard.Agreed{TodoID: t.ID, Titles: []string{t.Title}, PartOf: t.PartOf, Supervisor: s.agentSupervised(t), Ledger: t.Supervision != nil}
+	a := agentguard.Agreed{TodoID: t.ID, Titles: []string{t.Title}, PartOf: t.PartOf, Supervisor: s.agentSupervised(t) || s.seatOf(t) != "", Ledger: t.Supervision != nil}
 	if t.Supervision != nil {
 		a.DoneWhen = t.Supervision.DoneWhen
 	}
@@ -504,11 +504,11 @@ func (s *Service) adoptedTitle(ctx context.Context, c proto.Session, given, prom
 	return cutRunes(oneLine(cmp.Or(strings.TrimSpace(c.Title), agentLabel(c))), todoTitleMax(s.hello(ctx).Locale))
 }
 
-// On an existing task the optional mode is an assertion, never a settings change.
+// checkTaskMode: on an existing to-do supervisor: true is an assertion, never a change (todo_update chooses).
 func (s *Service) checkTaskMode(task sendTask) error {
-	if id := strings.TrimSpace(task.TodoID); id != "" && task.Supervisor != nil {
-		if t, ok := s.todoNow(id); ok && t.DoneAt == nil && s.agentSupervised(t) != *task.Supervisor {
-			return proto.RefuseWork(proto.WorkErrorSupervision, fmt.Errorf("task.supervisor conflicts with to-do %s; omit it or use supervisor: %t. Nothing was sent", id, !*task.Supervisor))
+	if id := strings.TrimSpace(task.TodoID); id != "" && task.Supervisor != nil && *task.Supervisor {
+		if t, ok := s.todoNow(id); ok && t.DoneAt == nil && !s.agentSupervised(t) && s.seatOf(t) == "" {
+			return fmt.Errorf("%w. Nothing was sent", agentguard.NoSupervisorAgent(id))
 		}
 	}
 	return nil
@@ -527,7 +527,7 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 		return s.attachWorker(ctx, self, am, c, task, text)
 	}
 	_, isReporter := s.reporterOf(ctx, self)
-	supervisor, supSource := supervision.ResolveNewTaskSupervisor(self, s.settings(ctx).Main, "", s.supervisionOwner(ctx, self, true), isReporter)
+	supervisor, supSource := supervision.ResolveNewTaskSupervisor(self, s.settings(ctx).Main, s.supervisionOwner(ctx, self, true), isReporter)
 	var checkAt *time.Time
 	if task.CheckIn != "" {
 		at, err := parseParkUntil(task.CheckIn, time.Now())
@@ -601,6 +601,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 			"Tell the supervisor with agent_send (no task) that it has a new worker and why.", named, h.attached.ID)
 	}
 	if h.made {
+		s.seatTask(ctx, h.todo, h.todo.Supervision != nil && h.todo.Supervision.AutoSupervisor, h.self)
 		s.taskCard(ctx, h.self, h.todo.ID, h.wake)
 		if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" && h.todo.Supervision.Supervisor != h.self {
 			s.taskCard(ctx, h.todo.Supervision.Supervisor, h.todo.ID, h.wake)
@@ -614,7 +615,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		return fmt.Sprintf(" This Agent took over to-do %s as its executor.", named)
 	}
 	followup := "the task's Supervisor Agent follows up when the workers need review"
-	if !wantsSupervisor(h.todo) {
+	if cur, _ := s.todoNow(h.todo.ID); s.seatOf(cur) == "" {
 		if h.supervisor != "" && h.supervisor != h.self {
 			followup = "the main conversation gets a supervision message (📋) when it needs review, and closes it with task_review"
 		} else {
@@ -770,6 +771,7 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 func (s *Service) reportToSupervisor(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (res string, err error) {
 	var a struct {
 		Kind      string            `json:"kind"`
+		TodoID    string            `json:"todo_id"` // a supervisor's: the to-do it is about
 		Text      string            `json:"text"`
 		Evidence  []string          `json:"evidence"`
 		Criteria  []criterionReport `json:"criteria"`
@@ -819,7 +821,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		if a.Kind == upReportDone || len(a.Criteria) > 0 || len(a.Decisions) > 0 || work.Delivery != "" || work.PR != "" || len(work.Files) > 0 {
 			return "", fmt.Errorf("a supervisor reports progress, question or blocked with text and evidence; use task_review for acceptance")
 		}
-		return s.reportToOrigin(ctx, machine, session, a.Kind, text, evidence, now)
+		return s.reportToOrigin(ctx, machine, session, a.TodoID, a.Kind, text, evidence, now)
 	}
 	if len(a.Decisions) > 0 { // the Agent's own calls on its to-do, kept there and shown with the report
 		recorded, err := s.recordAgentDecisions(ctx, machine, session, a.Decisions, now)
@@ -890,6 +892,11 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 // reportNow records progress locally, routes questions and blocks, and associates completed work with the worker turn.
 // work is what the report states beyond its words: the stage, PR and delivery it moves, and the files it hands over.
 func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind, text string, evidence []string, reports []criteria.Report, work reportedWork, now time.Time) (string, error) {
+	if s.wakeIsWork(ctx, machine, session) { // it reports from a turn it began on its own: its parked to-do is worked on
+		if cur, ok := s.todoNow(t.ID); ok {
+			t = cur
+		}
+	}
 	s.recordReportedWork(ctx, t, machine, session, kind, text, work)
 
 	progress := TaskProgress{Kind: kind, Text: clip(oneLine(text), 200), Line: reportLine(s.hello(ctx).Locale, text), At: now.UTC()}

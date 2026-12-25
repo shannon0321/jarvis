@@ -6,12 +6,12 @@ import { href, onLinkClick } from "../../lib/router";
 import type { Todo } from "../../lib/todos";
 import { cx, useNow } from "../../ui/atoms";
 
-function elapsed(since: number | undefined, now: number, request: boolean): string {
+function elapsed(since: number | undefined, now: number): string {
   if (since === undefined) return t("task-wait.age_unknown");
   const minutes = Math.max(0, Math.floor((now - since) / 60_000));
   const age = minutes < 1 ? t("task-wait.just_now") : minutes < 60 ? t("task-wait.minutes", { count: minutes }) :
     minutes < 1440 ? t("task-wait.hours", { count: Math.floor(minutes / 60) }) : t("task-wait.days", { count: Math.floor(minutes / 1440) });
-  return t(request ? "task-wait.waiting_age" : "task-wait.parked_age", { age });
+  return t("task-wait.waiting_age", { age });
 }
 
 /** A source in words: a PR, an issue, a comment, a Lark thread by its name; any other link only as a link, never its
@@ -34,7 +34,7 @@ function sourceLabel(source: string, todo: Todo): string {
   return t("task-wait.source_link");
 }
 
-/** What it waits on, in one phrase: "External change: the vendor's reply". */
+/** What it waits on, in one phrase: "Change: the vendor's reply". */
 function waitTarget(info: TaskWait): string {
   if (info.handoff) return `${t("task-wait.kind_todo_handoff")}${t("task-wait.target", { target: info.handoff.title })}`;
   const target = info.target || info.reason;
@@ -50,7 +50,7 @@ export function TaskWaitInfo({ todo }: { todo: Todo }) {
   if (!info) return null;
   const contact = info.contact;
   const contactTime = contact && formatDate(contact.sent_at, { dateStyle: "medium", timeStyle: "short" });
-  const age = elapsed(info.since, now, info.sinceRequest);
+  const age = elapsed(info.since, now);
   const recheck = info.until !== undefined && info.until > now ? recheckWords(info.until, now) : undefined;
   if (info.handoff) {
     const handoff = info.handoff;

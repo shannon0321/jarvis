@@ -984,6 +984,85 @@ func TestPeerMessageAbsorbedMidTurn(t *testing.T) {
 	}
 }
 
+func TestCoordinatorOriginFollowUpsInSubagentTranscript(t *testing.T) {
+	userFollowUp, _ := json.Marshal(map[string]any{
+		"type":        "user",
+		"uuid":        "u-coord-1",
+		"isSidechain": true,
+		"isMeta":      true,
+		"origin":      map[string]any{"kind": "coordinator"},
+		"message":     map[string]any{"role": "user", "content": "Also check the edge case in decoder."},
+	})
+	userBlocks, _ := json.Marshal(map[string]any{
+		"type":        "user",
+		"uuid":        "u-coord-2",
+		"isSidechain": true,
+		"isMeta":      true,
+		"origin":      map[string]any{"kind": "coordinator"},
+		"message":     map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": "Second follow-up block."}}},
+	})
+	queuedFollowUp, _ := json.Marshal(map[string]any{
+		"type":        "attachment",
+		"uuid":        "a-coord-1",
+		"isSidechain": true,
+		"attachment": map[string]any{
+			"type":   "queued_command",
+			"isMeta": true,
+			"origin": map[string]any{"kind": "coordinator"},
+			"prompt": "Mid-turn follow-up from parent.",
+		},
+	})
+	hiddenAuto, _ := json.Marshal(map[string]any{
+		"type":        "user",
+		"uuid":        "u-auto",
+		"isSidechain": true,
+		"isMeta":      true,
+		"origin":      map[string]any{"kind": "auto-continuation"},
+		"message":     map[string]any{"role": "user", "content": "Continue."},
+	})
+	hiddenQueued, _ := json.Marshal(map[string]any{
+		"type":        "attachment",
+		"uuid":        "a-other",
+		"isSidechain": true,
+		"attachment": map[string]any{
+			"type":        "queued_command",
+			"commandMode": "prompt",
+			"origin":      map[string]any{"kind": "harness"},
+			"prompt":      "Internal reminder.",
+		},
+	})
+
+	// Subagent transcript (Sidechain: true) shows both idle user and mid-turn queued coordinator follow-ups.
+	m := Meta{Sidechain: true}
+	it1 := only(t, ParseLine(1, userFollowUp, &m))
+	if it1.Role != "user" || it1.Kind != proto.KindText || it1.Text != "Also check the edge case in decoder." || it1.Queued {
+		t.Fatalf("coordinator user follow-up: %+v", it1)
+	}
+	it2 := only(t, ParseLine(2, userBlocks, &m))
+	if it2.Role != "user" || it2.Kind != proto.KindText || it2.Text != "Second follow-up block." || it2.Queued {
+		t.Fatalf("coordinator block follow-up: %+v", it2)
+	}
+	it3 := only(t, ParseLine(3, queuedFollowUp, &m))
+	if it3.Role != "user" || it3.Kind != proto.KindText || it3.Text != "Mid-turn follow-up from parent." || !it3.Queued {
+		t.Fatalf("coordinator queued follow-up: %+v", it3)
+	}
+	if items := ParseLine(4, hiddenAuto, &m); len(items) != 0 {
+		t.Fatalf("non-coordinator isMeta user line should stay hidden: %+v", items)
+	}
+	if items := ParseLine(5, hiddenQueued, &m); len(items) != 0 {
+		t.Fatalf("non-human/non-coordinator queued_command should stay hidden: %+v", items)
+	}
+
+	// Parent transcript (Sidechain: false) still filters sidechain coordinator lines.
+	var parent Meta
+	if items := ParseLine(1, userFollowUp, &parent); len(items) != 0 {
+		t.Fatalf("sidechain coordinator user line leaked into parent: %+v", items)
+	}
+	if items := ParseLine(2, queuedFollowUp, &parent); len(items) != 0 {
+		t.Fatalf("sidechain coordinator queued_command leaked into parent: %+v", items)
+	}
+}
+
 func TestClaudeSpecialTags(t *testing.T) {
 	// Agent teams: a teammate's report reads as a message from it.
 	items, _ := parse(t, `{"type":"user","uuid":"t1","message":{"role":"user","content":"<teammate-message teammate_id=\"docs\" color=\"blue\" summary=\"done\">\nReport is in /tmp/r.md\n</teammate-message>"}}`)

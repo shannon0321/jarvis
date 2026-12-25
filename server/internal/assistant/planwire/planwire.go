@@ -23,6 +23,7 @@ type Task struct {
 	Machine       string                          `json:"machine"`
 	MachinePolicy string                          `json:"machine_policy"`
 	Cwd           string                          `json:"cwd"`
+	Repo          string                          `json:"repo"`       // the repository it works on, for the owner's rules
 	Supervisor    bool                            `json:"supervisor"` // true: a Supervisor Agent reviews it; else the planning conversation does
 	DoneWhen      []string                        `json:"done_when"`  // checkable results
 	Role          string                          `json:"role"`       // an older caller may specify "worker"

@@ -9,6 +9,10 @@ const AssistantID = "assistant"
 
 // Capabilities a manager names in manager.hello's capabilities (stable names: never renamed or reused).
 const (
+	// CapabilityNodeRollout: the manager updates computers by itself only through its cautious rollout
+	// (internal/devices/rollout), so the hub tells it the default "on" of auto_update_nodes; a manager without it is told
+	// "on" only where somebody chose it.
+	CapabilityNodeRollout = "node.rollout"
 	// CapabilityConfigOwn: the manager reads its own sections of the configuration from its manager.json (owner,
 	// notes, Agents, the models, a card's wait): the hello does not carry them any more, and a
 	// manager without it runs on its built-in defaults.

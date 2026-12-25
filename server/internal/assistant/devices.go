@@ -192,6 +192,9 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 			return map[string]any{}, true, nil
 		}
 		if !s.assistantCaller(ctx, machine, p.SessionID) {
+			if p.RecoveryOnly && p.RecoveryID != "" {
+				return s.supervisorCompactRecovery(ctx, machine, p.SessionID, p.RecoveryID), true, nil
+			}
 			return ContextResult{}, true, nil
 		}
 		return s.Context(ctx, ContextParams{SessionID: p.SessionID, MachineID: machine, Ack: p.Ack, RecoveryID: p.RecoveryID, RecoveryOnly: p.RecoveryOnly, Supervision: p.Supervision}), true, nil

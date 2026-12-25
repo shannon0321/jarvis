@@ -62,7 +62,7 @@ const plan = shape<TaskPlan>({ id: key, conversation: key, tasks: list(planTask)
 });
 
 const feedItem = shape<FeedItem>({ id, conversation: key, at: time,
-  kind: oneOf("plan", "task", "answered", "receipt", "routed", "review", "report", "notice", "brief"),
+  kind: oneOf("plan", "task", "answered", "receipt", "routed", "review", "report", "notice", "brief", "rule", "memory"),
 }, { after_seq: sequence, ref: key, body: record });
 
 export function isFeedItem(value: unknown): value is FeedItem {

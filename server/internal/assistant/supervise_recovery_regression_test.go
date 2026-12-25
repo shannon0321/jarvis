@@ -12,8 +12,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// A dedup-hit member needs a receipt after a mixed send, but it was not in the failed message and must not escalate.
-func TestLeaderFailedMixedDeliveryEscalatesOnlyTheSentSignals(t *testing.T) {
+// A supervisor that stopped gives all it supervises back with where each stands. Only the signal it did not get is told
+// the conversation above by itself; one it was told before is not.
+func TestAStoppedSupervisorsMixedDeliveryPassesOnOnlyWhatItDidNotGet(t *testing.T) {
 	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
@@ -43,18 +44,13 @@ func TestLeaderFailedMixedDeliveryEscalatesOnlyTheSentSignals(t *testing.T) {
 	f.mu.Unlock()
 	lead := TodoAgent{MachineID: "box", SessionID: "s1"}
 	if s.deliverToLeaderAgent(ctx, lead, []superviseSignal{old, newer}, testWeb, time.Now()) {
-		t.Fatal("a stopped leader did not take the escalation path")
+		t.Fatal("a stopped supervisor took the message")
 	}
-	var oldEscalated, newEscalated bool
-	for _, g := range storedSupervisePending(t, s) {
-		if !strings.HasPrefix(g.Key, "leader-unreachable@") {
-			continue
-		}
-		oldEscalated = oldEscalated || g.Todo == old.Todo
-		newEscalated = newEscalated || g.Todo == newer.Todo
-	}
-	t.Logf("pending after the failed mixed send: %+v", storedSupervisePending(t, s))
-	if oldEscalated || !newEscalated {
-		t.Fatalf("escalations: old dedup-hit=%v, actually sent=%v; pending=%+v", oldEscalated, newEscalated, storedSupervisePending(t, s))
+	waitFor(t, "Main to be told", func() bool { return s.taskStarting.Load() == 0 && len(f.notices()) > 0 })
+	told := strings.Join(f.notices(), "\n")
+	_, stands, _ := strings.Cut(told, "Where each stands:")
+	if !strings.Contains(stands, "- "+old.Todo) || !strings.Contains(stands, "- "+newer.Todo) || strings.Count(told, "signal=worker_stopped") != 1 ||
+		!strings.Contains(told, "("+newer.Todo+", signal=worker_stopped") || supervisorOf(todoNow(s, old.Todo)) != "conv1" || supervisorOf(todoNow(s, newer.Todo)) != "conv1" {
+		t.Fatalf("told: %s", told)
 	}
 }

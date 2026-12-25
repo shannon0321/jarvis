@@ -151,8 +151,9 @@ func (p AssistantProfile) ServiceBound() bool {
 }
 
 type Config struct {
-	// AutoUpdateNodes explicitly opts into fleet upgrades after Hub updates and node reconnects.
-	AutoUpdateNodes bool `json:"auto_update_nodes,omitempty"`
+	// AutoUpdateNodes: the computers' nodes are updated by themselves after a release, one at a time (nil: on; false
+	// keeps it off).
+	AutoUpdateNodes *bool `json:"auto_update_nodes,omitempty"`
 	// Name is what people see this hub as (hubName); empty: its machine's host name.
 	Name string `json:"name,omitempty"`
 	// InitialLocale is the user's language until a device says one (locale.go, #5519): the language the installer ran

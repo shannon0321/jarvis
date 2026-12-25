@@ -12,6 +12,38 @@ Deploying replaces the programs the owner is using right now, on the hub's machi
 only when the owner asked for it in this conversation. Finishing a change, passing tests or merging a branch is not
 a request to deploy.
 
+## Updates interrupt nothing
+
+Do not wait for Agents to be idle, and do not hold a release or a computer back for them:
+
+| Part | How it goes over | What goes on meanwhile |
+| --- | --- | --- |
+| Hub and Manager | The blue-green switch behind the edge ("The hub's switch") | Requests, nodes and every turn; pages reconnect |
+| A computer's node | The build is staged while Agents work, a runner of each kind starts beside the old one and takes each session over at its turn's end, and the host swaps in a second or two once nothing of its own is out: a tool call, a start, a headless conversation, a session on its way between runners | Every turn; a tool call that comes during the swap is asked again |
+
+A release can go to the computers right away (Redeploy, `machine_redeploy`); by itself the manager takes its time
+("Computers that update themselves"). Only two kinds of
+node wait, for their own work and no longer: one without a service (`node --stdio`, or Windows, where the drivers run
+in the host) and one older than the staged update. No release needs the node's service (`personad-node.service`,
+`com.persona.node`) restarted or stopped, and you never do it: these guarantees are for the update path, not for a
+service restart.
+
+## Computers that update themselves
+
+With `auto_update_nodes` on (the default; an "off" in `hub.json` or the update settings stays off) the manager updates
+the computers by itself, with a brake (`server/internal/devices/rollout`):
+
+| Rule | What it means |
+| --- | --- |
+| The build stands first | A computer is sent the hub's build once it has been live for 30 minutes. A newer release, or one taken back, starts the wait again: a run of releases is one update, and one rolled back within the 30 minutes reaches no computer |
+| One at a time, the hub's own first | The next starts only when this one runs the build and answers what it answered before the update: its Agents' list, each CLI's own settings, its launchers, and on a Mac each Agent's folder (macOS holds folders back from a node it has not met: `AGENTS/operations/mac-node-signing.md`). An offline computer is passed and gets the build when it is back |
+| The first fault stops it | A refused update, a rollback, a computer that does not run the build within 20 minutes or does not answer within 2: nothing more is sent, one "Needs you" row in the Inbox says which computer and why, and it holds across releases and restarts |
+| Putting it right | Once that computer runs the build and answers again (a Redeploy, or by itself; looked at every 10 minutes), or is removed, the others follow |
+
+Redeploy and `machine_redeploy` work as before, at any time. The state is one record in the manager's settings,
+`node.rollout`, beside each computer's `node.deploy.<id>`. A manager rolls out the computers it carries; one from
+before the rollout is told "on" only where somebody chose it (capability `node.rollout`).
+
 ## What runs where
 
 | Machine | Runs | Installed as |
@@ -69,9 +101,9 @@ scripts/deploy/deploy.sh web             # only the web app: no restart
 | `PERSONA_HUB_OVERLAP=0` in the hub service's environment makes every switch strict | The rollback of the overlapped switch alone; the edge reads it when the service starts |
 | The edge speaks protocol 2 (drain) | The first deploy of a build with it restarts the hub's service once (`hub switch` exits 3 for an older edge); switches after that can overlap |
 | A slot that does not stop is killed after its stop timeout; extension programs run in their own process groups | Check for survivors before the next start |
-| A local node started on the manager's stdio owns its companions only until that connection closes | On a machine that runs managed Agents, install the resident node with `node-launchd.sh install` while the old node is idle. The manager then reconnects through a relay. The resident owns those turns across Manager restarts. Restart the Manager through its binary watcher, which drains its own in-flight work. The Node activates a staged build after its own active turns and background tasks finish. |
+| A local node started on the manager's stdio owns its companions only until that connection closes | On a machine that runs managed Agents, install the resident node with `node-launchd.sh install` while the old node is idle. The manager then reconnects through a relay. The resident owns those turns across Manager restarts. Restart the Manager through its binary watcher, which drains its own in-flight work. The Node activates a staged build once no work of its host's own is out; its runners' turns go on. |
 | The node service runs every built-in driver in a runner (`personad node runner`, `AGENTS/operations/node-runners.md`); `PERSONA_NODE_RUNNERS=off` in its environment keeps them in the host | Their turns survive a host reload or crash, and a new build's runners take each session over at its turn's end; headless conversations stay in the host and hold its reload back; set it in the service definition so the service, its host and its runners agree, and never stop a runner by hand: an outdated one steps aside once idle |
-| A macOS node keeps its privacy permissions across updates only when it is signed with a stable identity | `AGENTS/operations/mac-node-signing.md` |
+| A macOS node keeps its privacy permissions across updates only when it is signed with a stable identity; by default it signs with a certificate the Mac makes for itself | `AGENTS/operations/mac-node-signing.md` |
 
 ## The hub's switch
 
@@ -130,28 +162,30 @@ does not manage the Web asset generations or the separate rollback binaries.
 ## After a deploy
 
 When the hub updates itself, the new hub runs the rest of the release once it confirmed the update: the node packages
-go where Redeploy takes them and, with node updates on (`auto_update_nodes`), the manager redeploys the connected
-machines whose node is not the hub's build and the hub asks Redeploy of its own machine (the managers' update skips
-it). It logs a report line per machine once every reachable controller is current or after two minutes (`update:
+go where Redeploy takes them, and the computers take them by the manager's rollout above or a Redeploy. It logs a
+report line per machine once every reachable controller is current or after two minutes (`update:
 release: <machine>: controller current / 0 draining sessions`). `GET /api/v1/hub/update` carries the same report,
 read now, as `release`.
 
 Whatever switched the hub (its own update, a deploy, `--switch-only`), the manager sees the hub's new build and, with node
-updates on, stages it on the hub's own machine through its resident once per build (`devices` `updateOnConnect`), when
-that resident stages while it works and the matching node package is in place. Replacing the node program never cuts
+updates on, its rollout stages it on the hub's own machine first, through its resident, when that resident stages while
+it works and the matching node package is in place. Replacing the node program never cuts
 the main conversation or a running turn: each runner kind's new generation starts at once beside the old one, which
 hands its sessions over at their turns' ends, and the host activates at its next idle boundary. A task that starts on a
-runner older than the hub's build stages the hub's build there the same way, or carries a warning on its card.
+runner older than the hub's build carries a note on its card.
 
 The machine’s Redeploy action uses the resident update protocol when the running Node supports it, including on SSH connections and on the hub's own machine, whose resident takes the hub's build as an already installed target and activates it once the host's own work ends. `machines_list` reports `controller_outdated`, `blocking_sessions` (the outdated controller's own sessions at work, which hold its activation back) and `draining_sessions` (sessions old-build runners still finish; AGENTS/operations/node-runners.md). A staging receipt reports `pending_reload` until the Node reports the target version. SSH fallback verifies the artifact and leaves activation to the resident watcher.
 Each upload captures the installed image at Begin. A competing disk change cancels that upload and a retry
 can use the newly installed image. The updater checks the backup's actual version for rollback and asks for
 an idle reload when the target is already installed.
 
-For a legacy Linux or macOS service, first stage a compatible Node executable and let the old resident activate it
-at idle. Run `node-launchd.sh install` to write the new service definition, then `node-launchd.sh activate-service` to
-load it. Activation acquires the runtime retirement lease and defers if the resident cannot safely release it.
-Read back the serving version with `personad node --serving-version` and the actual service definition from the OS.
+A service definition from before `node --service` (`node --attach`: the node and every Agent in one process) runs as
+the service all the same from the first build after it that is activated: the process the service manager started
+becomes the service, and its host and runners start below it. That one activation still waits for the old process to be
+idle, since it is the old build that decides. `node-launchd.sh install` and `activate-service` write and load the
+newer definition, for what else it says; activation acquires the runtime retirement lease and defers if the resident
+cannot safely release it. Read back the serving version with `personad node --serving-version` and the actual service
+definition from the OS.
 
 Check what the owner would notice, not what the script printed: the hub answers, the manager is joined, each
 computer shows as connected, and a message to an Agent goes through and comes back. Check the running Node version separately when it is waiting for work to finish. `personad node doctor` on a computer

@@ -2,7 +2,7 @@
 import { t } from "../i18n";
 import type { PersonaEnvelope } from "./envelope-wire";
 import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
-import { blocksSyntheticInput, scheduledRunSource, sourceMetadata } from "./message-source";
+import { blocksSyntheticInput, leadingContexts, scheduledRunSource, sourceMetadata } from "./message-source";
 import type { Todo } from "./todos";
 import type { Injected, Item } from "./types";
 import { record } from "./wire-guards";
@@ -30,6 +30,10 @@ const SUPERVISE_LEVEL = /^\s*<persona-supervision level="(info|triage|user)"[^>]
 // The digest a supervisor Agent gets in its own chat about the tasks of its to-do (agents/worker_supervise): the first
 // line says how many need it and that the message is not from the user. Routine triage, as the main chat's digests.
 const AGENT_SUPERVISE_HEAD = /^Persona · supervision: (\d+) of (?:your to-do's tasks|the worker tasks you handed out with task_plan) need you\. This message is not from the user\.$/u;
+
+// What a supervisor Agent starts with: the tasks it is to look after (agents/task_supervisor_attached), behind the rules of its
+// role. It goes in as a session's first message, which carries no mark.
+const SUPERVISOR_BRIEF = /^\s*Monitor and review the Agents working on these to-dos\b/u;
 
 const NOTICE_STATES: Record<string, string> = {
   finished: "done", "is waiting for the user": "needs", "was interrupted by a model service error": "interrupted", "did not start": "failed",
@@ -115,6 +119,18 @@ function decodeEnvelopeInjection(envelope: NonNullable<ReturnType<typeof parsePe
 /** A worker digest's plain-text header is a compatibility marker. */
 export function isLegacyWorkerDigest(text: string): boolean {
   return AGENT_SUPERVISE_HEAD.test(text.split("\n", 1)[0]);
+}
+
+/** Whether it is what a supervisor Agent starts with, and not somebody's words that begin like it. */
+export function isSupervisorBrief(raw: string): boolean {
+  return SUPERVISOR_BRIEF.test(stripLeadingContexts(raw)) && [...leadingContexts(raw)].some(({ attrs }) => /\bkind="conversation-role"/u.test(attrs));
+}
+
+/** The mark of what a supervisor Agent starts with, by the tasks it lists. */
+export function decodeSupervisorBrief(raw: string): Injected | null {
+  if (!isSupervisorBrief(raw) || blocksSyntheticInput(sourceMetadata(raw))) return null;
+  const count = stripLeadingContexts(raw).split("\n").filter((line) => line.startsWith("- ")).length;
+  return { kind: "system", state: "supervise", level: "triage", line: t("lib-injected.supervise", { count }) };
 }
 
 function decodeLegacyInjectedBody(text: string, clippedReceipt = false): Injected | null {

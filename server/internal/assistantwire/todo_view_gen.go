@@ -76,10 +76,13 @@ const (
 	TodoReasonDeferred          = "deferred"
 	TodoReasonRest              = "rest"
 	TodoReasonDelivering        = "delivering"
+	TodoReasonTimer             = "timer"
+	TodoReasonCommand           = "command"
+	TodoReasonCheckAhead        = "check_ahead"
 )
 
 // TodoReasons are the values of TodoReason, in order.
-var TodoReasons = []string{"failed_start", "agent_asks", "interrupted", "stopped_unfinished", "owner_decides", "verify", "steps_proposed", "signin", "can_wait", "awaits_reply", "persona_working", "agent_running", "starting", "queued", "background", "closed_unseen", "completed", "canceled", "reported", "superseded", "parked", "finished_unseen", "finished_recent", "pr_open", "usage_limit", "computer_offline", "scheduled_report", "someone_else", "finished_seen", "deferred", "rest", "delivering"}
+var TodoReasons = []string{"failed_start", "agent_asks", "interrupted", "stopped_unfinished", "owner_decides", "verify", "steps_proposed", "signin", "can_wait", "awaits_reply", "persona_working", "agent_running", "starting", "queued", "background", "closed_unseen", "completed", "canceled", "reported", "superseded", "parked", "finished_unseen", "finished_recent", "pr_open", "usage_limit", "computer_offline", "scheduled_report", "someone_else", "finished_seen", "deferred", "rest", "delivering", "timer", "command", "check_ahead"}
 
 // TodoLineKey: the line keys produced by this version of the projection; see the Line keys table in
 // AGENTS/fixtures/todo-view.md. Clients can receive a newer key.
@@ -363,6 +366,9 @@ type TodoSummary struct {
 	// What a row in Waiting waits on outside: its park, a run that waits, an open pull request or a delivery short of
 	// live, its own or the leading step's. Absent on any other row.
 	Gate *TodoGate `json:"gate,omitempty"`
+	// What makes an open to-do go on that nobody is at, its own or the leading step's. Absent on a to-do somebody is at,
+	// one that waits for the owner or for its review, and from an older manager.
+	Wait *TodoWait `json:"wait,omitempty"`
 }
 
 // TodoGate: what a row waits on outside, in the words of whoever parked it: every part is free text clients draw as
@@ -383,6 +389,42 @@ type TodoGate struct {
 	Count int `json:"count,omitempty"`
 	// A condition watch (watch_register) probes it. Written only when true.
 	Watched bool `json:"watched,omitempty"`
+}
+
+// TodoWaitKind: what will make work that nobody is at go on, in the order the first of several is said: outside,
+// somebody or something outside Persona (an approval, a release, CI, a merge); task, another task or a free place;
+// model, the model's side (a usage limit that resets, a failure that is tried again); agent, another Agent's answer;
+// command, a background command that only waits, or a monitor; timer, a time the Agent set itself; check, the next
+// look of whoever supervises. Open: a newer hub may send other values, which clients draw as a wait without words.
+const (
+	TodoWaitKindOutside = "outside"
+	TodoWaitKindTask    = "task"
+	TodoWaitKindModel   = "model"
+	TodoWaitKindAgent   = "agent"
+	TodoWaitKindCommand = "command"
+	TodoWaitKindTimer   = "timer"
+	TodoWaitKindCheck   = "check"
+)
+
+// TodoWaitKinds are the values of TodoWaitKind, in order.
+var TodoWaitKinds = []string{"outside", "task", "model", "agent", "command", "timer", "check"}
+
+// TodoWait: what work that has stopped waits for. A session's row carries the same as its `wait` (proto.SessionWait):
+// what brings that Agent back by itself, and none while its turn is open or its own work goes on. Worked out by the
+// manager alone (server/internal/assistant/sessionwait), never stored.
+type TodoWait struct {
+	Kind string `json:"kind"`
+	// Who can make it go on, as they are called, at most 40 characters. Of a check: main or supervisor, whose look it
+	// is.
+	Who string `json:"who,omitempty"`
+	// What is waited for, in one line of at most 80 characters.
+	What string `json:"what,omitempty"`
+	// When it is looked at again or goes on; absent when nobody knows.
+	Until time.Time `json:"until,omitzero"`
+	// When the wait began; absent when nothing says.
+	Since time.Time `json:"since,omitzero"`
+	// How many other waits stand behind this one.
+	More int `json:"more,omitempty"`
 }
 
 // TodoCounts: the numbers of the To-dos list (proposal 3.7), on GET /api/v1/todos and GET /api/v1/todos/places.
@@ -750,6 +792,7 @@ var todoViewDefs = map[string]func() any{
 	"TodoAction":         func() any { return new(TodoAction) },
 	"TodoSummary":        func() any { return new(TodoSummary) },
 	"TodoGate":           func() any { return new(TodoGate) },
+	"TodoWait":           func() any { return new(TodoWait) },
 	"TodoCounts":         func() any { return new(TodoCounts) },
 	"TodoActor":          func() any { return new(TodoActor) },
 	"TodoTimelineEntry":  func() any { return new(TodoTimelineEntry) },

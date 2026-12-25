@@ -16,8 +16,8 @@ import (
 // manager's computers"): a manager whose hub has not answered within ownListWait of its start connects them, the way
 // the hub's last hand-over had them (its tailcat DERP map). Not when the hub was in a mesh group: which computers are
 // this hub's to connect, and when, are the group's, so it waits for the hub. Every hand-over is written there
-// (keepOwnListLocked); the hub's, when it comes, is the list (Configure), and what the connections made meanwhile
-// could not do without the hub is done then (afterOwnList).
+// (keepOwnListLocked); the hub's, when it comes, is the list (Configure); what the connections made meanwhile could
+// not do without the hub, the automatic update's, is looked at then.
 
 // ownListWait is how long a starting manager waits for the hub's hand-over before it connects its own list: a hub that
 // is up answers well within it (the built-in manager is started by its hub), so then nothing connects before it.
@@ -50,15 +50,6 @@ func (d *Devices) startOwnList(ctx context.Context) {
 	d.mu.Unlock()
 	d.logf("own list of machines: the hub has not answered: %d from %s", len(list), d.opts.ConfigFile)
 	d.startMachines(ctx)
-}
-
-// afterOwnList is the hub's first hand-over after a start from the own list: a node that connected meanwhile is
-// offered the hub's build, which was not known then (updateOnConnect). Its launchers and the hub's part of its
-// connection follow BusUp, as on every handshake.
-func (d *Devices) afterOwnList(ctx context.Context) {
-	for _, m := range d.cfgMachines() {
-		go m.updateOnConnect(ctx)
-	}
 }
 
 // keepOwnListLocked writes the hub's hand-over, as it is now, into the manager's own list (Configure, with d.ownMu

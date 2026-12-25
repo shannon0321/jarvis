@@ -118,6 +118,9 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings)
 	if ok && sess.Work != nil && sess.Work.Phase == proto.WorkBlocked && (sess.Work.WakeAt != nil || sess.Work.InteractionID != "") {
 		return // the Agents business goes on with it ("Continue", a wake), or its card already rang
 	}
+	if w := sess.Wait; ok && !sess.Assistant && w != nil && (w.Kind == assistantwire.TodoWaitKindTimer || w.Kind == assistantwire.TodoWaitKindCommand) {
+		return // an Agent that wakes itself is not done: the end after that is the one told. A conversation has answered
+	}
 	// Bot turns are answered in the bot. Quiet tasks report in the main conversation (taskTurnEnded, #1731).
 	// The turn is over all the same: its start and its report mark are not the next turn's (#4133).
 	if !ok || s.channelAnsweredPush(id) || s.quietSession(machine, id) || sess.IsSupervisor() {

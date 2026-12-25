@@ -340,7 +340,7 @@ func TestDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *testing.T) {
 
 	supCatalog := s.sessionMCPTools(ctx, "box", supervisor, false, false)
 	for _, tool := range supCatalog {
-		wantDeferred := assistantwire.IsConditionTool(tool.Name) || slices.Contains(assistantwire.DecisionTools, tool.Name)
+		wantDeferred := !slices.Contains(assistantwire.ManagedSupervisorTools(), tool.Name)
 		if tool.DeferLoading != wantDeferred {
 			t.Errorf("supervisor %s: deferred=%v, want %v", tool.Name, tool.DeferLoading, wantDeferred)
 		}

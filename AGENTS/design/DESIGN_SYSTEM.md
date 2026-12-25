@@ -151,7 +151,7 @@ Agent states and their marks (`StatusMark`, `lib/state-labels.ts`, `AGENTS/proto
 | --- | --- | --- |
 | Needs you | glowing dot with a ring (`alert`) | `--status-needs` (`--amber`, sole warm emphasis) |
 | Working | turning arc | `--status-working` (`--hue-blue`, cool blue) |
-| Waiting in the background | clock (`wait`) | `--status-waiting` (cool blue mixed with `--ink-3`) |
+| Waiting | clock (`wait`), still | `--status-waiting` (cool blue mixed with `--ink-3`) |
 | Unread, Just finished, Finished not opened | solid disc with its tick cut out: finished, and nobody has looked | `--status-unread` (`--green`) |
 | Awaiting reply | plain dot in the unread colour | `--status-unread` (`--green`) |
 | Ended unexpectedly (red dot) | alert dot (`ended_unexpectedly`) | `--red`, strictly gated by all 5 checks: abnormal stop, open linked to-do, no newer task successor, unviewed, non-restart |
@@ -161,7 +161,7 @@ Agent states and their marks (`StatusMark`, `lib/state-labels.ts`, `AGENTS/proto
 The shapes differ so a state never rests on colour alone. Cool blue (`--status-working`) keeps active work distinct from
 warm `--attention` (Needs you) and `--red` (gated failure). State words come from `stateName` in
 `web/src/lib/state-labels.ts`; no screen invents its own. Quick filters and a heading's counts (`StateTally`) show
-Waiting in the background with the clock, leave it out of Working. The filters for Needs you, Working and the supervisors
+an Agent that waits with the clock, not as Working. The filters for Needs you, Working and the supervisors
 carry no number: the right column counts those, in tasks. Never show red error tallies on folded group
 headers or block folder/machine auto-folding because of an ended-unexpectedly session.
 
@@ -304,8 +304,8 @@ an ink one an Agent, the orange one you.** It is the same dot in every state, an
 (`live`), hanging where the ring is open (`quiet`: begun, and waits), or in the middle (`needs`). A broken ring is a task nobody is on (`next`), a solid
 disc with its tick cut out one that is finished and not looked at (`unseen`), a pale ring with a tick `done`, with a cross `refused` (checked, and it
 did not pass), with a dash `undone`, a broken one with a tick `claimed`; a red diamond is `failed`, an empty small ring `away`. With `share` the ring is
-filled as far as a task's parts are done. A mark stands still unless it `turns`. A clock (`clock`) is a time, or how long; with its bells (`alarm`) it is a
-check that is set.
+filled as far as a task's parts are done. A mark stands still unless it `turns`. A clock (`clock`) is a time, or how long, and before a task or an Agent it says
+that it waits (`ui/WorkMark.tsx`); with its bells (`alarm`) it is a check that is set.
 
 `NavIcon` is the same drawing at 18 px, for a place of the app in the sidebar, the dock, a header and ⌘K; its closed shapes take a tone under
 the pointer and keep it while the place is open, in ink. The main conversation is a calm, square speech bubble with nothing in it, unlike the round one of
@@ -502,29 +502,30 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
 - To-dos are a read-only progress view. `web/src/lib/todo-place.ts` `placeOf` files every to-do by whose move it is, from
   the manager's view, and `web/src/lib/mission.ts` `missionOf` makes the one record of it that every surface draws: the
   right column, its strip, the chat's anchors and ⌘K. **Needs you** holds only questions the
-  owner can answer now. A task that stopped without one stays **In flight**. **Waiting on
-  others** lists each wait with who holds it and how long; one long past its check says so there. **Done today** also
+  owner can answer now. A task with work under way stands in **In flight**, every other open one in **Waiting**, whatever
+  for: its row says what for and when it is looked at again (`lib/waits.ts`), and one long past its check says so there. **Done today** also
   lists what was called off or superseded, after what was done and with a dash for its mark. What can wait, what was set
   aside and older work are found in ⌘K.
 - **One row for all work** (`views/cockpit/Row.tsx`), in the list of everything and inside a goal: a 16 px mark, the name, and at the
   right edge what neither the mark nor the branch says: when it closed, which task it waits for, how many of a goal's parts are at work.
 - **A task that has begun has a branch, always, and it says who has the baton** (`BatonLine.tsx`, `lib/baton.ts`; the owner on 2026-12-25:
   a task that is handed in looked dead). At its start, lit, whoever has it: the Agent's logo or Main's bubble, the blue arc while they are at it,
-  and how they stand: the step, else directory · model · level, "Main chat is checking it · 6 min", the question in amber, whom outside it
+  and how they stand: directory · model · level (never execution progress, the owner on 2026-12-25), "Main chat is checking it · 6 min", the question in amber, what it
   waits for. At its end, at half strength, the other of the two, with a tick once it has done its part. When the task is handed on the two trade
   places in one move (`--dur-layout`); the words and the arc leave and come back once they have landed, and nothing else moves.
 - **A goal has a dot for each part on its branch** (`PartsStrip`): over is green, at work blue, yours amber, failed red, not begun hollow, in
   this order. Over 36 parts what is over is one green bar by its share. The numbers are in the tip, and beside the dots on the goal's own page.
-  Nobody has to work out a fraction.
+  Nobody has to work out a fraction. At its end, at half strength as on a part's branch, is who checks its parts: the supervisor Agent on the goal,
+  else Main (`goalCheck`, `lib/task-tree.ts`); nothing where nobody checks a part.
 - **Only tasks stand in this column, and only they are counted** (the owner, 2026-12-25). An Agent that no open task has, one started by hand
   or from a chat app, is the left column's alone, open or folded (`Mission.agents`). One that goes on after its subtask was closed stands in
-  its goal, with its maker's logo, the arc, its name and its step.
+  its goal, with its maker's logo, the arc, its name and what it runs on (or that its task closed).
 - **A row opens what it names.** For a mouse the branch is a target of its own and goes to whoever has the task, the Agent or the place in Main,
   and the mark of one that asks goes to its question. A finger has the one target. Nothing beside a row says once more that it opens: no arrow,
   no "Details", no menu with one entry.
 - **What is under way stands on a ground of its own** (`.ck-ground`): `--rail-tint`, 14 px round, 8 px from the column's edges, flat,
   with a hairline between two rows. So do the parts of a goal that ask or are under way, and who is on a task. The rest is on the
-  column itself: what waits for others in `--ink-2`, reminders and what is over in `--ink-3`. A zone is a heading over its rows
+  column itself: what waits in `--ink-2`, reminders and what is over in `--ink-3`. A zone is a heading over its rows
   (`Zone`); a long one shows its first rows and one line for the others.
 - **A goal counts each part once** (`countParts`, `lib/mission.ts`): it needs the owner, is at work, waits, or is done. One that was
   called off or taken over is no part any more. A goal has the mark of a part that asks, which leads to that part's question.
@@ -870,19 +871,24 @@ tests read and a preview can serve.
 - **An answer counts once the hub has it** (`lib/seal.ts`). Until then its question is held in the list everything counts from, so
   every number and the task change in one frame, and one pass of blue light goes over the row of the task that goes on. No toast
   repeats what the receipt says.
-- **One mark and one word for where work stands** (`taskState` and `taskWord`, `lib/mission.ts`) wherever a task is named:
-  its page, the Agent's, the strip, ⌘K, a list, the chat and a task's name in a reply. No view has a table of its
-  own. A task needs the owner when the tray asks them a question about it (`lib/mission-store.ts`), never because of how
-  the hub filed it: a question its supervisor or Main still holds is work under way everywhere. Work under way is blue: a dot while it is
-  being done, a ring while it is with whoever checks it (`handed`). Grey and hollow is only what nobody has.
+- **One mark, one word and one line for where work stands** (`taskLook`, `lib/mission.ts`), wherever a task is named:
+  its page, the Agent's, the strip, ⌘K, a list, the chat and a task's name in a reply, its hover card too. No view has a
+  table of its own. A task needs the owner when the tray asks them a question about it (`lib/mission-store.ts`), never
+  because of how the hub filed it: a question its supervisor or Main still holds is work under way everywhere. Work
+  under way is blue: a dot while it is being done, a ring while it is with whoever checks it (`handed`). Work nobody is at
+  has a still clock (`ui/WorkMark.tsx`), also where nobody can say what for. A hollow ring says one thing alone: nobody
+  can reach it. An Agent with nothing of its own goes by the task it has (`lib/agent-look.ts`).
 - **Nothing pretends to go on.** Out of the hub's reach, or on a computer that is offline, marks are hollow and spinners
   stand still. An Agent's page names its offline computer where one would write to it, and offers no Stop.
 - **Who has it now** is a live line at the end of an Agent's conversation (`LiveWorkLine`): the supervisor or Main at work
   on what it handed in, or what a terminal waits for the owner to type and the way in (`TerminalWaitLine.tsx`). Main ends
   in its last reply and the box: the tasks under way stand in the right column alone.
-- **A report that comes in and the work it starts are one line** (`SupervisionReportCard.tsx`, drawn by `WorkGroup.tsx`): the
-  task's mark and name, and one word only where the mark cannot say it (sent back and in which round, blocked, a fault,
-  cancelled, cannot be done, stopped). Once the turn has decided about the task the mark is that verdict's, the same as on the task's page and in
+- **A task that comes in to be supervised and the work it starts are one line** (`SupervisionReportCard.tsx`, drawn by `WorkGroup.tsx`), the
+  same in Main and in every supervisor Agent's chat, there from the message that gives it its tasks. It says what it is before it names the task
+  (the owner, 2026-12-25: a bare title told a new reader nothing), in the quiet ink of the verb of a task handed out: "Supervision · Question".
+  Each reason has its one word in `lib/supervision-signals.ts`, which the log on the task's page reads too; on a phone the English line has the
+  reason alone. After the name a word stands only where the mark cannot say what was decided (sent back and in which round, cancelled, cannot be
+  done, stopped). Once the turn has decided about the task the mark is that verdict's, the same as on the task's page and in
   its log (`VerdictMark.tsx`): a green tick where it passed, an alarm clock where the next check is set, a red cross where it was sent back or closed
   without its result. The line tells what was decided then, not how the task stands now, and the task's own mark is there only where the turn gave no
   verdict on it. While Main is at work the spinner stands in the mark's place and the running step
@@ -912,11 +918,13 @@ tests read and a preview can serve.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded; no model sums them up, and no message to an Agent is ever shown as one.
+  - *A goal has that line while anybody checks a part of it*: the latest verdict on a part, with the part's name, until something is concluded
+    of the whole; under it who checks its parts (a supervisor Agent on the goal, else Main) and how many are open under them.
   - *Who does the work is what it runs on* (`lib/agent-runs.ts`): computer · directory · model · thinking effort, after its maker's logo and its mark, in
     the words of the row under its message box. The owner asked for exactly this on 2026-12-25, in place of its role and "at work". Its name is in its
     tip. Too narrow, the directory gives way first, then the computer.
-  - *A helper goes by its name*, and under that by what it runs on that the one above it does not. A second line is there only for news: the step it is
-    at, that it handed in, that it is out of reach, why it did not start.
+  - *A helper goes by its name*, and under that by what it runs on that the one above it does not. A second line is there only for news: that it
+    waits, that it handed in, that it is out of reach, why it did not start (never execution progress).
 - **One mark turns of the two: whoever has the baton** (`agentNodes`). The worker while it builds, its supervisor or Main while they check, and
   nobody while the owner has it. A look at work that goes on is only said. In a list a task's own mark is still, and the arc on its branch turns.
 - **Passed is green, sent back, closed without a result and failed red, yours amber, at work blue, a set check the paler blue of waiting.** The colour
@@ -1032,8 +1040,8 @@ Titles of requests are the same on every screen that names one:
 - An Agent page says the agent's state once: the chat's live line while it works, the pending cards while it needs
   you. The top bar shows no state.
 - A failed run has no state of its own; its row's second line says what failed.
-- A waiting to-do is named by what it waits on (**Waiting on you** in the attention colour only when it waits on the
-  owner; other waits neutral).
+- A waiting to-do has one word, **Waiting**, and a line that says what for (`lib/waits.ts`); what waits for the owner is
+  Needs you, never Waiting.
 
 ## 6. Accessibility baseline
 

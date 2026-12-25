@@ -1,0 +1,16 @@
+/* The mark of a piece of work (WorkMark.tsx): its cell, and the ones that are a dot. A hollow ring says one thing alone, that nobody can
+   reach it. */
+.ck-mark-cell { display: grid; width: 16px; height: 20px; place-items: center; }
+/* somebody */
+.ck-dot { position: relative; display: block; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); transition: background-color var(--dur-state), box-shadow var(--dur-layout); }
+.ck-dot:is([data-s="live"], [data-s="needs"], [data-s="away"]) { width: 7px; height: 7px; }
+.ck-dot[data-s="live"] { background: var(--status-working); }
+.ck-dot[data-s="needs"] { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent); }
+.ck-dot[data-s="away"] { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+/* with whoever checks it: work under way is blue */
+.ck-dot[data-s="handed"] { width: 9px; height: 9px; background: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--status-working) 78%, var(--ink-3)); }
+/* among words it keeps to their size */
+.ck-mark-cell[data-inline] { width: 10px; height: 10px; flex: none; }
+.ck-mark-cell[data-inline] .ck-dot { width: 6px; height: 6px; }
+.ck-mark-cell[data-inline] .ck-dot[data-s="agent"] { width: 5px; height: 5px; }
+@media (prefers-reduced-motion: reduce) { .ck-dot { transition-duration: 1ms; } }

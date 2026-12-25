@@ -32,10 +32,12 @@ export function agentNodes(todo: Todo, todos: readonly Todo[], { asking, live, l
     const at = (agent: TodoAgent): AgentPart["at"] => {
       if (asking) return "waits";
       const working = session(agent) && session(agent)!.state === "working";
-      if (checks(agent)) return sup?.state === "ready_for_main_closeout" ? "handed" : inCheck && (inCheck === todo || inCheck.supervision?.supervisor === agentKey(agent)) && (live || working) ? "works" : "waits";
+      // one that is not there any more is at nothing, whatever its task says
+      const gone = lookup.gone?.(agent.machine_id, agent.session_id);
+      if (checks(agent)) return sup?.state === "ready_for_main_closeout" ? "handed" : !gone && inCheck && (inCheck === todo || inCheck.supervision?.supervisor === agentKey(agent)) && (live || working) ? "works" : "waits";
       if (handedIn(todo) || agent.assignment?.state === "done") return "handed";
       // whoever leads the parts is at work only while it is seen to be: their work makes the task live
-      return live && (parts.length ? working : working !== false) ? "works" : "waits";
+      return !gone && live && (parts.length ? working : working !== false) ? "works" : "waits";
     };
     for (const agent of todo.agents ?? []) {
       if (agent.released_at || agent.dismissed_at || agent.source === "review" || agent.start_error) continue;
@@ -102,10 +104,10 @@ export const calledIn = (team: TaskTeam, names: readonly string[]) => (to: Pick<
   return at < 0 || all[at] === theWorker(team) ? undefined : names[at];
 };
 
-/** Whether somebody checks the task, whose line stands over its Agents (TaskTeam.tsx). How a goal goes is told by its parts: there the
- *  line comes once something was concluded of the whole, is being looked at or is asked (`asks`). */
-export const isChecked = ({ supervision: sup }: Todo, team: TaskTeam, { goal, asks, concluded }: { goal: boolean; asks: boolean; concluded: boolean }) =>
-  Boolean(team.checks || sup?.supervisor && (!goal || asks || concluded || sup.run_started_at));
+/** Whether somebody checks the task, whose line stands over its Agents (TaskTeam.tsx). A goal has that line while somebody checks a part
+ *  of it (`parts`); of the whole it says something once that was concluded, is being looked at or is asked (`asks`). */
+export const isChecked = ({ supervision: sup }: Todo, team: TaskTeam, { goal, asks, concluded, parts }: { goal: boolean; asks: boolean; concluded: boolean; parts?: number }) =>
+  Boolean(team.checks || parts || sup?.supervisor && (!goal || asks || concluded || sup.run_started_at));
 
 /** The Manager copies the gate of the leading subtask, and when it began, onto the parent. */
 export function sameWait(parent: TodoPlace, child: TodoPlace | undefined): boolean {

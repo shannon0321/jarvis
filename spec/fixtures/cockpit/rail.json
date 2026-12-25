@@ -7,8 +7,8 @@
   "main": {"machine_id": "machine-1", "session_id": "conversation-1", "title": "主对话", "agent": "claude", "launcher": "claude", "cwd": "/work", "assistant": true, "started_by_persona": true, "state": "idle", "status": "idle", "started_at": "now-430m", "updated_at": "now-6m"},
   "asked": ["todo_gateway", "todo_release", "todo_report", "todo_archive", "todo_upgrade", "todo_mirror", "todo_quote"],
   "rail": {
-    "active": ["todo_gateway", "todo_release", "todo_report", "todo_archive", "todo_upgrade", "todo_mirror", "todo_plan", "todo_export", "todo_retry", "todo_deploy", "todo_verify", "todo_disk", "todo_translate", "todo_billing"],
-    "outside": ["todo_login", "todo_schema", "todo_dns", "todo_cert"],
+    "active": ["todo_gateway", "todo_release", "todo_report", "todo_archive", "todo_upgrade", "todo_mirror", "todo_plan", "todo_export", "todo_retry", "todo_deploy", "todo_verify", "todo_disk", "todo_billing"],
+    "waiting": ["todo_login", "todo_schema", "todo_dns", "todo_cert", "todo_translate"],
     "done": ["todo_search", "todo_i18n", "todo_metrics", "todo_inventory", "todo_legacy", "todo_cache"],
     "reminders": ["todo_quote", "todo_renew", "todo_retro", "todo_read"]
   },

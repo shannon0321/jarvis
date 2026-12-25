@@ -13,7 +13,7 @@ import { STATE_LABEL, stateName } from "../lib/state-labels";
  *    three hours, Finished, not opened (#14447). A green dot would say that somebody is there;
  *  - dot: idle or unknown, a plain dot; seen and awaiting the user's reply (Awaiting Reply, #5096), one in the unread tint;
  *  - ring: offline, a hollow ring;
- *  - wait: working, but only waiting on background commands (#6045): a clock in the faded working color. */
+ *  - wait: nothing of its own moves, and it goes on by itself or with its task (lib/agent-look.ts): a clock in the faded working color. */
 export type MarkShape = "arc" | "alert" | "tick" | "dot" | "ring" | "wait";
 
 const SHAPE: Record<AgentState, MarkShape> = { working: "arc", needs_you: "alert", unread: "tick", idle: "dot", unknown: "dot", offline: "ring" };
@@ -26,18 +26,18 @@ export function markOf(state: AgentState): { shape: MarkShape; color: string } {
 /** The one place an agent's state is drawn: sidebar rows, the session header, the terminal tree, the palette, pane
  *  tabs, subagent cards. Sizes, glow and the arc's speed are tokens (styles.css, "status marks"); `sm` is for the
  *  dense rows. Reduced motion slows the arc (the busy-motion class, lib/busy-motion.ts), it does not stop it. */
-export function StatusMark({ state, size = "md", label = true, awaiting = false, finished = false, unopened = false, waiting = false }: { state: AgentState; size?: "sm" | "md"; label?: boolean; /** Seen and awaiting the user's reply (lib/agent-groups.ts awaitsReply); only drawn on an idle state. */ awaiting?: boolean; /** Just finished (lib/agent-groups.ts justFinished); only drawn on an idle state. */ finished?: boolean; /** Finished, not opened (lib/agent-groups.ts finishedUnopened): the same mark under its own word; only drawn on an idle state, and Just finished's word wins while it lasts. */ unopened?: boolean; /** Working only because background commands wait (lib/format.ts backgroundWaiting); only drawn on a working state. */ waiting?: boolean }) {
-  const reply = awaiting && state === "idle";
-  const done = (finished || unopened) && state === "idle" && !reply;
+export function StatusMark({ state, size = "md", label = true, awaiting = false, finished = false, unopened = false, waiting = false }: { state: AgentState; size?: "sm" | "md"; label?: boolean; /** Seen and awaiting the user's reply (lib/agent-groups.ts awaitsReply); only drawn on an idle state. */ awaiting?: boolean; /** Just finished (lib/agent-groups.ts justFinished); only drawn on an idle state. */ finished?: boolean; /** Finished, not opened (lib/agent-groups.ts finishedUnopened): the same mark under its own word; only drawn on an idle state, and Just finished's word wins while it lasts. */ unopened?: boolean; /** It waits (lib/agent-look.ts); not drawn on one that asks or is offline. */ waiting?: boolean }) {
+  const waits = waiting && state !== "needs_you" && state !== "offline";
+  const reply = awaiting && state === "idle" && !waits;
+  const done = (finished || unopened) && state === "idle" && !reply && !waits;
   const doneState = finished ? "just_finished" : "unopened";
-  const bg = waiting && (state === "working" || state === "idle");
-  const { shape, color } = reply || done ? { shape: done ? "tick" as const : "dot" as const, color: stateColor("unread") } : bg ? { shape: "wait" as const, color: "var(--status-waiting)" } : markOf(state);
+  const { shape, color } = waits ? { shape: "wait" as const, color: "var(--status-waiting)" } : reply || done ? { shape: done ? "tick" as const : "dot" as const, color: stateColor("unread") } : markOf(state);
   const style = { "--mark-color": color } as CSSProperties;
-  const name = reply ? stateName("awaits_reply") : done ? stateName(doneState) : bg ? stateName("bg_waiting") : STATE_LABEL[state];
+  const name = waits ? stateName("waiting") : reply ? stateName("awaits_reply") : done ? stateName(doneState) : STATE_LABEL[state];
   const a11y = label ? ({ role: "img", "aria-label": name } as const) : ({ "aria-hidden": true } as const);
   if (shape === "wait") {
     return (
-      <span {...a11y} className="status-mark" data-shape={shape} data-state="bg_waiting" data-size={size} style={style}>
+      <span {...a11y} className="status-mark" data-shape={shape} data-state="waiting" data-size={size} style={style}>
         <Icon name="clock" size={size === "sm" ? 11 : 12} className="m-auto block shrink-0" />
       </span>
     );

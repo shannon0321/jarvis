@@ -3247,7 +3247,12 @@
               },
               "since": "2026-11-10T08:00:00Z",
               "rank": 0,
-              "next_actor": "external"
+              "next_actor": "external",
+              "wait": {
+                "kind": "outside",
+                "what": "Waiting for deployment",
+                "since": "2026-11-10T08:00:00Z"
+              }
             }
           }
         ],
@@ -3266,6 +3271,11 @@
               "phase": "blocked",
               "on": "external",
               "wait": "Waiting for deployment"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "Waiting for deployment",
+              "since": "2026-11-10T08:00:00Z"
             }
           }
         ],
@@ -4253,8 +4263,8 @@
               }
             ],
             "view": {
-              "phase": "working",
-              "section": "working",
+              "phase": "waiting",
+              "section": "waiting",
               "reason": "background",
               "line": {
                 "key": "background",
@@ -4265,7 +4275,12 @@
               "since": "2026-11-18T09:00:00Z",
               "next_change_at": "2026-11-18T09:07:00Z",
               "rank": 0,
-              "next_actor": "system"
+              "next_actor": "system",
+              "wait": {
+                "kind": "model",
+                "until": "2026-11-18T09:02:00Z",
+                "since": "2026-11-18T09:00:00Z"
+              }
             }
           }
         ],
@@ -4299,6 +4314,11 @@
               "on": "transient",
               "wait": "Retrying after a transient failure",
               "wake_at": "2026-11-18T09:02:00Z"
+            },
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-18T09:02:00Z",
+              "since": "2026-11-18T09:00:00Z"
             }
           }
         ],

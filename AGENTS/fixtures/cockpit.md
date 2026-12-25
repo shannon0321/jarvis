@@ -2,8 +2,8 @@
 
 Fixture directory `spec/fixtures/cockpit/`.
 
-`rail.json` is one invented day of work with a row for every state the cockpit's rail draws: fourteen tasks in progress (one a
-parent with five subtasks, six that wait for the owner), four waits on others, six closed today, four reminders, one of them
+`rail.json` is one invented day of work with a row for every state the cockpit's rail draws: thirteen tasks in progress (one a
+parent with five subtasks, six that wait for the owner), five that wait, six closed today, four reminders, one of them
 due. The Agent of the parent's finished subtask is still at work. The seven kinds of question they wait for stand in the tray
 over the message box (`asked`). It also has an Agent for each way the rail stands beside one, with transcripts long enough to
 read. The hub's wire objects are under the names its routes give them; `rail` lists each zone's task ids and `agents` names the

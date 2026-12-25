@@ -49,6 +49,14 @@ func OpenResidentTransport() (*ResidentTransport, error) {
 	return &ResidentTransport{Listener: ln, lock: lock}, nil
 }
 
+// DropResidentHandover lets go of the listener and the run lock that the build before handed this process, which serves
+// no node itself: the host it starts opens its own.
+func DropResidentHandover() {
+	if transport, _, _ := inheritedResidentTransport(AttachSocketPath()); transport != nil {
+		transport.Close()
+	}
+}
+
 func (t *ResidentTransport) Close() {
 	_ = t.Listener.Close()
 	_ = t.lock.Close()

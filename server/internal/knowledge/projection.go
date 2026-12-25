@@ -24,7 +24,7 @@ import (
 
 // projectionRules names how a page becomes sections and tokens. Change it with those rules: each
 // version keeps an index of its own, because hosts of an older build may share the checkout.
-const projectionRules = "4"
+const projectionRules = "5"
 
 // generation names the content of the checkout without reading it: its commit, while Git sees
 // nothing on top of it. It is empty for any other checkout, whose files then have to be read.

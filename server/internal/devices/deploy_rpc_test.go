@@ -44,12 +44,23 @@ type updatingNode struct {
 	committed           chan struct{}
 	handoffGraceSeconds int
 	stageWhileBusy      bool // the last commit asked to stage while the host works
+	// seen, when set, hears every method; answer, when set, answers the settings and launcher questions of the
+	// automatic update (an error: that one fails).
+	seen   func(method string)
+	answer func(method string) error
 }
 
 func (n *updatingNode) handle(_ context.Context, method string, params json.RawMessage) (any, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.seen != nil {
+		n.seen(method)
+	}
 	switch method {
+	case "claude.settings", "codex.settings", "agy.settings", "launchers.list", "worktree.status":
+		if n.answer != nil {
+			return map[string]any{}, n.answer(method)
+		}
 	case "sessions.list":
 		if n.sessionErr != nil {
 			return nil, n.sessionErr
@@ -345,20 +356,6 @@ func TestLinkedDeployStopsStaleDesiredVersion(t *testing.T) {
 	}
 }
 
-func TestUpdateNodesQueuesOfflineLinkedMachine(t *testing.T) {
-	h, m, _, _ := linkedDeployFixture(t, kindLink)
-	h.opts.Store = newMemStore()
-	m.online = false
-	h.updateNodes(context.Background())
-	var saved nodeDeployRecord
-	if found, err := h.opts.Store.Setting(context.Background(), m.deployRecordKey(), &saved); err != nil || !found || saved.State != "queued" || saved.Target != h.hubVersion() {
-		t.Fatalf("record=%+v found=%v err=%v", saved, found, err)
-	}
-	if m.snapshot().Deploying {
-		t.Fatal("started transferring to an offline node")
-	}
-}
-
 func TestLinkedDeployWaitsForBackgroundTasks(t *testing.T) {
 	_, m, n, bin := linkedDeployFixture(t, kindLink)
 	n.background = true
@@ -423,7 +420,6 @@ func TestLinkedDeployDoesNotRepeatRolledBackInstall(t *testing.T) {
 func TestAStagedBuildIsFinishedBeforeTheHubsNewerOne(t *testing.T) {
 	hubNodeBinary(t, "linux", "amd64", "new-build")
 	h, m, n, _ := linkedDeployFixture(t, kindLink)
-	h.opts.Store = newMemStore()
 	ctx := context.Background()
 	m.mu.Lock()
 	m.info.Capabilities = []string{nodeproto.NodeUpdate}
@@ -461,6 +457,7 @@ func TestAStagedBuildIsFinishedBeforeTheHubsNewerOne(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the staged build was never confirmed")
 	}
+	soaked(t, h) // the automatic update then sends the hub's
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		n.mu.Lock()
 		confirms, begun := n.confirms, n.begin

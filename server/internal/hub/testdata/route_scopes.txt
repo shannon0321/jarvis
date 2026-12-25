@@ -90,6 +90,8 @@ assistant.ask        GET /api/v1/assistant/capabilities
 -                    GET /api/v1/assistant/conversations/{id}/always
 assistant.ask        GET /api/v1/assistant/conversations/{id}/feed
 -                    GET /api/v1/assistant/conversations/{id}/segments
+-                    GET /api/v1/assistant/knowledge/page
+-                    GET /api/v1/assistant/knowledge/rules
 -                    GET /api/v1/assistant/knowledge/store
 -                    GET /api/v1/assistant/mcp/knowledge
 -                    GET /api/v1/assistant/readiness
@@ -302,6 +304,7 @@ assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/undelivered/{msg}/retry
 -                    POST /api/v1/assistant/conversations/{id}/views/{key}/actions
 -                    POST /api/v1/assistant/conversations/{id}/views/{key}/html-actions
+-                    POST /api/v1/assistant/knowledge/rules
 -                    POST /api/v1/assistant/main/clear
 -                    POST /api/v1/assistant/main/new
 -                    POST /api/v1/assistant/mcp/knowledge

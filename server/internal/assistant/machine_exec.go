@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -21,6 +24,28 @@ import (
 const machineExecCardWait = 10 * time.Minute
 
 func (s *Service) toolMachineExec(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+	return s.machineExec(ctx, s.machineExecCaller(ctx, machine, self), args)
+}
+
+// leaderMachineExec is machine_exec for supervisor Agent lead, to check on its computer what a worker did: only a
+// computer that an Agent of an open to-do it supervises works on, and no command the effect gate holds.
+func (s *Service) leaderMachineExec(ctx context.Context, lead TodoAgent, args json.RawMessage) (string, error) {
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	return s.machineExec(ctx, machineexec.Caller{Machine: lead.MachineID, Session: lead.SessionID, Class: "supervisor",
+		Refuses: func(machine, command string) error {
+			if action := effectgate.Names(command, s.hello(ctx).Agents.EffectGate.Commands); action != "" {
+				return fmt.Errorf("that command names a %s: a supervisor only reads and checks; nothing ran", action)
+			}
+			if len(s.openTodos(ctx, func(t *Todo) bool {
+				return supervisorOf(*t) == ref && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && s.sameMachine(a.MachineID, machine) })
+			})) == 0 {
+				return errors.New("machine_exec reaches only the computers your workers are on; nothing ran")
+			}
+			return nil
+		}}, args)
+}
+
+func (s *Service) machineExec(ctx context.Context, caller machineexec.Caller, args json.RawMessage) (string, error) {
 	x := machineexec.New(machineexec.Dependencies{
 		Setting: s.machineExecSetting, Results: &s.execResults,
 		Resolve: func(ctx context.Context, name string) (machineexec.Machine, bool) {
@@ -33,7 +58,7 @@ func (s *Service) toolMachineExec(ctx context.Context, machine, self string, arg
 			return s.call(ctx, machine, proto.MethodMachineExec, p, out)
 		},
 	})
-	return x.Run(ctx, s.machineExecCaller(ctx, machine, self), args)
+	return x.Run(ctx, caller, args)
 }
 
 // machineExecCaller classes the calling conversation as the dispatch policy does, inside the bounds every one of these

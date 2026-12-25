@@ -475,6 +475,7 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 		ContextRestartRecommended: s.ContextRestartRecommended,
 		Hierarchy:                 s.Hierarchy, // folded_under, children, started_at: the child cards and the parent's state (#5120)
 	}
+	out.Wait = s.Wait
 	out.SetBackgroundEnded(nil)
 	if s.Work != nil {
 		out.Work = &proto.WorkState{Phase: s.Work.Phase, On: s.Work.On, Line: rowText(s.Work.Line, 180),
@@ -556,9 +557,7 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 			}
 		}
 	}
-	row.Waiting = s.Loop != nil || row.BackgroundCount > 0 || row.RunningSubagents > 0 || row.RunningWorkflows > 0 ||
-		(s.Work != nil && s.Work.Phase == "blocked" && s.Work.On != "user" &&
-			(s.Work.WakeAt != nil || (s.Work.On == "external" && s.Work.Wait == "" && s.Work.Agent == nil)))
+	row.Waiting = s.Wait != nil || row.BackgroundCount > 0 || row.RunningSubagents > 0 || row.RunningWorkflows > 0
 	return row
 }
 

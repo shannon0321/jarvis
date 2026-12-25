@@ -29,6 +29,9 @@ type nodeDeployRecord struct {
 	// Fallback: the target is a fallback build (another version than the hub's), which only an explicit Redeploy
 	// sends; a record queued for the hub's own version never resumes as one.
 	Fallback bool `json:"fallback,omitempty"`
+	// Delivered: the node got the whole build, so a failure is the build's there and not the computer going away (the
+	// rollout reads it after a restart).
+	Delivered bool `json:"delivered,omitempty"`
 }
 
 type nodeDeployPreflight struct {
@@ -100,11 +103,16 @@ func (m *Machine) saveDeployRecord(ctx context.Context, record nodeDeployRecord)
 
 func (m *Machine) deploymentPhase(ctx context.Context, record *nodeDeployRecord, phase string) error {
 	record.Phase, record.At = phase, time.Now().UTC()
+	delivered := phase == "pending_reload" || phase == "restarting" || phase == "confirming"
+	record.Delivered = record.Delivered || delivered
 	if err := m.saveDeployRecord(ctx, *record); err != nil {
 		return explain(i18n.Err("devices-deploy.save_progress_failed", i18n.Args{"err": err.Error()}), err)
 	}
 	m.mu.Lock()
 	m.deployPhase = phase
+	if delivered && m.deployRun != nil {
+		m.deployRun.delivered = true
+	}
 	if phase == "pending_reload" && m.deployRun != nil {
 		select {
 		case <-m.deployRun.staged:
@@ -133,16 +141,20 @@ func (m *Machine) startRPCDeploymentRun(pkg nodePackage, saved *nodeDeployRecord
 		m.mu.Unlock()
 		return nil, err
 	}
+	// A node that takes a build while its Agents work gets it at once. Only one that cannot is asked to be idle first.
 	phase := "waiting_idle"
-	if saved != nil && saved.Phase == "pending_reload" {
+	switch {
+	case saved != nil && saved.Phase == "pending_reload":
 		phase = saved.Phase
+	case stagesWhileBusy(m.info):
+		phase = "transferring"
 	}
 	run := m.beginDeployLocked(phase)
 	if phase == "pending_reload" {
 		close(run.staged)
 	}
 	m.mu.Unlock()
-	record := nodeDeployRecord{Target: pkg.Version, State: "queued", Phase: "waiting_idle", At: time.Now().UTC(), Fallback: pkg.Fallback}
+	record := nodeDeployRecord{Target: pkg.Version, State: "queued", Phase: phase, At: time.Now().UTC(), Fallback: pkg.Fallback}
 	if saved != nil {
 		record = *saved
 	}
@@ -198,7 +210,7 @@ func (m *Machine) runRPCDeployment(ctx context.Context, pkg nodePackage, record 
 		m.d.logf("[%s] node update: %v", m.cfg.ID, err)
 	} else {
 		m.d.logf("[%s] node update confirmed: %s", m.cfg.ID, record.Target)
-		go m.updateOnConnect(ctx) // the hub may have moved on while this build waited
+		m.d.rollout.Nudge() // the hub may have moved on while this build waited, or the rollout waits for it
 	}
 	m.d.changed()
 }
@@ -573,7 +585,7 @@ func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info 
 	installed := record.Phase == "restarting" || record.Phase == "confirming"
 	if installed && info.Version == record.Target {
 		// Running what it was sent: confirmed, whatever the target is now (a newer one, or one not known while the
-		// release site is away, is no reason to let the node roll a working update back; updateOnConnect moves it on).
+		// release site is away, is no reason to let the node roll a working update back; the rollout moves it on).
 		err = m.startRPCDeployment(nodePackage{Version: record.Target}, &record)
 	} else {
 		target, known := m.d.resolvedTargetKnown(ctx, info)
@@ -613,20 +625,4 @@ func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info 
 		m.mu.Unlock()
 		m.d.changed()
 	}
-}
-
-func (m *Machine) queueOfflineNodeUpdate(ctx context.Context) error {
-	m.mu.Lock()
-	info := m.info // as it was last connected
-	m.mu.Unlock()
-	pkg, known := m.d.resolvedPackageKnown(ctx, info)
-	if !known {
-		return errors.New("which build it should run is not known now (the release site does not answer): queued on its next connection instead")
-	}
-	if pkg.Fallback {
-		m.d.logf("update: [%s] build %s is a fallback (not the hub's version): not queued, sent only on Redeploy", m.cfg.ID, pkg.Version)
-		return nil
-	}
-	record := nodeDeployRecord{Target: pkg.Version, State: "queued", Phase: "waiting_idle", At: time.Now().UTC()}
-	return m.saveDeployRecord(ctx, record)
 }

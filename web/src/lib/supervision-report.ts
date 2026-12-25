@@ -2,10 +2,9 @@
 // (server/internal/prompts/assistant/supervise*.md): only the Agent's own words, its evidence and the state of each
 // criterion are read out of it, and every other line of the template stays behind.
 import { t } from "../i18n";
-import { isLegacySupervisionReport, isSupervisionEnvelope } from "./injected-compat";
+import { isLegacySupervisionReport, isSupervisionEnvelope, isSupervisorBrief } from "./injected-compat";
 import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
 import { blocksSyntheticInput, sourceMetadata } from "./message-source";
-import { supervisionSignals } from "./supervision-signals";
 import type { MessageSource } from "./types";
 
 export interface ReportCriterion {
@@ -19,8 +18,9 @@ export interface ReportCriterion {
 export interface SupervisionReportEntry {
   todo?: string;
   title?: string;
-  /** The signal that woke Main, told apart where one signal carries several: `report_blocked`, `report_question`, and
-   *  `accepted`, `cancelled` or `cannot` for how a closed to-do ended. */
+  /** The signal that brought it, told apart where one signal carries several: `report_blocked`, `report_question`, and
+   *  `accepted`, `cancelled` or `cannot` for how a closed to-do ended. `assigned` in what a supervisor Agent starts with.
+   *  Its word stands on the report's line (lib/supervision-signals.ts), so nothing in here says it again. */
   state?: string;
   summary?: string;
   /** The criteria the message names. It leaves out those that did not change since the last one. */
@@ -30,7 +30,7 @@ export interface SupervisionReportEntry {
   moreEvidence?: number;
 }
 
-const WORDS = /^(?:It said|It is asking|What the Agent said last|Its last reply|Its report and last reply, merged)(?: \([^)]*\))?:\s*(.*)$/u;
+const WORDS = /^(?:It said|It is asking|What the Agent said last|Its last reply|Its report and last reply, merged|Questions waiting for your decision|- Card interaction_id=\S+)(?: \([^)]*\))?:\s*(.*)$/u;
 const EVIDENCE = /^(?:Evidence it gave|Its evidence):/u;
 const FACT = /^#(\d+) \[(met|not_met|pending)\]/u;
 const LISTED = /^(\d+)\. \[(met|not_met|pending)\] .*?(\(by agent:[^)]*\))?$/u;
@@ -42,8 +42,7 @@ const HEADING = new RegExp(`^(?:${[
   "Its worker's last reply", "Files it handed back", "Acceptance criteria", "Review criteria", "Specification updated", "Already settled", "Independent review",
   "Original request", "Recommended", "Its supervisor Agent recommends", "How to handle", "fresh_required criteria", "Parent request:",
   "Part of:", "Satisfied prerequisites:", "Prerequisites that will not finish:", "It cannot start on its own", "To-do notes / launch",
-  "Saved notes / launch", "Why this exists", "Inbox event", "Decision sent to the user", "Questions waiting for your decision",
-  "Terminal waiting for the user", "- Card interaction_id=",
+  "Saved notes / launch", "Why this exists", "Inbox event", "Decision sent to the user", "Terminal waiting for the user", "Where each stands:",
 ].join("|")})`, "u");
 /** Why a wake was sent, as the template puts it (agents/worker_supervise_what.md), and the detail it adds. */
 const REASON = /^(?:the worker (?:ended its turn|reported completion|could not continue|needs input)|the check you set is due(?: again, unchanged since the last (?:notice|\d+ notices))?|the child to-dos are complete(?:[A-Z].*)?|checks passed, still open for Main to decide|the prerequisites are satisfied|a prerequisite ended without its result)(?: \([a-z_]+\))?(?: \((.+?)\)?)?(?:; since your last look .*)?$/u;
@@ -52,6 +51,9 @@ const ASKS = /^(?:the worker needs input \()?(?:(needs your call|question)|(bloc
 /** How a closed to-do ended, as the template puts it (assistant/todo_accepted.md): who accepted it and its PR, or that it
  *  was not done; then the reason, and a call only a model makes. */
 const ENDED = /^\((?:Accepted by ([^;)]+)(?:; PR (https?:[^\s;)]+)(?: \([^)]*\))?)?|(Closed as cannot be done|Cancelled, not done))(?:[;:] (?!todo_get\()(.+?))?(?:; todo_get\(id="[^"]*"\))?\)?$/u;
+/** A task in what a supervisor Agent starts with, and its criteria under it (agents/task_supervisor_attached.md). Where it stood
+ *  then is said for the model alone: its mark shows where it stands. */
+const ASSIGNED = /^- (\S+) "(.+?)"(?= on |:|$).*((?:\n {2,}.*)*)/gmu;
 const SUMMARY_LIMIT = 800;
 
 /** Whether the template wrote the line, and not the Agent. */
@@ -64,21 +66,20 @@ const clip = (text: string) => text.length > SUMMARY_LIMIT ? `${text.slice(0, SU
 /** Why the wake was sent, without where the Agent runs. */
 const withoutPlace = (text: string) => text.replace(/\s*;\s*on\s+[^;]*(?:\bsession_id=\S+)?(?:;.*)?$/u, "").trim();
 
-/** The template's reason in the owner's language; any other text as it is. */
-function reasonFor(signal: string, text: string): string {
+/** What a reason says besides the signal; any other text as it is. */
+function withoutReason(text: string): string {
   const reason = REASON.exec(text);
-  const [known] = reason ? supervisionSignals([signal]) : [];
-  return known ? [t(known), reason![1]].filter(Boolean).join(" · ") : text;
+  return reason ? reason[1] ?? "" : text;
 }
 
 /** The states that ask for the most, first: the signals of one task come in no order. */
 const GRAVEST = ["report_blocked", "worker_fault", "report_question", "worker_input"];
 
-/** What a signal says of its task, and that in the owner's language. */
+/** What a signal says of its task, and what there is to read of it. */
 function signalOf(signal: string, text: string): { state: string; words: string } {
   const [, question, blocked] = (signal === "report" || signal === "worker_input") && ASKS.exec(text) || [];
   return (signal === "accepted" ? endingOf(text) : undefined) ??
-    { state: question ? "report_question" : blocked ? "report_blocked" : signal, words: reasonFor(signal, text) };
+    { state: question ? "report_question" : blocked ? "report_blocked" : signal, words: withoutReason(text) };
 }
 
 /** How a closed to-do ended, and that in the owner's language with its reason and its PR. */
@@ -102,10 +103,10 @@ function section(lines: readonly Line[], at: number): Line[] {
   return end < 0 ? rest : rest.slice(0, end);
 }
 
-/** The Agent's words with the layout it gave them. */
-function wordsOf(body: readonly Line[]): string {
+/** The Agent's words with the layout it gave them, and a question without the id it is answered by. */
+function wordsOf(body: readonly Line[], asked: boolean): string {
   const margin = Math.min(...body.filter((line) => line.text).map((line) => line.indent));
-  return body.filter((line) => !/^<\/?persona-/u.test(line.text)).map((line) => line.raw.slice(margin)).join("\n");
+  return body.filter((line) => !/^<\/?persona-/u.test(line.text)).map((line) => line.raw.slice(margin).replace(asked ? /^- \S+: /u : "", "")).join("\n");
 }
 
 function piecesOf(body: readonly Line[]): string[] {
@@ -132,7 +133,7 @@ function readBlock(block: string) {
       const body = section(lines, at);
       at += body.length;
       if (!said) evidence = evidence.length ? evidence : piecesOf(body);
-      else words ||= [said[1], wordsOf(body)].filter(Boolean).join("\n").trim();
+      else words ||= [said[1], wordsOf(body, text.startsWith("Questions"))].filter(Boolean).join("\n").trim();
       continue;
     }
     const criterion = FACT.exec(text) ?? LISTED.exec(text);
@@ -160,6 +161,10 @@ export function supervisionReport(raw: string, source?: MessageSource): Supervis
   const rest = stripLeadingContexts(raw);
   const text = rest.trim();
   const envelope = parsePersonaEnvelope(text);
+  if (!envelope && isSupervisorBrief(raw)) return [...text.matchAll(ASSIGNED)].map(([, todo, title, criteria]) => {
+    const summary = clip(criteria.split("\n").map((line) => line.trim()).filter(Boolean).join("\n"));
+    return { todo, title, state: "assigned", ...(summary ? { summary } : {}) };
+  });
   const legacy = !envelope && isLegacySupervisionReport(text);
   if (envelope ? !isSupervisionEnvelope(envelope.meta) : !source && !legacy) return [];
   const meta = envelope?.meta;

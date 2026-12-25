@@ -11,7 +11,9 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -386,20 +388,48 @@ func (d *Domain) retry(ctx context.Context, w Watch, now time.Time) error {
 	return nil
 }
 
-// Holding are the owners of the watches, lease waits included, that hold their to-do: each until its outcome is
-// delivered to them, could not be for a few minutes (holdWakes), or it is called off.
-func (d *Domain) Holding(ctx context.Context) []Ref {
+// Hold is a watch or a lease that holds its owner's to-do. What is the name people know it by: a file's, a site's, or the
+// resource's; "" where it has none.
+type Hold struct {
+	Ref
+	What string
+}
+
+// Holding are the watches, lease waits included, that hold their owner's to-do, the first to end first: each until its
+// outcome is delivered, could not be for a few minutes (holdWakes), or it is called off.
+func (d *Domain) Holding(ctx context.Context) []Hold {
 	state, err := d.snapshot(ctx)
 	if err != nil {
 		return nil
 	}
-	var out []Ref
+	var held []Watch
 	for _, w := range state.Watches {
 		if !w.Stream && w.Owner.Todo != "" && (w.State == waiting || w.Pending && w.State != canceled && w.Attempts < holdWakes) {
-			out = append(out, w.Owner)
+			held = append(held, w)
 		}
 	}
+	slices.SortFunc(held, func(a, b Watch) int { return cmp.Or(a.Deadline.Compare(b.Deadline), cmp.Compare(a.ID, b.ID)) })
+	out := make([]Hold, len(held))
+	for i, w := range held {
+		out[i] = Hold{Ref: w.Owner, What: state.name(w)}
+	}
 	return out
+}
+
+func (s State) name(w Watch) string {
+	switch w.Probe.Kind {
+	case "file":
+		return w.Probe.Path[strings.LastIndexAny(w.Probe.Path, `/\`)+1:]
+	case "http":
+		if u, err := url.Parse(w.Probe.URL); err == nil {
+			return u.Hostname()
+		}
+	case "lease":
+		if i := slices.IndexFunc(s.Leases, func(l Lease) bool { return l.ID == w.Probe.Target }); i >= 0 {
+			return s.Leases[i].Key
+		}
+	}
+	return ""
 }
 
 func (d *Domain) Watches(ctx context.Context, by Ref, todo string) []assistantwire.WatchSummary {

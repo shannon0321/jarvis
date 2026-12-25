@@ -50,15 +50,22 @@ func (r *Runtime) Drain(on bool) {
 // quiet reports whether s holds no active turn, interaction, queued input or background work, nor an input its process
 // may still be taking; s.mu is held.
 func (s *session) quiet(now time.Time) bool {
-	if s.turn != "" || s.interruption != nil || s.row.Status == proto.StatusWorking || s.row.Status == proto.StatusBlocked ||
+	if s.interruption != nil {
+		return false
+	}
+	if s.worker == nil {
+		// Without a live worker process, background tasks, subagents, compaction and uncertain writes cannot be running.
+		return s.turn == "" && s.row.Status != proto.StatusWorking && s.row.Status != proto.StatusBlocked && len(s.order) == 0 && len(s.row.Queued) == 0
+	}
+	if s.turn != "" || s.row.Status == proto.StatusWorking || s.row.Status == proto.StatusBlocked ||
 		s.row.AtWork() || len(s.row.Background) != 0 || s.row.BackgroundWorking || len(s.row.Queued) != 0 || len(s.order) != 0 ||
-		s.row.PendingInteractions > 0 || s.worker != nil && len(s.worker.cards) != 0 ||
+		s.row.PendingInteractions > 0 || len(s.worker.cards) != 0 ||
 		s.row.Compaction != nil && s.row.Compaction.State == proto.CompactionRunning ||
 		s.row.Status != proto.StatusOffline && s.row.Facets != nil && s.row.Facets.Turn != nil && s.row.Facets.Turn.Open {
 		return false
 	}
 	for _, in := range s.sent {
-		if in.uncertain != nil && s.worker != nil && now.Sub(in.uncertainAt) < uncertainFor {
+		if in.uncertain != nil && now.Sub(in.uncertainAt) < uncertainFor {
 			return false
 		}
 	}
@@ -76,9 +83,13 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 	s.op.Lock() // no send starts a turn meanwhile
 	defer s.op.Unlock()
 	s.mu.Lock()
-	if !s.quiet(r.cfg.Clock.Now()) {
+	now := r.cfg.Clock.Now()
+	if !s.quiet(now) {
 		s.mu.Unlock()
 		return nil, harness.ErrBusy
+	}
+	if s.worker == nil {
+		harness.EndWork(&s.row, now.UTC())
 	}
 	rec := s.record()
 	w := s.worker

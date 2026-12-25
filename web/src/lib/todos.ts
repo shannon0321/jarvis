@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { parkedLabel, reviewState, type Supervision } from "./supervision";
+import { reviewState, type Supervision } from "./supervision";
 import type { LineageStep, TaskBrief } from "./brief";
 import type { TodoSummary, TodoSupervisionLog } from "./todo-view-wire";
 import { api, ApiError, enc } from "./api";
@@ -9,7 +9,7 @@ import { foldedState } from "./child-sessions";
 import { foldRows } from "./folded-rows";
 import type { AgentState, Interaction, Question, Session, TaskConditions, TodoLaunchState } from "./types";
 import { byTime, timeMs } from "./times";
-import { launchLabel, stateName, waitName, type WaitReason } from "./state-labels";
+import { launchLabel, stateName } from "./state-labels";
 import { usageLimitAgent } from "./usage-limit";
 import { countedAgents, isSupervisorAgent } from "./todo-members";
 
@@ -111,6 +111,9 @@ export interface Todo {
   /** The to-do whose request this one is a piece of, and the pieces it waits for (docs/assistant/todos.md "Requests in
    *  pieces"); unset for a to-do that is no piece and from hubs without them. */
   part_of?: string;
+  /** Who the owner or the main conversation chose to supervise it and its pieces: a supervisor Agent, or the main conversation.
+   *  Unset: as the to-do it is a piece of has it (`supervision.supervisor` says who does now). */
+  supervisor_choice?: "agent" | "main";
   after?: string[];
   /** Unmet prerequisite to-do IDs, in dependency order. An empty list means none. */
   prerequisite_blockers?: string[];
@@ -361,7 +364,7 @@ export function heldDelivery(todo: Todo): TodoDelivery | null {
 
 export type TodoStatus = "done" | "needs_you" | "interrupted" | "usage_limit" | "unread" | "working" | "waiting" | "follow_up" | "not_started" | "failed";
 
-/** A status's tone. `blue` is a legitimately parked to-do's, which waits on something outside (todoLook): no status has it
+/** A status's tone. `blue` is a legitimately parked to-do's (todoLook): no status has it
  *  of its own. A stalled to-do (stalledLine) is `red`. */
 export type TodoTone = "red" | "green" | "amber" | "idle" | "off" | "blue";
 
@@ -372,7 +375,7 @@ export function awaitsReview(todo: Todo): boolean {
     (reviewState(todo) === "pending_review" || !!openAsk(todo) || todo.delivery?.state === "live");
 }
 
-/** Each status's word and tone; todoLook names what a waiting one waits on (#11090). */
+/** Each status's word and tone. What a waiting one waits for is said in a line of its own (lib/waits.ts). */
 export const TODO_STATUS_INFO: Record<TodoStatus, { label: string; tone: TodoTone }> = {
   done: { label: stateName("done"), tone: "off" },
   needs_you: { label: stateName("needs_you"), tone: "amber" },
@@ -389,6 +392,9 @@ export const TODO_STATUS_INFO: Record<TodoStatus, { label: string; tone: TodoTon
 export type SessionLookup = ((mid: string, sid: string) => Session | undefined) & {
   /** Exact pending-card lookup, present when the caller supplied its current interaction list. */
   interaction?: (id: string) => Interaction | undefined;
+  /** The computer has listed its sessions and this is none of them (archived, deleted, no longer listed), so it is at work on
+   *  nothing. Without this, a session with no row is one the page has not read yet. */
+  gone?: (mid: string, sid: string) => boolean;
 };
 
 /** The hub closed it because its task's work was judged finished; reopening undoes it. */
@@ -401,17 +407,10 @@ function isReviewDone(todo: Todo): boolean {
   return Boolean(todo.done_at) && todo.done_by === "review";
 }
 
-/** What a waiting to-do waits on (#11090), as its view's line says: another Agent, something outside, else background
- *  work or a retry that brings it back by itself. */
-function todoWait(todo: Todo): WaitReason {
-  const line = todo.view?.line;
-  return line?.key === "run_waits" ? (line.args?.on === "agent" ? "prerequisite" : "external") : "background";
-}
-
 /** The status's word for this to-do, and the tone it is drawn in: "Auto-completed" for one the hub
  *  closed, "Accepted" for one its supervisor did. A stalled one says so (stalledLine: Lost contact or Stalled) in red
- *  ahead of all but a cancellation. A supervised to-do none of whose Agents runs or asks says where its review holds it,
- *  Waiting on external (Parked for a date) in the blue of a wait outside, or Rework round N. The tone is else the status's. */
+ *  ahead of all but a cancellation. A supervised to-do none of whose Agents runs or asks says where its review holds it:
+ *  Waiting, in the blue of a wait, or Rework round N. The tone is else the status's. */
 export function todoLook(todo: Todo, status: TodoStatus): { label: string; tone: TodoTone } {
   const look = statusLook(todo, status);
   return { label: look.label, tone: look.tone ?? TODO_STATUS_INFO[status].tone };
@@ -426,11 +425,9 @@ function statusLook(todo: Todo, status: TodoStatus): { label: string; tone?: Tod
   if (todo.view?.reason === "owner_decides" && !todo.done_at) return { label: t("work-entry.pending") };
   if (awaitsReview(todo)) return { label: t("assistant-tasks.review_pending") };
   if (status === "done" && isReviewDone(todo)) return { label: t("lib-todos.review_done") };
-  if (status === "waiting") return { label: waitName(todoWait(todo)) };
   if (atRest(status) && !openAsk(todo)) {
     const review = reviewState(todo);
-    // a handoff park waits on its prerequisite to-do: outside, like the rest (the Agent's own state is not what holds it)
-    if (review === "parked") return { label: parkedLabel(todo.supervision), tone: "blue" };
+    if (review === "parked") return { label: stateName("waiting"), tone: "blue" };
     if (review === "rework") return { label: t("assistant-tasks.review_rework", { round: todo.supervision?.round ?? 1 }) };
   }
   return { label: status === "done" && isAutoDone(todo) ? t("lib-todos.auto_done") : TODO_STATUS_INFO[status].label };
@@ -488,6 +485,9 @@ export function prerequisiteLine(ids: readonly string[] | undefined, todos: read
   }
 }
 
+/** Why an Agent at rest comes back by itself: its own timer, a command that only waits, or the hub's retry. */
+const WAKES: ReadonlySet<string> = new Set(["timer", "command", "background"]);
+
 /** A to-do's state, read off the manager's view: whether something waits on the owner, works, waits or finished is the
  *  view's to say. A run cut off is the owner's Interrupted only while the view files it under Needs you; its supervisor
  *  or Main works on any other, and Main on a failed start the view files under Working. What nothing works on is Follow
@@ -504,8 +504,8 @@ export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
   }
   if (todoLaunchState(todo)) return "not_started";
   if (v?.reason === "usage_limit") return "usage_limit";
-  if (v?.reason === "background" || v?.line?.key === "run_waits") return "waiting";
   if (v?.phase === "working") return "working";
+  if (v?.phase === "waiting" && (WAKES.has(v.reason) || v.line?.key === "run_waits")) return "waiting";
   if (v?.phase === "ready") return "unread";
   return countedAgents(todo).length || responsibleOf(todo) ? "follow_up" : "not_started";
 }

@@ -85,7 +85,8 @@ const (
 	// MethodAccept Accept → {}: a connection for the manager came to the hub (a Persona Link, a stream through this
 	// hub for the center); the manager takes it by dialing RelayPath?id=.
 	MethodAccept = "devices.accept"
-	// MethodUpdateNodes {} → {}: the hub updated itself; redeploy the machines whose node is not its build.
+	// MethodUpdateNodes {} → {}: the node packages of the hub's build are in place; the manager's automatic update
+	// looks again.
 	MethodUpdateNodes = "devices.update_nodes"
 	// MethodPairConnector {link, machine_id, address, proxy} → {address, version}: pair a computer of kind service
 	// (the admin page).
@@ -165,7 +166,8 @@ type Accept struct {
 // Config is what the hub hands the manager: the defaults of what the manager carries, as the hub's hello has them
 // (manager.hello's answer, field devices) and devices.config again whenever they change.
 type Config struct {
-	// AutoUpdateNodes is an explicit opt-in; older hubs omit it and leave nodes unchanged.
+	// AutoUpdateNodes: the computers update by themselves (the manager's rollout; on unless the owner turned it off);
+	// older hubs omit it and leave nodes unchanged.
 	AutoUpdateNodes bool `json:"auto_update_nodes,omitempty"`
 	// Machines are hub.json's machines (and those the admin page added since), each the JSON hub.json has.
 	Machines []json.RawMessage `json:"machines"`

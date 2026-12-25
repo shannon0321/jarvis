@@ -35,6 +35,7 @@
 /* a goal's parts, a dot for each */
 .ck-parts { display: flex; align-items: center; gap: 3px; height: 20px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .ck-row > .ck-parts { position: absolute; inset-block-end: 7px; inset-inline-start: 36px; pointer-events: none; }
+.ck-row > .ck-checks { position: absolute; inset-block-end: 7px; inset-inline-end: 10px; display: flex; height: 20px; align-items: center; color: var(--ink-2); opacity: .5; pointer-events: none; }
 /* over is green (the owner's ask, 2026-12-25) */
 .ck-parts > i { display: block; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--hue-green); transition: background-color var(--dur-state); }
 .ck-parts > i[data-part="bar"] { margin-inline-end: 1px; border-radius: 3px; transition: width var(--dur-layout) var(--ease-out-strong); }
@@ -50,24 +51,9 @@
   .ck-open { min-height: 44px; }
   .ck-row[data-held] > .ck-open { padding-block: 10px 32px; }
   .ck-row[data-held]::after { inset-block-start: 31px; }
-  .ck-holder, .ck-row > .ck-parts { inset-block-end: 9px; }
+  .ck-holder, .ck-row > .ck-parts, .ck-row > .ck-checks { inset-block-end: 9px; }
   .ck-holder, .ck-ask { pointer-events: none; }
 }
-
-/* the mark before a row */
-.ck-mark-cell { display: grid; width: 16px; height: 20px; place-items: center; }
-.ck-dot { position: relative; display: block; flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.3px var(--line-strong); transition: background-color var(--dur-state), box-shadow var(--dur-layout); }
-.ck-dot[data-s="live"] { background: var(--status-working); box-shadow: none; }
-/* with whoever checks it: work under way is blue */
-.ck-dot[data-s="handed"] { width: 9px; height: 9px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--status-working) 78%, var(--ink-3)); }
-.ck-dot[data-s="needs"] { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent); }
-/* it waits: the mark is hollow and still */
-.ck-dot[data-s="quiet"] { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
-/* somebody */
-.ck-dot[data-s="agent"] { width: 5px; height: 5px; background: var(--ink-3); box-shadow: none; }
-/* among words it keeps to their size */
-.ck-mark-cell[data-inline] { width: 10px; height: 10px; flex: none; }
-.ck-mark-cell[data-inline] .ck-dot { width: 6px; height: 6px; }
 
 /* ── What is under way stands on a ground of its own, flat, with a hairline between two of its rows; what waits and what is over stand on
    the column, each in a quieter ink. The ground is a layer, so that it can grow and shrink with its rows (Glide.tsx). ── */
@@ -84,7 +70,7 @@
 /* the one that is open lies inside the ground, clear of its edges */
 .ck-ground .ck-row[data-current]:not([data-lit]) > .ck-open { background: none; box-shadow: none; }
 .ck-ground .ck-row[data-current]::before { content: ""; position: absolute; z-index: -1; inset: 4px; border-radius: 8px; background: var(--side-on); box-shadow: var(--side-on-edge); }
-[data-rail-zone="outside"] .ck-open { color: var(--ink-2); }
+[data-rail-zone="waiting"] .ck-open { color: var(--ink-2); }
 [data-rail-zone="reminders"] .ck-open { color: var(--ink-3); }
 
 /* a row on its way out of a list. It does not come in once more: put where it closes up, it would run its entrance again */
@@ -214,7 +200,7 @@ button.ck-ref:hover { background: color-mix(in srgb, var(--ink) 6%, transparent)
 
 @media (prefers-reduced-motion: reduce) {
   .ck-tick, :is(.ck-words, .ck-turns)[data-fresh] { animation: none; }
-  .ck-dot, .ck-open, .ck-holder, .ck-side, .ck-parts > i, [data-task-anchor], button.ck-ref, .ck-ref-go { transition-duration: 1ms; }
+  .ck-open, .ck-holder, .ck-side, .ck-parts > i, [data-task-anchor], button.ck-ref, .ck-ref-go { transition-duration: 1ms; }
   .ck-swap { animation: none; }
   .ck-seg, .ck-seg::before, .ck-seg::after { transition-duration: 1ms; }
 }

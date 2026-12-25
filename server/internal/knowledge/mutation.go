@@ -41,6 +41,8 @@ type Change struct {
 	Edits            []BodyEdit
 	NoPublish        bool
 	DryRun           bool
+	rule             *RuleWrite // the owner's rule this change writes
+	owner            bool       // may change a rule
 }
 
 type ChangeResult struct {
@@ -54,6 +56,16 @@ type ChangeResult struct {
 	Recall       []RecallResult `json:"recall,omitzero"`
 	// Lost are the saved questions that found the page before this change and do not any more.
 	Lost []string `json:"no_longer_answers,omitempty"`
+	// Rules are those in force that a rule write has to answer before anything is written.
+	Rules []Rule `json:"rules_in_force,omitempty"`
+	// Old are other places that still say what a replaced rule said.
+	Old  []Copy `json:"still_says_the_old,omitempty"`
+	Hint string `json:"hint,omitempty"`
+	// Rule is what a rule write did, for the owner to be told of.
+	Rule *RuleChange `json:"-"`
+	// Memory is what a non-rule create or patch wrote, for the main conversation feed.
+	Memory  *MemoryChange `json:"-"`
+	message string        // the commit's message, when planning found one that says better what the write is
 }
 
 type RecallResult struct {
@@ -78,7 +90,7 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 			return ChangeResult{}, errors.New("knowledge path does not match the selected operation")
 		}
 	}
-	opts := TransactionOptions{source: c.source, Message: c.Message, NoPublish: c.NoPublish, DryRun: c.DryRun}
+	opts := TransactionOptions{source: c.source, Message: c.Message, NoPublish: c.NoPublish, DryRun: c.DryRun, owner: c.owner}
 	return e.transact(ctx, opts, func(ctx context.Context, r repo, root *os.Root, result *ChangeResult) (map[string]update, error) {
 		retyping := c.Operation == "retype"
 		if retyping {
@@ -109,9 +121,32 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 				return nil, ErrRevision
 			}
 		}
+		var rules rulePlan
+		if c.rule != nil {
+			corpus, err := e.indexed(ctx, r)
+			if err != nil {
+				return nil, err
+			}
+			if rules, err = planRule(root, corpus.pages, &c, e.now()); err != nil {
+				return nil, err
+			}
+			result.message = c.Message
+			if rules.question != nil {
+				result.Status, result.Rules = "answer_replaces", rules.question
+				result.Hint = "Nothing is written. Send it again with replaces: the page of the rule it replaces, same:<page> when it says that rule again, or none."
+				return nil, nil
+			}
+		}
 		changes, err := planChanges(root, c, e.now())
 		if err != nil {
 			return nil, err
+		}
+		for _, also := range rules.also {
+			one, err := planChanges(root, also, e.now())
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(changes, one)
 		}
 		if c.Operation != "move" {
 			if err := validatePageSizes(changes); err != nil {
@@ -149,11 +184,34 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		if c.rule != nil {
+			states := ruleStates(changes)
+			if !rules.confirm {
+				scope := ruleFields(c.Paths[0], changes[c.Paths[0]].after).AppliesTo
+				if err := overBudget(rulesOf(overlay), e.now(), []string{scope}); err != nil {
+					return nil, err
+				}
+				if len(rules.old) > 0 {
+					skip := make([]string, len(states))
+					for i, s := range states {
+						skip[i] = s.Page
+					}
+					if result.Old = staleCopies(pages, c.rule.AboutMe, rules.old, skip); len(result.Old) > 0 {
+						result.Hint = "Say each once: replace what these still say with a link to the rule's page."
+					}
+				}
+			}
+			result.Rule = rules.describe(c, states, e.now().UTC().Format(time.DateOnly))
+			result.Hint = cmp.Or(result.Hint, rules.hint)
+		}
 		if err := planRecall(root, c, *result, changes); err != nil {
 			return nil, err
 		}
 		if err := planRegistry(root, changes); err != nil {
 			return nil, err
+		}
+		if c.rule == nil && !c.DryRun {
+			result.Memory = describeMemory(root, r.Path, c, changes)
 		}
 		if c.source != "" && !c.DryRun {
 			name := c.Paths[0]
@@ -474,6 +532,9 @@ func verifyChanges(ctx context.Context, corpus searchSnapshot, changes map[strin
 	overlay := []Page{}
 	for _, name := range sortedKeys(index) {
 		overlay = append(overlay, index[name])
+	}
+	if err := checkChangedRules(overlay, changes); err != nil {
+		return nil, err
 	}
 	if c.source != "" {
 		if err := checkAffected(overlay, changes, c, now); err != nil {

@@ -1162,7 +1162,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T13:00:00Z"
+            "turn_error_resets_at": "2026-11-10T13:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T13:00:00Z",
+              "since": "2026-11-10T11:00:00Z"
+            }
           },
           {
             "machine_id": "m1",
@@ -1417,7 +1422,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T14:00:00Z"
+            "turn_error_resets_at": "2026-11-10T14:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T14:00:00Z",
+              "since": "2026-11-10T10:00:00Z"
+            }
           },
           {
             "machine_id": "m1",
@@ -1430,7 +1440,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T17:00:00Z"
+            "turn_error_resets_at": "2026-11-10T17:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T17:00:00Z",
+              "since": "2026-11-10T08:00:00Z"
+            }
           },
           {
             "machine_id": "m1",
@@ -1477,7 +1492,7 @@
     },
     {
       "name": "waiting_ranked_by_wake",
-      "description": "Runs that wait on another Agent or an outside event are Waiting rows, counted In progress, and rank by the hub's next wake of them (work.wake_at) with the park and the usage limit: the soonest first, rows with no wake after them (a fallback check the hub dropped as long overdue, a named wait the hub schedules no wake for, an open PR), the longest waiting first. A moment's model failure the hub retries is Working.",
+      "description": "Runs that wait on another Agent or an outside event are Waiting rows, counted In progress, and rank by the hub's next wake of them (work.wake_at) with the park and the usage limit: the soonest first, rows with no wake after them (a fallback check the hub dropped as long overdue, a named wait the hub schedules no wake for, an open PR), the longest waiting first. So is a moment's model failure that the hub tries again in ten seconds: it waits for the model, and is the first of them.",
       "source": [
         "docs/assistant/todo-status-sop.md 3.4 \"Within a section\"",
         "docs/assistant/todo-status-sop.md 3.7 \"Counts\"",
@@ -1721,6 +1736,12 @@
               "turn_at": "2026-11-10T11:40:00Z",
               "at": "2026-11-10T11:40:15Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "The deploy finishes",
+              "until": "2026-11-10T12:10:00Z",
+              "since": "2026-11-10T11:40:00Z"
             }
           },
           {
@@ -1748,6 +1769,13 @@
               "turn_at": "2026-11-10T11:20:00Z",
               "at": "2026-11-10T11:20:20Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "agent",
+              "who": "Hotel search",
+              "what": "The hotel search finishes",
+              "until": "2026-11-10T12:20:00Z",
+              "since": "2026-11-10T11:20:00Z"
             }
           },
           {
@@ -1761,7 +1789,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T13:00:00Z"
+            "turn_error_resets_at": "2026-11-10T13:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T13:00:00Z",
+              "since": "2026-11-10T11:00:00Z"
+            }
           },
           {
             "machine_id": "m1",
@@ -1796,6 +1829,12 @@
               "turn_at": "2026-11-10T10:00:00Z",
               "at": "2026-11-10T10:00:20Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "agent",
+              "who": "Museum reviews",
+              "what": "The reviews summary finishes",
+              "since": "2026-11-10T10:00:00Z"
             }
           },
           {
@@ -1816,6 +1855,11 @@
               "turn_at": "2026-11-10T11:00:00Z",
               "at": "2026-11-10T11:00:10Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "The summer timetable is published",
+              "since": "2026-11-10T11:00:00Z"
             }
           },
           {
@@ -1850,6 +1894,12 @@
               "turn_at": "2026-11-10T11:59:40Z",
               "at": "2026-11-10T11:59:40Z",
               "by": "rule"
+            },
+            "wait": {
+              "kind": "model",
+              "what": "The model service failed for a moment; continuing",
+              "until": "2026-11-10T12:00:10Z",
+              "since": "2026-11-10T11:59:40Z"
             }
           }
         ]
@@ -1862,8 +1912,8 @@
           "sections": {
             "needs_you": 0,
             "can_wait": 0,
-            "working": 1,
-            "waiting": 7,
+            "working": 0,
+            "waiting": 8,
             "todo": 0,
             "just_finished": 0,
             "someday": 0,
@@ -1871,10 +1921,8 @@
           }
         },
         "order": {
-          "working": [
-            "todo_wr_t1"
-          ],
           "waiting": [
+            "todo_wr_t1",
             "todo_wr_e1",
             "todo_wr_a1",
             "todo_wr_u1",

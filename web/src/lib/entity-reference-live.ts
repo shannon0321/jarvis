@@ -26,12 +26,14 @@ import { openTask } from "./handoff";
 import { itemHeaders, shownManager } from "./manager-choice";
 import { href, navigate, type Route } from "./router";
 import { sessionLinkRoute } from "./session-link";
-import { rowAlone, taskState, taskWord, type TaskState } from "./mission";
+import { agentLook } from "./agent-look";
+import { rowAlone, taskLook, type TaskState } from "./mission";
 import { useMissionPart } from "./mission-store";
 import { STATE_LABEL, stateName } from "./state-labels";
 import { getSession, getState, useStore } from "./store";
 import { toast } from "./toast";
 import { isClosed } from "./todos";
+import { waitLine } from "./waits";
 import type {
   AgentState,
   EntityReferenceCandidate,
@@ -55,6 +57,9 @@ export interface EntityLiveView {
   machineName?: string;
   statusLabel?: string;
   tone?: EntityTone;
+  /** A task, or an Agent that waits: the mark it has everywhere, in place of a dot, and what there is to say of it in a line. */
+  mark?: TaskState;
+  why?: string;
   archived?: boolean;
   offline?: boolean;
   done?: boolean;
@@ -146,10 +151,6 @@ function agentStatusLabel(state: string, offline?: boolean): string {
   const known = state as AgentState;
   return Object.hasOwn(STATE_LABEL, known) ? STATE_LABEL[known] : STATE_LABEL.unknown;
 }
-
-const TASK_TONE: Record<TaskState, EntityTone> = {
-  needs: "needs_you", live: "working", handed: "working", failed: "error", done: "done", undone: "muted", quiet: "muted", next: "muted",
-};
 
 function allStoreSessions(sessions: Record<string, Session[]>, summaries: Session[], taskRows: Record<string, Session>): Session[] {
   const out: Session[] = [];
@@ -303,13 +304,19 @@ export function useEntityReferenceLive(
     todos,
     todosLoaded,
   ]);
-  // how a task stands is the mission's to say, in the mark and the word the rail has for it
-  const todo = view.match.status === "unique" ? view.match.todo : undefined;
-  const [state, word] = useMissionPart(({ tasks, online }): [] | [TaskState, string] => {
-    const row = todo && (tasks.get(todo.id) ?? rowAlone(todo, getSession, Date.now()));
-    return row ? [taskState(row, online), taskWord(row)] : [];
+  // how a task stands is the mission's to say, in the mark, the word and the line the rail has for it; an Agent that rests goes by its task
+  const { todo, session } = view.match.status === "unique" ? view.match : {};
+  const [mark, word, why] = useMissionPart(({ tasks, online }): [] | [TaskState, string, string] => {
+    if (todo) {
+      const look = taskLook(tasks.get(todo.id) ?? rowAlone(todo, getSession, Date.now()), online);
+      return [look.state, look.word, look.why];
+    }
+    const look = session && !view.offline && !view.archived ? agentLook(session, tasks.get(session.todo?.id ?? "")) : undefined;
+    return look?.state === "waits" ? ["waits", stateName("waiting"), waitLine(look.wait, Date.now())]
+      // work of its own that goes on after its turn: a row that says idle is at work
+      : look?.state === "working" ? ["live", STATE_LABEL.working, ""] : [];
   });
-  return useMemo(() => state ? { ...view, tone: TASK_TONE[state], statusLabel: word } : view, [view, state, word]);
+  return useMemo(() => mark === "waits" || todo && mark ? { ...view, mark, statusLabel: word, why } : mark ? { ...view, tone: "working" as const, statusLabel: word } : view, [view, todo, mark, word, why]);
 }
 
 function archivedSessionStub(c: EntityReferenceCandidate): Session {
@@ -542,7 +549,7 @@ export async function activateEntityReference(
 /** Reads live todo metadata for an array of todo IDs (used inside the lazy Plan overlay). */
 export function useTodosByIds(ids: readonly string[]) {
   const todos = useStore((s) => s.todos);
-  const rows = useMissionPart((mission) => mission.tasks);
+  const rows = useMissionPart((mission) => mission.tasks), online = useMissionPart((mission) => mission.online);
   return useMemo(() => {
     return ids.map((id) => {
       const todo = todos.find((x) => x.id === id);
@@ -550,9 +557,9 @@ export function useTodosByIds(ids: readonly string[]) {
       return {
         id,
         title: todo.title,
-        statusLabel: taskWord(rows.get(id) ?? rowAlone(todo, getSession, Date.now())),
+        statusLabel: taskLook(rows.get(id) ?? rowAlone(todo, getSession, Date.now()), online).word,
         done: isClosed(todo),
       };
     });
-  }, [ids, todos, rows]);
+  }, [ids, todos, rows, online]);
 }

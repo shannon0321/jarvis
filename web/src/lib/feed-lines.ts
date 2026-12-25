@@ -6,9 +6,16 @@ import type { ChatLine } from "./timeline-types";
 import type { Item } from "./types";
 import { bindWorkFeeds, feedTaskPlan, insertWorkFeed, workFeedStep } from "./work-process";
 
+export interface ReceiptFeedEntry {
+  item: FeedItem;
+  /** True when a later `action: "undone"` receipt in the same window undid this rule change. */
+  undone?: boolean;
+}
+
 export type DisplayLine =
   | { kind: "chat"; id: string; line: ChatLine }
-  | { kind: "feed"; id: string; item: FeedItem }
+  | { kind: "feed"; id: string; item: FeedItem; undone?: boolean }
+  | { kind: "rule_group"; id: string; receiptKind: "rule" | "memory"; items: ReceiptFeedEntry[] }
   | { kind: "day"; id: string; date: Date };
 
 /** When the user sent the line's message (feed items go before the first message sent after them). */
@@ -24,6 +31,8 @@ function lineTime(l: DisplayLine): number | undefined {
   switch (l.kind) {
     case "feed":
       return Date.parse(l.item.at);
+    case "rule_group":
+      return l.items[0] ? Date.parse(l.items[0].item.at) : undefined;
     case "chat": {
       const c = l.line;
       if (c.kind === "supervision") return inputTime(c);
@@ -111,7 +120,82 @@ export function displayLines(lines: ChatLine[], all: FeedItem[], from?: number, 
   for (; next < legacy.length; next++) pushFeed(legacy[next]);
   for (; causal < anchored.length; causal++) pushFeed(anchored[causal]);
   for (const item of unplacedWork) pushFeed(item);
-  return withDays(out);
+  const { lines: folded, undoneIds } = foldRuleUndos(out);
+  return groupReceiptFeeds(withDays(folded), undoneIds);
+}
+
+function ruleText(item: FeedItem): string | undefined {
+  const text = item.body?.rule;
+  return typeof text === "string" && text.trim() ? text : undefined;
+}
+
+function memoryText(item: FeedItem): string | undefined {
+  const summary = typeof item.body?.summary === "string" ? item.body.summary.trim() : "";
+  const title = typeof item.body?.title === "string" ? item.body.title.trim() : "";
+  return summary || title || undefined;
+}
+
+function groupableReceiptKind(item: FeedItem): "rule" | "memory" | undefined {
+  if (item.kind === "rule" && item.body?.action !== "undone" && ruleText(item)) return "rule";
+  if (item.kind === "memory" && memoryText(item)) return "memory";
+  return undefined;
+}
+
+/** Fold in-window `action: "undone"` rule lines back into their original rule entry so no second orphaned line renders. */
+function foldRuleUndos(lines: DisplayLine[]): { lines: DisplayLine[]; undoneIds: Set<string> } {
+  const originals = new Set<string>();
+  for (const line of lines) {
+    if (line.kind === "feed" && line.item.kind === "rule" && line.item.body?.action !== "undone" && ruleText(line.item)) {
+      originals.add(line.item.id);
+    }
+  }
+  const undoneIds = new Set<string>();
+  const kept: DisplayLine[] = [];
+  for (const line of lines) {
+    if (line.kind === "feed" && line.item.kind === "rule" && line.item.body?.action === "undone" && line.item.ref && originals.has(line.item.ref)) {
+      undoneIds.add(line.item.ref);
+      continue;
+    }
+    kept.push(line);
+  }
+  return { lines: kept, undoneIds };
+}
+
+/** Merge contiguous runs of >=2 rules or >=2 memories into one collapsible `rule_group`, keeping day boundaries intact. */
+function groupReceiptFeeds(lines: DisplayLine[], undoneIds: ReadonlySet<string>): DisplayLine[] {
+  const out: DisplayLine[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const row = lines[i];
+    const kind = row.kind === "feed" ? groupableReceiptKind(row.item) : undefined;
+    if (!kind) {
+      out.push(row);
+      i++;
+      continue;
+    }
+    const run: Extract<DisplayLine, { kind: "feed" }>[] = [];
+    while (i < lines.length) {
+      const next = lines[i];
+      if (next.kind !== "feed" || groupableReceiptKind(next.item) !== kind) break;
+      run.push(next);
+      i++;
+    }
+    if (run.length === 1) {
+      const single = run[0];
+      out.push(undoneIds.has(single.item.id) ? { ...single, undone: true } : single);
+    } else {
+      out.push({
+        kind: "rule_group",
+        id: `${kind}-group-${run[0].item.id}`,
+        receiptKind: kind,
+        items: run.map((entry) => ({
+          item: entry.item,
+          ...(undoneIds.has(entry.item.id) ? { undone: true } : {}),
+        })),
+      });
+    }
+  }
+  return out;
 }
 
 function isWorkCard(item: FeedItem): boolean {

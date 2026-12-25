@@ -26,6 +26,7 @@ func TestLoad(t *testing.T) {
 	}{
 		{body: `{"identity": " Apple Development: Someone (TEAMID1234) "}`, want: Config{Identity: "Apple Development: Someone (TEAMID1234)"}},
 		{body: `{"identity": "0123456789ABCDEF0123456789abcdef01234567", "identifier": "org.example.node"}`, want: Config{Identity: "0123456789ABCDEF0123456789abcdef01234567", Identifier: "org.example.node"}},
+		{body: `{"off": true}`, want: Config{Off: true}},
 		{body: `{"identity": ""}`, bad: "empty"},
 		{body: `{}`, bad: "empty"},
 		{body: `{"identity": "-"}`, bad: "ad hoc"},
@@ -60,8 +61,8 @@ func TestNoSettingNoSigner(t *testing.T) {
 		if s := New(Config{Identity: "Apple Development: Someone"}, "personad"); s != nil {
 			t.Fatal("a signer off a Mac")
 		}
-		if s, err := FromFile("personad"); s != nil || err != nil {
-			t.Fatalf("FromFile off a Mac: %v %v", s, err)
+		if s, err := Resident("personad"); s != nil || err != nil {
+			t.Fatalf("Resident off a Mac: %v %v", s, err)
 		}
 	}
 }

@@ -457,7 +457,10 @@ func TestWorkerStopsWithEvidenceOnlyAfterBackgroundWorkEnds(t *testing.T) {
 		t.Fatal("the done report produced a separate wake")
 	}
 
-	row.Status, row.State, row.Facets.Turn.Open = proto.StatusDone, proto.StateIdle, false
+	f.mu.Lock()
+	row.Facets.Turn.Open = false // the fake's store holds this turn too, and answers lists under its lock
+	f.mu.Unlock()
+	row.Status, row.State = proto.StatusDone, proto.StateIdle
 	row.BackgroundWorking = true
 	s.workerTurnSettled(ctx, worker.MachineID, row)
 	if pendingSignals(s) != 0 {

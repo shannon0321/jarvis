@@ -3,13 +3,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -104,18 +105,21 @@ func TestNothingToAdoptStartsNoSupervisorAndNoCooldown(t *testing.T) {
 	}
 }
 
-// A start whose ledger move then takes nothing leaves no supervisor row and no running supervisor behind.
-func TestAStartWhoseLedgerMoveFailedLeavesNoSupervisorRow(t *testing.T) {
+// A supervisor taken back while it starts leaves no row and no running Agent behind.
+func TestASupervisorTakenBackWhileItStartsLeavesNoRow(t *testing.T) {
 	s, f, todo := autoRequest(t)
 	f.mu.Lock()
-	f.onStart = func(*fakeHub, map[string]any) { // another transfer wins while the supervisor starts
+	f.onStart = func(*fakeHub, map[string]any) { // with the fake hub's lock held: no write that asks it something
 		todoEdit := s.todos.Edit()
-		todoEdit.Item(todo.ID).Supervision.Supervisor = "conv9"
+		todoEdit.Item(todo.ID).SupervisorChoice = string(taskleader.ByMain)
 		todoEdit.Close()
 	}
 	f.mu.Unlock()
-	if err := s.attachSupervisor(todo.ID, todo.ID, "conv1"); err == nil {
-		t.Fatal("the attach reported success with nothing moved")
+	if err := s.startSeat(todo.ID); !errors.Is(err, autosupervise.ErrNothing) {
+		t.Fatalf("a start for nothing: %v", err)
+	}
+	if v := todoNow(s, todo.ID).Supervision; v.Supervisor != "conv1" {
+		t.Fatalf("the ledger moved to an Agent nobody wants: %+v", v)
 	}
 	if activeSupervisorRows(s) != 0 {
 		t.Fatal("a supervisor row stays on a to-do whose ledger was not moved")
@@ -137,7 +141,7 @@ func TestTheWayBackWhenTheOwnerRemovedTheSupervisor(t *testing.T) {
 	s.rehomeLeaderlessWorkers(ctx)
 	cur, _ := s.todoNow(todo.ID)
 	v := cur.Supervision
-	if v.Supervisor != "conv1" || v.SupervisorSource != autosupervise.Explicit || v.Above != "" || isMemberSupervised(cur) {
+	if v.Supervisor != "conv1" || cur.SupervisorChoice != string(taskleader.ByMain) || v.Above != "" || isMemberSupervised(cur) {
 		t.Fatalf("the ledger did not return: %+v", v)
 	}
 	gone := func() int { return strings.Count(strings.Join(f.notices(), "\n"), "Its supervisor Agent s2 is gone") }
@@ -145,7 +149,7 @@ func TestTheWayBackWhenTheOwnerRemovedTheSupervisor(t *testing.T) {
 	s.rehomeLeaderlessWorkers(ctx)
 	s.sendDigest(ctx)
 	// A routine signal goes to the main conversation and starts no new supervisor.
-	if gone() != 1 || s.superviseAuto(ctx, s.settings(ctx), superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "review@2"}) || f.agentCount() != 2 || activeSupervisorRows(s) != 0 {
+	if gone() != 1 || s.superviseAuto(ctx, superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "review@2"}) || f.agentCount() != 2 || activeSupervisorRows(s) != 0 {
 		t.Fatalf("a new supervisor was started after the owner removed it: %d starts", f.agentCount())
 	}
 }
@@ -170,7 +174,7 @@ func TestAStoppedSupervisorReturnsTheTodoAfterTheOneTry(t *testing.T) {
 	routine(t, s, todo.ID, "review@7")
 	waitFor(t, "the ledger to return", func() bool { cur, _ := s.todoNow(todo.ID); return cur.Supervision.Supervisor == "conv1" })
 	cur, _ := s.todoNow(todo.ID)
-	if cur.Supervision.SupervisorSource == autosupervise.Explicit || cur.Supervision.Above != "" {
+	if cur.SupervisorChoice != string(taskleader.ByAgent) || cur.Supervision.Above != "" {
 		t.Fatalf("a stopped supervisor is no owner's removal: %+v", cur.Supervision)
 	}
 	f.mu.Lock()
@@ -212,7 +216,7 @@ func TestAnotherStartInTheWayWaitsOneMinute(t *testing.T) {
 		t.Fatal("no start claimed")
 	}
 	defer s.endTaskStart(todo.ID, st, proto.Session{})
-	if !s.superviseAuto(context.Background(), s.settings(context.Background()), superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "r"}) {
+	if !s.superviseAuto(context.Background(), superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "r"}) {
 		t.Fatal("the signal was not held")
 	}
 	waitFor(t, "the retry wait", func() bool { return s.autoGate().Cooling(todo.ID) })
@@ -222,44 +226,10 @@ func TestAnotherStartInTheWayWaitsOneMinute(t *testing.T) {
 	}
 }
 
-// What the supervisor's bound of workers does not take stays with the main conversation, with no cooldown.
-func TestTheBoundOfWorkersStartsNoCooldown(t *testing.T) {
-	s, f, todo := adoptedRequest(t)
-	ctx := context.Background()
-	lead, _ := supervisorAgentOf(s, todo.ID)
-	ref := leaderRef(lead.MachineID, lead.SessionID)
-	mk := func(title, sup string) Todo {
-		p, err := s.createTodo(ctx, title, "x", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.editTodo(ctx, p.ID, db.TodoEdit{PartOf: &todo.ID}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.superviseTodo(ctx, p.ID, sup, []string{"done"}, 0); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	for i := range leaderWorkersMost {
-		mk("piece "+string(rune('a'+i)), ref)
-	}
-	over := mk("one too many", "conv1")
-	if s.superviseAuto(ctx, s.settings(ctx), superviseSignal{Todo: over.ID, Kind: sigWorkerStopped, Key: "r"}) {
-		t.Fatal("a signal waits for a supervisor that has no room for it")
-	}
-	if s.autoGate().Cooling(todo.ID) || f.agentCount() != 2 {
-		t.Fatalf("cooling %v, %d starts", s.autoGate().Cooling(todo.ID), f.agentCount())
-	}
-}
-
 // The main conversation took a to-do back (or the owner removed its supervisor): no supervisor starts by itself.
 func TestAToDoTheMainConversationTookBackGetsNoNewSupervisor(t *testing.T) {
 	s, f, todo := autoRequest(t)
-	ctx := context.Background()
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.SupervisorSource = autosupervise.Explicit; return true }); err != nil {
-		t.Fatal(err)
-	}
+	choose(t, s, todo.ID, taskleader.ByMain)
 	reviewWaits(t, s, todo.ID)
 	waitFor(t, "the signal in the main conversation", func() bool { return len(f.notices()) == 1 })
 	if f.agentCount() != 1 || s.autoGate().Cooling(todo.ID) {
@@ -287,7 +257,7 @@ func TestNoSupervisorStartsOnATerminalEntry(t *testing.T) {
 	if err := s.linkTodoAgent(ctx, root.ID, "box", "w1", "work", "/code/app", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	err = s.attachSupervisor(root.ID, root.ID, "conv1")
+	err = s.startSeat(root.ID)
 	if err == nil || !strings.Contains(err.Error(), "does not support the supervisor role") {
 		t.Fatalf("attach on a terminal entry: %v", err)
 	}

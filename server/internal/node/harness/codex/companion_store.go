@@ -90,7 +90,7 @@ func (r *Runtime) restored(v stored) *companionSession {
 	s.row.PermissionMode, s.row.Model, s.row.Effort, s.row.PendingSwitch = v.Mode, v.Model, v.Effort, v.Switch
 	s.row.Archived = v.Archived
 	s.row.Status, s.row.UpdatedAt, s.row.TurnError = v.LastStatus, v.UpdatedAt, v.TurnError
-	s.goOffline()
+	s.goOffline(r.cfg.Clock.Now().UTC())
 	s.row.SetStartedAt(v.StartedAt)
 	s.ready, s.stored = true, true
 	s.resumeOnSend = v.ResumeOnSend

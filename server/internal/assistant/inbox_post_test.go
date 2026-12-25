@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 
@@ -141,5 +142,28 @@ func TestInboxPostEveryKeepsTheWholeReply(t *testing.T) {
 
 	if len(got) != 1 || got[0].Body != reply || strings.Contains(got[0].Summary, "**") || !strings.HasPrefix(got[0].Summary, "早报 · 周一 结论：上午一节辅导课。 今天的课 辅导课") {
 		t.Fatalf("rows: %+v", got)
+	}
+}
+
+// That the automatic update of the computers stopped is one Needs-you row, in the owner's language, linking to that
+// computer's page, whatever the Inbox Sources page says of the assistant's posts.
+func TestTheStopOfTheComputerUpdatesIsAskedOfTheOwner(t *testing.T) {
+	ctx := context.Background()
+	h := newSpawnHarness(t)
+	setSettings(t, h.s, func(v *Settings) { v.InboxPost = new(false) })
+	why := i18n.T(i18n.Default, "devices-deploy.rollout_gone")
+	if err := h.s.nodeUpdatesStopped(ctx, "mac mini", "Mac mini", why); err != nil {
+		t.Fatal(err)
+	}
+	var got []inbox.InboxItem
+	for _, it := range h.s.inbox.List(true) {
+		if it.Source == "assistant" {
+			got = append(got, it)
+		}
+	}
+	l := h.s.lang(ctx)
+	if len(got) != 1 || got[0].Tier != inbox.TierAction || got[0].Title != i18n.T(l, "assistant-inbox_post.node_update_title", i18n.Args{"name": "Mac mini"}) ||
+		!strings.Contains(got[0].Body, i18n.DeploymentText(l, why)) || got[0].Connector.Thread != "mac mini/node-update" {
+		t.Fatalf("rows: %s", rawJSON(got))
 	}
 }

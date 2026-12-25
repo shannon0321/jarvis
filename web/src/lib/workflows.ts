@@ -4,7 +4,6 @@
 // Newer hubs send Session.workflows; an older one only lists the run in background (kind "workflow"). Fields a hub may
 // not have yet (phase_stats, tool_use_id, agents_failed…) are read when they are there; without them it says less.
 import { t } from "../i18n";
-import { backgroundWaiting } from "./format";
 import { took } from "./tasks";
 import type { Session, Workflow, WorkflowAgent } from "./types";
 
@@ -131,9 +130,9 @@ export function backgroundLine(s: Session | undefined): BackgroundLine | null {
   return run ? { run, more: runs.length - 1, ...(run.started_at ? { since: run.started_at } : {}) } : null;
 }
 
-/** What an agent waiting in the background waits on (#6045, Session.background_waiting): its first background
- *  command's description (or command, on one line), how many more, and since when it waits. Null otherwise. */
-export interface WaitLine {
+/** What runs on after the turn: its first background command's description (or command, on one line), how many more, and
+ *  since when. */
+export interface CommandLine {
   what: string;
   more: number;
   since?: string;
@@ -143,23 +142,13 @@ function backgroundCommands(s: Session): NonNullable<Session["background"]> {
   return (s.background ?? []).filter((b) => b.kind === "shell" || b.kind === "monitor");
 }
 
-function commandLine(tasks: NonNullable<Session["background"]>, since?: string): WaitLine {
-  const first = tasks[0];
-  const what = (first?.description || first?.command || "").split("\n")[0]!.trim();
-  return { what, more: Math.max(0, tasks.length - 1), ...(since ? { since } : {}) };
-}
-
-export function backgroundWaitLine(s: Session | undefined): WaitLine | null {
-  if (!s || !backgroundWaiting(s)) return null;
-  return commandLine(backgroundCommands(s), s.state_since);
-}
-
-/** A real background command after the turn (#7341): the same first command and count as the wait line, but timed from
- *  that command's own start. No listed command still returns the empty line, so the bar can show its label alone. */
-export function backgroundCommandLine(s: Session | undefined): WaitLine | null {
+/** A real background command after the turn (#7341), timed from that command's own start. No listed command still returns
+ *  the empty line, so the bar can show its label alone. What only waits is said by its row's wait (lib/waits.ts). */
+export function backgroundCommandLine(s: Session | undefined): CommandLine | null {
   if (s?.background_working !== true) return null;
-  const tasks = backgroundCommands(s);
-  return commandLine(tasks, tasks[0]?.started_at);
+  const tasks = backgroundCommands(s), first = tasks[0];
+  const what = (first?.description || first?.command || "").split("\n")[0]!.trim();
+  return { what, more: Math.max(0, tasks.length - 1), ...(first?.started_at ? { since: first.started_at } : {}) };
 }
 
 /** The hub says the agent's turn is over and a workflow it launched keeps it working: the chat draws that turn finished. */

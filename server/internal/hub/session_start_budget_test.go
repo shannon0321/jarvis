@@ -218,7 +218,7 @@ func TestSessionStartAgyUsesSynchronousBudget(t *testing.T) {
 	}
 }
 
-type traeTabRenameObserver struct {
+type tabRenameObserver struct {
 	nodeCaller
 	params chan map[string]any
 }

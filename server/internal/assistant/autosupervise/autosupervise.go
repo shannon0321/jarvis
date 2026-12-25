@@ -1,8 +1,7 @@
-// Package autosupervise is the bookkeeping of the supervisor Agent the hub attaches to a dispatched request by itself
-// when its task asked for one (supervisor: true): which starts are on their way, which roots just failed to get one and wait
-// out their cooldown, which conversation is above a supervisor, and how many of a root's pieces a supervisor can
-// take. It is pure apart from the Gate's own memory and a clock the caller injects: starting the Agent, linking it and
-// moving the ledgers are the assistant root's.
+// Package autosupervise is the bookkeeping of the supervisor Agents that sit on to-dos (taskleader.Seat): which starts
+// are on their way, which to-dos just failed to get one and wait out their cooldown, and which conversation is above a
+// supervisor. It is pure apart from the Gate's own memory and a clock the caller injects: starting the Agent, linking it
+// and moving the ledgers are the assistant root's.
 package autosupervise
 
 import (
@@ -19,15 +18,6 @@ const (
 	Explicit = "explicit"
 )
 
-// Ask records whether a task that starts asks for a supervisor Agent. Asking again clears an earlier Explicit source on a
-// conversation-supervised to-do, so the new round may attach one.
-func Ask(dst *bool, source *string, wanted, agentSupervised bool) {
-	*dst = wanted
-	if wanted && *source == Explicit && !agentSupervised {
-		*source = ""
-	}
-}
-
 // Cooldown is how long a root whose supervisor could not be started (or reached) goes without a new try: its signals
 // go to the main conversation meanwhile. RetryAfter is the short wait when only another start of the root was in the way.
 const (
@@ -39,35 +29,19 @@ const (
 // back to the conversation above.
 const UnlistedMost = 5
 
-// Why an attach took nothing, with no start failure: nothing of the root can be adopted now, or the supervisor's bound of
-// workers is reached (only what does not fit stays with the main conversation).
-var (
-	ErrNothing = errors.New("nothing to adopt now")
-	ErrBound   = errors.New("its supervisor Agent has room for no more workers")
-)
+// ErrNothing ends a start with no failure: nothing is left of the root to supervise.
+var ErrNothing = errors.New("nothing to supervise now")
 
 // Cooling says how long a root waits for a new try after an attach ended in err (nil: no wait), and what the log says
 // of it. again: err is another start of the root in the way.
 func Cooling(err error, again bool) (time.Duration, string) {
 	switch {
 	case err == nil, errors.Is(err, ErrNothing):
-		return 0, "nothing to adopt now"
-	case errors.Is(err, ErrBound):
-		return 0, "the supervisor's bound of workers is reached"
+		return 0, "nothing to supervise now"
 	case again:
 		return RetryAfter, "a start of the request is on its way or retrying"
 	}
 	return Cooldown, "the start failed"
-}
-
-// Back is the ledger of a to-do that returns from its supervisor Agent to the conversation above it: that conversation,
-// and the source ("" when only the start failed; Explicit when the owner removed the Agent: the hub starts no new one by
-// itself).
-func Back(above string, removed bool) (supervisor, source string) {
-	if removed {
-		return above, Explicit
-	}
-	return above, ""
 }
 
 // Clock is the time the Gate counts the cooldown by.
@@ -99,11 +73,13 @@ type Gate struct {
 	until  map[string]time.Time // a root's next try, by the time its wait ends
 	missed map[string]int       // supervisor Agents by reference: digests that found the session not listed
 	gone   map[string]bool      // supervisor Agents by reference whose to-dos went back to the conversation above
+	failed map[string]bool      // roots whose last start failed
 }
 
 // New is a Gate counting time by clock.
 func New(clock Clock) *Gate {
-	return &Gate{clock: clock, flying: map[string]bool{}, until: map[string]time.Time{}, missed: map[string]int{}, gone: map[string]bool{}}
+	return &Gate{clock: clock, flying: map[string]bool{}, until: map[string]time.Time{}, missed: map[string]int{}, gone: map[string]bool{},
+		failed: map[string]bool{}}
 }
 
 // Begin says what to do about root and, for Start, records that a start is on its way: two callers asking for the same
@@ -140,7 +116,27 @@ func (g *Gate) Wait(root string, d time.Duration) {
 	delete(g.flying, root)
 	if d > 0 {
 		g.until[root] = g.clock.Now().Add(d)
+	} else {
+		delete(g.failed, root)
 	}
+}
+
+// FirstFail records that root's start failed and reports whether the one before it had not: a run of failures is said
+// once.
+func (g *Gate) FirstFail(root string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	first := !g.failed[root]
+	g.failed[root] = true
+	return first
+}
+
+// Retry ends root's cooldown: somebody asked for its supervisor, and hears how that goes.
+func (g *Gate) Retry(root string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.until, root)
+	delete(g.failed, root)
 }
 
 // Cooling is whether root waits out a cooldown now.
@@ -170,16 +166,6 @@ func Above(above, origin, supervisor, main string, unfit func(string) bool) stri
 		}
 	}
 	return main
-}
-
-// Fit splits candidates (a supervisor's pieces to adopt, in order) into those that fit under most open workers, given
-// that open of them are open already, and those that stay with the conversation above.
-func Fit[T any](open int, candidates []T, most int) (take, left []T) {
-	room := max(0, most-open)
-	if room >= len(candidates) {
-		return candidates, nil
-	}
-	return candidates[:room], candidates[room:]
 }
 
 // Missed counts one more digest that found supervisor Agent ref's session not listed, and says how many in a row.

@@ -24,24 +24,16 @@ describe("usageLimitClock", () => {
 });
 
 describe("usageLimitLabel", () => {
-  it("says it resumes when the CLI goes on, and when the hub will continue it", () => {
-    const time = usageLimitClock(today, now);
-    expect(usageLimitLabel(session({ turn_error_resets_at: today, turn_error_resumes: true }), now)).toBe(`用量上限 · ${time} 恢复`);
-    expect(usageLimitLabel(session({ turn_error_resets_at: today, work: { phase: "blocked", on: "external", wake_at: today, resets_at: today } }), now)).toBe(`用量上限 · ${time} 恢复`);
+  it("says when it goes on, whoever takes it up again", () => {
+    const time = usageLimitClock(today, now), later = usageLimitClock(tomorrow, now);
+    expect(usageLimitLabel(session({ turn_error_resets_at: today, turn_error_resumes: true }), now)).toBe(`额度用完 · ${time} 恢复`);
+    expect(usageLimitLabel(session({ turn_error_resets_at: tomorrow }), now)).toBe(`额度用完 · ${later} 恢复`);
+    expect(usageLimitLabel(session({ work: { phase: "blocked", on: "external", resets_at: tomorrow } }), now)).toBe(`额度用完 · ${later} 恢复`);
+    // Another wait's wake is not this limit's end.
+    expect(usageLimitLabel(session({ turn_error_resets_at: tomorrow, work: { phase: "blocked", on: "transient", wake_at: today } }), now)).toBe(`额度用完 · ${later} 恢复`);
   });
 
-  it("says when it resets when nothing will continue it", () => {
-    const time = usageLimitClock(tomorrow, now);
-    expect(usageLimitLabel(session({ turn_error_resets_at: tomorrow }), now)).toBe(`用量上限 · ${time} 重置`);
-    expect(usageLimitLabel(session({ work: { phase: "blocked", on: "external", resets_at: tomorrow } }), now)).toBe(`用量上限 · ${time} 重置`);
-    // Another wait's wake is not this limit's continuation.
-    expect(usageLimitLabel(session({ turn_error_resets_at: tomorrow, work: { phase: "blocked", on: "transient", wake_at: today } }), now)).toBe(`用量上限 · ${time} 重置`);
-  });
-
-  it("has no clock when the reset is not known", () => {
-    expect(usageLimitLabel(session({ turn_error_resumes: true }), now)).toBe("用量上限 · 重置后恢复");
-    expect(usageLimitLabel(session(), now)).toBe("用量上限");
-  });
+  it("has no clock when that is not known", () => expect(usageLimitLabel(session({ turn_error_resumes: true }), now)).toBe("额度用完"));
 
   it("is nothing for an older hub, a real interruption, a turn that is working, or a reset long past", () => {
     const cut = "API Error: 529 overloaded";

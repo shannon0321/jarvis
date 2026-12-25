@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
@@ -88,7 +90,7 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 	t.Effort, _ = params["effort"].(string)
 	t.Speed, _ = params["speed"].(string)
 	t.Tier = ""
-	t.startNamed.launcher, t.startNamed.noModel, t.defaulted = true, t.Model == "", true
+	t.startNamed.launcher, t.startNamed.noModel = true, t.Model == ""
 	t.noteWhy(note)
 	return agent, nil
 }
@@ -312,6 +314,17 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	if len(rules) > 0 && len(t.DoneWhen) == 0 {
 		rules = append(rules, prompts.RenderReadScope())
+	}
+	if !s.isWorkMachine(m.ID) { // the owner's standing rules go along with the work, the Agent's first message once
+		block, told := s.knowledge.Brief(ctx, s.taskPlace(*t))
+		if block != "" {
+			rules = append(rules, block)
+		}
+		defer func() {
+			if err == nil && sid != "" && told != nil {
+				told(s.sessionKey(mid, sid))
+			}
+		}()
 	}
 	// Prior decisions follow the assignment as user context.
 	background := ""
@@ -672,4 +685,130 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 	})
 	task.Machine = cmp.Or(task.Machine, placed.Machine)
 	task.Cwd = cmp.Or(task.Cwd, placed.Directory)
+}
+
+// The owner's standing rules (assistant/knowledge) as the manager hands them to Agents: in a new Agent's first message,
+// and ahead of the next message to one once they change. A work computer's Agent is handed none: the assistant's context
+// does not reach it.
+
+// taskPlace is where task t is, for the owner's rules it is handed: the repositories recognized for it or named, else
+// its folder's Git remote, and its words.
+func (s *Service) taskPlace(t PlanTask) knowledge.Place {
+	named := t.StandingRepos
+	if len(named) == 0 && t.RepoHint != "" {
+		named = []string{t.RepoHint}
+	}
+	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.Cwd), Texts: append([]string{t.Title, t.Prompt}, t.DoneWhen...)}
+}
+
+// planRules records on each task which of the owner's rules it is handed, for its plan and task_plan's answer.
+func (s *Service) planRules(ctx context.Context, tasks []PlanTask) {
+	for i := range tasks {
+		if t := &tasks[i]; !s.isWorkMachine(t.Machine) {
+			h := s.knowledge.Handout(ctx, s.taskPlace(*t))
+			t.StandingRepos, t.Rules, t.rulesReceipt = h.Repos, h.Names(), h.Receipt()
+		}
+	}
+}
+
+// originWait bounds asking a computer for a folder's Git remote; the rules are recognized from the words without it.
+const originWait = 3 * time.Second
+
+// folderOrigin asks, when called, for the canonical Git remote of the folder dir on machine.
+func (s *Service) folderOrigin(machine, dir string) func(context.Context) string {
+	return func(ctx context.Context) string {
+		if machine == "" || dir == "" {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(ctx, originWait)
+		defer cancel()
+		var id proto.RepositoryIdentity
+		if s.call(ctx, machine, "git.status", map[string]any{"cwd": dir, "identity_only": true}, &id) != nil || id.Version != 1 {
+			return ""
+		}
+		return id.Origin
+	}
+}
+
+// todoPlace is where to-do t's work is, as far as its record tells: the repositories its Agents were told rules for, or
+// else its plan recognized, and its words.
+func (s *Service) todoPlace(ctx context.Context, t Todo) knowledge.Place {
+	var place knowledge.Place
+	for _, a := range t.Agents {
+		place.Named = append(place.Named, s.knowledge.Repositories(ctx, s.sessionKey(a.MachineID, a.SessionID))...)
+	}
+	if t.PlanID != "" && len(place.Named) == 0 {
+		if plan, err := s.loadPlan(ctx, t.PlanID); err == nil {
+			for _, task := range plan.Tasks {
+				if task.TodoID == t.ID {
+					place.Named = append(place.Named, task.StandingRepos...)
+				}
+			}
+		}
+	}
+	place.Texts = []string{t.Title}
+	if t.Supervision != nil {
+		place.Texts = append(place.Texts, t.Supervision.DoneWhen...)
+	}
+	return place
+}
+
+// rulesFirst puts the owner's rules of work at place before prompt, the first message of a new Agent on machine, and
+// returns what records that the Agent got them.
+func (s *Service) rulesFirst(ctx context.Context, machine, prompt string, place knowledge.Place) (string, func(session string)) {
+	if s.isWorkMachine(machine) {
+		return prompt, func(string) {}
+	}
+	prompt, told := s.knowledge.First(ctx, prompt, place)
+	return prompt, func(session string) { told(s.sessionKey(machine, session)) }
+}
+
+// tellRules is params of a message to a session behind what its Agent is to hear of the owner's rules, and what records
+// that it heard once the message arrived (nil: nothing to record). Every message goes this way (call), so a change
+// reaches an Agent with whatever is said to it next. Main sees a task's rules in todo_get instead.
+func (s *Service) tellRules(ctx context.Context, device, method string, params any) (any, func()) {
+	p, ok := params.(map[string]any)
+	idKey, textKey := "session_id", "text"
+	switch {
+	case !ok:
+		return params, nil
+	case method == DeviceSessionSend || method == DeviceSessionSendOnce:
+	case method == DeviceSessionStart && p["resume_session_id"] != nil:
+		idKey, textKey = "resume_session_id", "prompt"
+	default:
+		return params, nil
+	}
+	id, _ := p[idKey].(string)
+	text, _ := p[textKey].(string)
+	if id == "" || text == "" || id == s.settings(ctx).Main || s.isWorkMachine(device) {
+		return params, nil
+	}
+	said, told := s.knowledge.Message(ctx, s.sessionKey(device, id), text, func() (knowledge.Place, bool) {
+		t, ok := s.openTodoOfAgent(s.canonical(device), id)
+		if !ok {
+			return knowledge.Place{}, false
+		}
+		place := s.todoPlace(ctx, t)
+		for _, a := range t.Agents {
+			if s.sessionKey(a.MachineID, a.SessionID) == s.sessionKey(device, id) {
+				place.Origin = s.folderOrigin(a.MachineID, a.Cwd)
+			}
+		}
+		return place, true
+	})
+	if said == text {
+		return params, told
+	}
+	p = maps.Clone(p) // the caller's message stays as it wrote it, so that a retry does not say the rules twice
+	p[textKey] = said
+	return p, told
+}
+
+// inputDelivered reports that a node's answer to a message says it reached the session: not held for an interaction, not
+// expired, not unknown.
+func inputDelivered(res json.RawMessage) bool {
+	var r agentSendReply
+	_ = json.Unmarshal(res, &r)
+	return !r.InteractionHeld && r.Input.State != proto.InputHeld && r.Input.State != proto.InputExpired &&
+		r.Input.State != proto.InputUnconfirmed
 }

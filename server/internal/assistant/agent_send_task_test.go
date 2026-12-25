@@ -1134,7 +1134,7 @@ func TestAgentSendRepeatsTheAgentsOwnTodoAsAPlainMessage(t *testing.T) {
 		{"title", map[string]any{"todo_id": todo.ID, "title": "Something else"}, "task.title"},
 		{"part_of", map[string]any{"todo_id": todo.ID, "part_of": other.ID}, "task.part_of"},
 		{"replace_leader", map[string]any{"todo_id": todo.ID, "replace_leader": "box/work0001"}, "task.replace_leader"},
-		{"supervisor", map[string]any{"todo_id": todo.ID, "supervisor": true}, "task.supervisor conflicts"},
+		{"supervisor", map[string]any{"todo_id": todo.ID, "supervisor": true}, "has no supervisor Agent"},
 		{"bad check_in", map[string]any{"todo_id": todo.ID, "check_in": "whenever"}, "task.check_in"},
 		{"another to-do", map[string]any{"todo_id": other.ID, "title": "Other work", "done_when": []string{"done"}}, "does not move to to-do " + other.ID},
 	} {
@@ -1153,7 +1153,7 @@ func TestAgentSendRepeatsTheAgentsOwnTodoAsAPlainMessage(t *testing.T) {
 	conflict, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "work0001", "text": "Keep going",
 		"task": map[string]any{"todo_id": todo.ID, "supervisor": true}})
 	if r := workReceipt(t, "agent_send", conflict); err == nil || r.ErrorCode != proto.WorkErrorSupervision ||
-		!strings.Contains(r.Reason, "task.supervisor conflicts") || r.Delivery != "" || r.InputID != "" || r.TodoID != "" {
+		!strings.Contains(r.Reason, "has no supervisor Agent") || r.Delivery != "" || r.InputID != "" || r.TodoID != "" {
 		t.Fatalf("a supervision conflict's receipt: %+v (%v)", r, err)
 	}
 

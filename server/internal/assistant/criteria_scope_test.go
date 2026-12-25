@@ -190,7 +190,7 @@ func TestTaskLeaderChecksByNumberAndScopeOperations(t *testing.T) {
 	if res := leaderCall(s, "task_review", acceptByNumbers(w.ID, 2)); !res.IsError || todoNow(s, w.ID).DoneAt != nil {
 		t.Fatalf("an incomplete review: %+v", res)
 	}
-	if res := leaderCall(s, "task_review", acceptByNumbers(w.ID, 2, 1)); res.IsError || !todoNow(s, w.ID).AwaitingMain() {
+	if res := leaderCall(s, "task_review", acceptByNumbers(w.ID, 2, 1)); res.IsError || todoNow(s, w.ID).DoneBy != "review" {
 		t.Fatalf("accept by number: %+v", res)
 	}
 }

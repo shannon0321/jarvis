@@ -1,32 +1,27 @@
 // The alert sheet's section for a computer whose Persona is not the hub's build, or whose last update failed (#8037):
-// both builds side by side and how far apart they are, why it matters, how many Agents are working (an update waits
-// for them); Redeploy behind a confirmation, then a stepper the machine's pushed `deploy_phase` drives (waiting for
-// idle → transferring → staged → restarting → confirming → done) ending in the build the node reports, or the error and Try
-// again. Where the hub cannot update it (`can_deploy` false), the hub's reason instead.
+// both builds side by side and how far apart they are, why it matters; Redeploy, then a stepper the machine's pushed
+// `deploy_phase` drives, ending in the build the node reports, or the error and Try again. An update interrupts no Agent,
+// so nothing is asked first. Where the hub cannot update it (`can_deploy` false), the hub's reason instead.
 import { useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
-import { stateOf } from "../../lib/format";
 import { buildGap, buildTime, gapText } from "../../lib/machine-alerts";
 import { useStore } from "../../lib/store";
-import type { Machine, Session } from "../../lib/types";
-import { Button, Dialog } from "../../ui/atoms";
+import type { Machine } from "../../lib/types";
+import { Button } from "../../ui/atoms";
 import { Steps } from "../../ui/Steps";
 import { useDeploy } from "./MachineDeploy";
 import { SheetPart } from "./AlertParts";
 
-const STEPS = ["waiting_idle", "transferring", "pending_reload", "restarting", "confirming", "done"] as const;
-type Step = (typeof STEPS)[number];
+const STEPS = ["transferring", "pending_reload", "confirming", "done"] as const;
+/** The step each phase stands at: what a node without the staged update does first or instead shares one with it. */
+const AT: Record<NonNullable<Machine["deploy_phase"]>, number> = { waiting_idle: 0, transferring: 0, pending_reload: 1, restarting: 1, confirming: 2 };
 
-const stepLabel = (s: Step): string => {
+const stepLabel = (s: (typeof STEPS)[number]): string => {
   switch (s) {
-    case "waiting_idle":
-      return t("lib-machine-deploy.waiting_idle");
     case "transferring":
       return t("lib-machine-deploy.transferring");
     case "pending_reload":
-      return t("machines-alerts.pending_reload");
-    case "restarting":
-      return t("lib-machine-deploy.restarting");
+      return t("lib-machine-deploy.pending_reload");
     case "confirming":
       return t("lib-machine-deploy.confirming");
     default:
@@ -44,28 +39,26 @@ export interface DeployProgress {
  *  updating since), the furthest step seen, and the machine as pushed now. */
 function deployProgress(m: Machine, started: boolean, sawBusy: boolean, furthest: number, requesting: boolean, refused: string): DeployProgress {
   const busy = !!(m.deploying || m.deploy_phase);
-  if (busy) return { step: m.deploy_phase ? STEPS.indexOf(m.deploy_phase) : Math.max(0, furthest), outcome: "running" };
+  if (busy) return { step: m.deploy_phase ? AT[m.deploy_phase] : furthest, outcome: "running" };
   if (!started) return { step: 0, outcome: "idle" };
   if (requesting) return { step: 0, outcome: "running" };
-  if (refused) return { step: Math.max(0, furthest), outcome: "failed" };
-  if (sawBusy && m.deploy_error) return { step: Math.max(0, furthest), outcome: "failed" };
+  if (refused) return { step: furthest, outcome: "failed" };
+  if (sawBusy && m.deploy_error) return { step: furthest, outcome: "failed" };
   if (!m.node_mismatch && !m.deploy_error && m.online) return { step: STEPS.length - 1, outcome: "done" };
-  if (sawBusy && m.node_mismatch) return { step: Math.max(0, furthest), outcome: "failed" };
+  if (sawBusy && m.node_mismatch) return { step: furthest, outcome: "failed" };
   return { step: 0, outcome: "running" };
 }
 
-export function DeploySection({ machine, agents }: { machine: Machine; agents: readonly Session[] }) {
+export function DeploySection({ machine }: { machine: Machine }) {
   const hubVersion = useStore((s) => s.version);
   const { deployment, pending, deploy, error } = useDeploy(machine);
-  const [asking, setAsking] = useState(false);
   const [started, setStarted] = useState(false);
   const sawBusy = useRef(false);
   const furthest = useRef(0);
   const busy = !!(machine.deploying || machine.deploy_phase);
   if (busy && started) sawBusy.current = true;
-  if (machine.deploy_phase) furthest.current = Math.max(furthest.current, STEPS.indexOf(machine.deploy_phase));
+  if (machine.deploy_phase) furthest.current = Math.max(furthest.current, AT[machine.deploy_phase]);
   const progress = deployProgress(machine, started || busy, sawBusy.current || busy, furthest.current, pending, error);
-  const working = machine.deploy_active_agents ?? agents.filter((s) => stateOf(s) === "working").length;
   const nodeVersion = machine.node_version;
   const gap = buildGap(hubVersion, nodeVersion);
   // a stepper already under way (another device pressed it) shows as well
@@ -77,7 +70,6 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
   }, [busy, started]);
 
   const run = async () => {
-    setAsking(false);
     sawBusy.current = false;
     furthest.current = 0;
     setStarted(true);
@@ -101,18 +93,11 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
         {machine.deploy_error && progress.outcome !== "running" && <p className="mt-1 break-words text-meta text-red" data-testid="deploy-error">{t("lib-machine-deploy.last_failed", { error: machine.deploy_error })}</p>}
       </SheetPart>
       <SheetPart part="why">
-        {progress.outcome === "done" ? (
-          <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.mismatch_resolved")}</p>
-        ) : (
-          <>
-            <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.mismatch_why")}</p>
-            <p className="mt-1 text-meta text-ink-2" data-testid="working-count">{working ? t("machines-alerts.mismatch_working", { count: working }) : t("machines-alerts.mismatch_none_working")}</p>
-          </>
-        )}
+        <p className="text-meta leading-relaxed text-ink-2">{progress.outcome === "done" ? t("machines-alerts.mismatch_resolved") : t("machines-alerts.mismatch_why")}</p>
       </SheetPart>
       <SheetPart part="do">
         {progress.outcome !== "idle" && <Steps steps={STEPS.map((s) => ({ key: s, label: stepLabel(s) }))} step={progress.step} outcome={progress.outcome} label={t("machines-alerts.stepper_label")} testId="deploy-stepper" />}
-        {machine.deploy_phase === "pending_reload" && <p className="mt-2 text-meta text-ink-2" role="status">{t("machines-alerts.pending_reload_message")}</p>}
+        {busy && <p className="mt-2 text-meta text-ink-2" role="status">{deployment.message}</p>}
         {progress.outcome === "done" && <p className="mt-2 text-meta text-green" role="status" data-testid="deploy-done">{t("machines-alerts.deploy_done", { build: nodeVersion || "—" })}</p>}
         {progress.outcome === "failed" && (
           <p className="mt-2 break-words text-meta text-red" role="alert" data-testid="deploy-failed">
@@ -123,31 +108,13 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
           <p className="text-meta leading-relaxed text-ink-2" data-testid="deploy-reason">{deployment.reason}</p>
         ) : progress.outcome !== "running" && progress.outcome !== "done" ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button tone="primary" icon="retry" disabled={!deployment.canDeploy} title={deployment.reason || undefined} onClick={() => setAsking(true)} testId="redeploy">
+            <Button tone="primary" icon="retry" disabled={!deployment.canDeploy} title={deployment.reason || undefined} onClick={() => void run()} testId="redeploy">
               {progress.outcome === "failed" ? t("machines-alerts.try_again") : t("lib-machine-deploy.redeploy")}
             </Button>
             {deployment.reason && <span className="text-submeta text-ink-3">{deployment.reason}</span>}
           </div>
         ) : null}
       </SheetPart>
-      <Dialog
-        open={asking}
-        onClose={() => setAsking(false)}
-        title={t("machines-alerts.redeploy_confirm_title", { machine: machine.name })}
-        footer={
-          <>
-            <Button tone="quiet" onClick={() => setAsking(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button tone="primary" onClick={() => void run()} testId="redeploy-confirm">
-              {t("lib-machine-deploy.redeploy")}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.redeploy_confirm_body", { machine: machine.name })}</p>
-        <p className="mt-2 text-meta leading-relaxed text-ink-2">{working ? t("machines-alerts.redeploy_confirm_working", { count: working }) : t("machines-alerts.redeploy_confirm_idle")}</p>
-      </Dialog>
     </>
   );
 }

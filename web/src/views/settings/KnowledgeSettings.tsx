@@ -5,6 +5,7 @@ import { readKnowledgeStore } from "../../lib/knowledge-store";
 import { prefillPersona } from "../../lib/outbox";
 import type { KnowledgeStoreStatus } from "../../lib/types";
 import { Button } from "../../ui/atoms";
+import { KnowledgeRules } from "./KnowledgeRules";
 import { Group, Row } from "./SettingsParts";
 
 function syncLabel(status: string): string {
@@ -45,26 +46,30 @@ export function KnowledgeSettings() {
   const mode = state?.mode === "remote" ? t("knowledge-settings.remote") : state?.mounted ? t("knowledge-settings.local") : t("knowledge-settings.unmounted");
 
   return (
-    <Group title={t("knowledge-settings.title")} anchor="knowledge-store">
-      {loadError && <Row label={loadError}>
-        <Button tone="quiet" onClick={() => { setLoadError(""); setRetry((n) => n + 1); }}>
-          {t("knowledge-settings.reload")}
-        </Button>
-      </Row>}
-      {state && <>
-        <Row label={t("knowledge-settings.mode")}>{mode}</Row>
-        {state.mounted && <>
-          <Row label={t("knowledge-settings.branch")} mono>{state.branch}</Row>
-          <Row label={t("knowledge-settings.sync")}>{syncLabel(state.sync)}</Row>
-          <Row label={t("knowledge-settings.documents")}>{state.documents}</Row>
-          <Row label={t("knowledge-settings.chunks")}>{state.chunks}</Row>
-        </>}
-        <div className="flex justify-end px-4 py-2.5">
-          <Button tone="quiet" icon="chat" onClick={() => void prefillPersona(t("knowledge-settings.ask_text", { state: [mode, state.mounted && state.branch].filter(Boolean).join(" · ") }))}>
-            {t("knowledge-settings.ask")}
+    <>
+      <Group title={t("knowledge-settings.title")} anchor="knowledge-store">
+        {loadError && <Row label={loadError}>
+          <Button tone="quiet" onClick={() => { setLoadError(""); setRetry((n) => n + 1); }}>
+            {t("knowledge-settings.reload")}
           </Button>
-        </div>
-      </>}
-    </Group>
+        </Row>}
+        {state && <>
+          <Row label={t("knowledge-settings.mode")}>{mode}</Row>
+          {state.mounted && <>
+            <Row label={t("knowledge-settings.branch")} mono>{state.branch}</Row>
+            <Row label={t("knowledge-settings.sync")}>{syncLabel(state.sync)}</Row>
+            <Row label={t("knowledge-settings.documents")}>{state.documents}</Row>
+            <Row label={t("knowledge-settings.chunks")}>{state.chunks}</Row>
+          </>}
+          <div className="flex justify-end px-4 py-2.5">
+            <Button tone="quiet" icon="chat" onClick={() => void prefillPersona(t("knowledge-settings.ask_text", { state: [mode, state.mounted && state.branch].filter(Boolean).join(" · ") }))}>
+              {t("knowledge-settings.ask")}
+            </Button>
+          </div>
+        </>}
+      </Group>
+      {/* Below the store: it is read after the store's state, and nothing above it may move. */}
+      {state?.mounted && <KnowledgeRules />}
+    </>
   );
 }

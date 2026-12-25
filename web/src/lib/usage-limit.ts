@@ -21,16 +21,6 @@ function resetIso(s: Session): string | undefined {
   return iso;
 }
 
-/** The CLI said it goes on by itself, or the hub scheduled this limit's continuation.
- *  A wake counts only with the limit's own resets_at (the hub's limitTakenUp): another wait's wake_at does not. */
-function usageLimitContinues(s: Session): boolean {
-  if (s.turn_error_resumes) return true;
-  const w = s.work;
-  return Boolean(
-    w?.phase === "blocked" && w.resets_at && w.wake_at && Number.isFinite(Date.parse(w.resets_at)) && Number.isFinite(Date.parse(w.wake_at)),
-  );
-}
-
 /** Stopped on a subscription usage limit whose reset is still ahead, or not known.
  *  A known reset more than the grace ago is over: the turn reads as interrupted again. */
 export function usageLimitAgent(s?: Session, now = Date.now()): boolean {
@@ -54,12 +44,10 @@ export function usageLimitClock(iso: string, now = Date.now()): string {
 /** When the limit that stopped an Agent is over; "" where none did, or where that is not known. */
 export const usageLimitBack = (s: Session, now = Date.now()) => usageLimitAgent(s, now) ? usageLimitClock(resetIso(s) ?? "", now) : "";
 
-/** The line for the lists and the chat. Undefined when this is not a usage-limit wait, so callers keep today's interrupted text. */
+/** The line for the lists and the chat, as a task that waits for it has it too (lib/waits.ts). Undefined when this is not a usage-limit
+ *  wait, so callers keep today's interrupted text. */
 export function usageLimitLabel(s?: Session, now = Date.now()): string | undefined {
   if (!s || !usageLimitAgent(s, now)) return undefined;
-  const iso = resetIso(s);
-  const time = iso ? usageLimitClock(iso, now) : "";
-  const goesOn = usageLimitContinues(s);
-  if (!time) return t(goesOn ? "lib-usage-limit.resumes_later" : "lib-usage-limit.short");
-  return t(goesOn ? "lib-usage-limit.resumes" : "lib-usage-limit.resets", { time });
+  const time = usageLimitBack(s, now);
+  return time ? t("lib-usage-limit.resumes", { time }) : t("lib-usage-limit.short");
 }

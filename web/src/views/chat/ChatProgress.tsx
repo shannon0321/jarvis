@@ -4,13 +4,14 @@ import { openBackgroundPanel } from "../../lib/background-panel";
 import type { backgroundTurn } from "../../lib/background-work";
 import { isAgentRole, type ConversationRole } from "../../lib/conversation-role";
 import { jumpLabel } from "../../lib/disclosure";
-import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
 import { isRoundLine, type ChatLine } from "../../lib/timeline-types";
 import type { Session } from "../../lib/types";
+import { stateName } from "../../lib/state-labels";
+import { waitLine, waitOf } from "../../lib/waits";
 import { planProgress, tsMs } from "../../lib/work-groups";
 import { backgroundLine, workflowCounts } from "../../lib/workflows";
-import { Loading } from "../../ui/atoms";
+import { Loading, useNow } from "../../ui/atoms";
 import { PlanPill } from "./PlanCard";
 import { JumpPill } from "./ChatTimelinePills";
 import { LiveWorkLine, useHelpers, useOpenHelpers, WorkElapsed } from "./WorkGroup";
@@ -33,23 +34,23 @@ export function CompactionProgress({ startedAt }: { startedAt: string }) {
 }
 
 /** What goes on after a turn is over, in the shape and at the place of the turn's own live line: a workflow, its subagents, a
- *  command, or a wait, whose mark stands still. The time is that work's, where it is known. */
+ *  command, or a wait, whose mark is the clock every wait has. The time is that work's, where it is known; a wait says its own. */
 export function BackgroundProgress({ mid, sid, session, work, turnStart }: { mid: string; sid: string; session: Session; work: NonNullable<ReturnType<typeof backgroundTurn>>; turnStart?: string }) {
   const helpers = useHelpers(mid, sid, turnStart, work.kind === "subtasks");
   const openHelpers = useOpenHelpers(mid, sid, helpers?.helpers);
   const { embedded } = useChatContext();
-  const flow = work.kind === "workflow" ? backgroundLine(session) : null;
+  const flow = work.kind === "workflow" ? backgroundLine(session) : null, waits = work.kind === "waiting", now = useNow(60_000, waits), wait = waits ? waitOf(session) : undefined;
   // a command, a wait's and a workflow lead where listed subagents do; a chat drawn inside a panel keeps that panel
   const listed = !embedded && Boolean(flow || session.background?.length);
   const open = helpers ? openHelpers : listed ? () => openBackgroundPanel(mid, sid, flow?.run.task_id) : undefined;
   const words = helpers?.text ?? (flow
     ? [t("chat-runningstatusbar.background_workflow"), flow.run.phase, Boolean(flow.run.agents_started) && workflowCounts(flow.run), flow.more > 0 && t("chat-runningstatusbar.more_workflows", { count: flow.more })]
-    : [work.kind === "waiting" ? work.line?.what || stateName("bg_waiting") : t("chat-runningstatusbar.background_task"), work.kind === "command" && work.line?.what,
-      work.line && work.line.more > 0 && t("chat-runningstatusbar.more_waits", { count: work.line.more })]).filter(Boolean).join(" · ");
+    : waits ? [waitLine(wait, now) || stateName("waiting"), Boolean(wait?.more) && t("chat-runningstatusbar.more_waits", { count: wait!.more! })]
+      : [t("chat-runningstatusbar.background_task"), work.line?.what, work.line && work.line.more > 0 && t("chat-runningstatusbar.more_waits", { count: work.line.more })]).filter(Boolean).join(" · ");
   const since = tsMs(flow?.since ?? work.line?.since) ?? 0;
   return (
     <div data-background-work={work.kind} className="flex w-full min-w-0 flex-col">
-      <LiveWorkLine words={words} since={since > 0 ? since : undefined} quiet={work.kind === "waiting" || helpers?.quiet} onOpen={open} />
+      <LiveWorkLine words={words} since={since > 0 ? since : undefined} quiet={helpers?.quiet} waits={waits} onOpen={open} />
     </div>
   );
 }

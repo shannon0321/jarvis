@@ -25,5 +25,70 @@
         "/mounted": true
       }
     }
+  },
+  {
+    "name": "knowledge_rules",
+    "description": "The owner's standing rules, in force and ended, as Settings lists them.",
+    "source": [
+      "server/internal/assistantwire/knowledge.go"
+    ],
+    "derived": true,
+    "decoder": "knowledge_rules",
+    "input": {
+      "rules": [
+        {
+          "page": "knowledge/entities/decisions/example-rule.md",
+          "rule": "Delete before you add.",
+          "applies_to": "global",
+          "since": "2026-01-02",
+          "quotes": [
+            "“delete before you add”"
+          ]
+        }
+      ],
+      "ended": [
+        {
+          "page": "knowledge/entities/decisions/example-repo-rule.md",
+          "rule": "Keep the sidebar grouped.",
+          "applies_to": "repo:example",
+          "since": "2026-01-01",
+          "until": "2026-01-31"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/ended/0/until": "2026-01-31",
+        "/rules/0/applies_to": "global"
+      }
+    }
+  },
+  {
+    "name": "knowledge_page",
+    "description": "A single knowledge page opened by its logical ref, without repository or filesystem paths.",
+    "source": [
+      "server/internal/assistantwire/knowledge.go"
+    ],
+    "derived": true,
+    "decoder": "knowledge_page",
+    "input": {
+      "ref": "qa:example-memory",
+      "title": "Example memory",
+      "summary": "示例摘要 Example summary.",
+      "domain": "tooling",
+      "category": "问答记忆",
+      "kind": "qa",
+      "last_confirmed": "2026-01-02",
+      "text": "# Example memory\n\nBody.\n"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/category": "问答记忆",
+        "/kind": "qa",
+        "/ref": "qa:example-memory"
+      }
+    }
   }
 ]

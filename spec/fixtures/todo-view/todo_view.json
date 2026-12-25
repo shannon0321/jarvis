@@ -844,6 +844,12 @@
           "gate": {
             "summary": "Waiting for the venue to confirm by mail",
             "until": "2026-11-11T09:00:00Z"
+          },
+          "wait": {
+            "kind": "outside",
+            "what": "Waiting for the venue to confirm by mail",
+            "until": "2026-11-11T09:00:00Z",
+            "since": "2026-11-09T15:00:00Z"
           }
         }
       }
@@ -1225,6 +1231,11 @@
           "rank": 0,
           "gate": {
             "link": "https://github.com/example/booking/pull/77"
+          },
+          "wait": {
+            "kind": "outside",
+            "what": "PR #77",
+            "since": "2026-11-10T10:00:00Z"
           }
         }
       }
@@ -1453,6 +1464,10 @@
           "next_actor": "external",
           "gate": {
             "link": "https://github.com/example/booking/pull/42"
+          },
+          "wait": {
+            "kind": "outside",
+            "what": "PR #42"
           }
         }
       }
@@ -1500,7 +1515,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T14:00:00Z"
+            "turn_error_resets_at": "2026-11-10T14:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T14:00:00Z",
+              "since": "2026-11-10T11:00:00Z"
+            }
           }
         ]
       },
@@ -1519,7 +1539,12 @@
           "since": "2026-11-10T11:00:00Z",
           "next_change_at": "2026-11-10T14:10:00Z",
           "rank": 0,
-          "next_actor": "system"
+          "next_actor": "system",
+          "wait": {
+            "kind": "model",
+            "until": "2026-11-10T14:00:00Z",
+            "since": "2026-11-10T11:00:00Z"
+          }
         }
       }
     },
@@ -2213,6 +2238,12 @@
           "gate": {
             "summary": "Waiting for the group to send their dinner choices",
             "until": "2026-11-12T09:00:00Z"
+          },
+          "wait": {
+            "kind": "outside",
+            "what": "Waiting for the group to send their dinner choices",
+            "until": "2026-11-12T09:00:00Z",
+            "since": "2026-11-09T15:00:00Z"
           }
         }
       }
@@ -2321,6 +2352,13 @@
             "until": "2026-11-11T09:00:00Z",
             "count": 3,
             "watched": true
+          },
+          "wait": {
+            "kind": "outside",
+            "who": "Finance team",
+            "what": "Refund payout",
+            "until": "2026-11-11T09:00:00Z",
+            "since": "2026-11-09T15:00:00Z"
           }
         }
       }
@@ -2713,7 +2751,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T14:00:00Z"
+            "turn_error_resets_at": "2026-11-10T14:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T14:00:00Z",
+              "since": "2026-11-10T11:00:00Z"
+            }
           },
           {
             "machine_id": "m1",
@@ -2825,7 +2868,7 @@
     },
     {
       "name": "finished_with_a_limited_run",
-      "description": "One run finished a turn nobody has seen, another stopped after it on a usage limit that resets at 14:00: Just finished, and next_change_at is the limit ending, when the stopped run reads as cut off and the to-do needs the owner, though the row says nothing of the limit now.",
+      "description": "Two runs: one finished a turn nobody has seen, the other stopped on a usage limit that resets at 14:00. The work goes on by itself then, so the to-do waits for that and is not finished. Ten minutes past the reset the limited run reads as cut off and the to-do needs the owner, which next_change_at names.",
       "source": [
         "docs/assistant/todo-status-sop.md 6.3 rows 2, 9 and 10",
         "docs/assistant/todo-status-sop.md 3.4 \"Rows never move under a finger\""
@@ -2885,25 +2928,36 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T14:00:00Z"
+            "turn_error_resets_at": "2026-11-10T14:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T14:00:00Z",
+              "since": "2026-11-10T11:40:00Z"
+            }
           }
         ]
       },
       "expected": {
         "view": {
-          "phase": "ready",
-          "section": "just_finished",
-          "reason": "finished_unseen",
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "usage_limit",
           "line": {
-            "key": "finished",
+            "key": "usage_limit",
             "args": {
-              "run": "Bus transfer"
+              "run": "Taxi transfer",
+              "resets_at": "2026-11-10T14:00:00Z"
             }
           },
-          "since": "2026-11-10T11:20:00Z",
+          "since": "2026-11-10T11:40:00Z",
           "next_change_at": "2026-11-10T14:10:00Z",
           "rank": 0,
-          "next_actor": "main"
+          "next_actor": "system",
+          "wait": {
+            "kind": "model",
+            "until": "2026-11-10T14:00:00Z",
+            "since": "2026-11-10T11:40:00Z"
+          }
         }
       }
     },
@@ -3001,6 +3055,13 @@
               "turn_at": "2026-11-10T11:20:00Z",
               "at": "2026-11-10T11:20:20Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "agent",
+              "who": "Hotel search",
+              "what": "The hotel search finishes",
+              "until": "2026-11-10T12:20:00Z",
+              "since": "2026-11-10T11:20:00Z"
             }
           }
         ]
@@ -3019,7 +3080,14 @@
           },
           "since": "2026-11-10T11:20:00Z",
           "rank": 0,
-          "next_actor": "external"
+          "next_actor": "external",
+          "wait": {
+            "kind": "agent",
+            "who": "Hotel search",
+            "what": "The hotel search finishes",
+            "until": "2026-11-10T12:20:00Z",
+            "since": "2026-11-10T11:20:00Z"
+          }
         }
       }
     },
@@ -3078,6 +3146,12 @@
               "turn_at": "2026-11-10T11:40:00Z",
               "at": "2026-11-10T11:40:15Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "The deploy finishes",
+              "until": "2026-11-10T12:10:00Z",
+              "since": "2026-11-10T11:40:00Z"
             }
           }
         ]
@@ -3096,13 +3170,19 @@
           },
           "since": "2026-11-10T11:40:00Z",
           "rank": 0,
-          "next_actor": "external"
+          "next_actor": "external",
+          "wait": {
+            "kind": "outside",
+            "what": "The deploy finishes",
+            "until": "2026-11-10T12:10:00Z",
+            "since": "2026-11-10T11:40:00Z"
+          }
         }
       }
     },
     {
-      "name": "transient_retry_stays_background",
-      "description": "The model service failed for a moment and the hub sends \"Continue\" at 12:00:10 by itself. The session keeps its turn_error meanwhile, but the run is not cut off while the retry is on its way: Working, in the background, not Needs you and not Waiting. Should the retry not go out, the hub drops its wake from the list 5 minutes after it was due and the run reads as cut off, which next_change_at names.",
+      "name": "transient_retry_waits_for_the_model",
+      "description": "The model service failed for a moment and the hub sends \"Continue\" at 12:00:10 by itself. The session keeps its turn_error meanwhile, but the run is not cut off while the retry is on its way: nobody is at it, and what it waits for is known, so Waiting. Should the retry not go out, the hub drops its wake from the list 5 minutes after it was due and the run reads as cut off, which next_change_at names.",
       "source": [
         "docs/assistant/todo-status-sop.md 6.3 row 5",
         "docs/assistant/agent-work.md \"Transient errors: automatic continuation\"",
@@ -3156,14 +3236,20 @@
               "turn_at": "2026-11-10T11:59:40Z",
               "at": "2026-11-10T11:59:40Z",
               "by": "rule"
+            },
+            "wait": {
+              "kind": "model",
+              "what": "The model service failed for a moment; continuing",
+              "until": "2026-11-10T12:00:10Z",
+              "since": "2026-11-10T11:59:40Z"
             }
           }
         ]
       },
       "expected": {
         "view": {
-          "phase": "working",
-          "section": "working",
+          "phase": "waiting",
+          "section": "waiting",
           "reason": "background",
           "line": {
             "key": "background",
@@ -3174,7 +3260,13 @@
           "since": "2026-11-10T11:59:40Z",
           "next_change_at": "2026-11-10T12:05:10Z",
           "rank": 0,
-          "next_actor": "system"
+          "next_actor": "system",
+          "wait": {
+            "kind": "model",
+            "what": "The model service failed for a moment; continuing",
+            "until": "2026-11-10T12:00:10Z",
+            "since": "2026-11-10T11:59:40Z"
+          }
         }
       }
     },
@@ -3244,6 +3336,13 @@
               "turn_at": "2026-11-10T11:30:00Z",
               "at": "2026-11-10T11:30:20Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "agent",
+              "who": "Opening hours",
+              "what": "Opening hours finishes",
+              "until": "2026-11-10T12:30:00Z",
+              "since": "2026-11-10T11:30:00Z"
             }
           },
           {
@@ -3343,6 +3442,12 @@
               "turn_at": "2026-11-10T11:30:00Z",
               "at": "2026-11-10T11:30:15Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "Bookings open",
+              "until": "2026-11-10T12:30:00Z",
+              "since": "2026-11-10T11:30:00Z"
             }
           },
           {
@@ -3356,7 +3461,12 @@
             "pending_interactions": 0,
             "turn_error": "You've hit your usage limit",
             "turn_error_kind": "usage_limit",
-            "turn_error_resets_at": "2026-11-10T14:00:00Z"
+            "turn_error_resets_at": "2026-11-10T14:00:00Z",
+            "wait": {
+              "kind": "model",
+              "until": "2026-11-10T14:00:00Z",
+              "since": "2026-11-10T11:00:00Z"
+            }
           }
         ]
       },
@@ -3375,13 +3485,18 @@
           "since": "2026-11-10T11:00:00Z",
           "next_change_at": "2026-11-10T14:10:00Z",
           "rank": 0,
-          "next_actor": "system"
+          "next_actor": "system",
+          "wait": {
+            "kind": "model",
+            "until": "2026-11-10T14:00:00Z",
+            "since": "2026-11-10T11:00:00Z"
+          }
         }
       }
     },
     {
-      "name": "loop_stays_background",
-      "description": "The run drives a /loop and its turn ended between two ticks. The hub writes that as a wait on an outside event with nothing named (no wait, no agent): one the run ends by itself, so the hub sends nothing. Working, in the background, not Waiting on an outside event.",
+      "name": "loop_waits_for_its_timer",
+      "description": "The run drives a /loop and its turn ended between two ticks: it wakes itself at 12:30. Nobody is at work meanwhile and what brings it on is known: Waiting, for its own timer. Five minutes past its time a timer that woke nobody counts no more, which next_change_at names.",
       "source": [
         "docs/assistant/todo-status-sop.md 6.3 row 5",
         "docs/assistant/agent-work.md \"Rules first, then the model\"",
@@ -3436,30 +3551,37 @@
               "turn_at": "2026-11-10T11:30:00Z",
               "at": "2026-11-10T11:30:05Z",
               "by": "rule"
+            },
+            "wait": {
+              "kind": "timer",
+              "what": "Check the ticket page",
+              "until": "2026-11-10T12:30:00Z",
+              "since": "2026-11-10T11:30:00Z"
             }
           }
         ]
       },
       "expected": {
         "view": {
-          "phase": "working",
-          "section": "working",
-          "reason": "background",
-          "line": {
-            "key": "background",
-            "args": {
-              "run": "Concert tickets"
-            }
-          },
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "timer",
           "since": "2026-11-10T11:30:00Z",
           "rank": 0,
-          "next_actor": "system"
+          "next_actor": "system",
+          "next_change_at": "2026-11-10T12:35:00Z",
+          "wait": {
+            "kind": "timer",
+            "what": "Check the ticket page",
+            "until": "2026-11-10T12:30:00Z",
+            "since": "2026-11-10T11:30:00Z"
+          }
         }
       }
     },
     {
       "name": "run_waits_unseen_without_wake",
-      "description": "The run's turn ended blocked on a named outside event, but the hub's wake switch is off, so it schedules no wake and leaves the turn unread (only a wait the hub or the run ends by itself makes a turn idle). Unread comes first: Just finished until the owner sees the run, then Waiting for someone else.",
+      "description": "The run's turn ended blocked on a named outside event, but the hub's wake switch is off, so it schedules no wake and leaves the turn unread. What it waits for is known all the same: Waiting for someone else, seen or not.",
       "source": [
         "docs/assistant/todo-status-sop.md 6.3 rows 9 and 10",
         "docs/assistant/agent-work.md \"Switches (requested 2026-11-05: all off by default)\"",
@@ -3509,24 +3631,35 @@
               "turn_at": "2026-11-10T11:30:00Z",
               "at": "2026-11-10T11:30:15Z",
               "by": "model"
+            },
+            "wait": {
+              "kind": "outside",
+              "what": "The summer timetable is published",
+              "since": "2026-11-10T11:30:00Z"
             }
           }
         ]
       },
       "expected": {
         "view": {
-          "phase": "ready",
-          "section": "just_finished",
-          "reason": "finished_unseen",
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "someone_else",
           "line": {
-            "key": "finished",
+            "key": "run_waits",
             "args": {
-              "run": "Shuttle booking"
+              "run": "Shuttle booking",
+              "on": "external"
             }
           },
           "since": "2026-11-10T11:30:00Z",
           "rank": 0,
-          "next_actor": "main"
+          "next_actor": "external",
+          "wait": {
+            "kind": "outside",
+            "what": "The summer timetable is published",
+            "since": "2026-11-10T11:30:00Z"
+          }
         }
       }
     },
@@ -4316,8 +4449,24 @@
           "since": "2026-11-10T11:00:00Z",
           "rank": 0,
           "next_actor": "system",
-          "waiting_on": [{"id": "todo_build", "title": "Prepare artifacts", "parent": "Example build"}],
-          "unblocks": [{"id": "todo_verify", "title": "Verify publication"}]
+          "waiting_on": [
+            {
+              "id": "todo_build",
+              "title": "Prepare artifacts",
+              "parent": "Example build"
+            }
+          ],
+          "unblocks": [
+            {
+              "id": "todo_verify",
+              "title": "Verify publication"
+            }
+          ],
+          "wait": {
+            "kind": "task",
+            "what": "Prepare artifacts",
+            "since": "2026-11-10T11:00:00Z"
+          }
         }
       }
     },
@@ -4342,7 +4491,732 @@
           "since": "2026-11-10T11:00:00Z",
           "rank": 0,
           "next_actor": "main",
-          "waiting_on": [{"id": "todo_build", "title": "Prepare artifacts", "ended": true}]
+          "waiting_on": [
+            {
+              "id": "todo_build",
+              "title": "Prepare artifacts",
+              "ended": true
+            }
+          ],
+          "wait": {
+            "kind": "task",
+            "what": "Prepare artifacts",
+            "since": "2026-11-10T11:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "own_timer_unseen",
+      "description": "An Agent set a timer of 60 seconds and ended its turn 40 seconds ago; nobody has looked at it, and Main looks at the task again at 12:30. It goes on by itself at 12:00:20: Waiting, for its own timer, never finished and never at work.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t1",
+          "title": "Release the regions",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-regions",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Regions",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "next_check_at": "2026-11-10T12:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-regions",
+            "title": "Regions",
+            "agent": "agy",
+            "status": "idle",
+            "state": "unread",
+            "state_since": "2026-11-10T11:59:20Z",
+            "updated_at": "2026-11-10T11:59:20Z",
+            "completed_at": "2026-11-10T11:59:20Z",
+            "pending_interactions": 0,
+            "wait": {
+              "kind": "timer",
+              "what": "Look at the approval again",
+              "until": "2026-11-10T12:00:20Z",
+              "since": "2026-11-10T11:59:20Z"
+            },
+            "loop": {
+              "kind": "wakeup",
+              "prompt": "Look at the approval again",
+              "interval_seconds": 60,
+              "next_at": "2026-11-10T12:00:20Z"
+            },
+            "facets": {
+              "timers": [
+                {
+                  "id": "t-1",
+                  "kind": "timer",
+                  "status": "scheduled",
+                  "timer": {
+                    "next_at": "2026-11-10T12:00:20Z",
+                    "interval_s": 60,
+                    "max_runs": 1,
+                    "prompt": "Look at the approval again"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "timer",
+          "since": "2026-11-10T11:59:20Z",
+          "next_change_at": "2026-11-10T12:05:20Z",
+          "rank": 0,
+          "next_actor": "system",
+          "wait": {
+            "kind": "timer",
+            "what": "Look at the approval again",
+            "until": "2026-11-10T12:00:20Z",
+            "since": "2026-11-10T11:59:20Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "tests_run_on_beside_a_timer",
+      "description": "The turn is over, a timer is set, and the tests it started still run in the background: work under way comes first. Working, in the background, seen or not.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t2",
+          "title": "Fix the slow query",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-query",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Slow query",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "next_check_at": "2026-11-10T12:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-query",
+            "title": "Slow query",
+            "agent": "agy",
+            "status": "idle",
+            "state": "unread",
+            "state_since": "2026-11-10T11:58:00Z",
+            "updated_at": "2026-11-10T11:58:00Z",
+            "completed_at": "2026-11-10T11:58:00Z",
+            "pending_interactions": 0,
+            "background_working": true,
+            "background": [
+              {
+                "id": "b-1",
+                "kind": "shell",
+                "command": "make test",
+                "started_at": "2026-11-10T11:57:00Z"
+              }
+            ],
+            "loop": {
+              "kind": "wakeup",
+              "prompt": "Look at the approval again",
+              "interval_seconds": 60,
+              "next_at": "2026-11-10T12:05:00Z"
+            },
+            "facets": {
+              "timers": [
+                {
+                  "id": "t-1",
+                  "kind": "timer",
+                  "status": "scheduled",
+                  "timer": {
+                    "next_at": "2026-11-10T12:05:00Z",
+                    "interval_s": 60,
+                    "max_runs": 1,
+                    "prompt": "Look at the approval again"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "working",
+          "section": "working",
+          "reason": "background",
+          "line": {
+            "key": "background",
+            "args": {
+              "run": "Slow query"
+            }
+          },
+          "since": "2026-11-10T11:58:00Z",
+          "rank": 0,
+          "next_actor": "system"
+        }
+      }
+    },
+    {
+      "name": "command_only_waits",
+      "description": "The turn is over and the one command left in the background only watches CI: that is no work. Waiting, for the command, since it was started.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t3",
+          "title": "Merge the parser",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-parser",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Parser",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-parser",
+            "title": "Parser",
+            "agent": "agy",
+            "status": "idle",
+            "state": "idle",
+            "state_since": "2026-11-10T11:58:00Z",
+            "updated_at": "2026-11-10T11:58:00Z",
+            "completed_at": "2026-11-10T11:58:00Z",
+            "pending_interactions": 0,
+            "background_working": true,
+            "background_waiting": true,
+            "background": [
+              {
+                "id": "b-1",
+                "kind": "shell",
+                "command": "gh run watch 4711",
+                "started_at": "2026-11-10T11:57:00Z"
+              }
+            ],
+            "wait": {
+              "kind": "command",
+              "what": "gh run watch 4711",
+              "since": "2026-11-10T11:57:00Z"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "command",
+          "since": "2026-11-10T11:58:00Z",
+          "rank": 0,
+          "next_actor": "system",
+          "wait": {
+            "kind": "command",
+            "what": "gh run watch 4711",
+            "since": "2026-11-10T11:57:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "handed_in_with_a_timer_left",
+      "description": "The work is in and waits for its review, and a timer of the Agent's is still set: the review comes first, so it reads as finished, not as a wait.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t4",
+          "title": "Write the runbook",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-runbook",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Runbook",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "pending_review",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "pending_since": "2026-11-10T11:58:00Z",
+            "next_check_at": "2026-11-10T12:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-runbook",
+            "title": "Runbook",
+            "agent": "agy",
+            "status": "idle",
+            "state": "idle",
+            "state_since": "2026-11-10T11:58:00Z",
+            "updated_at": "2026-11-10T11:58:00Z",
+            "completed_at": "2026-11-10T11:58:00Z",
+            "pending_interactions": 0,
+            "wait": {
+              "kind": "timer",
+              "what": "again",
+              "until": "2026-11-10T12:20:00Z",
+              "since": "2026-11-10T11:58:00Z"
+            },
+            "loop": {
+              "kind": "wakeup",
+              "prompt": "again",
+              "interval_seconds": 60,
+              "next_at": "2026-11-10T12:20:00Z"
+            },
+            "facets": {
+              "timers": [
+                {
+                  "id": "t-1",
+                  "kind": "timer",
+                  "status": "scheduled",
+                  "timer": {
+                    "next_at": "2026-11-10T12:20:00Z",
+                    "interval_s": 60,
+                    "max_runs": 1,
+                    "prompt": "again"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "ready",
+          "section": "just_finished",
+          "reason": "finished_unseen",
+          "line": {
+            "key": "finished"
+          },
+          "since": "2026-11-10T11:58:00Z",
+          "rank": 0,
+          "next_actor": "main"
+        }
+      }
+    },
+    {
+      "name": "parked_beside_an_own_timer",
+      "description": "Its supervisor parked it on an approval until 12:55, and the Agent looks every minute by a timer of its own: the park says what for, and its time is the one said.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t5",
+          "title": "Roll out to the second region",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-rollout",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Rollout",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "parked",
+            "reviews": [
+              {
+                "at": "2026-11-10T11:50:00Z",
+                "verdict": "parked"
+              }
+            ],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "parked": {
+              "reason": "The release approver approves the rollout",
+              "until": "2026-11-10T12:55:00Z",
+              "waiting_on": "external_event",
+              "label": "approval",
+              "actor": "Release approver"
+            },
+            "next_check_at": "2026-11-10T12:55:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-rollout",
+            "title": "Rollout",
+            "agent": "agy",
+            "status": "idle",
+            "state": "unread",
+            "state_since": "2026-11-10T11:59:20Z",
+            "updated_at": "2026-11-10T11:59:20Z",
+            "completed_at": "2026-11-10T11:59:20Z",
+            "pending_interactions": 0,
+            "wait": {
+              "kind": "timer",
+              "what": "Look at the approval again",
+              "until": "2026-11-10T12:00:20Z",
+              "since": "2026-11-10T11:59:20Z"
+            },
+            "loop": {
+              "kind": "wakeup",
+              "prompt": "Look at the approval again",
+              "interval_seconds": 60,
+              "next_at": "2026-11-10T12:00:20Z"
+            },
+            "facets": {
+              "timers": [
+                {
+                  "id": "t-1",
+                  "kind": "timer",
+                  "status": "scheduled",
+                  "timer": {
+                    "next_at": "2026-11-10T12:00:20Z",
+                    "interval_s": 60,
+                    "max_runs": 1,
+                    "prompt": "Look at the approval again"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "parked",
+          "line": {
+            "key": "parked",
+            "args": {
+              "reason": "The release approver approves the rollout",
+              "until": "2026-11-10T12:55:00Z"
+            }
+          },
+          "since": "2026-11-10T11:50:00Z",
+          "gate": {
+            "label": "approval",
+            "summary": "The release approver approves the rollout",
+            "actor": "Release approver",
+            "until": "2026-11-10T12:55:00Z"
+          },
+          "rank": 0,
+          "next_actor": "external",
+          "wait": {
+            "kind": "outside",
+            "who": "Release approver",
+            "what": "approval",
+            "until": "2026-11-10T12:55:00Z",
+            "since": "2026-11-10T11:50:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "supervisor_looks_again",
+      "description": "The Agent stopped two minutes ago and says nothing of what comes next; Main, who supervises the task, looks at it again at 12:30. Waiting for that look: whoever has not seen the turn is not told that it is finished.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t6",
+          "title": "Tidy the settings page",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-settings",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Settings page",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "next_check_at": "2026-11-10T12:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-settings",
+            "title": "Settings page",
+            "agent": "agy",
+            "status": "idle",
+            "state": "unread",
+            "state_since": "2026-11-10T11:58:00Z",
+            "updated_at": "2026-11-10T11:58:00Z",
+            "completed_at": "2026-11-10T11:58:00Z",
+            "pending_interactions": 0
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "check_ahead",
+          "next_change_at": "2026-11-10T12:35:00Z",
+          "rank": 0,
+          "next_actor": "main",
+          "wait": {
+            "kind": "check",
+            "who": "main",
+            "until": "2026-11-10T12:30:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "a_stop_is_not_believed_at_once",
+      "description": "The same, ten seconds after the turn ended: an Agent that wakes itself ends a turn many times within one piece of work, so a stop that explains nothing counts as work until 25 seconds have passed, which next_change_at names.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t7",
+          "title": "Tidy the settings page",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-settings",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Settings page",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "next_check_at": "2026-11-10T12:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-settings",
+            "title": "Settings page",
+            "agent": "agy",
+            "status": "idle",
+            "state": "unread",
+            "state_since": "2026-11-10T11:59:50Z",
+            "updated_at": "2026-11-10T11:59:50Z",
+            "completed_at": "2026-11-10T11:59:50Z",
+            "pending_interactions": 0,
+            "last_text": "The page is tidy"
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "working",
+          "section": "working",
+          "reason": "agent_running",
+          "line": {
+            "key": "working",
+            "args": {
+              "run": "Settings page",
+              "text": "The page is tidy"
+            }
+          },
+          "since": "2026-11-10T11:59:50Z",
+          "next_change_at": "2026-11-10T12:00:15Z",
+          "rank": 0,
+          "next_actor": "system"
+        }
+      }
+    },
+    {
+      "name": "a_look_is_no_work",
+      "description": "Its supervisor Agent looks at it while the Agent that does the work is at rest: a look changes nothing about the task, which waits for that look as it did before.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"What a row waits for\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t8",
+          "title": "Sort the photo archive",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-photos",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Photo archive",
+              "agent": "agy",
+              "source": "manual"
+            },
+            {
+              "machine_id": "m1",
+              "session_id": "s-lead",
+              "linked_at": "2026-11-10T08:00:30Z",
+              "title": "Supervisor",
+              "agent": "agy",
+              "source": "leader"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "m1/s-lead",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z",
+            "next_check_at": "2026-11-10T12:01:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-photos",
+            "title": "Photo archive",
+            "agent": "agy",
+            "status": "idle",
+            "state": "idle",
+            "state_since": "2026-11-10T11:40:00Z",
+            "updated_at": "2026-11-10T11:40:00Z",
+            "completed_at": "2026-11-10T11:40:00Z",
+            "pending_interactions": 0
+          },
+          {
+            "machine_id": "m1",
+            "session_id": "s-lead",
+            "title": "Supervisor",
+            "agent": "agy",
+            "status": "working",
+            "state": "working",
+            "state_since": "2026-11-10T11:59:50Z",
+            "updated_at": "2026-11-10T11:59:58Z",
+            "pending_interactions": 0
+          }
+        ]
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "check_ahead",
+          "next_change_at": "2026-11-10T12:06:00Z",
+          "rank": 0,
+          "next_actor": "supervisor",
+          "wait": {
+            "kind": "check",
+            "who": "supervisor",
+            "until": "2026-11-10T12:01:00Z"
+          }
         }
       }
     }

@@ -140,7 +140,7 @@ func (s *Service) fillHolds(list ...*Todo) {
 		}
 	}
 	s.fleet.mu.Unlock()
-	var waits []conditions.Ref
+	var waits []conditions.Hold
 	if s.conditions != nil {
 		waits = s.conditions.Holding(context.Background())
 	}
@@ -153,8 +153,8 @@ func (s *Service) fillHolds(list ...*Todo) {
 				t.Holds.Card, t.Holds.Owner = true, t.Holds.Owner || c.owner
 			}
 		}
-		t.Holds.Outside = t.DoneAt == nil && slices.ContainsFunc(waits, func(r conditions.Ref) bool {
-			return r.Todo == t.ID && r.Round == conditionRound(*t, r)
-		})
+		if i := slices.IndexFunc(waits, func(h conditions.Hold) bool { return h.Todo == t.ID && h.Round == conditionRound(*t, h.Ref) }); i >= 0 && t.DoneAt == nil {
+			t.Holds.Outside, t.Holds.What = true, waits[i].What
+		}
 	}
 }

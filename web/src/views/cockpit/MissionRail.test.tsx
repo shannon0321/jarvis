@@ -60,6 +60,22 @@ describe("the rail beside the main conversation", () => {
     await act(async () => vi.dynamicImportSettled());
   }
 
+  it("marks a goal's row with who checks its parts, the supervisor Agent on it or else Main", async () => {
+    const view = { phase: "working", section: "working", reason: "agent_running", rank: 0, since: at, next_actor: "system", action_policy_version: 1 } as Todo["view"];
+    const task = (id: string, patch: Partial<Todo>) => ({ ...personal, id, title: id, remind_at: undefined, origin: "main", agents: [], view, ...patch }) as Todo;
+    const lead = { machine_id: "mac", session_id: "lead", linked_at: at, source: "leader" } as const;
+    const goal = task("goal", { view: { ...view!, steps: { done: 0, total: 1, running: 1 } } });
+    const part = task("part", { part_of: "goal", supervision: { supervisor: "mac/lead", state: "", round: 0, done_when: ["x"] } });
+    const mark = async (todos_: Todo[]) => {
+      todos = todos_;
+      await openRail();
+      return host.querySelector("[data-goal-checks]")?.getAttribute("data-goal-checks") ?? null;
+    };
+    expect(await mark([{ ...goal, agents: [lead] }, part])).toBe("mac/lead");
+    expect(await mark([goal, { ...part, supervision: { ...part.supervision!, supervisor: "main" } }])).toBe("main");
+    expect(await mark([goal, { ...part, supervision: undefined }])).toBeNull();
+  });
+
   it("finishes a reminder straight into today's, never through what is in progress, and says no time it took", async () => {
     const memo = { ...personal, title: "Keep the receipt", created_at: "2026-11-07T08:00:00Z", remind_at: null, view: { ...personal.view!, attention: undefined } };
     const work = { ...personal, id: "work", title: "Ship it", remind_at: undefined, origin: "main", agents: [{ machine_id: "mac", session_id: "s1", linked_at: at }],

@@ -108,7 +108,7 @@ func TestTaskPlanWorkersAreCheckedBeforeAnythingStarts(t *testing.T) {
 		edit func(map[string]any)
 		want string
 	}{
-		"one worker": {func(task map[string]any) { task["workers"] = task["workers"].([]map[string]any)[:1] }, "at least 2 items"},
+		"one worker": {func(task map[string]any) { task["workers"] = task["workers"].([]map[string]any)[:1] }, "workers lists 2 to"},
 		"a criterion the task lacks": {func(task map[string]any) {
 			task["workers"].([]map[string]any)[1]["done_when"] = []string{"7"}
 		}, "none of the to-do's"},

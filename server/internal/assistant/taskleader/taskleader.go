@@ -39,17 +39,25 @@ const (
 	KindMainCloseout   = "ready_for_main_closeout"
 	KindDeliveryUpdate = "delivery_update"
 	ReportProgress     = "progress"
+	FaultStartFailed   = "start_failed"
+	FaultStartUnknown  = "start_unknown"
 )
 
 var Kinds = []string{KindWorkerStopped, KindWorkerFault, KindWorkerInput, KindCheckDue, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout, KindDeliveryUpdate}
 
-func Route(kind, report string) Destination {
+// Route is where a signal of kind goes, with the report of a worker's input and the fault of a worker's failure: an Agent
+// that did not start is Main's to start again.
+func Route(kind, report, fault string) Destination {
 	switch kind {
 	case KindWorkerInput:
 		if report == ReportProgress {
 			return Absorbed
 		}
-	case KindWorkerStopped, KindWorkerFault, KindCheckDue, KindParentCloseout:
+	case KindWorkerFault:
+		if fault == FaultStartFailed || fault == FaultStartUnknown {
+			return ToMain
+		}
+	case KindWorkerStopped, KindCheckDue, KindParentCloseout:
 	case KindTodoReady, KindAccepted, KindMainCloseout, KindDeliveryUpdate:
 		return ToMain
 	default:

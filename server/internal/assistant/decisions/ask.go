@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
 // The questions Persona itself queues for the owner (InternalSource): the open question a to-do's supervisor reported
@@ -125,6 +127,22 @@ func askCard(in AskRequest) (Card, *Error) {
 }
 
 // answerOf also reads stored questions whose clipped labels had numbered facts.
+// OwnerAnswer is what the owner picked or wrote on d, with their note; false unless they decided it: a card they put
+// off or ignored, or one withdrawn, carries no decision.
+func OwnerAnswer(d Decision) (string, bool) {
+	if !picked(d.State, d.ResolvedAt, d.ActionID) || d.WithdrawResolution != "" {
+		return "", false
+	}
+	answer := d.CustomText
+	if d.ActionID != ActionCustom {
+		answer = answerOf(d.Card, d.ActionID)
+	}
+	if d.Note != "" {
+		answer += " (" + d.Note + ")"
+	}
+	return answer, true
+}
+
 func answerOf(c Card, action string) string {
 	for i, a := range c.Actions {
 		if a.ID != action {
@@ -164,6 +182,19 @@ func (d *Domain) PendingTodos(ctx context.Context) map[string]int {
 		}
 	}
 	return out
+}
+
+// OpenFor: a decision about to-do todo waits for the owner, was put off, or is being acted on. A hub with no store has none.
+func (d *Domain) OpenFor(ctx context.Context, todo string) (bool, error) {
+	if d == nil {
+		return false, nil
+	}
+	st, err := d.store()
+	if err != nil {
+		return false, nil
+	}
+	rows, err := st.ExternalDecisions(ctx, []string{StatePending, StateSnoozed, StateExecuting}, time.Time{}, 0)
+	return slices.ContainsFunc(rows, func(r db.ExternalDecision) bool { return r.TodoID == todo }), err
 }
 
 // clipRunes is s on one line, at most n runes ("…" marks a cut).

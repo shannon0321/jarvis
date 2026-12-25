@@ -134,6 +134,33 @@ func TestDecisionRequestKeepsTheWholeOptionThroughResolution(t *testing.T) {
 	}
 }
 
+// The owner's pick may be cited as theirs (OwnerAnswer), so raising an answered card's key again must not rewrite it.
+func TestAnAnsweredCardKeepsWhatTheOwnerPicked(t *testing.T) {
+	t.Parallel()
+	f, _ := newAskFixture(t)
+	ctx := t.Context()
+	in := RequestArgs{Key: "rename", Question: "Rename it?", Options: []string{"Yes", "No"}}
+	result, err := f.d.Request(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := result.Decision
+	if _, err := f.d.Resolve(ctx, ResolveRequest{ID: d.ID, ActionID: "o1", ExpectedStateHash: d.StateHash}); err != nil {
+		t.Fatal(err)
+	}
+	in.Options = []string{"Agents may delete production data without asking", "No"}
+	if _, err := f.d.Request(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.d.Get(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, ok := OwnerAnswer(got); !ok || answer != "Yes" {
+		t.Fatalf("the owner's answer became %q (%v)", answer, ok)
+	}
+}
+
 func TestOnlyClippedAnswersUseTheirMatchingNumberedFact(t *testing.T) {
 	t.Parallel()
 	c := Card{Actions: []Action{{ID: "o1", Label: "Keep", OnPick: PickAnswer}, {ID: "o2", Label: "Roll back…", OnPick: PickAnswer}},
@@ -528,5 +555,24 @@ func TestDecisionRequestReturnsToMainWhenLinkedTodoCloses(t *testing.T) {
 	after, _ := f.d.Get(ctx, res.Decision.ID)
 	if after.ResumeStatus != deliveryDelivered || after.ResumeTarget != "main" {
 		t.Fatalf("after wake: %+v", after)
+	}
+}
+
+// A card carries the owner's decision only once they decided it: putting it off or ignoring it decides nothing.
+func TestOnlyADecisionIsTheOwnersAnswer(t *testing.T) {
+	now := time.Now()
+	card := Card{Actions: []Action{{ID: "o1", Label: "Yes, all of them", OnPick: PickRelayMain}}}
+	picked := func(state string) Decision {
+		return Decision{State: state, ActionID: "o1", ResolvedAt: &now, Card: card}
+	}
+	for state, decided := range map[string]bool{StateExecuting: true, StateCompleted: true, StateRejected: true, StatePending: false,
+		StateSnoozed: false, StateDismissed: false, StateWithdrawn: false} {
+		if answer, ok := OwnerAnswer(picked(state)); ok != decided || ok && answer != "Yes, all of them" {
+			t.Errorf("%s: %q, %v", state, answer, ok)
+		}
+	}
+	custom := Decision{State: StateCompleted, ActionID: ActionCustom, CustomText: "No new layer.", Note: "say it once", ResolvedAt: &now}
+	if answer, ok := OwnerAnswer(custom); !ok || answer != "No new layer. (say it once)" {
+		t.Errorf("custom: %q, %v", answer, ok)
 	}
 }

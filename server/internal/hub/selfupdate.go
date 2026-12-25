@@ -515,8 +515,9 @@ func (u *updater) confirm(ctx context.Context, p update.Pending) {
 	if u.edgeConfirmed != nil {
 		u.edgeConfirmed()
 	}
-	fleet := u.fleet(p) // the release past its switch: every node's controller, then the report (releaseplan)
-	nodeErr := releaseplan.Swap(ctx, fleet)
+	// The release past its switch: its node packages go where Redeploy takes them; the computers take them by the
+	// manager's rollout.
+	nodeErr := u.updateNodes(ctx, p.Nodes, p.FromVersion, p.Development)
 	why := ""
 	if nodeErr != nil {
 		why = su(u.h.userLang(), "err_computer_packages")
@@ -536,7 +537,8 @@ func (u *updater) confirm(ctx context.Context, p update.Pending) {
 	}
 	if nodeErr == nil {
 		u.removeDownloads(u.stagedDir(p.ToBuild))
-		go releaseplan.Settle(ctx, fleet) // the report, once every controller is current (or its wait is over)
+		// The report, once every controller is current (or its wait is over).
+		go releaseplan.Settle(ctx, releaseplan.Fleet{Logf: u.h.logf, Machines: u.h.releaseNodes})
 	} // retain failed package preparation for recovery
 }
 
@@ -584,7 +586,7 @@ func (u *updater) rollback(p update.Pending, reason string) error {
 }
 
 // updateNodes puts the release's node binaries where "Redeploy" takes them (the manager's, internal/devices deploy.go)
-// and has the manager redeploy each connected machine whose node is not this build, one at a time. The builds of
+// and tells the managers, whose automatic update (internal/devices/rollout) takes them to the computers. The builds of
 // version from that carry no version file go aside first, whether node updates are on or off: only the release's own
 // builds may pass for the hub's version (#1825; a platform the release does not carry, #12958).
 func (u *updater) updateNodes(ctx context.Context, staged, from string, development ...*update.DevelopmentCandidate) error {

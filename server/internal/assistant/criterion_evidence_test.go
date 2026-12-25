@@ -79,7 +79,7 @@ func TestTodoReviewReusesIndependentEvidenceAfterReload(t *testing.T) {
 func TestTaskLeaderFreshEvidenceNeedsNewProbeAndCurrentAuthority(t *testing.T) {
 	s, f := newQuietService(t)
 	startTaskLeader(t, s, f)
-	w := planWorker(t, s, f, nil)
+	w := planWorker(t, s, f, map[string]any{"effects": []string{"deploy-test"}}) // Main's to close
 	id := w.Supervision.DoneWhen[0]
 	probe := map[string]any{"criterion_id": id, "subject_fingerprint": "deployment-123", "policy": "fresh_required", "result": "fail",
 		"proof": "HTTP probe returned 503", "verified_at": time.Now().Add(-2 * time.Second).UTC(), "ttl": 300}
@@ -153,10 +153,9 @@ func TestSupervisorReusesNumberedEvidenceFromTodoGet(t *testing.T) {
 	}
 	accept := acceptByNumbers(w.ID, 2)
 	accept["verification"] = []map[string]string{{"criterion_id": exactText, "subject_fingerprint": entries[0].Fingerprint}}
-	if out := leaderCall(s, "task_review", accept); out.IsError || !todoNow(s, w.ID).AwaitingMain() {
-		t.Fatalf("verification copied from todo_get was not submitted: %s", resultText(out))
+	if out := leaderCall(s, "task_review", accept); out.IsError || todoNow(s, w.ID).DoneBy != "review" {
+		t.Fatalf("verification copied from todo_get was not taken: %s", resultText(out))
 	}
-	mainAcceptsVerified(t, s, w.ID)
 }
 
 func TestTodoGetFoldsClosedEvidenceOnlyInMain(t *testing.T) {

@@ -19,7 +19,9 @@ Already settled for this task:
 It is asking:
 {{chomp (indent "  " .)}}{{end}}{{with $e.Said}}
 It said:
-{{chomp (indent "  " .)}}{{end}}{{with $e.Evidence}}
+{{chomp (indent "  " .)}}{{end}}{{with $e.Standings}}
+Where each stands:{{range .}}
+- {{template "shared/standing" .}}{{end}}{{end}}{{with $e.Evidence}}
 Evidence it gave:{{range .}}
 - {{.}}{{end}}{{end}}{{if not $e.Last}}{{with $e.LastLink}}
 Its worker's last reply: {{.}}{{end}}{{end}}{{with $e.Fresh}}

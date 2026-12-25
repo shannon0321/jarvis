@@ -19,7 +19,7 @@ The tool's description holds what every call needs. This page holds the rest: wh
 
 ## Tasks
 
-- For an existing `task.todo_id`, omit `task.supervisor` or match the current mode (`false` for direct Main review, `true` for a supervisor Agent). A conflicting value sends nothing.
+- For an existing `task.todo_id`, omit `task.supervisor`: `todo_update` with `supervisor` chooses who supervises a to-do. `true` for a to-do that has no Supervisor Agent sends nothing.
 - To give the main conversation's to-do to one executor, interrupt its leader first. Send the assignment to the executor with `task.todo_id` and `task.replace_leader` set to the idle leader's or sole executor's session ID (at least 8 characters, optionally prefixed with `machine/`). This uses the same to-do and leaves the old conversation in the sidebar. The replacement requires an idle or stopped leader with no members or child to-dos. If delivery fails, the replacement remains assigned, so check the receipt before sending again.
 
 - Give `task` when adopting an unsupervised Agent or assigning work to an idle, unassigned Agent. Persona appends its numbered done_when to your `text`: do not repeat them there.
@@ -27,7 +27,7 @@ The tool's description holds what every call needs. This page holds the rest: wh
 - For your open task, steer with plain text. Change its criteria with `todo_update` using `id`, the full `done_when` list and `why`. A supervisor can set its next check with `next_check_in` when it sends to a worker.
 - `todo_id` (inside `task`): the Agent joins that open to-do, which you supervise, as a member: `title` and `done_when` are its part and the criteria it answers for. When a Supervisor Agent supervises the to-do's own members, the Agent joins them under that one supervisor: tell the supervisor (no `task`) that it has a new member and why. A message to an Agent on a to-do with several members must name the member it is for; the refusal lists them. Work delivered together belongs on one to-do; a part accepted on its own is a piece (`part_of`).
 - `task.part_of`: a related task ID for a new assignment. It defaults to this Agent’s last task, including when queued. Use `""` for independent work. The receipt names the parent.
-- `supervisor`: optional boolean overriding `assistant.todo_supervisor` for the new task (`false` keeps review directly in Main; `true` attaches a Supervisor Agent on demand; omitted follows the global setting).
+- `supervisor`: `true` gives the new task's request, else the task, a Supervisor Agent. `false` or omitted changes nothing: the task goes by its request (see "Who supervises" in [Planning tasks](task-plan.md)).
 - A plain message (no `task`) to an Agent whose last task of yours is closed reopens that to-do, and the answer says so. New work comes with `task`, not as a plain message.
 - Naming the Agent's current to-do again (`task.todo_id`, alone or with its current title, done_when, part_of and supervisor) sends `text` as a plain message, and `check_in` moves its next check. To change the existing criteria, use `todo_update`.
 - To give the same Agent a new assignment while it works on a task you supervise, omit `task.todo_id`. The receipt names the new to-do and the earlier one it waits behind. The Agent receives the assignments in order as earlier to-dos close. Close the queued to-do to withdraw it before dispatch. The receipt confirms the queue entry, so let Persona deliver it automatically.

@@ -57,7 +57,9 @@ export type Panel =
   | { kind: "background"; mid: string; sid: string; run?: string; task?: string; from?: "overview" }
   /** The session's dev server in a headless browser on its computer; `port` / `path`: the one to
    *  show (a localhost link of a reply), else the one shown last or the first running one. */
-  | { kind: "preview"; mid: string; sid: string; cwd: string; port?: number; path?: string };
+  | { kind: "preview"; mid: string; sid: string; cwd: string; port?: number; path?: string }
+  /** A knowledge page opened from a main-chat memory receipt by its path-free logical ref. */
+  | { kind: "knowledge"; ref: string; title?: string; category?: string };
 
 /** Files and Git state belongs to a directory even when that workspace has no Agent/session ID. */
 export function directoryPanelKey(panel: { mid: string; sid: string; cwd: string }): string {

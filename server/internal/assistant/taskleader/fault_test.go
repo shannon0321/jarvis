@@ -24,7 +24,7 @@ func TestAFaultASupervisorCannotRemedyGoesToTheDispatcher(t *testing.T) {
 			t.Errorf("class %q: %s, want %s", c.class, got, c.want)
 		}
 	}
-	if Route(KindCheckDue, "") != ToSupervisor {
+	if Route(KindCheckDue, "", "") != ToSupervisor {
 		t.Fatal("the due check left its supervisor")
 	}
 }

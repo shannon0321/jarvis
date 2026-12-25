@@ -18,12 +18,3 @@ export function waitingOn(todo: Todo, tasks?: ReadonlyMap<string, Todo>): readon
 
 export const dependencyName = (dependency: TodoDependency) =>
   dependency.parent ? t("cockpit.subtask_path", { parent: dependency.parent, title: dependency.title }) : dependency.title;
-
-export function waitingLine(waiting: readonly TodoDependency[]): string {
-  const first = waiting.find((link) => link.ended) ?? waiting[0];
-  if (!first) return "";
-  const title = dependencyName(first);
-  const count = waiting.length;
-  if (first.ended) return t("cockpit.prerequisite_ended", { title });
-  return count === 1 ? t("cockpit.prerequisite", { title }) : t("cockpit.prerequisites", { title, count });
-}

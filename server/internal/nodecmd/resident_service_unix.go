@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/backoff"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/node"
+	"github.com/shannon0321/jarvis/server/internal/node/doctor"
 	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
@@ -30,6 +32,17 @@ const (
 	nodeAttachLogMax   = 10 << 20
 	nodeAttachLogEvery = time.Minute
 )
+
+// legacyService says that launchd or systemd started this very process, `node --attach`, from a definition older than
+// `node --service`: the node and all its agents in one process, which no update can replace while one of them works. It
+// runs as the service instead, and the definition stays as it is. What a shell or an Agent starts has the service
+// manager's environment too, but is not its child, and stays the one process it was asked for.
+func legacyService(goos string, getenv func(string) string, pid, ppid int) bool {
+	if goos == "darwin" {
+		return ppid == 1 && doctor.IsNodeLaunchdLabel(getenv("XPC_SERVICE_NAME"))
+	}
+	return getenv("SYSTEMD_EXEC_PID") == strconv.Itoa(pid)
+}
 
 // The service process supervises the holder of node-attach.sock. It never owns
 // the runtime RPC peer, CLI pipes, MCP endpoint or session state. A replacement
@@ -98,7 +111,7 @@ func runResidentService(ctx context.Context, build Build) error {
 			if err == nil && checked.ResidentService {
 				if verified, err := os.Stat(exe); err == nil && os.SameFile(current, verified) {
 					lock.Close()
-					return osproc.Exec(exe, os.Args, os.Environ())
+					return osproc.Exec(exe, []string{os.Args[0], "node", "--service"}, os.Environ()) // whatever its definition says (legacyService)
 				}
 			}
 			installed = current

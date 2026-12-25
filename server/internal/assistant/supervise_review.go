@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/signalrule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -110,9 +111,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	allowed := func(cur Todo) bool {
 		if a.lead != nil {
-			if cur.Origin == "" {
-				return false
-			}
 			_, err := s.leaderWorker(ctx, *a.lead, cur.ID)
 			return err == nil
 		}
@@ -135,8 +133,16 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if t.AwaitingMain() {
 		closeout = t.Supervision.LastReview()
 	}
+	// What a supervisor Agent accepts it closes itself, but for what the owner or an irreversible action hangs on.
+	var settles taskleader.Acceptance
+	var waiters []string
+	byAgent := a.lead != nil && !hubActing(ctx) && a.Verdict == reviewAccepted && t.DoneAt == nil && closeout == nil
+	if byAgent {
+		settles, waiters = s.acceptance(ctx, *a.lead, t)
+		byAgent = settles.AgentCloses()
+	}
 	submit, acknowledgement, err := supervision.AdmitReview(supervision.ReviewAdmission{
-		Task: t.ID, Verdict: a.Verdict, Reviewer: reviewer, Final: final, Hub: hubActing(ctx),
+		Task: t.ID, Verdict: a.Verdict, Reviewer: reviewer, Final: final, Hub: hubActing(ctx), Closes: byAgent,
 		OpenLedger: t.Supervision != nil && t.DoneAt == nil, PendingCloseout: closeout,
 	})
 	if err != nil || acknowledgement != "" {
@@ -175,7 +181,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			for _, w := range open {
 				ids = append(ids, w.ID)
 			}
-			return "", fmt.Errorf("to-do %s has %d open worker(s) (%s): Main must close them first after supervisor %s verifies them", t.ID, len(open), strings.Join(ids, ", "), lead.SessionID)
+			return "", fmt.Errorf("to-do %s has %d open worker(s) (%s): close them first, then accept it (its supervisor is %s)", t.ID, len(open), strings.Join(ids, ", "), lead.SessionID)
 		}
 	}
 	if err := supervision.CheckPredecessors(t.ID, park.After, func(id string) bool { _, ok := s.todoNow(id); return ok }); err != nil {
@@ -295,12 +301,16 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				stale = errors.New("review authority changed; read todo_get again")
 				return false
 			}
-			if (submit || inherited != nil) && current.PRURL != t.PRURL {
+			if (submit || byAgent || inherited != nil) && current.PRURL != t.PRURL {
 				stale = errors.New("delivery changed during review; check the current task")
 				return false
 			}
 			if inherited != nil && (!current.AwaitingMain() || !current.Supervision.LastReview().At.Equal(inherited.At)) {
 				stale = criteria.ErrChanged
+				return false
+			}
+			if byAgent && (s.ownerWaits(current) || !slices.Equal(s.waitersOf(current), waiters)) {
+				stale = errors.New("the task changed during review; read todo_get and review it again")
 				return false
 			}
 			return check == nil || check(current)
@@ -319,10 +329,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				return false
 			}
 			if verdict == reviewParked {
-				root := s.escalationTask(ctx, t)
 				var question string
-				if open, _ := openTodoEscalation(root); open != nil {
-					question = root.ID
+				if open, _ := openTodoEscalation(t); open != nil {
+					question = t.ID
 				}
 				criteriaErr = supervision.ReviewParkError(t.ID, question, a.lead != nil, park.After)
 				if criteriaErr != nil {
@@ -421,11 +430,14 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	feedOwner := t.Origin
 	if feedOwner == "" && isMain {
 		feedOwner = self
+	} else if feedOwner == "" { // a supervisor Agent's verdict on a to-do made by hand
+		feedOwner = s.conversationAbove(ctx, t)
 	}
 	_, _ = s.appendFeed(ctx, feedOwner, feedReview, t.ID, body)
 	if submit {
 		s.queueSignal(superviseSignal(supervision.CloseoutSignal(t.ID, *v.LastReview())))
-		return fmt.Sprintf("Task %s verified and still open. ", t.ID) + prompts.RenderTaskReviewCloseout() + deliveryNote, nil
+		return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Effects: settles.Effects, Releases: settles.Releases,
+			Unread: settles.Unread, Owner: settles.Owner}) + deliveryNote, nil
 	}
 	conclusion := conclusionInput{Outcome: cmp.Or(a.Outcome, outcomeDone), Reason: a.Reason, Note: note, Checks: checks, Member: a.Member}
 	switch verdict {
@@ -436,10 +448,13 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		// A failed start never ran: its review closes it without inventing completion effects.
 		if follow != nil && !t.FailedStart() {
-			if acceptedHere = verdict == reviewAccepted; acceptedHere { // accepted and closed (availability_supervision.go)
+			if acceptedHere = verdict == reviewAccepted; acceptedHere && !byAgent { // accepted and closed (availability_supervision.go)
 				s.taskReviewed(ctx, self, t.ID, verdict, v)
 			}
-			if cannot || ledger && acceptedHere {
+			if byAgent { // its request tells the owner, and on_done "wake" the conversation above
+				s.dropTaskReport(t.ID)
+				s.completionUplink(ctx, t.ID, true)
+			} else if cannot || ledger && acceptedHere {
 				// The conclusion is the one push about it: its card, not a line in the task report (#1226).
 				s.dropTaskReport(t.ID)
 				if cur, ok := s.todoNow(t.ID); ok {
@@ -464,7 +479,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if acceptedHere {
 			s.watchDelivery(ctx, t) // its open requests outlive it (artifactwatch)
 		}
-		cleanup := s.finishTaskTerminal(ctx, t, acceptedHere && final)
+		cleanup := s.finishTaskTerminal(ctx, t, acceptedHere && (final || byAgent))
 		against := terminalCleanupWords(cleanup) + briefResultWords(result) + deliveryNote
 		if inherited != nil {
 			against += supervision.CloseoutSummary(*inherited)
@@ -476,11 +491,14 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			// Checked by the supervisor: its "Please verify" is passed, not left for the owner to press (#3240).
 			if ok, err := s.verifyBySupervisor(ctx, t.ID); err != nil {
 				s.logf("task %s: supervisor verify: %v", t.ID, err)
-			} else if ok {
+			} else if ok && !byAgent {
 				return fmt.Sprintf("Task %s (%q) is accepted and closed, and marked verified by you: its \"Please verify\" card now says so and the "+
 					"user is not asked to pass it. Tell the user the result in a line only if "+
 					"they are waiting for it, and hand out or schedule anything that follows (deploy, closing an issue).", t.ID, t.Title) + against, nil
 			}
+		}
+		if byAgent {
+			return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Closed: true}) + against, nil
 		}
 		if carded {
 			return fmt.Sprintf("Task %s (%q) is accepted and closed. Its conclusion card (the verdict, "+
@@ -602,7 +620,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 	sessions := s.taskAgents(ctx, t)
 	// Explicit rework of a planned leader addresses the leader itself. Its
 	// coordination turns remain excluded from automatic worker settlement.
-	if lead, ok := todoSupervisorAgent(t); rework && ok && !supervisesMembers(t) {
+	if lead, ok := todoSupervisorAgent(t); rework && ok && len(todoWorkingMembers(t)) == 0 {
 		if row, listed := s.session(ctx, lead.MachineID, lead.SessionID); listed {
 			sessions = append(sessions, row)
 		}

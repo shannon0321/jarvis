@@ -99,6 +99,10 @@ type Facts struct {
 	Recovery map[string]string `json:"-"`
 	// Decisions counts the owner's pending queue decisions about it.
 	Decisions int `json:"-"`
+	// Watched: one of its Agents waits for a watch it registered or a lease it stands in line for; WatchedWhat names what
+	// for, where the watch does.
+	Watched     bool   `json:"-"`
+	WatchedWhat string `json:"-"`
 }
 
 // Brief identifies the durable retry lineage shared by continuations of one assignment.
@@ -161,6 +165,8 @@ type Supervision struct {
 	Progress     *Progress  `json:"progress,omitempty"`
 	// Escalation: its supervisor Agent's open question or blocker to Main or the owner; it waits on them.
 	Escalation *Escalation `json:"escalation,omitempty"`
+	// NextCheckAt is when its supervisor looks at it again by itself.
+	NextCheckAt *time.Time `json:"next_check_at,omitempty"`
 }
 
 // Escalation is what a supervisor Agent asked above (its report's text) and when.
@@ -237,6 +243,7 @@ const (
 
 	parkSomeoneElse   = "someone_else"
 	parkExternalEvent = "external_event"
+	parkDate          = "date" // nothing but the time
 
 	outcomeDone   = "done"
 	outcomeCannot = "cannot"

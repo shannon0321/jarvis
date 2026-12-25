@@ -177,9 +177,10 @@ var AgentToolNames = []string{"report_to_supervisor"}
 // CallerTools are the tools that act for the session calling them. A call that names no session goes as the session of
 // the caller's pane, and the manager authorizes the tool for it. The list is made of the ones that define those tools,
 // so a tool added there cannot be offered to an Agent and then reach the manager without its caller (#9089). task_plan
-// is bound too, so the manager refuses a stale call in the Agent's own scope.
+// is bound too, so the manager refuses a stale call in the Agent's own scope. machine_exec is a supervisor Agent's, for
+// its workers' computers.
 var CallerTools = slices.Concat(AgentToolNames, A2AToolNames, ManagedSupervisorTools(), ConditionTools,
-	[]string{"task_plan", "secret_store", "persona_call"})
+	[]string{"task_plan", "secret_store", "persona_call", "machine_exec"})
 
 // ProcessBoundTool: of CallerTools, one that reads or writes what only its caller may see (a mailbox, a secret). The
 // node binds it to the calling process and never takes the pane or session a request names for it.

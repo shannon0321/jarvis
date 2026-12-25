@@ -91,3 +91,32 @@ func TestRunnerStartsArePaced(t *testing.T) {
 		t.Fatalf("%d tries counted after an hour up", s.tries)
 	}
 }
+
+// A definition from before `node --service` runs as the service, on both systems, and only when launchd or systemd
+// started this very process: what an Agent or a shell starts has their environment too.
+func TestADefinitionFromBeforeTheServiceRunsAsOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, goos, key, value string
+		ppid                   int
+		want                   bool
+	}{
+		{"launchd's agent", "darwin", "XPC_SERVICE_NAME", "com.persona.node", 1, true},
+		{"a shell below it", "darwin", "XPC_SERVICE_NAME", "com.persona.node", 500, false},
+		{"a terminal", "darwin", "XPC_SERVICE_NAME", "application.com.apple.Terminal.123", 1, false},
+		{"over ssh", "darwin", "", "", 500, false},
+		{"systemd's unit", "linux", "SYSTEMD_EXEC_PID", "4242", 500, true},
+		{"an Agent of the node", "linux", "SYSTEMD_EXEC_PID", "4000", 4100, false},
+		{"by hand", "linux", "", "", 500, false},
+	} {
+		getenv := func(key string) string {
+			if key == c.key {
+				return c.value
+			}
+			return ""
+		}
+		if got := legacyService(c.goos, getenv, 4242, c.ppid); got != c.want {
+			t.Errorf("%s: runs as the service: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

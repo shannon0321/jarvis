@@ -75,7 +75,9 @@ func TestOffLauncherNeedsALiveClaudeWithoutPersonasCommand(t *testing.T) {
 	}{
 		{"bare resume", sidA, procEnv{Cmd: true}, false, true},
 		{"another --mcp-config", sidA, procEnv{Cmd: true, MCPConfig: "/elsewhere/mcp.json"}, false, true},
+		{"other session's companion --mcp-config", sidA, procEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "session-tools", sidB, "mcp-config.json")}, false, true},
 		{"Persona's command", sidA, procEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "mcp.json")}, false, false},
+		{"Persona's per-session companion", sidA, procEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "session-tools", sidA, "mcp-config.json")}, false, false},
 		{"Persona's among others", sidA, procEnv{Cmd: true, MCPConfig: "/elsewhere/mcp.json\x00" + filepath.Join(n.dir, "mcp.json")}, false, false},
 		{"command line not read", sidA, procEnv{}, false, false},
 		{"gone", sidA, procEnv{Cmd: true}, true, false},
@@ -88,6 +90,13 @@ func TestOffLauncherNeedsALiveClaudeWithoutPersonasCommand(t *testing.T) {
 		if got := n.offLauncher(tc.id); got != tc.want {
 			t.Errorf("%s: off %v, want %v", tc.name, got, tc.want)
 		}
+	}
+	// Stream-json runtime sessions carry per-session session-tools/<id>/mcp-config.json; decorateState must keep
+	// OffLauncher false so agents_list and a2a_create default launcher inheritance treat them as on-launcher.
+	scannedClaude(t, n, home, 4242, sidA, procEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "session-tools", sidA, "mcp-config.json")})
+	row := proto.Session{SessionID: sidA, SourceKind: proto.SourceRuntime, Agent: "claude", Launcher: "work", Status: proto.StatusWorking}
+	if _, ok := n.decorateState(&row, false); !ok || row.OffLauncher {
+		t.Fatalf("runtime session decorated off_launcher: ok=%v row=%+v", ok, row)
 	}
 }
 

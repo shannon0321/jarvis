@@ -1,4 +1,4 @@
-// The rail beside the chat: work in progress, waits on others, what today finished, and reminders. Tasks alone: an Agent that has none is
+// The rail beside the chat: work in progress, what waits, what today finished, and reminders. Tasks alone: an Agent that has none is
 // in the left column (the owner's ask, 2026-12-25). A task that waits for the owner says so in its own row; the question itself stands
 // over the message box (DecisionDock.tsx). It adds no rules: zones and counts are the mission's.
 import { useEffect, type KeyboardEvent } from "react";
@@ -10,7 +10,7 @@ import { useShownManager } from "../../lib/manager-choice";
 import type { MissionRow } from "../../lib/mission";
 import { composing } from "../../lib/send-history";
 import { EDITABLE } from "../../lib/shortcuts";
-import { waitName } from "../../lib/state-labels";
+import { stateName } from "../../lib/state-labels";
 import { refreshTodos, useStore } from "../../lib/store";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
@@ -27,14 +27,14 @@ import { TaskRow } from "./TaskRow";
 
 export function MissionRail({ agent, className }: { agent?: AgentRef; className?: string }) {
   const mission = useMission();
-  const { fresh, active, outside, reminders, done } = mission;
+  const { fresh, active, waiting, reminders, done } = mission;
   const { whole } = useCockpit();
   const error = useStore((s) => s.todosError);
   const decisions = useDecisions(useShownManager());
   const now = useRailClock();
 
   // what is listed: a time that ticks or an Agent's next step moves nothing
-  const order = [...[fresh, active, outside, done, reminders].map((rows) => rows.map(({ id }) => id)), whole].join("|");
+  const order = [...[fresh, active, waiting, done, reminders].map((rows) => rows.map(({ id }) => id)), whole].join("|");
   // a failed read or an offline assistant leaves an empty list that says nothing about the work
   const offline = useShownOffline();
   const empty = !fresh.length && !active.length;
@@ -53,7 +53,7 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
           {decisions.error && <ErrorNotice message={decisions.error} actions={<Button size="sm" onClick={decisions.load}>{t("app.retry")}</Button>} />}
           {error && <ErrorNotice message={error} actions={<Button size="sm" onClick={() => void refreshTodos()}>{t("app.retry")}</Button>} />}
           {empty && (offline || mission.known) && <p className="px-2.5 py-1 text-meta text-ink-3">{offline ? offline.title : t("cockpit.nothing_running")}</p>}
-          <Zone id="outside" title={waitName("external")} rows={outside} render={line} />
+          <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
           <Zone id="done" title={t("cockpit.done_today")} rows={done} home render={line} />
           <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
         </div>

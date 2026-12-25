@@ -9,7 +9,7 @@ const ALL = Object.keys(STATE_LABEL) as AgentState[];
 describe("state → mark", () => {
   it("draws waiting in the background as a still clock, apart from working (#6045)", () => {
     const mark = renderToStaticMarkup(<StatusMark state="working" waiting />);
-    expect(mark).toContain('aria-label="后台等待中"');
+    expect(mark).toContain('aria-label="等待中"');
     expect(mark).toContain('width="12"');
     expect(mark).not.toContain("busy");
     expect(renderToStaticMarkup(<StatusMark state="idle" waiting />)).toContain('data-shape="wait"');

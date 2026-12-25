@@ -378,7 +378,9 @@ body {
 @utility motion-wait { animation: fade-in 150ms ease-out 250ms backwards; }
 
 /* ── Persona additions ──────────────────────────────────── */
-[data-terminal-scheme="light"], :root { --status-needs: var(--amber); --status-working: var(--hue-blue); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-unread: var(--green); --status-idle: var(--ink-3); --user-bubble: #f0eee6; --neutral-bubble: #ebe8df; --term-yellow: #856e08; --term-blue: #2968aa; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --hl-keyword: #9a3fb0; --hl-type: #0b7285; }
+/* also on a dark ground within a light page (ui/EntityReference.tsx): what a name stands for is settled where it is given */
+[data-terminal-scheme="light"], :root, .dark { --status-needs: var(--amber); --status-working: var(--hue-blue); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-unread: var(--green); --status-idle: var(--ink-3); }
+[data-terminal-scheme="light"], :root { --user-bubble: #f0eee6; --neutral-bubble: #ebe8df; --term-yellow: #856e08; --term-blue: #2968aa; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --hl-keyword: #9a3fb0; --hl-type: #0b7285; }
 [data-terminal-scheme="dark"], .dark { --user-bubble: #30302e; --neutral-bubble: #2b2b28; --term-yellow: #e4cf5c; --term-blue: #68a8e8; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --hl-keyword: var(--term-magenta); --hl-type: var(--term-cyan); }
 /* The chat's trace (aligned with cindy's defaults, #1963): tool rows and their chevrons, the work group's rail, thought
    text and diff counts. */

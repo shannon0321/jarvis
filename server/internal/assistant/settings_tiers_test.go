@@ -125,7 +125,7 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 	}
 	putTierProfiles(t, s, "economy", map[string]ModelTier{"ui": {Launcher: "agy", Model: "agy-example"}}, nil)
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy"})
-	setLaunchPolicy(t, s, &launchpolicy.Rules{Machines: map[string]launchpolicy.Scope{"box": {DenyLaunchers: []string{"relay"}}}})
+	setLaunchPolicy(t, s, &launchpolicy.Rules{Machines: map[string]launchpolicy.Scope{"box": {DenyLaunchers: []string{"relay", "agy"}}}})
 	for _, tc := range []struct {
 		name, machine string
 		run           agents.Run
@@ -138,6 +138,7 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 		{"another launcher's model", "server", agents.Run{Launcher: "relay", Model: "agy-example"}, true, `"agy-example" is not available on launcher "relay"`, ""},
 		{"a catalog-only launcher", "server", agents.Run{Launcher: "relay-closed", Model: "closed"}, true, "exactly one of: vendor/closed", ""},
 		{"a computer that refuses it", "box", agents.Run{Launcher: "relay", Model: "relay-large"}, true, "relay", ""},
+		{"a tier's launcher where the computer refuses it", "box", agents.Run{Launcher: "agy", Model: "agy-example"}, true, "agy", ""},
 		{"a launcher that is not there", "server", agents.Run{Launcher: "elsewhere"}, true, "elsewhere", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

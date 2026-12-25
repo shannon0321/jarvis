@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -30,16 +32,21 @@ func autoRequest(t *testing.T) (*Service, *fakeHub, Todo) {
 	return s, f, todoNow(s, todo.ID)
 }
 
-// wantSupervisors has every supervised to-do ask for a supervisor Agent, as a plan with supervisor: true does.
+// wantSupervisors chooses a supervisor Agent for every request, as a plan with supervisor: true does, and starts none yet.
 func wantSupervisors(t *testing.T, s *Service) {
 	t.Helper()
 	for _, todo := range s.todosOf(t.Context(), "*") {
-		if todo.Supervision == nil {
-			continue
+		if todo.Supervision != nil {
+			choose(t, s, cmp.Or(todo.PartOf, todo.ID), taskleader.ByAgent)
 		}
-		if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.AutoSupervisor = true; return true }); err != nil {
-			t.Fatal(err)
-		}
+	}
+}
+
+// choose records who is to supervise to-do id, and changes nothing else.
+func choose(t *testing.T, s *Service, id string, choice taskleader.Choice) {
+	t.Helper()
+	if _, err := s.editTodo(t.Context(), id, db.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -393,10 +400,9 @@ func TestSupervisorContractAllHarnesses(t *testing.T) {
 				childReview, _ := json.Marshal(map[string]any{"todo_id": child.ID, "accept": map[string]any{
 					"evidence": []map[string]any{{"criterion": 1, "proof": "Release checked"}},
 				}})
-				if review := contractToolCall(t, s, lead, "task_review", childReview); review.IsError || !todoNow(s, child.ID).AwaitingMain() {
-					t.Fatalf("the supervisor did not submit the reviewed piece: %+v", review)
+				if review := contractToolCall(t, s, lead, "task_review", childReview); review.IsError || todoNow(s, child.ID).DoneBy != "review" {
+					t.Fatalf("the supervisor did not close the reviewed piece: %+v", review)
 				}
-				mainAcceptsVerified(t, s, child.ID)
 			} else if read := contractToolCall(t, s, lead, "todo_get", get); read.IsError {
 				t.Fatalf("the supervisor's todo_get failed: %+v", read)
 			}
@@ -526,7 +532,7 @@ func TestAFailedSupervisorStartFallsBackToMainAndIsNotTriedForThirtyMinutes(t *t
 	if _, ok := supervisorAgentOf(s, todo.ID); ok {
 		t.Fatal("a supervisor row after a failed start")
 	}
-	if s.superviseAuto(context.Background(), s.settings(context.Background()), superviseSignal{Todo: todo.ID, Kind: sigCheckDue, Key: "estimate@1"}) {
+	if s.superviseAuto(context.Background(), superviseSignal{Todo: todo.ID, Kind: sigCheckDue, Key: "estimate@1"}) {
 		t.Fatal("a signal was held for a supervisor within the cooldown")
 	}
 	f.mu.Lock()
@@ -544,10 +550,9 @@ func TestAFailedSupervisorStartFallsBackToMainAndIsNotTriedForThirtyMinutes(t *t
 func TestTwoSignalsOfOneRequestStartOneSupervisor(t *testing.T) {
 	s, f, todo := autoRequest(t)
 	ctx := context.Background()
-	here := s.settings(ctx)
 	g1 := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "r1"}
 	g2 := superviseSignal{Todo: todo.ID, Kind: sigCheckDue, Key: "e1"}
-	if !s.superviseAuto(ctx, here, g1) || !s.superviseAuto(ctx, here, g2) {
+	if !s.superviseAuto(ctx, g1) || !s.superviseAuto(ctx, g2) {
 		t.Fatal("a signal was not held for the supervisor")
 	}
 	waitFor(t, "the supervisor Agent", func() bool { _, ok := supervisorAgentOf(s, todo.ID); return ok })
@@ -655,7 +660,7 @@ func TestPiecesOfOneRequestShareOneSupervisorAndLaterPiecesJoinIt(t *testing.T) 
 	}
 	plan("page")
 	plan("tests")
-	waitFor(t, "both pieces to run", func() bool { return f.agentCount() == 2 })
+	waitFor(t, "both pieces to run", func() bool { return f.agentCount() >= 2 })
 	waitFor(t, "both links", func() bool {
 		n := 0
 		for _, c := range s.todosOf(ctx, "*") {
@@ -785,7 +790,7 @@ func TestASideConversationAboveASupervisorKeepsScopeAndReview(t *testing.T) {
 
 // A piece that joins a request whose supervisor Agent cannot be reached goes to the main conversation as before, and the
 // request is not tried again at once.
-func TestAnUnreachableSupervisorSendsALaterPieceToMainAndCoolsTheRequest(t *testing.T) {
+func TestALaterPieceOfAnUnreachableSupervisorComesBackToMainWithTheRest(t *testing.T) {
 	s, f, todo, lead := supervisedRequest(t)
 	ctx := context.Background()
 	piece, err := s.createTodo(ctx, "late piece", "more", "conv1", "")
@@ -802,9 +807,19 @@ func TestAnUnreachableSupervisorSendsALaterPieceToMainAndCoolsTheRequest(t *test
 	}
 	listAutoAgents(s, f)
 	hideListedAgent(f, lead)
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	if s.reseat(ctx, todo.ID, ""); supervisorOf(todoNow(s, piece.ID)) != ref {
+		t.Fatalf("the later piece did not join: %+v", todoNow(s, piece.ID).Supervision)
+	}
 	reviewWaits(t, s, piece.ID)
-	waitFor(t, "the piece in the main conversation", func() bool {
-		return slices.ContainsFunc(f.notices(), func(n string) bool { return strings.Contains(n, "late piece") })
+	if !s.supervisorGone(ctx, ref, false) {
+		t.Fatal("nothing came back")
+	}
+	waitFor(t, "both in the main conversation, with where they stand", func() bool {
+		s.sendDigest(ctx)
+		return slices.ContainsFunc(f.notices(), func(n string) bool {
+			return strings.Contains(n, "Where each stands:") && strings.Contains(n, piece.ID+` "late piece" on box: delivered`) && strings.Contains(n, "- "+todo.ID)
+		})
 	})
 	if !s.autoGate().Cooling(todo.ID) || f.agentCount() != 2 {
 		t.Fatalf("cooling %v, %d starts", s.autoGate().Cooling(todo.ID), f.agentCount())

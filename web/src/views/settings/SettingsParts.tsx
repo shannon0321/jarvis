@@ -6,9 +6,9 @@ import { Icon, type IconName } from "../../ui/icons";
 export const settingsInputClass =
   "h-8 w-full rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 
-export function Group({ title, footer, children, right, anchor }: { title?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; anchor?: string }) {
+export function Group({ title, footer, children, right, anchor, id }: { title?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; anchor?: string; id?: string }) {
   return (
-    <section className="mb-5 last:mb-0" data-settings-group={anchor}>
+    <section id={id} className="mb-5 scroll-mt-4 last:mb-0" data-settings-group={anchor}>
       {(title || right) && (
         <div className="mb-2 flex items-center justify-end gap-2">
           {title && <h2 className="min-w-0 flex-1 text-sm font-semibold text-ink">{title}</h2>}

@@ -169,3 +169,27 @@ func TestLegacyCompanionWithoutTurnEvidenceStaysUnknown(t *testing.T) {
 		t.Fatal("invented a stop outcome for a legacy session")
 	}
 }
+
+// A thread whose app-server ended holds no background command: one closed while a command ran counted as busy for good.
+func TestAnEndedServerLeavesNoWorkOnItsThreads(t *testing.T) {
+	r := NewRuntime(Config{})
+	s := r.newSession(Profile{}, "")
+	r.sessions[s.row.SessionID] = s
+	s.row.SourceThreadID, s.row.Status, s.ready = "thread", proto.StatusIdle, true
+	p := &companion{r: r, primary: s, threads: map[string]*companionSession{"thread": s}}
+	s.process = p
+	s.processIDs["42"] = "item"
+	s.row.Background, s.row.BackgroundWorking = []proto.BackgroundTask{{ID: "42", Command: "make watch"}}, true
+	s.row.Subagents = []proto.Subagent{{ID: "child", Running: true}}
+	now := r.cfg.Clock.Now()
+	if !s.busy(now) {
+		t.Fatal("a command in the background is no work")
+	}
+	p.ended()
+	if s.row.Status != proto.StatusOffline || s.busy(now) {
+		t.Fatalf("still busy without a server: %+v", s.row)
+	}
+	if done := s.row.BackgroundEnded(); len(done) != 1 || done[0].Status != proto.TaskStatusCancelled || done[0].EndedAt == nil {
+		t.Fatalf("the command's end is not told: %+v", done)
+	}
+}

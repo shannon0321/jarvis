@@ -106,13 +106,15 @@ func Schema() map[string]any {
 	return map[string]any{
 		"trusted_evidence": trusted,
 		"knowledge_fields": []string{"title", "domain", "project", "type", "role", "status", "superseded_by", "summary", "topics",
-			"aliases", "relations", "entity_id", "entity_type", "last_confirmed", "source", "summary_updated_at", "summary_source"},
+			"aliases", "relations", "entity_id", "entity_type", "last_confirmed", "source", "summary_updated_at", "summary_source",
+			"rule", "applies_to", "until", "disputed", "said"},
 		"feishu_agent_fields": slices.Clone(curatorFields),
 		"rules": []string{"Entity type determines the generated type, role, and identity.",
 			"Relations start or end at the document's entity and use registered endpoints.",
 			"Authored records require evidence. Verify new records with Chinese and English queries.",
 			"Curators edit source metadata through doc-index. Source synchronization owns source fields.",
-			"Keep credentials out of the repository and record stable aliases."},
+			"Keep credentials out of the repository and record stable aliases.",
+			"Only the owner changes rule, applies_to, until and said: through the main conversation or Settings."},
 		"entity_types": kinds(), "evidence_kinds": evidenceKinds(),
 		"relations": relationKinds(), "statuses": statusKinds(),
 		"publish_modes": []string{"push", "local"},
@@ -123,7 +125,8 @@ func Schema() map[string]any {
 
 func freshness(m Metadata, now time.Time) bool {
 	limit := freshnessDays(m.EntityType)
-	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 {
+	// The owner's rules have no clock: they hold until the owner says otherwise (rules.go).
+	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 || m.Rule != "" {
 		return false
 	}
 	confirmed, err := time.Parse(time.DateOnly, m.LastConfirmed)

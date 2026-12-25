@@ -226,31 +226,6 @@ func TestTaskLeaderWorkerStopsWhenSupervisionCannotBeStored(t *testing.T) {
 	}
 }
 
-// The room is bounded: a leader cannot keep more than leaderWorkersMost workers open. Workers count by the task they
-// belong to, so a leader started again (a new session) does not get a new allowance.
-func TestTaskLeaderWorkersAreBounded(t *testing.T) {
-	s, f := newQuietService(t)
-	ctx := context.Background()
-	leader := startTaskLeader(t, s, f)
-	for i := 0; i < leaderWorkersMost; i++ {
-		w, err := s.createTaskTodo(ctx, "worker", "", "box/s1", "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i%2 == 0 { // ledger names this leader
-			s.superviseTodo(ctx, w.ID, "box/s1", nil, 0)
-		} else { // an older leader session, linked to the same leader task
-			s.superviseTodo(ctx, w.ID, "box/old", nil, 0)
-			if err := s.linkTodoAgentWithSource(ctx, w.ID, "box", "old-worker-"+w.ID, "worker", "/code/app", "", "", sourceWorker, leader.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if err := s.checkLeaderRoom(ctx, leader, leader.Agents[0], 1); err == nil || !strings.Contains(err.Error(), "at most 8 workers") {
-		t.Fatalf("a ninth open worker: %v", err)
-	}
-}
-
 // Unknown identities have no leader rights; discovery can be refreshed later.
 func TestLeaderToolListWithNoSessionDoesNotWait(t *testing.T) {
 	s, _ := newQuietService(t)
@@ -560,11 +535,11 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 		t.Fatalf("the ledger after a rework: %+v", v)
 	}
 	res = review("s1", acceptEveryCriterion(todoNow(s, w2.ID)))
-	if res.IsError || !strings.Contains(resultText(res), "still open") {
-		t.Fatalf("verified: %+v", res)
+	if res.IsError || !strings.Contains(resultText(res), "accepted and closed") {
+		t.Fatalf("accepted: %+v", res)
 	}
-	if cur := todoNow(s, w2.ID); !cur.AwaitingMain() || cur.Supervision.Supervisor != "box/s1" {
-		t.Fatalf("worker: %+v", cur.Supervision)
+	if cur := todoNow(s, w2.ID); cur.DoneBy != "review" || cur.Supervision.LastReview().Reviewer != "box/s1" || cur.Supervision.Supervisor != "box/s1" {
+		t.Fatalf("who closed it is not on the ledger: %+v", cur.Supervision)
 	}
 	for _, outcome := range []string{"cannot", "unwanted"} {
 		refused("supervisor closure", review("s1", withTodo(w3.ID, closeTaskArgs(outcome, "reason"))), "only Main")
@@ -575,7 +550,6 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 	if n := len(f.pushed()); n != pushes {
 		t.Fatalf("the leader's reviews pushed the user %d times", n-pushes)
 	}
-	mainAcceptsVerified(t, s, w2.ID)
 	refused("rework of a closed worker", review("s1", reworkOneGap(w2.ID, "x")), "is done already")
 }
 
@@ -618,7 +592,7 @@ func TestTaskLeaderAcceptedRequiresCompleteCurrentCriteria(t *testing.T) {
 				})
 			}
 			res := s.mcpCall(ctx, "box", "s1", "task_review", mustJSON(acceptEveryCriterion(before)), false)
-			if res.IsError || !strings.Contains(res.Content[0].Text, "still open") || !todoNow(s, w.ID).AwaitingMain() {
+			if res.IsError || !strings.Contains(res.Content[0].Text, "accepted and closed") || todoNow(s, w.ID).DoneBy != "review" {
 				t.Fatalf("complete acceptance: %+v", res)
 			}
 		})

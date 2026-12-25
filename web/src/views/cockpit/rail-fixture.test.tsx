@@ -13,7 +13,7 @@ import { setWhole } from "../../lib/cockpit";
 import { resetCachedDecisions } from "../../lib/decisions";
 import { getState, putTodo, reset, upsertSession } from "../../lib/store";
 import { useColumn } from "../../lib/entry";
-import { taskWord, type MissionRow } from "../../lib/mission";
+import { taskLook, type MissionRow } from "../../lib/mission";
 import { stateName } from "../../lib/state-labels";
 import type { Interaction, Session } from "../../lib/types";
 import { EntityReference } from "../../ui/EntityReference";
@@ -27,7 +27,7 @@ import { TurnToItsTask } from "./use-agent-tasks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ZONES = ["active", "outside", "done", "reminders"] as const;
+const ZONES = ["active", "waiting", "done", "reminders"] as const;
 let data: CockpitFixture;
 let host: HTMLDivElement;
 let root: Root;
@@ -74,7 +74,7 @@ describe("every task beside the main conversation", () => {
   it("files all 28 in the four zones, what waits for the owner first, each heading counting its rows", async () => {
     await show(<MissionRail />);
     expect([...host.querySelectorAll<HTMLElement>("[data-rail-zone]")].map((el) => el.dataset.railZone)).toEqual([...ZONES]);
-    expect(ZONES.map((id) => rows(id).length)).toEqual([14, 4, 6, 4]);
+    expect(ZONES.map((id) => rows(id).length)).toEqual([13, 5, 6, 4]);
     expect(ZONES.filter((id) => zone(id).querySelector(".ck-ground"))).toEqual(["active"]);
     for (const id of ZONES) expect(zone(id).querySelector("h2")?.textContent).toMatch(new RegExp(`${data.rail[id].length}$`));
     for (const id of ZONES) expect(rows(id).map((li) => li.querySelector<HTMLElement>("[data-rail-task]")!.dataset.railTask).sort()).toEqual([...data.rail[id]].sort());
@@ -125,7 +125,8 @@ describe("every task beside the main conversation", () => {
     const sides = (id: string) => [...holder(id)!.querySelectorAll<HTMLElement>("[data-side]")].map(({ dataset }) => `${dataset.side} ${dataset.slot}`);
     const end = (id: string) => row(id).querySelector(".ck-end")!.textContent;
     const mark = (id: string) => row(id).querySelector("[data-mark]")!.getAttribute("data-mark");
-    expect([line("todo_export"), holder("todo_export")!.dataset.agentRow, mark("todo_export"), end("todo_export")]).toEqual(["正在跑导出测试", "machine-1/agent-export", "live", ""]);
+    expect([line("todo_export"), holder("todo_export")!.dataset.agentRow, mark("todo_export"), end("todo_export")]).toEqual(["app", "machine-1/agent-export", "live", ""]);
+    expect(line("todo_export")).not.toContain("正在跑导出测试");
     // its supervisor has it: the line is theirs, and whoever did the work stands at its end
     expect([line("todo_retry"), mark("todo_retry"), sides("todo_retry")]).toEqual([t("cockpit.baton_agent_checks", { round: 2 }), "handed", ["works right", "checks left"]]);
     for (const id of ["todo_plan", "todo_verify"]) expect([mark(id), holder(id)!.dataset.baton, sides(id).at(-1)]).toEqual(["handed", "checks", "checks left"]);
@@ -133,7 +134,7 @@ describe("every task beside the main conversation", () => {
     expect(host.querySelector(".ck-mark-cell [data-spinner]")).toBeNull();
     expect([...row("todo_billing").parentElement!.querySelectorAll<HTMLElement>("[data-part]")].filter((dot) => dot.dataset.part === "done")).toHaveLength(1);
     expect(row("todo_billing").title).toContain(t("cockpit.parts_done", { count: 1 }));
-    expect(line("todo_login")).toMatch(/^等@reviewer.* · 还有 (39|40) ?分/);
+    expect(line("todo_login")).toMatch(/^等@reviewer PR 评审 · \d\d:\d\d 再看$/);
     expect(line("todo_cert")).toContain(t("cockpit.nudge"));
     expect(end("todo_search")).toMatch(/^PR #512 · /);
     expect(end("todo_i18n")).toContain(t("todos.delivery_pr"));
@@ -241,7 +242,7 @@ describe("beside an Agent", () => {
     expect(await beside(finished)).toBe("todo_search");
     // no task: every task
     expect(await beside(no_task)).toBe("every task");
-    expect(ZONES.map((id) => rows(id).length)).toEqual([14, 4, 6, 4]);
+    expect(ZONES.map((id) => rows(id).length)).toEqual([13, 5, 6, 4]);
   });
 
   it("gives each of them a transcript long enough to read", () => {
@@ -252,16 +253,16 @@ describe("beside an Agent", () => {
 describe("a task named in a reply", () => {
   const Named = () => <>{getState().todos.map(({ id }) => <EntityReference key={id} kind="todo" raw={id} id={id} />)}</>;
   const name = (id: string) => host.querySelector<HTMLElement>(`[data-entity-id="${id}"]`)!;
-  const tone = (id: string) => name(id).querySelector<HTMLElement>("[data-entity-dot]")?.dataset.entityDot;
+  const tone = (id: string) => name(id).querySelector<HTMLElement>("[data-mark]")?.dataset.mark;
   const says = (id: string) => name(id).querySelector("a")!.getAttribute("aria-label")!;
 
   it("needs the owner exactly when the rail asks them about it, and has the rail's word for the rest", async () => {
     let words = new Map<string, string>(), needs = new Set<string>();
-    const Read = () => { const m = useMission(); words = new Map([...m.tasks].map(([id, r]) => [id, taskWord(r)])); needs = new Set(m.needs.flatMap((need) => need.todo?.id ?? [])); return null; };
+    const Read = () => { const m = useMission(); words = new Map([...m.tasks].map(([id, r]) => [id, taskLook(r, true).word])); needs = new Set(m.needs.flatMap((need) => need.todo?.id ?? [])); return null; };
     await show(<><MissionRail /><Named /><Read /></>);
     expect(needs.size).toBeGreaterThan(3);
     for (const { id } of data.todos) {
-      expect([id, tone(id) === "needs_you"]).toEqual([id, needs.has(id)]);
+      expect([id, tone(id) === "needs"]).toEqual([id, needs.has(id)]);
       expect(says(id)).toContain(words.get(id)!);
     }
   });
@@ -274,16 +275,16 @@ describe("a task named in a reply", () => {
     putTodo({ ...todo, view: { ...todo.view!, phase: "needs_you", section: "needs_you", reason: "agent_asks", next_actor: "owner" } });
     Object.assign(getState(), { interactions: [...data.interactions, card] });
     await show(<><MissionRail /><Named /></>);
-    expect([tone(id) === "needs_you", says(id).includes(stateName("needs_you")), ...zoneOf()]).toEqual([false, false, "active", "quiet"]);
+    expect([tone(id) === "needs", says(id).includes(stateName("needs_you")), ...zoneOf()]).toEqual([false, false, "waiting", "waits"]);
     await act(async () => { Object.assign(getState(), { interactions: [...data.interactions, { ...card, delegating: false, supervisor_pending: false }] }); putTodo({ ...getState().todos.find((x) => x.id === id)!, updated_at: new Date().toISOString() }); });
     await settle();
-    expect([tone(id), says(id).includes(stateName("needs_you")), ...zoneOf()]).toEqual(["needs_you", true, "active", "needs"]);
+    expect([tone(id), says(id).includes(stateName("needs_you")), ...zoneOf()]).toEqual(["needs", true, "active", "needs"]);
   });
 });
 
 it("claims no work on a computer that is offline", async () => {
   await show(<MissionRail />);
   await act(async () => { Object.assign(getState(), { machines: data.machines.map((m) => ({ ...m, online: false })) }); putTodo({ ...data.todos.find((x) => x.id === "todo_export")! }); });
-  expect(row("todo_export").querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("quiet");
+  expect(row("todo_export").querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("away");
   expect(line("todo_export")).toBe(t("cockpit.computer_offline", { name: "电脑 01" }));
 });

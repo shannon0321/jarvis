@@ -225,7 +225,6 @@ func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool) []proto.
 		}
 		s.WokeByTask = m.wake
 		n.setBackground(&s, m) // as for a pane's session
-		s.BackgroundWaiting = n.backgroundWaits(&s)
 		s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
 		var procStart time.Time
 		if c.StartedAt > 0 {

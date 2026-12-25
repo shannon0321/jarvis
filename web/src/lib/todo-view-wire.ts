@@ -22,8 +22,8 @@ export const TODO_LIST_SECTIONS = ["needs_you", "can_wait", "working", "waiting"
  * Why the row is where it is. Inactivity is a mark (TodoSummary.inactive), not a reason. Open: a newer hub may send
  * other values.
  */
-export type TodoReason = "failed_start" | "agent_asks" | "interrupted" | "stopped_unfinished" | "owner_decides" | "verify" | "steps_proposed" | "signin" | "can_wait" | "awaits_reply" | "persona_working" | "agent_running" | "starting" | "queued" | "background" | "closed_unseen" | "completed" | "canceled" | "reported" | "superseded" | "parked" | "finished_unseen" | "finished_recent" | "pr_open" | "usage_limit" | "computer_offline" | "scheduled_report" | "someone_else" | "finished_seen" | "deferred" | "rest" | "delivering" | (string & {});
-export const TODO_REASONS = ["failed_start", "agent_asks", "interrupted", "stopped_unfinished", "owner_decides", "verify", "steps_proposed", "signin", "can_wait", "awaits_reply", "persona_working", "agent_running", "starting", "queued", "background", "closed_unseen", "completed", "canceled", "reported", "superseded", "parked", "finished_unseen", "finished_recent", "pr_open", "usage_limit", "computer_offline", "scheduled_report", "someone_else", "finished_seen", "deferred", "rest", "delivering"] as const;
+export type TodoReason = "failed_start" | "agent_asks" | "interrupted" | "stopped_unfinished" | "owner_decides" | "verify" | "steps_proposed" | "signin" | "can_wait" | "awaits_reply" | "persona_working" | "agent_running" | "starting" | "queued" | "background" | "closed_unseen" | "completed" | "canceled" | "reported" | "superseded" | "parked" | "finished_unseen" | "finished_recent" | "pr_open" | "usage_limit" | "computer_offline" | "scheduled_report" | "someone_else" | "finished_seen" | "deferred" | "rest" | "delivering" | "timer" | "command" | "check_ahead" | (string & {});
+export const TODO_REASONS = ["failed_start", "agent_asks", "interrupted", "stopped_unfinished", "owner_decides", "verify", "steps_proposed", "signin", "can_wait", "awaits_reply", "persona_working", "agent_running", "starting", "queued", "background", "closed_unseen", "completed", "canceled", "reported", "superseded", "parked", "finished_unseen", "finished_recent", "pr_open", "usage_limit", "computer_offline", "scheduled_report", "someone_else", "finished_seen", "deferred", "rest", "delivering", "timer", "command", "check_ahead"] as const;
 
 /**
  * The line keys produced by this version of the projection; see the Line keys table in AGENTS/fixtures/todo-view.md.
@@ -280,6 +280,11 @@ export interface TodoSummary {
    * live, its own or the leading step's. Absent on any other row.
    */
   gate?: TodoGate;
+  /**
+   * What makes an open to-do go on that nobody is at, its own or the leading step's. Absent on a to-do somebody is
+   * at, one that waits for the owner or for its review, and from an older manager.
+   */
+  wait?: TodoWait;
 }
 
 /**
@@ -304,6 +309,38 @@ export interface TodoGate {
   count?: number;
   /** A condition watch (watch_register) probes it. Written only when true. */
   watched?: boolean;
+}
+
+/**
+ * What will make work that nobody is at go on, in the order the first of several is said: outside, somebody or
+ * something outside Persona (an approval, a release, CI, a merge); task, another task or a free place; model, the
+ * model's side (a usage limit that resets, a failure that is tried again); agent, another Agent's answer; command, a
+ * background command that only waits, or a monitor; timer, a time the Agent set itself; check, the next look of
+ * whoever supervises. Open: a newer hub may send other values, which clients draw as a wait without words.
+ */
+export type TodoWaitKind = "outside" | "task" | "model" | "agent" | "command" | "timer" | "check" | (string & {});
+export const TODO_WAIT_KINDS = ["outside", "task", "model", "agent", "command", "timer", "check"] as const;
+
+/**
+ * What work that has stopped waits for. A session's row carries the same as its `wait` (proto.SessionWait): what
+ * brings that Agent back by itself, and none while its turn is open or its own work goes on. Worked out by the
+ * manager alone (server/internal/assistant/sessionwait), never stored.
+ */
+export interface TodoWait {
+  kind: TodoWaitKind;
+  /**
+   * Who can make it go on, as they are called, at most 40 characters. Of a check: main or supervisor, whose look it
+   * is.
+   */
+  who?: string;
+  /** What is waited for, in one line of at most 80 characters. */
+  what?: string;
+  /** When it is looked at again or goes on; absent when nobody knows. */
+  until?: string;
+  /** When the wait began; absent when nothing says. */
+  since?: string;
+  /** How many other waits stand behind this one. */
+  more?: number;
 }
 
 /**

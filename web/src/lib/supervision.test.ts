@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptanceStands, checklist, checkStanding, latestReview, parkedLine, reviewState, type Supervision } from "./supervision";
+import { acceptanceStands, checklist, checkStanding, latestReview, reviewState, type Supervision } from "./supervision";
 import { acceptedBy, checkKindLabel, checkKindOf, criterionRows, recorderLabel, recorderOf } from "./todo-acceptance";
 import { todoLook, type Todo, type TodoAgent } from "./todos";
 
@@ -33,19 +33,13 @@ describe("supervision", () => {
       { at: "old", verdict: "accepted", checks: [{ criterion: "answer delivered", met: true, evidence: "posted" }] },
     ] }))?.count).toBe("1/1");
   });
-  it("says a parked task is parked, until when and why (#3804)", () => {
+  it("says a parked task is parked (#3804)", () => {
     const parked = { reason: "设计组要先定图标", until: "2026-11-14T09:00:00Z", waiting_on: "someone_else" as const, count: 1 };
     const todo = { ...base, supervision: sup({ state: "parked", parked }) };
     expect(reviewState(todo)).toBe("parked");
-    expect(parkedLine(todo)).toMatch(/^等到 .*2026.* · 设计组要先定图标$/);
     // closed, or without what it waits for (its agent works again): not parked
     expect(reviewState({ ...todo, done_at: "2026-11-12T09:00:00Z" })).toBe("");
-    expect(parkedLine({ ...todo, done_at: "2026-11-12T09:00:00Z" })).toBeUndefined();
     expect(reviewState({ ...base, supervision: sup({ state: "parked" }) })).toBe("");
-    expect(parkedLine({ ...base, supervision: sup({}) })).toBeUndefined();
-    expect(parkedLine(undefined)).toBeUndefined();
-    // a time that cannot be read: the reason alone
-    expect(parkedLine({ ...base, supervision: sup({ state: "parked", parked: { ...parked, until: "" } }) })).toBe("在等 · 设计组要先定图标");
   });
 
   it("a supervisor’s open report to Main ends the park it was made under", () => {
@@ -53,7 +47,6 @@ describe("supervision", () => {
     const parked = { reason: "Main confirms", until: "2026-11-06T09:00:00Z", waiting_on: "external_event" as const, count: 1 };
     const legacyPark = { ...base, supervision: sup({ state: "parked", parked, escalation }) };
     expect(reviewState(legacyPark)).toBe("");
-    expect(parkedLine(legacyPark)).toBeUndefined();
   });
 
   it("names a continuation's new round, not the acceptance in its history (#11553)", () => {

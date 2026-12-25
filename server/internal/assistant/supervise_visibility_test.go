@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -48,20 +47,18 @@ func TestTodoViewsProjectPendingAutomaticSupervision(t *testing.T) {
 	leader := TodoAgent{MachineID: "box", SessionID: "codex-5825a4f2-1234-4321-8254-0123456789ab", Source: sourceLeader}
 	const id = "todo_example"
 	for _, tc := range []struct {
-		name, source   string
-		autoSupervisor bool
-		agents         []TodoAgent
-		want           bool
+		name, choice string
+		agents       []TodoAgent
+		want         bool
 	}{
-		{"asked for", "plan", true, []TodoAgent{worker}, true},
-		{"not asked for", "plan", false, []TodoAgent{worker}, false},
-		{"explicit transfer to Main", autosupervise.Explicit, true, []TodoAgent{worker}, false},
-		{"supervisor attached", "plan", true, []TodoAgent{worker, leader}, false},
-		{"no worker", "plan", true, nil, false},
+		{"chosen", "agent", []TodoAgent{worker}, true},
+		{"nobody chose", "", []TodoAgent{worker}, false},
+		{"Main took it back", "main", []TodoAgent{worker}, false},
+		{"supervisor attached", "agent", []TodoAgent{worker, leader}, false},
+		{"no worker", "agent", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			putTodo(s, Todo{ID: id, Title: "Example task", Agents: tc.agents,
-				Supervision: &Supervision{Supervisor: "conv1", SupervisorSource: tc.source, AutoSupervisor: tc.autoSupervisor}})
+			putTodo(s, Todo{ID: id, Title: "Example task", Agents: tc.agents, SupervisorChoice: tc.choice, Supervision: &Supervision{Supervisor: "conv1"}})
 			list, err := s.listedTodos(t.Context(), true)
 			if err != nil || len(list) != 1 || list[0].SupervisorPending != tc.want {
 				t.Fatalf("list pending want %v: %+v, %v", tc.want, list, err)

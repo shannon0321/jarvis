@@ -498,7 +498,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	}
 	select {
 	case <-app.done:
-		s.goOffline()
+		s.goOffline(r.cfg.Clock.Now().UTC())
 	default:
 	}
 	app.used.Touch(r.cfg.Clock.Now())

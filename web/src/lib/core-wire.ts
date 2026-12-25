@@ -820,6 +820,15 @@ export interface SessionProgressWire {
   title?: string;
 }
 
+export interface SessionWaitWire {
+  kind: string;
+  more?: number;
+  since?: string;
+  until?: string;
+  what?: string;
+  who?: string;
+}
+
 export interface SessionWire {
   activity?: string;
   activity_at?: string;
@@ -968,6 +977,7 @@ export interface SessionWire {
   ultracode_pending?: boolean;
   undelivered?: UndeliveredMessageWire[] | null;
   updated_at: string;
+  wait?: SessionWaitWire;
   woke_by_task?: boolean;
   work?: WorkStateWire;
   workflows?: WorkflowWire[];

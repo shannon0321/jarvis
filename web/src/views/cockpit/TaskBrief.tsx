@@ -10,10 +10,11 @@ import { openTask } from "../../lib/handoff";
 import { useShownManager } from "../../lib/manager-choice";
 import { clock } from "../../lib/format";
 import { closedUndone, compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos";
-import { askOf, rowAlone, taskState, taskWord, waitsOutside, type MissionRow } from "../../lib/mission";
+import { askOf, rowAlone, taskLook, type MissionRow } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
 import { waitingOn } from "../../lib/task-dependencies";
 import { partsOf } from "../../lib/baton";
+import { goalCheck } from "../../lib/goal-check";
 import { calledIn, everyone, isChecked, sameWait, taskTeam } from "../../lib/task-tree";
 import { taskWait } from "../../lib/task-wait-info";
 import { isPersonalTodo } from "../../lib/todo-actions";
@@ -31,14 +32,14 @@ import { TodoDetail, TodoDetailPending } from "../todos/TodoDetail";
 import { GateCard } from "../todos/TodoGate";
 import { useTodoDetail } from "../todos/use-todo-detail";
 import { Glide } from "./Glide";
-import { useMission, useRailClock, useStateOf } from "./mission-context";
+import { useLookOf, useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { ReminderActions } from "./Reminders";
 import { revealNeed } from "./reveal-need";
 import { PartsStrip, partWords } from "./BatonLine";
 import { Mark, MoreRow } from "./Row";
 import { TaskComposer } from "./TaskComposer";
-import { AgentRow, endOf, TaskLinks, TaskRow } from "./TaskRow";
+import { AgentRow, closedEnd, TaskLinks, TaskRow } from "./TaskRow";
 import { TaskTeam } from "./TaskTeam";
 
 /** The task `id`, called `title` where it was opened. `agent`: whose conversation has the middle of the page. */
@@ -69,18 +70,19 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const todos = useScopedTodos(), lookup = useTodoLookup();
   const now = useRailClock(), minute = useTodoMinute();
   const mission = tasks.get(todo.id), row = mission ?? rowAlone(todo, lookup, minute);
-  const { group } = row, place = row.place!, state = taskState(row, online);
+  const { group } = row, place = row.place!, { state, word } = taskLook(row, online);
   const own = needs.filter((need) => need.todo?.id === todo.id), asks = own.length > 0, ask = askOf(todo.id, needs);
   // that it did not start, or broke off, is said beside its name
   const asked = own.filter(({ action }) => action.kind !== "task_action" || action.action.kind === "question");
   // a reminder's own actions stand over it, due or not; one with subtasks is a task (projection/view.go personalReminder)
   const reminds = !todo.done_at && !group && isPersonalTodo(todo);
   // a wait its subtask has stands on that subtask
-  const gated = (group || waitsOutside(row)) && place.gate && !group?.children.some((child) => sameWait(place, tasks.get(child.id)?.place));
+  const gated = (group || place.nudge || place.tier === "waits") && place.gate && !group?.children.some((child) => sameWait(place, tasks.get(child.id)?.place));
   const waiting = place.zone === "done" ? [] : (group ? undefined : mission?.waiting) ?? waitingOn(todo);
   const team = taskTeam(todo, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup }), role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
-  const log = detail.todo?.supervision_log, checked = isChecked(todo, team, { goal: Boolean(group), asks: asked.length > 0, concluded: Boolean(log?.verdict) });
+  const log = detail.todo?.supervision_log, goal = group ? goalCheck(todo, todos) : undefined;
+  const checked = isChecked(todo, team, { goal: Boolean(group), asks: asked.length > 0, concluded: Boolean(log?.verdict), parts: goal?.count });
   // what it waits for is said by its supervisor's line, unless somebody was asked, or another task is to bring it
   const wait = taskWait(todo, now), told = todo.supervision?.state === "parked" && (!detail.todo || log?.verdict?.kind === "waiting") && !wait?.contact && !wait?.handoff;
   const related = useMemo(() => {
@@ -96,7 +98,8 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   // first line of the task somebody checks
   const failed = state === "failed" || row.failed && row.asking, wrong = failed || state === "needs" && !(asked.length && checked);
   const parts = group && !todo.done_at ? partsOf(row, tasks, online) : undefined;
-  const end = state === "done" ? clock(todoClosedAt(todo)) : !parts && !gated && !waiting.length && state !== "handed" && endOf(row, state, now);
+  // what it waits for, and until when, is said below by whoever waits
+  const end = state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
 
   return <>
     <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
@@ -112,11 +115,11 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
         </div>
         {(wrong || end) && <span data-task-end className="mt-0.75 flex max-w-[45%] shrink-0 gap-2 text-label text-ink-3 tabular-nums">
           {wrong && <button type="button" data-ask disabled={!ask} title={ask && t("decisions.review")} onClick={() => ask && revealNeed(ask)}
-            className={cx("touch-hit min-w-0 truncate rounded-chip font-medium enabled:hover:underline", failed ? "text-red" : "text-attention")}>{failed ? row.label : taskWord(row)}</button>}
+            className={cx("touch-hit min-w-0 truncate rounded-chip font-medium enabled:hover:underline", failed ? "text-red" : "text-attention")}>{failed ? row.label : word}</button>}
           {end && <span className="min-w-0 truncate">{end}</span>}
         </span>}
       </div>
-      <TaskTeam todo={todo} team={team} names={names} named={named} checked={checked} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} online={online}
+      <TaskTeam todo={todo} task={row} team={team} names={names} named={named} checked={checked} goal={goal} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} online={online}
         lookup={lookup} agent={agent} root={role?.kind === "worker" ? role.root : undefined} />
       {group && <Parts row={row} rows={tasks} now={now} agent={agent} />}
       <div data-task-body className="flex min-w-0 flex-col gap-5 px-4.5 pt-3 pb-6">
@@ -143,9 +146,9 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
 /** The parts of a goal: what asks for the owner first, then what is under way, both on a ground of their own, then what waits. What is
  *  over is one line at the end, which opens downwards. An Agent that goes on after its part was closed stands among those at work. */
 function Parts({ row, rows, now, agent }: { row: MissionRow; rows: ReadonlyMap<string, MissionRow>; now: number; agent?: AgentRef }) {
-  const stateOf = useStateOf();
+  const lookOf = useLookOf();
   const { children, agents, done } = row.group!, parts = children.flatMap((child) => rows.get(child.id) ?? []);
-  const rank = (part: MissionRow) => { const state = stateOf(part); return state === "needs" || state === "failed" ? 0 : state === "live" || state === "handed" ? 1 : 2; };
+  const rank = (part: MissionRow) => { const { state } = lookOf(part); return state === "needs" || state === "failed" ? 0 : state === "live" || state === "handed" ? 1 : 2; };
   const over = parts.filter((part) => part.place?.zone === "done").sort((a, b) => Number(closedUndone(a.todo!)) - Number(closedUndone(b.todo!)));
   const under = parts.filter((part) => part.place?.zone !== "done").map((part, i) => ({ part, i, at: rank(part) })).sort((a, b) => a.at - b.at || a.i - b.i);
   const open = useCockpit().whole.includes(row.id) || !under.length;

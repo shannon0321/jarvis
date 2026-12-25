@@ -20,12 +20,7 @@ Interrupt alone stops. Add text for a follow-up. Text alone resumes when allowed
       "type": "boolean",
       "description": "stop the current turn"
     },
-    "next_check_in": {"type": "string", "description": "when you want to check on the worker again, such as 30m"},
-    "summary": {
-      "type": "string",
-      "maxLength": 300,
-      "description": "Deprecated. Leave unset."
-    }
+    "next_check_in": {"type": "string", "description": "when you want to check on the worker again, such as 30m"}
   }
 }
 ```

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/acceptloop"
@@ -48,6 +49,7 @@ type RuntimeHost struct {
 	gens      *runnergen.Coordinator // the runners' generations (coordinator)
 	gensOnce  sync.Once
 	builds    *runnergen.Builds // node.info's runners, sent again on a change (nodeproto.EventRunnerBuilds)
+	leaving   atomic.Bool       // ResidentReload.Leaving
 
 	mu   sync.Mutex
 	node *Node         // the Node serving a hub connection now; nil between connections
@@ -548,6 +550,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		if cap(list) > 2*len(list)+8 { // the list shrank: keep no array of the old size
 			list = append(make([]proto.Session, 0, len(list)), list...)
 		}
+		compacted := rh.reg.compactionsFinished(h, list)
 		rewatch, driven := rh.reg.setSessions(h, list)
 		rh.sessionsWork(h, list)
 		for _, id := range driven { // started for the hub by another runtime: its cards go to the phone first here too
@@ -557,6 +560,13 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		}
 		if n == nil {
 			return
+		}
+		for _, id := range compacted {
+			if !n.isAssistantSession(id) {
+				if st, ok := n.state.Get(id); ok && st.Guest == nil && st.GuestKind == "" {
+					n.contextCompacted(id)
+				}
+			}
 		}
 		n.deltaMu.Lock()
 		if len(n.deltaWindows) > 0 {
@@ -664,7 +674,8 @@ func runtimeRowExtras(params json.RawMessage, rows int, readAgy bool) rowExtras 
 }
 
 // generationPass drains the runners of a build no longer installed to the installed build's, one session at a time
-// at its turn's end (runnergen), and tells the manager what its runners run when that changed.
+// at its turn's end (runnergen), and tells the manager what its runners run when that changed. A host about to be
+// replaced (ResidentReload.Leaving) leaves the sessions to the next one.
 func (rh *RuntimeHost) generationPass(ctx context.Context) {
 	dir, installed := noderunner.Dir(filepath.Dir(rh.path)), noderunner.Installed()
 	var runners []runnergen.Runner
@@ -694,7 +705,19 @@ func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 	rh.gensOnce.Do(func() {
 		moves := runnergen.Open(filepath.Join(noderunner.Dir(filepath.Dir(rh.path)), "session-epochs.json"))
 		rh.gens = &runnergen.Coordinator{Logf: rh.logger.Printf, Moves: moves,
-			OnMoved: func(id string, from, to runnergen.Runner) { rh.reg.moved(id, from.(genRunner).h, to.(genRunner).h) }}
+			Leaving: rh.leaving.Load,
+			OnMoved: func(id string, from, to runnergen.Runner) { rh.reg.moved(id, from.(genRunner).h, to.(genRunner).h) },
+			RetireEmpty: func(r runnergen.Runner) {
+				h := r.(genRunner).h
+				rec := h.runnerRecord()
+				if rec == nil || !h.isDraining() || !rh.reg.allOffline(h) {
+					return
+				}
+				if (osproc.ProcIdentity{Start: rec.Start}).StillIs(rec.PID) {
+					rh.logger.Printf("runner %s %s (pid %d): draining with zero live sessions and wedged; sending SIGTERM", rec.Kind, rec.Gen, rec.PID)
+					_ = osproc.StopGroup(rec.PID, false)
+				}
+			}}
 		rh.reg.mu.Lock()
 		rh.reg.moving = moves.Moving
 		rh.reg.mu.Unlock()
@@ -768,3 +791,4 @@ func (g genRunner) Call(ctx context.Context, method string, params, out any) err
 
 func (g genRunner) Owns(id string) bool { return g.b.ownerOf(id) == g.h }
 func (g genRunner) Quiet() []string     { return g.b.quiet(g.h) }
+func (g genRunner) AllOffline() bool    { return g.b.allOffline(g.h) }

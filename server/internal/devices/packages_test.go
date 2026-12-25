@@ -209,9 +209,8 @@ func TestNodeOnTheFallbackBuildIsUpToDate(t *testing.T) {
 	if s := m.snapshot(); s.NodeMismatch || s.NodeVersion != "v9-1" || s.CanDeploy == nil || !*s.CanDeploy {
 		t.Fatalf("on the fallback: %+v", s)
 	}
-	m.updateOnConnect(context.Background())
-	if s := m.snapshot(); s.Deploying {
-		t.Fatal("redeployed a node on the fallback build")
+	if c := (nodeFleet{d}).Computers(); len(c) != 1 || !c[0].Current {
+		t.Fatalf("the automatic update would redeploy a node on the fallback build: %+v", c)
 	}
 	m.mu.Lock()
 	m.info.Version = "v8-1"

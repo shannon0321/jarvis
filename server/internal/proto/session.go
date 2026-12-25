@@ -380,10 +380,9 @@ type Session struct {
 	// BackgroundWorking signals that the foreground turn ended while its
 	// background commands, subagents, Monitors or workflows still run. Clients say "Working (background)". Set by the hub.
 	BackgroundWorking bool `json:"background_working,omitempty"`
-	// BackgroundWaiting: BackgroundWorking, and all that background work only waits (#6045): its background commands
-	// sleep, loop on a check or watch something, using next to no CPU; no subagent or workflow runs. Clients show
-	// "Waiting in the background" apart from Working (lighter, not in the Working count); State stays working, so an
-	// older app shows Working. The node says whether its background commands wait; the manager keeps it only so.
+	// BackgroundWaiting: BackgroundWorking, and none of that work moves (assistant/sessionwait Moving): its commands wait
+	// for something, serve, or were started over two hours ago, and no subagent or workflow runs. Clients draw the row
+	// apart from Working. The manager's word, over what an older node said of a terminal's commands.
 	BackgroundWaiting bool `json:"background_waiting,omitempty"`
 	// The fields from BackgroundWorking to QueuedRelayed sit together, not beside the ones they go with: with Go's
 	// 8-byte allocation header a Session must stay at most 1,528 bytes to keep its 1,536-byte size class, and every
@@ -505,6 +504,9 @@ type Session struct {
 	// done, with a line saying what it waits for or what it concluded. Set by the hub; absent before the hub has
 	// triaged a stopped session's turn.
 	Work *WorkState `json:"work,omitempty"`
+	// Wait is what brings it back by itself now that its turn is over and none of its own work goes on; nil otherwise.
+	// Worked out by the manager on every read of the row, never stored (assistant/sessionwait).
+	Wait *SessionWait `json:"wait,omitempty"`
 	// Activity says what the agent is doing when its latest step is a tool call no text came after ("running tests",
 	// "reading tasks.go", "waiting for CI", transcript.Activity), and ActivityAt when that call started: while an agent only runs
 	// tools its last_text stays put for minutes, and a task card showing it looked stuck. Empty once it writes text.

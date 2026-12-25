@@ -174,6 +174,12 @@ func closed(state string) bool {
 	return state != StatePending && state != StateSnoozed && state != StateExecuting
 }
 
+// picked reports a decision the owner made and nothing took back: not one put off, ignored or waiting.
+func picked(state string, resolved *time.Time, action string) bool {
+	return resolved != nil && action != "" &&
+		slices.Contains([]string{StateExecuting, StateCompleted, StateRejected, StateCancelled, StateFailed}, state)
+}
+
 // effective is the state the owner sees: a snooze that ran out is pending again.
 func effective(r db.ExternalDecision, now time.Time) string {
 	if r.State == StateSnoozed && r.SnoozeUntil != nil && !now.Before(*r.SnoozeUntil) {
@@ -264,7 +270,11 @@ func (d *Domain) Upsert(ctx context.Context, source, key string, in UpsertReques
 		if cur.StateHash == in.StateHash {
 			return nil
 		}
-		row.StateHash, row.Card, row.Payload, row.ExternalRef = in.StateHash, card, in.Payload, in.ExternalRef
+		row.StateHash, row.Payload, row.ExternalRef = in.StateHash, in.Payload, in.ExternalRef
+		// What the owner decided on stays as they saw it: their pick may be cited (OwnerAnswer).
+		if !picked(cur.State, cur.ResolvedAt, cur.ActionID) || closed(cur.State) && in.ReopenOnChange {
+			row.Card = card
+		}
 		row.ResumePolicy, row.InboxItemID, row.ReopenOnChange = in.ResumePolicy, in.InboxItemID, in.ReopenOnChange
 		row.TodoID = cmp.Or(in.TodoID, row.TodoID) // a binding stays when the source stops naming it
 		if closed(cur.State) && in.ReopenOnChange {

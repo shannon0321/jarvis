@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,10 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
-	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machinedeploy"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -233,16 +234,12 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		// The planning lead owns its task from the first dispatch; main owns its own plans. A task leader's worker
 		// keeps its leader Agent through supervisors[i].
 		if sup := supervisors[i]; sup != "" {
-			piece := t.Parent == "" && s.isLeaderRef(sup) // a piece of a request its supervisor Agent runs
-			if t.Parent == "" && t.ReuseTodo == "" && sup != p.Conversation && !piece {
+			if t.Parent == "" && t.ReuseTodo == "" && sup != p.Conversation && !s.isLeaderRef(sup) {
 				s.taskCard(ctx, sup, todo.ID, "")
 			}
 			if err := s.supervisePlanTask(ctx, todo.ID, sup, t); err != nil {
 				s.failPlanSupervision(ctx, todo, t, err)
 				continue
-			}
-			if piece {
-				s.giveToSupervisor(ctx, todo.ID, sup, p.Conversation, p.Conversation)
 			}
 		}
 		if t.Parent != "" || t.ReuseTodo != "" {
@@ -283,6 +280,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		}
 	}
 	s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, p)})
+	s.seatPlan(ctx, p) // with the to-do ids kept: a task's model tier is read from its plan
 	// Pre-claim workspaces that have a later queued sibling in this same plan so deterministic FIFO order holds
 	// before goroutines reach admitTaskWorkspace.
 	for i := range p.Tasks {
@@ -314,6 +312,31 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		s.drainWorkspaceQueue(ctx, target.Machine, target.Path)
 	}
 	return p, nil
+}
+
+// seatPlan has the tasks of plan p supervised by whom they are to be (seatTask), once all of them are there.
+func (s *Service) seatPlan(ctx context.Context, p *TaskPlan) {
+	seats, asked := map[string]Todo{}, map[string]bool{}
+	for _, t := range p.Tasks {
+		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && t.Parent == "" {
+			seat := cmp.Or(todo.PartOf, todo.ID)
+			seats[seat], asked[seat] = todo, asked[seat] || t.AutoSupervisor
+		}
+	}
+	for seat, todo := range seats {
+		s.seatTask(ctx, todo, asked[seat], p.Conversation)
+	}
+}
+
+// seatTask has new task t of conversation self supervised by whom it is to be. asked (supervisor: true) chooses a
+// supervisor Agent for the request t is a part of, which its parts share, else for t.
+func (s *Service) seatTask(ctx context.Context, t Todo, asked bool, self string) {
+	seat := cmp.Or(t.PartOf, t.ID)
+	if !asked {
+		s.reseat(ctx, seat, self)
+	} else if err := s.chooseSupervisor(ctx, seat, taskleader.ByAgent, self); err != nil {
+		s.logf("task %s: a supervisor Agent: %v", seat, err) // its conversation supervises it
+	}
 }
 
 // failPlanSupervision closes a prepared card whose required ledger could not be stored. Keeping TodoID preserves the
@@ -352,7 +375,7 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 			v.SupervisorSource = "plan"
 		}
 		v.Control.Readonly, v.Control.Liveness = false, nil
-		autosupervise.Ask(&v.AutoSupervisor, &v.SupervisorSource, t.AutoSupervisor, s.isLeaderRef(v.Supervisor))
+		v.AutoSupervisor = t.AutoSupervisor
 		return true
 	})
 	if err != nil {
@@ -693,7 +716,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.logf("task %s: queued launch eligibility unconfirmed: %v", t.TodoID, quotaState)
 		return
 	}
-	t.noteWhy(machinedeploy.AtStart(ctx, s.physicalDevices(), mid, sid, t.startedAgent, s.lang(ctx)))
+	t.noteWhy(machinedeploy.AtStart(s.physicalDevices(), mid, sid, t.startedAgent, s.lang(ctx)))
 	if t.Machine != placed || t.Why != placedWhy || t.Permission != placedPermission { // workspace admission already persisted the actual checkout
 		s.updatePlanTask(ctx, planID, i, t)
 	}
@@ -1387,8 +1410,7 @@ func (s *Service) recoverPreparedSupervisor(ctx context.Context, root Todo, bind
 	current, _ := s.todoNow(root.ID)
 	lead, ok := todoSupervisorAgent(current)
 	if ok && binding.Automatic {
-		above := s.conversationAbove(ctx, root)
-		s.adoptUnder(ctx, current, lead, above, s.autoSupervisorAbove(ctx, root, above), root.ID)
+		s.reseat(ctx, root.ID, leaderRef(lead.MachineID, lead.SessionID))
 	}
 	return lead, ok
 }

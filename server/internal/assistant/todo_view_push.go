@@ -48,7 +48,8 @@ const (
 
 // todoClass is what a client files a to-do's row under: its phase, section, reason and next actor, its asks by id and the card
 // each is answered by (interaction: a card that lands after the run came to ask changes how its row answers it), its
-// marks (Inactive, Can wait, seen) and its steps' count. Comparable: two rows filed alike are ==.
+// marks (Inactive, Can wait, seen), its steps' count, and what it waits for until when: a wait of the same kind with
+// another time is another line on the row. Comparable: two rows filed alike are ==.
 type todoClass struct {
 	phase, section, reason string
 	actor                  string
@@ -56,6 +57,8 @@ type todoClass struct {
 	inactive               int64  // the Inactive mark's time in Unix nanoseconds; 0 without one
 	canWait, seen          bool
 	steps                  assistantwire.TodoStepCount
+	wait                   string
+	until                  int64 // in Unix nanoseconds; 0 without one
 }
 
 // todoClassOf is the classification of view v.
@@ -66,6 +69,11 @@ func todoClassOf(v assistantwire.TodoSummary) todoClass {
 	}
 	if v.Steps != nil {
 		c.steps = *v.Steps
+	}
+	if v.Wait != nil {
+		if c.wait = v.Wait.Kind; !v.Wait.Until.IsZero() {
+			c.until = v.Wait.Until.UnixNano()
+		}
 	}
 	if len(v.Asks) > 0 {
 		ids := make([]string, len(v.Asks))

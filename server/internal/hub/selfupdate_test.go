@@ -159,7 +159,7 @@ func TestUpdateFailureLeavesNoDownload(t *testing.T) {
 		m.Version = "v2-202611021700-other" // the binary says v2-202611021700: not the release's
 	})
 	h, _, target, execs := updatingHub(t, p, "release")
-	h.cfg.AutoUpdateNodes = true // the node binaries are staged before the check
+	h.cfg.AutoUpdateNodes = new(true) // the node binaries are staged before the check
 	ctx := context.Background()
 	if _, err := h.upd.check(ctx); err != nil {
 		t.Fatal(err)
@@ -495,7 +495,7 @@ func TestUpdateNodesBinariesInPlace(t *testing.T) {
 	os.WriteFile(filepath.Join(nodes, "personad-darwin-arm64.version"), []byte("v1-202611010000\n"), 0o644)
 	h := newTestHub(t)
 	h.version = "v2"
-	h.cfg.AutoUpdateNodes = true
+	h.cfg.AutoUpdateNodes = new(true)
 	local := newMachine(h, MachineConfig{ID: "hub", Name: "Hub", Kind: "local"})
 	local.online, local.info.Version = true, "v1" // the hub's own: runs the hub's binary, never deployed to
 	h.machines, h.byID["hub"] = []*Machine{local}, local

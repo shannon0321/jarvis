@@ -25,6 +25,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
+	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
@@ -116,7 +117,10 @@ type Options struct {
 	TailcatKey string
 	// HeldChanged: what is held for a machine's Agents changed (held.go): its rows are published again, with
 	// HeldMessages' read anew (the assistant's publishSessions). nil: nobody draws them.
-	HeldChanged        func(machine string)
+	HeldChanged func(machine string)
+	// UpdatesStopped says once that the automatic update of the computers stopped at machine, and why (rollout.go):
+	// the assistant puts it in the Inbox. nil: only the log.
+	UpdatesStopped     func(ctx context.Context, machine, name, why string) error
 	InteractionPending func(machine, session string) bool
 }
 
@@ -178,8 +182,9 @@ type Devices struct {
 	ringMu      sync.Mutex
 	ring        chan struct{}
 
-	packages nodePackages // the node builds for the machines' platforms (packages.go)
-	switches linkSwitches // the switches of ssh computers to Persona Link (link_switch.go)
+	packages nodePackages     // the node builds for the machines' platforms (packages.go)
+	switches linkSwitches     // the switches of ssh computers to Persona Link (link_switch.go)
+	rollout  *rollout.Rollout // the computers' automatic update (devices/rollout; deploy.go)
 
 	metrics metricsBook // the machines' monitoring (metrics.go)
 	usage   usageBook   // their token usage (metrics.go)
@@ -218,6 +223,7 @@ func New(o Options) *Devices {
 			d.logf("manager.json usage: %v", err)
 		}
 	}
+	d.rollout = rollout.New(nodeFleet{d}, o.Store, d.updatesStopped, d.logf)
 	d.usageWin.gateways = d.usageGW.accounts
 	d.usageGW.init(usage, d.usageWin.invalidate, d.logf)
 	d.usageWin.balances = d.usageBal.accounts
@@ -276,6 +282,13 @@ func (d *Devices) Run(ctx context.Context) error {
 	select {
 	case <-d.gotCh:
 		d.startMachines(mctx)
+		if d.opts.Store != nil {
+			d.workers.Add(1) // it ends as the manager starts stopping: nothing it sees then is a computer's fault
+			go func() {
+				defer d.workers.Done()
+				d.runRollout(ctx)
+			}()
+		}
 	case <-ctx.Done():
 	}
 	<-ctx.Done()
@@ -326,13 +339,8 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 	}
 	if ctx != nil {
 		d.startMachines(ctx)
-		if first { // after a start from the own list: what its connections could not do without the hub
-			d.afterOwnList(ctx)
-		}
-		if old.HubVersion != cfg.HubVersion {
-			d.hubSwitched(ctx)
-		}
 	}
+	d.rollout.Nudge() // the hub's build, the setting or a computer may have changed
 	d.fleetRegroup()
 	// Where the hub is, what it is called, whether the computer waits to be confirmed: Persona Link shows them.
 	if was := linkSays(old); was != linkSays(cfg) {
@@ -356,14 +364,33 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 	d.changed()
 }
 
-// hubSwitched: the hub came back on another build. Its own machine's resident stages that build (updateOnConnect), as
-// a hub that updated itself has it do; the other machines follow the hub's update, a deploy, or their next connection.
-func (d *Devices) hubSwitched(ctx context.Context) {
+// rolloutFirstTry bounds how long the automatic update waits for the computers the manager started with to have had
+// their first try to connect: until then none is known to be away.
+const rolloutFirstTry = time.Minute
+
+// runRollout runs the computers' automatic update (devices/rollout) until ctx ends.
+func (d *Devices) runRollout(ctx context.Context) {
+	wait := time.NewTimer(rolloutFirstTry)
+	defer wait.Stop()
+tries:
 	for _, m := range d.machinesNow() {
-		if m.cfg.Kind == "local" {
-			go m.updateOnConnect(ctx)
+		select {
+		case <-m.first:
+		case <-wait.C:
+			break tries
+		case <-ctx.Done():
+			return
 		}
 	}
+	d.rollout.Run(ctx)
+}
+
+// updatesStopped is the rollout's one notice (Options.UpdatesStopped).
+func (d *Devices) updatesStopped(ctx context.Context, machine, name, why string) error {
+	if d.opts.UpdatesStopped == nil {
+		return nil
+	}
+	return d.opts.UpdatesStopped(ctx, machine, name, why)
 }
 
 // linkSays is what the links are told of the hub in cfg (linkEndpoints): with its heartbeat, which they follow, and

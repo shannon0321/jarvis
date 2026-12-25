@@ -92,7 +92,9 @@ func step(t *testing.T, d *Domain) {
 }
 
 // holds reports whether a watch or lease wait of who holds its to-do.
-func holds(d *Domain, who Ref) bool { return slices.Contains(d.Holding(context.Background()), who) }
+func holds(d *Domain, who Ref) bool {
+	return slices.ContainsFunc(d.Holding(context.Background()), func(h Hold) bool { return h.Ref == who })
+}
 
 func register(t *testing.T, d *Domain, who Ref, p Probe, ttl time.Duration, change bool) (Watch, string) {
 	t.Helper()
@@ -246,6 +248,23 @@ func TestAnEventWatchNeedsAKnownSubject(t *testing.T) {
 	}
 	if err := Validate(Probe{ConditionProbe: proto.ConditionProbe{Kind: "event"}, Subject: "message_id", ID: "x", Target: "sent"}, time.Hour); err == nil {
 		t.Fatal("an unknown subject was accepted")
+	}
+}
+
+// What a wait is called on the to-do's row: by the name people know it by, never by an address, a path or an id.
+func TestAHoldIsNamedAsPeopleKnowIt(t *testing.T) {
+	probe := func(p Probe, kind string) Watch { p.Kind = kind; return Watch{Probe: p} }
+	state := State{Leases: []Lease{{LeaseSummary: assistantwire.LeaseSummary{ID: "lease_1", Key: "release"}}}}
+	for want, w := range map[string]Watch{
+		"build.log":   probe(Probe{ConditionProbe: proto.ConditionProbe{Path: "/home/user/project/build.log"}}, "file"),
+		"notes.txt":   probe(Probe{ConditionProbe: proto.ConditionProbe{Path: `C:\work\notes.txt`}}, "file"),
+		"example.com": probe(Probe{URL: "https://example.com:8443/a/b?token=x"}, "http"),
+		"release":     probe(Probe{Target: "lease_1"}, "lease"),
+		"":            probe(Probe{}, "webhook"),
+	} {
+		if got := state.name(w); got != want {
+			t.Errorf("%s: called %q, want %q", w.Probe.Kind, got, want)
+		}
 	}
 }
 

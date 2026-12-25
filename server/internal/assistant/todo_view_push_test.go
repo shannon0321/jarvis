@@ -35,12 +35,25 @@ func TestTodoClassLeavesOutTheLine(t *testing.T) {
 		"can_wait": func(v *assistantwire.TodoSummary) { v.CanWait = true },
 		"seen":     func(v *assistantwire.TodoSummary) { v.Seen = true },
 		"steps":    func(v *assistantwire.TodoSummary) { v.Steps = &assistantwire.TodoStepCount{Done: 1, Total: 2} },
+		"wait":     func(v *assistantwire.TodoSummary) { v.Wait = &assistantwire.TodoWait{Kind: "timer"} },
 	} {
 		v := base
 		change(&v)
 		if todoClassOf(v) == todoClassOf(base) {
 			t.Errorf("%s: the row is filed alike", name)
 		}
+	}
+	// The same wait with another time is another line on the row; what it says beside that is not worth a push.
+	waits := func(until time.Time, what string) todoClass {
+		v := base
+		v.Wait = &assistantwire.TodoWait{Kind: "timer", What: what, Until: until, Since: until.Add(-time.Hour)}
+		return todoClassOf(v)
+	}
+	if waits(at, "a") == waits(at.Add(time.Minute), "a") {
+		t.Error("a timer with a new time is filed alike")
+	}
+	if waits(at, "a") != waits(at, "b") {
+		t.Error("the words of a wait changed what the row is filed under")
 	}
 	// A run's ask whose card lands after it came to ask answers differently (its kind, its risk), with the same id.
 	asking := base

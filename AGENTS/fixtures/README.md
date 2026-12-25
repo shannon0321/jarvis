@@ -25,6 +25,7 @@ Each domain has a reference here and a data directory at `spec/fixtures/<domain>
 | [attention](attention.md) | Persona Link's "Needs you" summary against the web badge |
 | [entries](entries.md) | Which of the Assistant's two composer entries (Needs you, In progress) each task, Agent, plan and message card goes to |
 | [cockpit](cockpit.md) | One invented day with a row for every state the cockpit's rail draws, read by the web app's tests |
+| [waits](waits.md) | One `schedule` call followed from the transcript to 等待中 on the page, each step checked by the side that owns it |
 | [todo-view](todo-view.md) | The view the manager works out for each to-do (phase, section, reason, line, asks), held to `schema/wire/todo-view.schema.json` |
 | [todo-counts](todo-counts.md) | A To-dos list's counts, its places and the order within each section, with the same schema |
 | [todo-rounds](todo-rounds.md) | A to-do's conversation in rounds, its results and what changed since the owner looked |

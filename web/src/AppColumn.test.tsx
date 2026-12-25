@@ -32,7 +32,7 @@ import { column } from "./lib/entry";
 import { openTask } from "./lib/handoff";
 import { openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
-import { refresh, reset } from "./lib/store";
+import { getState, refresh, reset } from "./lib/store";
 import type { Todo } from "./lib/todos";
 import { todoView } from "./test-support/todo-view";
 import { PageHead } from "./ui/PageHead";
@@ -85,6 +85,7 @@ beforeEach(() => {
   chat.mounts = 0;
   setRail("open");
   setToken("tok");
+  Object.assign(getState(), { conn: "online" }); // the socket is not opened here: what is read is from a hub in reach
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json(answers[new URL(url, "http://x").pathname] ?? {}))));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,21 +32,24 @@ func (u *updater) nodesEnabled() bool {
 	return u.nodesEnabledLocked()
 }
 
-// nodesEnabledLocked is also used by the view while holding the updater lock.
+// nodesEnabledFor is nodesEnabled as a manager is told it: one without the rollout (cautious false) would update every
+// computer at once, so it is told "on" only where somebody chose it, never by default.
+func (u *updater) nodesEnabledFor(cautious bool) bool {
+	if !u.nodesEnabled() {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return cautious || u.settings.AutoUpdateNodes != nil || u.h.cfg != nil && u.h.cfg.AutoUpdateNodes != nil
+}
+
+// nodesEnabledLocked is also used by the view while holding the updater lock. The update settings' choice goes
+// before hub.json's; with neither, on (the manager's cautious rollout, internal/devices/rollout).
 func (u *updater) nodesEnabledLocked() bool {
 	if u.settings.AutoUpdateNodes != nil {
 		return *u.settings.AutoUpdateNodes
 	}
-	return u.h.cfg != nil && u.h.cfg.AutoUpdateNodes
-}
-
-// fleet is the release p past its switch: its node packages and every node's controller (internal/hub/releaseplan).
-func (u *updater) fleet(p update.Pending) releaseplan.Fleet {
-	return releaseplan.Fleet{Off: !u.nodesEnabled(), Logf: u.h.logf, Machines: u.h.releaseNodes, // the policy updateNodes follows
-		SwapPackages: func(ctx context.Context) error { return u.updateNodes(ctx, p.Nodes, p.FromVersion, p.Development) },
-		Redeploy: func(ctx context.Context, id string) error {
-			return u.h.managerHTTP(ctx, u.h.machineOwner(id), http.MethodPost, "/api/v1/machines/"+id+"/deploy", nil, nil)
-		}}
+	return u.h.cfg == nil || u.h.cfg.AutoUpdateNodes == nil || *u.h.cfg.AutoUpdateNodes
 }
 
 // releaseNodes is every machine with its last session list, for a release's report.

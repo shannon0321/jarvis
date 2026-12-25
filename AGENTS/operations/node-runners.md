@@ -9,6 +9,10 @@ On Linux and macOS, the service checks `node-attach.log` once a minute. Once it 
 the service keeps its newest 10 MiB in `node-attach.log.1` and truncates the active file in place.
 Existing append descriptors from the service manager and detached children keep writing to the active log.
 
+A service manager that starts `personad node --attach` itself, from a definition older than the service, gets the
+service all the same: the process it started runs as `node --service` and starts the host below it
+(`nodecmd.legacyService`). The definition is not rewritten.
+
 ## What a host reload waits for
 
 `reload.HostWork` gates the exec. It counts only work the host process itself would cut:
@@ -19,6 +23,11 @@ Existing append descriptors from the service manager and detached children keep 
 | A busy built-in companion still served inside the host | A driver in a runner (below) |
 | A start not finished, a launcher switch under way | A pending hook question: `nodeclient.Hook` re-asks it on the next host |
 | A node RPC or `node.sock` tool call in progress (admission) | A tool call that comes while the host drains: the node answers `retry` |
+| A session on its way between two runners | A session that waits for its move: once a build is staged the host starts no move of its own |
+
+A computer keeps hundreds of quiet sessions and moves them one after the other, so a host about to be replaced leaves
+the rest of them to the next one; a message still moves its own session first. The log names what holds a reload
+(`held_by`).
 
 The resident announces the exec to the manager (`EventRestarting`); the manager keeps the machine and its sessions
 listed for up to 30 s while it reconnects (`devices announcedReloadGrace`), so a working terminal Agent is never shown
@@ -103,7 +112,9 @@ older generation serves. The host (`node/runnergen`) then:
   recovery. These waits survive reconnects and do not count as moves in progress.
 
 Every row of a draining runner is one the host can move, one at work, or not the runner's to hold (a subagent goes with
-its conversation, and a row the host was never told of stays in the CLI's own files). How long a session was unused
+its conversation, and a row the host was never told of stays in the CLI's own files). A session whose process went has
+nothing at work: the driver ends its background commands, sub-agents and compaction with it (`harness.EndWork`), for
+one that kept them would never move, and would hold a node without runners back from every update. How long a session was unused
 decides whether a restart lists it again, never whether it moves. An input nobody knows the CLI took holds its session
 for two minutes; its message ID then moves in the record, and a repeat is still answered as uncertain. So a drained
 runner ends once nothing of it works. A draining runner that keeps no session steps aside. The current runner resumes a moved session on its next message:
@@ -158,7 +169,8 @@ the stream is continuous and that the new generation takes over without interrup
 
 ## Checks
 
-- `scripts/test/live_deploy_e2e.py <personad fixture-v1> ... <fixture-v4>` deploys a node live in an isolated home,
+- `scripts/test/live_deploy_e2e.py [--one-process] <personad fixture-v1> ... <fixture-v4>` deploys a node live in an
+  isolated home (with the flag, from a service definition older than `node --service`), with 200 idle sessions and
   runners on by default, while codex and claude turns stream: three generation swaps (the first with a long
   tool call out, the last while the first-but-one still drains) and a host SIGKILL. It checks the controller serves
   each build within 10 s, at most two generations of a kind run, each session's epoch counts its moves, no frame is

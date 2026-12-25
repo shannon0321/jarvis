@@ -852,7 +852,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 			it.Queued = true
 			return []proto.Item{it}
 		}
-		if !notification && ((a.CommandMode != "" && a.CommandMode != "prompt") || (a.Origin != nil && a.Origin.Kind != "human")) {
+		if !notification && ((a.CommandMode != "" && a.CommandMode != "prompt") || (a.Origin != nil && a.Origin.Kind != "human" && a.Origin.Kind != "coordinator")) {
 			return nil
 		}
 		var text string
@@ -965,6 +965,8 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		case "informational":
 			text = rawString(e.Content)
 			meta.claudeLimitNotice(text)
+		case "model_fallback", "model_consent_fallback":
+			text = claudeModelFallbackText(e.Content, line)
 		default:
 			return nil
 		}
@@ -1005,13 +1007,14 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				return []proto.Item{it}
 			}
 		}
+		hiddenMeta := e.IsMeta && originKind(e.Origin) != "coordinator"
 		var s string
 		if raw := bytes.TrimSpace(e.Message.Content); len(raw) > 0 && raw[0] == '"' && unmarshalLine(raw, &s) == nil {
-			meta.observeUserText(s, e.IsMeta)
+			meta.observeUserText(s, hiddenMeta)
 			if strings.Contains(s, "<task-notification>") {
 				meta.taskFinished(s, e.Timestamp)
 			}
-			if e.IsMeta {
+			if hiddenMeta {
 				return nil
 			}
 			meta.resetToolLoop()
@@ -1029,12 +1032,12 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		}
 		var blocks []block
 		if unmarshalLine(e.Message.Content, &blocks) != nil {
-			if !e.IsMeta {
+			if !hiddenMeta {
 				meta.resetToolLoop()
 			}
 			return nil
 		}
-		if !e.IsMeta {
+		if !hiddenMeta {
 			meta.toolLoopUserBlocks(blocks)
 		}
 		var out []proto.Item
@@ -1050,11 +1053,11 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		for i, b := range blocks {
 			switch b.Type {
 			case "text":
-				meta.observeUserText(b.Text, e.IsMeta)
+				meta.observeUserText(b.Text, hiddenMeta)
 				if strings.Contains(b.Text, "<task-notification>") {
 					meta.taskFinished(b.Text, e.Timestamp)
 				}
-				if e.IsMeta {
+				if hiddenMeta {
 					continue
 				}
 				items, paseo := paseoInput(mk, i, b.Text)
@@ -1069,7 +1072,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				}
 				out = append(out, items...)
 			case "image":
-				if e.IsMeta {
+				if hiddenMeta {
 					continue
 				}
 				if img := imageOf(b); img != nil {
@@ -1235,6 +1238,20 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		return out
 	}
 	return nil
+}
+
+// originKind decodes only the kind field of a user line's origin.
+func originKind(origin json.RawMessage) string {
+	if len(origin) == 0 {
+		return ""
+	}
+	var o struct {
+		Kind string `json:"kind"`
+	}
+	if unmarshalLine(origin, &o) != nil {
+		return ""
+	}
+	return o.Kind
 }
 
 // said notes the agent writing at ts: LastText (when t has words) and what its branch said.

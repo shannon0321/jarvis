@@ -17,11 +17,12 @@ import { countedAgents, isSupervisorAgent } from "./todo-members";
 import { comparePlaced, placeOf, type TodoPlace } from "./todo-place";
 import { todoStageIndex } from "./todo-stage";
 import { handedIn } from "./todo-supervisor";
-import { stateName, waitName } from "./state-labels";
-import { waitingLine, waitingOn } from "./task-dependencies";
-import type { TodoDependency } from "./todo-view-wire";
+import { stateName } from "./state-labels";
+import { dependencyName, waitingOn } from "./task-dependencies";
+import type { TodoDependency, TodoWait } from "./todo-view-wire";
 import { closedUndone, compareSubtasks, heldDelivery, isCancelled, openAsk, todoClosedAt, type SessionLookup, type Todo } from "./todos";
 import type { Interaction, Session } from "./types";
+import { lookingLine, waitLine } from "./waits";
 
 /** Longer than this without an event and it says so. */
 export const QUIET_MS = 90_000;
@@ -50,6 +51,8 @@ export interface MissionRow {
   todo?: Todo;
   session?: { mid: string; sid: string };
   place?: TodoPlace;
+  /** What makes it go on now that nobody is at it, as the manager says it. */
+  wait?: TodoWait;
   waiting?: readonly TodoDependency[];
   group?: TaskGroup;
   /** It waits for an answer only the owner has. */
@@ -97,7 +100,8 @@ export interface Mission {
   active: MissionRow[];
   /** Agents at work that no open task has: the left column's alone, in no list and no count of tasks. */
   agents: MissionRow[];
-  outside: MissionRow[];
+  /** What nobody is at, and goes on by itself: for whatever it waits. */
+  waiting: MissionRow[];
   reminders: MissionRow[];
   /** Closed since the day began, the newest first; what closed without being done stands after what was. */
   done: MissionRow[];
@@ -158,6 +162,15 @@ function needOf(action: OwnerAction, taskOf: ReadonlyMap<string, Todo>, todos: R
   }
 }
 
+/** What a task waits for by the fields a manager had before it said so itself: whom its park names, a task before it, its quota, the next look. */
+function waitBefore({ view, supervision: sup }: Todo, { gate }: TodoPlace, waiting: readonly TodoDependency[]): TodoWait | undefined {
+  if (view?.section === "working" || view?.section === "needs_you") return undefined;
+  if (gate) return { kind: "outside", who: gate.actor, what: gate.label ?? gate.summary, until: gate.until, since: view?.since };
+  if (waiting.length || view?.reason === "queued") return { kind: "task", what: waiting[0]?.title, more: waiting.length - 1 };
+  if (view?.reason === "usage_limit") return { kind: "model", until: view.line?.args?.resets_at };
+  return sup?.next_check_at ? { kind: "check", who: sup.supervisor.includes("/") ? "supervisor" : "main", until: sup.next_check_at } : undefined;
+}
+
 /** It failed to start or was cut off, and that is with Main: the owner gave it there, or Main supervises it. */
 export const mainHasIt = ({ start_error, view }: Todo) => view?.next_actor === "main" && Boolean(start_error || view.reason === "interrupted");
 
@@ -168,24 +181,29 @@ function rowOf(todo: Todo, input: Pick<MissionInput, "lookup" | "interactions" |
   const label = view.status === "needs_you" && !asking || view.label === stepsWords(todo, view.status)?.label ? t("cockpit.zone_active") : view.label;
   const place = placeOf(todo, now);
   const waiting = place.zone === "done" ? [] : waitingOn(todo, byId);
+  const wait = place.zone === "done" ? undefined : todo.view?.wait ?? waitBefore(todo, place, waiting);
   const running = todo.view ? todo.view.section === "working" : view.status === "working";
   // whose move it is: work that is in is its supervisor's, and Main's where there is none or it is through
   const on = agentsOf(todo);
-  const inHand = place.zone === "active" && view.status !== "usage_limit" && handedIn(todo);
+  const inHand = place.zone !== "done" && view.status !== "usage_limit" && handedIn(todo);
   const checking = todo.supervision?.state === "ready_for_main_closeout" ? [] : on.filter(isSupervisorAgent);
-  const byMain = mainHasIt(todo);
+  const byMain = mainHasIt(todo), ended = waiting.find((link) => link.ended);
   const acting = !running || byMain ? [] : inHand ? checking : countedAgents({ agents: on });
-  // once a computer dropped, the hub knows no state of its Agents, and their task reads as one nobody works on
-  const held = inHand ? checking : place.zone === "active" && view.status === "follow_up" ? countedAgents({ agents: on }) : acting;
+  // once a computer dropped, the hub knows no state of its Agents, and their task reads as one nobody works on. What is waited for elsewhere
+  // comes whether it is there or not
+  const held = inHand ? checking : view.status === "follow_up" && wait?.kind !== "outside" && wait?.kind !== "task" ? countedAgents({ agents: on }) : acting;
   const away = held.length && held.every((a) => input.offline?.has(a.machine_id)) ? input.offline?.get(held[0].machine_id) : undefined;
+  // a look changes nothing about the task but its line
+  const sup = todo.supervision, rests = running || place.zone === "done" ? "" : sup?.run_started_at ? lookingLine(!sup.supervisor.includes("/")) : waitLine(wait, now);
   return {
-    id: todo.id, title: todo.title, todo, place, waiting, asking,
-    running, away, goesOn: acting.length > 0 && view.status !== "usage_limit",
+    id: todo.id, title: todo.title, todo, place, wait, waiting, asking,
+    running, away, goesOn: running && !byMain && (!inHand || checking.length > 0) && view.status !== "usage_limit",
     queued: todo.view?.reason === "queued" || todo.launch_state === "queued" || Boolean(waiting.length),
-    line: waitingLine(waiting) || (view.status === "failed" && todo.start_error) || awayLine(away)
-      || (byMain ? t("cockpit.with_main") : inHand && !checking.length ? t("cockpit.awaits_main") : "") || view.said || label,
+    line: (ended && t("cockpit.prerequisite_ended", { title: dependencyName(ended) })) || (view.status === "failed" && todo.start_error) || awayLine(away)
+      || (byMain ? t("cockpit.with_main") : inHand && !checking.length ? t("cockpit.awaits_main") : "") || rests || view.said
+      || !running && !inHand && todo.view?.next_actor === "main" && (on.length ? view.status === "unread" && t("cockpit.awaits_main") : t("lib-state-labels.wait_start")) || label,
     label,
-    failed: waiting.some((link) => link.ended) || view.status === "failed" || view.stalled,
+    failed: Boolean(ended) || view.status === "failed" || view.stalled,
     movedAt: lastEvent(todo, lookup),
     machines: [...new Set(on.map((a) => a.machine_id))],
   };
@@ -195,7 +213,7 @@ const awayLine = (name: string | undefined) => name && t("cockpit.computer_offli
 
 /** A reminder that is not due: there is nothing to do about it yet. */
 const notDue = ({ asking, group, running, queued, failed, place, todo }: MissionRow, now: number) => Boolean(todo && !todo.done_at &&
-  !asking && !group && !running && !queued && !failed && place?.tier !== "outside" &&
+  !asking && !group && !running && !queued && !failed && place?.tier !== "waits" &&
   (!todo.view || todo.view.reason === "rest" || todo.view.reason === "deferred") && isPersonalTodo(todo) && !personalReminderDue(todo, now));
 
 /** The row of a task the mission does not hold (it left the list, or is another assistant's). What the owner is asked is on
@@ -224,7 +242,7 @@ function rollUp(row: MissionRow, children: Todo[], rows: ReadonlyMap<string, Mis
   const waiting = lead ? [] : row.waiting?.length ? row.waiting : steps.find((step) => step.waiting?.length)?.waiting ?? [];
   const away = working.every((step) => step.away) ? lead?.away : undefined;
   return {
-    ...row, group, line: awayLine(away) || row.line, waiting, away, running: row.running || Boolean(lead), goesOn: row.goesOn || working.some((step) => step.goesOn),
+    ...row, group, line: awayLine(away) || row.line, wait: lead ? undefined : row.wait, waiting, away, running: row.running || Boolean(lead), goesOn: row.goesOn || working.some((step) => step.goesOn),
     queued: row.queued || steps.some((step) => step.queued && step.place?.zone !== "done"),
     failed: waiting.some((link) => link.ended) || (lead?.failed ?? false),
     movedAt: Math.max(row.movedAt, ...all.map((step) => Math.max(step.movedAt, step.todo ? todoClosedAt(step.todo) : 0))),
@@ -237,7 +255,7 @@ function agentRow(s: Session, had: Todo | undefined, offline: MissionInput["offl
   const away = offline?.get(s.machine_id);
   return {
     id: `agent:${s.machine_id}/${s.session_id}`, title: sessionTitle(s), label: "", away, running: true, goesOn: true,
-    session: { mid: s.machine_id, sid: s.session_id }, line: awayLine(away) || (had?.done_at ? t("cockpit.agent_goes_on") : s.activity?.trim()) || "",
+    session: { mid: s.machine_id, sid: s.session_id }, line: awayLine(away) || (had?.done_at ? t("cockpit.agent_goes_on") : ""),
     movedAt: sessionMoved(s), machines: [s.machine_id],
   };
 }
@@ -291,7 +309,7 @@ export function missionOf(input: MissionInput): Mission {
   for (const [id, subtasks] of children) tasks.set(id, rollUp(tasks.get(id)!, subtasks.sort(compareSubtasks), tasks, inGoal.get(id) ?? []));
   const day = new Date(now).setHours(0, 0, 0, 0);
   const ordered = [...tasks.values()].sort((a, b) => comparePlaced({ todo: a.todo!, place: a.place! }, { todo: b.todo!, place: b.place! }));
-  const active: MissionRow[] = [], outside: MissionRow[] = [], reminders: MissionRow[] = [], done: MissionRow[] = [], undone: MissionRow[] = [];
+  const active: MissionRow[] = [], waiting: MissionRow[] = [], reminders: MissionRow[] = [], done: MissionRow[] = [], undone: MissionRow[] = [];
   for (const row of ordered) {
     const todo = row.todo!;
     const place = row.place!;
@@ -304,9 +322,10 @@ export function missionOf(input: MissionInput): Mission {
     if (parent && parent !== row && (parent.place?.zone !== "done" || place.zone === "done")) continue;
     if (place.zone === "done") {
       if (todoClosedAt(todo) >= day) (closedUndone(todo) ? undone : done).push(row);
-    } else if (row.asking || row.group?.needs || row.running || place.zone === "active") active.push(row);
-    else if (waitsOutside(row)) outside.push(row);
-    else if (place.tier === "now" || row.waiting?.length || row.queued) active.push(row);
+    } else if (row.asking || row.group?.needs || row.running || place.zone === "active" || place.tier === "waits" || place.tier === "now" || row.waiting?.length || row.queued) {
+      const { state } = taskLook(row, true);
+      (state === "waits" || state === "away" ? waiting : active).push(row);
+    }
   }
 
   // what waits for the owner stands before the rest, where no fold hides it
@@ -317,35 +336,34 @@ export function missionOf(input: MissionInput): Mission {
   const when = (row: MissionRow) => timeMs(row.todo!.remind_at) || Number.POSITIVE_INFINITY;
   reminders.sort((a, b) => when(a) === when(b) ? 0 : when(a) - when(b));
 
-  return { loaded: input.loaded, tasks, needs, active, agents, outside, reminders, done: [...done, ...undone] };
+  return { loaded: input.loaded, tasks, needs, active, agents, waiting, reminders, done: [...done, ...undone] };
 }
 
 /** A running row with no event for a while. One with no time at all has nothing to be quiet about. */
 export const isQuiet = (row: Pick<MissionRow, "movedAt">, now: number) => row.movedAt > 0 && now - row.movedAt > QUIET_MS;
 
-/** It is somebody else's move: a wait outside, overdue or not. */
-export const waitsOutside = ({ place }: Pick<MissionRow, "place">) => Boolean(place && (place.nudge || place.tier === "outside"));
-
 /** Its work is with whoever checks it, an Agent of its own or Main, or Main sees to it that it goes on. */
 export const withChecker = ({ todo, group }: Pick<MissionRow, "todo" | "group">) => Boolean(todo && !group && !todo.done_at &&
   (todo.supervision?.supervisor && (handedIn(todo) || todo.supervision.state === "ready_for_main_closeout") || mainHasIt(todo)));
 
-export type TaskState = "needs" | "undone" | "done" | "failed" | "live" | "handed" | "quiet" | "next";
+export type TaskState = "needs" | "live" | "handed" | "waits" | "away" | "failed" | "done" | "undone";
 
-/** Where a piece of work stands. Everything that marks it reads this: its row and the strip, its page, and the lines of the
- *  chat that name it. `live` has somebody at work on it, `handed` is with whoever checks it, `quiet` is begun and waits, `next`
- *  has nobody on it yet. Without the hub (`online`), or its computer, nothing pretends to move. */
-export function taskState(row: MissionRow, online: boolean): TaskState {
-  if (row.asking || row.group?.needs) return "needs";
-  if (row.place?.zone === "done") return row.todo && closedUndone(row.todo) ? "undone" : "done";
-  if (row.failed) return "failed";
-  if (row.later) return "quiet";
-  if (online && !row.away && withChecker(row)) return "handed";
-  if (!row.running) {
-    if (waitsOutside(row)) return "quiet";
-    if (row.waiting?.length || row.queued || !row.machines.length) return "next";
-  }
-  return online && !row.away && row.goesOn ? "live" : "quiet";
+/** Where a piece of work stands: the state its mark draws, that state in a word, and what there is to say of it in a line. */
+export interface TaskLook { state: TaskState; word: string; why: string }
+
+/** The three together, so that no place takes one of them from somewhere else: a row and the strip, its page, its Agents, ⌘K, a list, and the
+ *  lines of the chat that name it. Work somebody is at is under way; work nobody is at waits, also where nobody can say what for. Without the
+ *  hub (`online`), or its computer, nobody knows. */
+export function taskLook(row: MissionRow, online: boolean): TaskLook {
+  const is = (state: TaskState, word: string, why = ""): TaskLook => ({ state, word, why: why === word || why === row.label ? "" : why });
+  const { todo, line } = row;
+  if (row.asking || row.group?.needs) return is("needs", stateName("needs_you"));
+  if (row.place?.zone === "done") return is(todo && closedUndone(todo) ? "undone" : "done", closedWord(row));
+  if (row.failed) return is("failed", row.label, line);
+  if (row.later) return is("waits", t("cockpit.reminders"));
+  if (!online || row.away) return is("away", t("sidebar.offline"), row.away && line);
+  if (withChecker(row)) return is("handed", t(mainHasIt(todo!) ? "cockpit.with_main" : "assistant-tasks.review_pending"));
+  return row.goesOn ? is("live", t("cockpit.zone_active"), line) : is("waits", stateName("waiting"), line);
 }
 
 /** The question a task waits with, by its key: its own, else a part's. */
@@ -359,23 +377,9 @@ export function closedWord({ todo, group }: Pick<MissionRow, "todo" | "group">):
   return t(!group && todo?.stage_kind !== "general" && todoStageIndex(todo?.stage) >= 0 ? "cockpit.shipped" : "cockpit.finished");
 }
 
-/** taskState in one word, the same wherever a task is named: its page, its Agent's, the folded rail, ⌘K, a list. */
-export function taskWord(row: MissionRow): string {
-  switch (taskState(row, false)) {
-    case "needs": return stateName("needs_you");
-    case "done": case "undone": return closedWord(row);
-    case "failed": case "next": return row.label;
-  }
-  if (row.later) return t("cockpit.reminders");
-  if (row.todo?.view?.reason === "usage_limit") return row.line; // with when it resets
-  if (row.todo && !row.group && mainHasIt(row.todo)) return t("cockpit.with_main");
-  if (waitsOutside(row) && !row.running) return waitName("external");
-  return row.todo && !row.group && handedIn(row.todo) ? t("assistant-tasks.review_pending") : t("cockpit.zone_active");
-}
-
-/** What finished between two readings of the mission: in progress in the first, done in the second. */
+/** What finished between two readings of the mission: it was somebody's here in the first, not one outside, and is done in the second. */
 export function justFinished(before: Mission, after: Mission): string[] {
   if (!before.loaded) return [];
-  const active = new Set(before.active.map((row) => row.id));
+  const active = new Set([...before.active, ...before.waiting.filter(({ wait }) => wait?.kind !== "outside")].map((row) => row.id));
   return after.done.flatMap((row) => active.has(row.id) && !closedUndone(row.todo!) ? [row.id] : []);
 }

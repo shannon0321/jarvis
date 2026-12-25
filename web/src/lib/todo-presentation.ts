@@ -2,7 +2,6 @@ import { t } from "../i18n";
 import { foldedState } from "./child-sessions";
 import { sessionCard } from "./folded-rows";
 import { sessionTitle } from "./format";
-import { parkedLine } from "./supervision";
 import { stepsWords } from "./todo-steps";
 import { interruption, mostUrgentAgent, orphanedLine, stalledLine, todoLaunchState, todoLook, todoStatus, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import type { Interaction } from "./types";
@@ -17,15 +16,14 @@ export function todoPresentation(todo: Todo, lookup: SessionLookup) {
 }
 
 /** That state, and in a line (`said`) what there is to say of it: that nothing moves it any more (`stalled`, Pillar 4) or
- *  nobody works on it (#3618), that its supervisor passed it on, that its Agent asks something or what it does, until when it is
- *  put off. Never a piece of what an Agent said, reported or asks: that is in its conversation, and a question on its card. */
+ *  nobody works on it (#3618), that its supervisor passed it on, that its Agent asks something or what it does. Never a piece of what an Agent said, reported or asks: that is in its conversation, and a question on its card. */
 export function taskLine(todo: Todo, lookup: SessionLookup, interactions: Interaction[]): { status: TodoStatus; label: string; stalled: boolean; said: string } {
   const { status, label } = todoPresentation(todo, lookup);
   const stall = stalledLine(todo, status);
   const lost = stall ?? (status !== "needs_you" ? orphanedLine(todo) : undefined);
   const escalation = !todo.done_at && status !== "needs_you" ? todo.supervision?.escalation : undefined;
   const said = lost ? join(lost.lead, lost.reason) : escalation ? t("todos.escalation_lead")
-    : agentLine(todo, status, lookup, interactions) || !todo.done_at && parkedLine(todo) || "";
+    : agentLine(todo, status, lookup, interactions);
   return { status, label, stalled: Boolean(stall), said };
 }
 

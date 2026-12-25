@@ -17,8 +17,6 @@
   "anchor_dispatch": "派发",
   "subtask_path": "{parent} › {title}",
   "subtasks_done": "{count} 项已完成",
-  "prerequisite": "等前置：{title}",
-  "prerequisites": "等前置：{title} 等 {count} 项",
   "prerequisite_ended": "前置已取消：{title} · 主对话在处理",
   "back_to_task": "返回 {title}",
   "arrange": "交给主对话安排",
@@ -40,7 +38,6 @@
   "delivery": "交付",
   "nudge": "该催了",
   "recover_hand": "交给主对话",
-  "time_left": "还有 {duration}",
   "tomorrow_at": "明天 {time}",
   "rail_fold": "收起任务栏",
   "superseded": "已被取代",
@@ -86,13 +83,10 @@
   "baton_main_closes": "主对话在收尾",
   "baton_agent_to_check": "等督办核对",
   "baton_agent_checks": "督办在核对第 {round} 轮",
-  "baton_waits_on": "等{who}",
-  "baton_waits_for": "等{who}{what}",
   "parts_live": "{count} 个在做",
   "parts_at": "{count} 在做",
   "parts_done": "{count} 完成",
   "parts_needs": "{count} 等你",
   "parts_failed": "{count} 出错",
-  "parts_waiting": "{count} 在等",
-  "parts_next": "{count} 没开始"
+  "parts_waiting": "{count} 在等"
 }

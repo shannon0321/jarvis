@@ -245,35 +245,32 @@ describe("the version sheet", () => {
     expect($("[data-testid=builds]")?.textContent).toContain("v1-202611141020");
     expect($("[data-testid=builds]")?.textContent).toContain("v1-202611110815");
     expect($("[data-testid=build-gap]")?.textContent).toBe("这台电脑的版本比 hub 早 3 天。");
-    expect($("[data-testid=working-count]")?.textContent).toContain("1 个 Agent 在工作");
+    expect(document.body.textContent).toContain("更新不会打断正在工作的 Agent");
   });
 
-  it("redeploys only after a confirmation, follows the pushed phases, and offers Try again after a failure", async () => {
+  it("redeploys at once, follows the pushed phases, and offers Try again after a failure", async () => {
     routes["POST /api/v1/machines/studio/deploy"] = () => json({ ok: true });
-    const show = (m: Machine) => render({ machine: m, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });
+    const show = (m: Machine) => render({ machine: m, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [agent("w1", "Build", "working", { machine_id: "studio" })] });
     show(studio);
     await flush();
     await click($("[data-testid=redeploy]"));
-    expect($$("[role=dialog] h2").at(-1)?.textContent).toContain("重新部署 Studio Mac");
-    expect(posts("/deploy")).toHaveLength(0);
-    await click($("[data-testid=redeploy-confirm]"));
-    expect(posts("/deploy")).toHaveLength(1);
+    expect(posts("/deploy")).toHaveLength(1); // nothing to confirm: no Agent is interrupted
     const state = (step: string) => $(`[data-testid=deploy-stepper] [data-step=${step}]`)?.getAttribute("data-state");
-    show({ ...studio, deploying: true, deploy_phase: "waiting_idle" });
-    await flush();
-    expect(state("waiting_idle")).toBe("current");
     show({ ...studio, deploying: true, deploy_phase: "transferring" });
     await flush();
-    expect(state("waiting_idle")).toBe("done");
     expect(state("transferring")).toBe("current");
-    expect(state("restarting")).toBe("todo");
+    show({ ...studio, deploying: true, deploy_phase: "pending_reload" });
+    await flush();
+    expect(state("transferring")).toBe("done");
+    expect(state("pending_reload")).toBe("current");
+    expect(state("confirming")).toBe("todo");
+    expect($("[data-testid=deploy-stepper]")?.parentElement?.textContent).not.toContain("空闲");
     show({ ...studio, deploy_error: "copy failed: no space left" });
     await flush();
-    expect(state("transferring")).toBe("failed");
+    expect(state("pending_reload")).toBe("failed");
     expect($("[data-testid=deploy-failed]")?.textContent).toContain("copy failed: no space left");
     expect($("[data-testid=redeploy]")?.textContent).toBe("再试一次");
     await click($("[data-testid=redeploy]"));
-    await click($("[data-testid=redeploy-confirm]"));
     expect(posts("/deploy")).toHaveLength(2);
     show({ ...studio, deploying: true, deploy_phase: "confirming", deploy_error: undefined });
     await flush();
@@ -282,6 +279,14 @@ describe("the version sheet", () => {
     await flush();
     expect($("[data-testid=deploy-done]")?.textContent).toContain("v1-202611141020");
     expect(state("done")).toBe("done");
+  });
+
+  it("updates the hub's own computer too when the hub says it can", async () => {
+    routes["POST /api/v1/machines/studio/deploy"] = () => json({ ok: true });
+    render({ machine: { ...studio, kind: "local" }, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });
+    await flush();
+    await click($("[data-testid=redeploy]"));
+    expect(posts("/deploy")).toHaveLength(1);
   });
 
   it("gives the hub's reason when it can't update the computer", async () => {

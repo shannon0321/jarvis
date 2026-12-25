@@ -2,6 +2,9 @@ package transcript
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -83,4 +86,38 @@ func refusalNoticeText(r *proto.ModelRefusal) string {
 		return r.Explanation
 	}
 	return r.Subtype
+}
+
+// ModelFallbackText returns the display text for a non-refusal Claude model fallback notice: the CLI's own explanation
+// when present, otherwise a compact transition summary from its model and trigger fields.
+func ModelFallbackText(content, original, fallback, trigger string) string {
+	if s := strings.TrimSpace(content); s != "" {
+		return s
+	}
+	if fallback == "" {
+		return ""
+	}
+	text := fallback
+	if original != "" {
+		text = original + " → " + fallback
+	}
+	if trigger != "" {
+		text += " (" + trigger + ")"
+	}
+	return text
+}
+
+func claudeModelFallbackText(content json.RawMessage, line []byte) string {
+	if s := strings.TrimSpace(rawString(content)); s != "" {
+		return s
+	}
+	var fields struct {
+		Trigger            string `json:"trigger"`
+		OriginalModel      string `json:"originalModel"`
+		OriginalModelSnake string `json:"original_model"`
+		FallbackModel      string `json:"fallbackModel"`
+		FallbackModelSnake string `json:"fallback_model"`
+	}
+	_ = unmarshalLine(line, &fields)
+	return ModelFallbackText("", cmp.Or(fields.OriginalModel, fields.OriginalModelSnake), cmp.Or(fields.FallbackModel, fields.FallbackModelSnake), fields.Trigger)
 }

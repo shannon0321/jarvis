@@ -1,4 +1,4 @@
-import { decodeLegacyItemInjection, decodeLegacyScheduledInjection, isLegacyWorkerDigest } from "./injected-compat";
+import { decodeLegacyItemInjection, decodeLegacyScheduledInjection, decodeSupervisorBrief, isLegacyWorkerDigest, isSupervisorBrief } from "./injected-compat";
 import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
 import { blocksSyntheticInput, sourceMetadata, userSourceSentinel } from "./message-source";
 import type { Injected, Item } from "./types";
@@ -6,15 +6,16 @@ import type { Injected, Item } from "./types";
 export { parseInjected, taskOfInjected } from "./injected-compat";
 export { formatPersonaEnvelope, parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
 
-/** Whether the supervisor Agent received a worker digest (`agents/worker_supervise`). */
+/** Whether it is a message about its tasks to a supervisor Agent: a digest (`agents/worker_supervise`), or what it starts with. */
 export function isWorkerSuperviseDigest(input: string | Item): boolean {
   const item = typeof input === "string" ? undefined : input;
   if (item && (item.role !== "user" || item.kind !== "text" || item.from)) return false;
   const structuredSupervision = item?.injected ? item.injected.state === "supervise" : item?.source?.kind === "supervision";
-  if (!structuredSupervision && (item?.injected || item?.source || item?.facets)) return false;
   const raw = typeof input === "string" ? input : input.text ?? "";
   const metadata = sourceMetadata(raw);
   if (blocksSyntheticInput(metadata)) return false;
+  if (isSupervisorBrief(raw)) return true;
+  if (!structuredSupervision && (item?.injected || item?.source || item?.facets)) return false;
   if (item?.client_msg_id && !structuredSupervision && metadata.source?.kind !== "supervision") return false;
   const trimmed = stripLeadingContexts(raw).trim();
   if (!trimmed) return false;
@@ -46,6 +47,8 @@ export function injectedOf(item: Item): Injected | null {
     const injected = item.injected;
     return injected.state === "supervise" && injected.level === undefined ? { ...injected, level: "triage" } : injected;
   }
-  if (item.from || item.facets) return null;
+  if (item.from) return null;
+  const brief = decodeSupervisorBrief(item.text ?? "");
+  if (brief || item.facets) return brief;
   return item.source ? decodeLegacyScheduledInjection(item) : decodeLegacyItemInjection(item);
 }

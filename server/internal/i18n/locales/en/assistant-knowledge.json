@@ -2,5 +2,21 @@
   "title": "Knowledge store",
   "config_invalid": "Check the checkout, branch, and Git remote settings.",
   "config_changed": "The knowledge store changed. Reload its settings and try again.",
-  "store_unavailable": "The knowledge store is unavailable."
+  "store_unavailable": "The knowledge store is unavailable.",
+  "rule_changed": "This rule changed again since. End it or change it instead.",
+  "rule_refused": "The rule was not changed: {reason}",
+  "page_invalid": "Invalid knowledge page reference.",
+  "page_not_found": "Knowledge page not found.",
+  "kind_person": "Person",
+  "kind_team": "Team",
+  "kind_project": "Project",
+  "kind_service": "Service",
+  "kind_repo": "Repository",
+  "kind_infra": "Infrastructure",
+  "kind_tool": "Tool",
+  "kind_runbook": "Runbook",
+  "kind_incident": "Incident",
+  "kind_decision": "Decision",
+  "kind_qa": "Q&A",
+  "kind_memory": "Memory"
 }

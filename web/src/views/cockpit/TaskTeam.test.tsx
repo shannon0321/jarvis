@@ -11,7 +11,7 @@ vi.hoisted(() => {
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
-import { getState, reset, upsertSession } from "../../lib/store";
+import { getState, putTodo, reset, upsertSession } from "../../lib/store";
 import type { TodoSupervisionLog, TodoVerdict } from "../../lib/todo-view-wire";
 import type { Todo, TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
@@ -62,10 +62,10 @@ afterEach(async () => {
 });
 
 describe("the tree", () => {
-  it("says of the one that does the work what it runs on and the step it is at, never its role or that it works, and has its name in its tip", async () => {
+  it("says of the one that does the work what it runs on, never its role, that it works, or its live activity, and has its name in its tip", async () => {
     const tip = () => rows()[0].title.split("\n");
     await open(task(), [session("work", { title: "Export the bills", cwd: "/home/u/.herdr/worktrees/persona/task-todo-0123456789abcdef", repo_root: "/home/u/code/persona", branch: "task/todo_0123456789abcdef", effort: "max", activity: "Run the export tests" })]);
-    expect(tree()).toEqual([["1", "live", `Build box · persona · Opus 5.6 · ${t("lib-session-actions.effort_max")}`, "Run the export tests"]]);
+    expect(tree()).toEqual([["1", "live", `Build box · persona · Opus 5.6 · ${t("lib-session-actions.effort_max")}`, ""]]);
     expect(tip()).toEqual(["Export the bills", "~/code/persona", "~/.herdr/worktrees/persona/task-todo-0123456789abcdef"]);
     expect(rows()[0].querySelector("[data-agent-mark]")!.getAttribute("data-agent-mark")).toBe("claude");
     // what is not known is left out with its dot, and a name of its own stays in the tip
@@ -76,23 +76,28 @@ describe("the tree", () => {
     expect([tree(), rows()[0].querySelector("[data-agent-mark]")!.getAttribute("data-agent-mark")]).toEqual([[["1", "done", "Build box · app", ""]], "codex"]);
   });
 
-  it("keeps the last step while the Agent writes, so that nothing below moves, and lets go of it once the turn is over", async () => {
+  it("keeps what the Agent runs on steady without showing live activity or background work as its turn moves", async () => {
     const goes = async (patch: Partial<Session>) => { await act(async () => { upsertSession(session("work", { updated_at: new Date(Date.now() + ++later).toISOString(), ...patch })); }); await settle(); return tree()[0].slice(1); };
     let later = 0;
     await open(task(), [session("work")]);
     expect(tree()[0][3]).toBe("");
-    expect(await goes({ activity: "go test" })).toEqual(["live", "Build box · w · Opus 5.6", "go test"]);
-    expect(await goes({ activity: undefined })).toEqual(["live", "Build box · w · Opus 5.6", "go test"]);
-    expect(await goes({ activity: "git push" })).toEqual(["live", "Build box · w · Opus 5.6", "git push"]);
-    expect(await goes({ state: "idle", status: "idle" })).toEqual(["agent", "Build box · w · Opus 5.6", ""]);
+    expect(await goes({ activity: "go test" })).toEqual(["live", "Build box · w · Opus 5.6", ""]);
+    expect(await goes({ activity: undefined, state: "idle", status: "idle", background_working: true, background_tasks_count: 1 })).toEqual(["live", "Build box · w · Opus 5.6", ""]);
+    expect(await goes({ state: "working", status: "working", activity: "git push" })).toEqual(["live", "Build box · w · Opus 5.6", ""]);
+    // a stop is not believed at once: while its task is under way, so is whoever has it alone
+    expect(await goes({ state: "idle", status: "idle", background_working: false, background_tasks_count: 0 })).toEqual(["live", "Build box · w · Opus 5.6", ""]);
+    // its task waits: so does it, and the line of the wait stands on the task
+    await act(async () => { putTodo({ ...task(), updated_at: new Date(Date.now() + ++later).toISOString(), view: todoView("check_ahead", { wait: { kind: "check", who: "main", until: at(-20) } }) }); });
+    await settle();
+    expect(tree()[0].slice(1)).toEqual(["waits", "Build box · w · Opus 5.6", ""]);
   });
 
-  it("has each under whoever brought it in, by its name alone, and under that what it runs on elsewhere or on another model, then its step", async () => {
+  it("has each under whoever brought it in, by its name alone, and under that what it runs on elsewhere or on another model, without live activity", async () => {
     await open(task({ agents: [helper("tests", 30), agent("work"), helper("pictures", 50, { machine_id: "mac" }), helper("deep", 20, { via: "box/tests" })] }), [
       session("work", { title: "Export the bills" }), session("tests", { title: "协作 2 · Tests of the server", activity: "go test" }),
       session("pictures", { machine_id: "mac", title: "协作 1 · Every picture", state: "idle", status: "idle", model: "glm-4.6", cwd: "/w" }), session("deep", { title: "协作 3", cwd: "/v" })]);
     expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · GLM.4\.6$/i)],
-      ["2", "live", "Tests of the server", "go test"], ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v"]]);
+      ["2", "live", "Tests of the server", ""], ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v"]]);
     expect(rows()[2].title.split("\n")).toEqual(["Tests of the server", "Build box · w · Opus 5.6", "/w"]);
   });
 
@@ -116,23 +121,25 @@ describe("the tree", () => {
     await open(task({ supervision: { supervisor: "main", state: "pending_review", pending_since: at(7) } }), [session("work", { state: "idle", status: "idle" })]);
     expect(tree()[0].slice(1)).toEqual(["done", "Build box · w · Opus 5.6", `${handed} · ${clock(at(7))}`]);
     await open(task({ agents: [agent("work"), helper("no", 10, { start_error: "No such launcher" })] }), [session("work", { state: "offline", status: "offline" })]);
-    expect(tree()).toEqual([["1", "quiet", "Build box · w · Opus 5.6", reach], ["2", "failed", t("cockpit.role_collaborator_n", { number: 1 }), "No such launcher"]]);
+    expect(tree()).toEqual([["1", "away", "Build box · w · Opus 5.6", reach], ["2", "failed", t("cockpit.role_collaborator_n", { number: 1 }), "No such launcher"]]);
     // its computer is, whatever it did last
     await open(task(), [session("work", { machine_id: "off", activity: "go test" })], [], ["off"]);
-    expect(tree()[0].slice(1)).toEqual(["quiet", "Far box · w · Opus 5.6", t("sidebar.offline")]);
+    expect(tree()[0].slice(1)).toEqual(["away", "Far box · w · Opus 5.6", t("sidebar.offline")]);
   });
 
   it("shows one that writes at work, whoever's move it is", async () => {
     await open(task({ supervision: { supervisor: "main", state: "parked", parked: { reason: "Approval", until: at(-60), waiting_on: "external_event" } } as Todo["supervision"], view: todoView("parked") }), [session("work", { activity: "Reading" })]);
-    expect([tree()[0].slice(1), host.querySelectorAll("[data-spinner]").length]).toEqual([["live", "Build box · w · Opus 5.6", "Reading"], 1]);
+    expect([tree()[0].slice(1), host.querySelectorAll("[data-spinner]").length]).toEqual([["live", "Build box · w · Opus 5.6", ""], 1]);
   });
 
-  it("has no line for a supervisor where nobody checks, and none over a goal its parts tell of", async () => {
+  it("has no line for a supervisor where nobody checks, and over a goal only who checks its parts until something is concluded", async () => {
     await open(task({ supervision: undefined, supervision_log: undefined }), [session("work")]);
     expect([line(), tree()[0][0]]).toEqual([null, "0"]);
     const part = task({ id: "part", title: "Its part", part_of: "t", supervision_log: undefined });
-    await open(task({ agents: [] }), [session("work")], [part]);
+    await open(task({ agents: [] }), [session("work")], [{ ...part, supervision: undefined } as Todo]);
     expect(q("[data-task-team]")).toBeNull();
+    await open(task({ agents: [] }), [session("work")], [part]);
+    expect([first()[1], first()[2]]).toEqual(["", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 })].join(" · ")]);
     // until something was concluded of the whole
     await open(task({ agents: [], supervision_log: { verdict: said("rework", 9, { round: 1, says: "It is too big" }), log: [] } }), [session("work")], [part]);
     expect(first()[0]).toBe("rework");

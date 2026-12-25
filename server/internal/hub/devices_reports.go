@@ -679,8 +679,8 @@ func (h *Hub) machineConnected(ctx context.Context, m *Machine, at time.Time) de
 	return out
 }
 
-// updateNodes has each manager that carries machines redeploy its own whose node is not this build (selfupdate.go):
-// the carrier always, the others connected now.
+// updateNodes tells each manager that carries machines that the node packages are in place (selfupdate.go): its
+// automatic update looks again. The carrier always, the others connected now.
 func (h *Hub) updateNodes(ctx context.Context) {
 	owners := []string{devicesOwner}
 	for _, mc := range h.knownEntries() {

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -149,5 +150,26 @@ func TestLauncherHealthUsageLimitInReadiness(t *testing.T) {
 	editHealth(t, s, "server", "claude", func(r *LauncherHealth) { past := time.Now().Add(-time.Minute); r.ResetsAt = &past })
 	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.State != StepOK {
 		t.Fatalf("after the reset: %+v", m)
+	}
+}
+
+// The records a page reads are the ones that hold now, as machines_list counts them: a launcher whose quota has reset, or
+// whose failure is too old to count, was shown as failing for weeks, on every computer it had ever run out on.
+func TestTheHealthRecordsLeaveOutWhatNoLongerHolds(t *testing.T) {
+	s, _ := launcherHealthHub(t)
+	now := time.Now()
+	ahead, past := now.Add(time.Hour), now.Add(-time.Minute)
+	limit := func(launcher string, checked time.Duration, reset *time.Time) LauncherHealth {
+		return LauncherHealth{Machine: "box", Launcher: launcher, State: healthFailing, Kind: errKindUsageLimit, CheckedAt: now.Add(-checked), ResetsAt: reset}
+	}
+	seedHealthRecords(t, s, limit("reset", 10*time.Hour, &past), limit("no word of a reset", 96*time.Hour, nil), limit("used up", 7*time.Hour, &ahead),
+		LauncherHealth{Machine: "box", Launcher: "signed out", State: healthBlocked, Kind: errKindAuth, CheckedAt: now.Add(-time.Hour)},
+		LauncherHealth{Machine: "box", Launcher: "works", State: healthOK, CheckedAt: now.Add(-900 * time.Hour)})
+	var got []string
+	for _, r := range s.healthRecords(t.Context(), "", "box") {
+		got = append(got, r.Launcher)
+	}
+	if want := []string{"signed out", "used up", "works"}; !slices.Equal(got, want) {
+		t.Fatalf("records %v, want %v", got, want)
 	}
 }

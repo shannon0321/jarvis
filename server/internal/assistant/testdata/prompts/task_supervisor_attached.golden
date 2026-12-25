@@ -1,7 +1,7 @@
-Monitor and review the Agents working on these to-dos:
+Monitor and review the Agents working on these to-dos. What was told before is not told again: start with what is delivered, stopped or asked. Check a worker on another computer with machine_exec through persona_call, read-only.
 
-- todo_example1 "Example task" on box
+- todo_example1 "Example task" on box: at work
   1. The change is merged
   2. The checks pass
 
-- todo_example2 "Another task"
+- todo_example2 "Another task": at work

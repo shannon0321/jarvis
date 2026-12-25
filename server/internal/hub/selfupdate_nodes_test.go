@@ -69,7 +69,7 @@ func TestUpdateNodesSetsAsideWhatTheReleaseDoesNotCarry(t *testing.T) {
 	write(staged, "personad-linux-amd64", "v2 linux")
 	h := newTestHub(t)
 	h.version = "v2"
-	h.cfg.AutoUpdateNodes = true
+	h.cfg.AutoUpdateNodes = new(true)
 
 	if err := h.upd.updateNodes(context.Background(), staged, "v1"); err != nil {
 		t.Fatal(err)

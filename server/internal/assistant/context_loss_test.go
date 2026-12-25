@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -28,6 +29,13 @@ func (noticeDevs) NodeAnnounced(_, capability string) bool {
 // counts as known: not the board, how to handle a signal, nor a to-do's notes. A changed rule is in the files it loads.
 func TestANewSegmentIsToldAgainWhatTheOneBeforeItKnew(t *testing.T) {
 	s, f, store, _ := historyFixture(t)
+	// The history writer reads s.devs in the background while this test swaps it for one step at a time. Nothing here
+	// reads what it would write, so it is held back for good.
+	s.transcriptHistory = history.New(history.Dependencies{
+		Source:    physicalSourceReader{remote: f.DeviceCall, available: s.conversationParamsAvailable, silent: s.nodeSilent},
+		Available: s.conversationAvailable,
+		After:     func(time.Duration) <-chan time.Time { return nil },
+	})
 	ctx := t.Context()
 	const main = "main-chat"
 	row := proto.Session{MachineID: "server", SessionID: main, Assistant: true, Status: proto.StatusIdle, Agent: "claude", Launcher: "claude"}

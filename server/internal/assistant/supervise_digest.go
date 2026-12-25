@@ -149,11 +149,8 @@ func (r digestRoutes) DeferHealthyCheck(ctx context.Context, g supervision.Signa
 		r.s.deferCheckDueIfHealthy(ctx, t, r.s.taskAgents(ctx, t), maxTime(now, g.At))
 }
 
-func (r digestRoutes) SupervisorLaunching(ctx context.Context, g supervision.Signal) bool {
-	t, ok := r.s.todoNow(g.Todo)
-	return ok && r.s.autoJudgment(superviseSignal(g)) &&
-		wantsSupervisor(t) &&
-		r.s.autoGate().Flying(r.s.requestOf(ctx, t, r.s.effectiveSupervisor(ctx, r.settings, t)).ID)
+func (r digestRoutes) SupervisorLaunching(_ context.Context, g supervision.Signal) bool {
+	return r.s.supervisorLaunching(superviseSignal(g))
 }
 
 func (r digestRoutes) AttachedLeader(g supervision.Signal) (supervision.LeaderTarget, bool, bool) {
@@ -179,7 +176,7 @@ func (r digestRoutes) Escalate(ctx context.Context, g supervision.Signal) (super
 }
 
 func (r digestRoutes) StartSupervisor(ctx context.Context, g supervision.Signal) bool {
-	return r.s.superviseAuto(ctx, r.settings, superviseSignal(g))
+	return r.s.superviseAuto(ctx, superviseSignal(g))
 }
 
 func (r digestRoutes) Conversation(ctx context.Context, g supervision.Signal) string {
@@ -530,6 +527,9 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 	if !g.Deliverable() {
 		return prompts.SuperviseEntry{}, false
 	}
+	if len(g.HandedOver) > 0 {
+		return s.handedOverEntry(ctx, g)
+	}
 	t, ok := s.todoNow(g.Todo)
 	if !ok || t.ClosedForGood() || t.FailedStart() && g.FaultKind != "start_failed" || t.Supervision == nil && g.FaultKind != "start_failed" && g.FaultKind != "start_unknown" && g.FaultKind != supervision.FaultTaskStalled {
 		return prompts.SuperviseEntry{}, false
@@ -628,6 +628,20 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 	}
 	e.Terminals = s.terminals.Supervision(web, t.ID, g.Machine, g.Session) // tty-exec terminals waiting for the user, never input
 	return e, true
+}
+
+// handedOverEntry says where each to-do stands now that a lost supervisor Agent gave back; nothing when no conversation
+// supervises any of them any more.
+func (s *Service) handedOverEntry(ctx context.Context, g superviseSignal) (prompts.SuperviseEntry, bool) {
+	list := s.openTodos(ctx, func(t *Todo) bool {
+		return slices.Contains(g.HandedOver, t.ID) && t.Supervision != nil && !s.isLeaderRef(t.Supervision.Supervisor)
+	})
+	t, ok := s.todoNow(g.Todo)
+	if !ok || len(list) == 0 {
+		return prompts.SuperviseEntry{}, false
+	}
+	return prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, FaultKind: g.FaultKind, Detail: g.Detail,
+		Link: deeplink.Todo(t.ID), Quiet: t.Quiet, Standings: s.standings(ctx, list, false)}, true
 }
 
 func criterionReadings(v *Supervision) []prompts.SuperviseCriterion {

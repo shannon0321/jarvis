@@ -1,8 +1,10 @@
 import { t } from "../i18n";
 import type { Session, Subagent, Workflow } from "./types";
-import { backgroundCommandLine, backgroundWaitLine, waitingOnWorkflow, type WaitLine } from "./workflows";
+import { backgroundCommandLine, waitingOnWorkflow, type CommandLine } from "./workflows";
 import { runningChildren } from "./child-sessions";
 import { codexTaskText } from "./turn-upcast";
+import { stateOf } from "./format";
+import { dots, lasted, moves, waitOf } from "./waits";
 
 /** Live work, not a waiting label: summary counts win over omitted detail arrays. */
 export interface BackgroundWork {
@@ -113,15 +115,16 @@ export interface BackgroundActivity {
   awaiting: boolean;
 }
 
-/** The one background kind that represents an ended turn, in display priority order. Null leaves the turn live. A
+/** The one background kind that represents an ended turn, in display priority order: its own work first, else that it waits and
+ *  goes on by itself (the row's `wait`; a usage limit has its own banner). Null leaves the turn live. A
  *  command requires the hub's explicit background_working flag: a foreground turn, and an older hub without the flag,
  *  keep their old rendering even when background tasks are listed. */
-export function backgroundTurn(s: Session | undefined, subagents: Subagent[] | undefined, activity: BackgroundActivity): { kind: BackgroundTurnKind; line?: WaitLine } | null {
+export function backgroundTurn(s: Session | undefined, subagents: Subagent[] | undefined, activity: BackgroundActivity): { kind: BackgroundTurnKind; line?: CommandLine } | null {
   if (!s || activity.streaming || activity.outgoing || activity.awaiting) return null;
   if (waitingOnWorkflow(s)) return { kind: "workflow" };
   if (waitingOnSubagents(s, subagents)) return { kind: "subtasks" };
-  const wait = backgroundWaitLine(s);
-  if (wait) return { kind: "waiting", line: wait };
+  const wait = waitOf(s);
+  if (wait && wait.kind !== "model") return { kind: "waiting" };
   // Some runtimes list delegated work only as background agents / workflows, without the detail arrays above. Listed
   // agents after the turn are subtasks all the same; neither is a shell-command fallback, and a runtime that sends only
   // background_working still gets the label alone.
@@ -129,4 +132,16 @@ export function backgroundTurn(s: Session | undefined, subagents: Subagent[] | u
   if (s.background?.some((b) => b.kind === "agent" || b.kind === "workflow")) return null;
   const command = backgroundCommandLine(s);
   return command ? { kind: "command", line: command } : null;
+}
+
+/** What an Agent does this moment, and since when: the step it is at while its turn is open, else what it left running. A list's row
+ *  knows only how many commands that is. */
+export function doing(s: Session | undefined, step: string | undefined, now: number): string {
+  if (!s) return step ?? "";
+  if (stateOf(s) === "working" || !moves(s)) return step ? dots(step, step === s.activity?.trim() && lasted(s.activity_at, now)) : "";
+  const { tasks = 0, subagents = 0, workflows = 0, workflow } = backgroundWork(s) ?? {}, command = s.background?.find((b) => b.kind === "shell");
+  if (subagents) return t("lib-state-labels.moves_agents", { count: subagents });
+  if (workflows) return dots(t("lib-state-labels.moves_workflow", { what: workflow?.name ?? "" }).trim(), lasted(workflow?.started_at, now));
+  const what = (command?.description || command?.command)?.split("\n")[0]!.trim();
+  return what ? dots(t("lib-state-labels.moves_command", { what }), lasted(command?.started_at, now)) : t("lib-state-labels.moves_commands", { count: Math.max(1, tasks) });
 }

@@ -76,3 +76,28 @@ func TestKnowledgeHTTPExposureAndCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestKnowledgePageEndpointGuards(t *testing.T) {
+	t.Parallel()
+	call := func(authorized bool, ref string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		New(Dependencies{}).Register(func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, h) }, func(w http.ResponseWriter, _ *http.Request) bool {
+			if !authorized {
+				w.WriteHeader(http.StatusForbidden)
+			}
+			return authorized
+		})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/assistant/knowledge/page?ref="+ref, nil))
+		return w
+	}
+	if w := call(false, "qa:example"); w.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized status = %d, want 403", w.Code)
+	}
+	if w := call(true, "knowledge/entities/qa/example.md"); w.Code != http.StatusBadRequest {
+		t.Fatalf("path ref status = %d, want 400", w.Code)
+	}
+	if w := call(true, "qa:example"); w.Code != http.StatusNotFound {
+		t.Fatalf("unmounted store status = %d, want 404", w.Code)
+	}
+}

@@ -27,25 +27,31 @@ func TestAWorkersBlockGoesToItsSupervisorAgentNotStraightToMain(t *testing.T) {
 	}
 }
 
-// A task Main parked (task_review wait) stays Main's: no supervisor Agent adopts it later from a stop or a fault.
-func TestAParkedTaskIsNotAdoptedByAnAutomaticSupervisor(t *testing.T) {
-	s, _, todo := autoRequest(t)
-	if !s.canAutoSupervise(todoNow(s, todo.ID)) {
-		t.Fatal("the fixture's task should be eligible before it is parked")
-	}
-	now := time.Now().UTC()
+// A task that waits for something outside starts no supervisor Agent by itself. Its next signal does, and the Agent takes
+// it over with the wait and the check it has.
+func TestAParkedTaskKeepsItsWaitWhenItsSupervisionChangesHands(t *testing.T) {
+	s, f, todo := autoRequest(t)
+	until := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second)
 	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
-		v.State, v.Reviews = reviewParked, append(v.Reviews, TaskReview{At: now, Verdict: reviewParked, Reviewer: "conv1"})
+		v.State, v.NextCheckAt = reviewParked, &until
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewParked, Reviewer: "conv1", Until: until, WaitingOn: "outside", Reason: "the security scan"})
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
-	parked := todoNow(s, todo.ID)
-	if s.canAutoSupervise(parked) {
-		t.Fatal("a parked task was eligible for an automatic supervisor")
+	if s.reseat(t.Context(), "", ""); s.taskStarting.Load() != 0 || f.agentCount() != 1 {
+		t.Fatal("a supervisor Agent was started for a task nobody has to look at")
 	}
-	if take, _ := s.adoptable(t.Context(), parked, "conv1", parked.ID, 0); len(take) != 0 {
-		t.Fatalf("a parked task was adoptable: %v", take)
+	if !s.superviseAuto(t.Context(), superviseSignal{Todo: todo.ID, Kind: sigCheckDue, Key: "check@1"}) {
+		t.Fatal("its signal does not wait for the supervisor Agent")
+	}
+	waitFor(t, "the supervisor Agent", func() bool { return isMemberSupervised(todoNow(s, todo.ID)) })
+	v := todoNow(s, todo.ID).Supervision
+	if p := v.Parking(); p == nil || !p.Until.Equal(until) || v.NextCheckAt == nil || !v.NextCheckAt.Equal(until) {
+		t.Fatalf("the wait was lost: %+v", v)
+	}
+	if first := startsOf(f)[len(startsOf(f))-1]["prompt"].(string); !strings.Contains(first, "waits until") || !strings.Contains(first, "the security scan") {
+		t.Fatalf("the supervisor is not told what it waits for:\n%s", first)
 	}
 }
 
@@ -61,7 +67,7 @@ func TestASupervisorsBlockOnATaskMainParkedDoesNotWakeMainAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := pendingSignals(s)
-	res, err := s.reportToOrigin(t.Context(), "box", "s1", upReportBlocked, "SAME_BLOCK_AGAIN", nil, now)
+	res, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportBlocked, "SAME_BLOCK_AGAIN", nil, now)
 	if err != nil || !strings.Contains(res, "is not woken again") {
 		t.Fatalf("report: %q %v", res, err)
 	}
@@ -71,7 +77,7 @@ func TestASupervisorsBlockOnATaskMainParkedDoesNotWakeMainAgain(t *testing.T) {
 	if cur := todoNow(s, root.ID); cur.Supervision.Escalation != nil || cur.Supervision.Progress == nil || !strings.Contains(cur.Supervision.Progress.Text, "SAME_BLOCK_AGAIN") {
 		t.Fatalf("the block was escalated or not noted: %+v %+v", cur.Supervision.Escalation, cur.Supervision.Progress)
 	}
-	if res, err := s.reportToOrigin(t.Context(), "box", "s1", upReportQuestion, "A new question for Main", nil, now.Add(time.Second)); err != nil || pendingSignals(s) == before {
+	if res, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportQuestion, "A new question for Main", nil, now.Add(time.Second)); err != nil || pendingSignals(s) == before {
 		t.Fatalf("a question still has to reach Main: %q %v", res, err)
 	}
 }

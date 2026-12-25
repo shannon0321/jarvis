@@ -212,8 +212,9 @@ func TestEveryOpenTodoHasOneNextActor(t *testing.T) {
 		{"a fault under automatic retry", func() Facts {
 			s := cutOff
 			s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, WakeAt: at(hours(1))}
+			s.Wait = &proto.SessionWait{Kind: assistantwire.TodoWaitKindModel, Until: hours(1)}
 			return actorTask(s)
-		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonBackground, assistantwire.TodoNextActorSystem},
+		}, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonBackground, assistantwire.TodoNextActorSystem},
 		{"stopped on a usage limit", func() Facts {
 			return actorTask(proto.Session{State: proto.StateIdle, TurnError: "usage limit reached",
 				TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: at(hours(2)), StateSince: hours(-1)})

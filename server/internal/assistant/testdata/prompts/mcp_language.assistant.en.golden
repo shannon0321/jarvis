@@ -607,7 +607,7 @@
             },
             "supervisor": {
               "type": "boolean",
-              "description": "true: Supervisor Agent, else Main. With todo_id omit or match current mode."
+              "description": "true: Supervisor Agent for the whole request, else as it is."
             }
           }
         }
@@ -894,13 +894,16 @@
                 ],
                 "description": "fixed (default) or flexible (reroute if unhealthy)."
               },
+              "repo": {
+                "type": "string"
+              },
               "cwd": {
                 "type": "string",
                 "description": "Outside Assistant workspace; omit for inferred containers."
               },
               "supervisor": {
                 "type": "boolean",
-                "description": "true: Supervisor Agent, else Main."
+                "description": "true: Supervisor Agent for the whole request, else as it is."
               },
               "done_when": {
                 "type": "array",
@@ -1008,8 +1011,7 @@
                 "type": "string",
                 "enum": [
                   "wake"
-                ],
-                "description": "wake or omit."
+                ]
               },
               "attachments": {
                 "type": "array",
@@ -1019,47 +1021,6 @@
                   "minimum": 1
                 },
                 "description": "Up to 8 owner files, numbered from 1 this turn."
-              },
-              "workers": {
-                "type": "array",
-                "minItems": 2,
-                "maxItems": 8,
-                "description": "One to-do, one supervisor, 2–8 Agents; #1 runs as this task.",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "title",
-                    "prompt"
-                  ],
-                  "properties": {
-                    "title": {
-                      "type": "string",
-                      "maxLength": 60,
-                      "description": "Role."
-                    },
-                    "prompt": {
-                      "type": "string",
-                      "description": "Its part."
-                    },
-                    "machine": {
-                      "type": "string"
-                    },
-                    "cwd": {
-                      "type": "string"
-                    },
-                    "tier": {
-                      "type": "string"
-                    },
-                    "done_when": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Its criteria: numbers or text."
-                    }
-                  }
-                }
               }
             }
           }
@@ -1424,7 +1385,7 @@
   },
   {
     "name": "todo_update",
-    "description": "Edit to-do metadata, criteria or hub checks. Criteria and checks require why. Supervisors edit their own workers.\n\nUse state alone: done for unsupervised items, open to reopen or deleted when asked. Close concerns with done and report. Use task_review for supervised work.",
+    "description": "Edit to-do metadata, supervisor, criteria or hub checks. Criteria and checks require why.\n\nUse state alone: done for unsupervised items, open to reopen or deleted when asked. Close concerns with done and report. Use task_review for supervised work.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1450,6 +1411,15 @@
         "project": {
           "type": "string",
           "description": "Reuse the existing work-area label if clear. \"\" clears."
+        },
+        "supervisor": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "main",
+            "parent"
+          ],
+          "description": "Main only, any time: who supervises it and its subtasks. agent: a Supervisor Agent. main: you. parent: as its parent. Workers go on."
         },
         "related_to": {
           "type": "array",
@@ -2075,6 +2045,10 @@
         },
         "cwd": {
           "type": "string"
+        },
+        "repo": {
+          "type": "string",
+          "description": "The repository it works on, when cwd is not one."
         },
         "launcher": {
           "type": "string"

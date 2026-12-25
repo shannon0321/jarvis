@@ -59,11 +59,14 @@ describe("backgroundTurn (#7341)", () => {
     expect(backgroundTurn({ ...session, background: [{ id: "a", kind: "agent" }] }, undefined, quiet)).toBeNull();
   });
 
-  it("orders workflow, subagents, wait, then command without changing the existing wait line", () => {
-    const base = { ...session, background_working: true, background_waiting: true, state_since: "2026-11-13T01:01:00Z", background: [shell], subagents: [sub] };
+  it("orders workflow, subagents, wait, then command, and leaves a wait for the model to its banner", () => {
+    const base = { ...session, background_working: true, background_waiting: true, wait: { kind: "command" as const, what: "Build release" }, background: [shell], subagents: [sub] };
     expect(backgroundTurn({ ...base, workflows: [flow] }, [sub], quiet)).toEqual({ kind: "workflow" });
     expect(backgroundTurn(base, [sub], quiet)).toEqual({ kind: "subtasks" });
-    expect(backgroundTurn(base, [], quiet)).toEqual({ kind: "waiting", line: { what: "Build release", more: 0, since: base.state_since } });
+    expect(backgroundTurn(base, [], quiet)).toEqual({ kind: "waiting" });
+    // also one with nothing in the background: a timer it set itself
+    expect(backgroundTurn({ ...session, wait: { kind: "timer", until: "2026-11-13T01:05:00Z" } }, [], quiet)).toEqual({ kind: "waiting" });
+    expect(backgroundTurn({ ...session, wait: { kind: "model", until: "2026-11-13T05:00:00Z" } }, [], quiet)).toBeNull();
   });
 
   it("streaming, an outgoing message and awaiting each make it a live turn again", () => {

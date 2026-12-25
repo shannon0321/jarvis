@@ -474,10 +474,10 @@ func (h *Hub) updateBusy() []busyItem {
 		for _, rows := range [2][]proto.Session{list, archived} {
 			for i := range rows {
 				s := &rows[i]
-				// Terminal-host sessions outlive the node transport. Unknown hosts and
-				// direct assistant processes still wait: an ephemeral SSH node may own them.
-				if h.slot != nil && !h.upd.nodesEnabled() && m.cfg.Kind != "local" &&
-					(resident || s.Host == proto.EngineHerdr) {
+				// Behind the edge the switch cuts nothing that a resident node runs, on the hub's own machine too,
+				// and the node update after it does not either (AGENTS/operations/node-runners.md); a terminal host's
+				// sessions outlive any node. What is left may run in the process of a temporary node.
+				if h.slot != nil && (resident || s.Host == proto.EngineHerdr) {
 					continue
 				}
 				// On a turn, not working on in the background (#2228): a server an agent left running would hold the

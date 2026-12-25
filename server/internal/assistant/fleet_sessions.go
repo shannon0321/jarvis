@@ -18,6 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -527,8 +528,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		list = s.addHeldRows(machine, list, held)
 	}
 	s.sessionReads.Decorate(machine, list)
+	now := time.Now()
 	// A done turn nobody has seen is Just finished when it ended after this (#9751).
-	finishedSince := time.Now().Add(-justFinishedFor(s.triageCfg(context.Background())))
+	finishedSince := now.Add(-justFinishedFor(s.triageCfg(context.Background())))
 	dir := m.assistantCwd()              // once, not a path.Join for each row
 	quiet := s.quietMarks(machine)       // turns of task Agents that had no output (silent_turns.go)
 	upstream := s.upstreamMarks(machine) // consecutive no-work upstream 5xx turns (fleet_upstream.go)
@@ -590,7 +592,6 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if list[i].IsSupervisor() && list[i].State == proto.StateUnread {
 			list[i].State = proto.StateIdle
 		}
-		list[i].BackgroundWaiting = backgroundWaiting(list[i])
 		list[i].TurnError, list[i].TurnErrorKind = turnError(list[i])
 		// A task Agent's turn with no output: interrupted or stopped, not done (silent_turns.go, #10187).
 		putQuietTurn(&list[i], quiet, lang)
@@ -618,6 +619,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		}
 		decorateAwaits(&list[i])
 		decorateSuggestion(&list[i])
+		// Whether it goes on by itself, and what for, is said here alone: every list, view and page reads it off the row.
+		list[i].BackgroundWaiting = list[i].BackgroundWorking && !sessionwait.Moving(&list[i], now)
+		list[i].Wait = sessionwait.Of(&list[i], now)
 	}
 	s.decorateTodos(machine, list)
 	s.settleClosedTaskGoals(machine, list)

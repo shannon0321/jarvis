@@ -1085,6 +1085,14 @@
             "phase": "working",
             "line": "Review changes"
           },
+          "wait": {
+            "kind": "model",
+            "who": "Example service",
+            "what": "Example limit",
+            "until": "2026-01-02T04:04:05Z",
+            "since": "2026-01-02T03:04:05Z",
+            "more": 1
+          },
           "activity": "Reading the change",
           "activity_at": "2026-01-02T03:04:05Z",
           "rev": 10,
@@ -1154,11 +1162,13 @@
       "fields": {
         "/sessions/0/loop/prompt": null,
         "/sessions/0/queued": null,
+        "/sessions/0/wait/kind": "model",
         "/sessions/0/waiting": true,
         "/sessions/0/work/artifacts": null,
         "/sessions/1/background_tasks_count": 0,
         "/sessions/1/capabilities": null,
         "/sessions/1/children": null,
+        "/sessions/1/wait": null,
         "/sessions/1/waiting": false,
         "/sessions/1/work": null
       }

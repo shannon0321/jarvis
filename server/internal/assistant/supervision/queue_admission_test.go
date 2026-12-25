@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 type testQueuedSignal Signal
@@ -68,5 +69,26 @@ func TestQueueRestoreKeepsAdmissionMadeDuringDurableRead(t *testing.T) {
 	queue.RestorePending(t.Context(), &mu, reconcile, read, retry, schedule)
 	if reads != 1 || schedules != 1 || len(queue.Pending) != 1 || !queue.HasPending(newer.QueueID(), newer.Key) {
 		t.Fatalf("restore did not retain only the latest pending occurrence: reads=%d schedules=%d pending=%v", reads, schedules, queue.Pending)
+	}
+}
+
+// News held for a supervisor is not sent to them once its to-do moved on: it is due as news of whoever has it now.
+func TestRehomedNewsIsNotHeldForTheOneBefore(t *testing.T) {
+	var queue Queue[testQueuedSignal]
+	queue.Init()
+	until := time.Now().Add(time.Hour)
+	held := testQueuedSignal{Todo: "task", Kind: "worker_stopped", Key: "stop", To: "box/s1", BatchTo: "box/s1", BatchUntil: until, NotBefore: until}
+	other := held
+	other.Todo, other.Key = "kept", "other"
+	queue.Pending[held.QueueID()], queue.Pending[other.QueueID()] = held, other
+	pending := map[string]testQueuedSignal{held.QueueID(): held, other.QueueID(): other} // the durable outbox holds both
+	queue.RehomeLocked("box/s1", "", map[string]bool{"task": true}, func(replay QueueReplay[testQueuedSignal]) {
+		replay(pending, nil, nil)
+	})
+	if got := queue.Pending[held.QueueID()]; got.BatchTo != "" || !got.BatchUntil.IsZero() || !got.NotBefore.IsZero() {
+		t.Fatalf("still held for the one before: %+v", got)
+	}
+	if got := queue.Pending[other.QueueID()]; got.BatchTo != "box/s1" || got.NotBefore.IsZero() {
+		t.Fatalf("news that did not move changed: %+v", got)
 	}
 }

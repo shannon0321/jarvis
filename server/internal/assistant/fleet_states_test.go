@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/dialogwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -257,33 +260,53 @@ func TestBackgroundState(t *testing.T) {
 	}
 }
 
-// Waiting in the background (#6045): working only because of background commands that the node found only waiting;
-// a running subagent or workflow, or a turn that goes on, is work.
-func TestBackgroundWaiting(t *testing.T) {
-	shell := []proto.BackgroundTask{{ID: "b1", Kind: "shell"}}
+// What a stopped Agent waits for is worked out as its row is dressed, over whatever its node thought of its commands: a
+// row says that its work goes on or what brings it back, never both, and neither while its turn is open.
+func TestARowSaysWhatBringsItBack(t *testing.T) {
+	s := newFleetTestNoStore(t).s
+	now := time.Now()
+	next := now.Add(time.Minute)
+	row := func(change func(*proto.Session)) proto.Session {
+		in := proto.Session{SessionID: "s1", Agent: "agy", AsksRead: true, Status: proto.StatusIdle, UpdatedAt: now.Add(-time.Minute)}
+		change(&in)
+		out := s.decorateInventory("m1", []proto.Session{in}, true)
+		return out[0]
+	}
+	timer := func(c *proto.Session) { c.Loop = &proto.LoopInfo{Kind: "wakeup", NextAt: next, Prompt: "look again"} }
+	runs := func(command string) func(*proto.Session) {
+		return func(c *proto.Session) {
+			timer(c)
+			c.Background = []proto.BackgroundTask{{ID: "b1", Kind: "shell", Command: command, StartedAt: now.Add(-time.Minute)}}
+		}
+	}
 	for _, c := range []struct {
-		name  string
-		state string // the agent's own state, before the background
-		s     proto.Session
-		want  bool
+		name           string
+		row            func(*proto.Session)
+		working, rests bool
+		wait           string
+		more           int
 	}{
-		{"its background commands only wait", proto.StateIdle, proto.Session{Background: shell, BackgroundWaiting: true}, true},
-		{"they work", proto.StateIdle, proto.Session{Background: shell}, false},
-		{"its turn goes on", proto.StateWorking, proto.Session{Background: shell, BackgroundWaiting: true}, false},
-		{"a subagent runs too", proto.StateUnread, proto.Session{Background: shell, BackgroundWaiting: true,
-			Subagents: []proto.Subagent{{ID: "a1", Running: true}}}, false},
-		{"a workflow runs too", proto.StateUnread, proto.Session{Background: shell, BackgroundWaiting: true,
-			Workflows: []proto.Workflow{{TaskID: "w", Running: true}}}, false},
-		{"needs you comes first", proto.StateNeedsYou, proto.Session{Background: shell, BackgroundWaiting: true}, false},
+		{"it set a timer", timer, false, false, assistantwire.TodoWaitKindTimer, 0},
+		{"its tests run on", runs("make test"), true, false, "", 0},
+		{"its command only waits", runs("sleep 60"), true, true, assistantwire.TodoWaitKindCommand, 1},
+		{"its turn is open", func(c *proto.Session) { timer(c); c.Status = proto.StatusWorking }, false, false, "", 0},
+		{"nothing brings it back", func(*proto.Session) {}, false, false, "", 0},
 	} {
-		s := c.s
-		s.State, s.BackgroundWorking = stateWithBackground(c.state, s)
-		if got := backgroundWaiting(s); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		got, kind, more := row(c.row), "", 0
+		if got.Wait != nil {
+			kind, more = got.Wait.Kind, got.Wait.More
 		}
-		if got := backgroundWaiting(s); got && s.State != proto.StateIdle {
-			t.Errorf("%s: waiting in the background leaves the foreground idle, got %s", c.name, s.State)
+		if got.BackgroundWorking != c.working || got.BackgroundWaiting != c.rests || kind != c.wait || more != c.more {
+			t.Errorf("%s: background working %v, only waiting %v, waits for %q and %d more; want %v, %v, %q and %d", c.name,
+				got.BackgroundWorking, got.BackgroundWaiting, kind, more, c.working, c.rests, c.wait, c.more)
 		}
+	}
+}
+
+// The to-dos' view believes a stop as late as the stall watch does, which it may not import.
+func TestTheViewSettlesAsLongAsTheStallWatch(t *testing.T) {
+	if projection.SettleFor != supervision.StallSettleGrace {
+		t.Errorf("the view settles for %v, the stall watch for %v", projection.SettleFor, supervision.StallSettleGrace)
 	}
 }
 

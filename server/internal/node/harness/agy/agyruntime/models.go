@@ -98,6 +98,18 @@ func modelSelectionError(model string) error {
 		Data:    assistantwire.LauncherModelUnavailableData(model)}
 }
 
+// errModelsUnread: the server has no model list yet, after a passing failure upstream. It refuses no choice.
+func errModelsUnread() error {
+	return &rpc.Error{Code: "model_catalog_unavailable", Message: i18n.T(i18n.Default, "rpc-errors.model_catalog_unavailable"),
+		Data: []byte(`{"delivered":"none","retryable":true}`)}
+}
+
+// errStartTimeout is a server that did not open its conversation within openLimit and was ended.
+func errStartTimeout() error {
+	return &rpc.Error{Code: "agy_start_timeout", Message: i18n.T(i18n.Default, "rpc-errors.agy_start_timeout", i18n.Args{"seconds": int(openLimit.Seconds())}),
+		Data: []byte(`{"delivered":"none","retryable":true}`)}
+}
+
 func applyTurnOptions(s *row, p parameters) {
 	if p.Model != "" {
 		s.Model, s.Effort = p.Model, ""
@@ -122,7 +134,7 @@ func (r *Runtime) changeModes(id string, p parameters) error {
 		}
 		sample, found := r.catalogFor(s.Launcher)
 		if !found {
-			return &rpc.Error{Code: "model_catalog_unavailable", Message: "Antigravity models are still loading", Data: []byte(`{"retryable":true}`)}
+			return errModelsUnread()
 		}
 		selection, _, err := sample.catalog.selection(s.Model, s.Effort, p.Effort != "")
 		if err != nil {

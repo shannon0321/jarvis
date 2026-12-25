@@ -31,7 +31,7 @@ func nodePolicyRequest(t *testing.T, u *updater, method, body string) *httptest.
 
 func TestNodePolicySettingsPersistenceAndFallback(t *testing.T) {
 	u, st, original := updaterWithStoredSettings(t)
-	u.h.cfg.AutoUpdateNodes = true
+	u.h.cfg.AutoUpdateNodes = new(true)
 	if !u.nodesEnabled() {
 		t.Fatal("unset persisted policy lost the startup opt-in")
 	}
@@ -46,7 +46,7 @@ func TestNodePolicySettingsPersistenceAndFallback(t *testing.T) {
 		}
 		// A fresh updater loads the persisted choice, overriding the opposite
 		// startup value and keeping unrelated update preferences and history.
-		u.h.cfg.AutoUpdateNodes = !enabled
+		u.h.cfg.AutoUpdateNodes = new(!enabled)
 		u = newUpdater(u.h)
 		u.h.upd = u
 		if got := u.nodesEnabled(); got != enabled {
@@ -76,10 +76,45 @@ func TestNodePolicySettingsPersistenceAndFallback(t *testing.T) {
 	}
 }
 
+// Only the unset default is on: an "off" in hub.json or in the update settings stays off, and is what the manager is told.
+func TestNodeUpdatesStayOffWhereTheOwnerTurnedThemOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		file    string
+		saved   *bool
+		enabled bool
+	}{
+		"unset":               {`{"token":"t"}`, nil, true},
+		"off in hub.json":     {`{"token":"t","auto_update_nodes":false}`, nil, false},
+		"on in hub.json":      {`{"token":"t","auto_update_nodes":true}`, nil, true},
+		"off in the settings": {`{"token":"t","auto_update_nodes":true}`, new(false), false},
+		"on in the settings":  {`{"token":"t","auto_update_nodes":false}`, new(true), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(c.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := readConfigFile(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, st, settings := updaterWithStoredSettings(t)
+			u.h.cfg.AutoUpdateNodes = cfg.AutoUpdateNodes
+			settings.AutoUpdateNodes = c.saved
+			if err := st.PutSetting(context.Background(), updateSettingsKey, settings); err != nil {
+				t.Fatal(err)
+			}
+			if got := u.nodesEnabledFor(true); got != c.enabled || u.nodesEnabled() != c.enabled {
+				t.Fatalf("node updates %v (manager told %v), want %v", u.nodesEnabled(), got, c.enabled)
+			}
+		})
+	}
+}
+
 func TestNodePolicySettingsFailuresStayDisabled(t *testing.T) {
 	u, st, _ := updaterWithStoredSettings(t)
 	st.readErr = errors.New("unavailable")
-	u.h.cfg.AutoUpdateNodes = true
+	u.h.cfg.AutoUpdateNodes = new(true)
 	if u.nodesEnabled() {
 		t.Fatal("unread persisted policy enabled deployment")
 	}
@@ -87,7 +122,7 @@ func TestNodePolicySettingsFailuresStayDisabled(t *testing.T) {
 		t.Fatalf("read failure: %d %s", w.Code, w.Body)
 	}
 	st.readErr = nil
-	u.h.cfg.AutoUpdateNodes = false
+	u.h.cfg.AutoUpdateNodes = new(false)
 	st.writeErr = errors.New("unavailable")
 	if w := nodePolicyRequest(t, u, http.MethodPut, `{"auto_update_nodes":true}`); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("write failure: %d %s", w.Code, w.Body)
@@ -109,19 +144,25 @@ func TestNodePolicySettingsFailuresStayDisabled(t *testing.T) {
 	}
 }
 
-func TestNodePolicyPersistedEnableKeepsBusyProtection(t *testing.T) {
+// Turning node updates on holds a switch behind the edge for nothing more: an Agent in a terminal survives both the
+// switch and the node's update. The Agent of a temporary node, which may run in its process, still holds it.
+func TestNodePolicyHoldsNoSwitchForAgentsNobodyCuts(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, m, _, _ := updatingHub(t, p, "release")
 	h.slot = &hubedge.Slot{}
 	setSessions(m, proto.Session{SessionID: "work", Status: proto.StatusWorking, Host: proto.EngineHerdr})
-	if busy := h.updateBusy(); len(busy) != 0 {
-		t.Fatalf("disabled policy held a Hub-only switch: %+v", busy)
-	}
 	if w := nodePolicyRequest(t, h.upd, http.MethodPut, `{"auto_update_nodes":true}`); w.Code != http.StatusOK {
 		t.Fatalf("enable: %d %s", w.Code, w.Body)
 	}
-	if h.cfg.AutoUpdateNodes || len(h.updateBusy()) != 1 {
-		t.Fatal("persisted enable failed to protect the working remote agent")
+	if h.cfg.AutoUpdateNodes != nil || !h.upd.nodesEnabled() {
+		t.Fatal("the persisted enable did not take")
+	}
+	if busy := h.updateBusy(); len(busy) != 0 {
+		t.Fatalf("an Agent in a terminal held the switch: %+v", busy)
+	}
+	setSessions(m, proto.Session{SessionID: "direct", Status: proto.StatusWorking})
+	if len(h.updateBusy()) != 1 {
+		t.Fatal("the Agent of a temporary node was not protected")
 	}
 }
 
@@ -148,7 +189,7 @@ func TestNodePolicyPreservesManagedReleaseTrees(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := newTestHub(t)
-			h.cfg.AutoUpdateNodes = enabled
+			h.cfg.AutoUpdateNodes = new(enabled)
 			h.version = "new"
 			h.upd.updateNodes(context.Background(), staged, "old")
 			for _, suffix := range []string{"", ".version", ".prev", ".gz"} {

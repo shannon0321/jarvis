@@ -24,6 +24,7 @@ import { sendFromTray } from "../chat/interaction-actions";
 import { TrayCard } from "../chat/interaction-card-context";
 import { begin, carrying, look, move, stands, useDockMoves } from "./carry";
 import "./cockpit.css";
+import "../../ui/work-mark.css";
 import { useMissionPart } from "./mission-context";
 import { play, playOut } from "./motion";
 import { NeedBody } from "./NeedCard";

@@ -101,7 +101,7 @@ func SuperviseBlocks(entries []SuperviseEntry, role string) []SuperviseBlock {
 			at[e.ID] = i
 			out = append(out, SuperviseBlock{N: i + 1, Role: role, ID: e.ID, Title: e.Title, Link: e.Link, Own: e.Own,
 				Criteria: criterionLines(e), NoCriteria: len(e.Criteria)+len(e.DoneWhen) == 0})
-			out[i].ShowCriteria = !e.SpecFromTodo && e.Kind != "accepted"
+			out[i].ShowCriteria = !e.SpecFromTodo && e.Kind != "accepted" && len(e.Standings) == 0
 		}
 		b := &out[i]
 		if e.Facts != nil && (role != SuperviseForMain || e.Repeats == 0) {
@@ -112,7 +112,7 @@ func SuperviseBlocks(entries []SuperviseEntry, role string) []SuperviseBlock {
 		} else if e.SpecFromTodo && !slices.Contains(b.Kinds, "ready_for_main_closeout") {
 			specFromTodo[i] = true
 			b.ShowCriteria = false
-		} else if !specFromTodo[i] && e.Kind != "accepted" {
+		} else if !specFromTodo[i] && e.Kind != "accepted" && len(e.Standings) == 0 {
 			b.ShowCriteria = true
 		}
 		if b.SpecChange == nil {

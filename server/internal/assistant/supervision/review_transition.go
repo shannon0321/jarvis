@@ -2,7 +2,6 @@ package supervision
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -13,11 +12,12 @@ import (
 )
 
 // ReviewAdmission holds the current authority and closeout state after the
-// Manager authenticates the reviewer and takes the task's review lock.
+// Manager authenticates the reviewer and takes the task's review lock. Closes: this acceptance of a supervisor Agent's
+// closes the task itself (taskleader.Acceptance).
 type ReviewAdmission struct {
-	Task, Verdict, Reviewer string
-	Final, Hub, OpenLedger  bool
-	PendingCloseout         *TaskReview
+	Task, Verdict, Reviewer        string
+	Final, Hub, OpenLedger, Closes bool
+	PendingCloseout                *TaskReview
 }
 
 // AdmitReview returns the delegated closeout disposition and, for a repeated
@@ -35,11 +35,11 @@ func AdmitReview(a ReviewAdmission) (submit bool, acknowledgement string, err er
 	}
 	if a.PendingCloseout != nil {
 		if submit && !a.Hub && a.PendingCloseout.Reviewer == a.Reviewer {
-			return false, fmt.Sprintf("Task %s was already verified and is still open. ", a.Task) + prompts.RenderTaskReviewCloseout(), nil
+			return false, prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: a.Task, Again: true}), nil
 		}
 		return false, "", errors.New("review already submitted; Main must decide whether to accept or request rework")
 	}
-	return submit, "", nil
+	return submit && !a.Closes, "", nil
 }
 
 // ReviewState is the part of the ledger changed by a review. The Manager writes

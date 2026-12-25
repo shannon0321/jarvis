@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 
 type TransactionOptions struct {
 	source    string
+	owner     bool // the owner's word: may change a rule
 	Message   string
 	NoPublish bool
 	DryRun    bool
@@ -57,6 +59,9 @@ func (e *Engine) transact(ctx context.Context, opts TransactionOptions, plan pla
 		if err != nil {
 			return err
 		}
+		if !opts.owner && rulesTouched(changes) {
+			return ErrOwnerOnly
+		}
 		result.Paths = sortedKeys(changes)
 		if opts.DryRun {
 			result.Status = "dry_run"
@@ -70,7 +75,7 @@ func (e *Engine) transact(ctx context.Context, opts TransactionOptions, plan pla
 				return errors.New("knowledge transaction contains an unchanged file")
 			}
 		}
-		message := opts.Message
+		message := cmp.Or(result.message, opts.Message)
 		if opts.source != "" {
 			message += "\n\nKnowledge-Source: " + opts.source
 		}

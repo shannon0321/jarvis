@@ -4,9 +4,11 @@
 import { t } from "../i18n";
 import { attentionReason, failureReason, restedFor, stateOf } from "./format";
 import { interruption } from "./todos";
-import { usageLimitBack, usageLimitLabel } from "./usage-limit";
+import { usageLimitLabel } from "./usage-limit";
 import { waitsForFirstMessage } from "./codex-waiting";
-import type { AgentState, Session } from "./types";
+import type { Session } from "./types";
+import { waitEnd } from "./waits";
+import type { AgentLook } from "./agent-look";
 
 /** As much of a draft as a tip shows. */
 const MAX = 160;
@@ -19,12 +21,12 @@ export function rowReason(s: Session): string {
     ?? (waitsForFirstMessage(s) && stateOf(s) === "idle" ? t("sidebar.codex_waiting") : "");
 }
 
-/** What stands at the end of an Agent's row in the sidebar: for how long it has rested, or when it goes on where a usage limit
- *  stopped it. Nothing while it works or asks: its mark says so. */
-export function rowEnd(s: Session, state: AgentState, now: number): string {
+/** What stands at the end of an Agent's row in the sidebar: when it goes on, or is looked at again, where it waits, else for how long it
+ *  has rested. Nothing while it works or asks: its mark says so. */
+export function rowEnd(s: Session, { state, wait }: AgentLook, now: number): string {
   if (state === "working" || state === "needs_you") return "";
-  const back = usageLimitBack(s, now), rested = now - Date.parse(s.updated_at ?? "");
-  return back ? t("lib-usage-limit.back_at", { time: back }) : rested >= 0 ? restedFor(rested) : "";
+  const rested = now - Date.parse(s.updated_at ?? "");
+  return waitEnd(wait, now) || (rested >= 0 ? restedFor(rested) : "");
 }
 
 /** That words wait unsent in a conversation's box (#5568), and which; just "Draft" where only quotes do; "" where nothing does. */

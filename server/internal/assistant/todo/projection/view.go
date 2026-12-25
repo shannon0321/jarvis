@@ -73,14 +73,19 @@ func (r *reading) own() placement {
 		r.ownerDecides, // row 3
 		r.canWait,      // row 4
 		r.working,      // row 5
+		r.handedIn,     // row 5a
 		r.parked,       // row 8
+		r.watched,      // row 8a
 		r.queued,
+		r.ownWait,        // row 8b
+		r.settling,       // row 8c
 		r.finishedRecent, // row 9
-		r.waiting,        // row 10
+		r.openPR,         // row 10
 		r.finishedSeen,   // row 11
 		r.personalReminder,
-		r.someday, // row 12
-		r.holding, // row 12a
+		r.someday,    // row 12
+		r.holding,    // row 12a
+		r.checkAhead, // row 12b
 	} {
 		if p, ok := row(); ok {
 			return p
@@ -136,6 +141,15 @@ func utc(t time.Time) time.Time {
 		return t
 	}
 	return t.UTC()
+}
+
+// clip is s on one line of at most n runes ("…" marks a cut), as a wait carries what others wrote.
+func clip(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return string(r)
 }
 
 // firstLine is the first non-empty line of s, trimmed.
@@ -423,9 +437,8 @@ func (r *reading) canWait() (placement, bool) {
 // ---- row 5: someone works on it ----
 
 // working: Persona or an Agent works on it now, its supervisor holds a run cut off by a model error (interrupted,
-// actor.go cut) or a question the owner was not asked (heldAbove), else a run starts, else one works in the background
-// or the hub retries its moment's model failure; within each kind the first such run in the list's order (the newest
-// link first) decides. queued needs the start's admission queue, which the plan keeps and the list does not carry yet.
+// actor.go cut) or a question the owner was not asked (heldAbove), else a run starts, else work of one goes on after its
+// turn; within each kind the first such run in the list's order (the newest link first) decides. queued needs the start's admission queue, which the plan keeps and the list does not carry yet.
 func (r *reading) working() (placement, bool) {
 	if v := r.f.Supervision; r.withMain() {
 		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking)
@@ -448,20 +461,9 @@ func (r *reading) working() (placement, bool) {
 		return p, true
 	}
 	for _, rn := range r.runs {
-		if rn.kind != runRunning && rn.kind != runPersona {
-			continue
+		if rn.kind == runRunning || rn.kind == runPersona {
+			return r.atWork(rn), true
 		}
-		text := rn.s.Activity
-		if text == "" {
-			text = firstLine(rn.s.LastText)
-		}
-		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning)
-		p.Line = line(assistantwire.TodoLineKeyWorking, "run", rn.title(), "text", text)
-		if rn.kind == runPersona {
-			p.Reason, p.Line = assistantwire.TodoReasonPersonaWorking, line(assistantwire.TodoLineKeyPersonaWorking, "text", text)
-		}
-		p.Since = utc(rn.since())
-		return p, true
 	}
 	for _, k := range []struct {
 		kind   runKind
@@ -478,6 +480,21 @@ func (r *reading) working() (placement, bool) {
 		}
 	}
 	return placement{}, false
+}
+
+// atWork places the to-do with run rn, which works on it.
+func (r *reading) atWork(rn run) placement {
+	text := rn.s.Activity
+	if text == "" {
+		text = firstLine(rn.s.LastText)
+	}
+	p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning)
+	p.Line = line(assistantwire.TodoLineKeyWorking, "run", rn.title(), "text", text)
+	if rn.kind == runPersona {
+		p.Reason, p.Line = assistantwire.TodoReasonPersonaWorking, line(assistantwire.TodoLineKeyPersonaWorking, "text", text)
+	}
+	p.Since = utc(rn.since())
+	return p
 }
 
 // withMain: a question about the to-do is with Main: a card passed up to it, its supervisor Agent's escalation, or a
@@ -514,6 +531,27 @@ func (r *reading) parked() (placement, bool) {
 		p.Since = utc(rv.At)
 	}
 	p.wake = sv.Parked.Until
+	if sv.Parked.WaitingOn == parkDate { // nobody outside is named: the time alone, and whose look it is
+		p.Wait = r.look(sv.Parked.Until)
+	} else {
+		p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindOutside, Who: clip(sv.Parked.Actor, 40),
+			What: clip(cmp.Or(sv.Parked.Label, sv.Parked.Summary, sv.Parked.Reason), 80), Until: utc(sv.Parked.Until)}
+	}
+	p.Wait.Since = p.Since
+	return p, true
+}
+
+// ---- row 8a: a watch or a lease ----
+
+// watched: an Agent of it registered a watch or stands in line for a lease and ended its turn: the manager wakes it. It is
+// probed every minute or so, so no time is said for it.
+func (r *reading) watched() (placement, bool) {
+	if !r.f.Watched {
+		return placement{}, false
+	}
+	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonSomeoneElse)
+	p.Gate = &assistantwire.TodoGate{Watched: true}
+	p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindOutside, What: clip(r.f.WatchedWhat, 80)}
 	return p, true
 }
 
@@ -523,7 +561,64 @@ func (r *reading) queued() (placement, bool) {
 	}
 	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonQueued)
 	p.Since = utc(r.f.CreatedAt)
+	p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindTask, Since: p.Since}
+	if on := r.f.WaitingOn; len(on) > 0 {
+		p.Wait.What, p.Wait.More = clip(on[0].Title, 80), len(on)-1
+	}
 	return p, true
+}
+
+// ---- row 8b: its Agent waits ----
+
+// ownWait: nobody is at it, and a run of it says what brings it back: a usage limit that resets, else its row's wait
+// (sessionwait), the first such run in the list's order.
+func (r *reading) ownWait() (placement, bool) {
+	if rn, ok := firstRun(r.runs, runLimited); ok {
+		p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonUsageLimit)
+		p.Line, p.Since = line(assistantwire.TodoLineKeyUsageLimit, "run", rn.title()), utc(rn.since())
+		p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindModel, Since: p.Since}
+		if reset := usageLimitReset(*rn.s); reset != nil {
+			p.Line = line(assistantwire.TodoLineKeyUsageLimit, "run", rn.title(), assistantwire.TodoLineArgResetsAt, stamp(*reset))
+			p.wake, p.Wait.Until = reset.Add(usageLimitGrace), utc(*reset)
+		}
+		return p, true
+	}
+	rn, ok := firstRun(r.runs, runWaits)
+	if !ok {
+		return placement{}, false
+	}
+	w := *waits(*rn.s, r.now)
+	reason, l := assistantwire.TodoReasonSomeoneElse, line(assistantwire.TodoLineKeyRunWaits, "run", rn.title(), "on", proto.WaitExternal)
+	switch w.Kind {
+	case assistantwire.TodoWaitKindAgent:
+		l = line(assistantwire.TodoLineKeyRunWaits, "run", rn.title(), "on", proto.WaitAgent)
+	case assistantwire.TodoWaitKindModel: // the hub sends "Continue"
+		reason, l = assistantwire.TodoReasonBackground, line(assistantwire.TodoLineKeyBackground, "run", rn.title())
+	case assistantwire.TodoWaitKindCommand:
+		reason, l = assistantwire.TodoReasonCommand, nil
+	case assistantwire.TodoWaitKindTimer:
+		reason, l = assistantwire.TodoReasonTimer, nil
+	}
+	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, reason)
+	p.Line, p.Since, p.Wait, p.wake = l, utc(rn.since()), &w, w.Until
+	return p, true
+}
+
+// ---- row 8c: it stopped a moment ago ----
+
+// settling: a run's turn ended less than SettleFor ago and nothing says what comes next: it still counts as work. An
+// Agent that wakes itself ends a turn many times within one piece of work, and each end would file the to-do anew.
+func (r *reading) settling() (placement, bool) {
+	for _, rn := range r.runs {
+		if rn.kind != runUnread && rn.kind != runIdle {
+			continue
+		}
+		// a computer whose clock is ahead says nothing of when it was
+		if at := rn.endedAt(); !at.After(r.now) && r.now.Before(at.Add(SettleFor)) {
+			return r.atWork(rn), true
+		}
+	}
+	return placement{}, false
 }
 
 // ---- rows 9 and 11: finished work ----
@@ -533,17 +628,20 @@ func (r *reading) queued() (placement, bool) {
 // closes it.
 func (r *reading) finish() (time.Time, *assistantwire.TodoLine, bool) {
 	f := r.f
-	if r.settled() {
-		at := f.Delivery.At
-		if at.IsZero() {
-			at = r.last
+	pending := reviewState(f) == reviewPending
+	if pending || r.nextLook().IsZero() { // else whoever supervises it looks at it again without anybody's doing
+		if r.settled() {
+			at := f.Delivery.At
+			if at.IsZero() {
+				at = r.last
+			}
+			return at, line(assistantwire.TodoLineKeyDeployed), true
 		}
-		return at, line(assistantwire.TodoLineKeyDeployed), true
+		if rn, ok := firstRun(r.runs, runUnread); ok {
+			return rn.since(), line(assistantwire.TodoLineKeyFinished, "run", rn.title()), true
+		}
 	}
-	if rn, ok := firstRun(r.runs, runUnread); ok {
-		return rn.since(), line(assistantwire.TodoLineKeyFinished, "run", rn.title()), true
-	}
-	if reviewState(f) == reviewPending {
+	if pending {
 		at := f.Supervision.UpdatedAt
 		if f.Supervision.PendingSince != nil {
 			at = *f.Supervision.PendingSince
@@ -560,6 +658,20 @@ func (r *reading) finish() (time.Time, *assistantwire.TodoLine, bool) {
 func (r *reading) settled() bool {
 	f := r.f
 	return f.Kind != kindConcern && f.Delivery != nil && f.Delivery.State == deliveryLive
+}
+
+// ---- row 5a: handed in ----
+
+// handedIn: its work is in and waits for its review, whatever else still stands around it (a timer of its Agent's, an open
+// pull request).
+func (r *reading) handedIn() (placement, bool) {
+	if reviewState(r.f) != reviewPending {
+		return placement{}, false
+	}
+	if p, ok := r.finishedRecent(); ok {
+		return p, true
+	}
+	return r.finishedSeen()
 }
 
 // finishedRecent: finished, and nobody has seen it since it last moved (finished_unseen), or seen less than 24 hours
@@ -592,37 +704,28 @@ func (r *reading) finishedSeen() (placement, bool) {
 	return p, true
 }
 
-// ---- row 10: waiting on something named ----
+// ---- row 10: an open pull request ----
 
-// waiting: fresh facts say one of its PRs is open and waits for a merge (never accepted or deployed work), else a run
-// stopped on a usage limit until it resets, else a run's turn ended blocked on another Agent or an outside event
-// (someone_else; it also comes with a park, row 8), in the order 6.3 lists them. computer_offline needs Start When
-// It's Back, scheduled_report a report's schedule: neither is kept yet.
-func (r *reading) waiting() (placement, bool) {
-	if prs := openPRs(r.f, r.now); len(prs) > 0 && !r.settled() {
-		p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonPrOpen)
-		p.Line, p.Gate = line(assistantwire.TodoLineKeyPrOpen), &assistantwire.TodoGate{Link: prs[0].URL}
-		return p, true
+// openPR: fresh facts say one of its PRs is open and waits for a merge (never accepted or deployed work).
+// computer_offline needs Start When It's Back, scheduled_report a report's schedule: neither is kept yet.
+func (r *reading) openPR() (placement, bool) {
+	prs := openPRs(r.f, r.now)
+	if len(prs) == 0 || r.settled() {
+		return placement{}, false
 	}
-	if rn, ok := firstRun(r.runs, runLimited); ok {
-		p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonUsageLimit)
-		p.Line, p.Since = line(assistantwire.TodoLineKeyUsageLimit, "run", rn.title()), utc(rn.since())
-		if reset := usageLimitReset(*rn.s); reset != nil {
-			p.Line = line(assistantwire.TodoLineKeyUsageLimit, "run", rn.title(), assistantwire.TodoLineArgResetsAt, stamp(*reset))
-			p.wake = reset.Add(usageLimitGrace)
-		}
-		return p, true
+	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonPrOpen)
+	p.Line, p.Gate = line(assistantwire.TodoLineKeyPrOpen), &assistantwire.TodoGate{Link: prs[0].URL}
+	p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindOutside, What: prName(prs[0].URL), More: len(prs) - 1}
+	return p, true
+}
+
+// prName is what people call the pull request at url: "PR #12".
+func prName(url string) string {
+	n := normalizePRURL(url)
+	if n = n[strings.LastIndexByte(n, '/')+1:]; n == "" || strings.Trim(n, "0123456789") != "" {
+		return "PR"
 	}
-	if rn, ok := firstRun(r.runs, runWaits); ok {
-		p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonSomeoneElse)
-		p.Line, p.Since = line(assistantwire.TodoLineKeyRunWaits, "run", rn.title(), "on", waitsOn(*rn.s)), utc(rn.since())
-		// When the hub looks next ranks it; that moment passing changes nothing by itself, as a park's end does not.
-		if w := rn.s.Work.WakeAt; w != nil {
-			p.wake = *w
-		}
-		return p, true
-	}
-	return placement{}, false
+	return "PR #" + n
 }
 
 // A scheduled personal reminder can come due while its to-do is filed in Someday.
@@ -670,7 +773,45 @@ func (r *reading) holding() (placement, bool) {
 	s := &f.Steps[i]
 	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonDelivering)
 	p.Line, p.Since, p.Gate = line(assistantwire.TodoLineKeyDelivering, "step", s.Title), utc(*s.DoneAt), deliveryGate(s)
+	p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindOutside, What: clip(s.Title, 80), Since: p.Since}
+	if s.Delivery.Gate != "" {
+		p.Wait.What = clip(s.Delivery.Gate, 80)
+	} else if s.PRURL != "" {
+		p.Wait.What = prName(s.PRURL)
+	}
 	return p, true
+}
+
+// ---- row 12b: somebody looks again ----
+
+// checkAhead: nobody is at it and nothing else is said of it, but whoever supervises it looks at it again at a set time.
+func (r *reading) checkAhead() (placement, bool) {
+	at := r.nextLook()
+	if at.IsZero() {
+		return placement{}, false
+	}
+	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonCheckAhead)
+	p.Wait, p.wake = r.look(at), at
+	return p, true
+}
+
+// nextLook is when whoever supervises the to-do looks at it again by itself; zero when no look is set or it is long past,
+// and when nobody is left to look.
+func (r *reading) nextLook() time.Time {
+	v := r.f.Supervision
+	if v == nil || v.Supervisor == "" || v.NextCheckAt == nil || r.f.SupervisorGone || !r.now.Before(v.NextCheckAt.Add(lookGrace)) {
+		return time.Time{}
+	}
+	return *v.NextCheckAt
+}
+
+// look is the wait for the supervisor's look at at.
+func (r *reading) look(at time.Time) *assistantwire.TodoWait {
+	who := assistantwire.TodoNextActorMain
+	if v := r.f.Supervision; v != nil && supervisorAgent(v.Supervisor) {
+		who = assistantwire.TodoNextActorSupervisor
+	}
+	return &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindCheck, Who: who, Until: utc(at)}
 }
 
 // ---- rows 13 and 14: nothing works on it ----
@@ -878,7 +1019,8 @@ func nextChange(f *Facts, now time.Time, v assistantwire.TodoSummary) time.Time 
 
 // moments are the ends after now of every window the rules read for f and its steps:
 // closed or seen work's 24 hours, a message to Main that starts no turn, a PR's freshness, a usage limit's reset and
-// grace, a scheduled retry's wake and grace, Someday's return, and the 48 hours to the Inactive mark or the end of a due day.
+// grace, a scheduled retry's, a run's timer's and the supervisor's look's time and grace, the moment a stop is believed,
+// Someday's return, and the 48 hours to the Inactive mark or the end of a due day.
 func moments(f *Facts, now time.Time) []time.Time {
 	var out []time.Time
 	add := func(t time.Time) {
@@ -911,6 +1053,13 @@ func moments(f *Facts, now time.Time) []time.Time {
 		if w := s.Work; w != nil && w.On == proto.WaitTransient && w.WakeAt != nil {
 			add(w.WakeAt.Add(retryGrace))
 		}
+		if w := s.Wait; w != nil && w.Kind == assistantwire.TodoWaitKindTimer && !w.Until.IsZero() {
+			add(w.Until.Add(lookGrace))
+		}
+		add(run{s: &s}.endedAt().Add(SettleFor))
+	}
+	if v := f.Supervision; v != nil && v.NextCheckAt != nil {
+		add(v.NextCheckAt.Add(lookGrace))
 	}
 	if u := f.SomedayUntil; u != nil {
 		add(*u)

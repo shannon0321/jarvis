@@ -3,6 +3,8 @@
   "waiting_idle_message": "Waiting for the agents on this computer to go idle before updating the node…",
   "transferring": "Transferring",
   "transferring_message": "Sending the hub's node version to this computer…",
+  "pending_reload": "Switching over",
+  "pending_reload_message": "The new version is installed and switching in. Agents keep working…",
   "restarting": "Restarting",
   "restarting_message": "Restarting the node on this computer…",
   "confirming": "Confirming",

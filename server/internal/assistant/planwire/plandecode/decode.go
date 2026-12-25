@@ -53,6 +53,8 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		fields, _ := raw.(map[string]any)
 		role, hasRole := fields["role"]
 		delete(fields, "role")
+		workers, hasWorkers := fields["workers"] // no longer offered: several Agents are several subtasks of one request
+		delete(fields, "workers")
 		if value, given := fields["part_of"]; given {
 			delete(fields, "part_of")
 			if v, ok := value.(string); ok {
@@ -76,6 +78,9 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 			if _, ok := role.(string); !ok {
 				problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: role should be a string", at)))
 			}
+		}
+		if hasWorkers {
+			fields["workers"] = workers
 		}
 		// JSON Schema integers include values spelled 1.0 or 1e0.
 		if attachments, ok := fields["attachments"].([]any); ok {

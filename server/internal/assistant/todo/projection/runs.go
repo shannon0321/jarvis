@@ -19,8 +19,13 @@ const (
 	inactiveAfter   = 48 * time.Hour   // row 13: no activity this long gets the Inactive mark
 	usageLimitGrace = 10 * time.Minute // a usage limit still holds this long past its reset
 	retryGrace      = 5 * time.Minute  // a scheduled retry still counts this long past its wake_at (the hub's wakeGrace)
+	lookGrace       = 5 * time.Minute  // so does a timer the run set itself, and its supervisor's next look
 	prFreshFor      = 15 * time.Minute // PR facts count this long after they were checked
 )
+
+// SettleFor is how long a turn that ended without a word of what comes next is not believed: as long as the stall watch
+// waits (supervision.StallSettleGrace).
+const SettleFor = 25 * time.Second
 
 // runKind is how one linked run stands, as far as the rules care; the order is the order runReading checks them in.
 type runKind int
@@ -34,8 +39,8 @@ const (
 	runInterrupted                // cut off by a model error that is not a usage limit
 	runAwaitsReply                // stopped on a plain-text question nobody answered
 	runUnread                     // finished a turn nobody has seen
-	runWaits                      // its turn ended blocked on another Agent or a named outside event
-	runBackground                 // background work or a /loop brings it back, or the hub retries a model failure
+	runWaits                      // its turn is over and something brings it back (its row's wait)
+	runBackground                 // its turn is over and work of its own goes on
 	runStarting                   // Persona is opening it
 	runRunning                    // an Agent works now
 	runPersona                    // one of Persona's own conversations works now
@@ -80,6 +85,15 @@ func (r run) cutAt() time.Time {
 	return r.since()
 }
 
+// endedAt is when the run's last turn ended, as the manager noted it, else when its session last moved. Never its
+// state_since, which starts again with the manager.
+func (r run) endedAt() time.Time {
+	if r.s.CompletedAt != nil {
+		return *r.s.CompletedAt
+	}
+	return r.s.UpdatedAt
+}
+
 func parkEvidenceInteractionID(f *Facts) string {
 	sv := f.Supervision
 	if sv == nil || sv.State != reviewParked || sv.Parked == nil || sv.Parked.Evidence == nil || sv.Parked.Evidence.Kind != parkExternalEvent {
@@ -115,6 +129,7 @@ func linkedParkCard(f *Facts, a Agent) *proto.Interaction {
 // because releasing the worker did not answer its owner request.
 func activeRuns(f *Facts, now time.Time) []run {
 	var out []run
+	others := othersWork(f)
 	for _, a := range f.Agents {
 		linked := linkedParkCard(f, a)
 		if (a.ReleasedAt != nil || a.DismissedAt != nil || a.StartError != "") && linked == nil {
@@ -148,9 +163,34 @@ func activeRuns(f *Facts, now time.Time) []run {
 		} else if heldAbove(f, r) {
 			r.kind = runHeld
 		}
+		if a.Source == sourceLeader && others && r.kind != runAsks && r.kind != runHeld && r.kind != runAwaitsReply && r.kind != runInterrupted && r.kind != runLimited {
+			continue // its supervisor Agent's turn is a look at the work, not work: the to-do stands as it stood
+		}
+		if looksAround(f, r) {
+			continue // and so is a turn its parked to-do's Agent began on its own, until the manager ends the park
+		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// looksAround: run r is at a turn that began on its own (woke_by_task) after its to-do was parked: a look at what the
+// to-do waits for. The manager ends the park once that turn is work on the to-do (supervision.ShortWake).
+func looksAround(f *Facts, r run) bool {
+	v := f.Supervision
+	if r.kind != runRunning || !r.s.WokeByTask || v == nil || v.State != reviewParked {
+		return false
+	}
+	last := latestReview(v)
+	return last != nil && last.Verdict == reviewParked && !r.s.StateSince.Before(last.At)
+}
+
+// othersWork: somebody but its supervisor Agent does the to-do's work: another Agent on it, or a step that is open. A
+// supervisor alone on a request does it itself.
+func othersWork(f *Facts) bool {
+	return slices.ContainsFunc(f.Agents, func(a Agent) bool {
+		return a.Source != sourceLeader && a.ReleasedAt == nil && a.DismissedAt == nil && a.StartError == ""
+	}) || slices.ContainsFunc(f.Steps, func(s Facts) bool { return !s.closed() })
 }
 
 // heldAbove: what run r waits for is its supervisor's to answer or pass up. That is so of every question of a supervised
@@ -177,7 +217,8 @@ func asksBefore(c, d *proto.Interaction) bool {
 }
 
 // runReading is how run r stands: the first that holds of offline, asks, a usage limit, interrupted, awaits a reply,
-// unread, waits on another Agent or a named outside event, background, starting, running.
+// starting, running, work of its own that goes on after its turn, a wait that brings it back, unread. Whether its work
+// goes on, and what it waits for, is its row's word (sessionwait), never worked out here.
 func runReading(r run, now time.Time) runKind {
 	if !r.found {
 		return runOffline
@@ -198,12 +239,12 @@ func runReading(r run, now time.Time) runKind {
 		return runInterrupted
 	case s.AwaitsReply && stopped(s):
 		return runAwaitsReply
+	case s.BackgroundWorking && !s.BackgroundWaiting:
+		return runBackground
+	case waits(s, now) != nil:
+		return runWaits
 	case st == proto.StateUnread:
 		return runUnread
-	case waitsOn(s) != "":
-		return runWaits
-	case waitsByItself(s, now):
-		return runBackground
 	case s.Starting:
 		return runStarting
 	case st == proto.StateWorking && s.Assistant:
@@ -280,24 +321,13 @@ func blockedOn(s proto.Session) string {
 	return s.Work.On
 }
 
-// waitsOn is what s waits on when its turn ended blocked on another Agent (agent) or on an outside event it names
-// (external with a wait): the hub wakes it to check, when its wake switch is on (docs/assistant/agent-work.md
-// "Waiting: scheduled wakeups"); "" otherwise. A usage limit's wait is never one: the rows read the limit itself.
-func waitsOn(s proto.Session) string {
-	switch on := blockedOn(s); {
-	case on == proto.WaitAgent:
-		return on
-	case on == proto.WaitExternal && !wakesItself(s) && s.Work.ResetsAt == nil:
-		return on
+// waits is what brings s back by itself (its row's wait); nil when nothing does, and once its own timer is long past.
+func waits(s proto.Session, now time.Time) *assistantwire.TodoWait {
+	w := (*assistantwire.TodoWait)(s.Wait)
+	if w == nil || w.Kind == assistantwire.TodoWaitKindTimer && !w.Until.IsZero() && !now.Before(w.Until.Add(lookGrace)) {
+		return nil
 	}
-	return ""
-}
-
-// wakesItself: its turn ended blocked on external with nothing named to wait for (no wait, no agent), which the hub
-// writes for background commands still running and for a /loop between its ticks: the run ends it by itself, so the
-// hub sends nothing (its managerWaits and actOn).
-func wakesItself(s proto.Session) bool {
-	return blockedOn(s) == proto.WaitExternal && s.Work.Wait == "" && s.Work.Agent == nil
+	return w
 }
 
 // retrying: the hub's "Continue" after a moment's model failure is on its way (work blocked on transient with its
@@ -306,16 +336,6 @@ func wakesItself(s proto.Session) bool {
 // receipt until its retries run out, and neither does the view.
 func retrying(s proto.Session, now time.Time) bool {
 	return blockedOn(s) == proto.WaitTransient && s.Work.WakeAt != nil && now.Before(s.Work.WakeAt.Add(retryGrace))
-}
-
-// waitsByItself: something brings it back without the owner and with nothing named to wait for: background work
-// still running after its turn ended, a wait it ends by itself (background commands, a /loop), or the hub sending
-// "Continue" after a moment's model failure.
-func waitsByItself(s proto.Session, now time.Time) bool {
-	if stateOf(s) == proto.StateWorking {
-		return s.BackgroundWorking
-	}
-	return wakesItself(s) || retrying(s, now)
 }
 
 // firstRun is the first of runs (in the list's order) of kind k.

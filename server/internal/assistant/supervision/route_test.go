@@ -4,19 +4,16 @@ import "testing"
 
 func TestResolveNewTaskSupervisorAssignsLiveNonMainOwner(t *testing.T) {
 	t.Parallel()
-	if sup, src := ResolveNewTaskSupervisor("sched-1", "main-1", "", true, false); sup != "sched-1" || src != "plan" {
+	if sup, src := ResolveNewTaskSupervisor("sched-1", "main-1", true, false); sup != "sched-1" || src != "plan" {
 		t.Fatalf("live non-main got (%q, %q), want (sched-1, plan)", sup, src)
 	}
-	if sup, src := ResolveNewTaskSupervisor("sched-1", "main-1", "", false, false); sup != "main-1" || src != "" {
+	if sup, src := ResolveNewTaskSupervisor("sched-1", "main-1", false, false); sup != "main-1" || src != "" {
 		t.Fatalf("missing non-main got (%q, %q), want (main-1, '')", sup, src)
 	}
-	if sup, src := ResolveNewTaskSupervisor("main-1", "main-1", "", true, false); sup != "main-1" || src != "" {
+	if sup, src := ResolveNewTaskSupervisor("main-1", "main-1", true, false); sup != "main-1" || src != "" {
 		t.Fatalf("main got (%q, %q), want (main-1, '')", sup, src)
 	}
-	if sup, src := ResolveNewTaskSupervisor("sched-1", "main-1", "box/sup1", true, false); sup != "box/sup1" || src != "" {
-		t.Fatalf("request supervisor got (%q, %q), want (box/sup1, '')", sup, src)
-	}
-	if sup, src := ResolveNewTaskSupervisor("reporter-1", "main-1", "", true, true); sup != "" || src != "" {
+	if sup, src := ResolveNewTaskSupervisor("reporter-1", "main-1", true, true); sup != "" || src != "" {
 		t.Fatalf("reporter got (%q, %q), want ('', '')", sup, src)
 	}
 }

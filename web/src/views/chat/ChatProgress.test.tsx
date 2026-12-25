@@ -39,9 +39,11 @@ it("says in the live line's shape what goes on once the turn is over, with that 
 
 it("stands still while it only waits, and says on what", () => {
   const wait = { background_waiting: true, state_since: ago(90) };
-  expect(line({ ...wait, background: [{ id: "b", kind: "shell", description: "等 PR #7 的检查跑完", started_at: ago(200) }] })).toEqual(["waiting", "等 PR #7 的检查跑完", "1m 30s", true]);
-  expect(host.querySelector("[data-spinner]")!.className).not.toContain("busy-motion");
-  expect(line({ ...wait, background: [] })).toEqual(["waiting", "后台等待中", "1m 30s", false]);
+  // a description that says it is a wait is said as it is; the wait says for how long itself, by the minute, and nothing ticks
+  expect(line({ ...wait, background: [{ id: "b", kind: "shell", description: "等 PR #7 的检查跑完", started_at: ago(200) }] })).toEqual(["waiting", "等 PR #7 的检查跑完 · 1 分钟", undefined, true]);
+  // the clock of every wait, and nothing turns
+  expect(host.querySelector("[data-spinner]")).toBeNull();
+  expect(line({ ...wait, background: [] })).toEqual(["waiting", "等后台命令 · 1 分钟", undefined, false]);
 });
 
 it("opens the Background tasks panel, which lists it: a command there, a workflow at its run", () => {

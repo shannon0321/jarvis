@@ -3,7 +3,9 @@ package effectgate
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -132,6 +134,23 @@ func (g *Gate) Decide(ctx context.Context, c Check) proto.EffectVerdict {
 	}
 	reason := prompts.RenderEffectRefused(prompts.EffectRefused{Action: c.Action, Todo: a.TodoID, Effect: a.Phase == PhaseEffect, Blockers: a.Blockers})
 	return proto.EffectVerdict{Reason: reason}
+}
+
+// Names is the action of the first configured command whose words, by their base names, all appear in command in order;
+// "" for none. It is for a caller that takes no effect at all, so a command that only might run one counts.
+func Names(command string, configured []proto.EffectCommand) string {
+	for _, c := range configured {
+		words := c.Words
+		for _, field := range strings.Fields(command) {
+			if len(words) > 0 && strings.Contains(field, filepath.Base(words[0])) {
+				words = words[1:]
+			}
+		}
+		if len(c.Words) > 0 && len(words) == 0 {
+			return c.Action
+		}
+	}
+	return ""
 }
 
 // Listed is the configured effect commands as a node gets them: without any broker's credentials.

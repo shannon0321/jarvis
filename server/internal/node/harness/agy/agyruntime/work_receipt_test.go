@@ -19,35 +19,35 @@ func TestACPWorkReceiptSurvivesCompletionBeforeToolDeclaration(t *testing.T) {
 	const rawArgs = `{"name":"task_plan","arguments":{"tasks":[]}}`
 	completed := acp.SessionUpdate{Kind: acp.UpdateToolCallUpdate, ToolCallID: "native-call", Status: acp.ToolCompleted, RawOutput: json.RawMessage(output)}
 	started := acp.SessionUpdate{Kind: acp.UpdateToolCall, ToolCallID: "native-call", Name: "mcp_persona_persona_call", Status: acp.ToolInProgress, RawInput: json.RawMessage(rawArgs)}
-	if _, item := w.tool(completed, at); item.WorkReceipt != nil {
+	if res := w.tool(completed, at); res.receipt.WorkReceipt != nil {
 		t.Fatal("bound a result without its call declaration")
 	}
-	if _, item := other.tool(started, at); item.WorkReceipt != nil {
+	if res := other.tool(started, at); res.receipt.WorkReceipt != nil {
 		t.Fatal("bound a result from another conversation")
 	}
-	if _, item := w.tool(started, at); item.WorkReceipt == nil || item.WorkReceipt.PlanID != "plan-a" || item.WorkReceipt.Count != 2 || item.ToolUseID != "native-call" {
-		t.Fatalf("receipt after replay = %+v, %+v", item, item.WorkReceipt)
+	if res := w.tool(started, at); res.receipt.WorkReceipt == nil || res.receipt.WorkReceipt.PlanID != "plan-a" || res.receipt.WorkReceipt.Count != 2 || res.receipt.ToolUseID != "native-call" {
+		t.Fatalf("receipt after replay = %+v, %+v", res.receipt, res.receipt.WorkReceipt)
 	}
 	late := completed
 	late.ToolCallID, late.RawOutput = "late-output", nil
 	lateStart := started
 	lateStart.ToolCallID = late.ToolCallID
-	_, _ = w.tool(lateStart, at)
-	if _, item := w.tool(late, at); item.WorkReceipt != nil {
+	_ = w.tool(lateStart, at)
+	if res := w.tool(late, at); res.receipt.WorkReceipt != nil {
 		t.Fatal("completion alone supplied a receipt")
 	}
 	late.Status, late.RawOutput = "", json.RawMessage(output)
-	if _, item := w.tool(late, at); item.WorkReceipt == nil || item.ToolUseID != "late-output" {
-		t.Fatalf("output after completion = %+v", item)
+	if res := w.tool(late, at); res.receipt.WorkReceipt == nil || res.receipt.ToolUseID != "late-output" {
+		t.Fatalf("output after completion = %+v", res.receipt)
 	}
-	_, _ = w.tool(started, at)
+	_ = w.tool(started, at)
 	completed.RawOutput = json.RawMessage(`{"content":[{"type":"text","text":"persona_work_receipt"}]}`)
-	if _, item := w.tool(completed, at); item.WorkReceipt != nil {
+	if res := w.tool(completed, at); res.receipt.WorkReceipt != nil {
 		t.Fatal("used text as structured output")
 	}
-	_, _ = w.tool(started, at)
+	_ = w.tool(started, at)
 	completed.Status, completed.RawOutput = acp.ToolFailed, json.RawMessage(output)
-	if _, item := w.tool(completed, at); item.WorkReceipt != nil {
+	if res := w.tool(completed, at); res.receipt.WorkReceipt != nil {
 		t.Fatal("bound a failed call")
 	}
 }

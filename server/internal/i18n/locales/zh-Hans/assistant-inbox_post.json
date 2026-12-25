@@ -1,4 +1,7 @@
 {
   "label": "助手",
-  "every_reason": "你的定时任务设为每次都放进收件箱"
+  "every_reason": "你的定时任务设为每次都放进收件箱",
+  "node_update_title": "自动更新停在了 {name}",
+  "node_update_body": "{why}\n\n其余电脑先不更新。处理好以后（{name} 还停在旧版本就点它的「重新部署」），后面的电脑接着更新",
+  "node_update_reason": "电脑自动更新"
 }

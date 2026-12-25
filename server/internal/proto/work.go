@@ -71,6 +71,17 @@ type WorkState struct {
 	By     string    `json:"by,omitempty"`
 }
 
+// SessionWait is what makes work that has stopped go on (Session.Wait): schema/wire/todo-view.schema.json has its words
+// and the kinds, assistantwire.TodoWait the same type for a to-do's view.
+type SessionWait struct {
+	Kind  string    `json:"kind"`
+	Who   string    `json:"who,omitempty"`
+	What  string    `json:"what,omitempty"`
+	Until time.Time `json:"until,omitzero"`
+	Since time.Time `json:"since,omitzero"`
+	More  int       `json:"more,omitempty"`
+}
+
 // A closeout's status, and its answers on merged and deployed.
 const (
 	CloseoutDone    = "done"

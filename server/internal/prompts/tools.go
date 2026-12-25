@@ -72,11 +72,13 @@ type AgyDeferred struct {
 func RenderAgyDeferred(in AgyDeferred) string { return render("tools/agy_deferred", in) }
 
 // PlanReceipt is task_plan's answer: each task as it was queued, the plan (whose receipt distinguishes a queued plan
-// from verified startup), who supervises the tasks ("self", "main", a leader conversation's id, or "" for none) and
-// the notices on duplicates and possible parents, already rendered.
+// from verified startup), who supervises the tasks ("self", "main", "agent" for a supervisor Agent, a leader
+// conversation's id, or "" for none) and the notices on duplicates and possible parents, already rendered. Unasked: the
+// supervisor Agent was chosen with this plan because so many parts of the request are open, not by the conversation.
 type PlanReceipt struct {
 	Tasks                                 []PlanReceiptTask
 	Plan, Supervisor, Duplicates, Parents string
+	Unasked                               bool
 }
 
 // PlanReceiptTask is one queued task: its start error, or its to-do and the queue it waits in, with its phase, whether
@@ -84,11 +86,25 @@ type PlanReceipt struct {
 type PlanReceiptTask struct {
 	Title, Machine, TodoID, Error, Queued, Phase, Parent string
 	Unenforced, WaitingOn                                []string
+	Rules                                                string // the owner's rules it was handed (RenderRulesReceipt)
 	PreviousLaunchUnconfirmed                            bool
 }
 
 // RenderPlanReceipt is task_plan's answer once its plan is queued.
 func RenderPlanReceipt(in PlanReceipt) string { return render("tools/plan_receipt", in) }
+
+// SupervisorChoice is todo_update's answer to supervisor for to-do ID. Agent says how far the supervisor Agent chosen for
+// it is (seated, starting, or waiting for an Agent at work), "" when this conversation supervises. Count is how many of
+// its open to-dos the Agent has or gets, Kept those that stay here, and Mine those this conversation took over.
+type SupervisorChoice struct {
+	ID, Agent string
+	Count     int
+	Kept      []string
+	Mine      []SupervisedTodo
+}
+
+// RenderSupervisorChoice is what todo_update answers to supervisor (tools/supervisor_choice).
+func RenderSupervisorChoice(c SupervisorChoice) string { return render("tools/supervisor_choice", c) }
 
 func RenderTaskParentReceipt(id, title string) string {
 	return render("tools/task_parent_receipt", struct{ ID, Title string }{id, title})

@@ -26,8 +26,6 @@ export interface ChatContextValue {
   workflowCalls?: WorkflowCalls;
   /** Conversation identity; both styles share the collapsed work-line default (#2602). */
   lineStyle?: WorkLineStyle;
-  /** Whether this chat is a Supervisor Agent's own session, shared by transcript projection and message rendering. */
-  supervisor?: boolean;
   /** Its supervisor or Main is at work on it, which a line at the chat's end says (WorkerSupervisionCard.tsx). */
   handedOn?: boolean;
   /** What runs the chat's subagents, as its agent is called ("Claude Code", "Codex", a runtime's provider label, #8142);

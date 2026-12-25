@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -117,4 +118,83 @@ func compactRecoveryTestNode(t *testing.T, answer func(string, json.RawMessage) 
 
 func compactStartHook(sid string) hookInput {
 	return hookInput{HookEventName: "SessionStart", SessionID: sid, Cwd: "/example", Source: "compact"}
+}
+
+func TestCompactRecoveryNativeHookSupportsSupervisorAgentsAcrossCompactions(t *testing.T) {
+	const sid = "22222222-3333-4444-5555-666666666666"
+	calls := 0
+	n, _ := compactRecoveryTestNode(t, func(method string, raw json.RawMessage) (any, error) {
+		calls++
+		var p struct {
+			SessionID    string `json:"session_id"`
+			RecoveryID   string `json:"recovery_id"`
+			RecoveryOnly bool   `json:"recovery_only"`
+		}
+		if method != "assistant.context" || json.Unmarshal(raw, &p) != nil || p.SessionID != sid || p.RecoveryID == "" || !p.RecoveryOnly {
+			t.Errorf("request: %s %s", method, raw)
+		}
+		return contextAnswer{RecoveryID: p.RecoveryID, Recovery: "Monitor and review the Agents working on these to-dos.\n- todo_sub"}, nil
+	})
+	// Non-assistant Persona-started session (supervisor Agent), NOT in n.procs.
+	n.state.Put(sid, sessions.Record{Launcher: "claude-custom", Cwd: "/example"})
+	for round := 1; round <= 2; round++ {
+		out := n.compactRecoveryStart(t.Context(), sockRequest{Kind: "hook"}, compactStartHook(sid))
+		if out == nil || out.HookSpecificOutput["additionalContext"] != "Monitor and review the Agents working on these to-dos.\n- todo_sub" {
+			t.Fatalf("round %d: hook output = %+v", round, out)
+		}
+		n.compactRecoveryHookDelivered(out)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 across repeated compactions", calls)
+	}
+	// Guest sessions never receive recovery.
+	n.state.Put(sid, sessions.Record{Launcher: "claude-custom", Cwd: "/example", GuestKind: "share"})
+	if out := n.compactRecoveryStart(t.Context(), sockRequest{Kind: "hook"}, compactStartHook(sid)); out != nil {
+		t.Fatalf("guest session received recovery: %+v", out)
+	}
+}
+
+func TestCompactRecoveryRuntimeCompactionTransitionArmsAndSettlesSupervisorRecovery(t *testing.T) {
+	const sid = "33333333-4444-5555-6666-777777777777"
+	n, _ := compactRecoveryTestNode(t, func(method string, raw json.RawMessage) (any, error) {
+		var p struct {
+			SessionID    string `json:"session_id"`
+			RecoveryID   string `json:"recovery_id"`
+			RecoveryOnly bool   `json:"recovery_only"`
+		}
+		if method != "assistant.context" || json.Unmarshal(raw, &p) != nil || p.SessionID != sid || !p.RecoveryOnly {
+			t.Errorf("request: %s %s", method, raw)
+		}
+		return contextAnswer{RecoveryID: p.RecoveryID, Recovery: "standings summary"}, nil
+	})
+	n.state.Put(sid, sessions.Record{Launcher: "claude-custom", Cwd: "/example"})
+	reg := newRuntimeRegistry()
+	h := reg.add(nil)
+	reg.setSessions(h, []proto.Session{{
+		SessionID:  sid,
+		Status:     proto.StatusWorking,
+		Compaction: &proto.Compaction{State: proto.CompactionRunning},
+	}})
+	// Offline crash during compaction must not count as a finished compaction.
+	if got := reg.compactionsFinished(h, []proto.Session{{SessionID: sid, Status: proto.StatusOffline}}); len(got) != 0 {
+		t.Fatalf("offline crash triggered compaction recovery: %v", got)
+	}
+	// Normal completion (CompactionRunning -> nil while live) arms RecoveryPending.
+	finished := reg.compactionsFinished(h, []proto.Session{{SessionID: sid, Status: proto.StatusIdle}})
+	if len(finished) != 1 || finished[0] != sid {
+		t.Fatalf("compactionsFinished = %v, want [%s]", finished, sid)
+	}
+	n.contextCompacted(sid)
+	st, _ := n.state.Get(sid)
+	if st.RecoveryPending == "" {
+		t.Fatal("RecoveryPending was not armed")
+	}
+	text, id := n.supervisorRecovery(t.Context(), sid, st.RecoveryPending)
+	if text != "standings summary" || id != st.RecoveryPending {
+		t.Fatalf("supervisorRecovery = %q, %q", text, id)
+	}
+	n.recoverySettled(sid, id)
+	if st, _ = n.state.Get(sid); st.RecoveryPending != "" {
+		t.Fatalf("RecoveryPending not settled: %+v", st)
+	}
 }

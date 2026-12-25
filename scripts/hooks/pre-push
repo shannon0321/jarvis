@@ -1,13 +1,50 @@
 #!/bin/bash
 # Refuse a push whose commits would bring private values (scripts/privacy_check.py --range): what each pushed branch
-# adds on top of the tracked default branch, with the commit messages. Install: git config core.hooksPath scripts/hooks
+# adds on top of the tracked default branch, with the commit messages. For the public shannon0321/jarvis origin, also
+# refuse any push whose root commit is not solely 4aafe82d92435bf2756f73f43196d13c24a00fb7 or whose pushed commits carry
+# an author or committer other than shannon0321. Install: git config core.hooksPath scripts/hooks
 # Compare branch updates with the previous remote tip, and new branches with the fork trunk.
 set -eu
+remote_name="${1:-}"
+remote_url="${2:-}"
 root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
+public_root=4aafe82d92435bf2756f73f43196d13c24a00fb7
+public_author=shannon0321
+public_origin=0
+case "$remote_url" in
+  *github.com[:/]shannon0321/jarvis|*github.com[:/]shannon0321/jarvis.git)
+    public_origin=1
+    ;;
+esac
+
 refused=()
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
+  if [ "$public_origin" -eq 1 ]; then
+    roots=$(git rev-list --max-parents=0 "$local_sha")
+    if [ "$roots" != "$public_root" ]; then
+      echo "pre-push: $local_ref root commit(s) must be only $public_root for public origin (got: ${roots//$'\n'/, })" >&2
+      refused+=("$remote_ref")
+      continue
+    fi
+    check_range="$local_sha"
+    if [ "$remote_sha" != "$zero" ] && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+      check_range="$remote_sha..$local_sha"
+    fi
+    bad_identity=0
+    while IFS=$'\t' read -r csha aname cname; do
+      [ -z "$csha" ] && continue
+      if [ "$aname" != "$public_author" ] || [ "$cname" != "$public_author" ]; then
+        echo "pre-push: $local_ref commit $csha has author=$aname committer=$cname (public origin requires $public_author)" >&2
+        bad_identity=1
+      fi
+    done < <(git log --format='%H%x09%an%x09%cn' "$check_range")
+    if [ "$bad_identity" -ne 0 ]; then
+      refused+=("$remote_ref")
+      continue
+    fi
+  fi
   from="$remote_sha"
   if [ "$from" = "$zero" ]; then
     from=$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' ||

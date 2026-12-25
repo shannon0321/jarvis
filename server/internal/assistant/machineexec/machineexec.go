@@ -86,17 +86,20 @@ func (s Setting) allows(m Machine) bool {
 }
 
 // Caller is the conversation that called. Class is how the root classed it (the dispatch policy's classes: main,
-// scheduled, other), "" when the call is outside the bounds every one of the root's own tools
-// has: an Agent, a guest conversation, an Inbox conversation, a work computer, a caller it cannot tell.
+// scheduled, other), supervisor for a to-do's supervisor Agent, "" when the call is outside the bounds every one of the
+// root's own tools has: any other Agent, a guest conversation, an Inbox conversation, a work computer, a caller it
+// cannot tell. Refuses, when set, says why the caller may not run a command on a computer (an id); a page of kept
+// output has none.
 type Caller struct {
 	Machine, Session, Class string
+	Refuses                 func(machine, command string) error
 }
 
 // refusal is why c may not run a command, "" when it may: the main conversation and the user's other conversations
 // may, a supervision round, which reads what Agents wrote without the user, may not.
 func (c Caller) refusal() string {
 	switch c.Class {
-	case "main", "scheduled", "other":
+	case "main", "scheduled", "other", "supervisor":
 		return ""
 	}
 	return "machine_exec runs only in the main conversation and Persona's other conversations: an Agent runs commands in its own terminal."
@@ -194,6 +197,11 @@ func (x *Domain) Run(ctx context.Context, c Caller, raw json.RawMessage) (string
 	m, ok := x.d.Resolve(ctx, a.Machine)
 	if !ok {
 		return "", fmt.Errorf("no computer %q (computers: %s); nothing ran", a.Machine, x.d.Known(ctx))
+	}
+	if c.Refuses != nil {
+		if err := c.Refuses(m.ID, a.Command); err != nil {
+			return "", err
+		}
 	}
 	name := cmp.Or(m.Name, m.ID)
 	switch {

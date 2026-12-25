@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initI18n, t } from "../../i18n";
+import { chatLines } from "../../lib/chat-lines";
+import type { ConversationRole } from "../../lib/conversation-role";
 import { formatPersonaEnvelope } from "../../lib/injected";
 import type { Segment, UserMessage } from "../../lib/timeline-types";
 import type { Todo } from "../../lib/todos";
@@ -11,6 +16,7 @@ import { workBlocks, type WorkGroupNode } from "../../lib/work-groups";
 import { STOPPED_REPORT } from "../../test-support/supervision-report-fixture";
 import { ChatContext } from "./chat-context";
 import { forgetExpanded } from "./expanded";
+import { ChatLineView } from "./Lines";
 import SupervisionReportCard from "./SupervisionReportCard";
 
 const held = vi.hoisted(() => ({ todos: [] as Todo[], openTask: vi.fn() }));
@@ -42,10 +48,10 @@ const draw = (state: "running" | "handled", text = STOPPED_REPORT, steps: Segmen
     <SupervisionReportCard msg={msg} segment={segment} work={work} p={{ mid: "box", sid: "main", scope: "x:", expandFold: async () => {}, turnLive: live, turnStart: at }} />
   </ChatContext.Provider>));
 };
-/** Every line as it reads: its name with what it says after it, its word and its time. */
+/** Every line as it reads: why it came in, its name with what it says after it, its word and its time. */
 const lines = () => [...host.querySelectorAll<HTMLElement>("[data-work-group]")].map((line) => {
   const said = (name: string) => line.querySelector(`:scope > button [data-work-${name}]`)?.textContent ?? "";
-  return `${line.dataset.workGroup}: ${said("name")}${said("heading").replace("\u00a0", " ")} | ${said("word")}${said("duration") || said("elapsed")}`;
+  return `${line.dataset.workGroup}: ${said("label")} | ${said("name")}${said("heading").replace("\u00a0", " ")} | ${said("word")}${said("duration") || said("elapsed")}`;
 });
 const one = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
 const OPEN = "[data-work-group] > button";
@@ -65,30 +71,29 @@ const call = (id: string, tool: string, input: Record<string, unknown>, from: nu
 };
 const review = (input: Record<string, unknown>) => [call("review", "task_review", { todo_id: "todo_oncall", ...input }, 0, 1)];
 
-it("is one line with the work it started: the task's name and the step Main is at, then its mark and the time", () => {
+it("is one line with the work it started: why it came in, the task's name and the step Main is at, then its mark and the time", () => {
   draw("running");
-  expect(lines()).toEqual(["live: Ask both on-call rotations | 0s"]); // from before the first step, with no second line for "in progress"
+  expect(lines()).toEqual(["live: 督办 · 验收 | Ask both on-call rotations | 0s"]); // from before the first step, with no second line for "in progress"
   expect(one("[data-work-state] [data-spinner]")).not.toBeNull();
   draw("running", STOPPED_REPORT, [call("a", "todo_get", { id: "todo_oncall" }, 1, 2)]);
   act(() => vi.advanceTimersByTime(0));
-  expect(lines()[0]).toContain("live: Ask both on-call rotations · 看任务 |"); // the task is named once
+  expect(lines()[0]).toContain("live: 督办 · 验收 | Ask both on-call rotations · 看任务 |"); // the task is named once
   draw("handled", STOPPED_REPORT, [call("a", "todo_get", { id: "todo_oncall" }, 1, 2), call("b", "agent_read", { session_id: "agent-0001" }, 3, 8)]);
-  expect(lines()).toEqual(["done: Ask both on-call rotations | 8s"]);
+  expect(lines()).toEqual(["done: 督办 · 验收 | Ask both on-call rotations | 8s"]);
   expect(host.querySelectorAll("button")).toHaveLength(1); // the line is the one control
   expect(one("button")!.getAttribute("aria-expanded")).toBe("false");
-  expect(one("[data-work-state] [data-mark]")!.dataset.mark).toBe("next"); // the task's own mark, still
-  expect(one("button")!.title).toBe("Ask both on-call rotations · 看了任务和看了 Agent 进展 · 2 次工具调用");
-  // the eye has the mark for it, a screen reader the word
-  expect([...host.querySelectorAll(".sr-only")].map((el) => el.textContent)).toEqual(["督办"]);
-  // where the line is cut, what Main does gives way before the name
+  expect(one("[data-work-state] [data-mark]")!.dataset.mark).toBe("unknown"); // the task's own mark, still
+  expect(one("button")!.title).toBe("督办 · 验收 · Ask both on-call rotations · 看了任务和看了 Agent 进展 · 2 次工具调用");
+  expect(host.querySelector(".sr-only")).toBeNull(); // read out as it is seen
+  // where the line is cut, what Main does gives way before the name, and why it came in never
   draw("running", STOPPED_REPORT, [call("a", "agent_read", { session_id: "agent-0001" }, 1)]);
-  expect([one("[data-work-name]")!.className.includes("shrink-["), one("[data-work-heading]")!.className.includes("shrink-[9999]")]).toEqual([false, true]);
+  expect([one("[data-work-name]")!.className.includes("shrink-["), one("[data-work-heading]")!.className.includes("shrink-[9999]"), one("[data-work-label]")!.className.includes("shrink-0")]).toEqual([false, true, true]);
 });
 
 it("says after the name the task that Main handed out, and what it could not hand out", () => {
   const plan = (result: object) => { const step = call("p", "task_plan", { tasks: [{ title: "Write the note", prompt: "Do it" }] }, 1, 3) as { result: object }; step.result = { ...step.result, ...result }; return [step] as unknown as Segment["steps"]; };
   draw("handled", STOPPED_REPORT, plan({ is_error: true, text: "Task plan rejected." }));
-  expect(lines()).toEqual(["done: Ask both on-call rotations · 1 项任务没派出去 | 3s"]);
+  expect(lines()).toEqual(["done: 督办 · 验收 | Ask both on-call rotations · 1 项任务没派出去 | 3s"]);
   expect(one("[data-work-lead]")!.dataset.workLead).toBe("warning");
 });
 
@@ -148,7 +153,7 @@ it.each([
 ] as const)("counts criteria where it opens, each fact once and by whose word: %s", (_, states, words) => {
   held.todos = [task(3)];
   draw("handled", facts(...states));
-  expect(lines()).toEqual(["done: Ask both on-call rotations | "]);
+  expect(lines()).toEqual(["done: 督办 · 验收 | Ask both on-call rotations | "]);
   press(OPEN);
   expect(one("[data-report-facts]")!.textContent).toBe(`${words}打开任务`);
 });
@@ -164,26 +169,101 @@ it("says nothing of an accepted one that its Agent claimed, and counts nothing o
   expect(one("[data-report-facts]")!.textContent).toBe("Agent 自报 · 第 1 项已达成 · 第 2 项未达成打开任务");
 });
 
-it.each([
-  ["the worker needs input (blocked); on box session_id=agent-0001", "worker_input", [], "阻塞", "next"],
-  ["the worker could not continue (turn_error); on box session_id=agent-0001", "worker_fault", [], "异常", "next"],
-  // what the mark says, or what says nothing, has no word
-  ["the worker needs input (question); on box session_id=agent-0001", "worker_input", [], "", "next"],
-  ["(Accepted by its supervisor Agent s2; all three checked)", "accepted", [], "", "verified"],
-  ["(Cancelled, not done: no longer needed)", "accepted", [], "已取消", "closed"],
-  ["(Closed as cannot be done: the repository is archived)", "accepted", [], "无法完成", "closed"],
-  // what Main decided goes before what the report said
-  ["the worker needs input (blocked); on box session_id=agent-0001", "worker_input", review({ close: { outcome: "cannot" } }), "无法完成", "closed"],
-  ["the worker could not continue (turn_error); on box session_id=agent-0001", "worker_fault", review({ close: { outcome: "unwanted" } }), "已取消", "closed"],
-  ["the worker needs input (blocked); on box session_id=agent-0001", "worker_input", review({ accept: { note: "ok" } }), "", "verified"],
-  ["the worker reported completion; on box session_id=agent-0001", "worker_stopped", review({ rework: { reason: "one more" } }), "已退回", "rework"],
-  ["the check you set is due; on box session_id=agent-0001", "check_due", review({ wait: { in: "25m" } }), "", "waiting"],
-  // but a set check settles nothing
-  ["the worker needs input (blocked); on box session_id=agent-0001", "worker_input", review({ wait: { in: "25m" } }), "阻塞", "waiting"],
-] as const)("has a word only for what the mark cannot say: %s", (what, signal, steps, word, mark) => {
+const reads = () => [one("[data-work-label]")!.textContent, one("[data-verdict]")?.dataset.verdict ?? one("[data-mark]")!.dataset.mark, one("[data-work-word]")?.textContent ?? ""];
+const REASONS = [
+  ["worker_input", "the worker needs input (question); on box session_id=agent-0001", "提问", "Question"],
+  ["worker_input", "the worker needs input (blocked); on box session_id=agent-0001", "受阻", "Blocked"],
+  ["worker_stopped", "the worker reported completion; on box session_id=agent-0001", "验收", "Review"],
+  ["worker_stopped", "the worker ended its turn; on box session_id=agent-0001", "验收", "Review"],
+  ["check_due", "the check you set is due; on box session_id=agent-0001", "复查", "Recheck"],
+  ["worker_fault", "the worker could not continue (turn_error); on box session_id=agent-0001", "异常", "Issue"],
+  ["parent_closeout", "the child to-dos are complete", "子任务完成", "Subtasks completed"],
+  ["ready_for_main_closeout", "checks passed, still open for Main to decide", "复核通过", "Checks passed"],
+  ["todo_ready", "the prerequisites are satisfied", "任务就绪", "Task ready"],
+  ["delivery_update", "(The pull request reports: open.)", "有更新", "Update"],
+] as const;
+const VERDICTS = [
+  [{ accept: { note: "ok" } }, "verified", "", ""], [{ wait: { in: "25m" } }, "waiting", "", ""], [{ rework: { reason: "one more" } }, "rework", "已退回", "Sent back"],
+  [{ close: { outcome: "cannot" } }, "closed", "无法完成", "Can't be done"], [{ close: { outcome: "unwanted" } }, "closed", "已取消", "Cancelled"], [undefined, "unknown", "", ""],
+] as const;
+
+it.each(["zh-Hans", "en"] as const)("says before the name why the task came in, and by its mark and a word after it what was decided: %s", async (language) => {
   held.todos = []; // a task that is no longer listed: the report itself says how it ended
-  draw("handled", wake(`1. Task “Ask both on-call rotations” (todo_oncall, signal=${signal}): ${what}\n`), steps as Segment["steps"]);
-  expect([one("[data-work-word]")?.textContent ?? "", one("[data-verdict]")?.dataset.verdict ?? one("[data-mark]")!.dataset.mark]).toEqual([word, mark]);
+  await initI18n(language);
+  const zh = language === "zh-Hans", why = (word: string) => zh ? `督办 · ${word}` : `Supervision · ${word}`;
+  const came = (signal: string, what: string, steps: Segment["steps"] = []) => { draw("handled", wake(`1. Task “Ask both on-call rotations” (todo_oncall, signal=${signal}): ${what}\n`), steps); return reads(); };
+  try {
+    for (const [signal, what, zhWord, enWord] of REASONS) for (const [verdict, mark, zhThen, enThen] of VERDICTS) {
+      expect(came(signal, what, verdict && review(verdict)), `${signal} ${mark}`).toEqual([why(zh ? zhWord : enWord), mark, zh ? zhThen : enThen]);
+    }
+    // a report of how it ended has its mark from the start, and says it once
+    expect(came("accepted", "(Accepted by its supervisor Agent s2; all three checked)")).toEqual([why(zh ? "已结束" : "Ended"), "verified", ""]);
+    expect(came("accepted", "(Cancelled, not done: no longer needed)")).toEqual([why(zh ? "已取消" : "Cancelled"), "closed", ""]);
+    expect(came("accepted", "(Closed as cannot be done: the repository is archived)")).toEqual([why(zh ? "无法完成" : "Can't be done"), "closed", ""]);
+    // one this page does not know is still said to be supervision
+    expect(came("a_later_signal", "something new")).toEqual([zh ? "督办" : "Supervision", "unknown", ""]);
+  } finally { await initI18n("zh-Hans"); }
+});
+
+it("leaves the long English word out on a phone, where the task's name needs the room", async () => {
+  vi.stubGlobal("matchMedia", (media: string) => ({ matches: media.includes("767px"), media, addEventListener() {}, removeEventListener() {} }));
+  try {
+    draw("handled");
+    expect(reads()[0]).toBe("督办 · 验收");
+    await initI18n("en");
+    draw("handled");
+    expect(reads()[0]).toBe("Review");
+  } finally { vi.unstubAllGlobals(); await initI18n("zh-Hans"); }
+});
+
+/** A conversation as its page draws it, from the items the hub sends. */
+const converse = async (role: ConversationRole, ...items: Partial<Item>[]) => {
+  const all = items.map((item, seq): Item => ({ id: `m${seq}#0`, seq, role: "user", kind: "text", ts: at, ...item }));
+  await act(async () => {
+    root.render(<ChatContext.Provider value={{ scope: "x:", tasks: emptyTaskIndex(), subagents: [], lineStyle: role === "main" ? "assistant" : "agents" }}>
+      {chatLines(all, { role }).map((line) => <ChatLineView key={line.id} line={line} mid="box" sid="s" isMain={role === "main"} expandFold={async () => {}} />)}
+    </ChatContext.Provider>);
+    await vi.dynamicImportSettled(); // the line comes with a chunk of its own
+  });
+};
+/** The server's own sample of a message. */
+const sample = (name: string) => readFileSync(join(__dirname, `../../../../server/internal/assistant/testdata/prompts/${name}.golden`), "utf8");
+const MARKED: Partial<Item> = { source: { kind: "supervision" }, injected: { kind: "system", state: "supervise", level: "triage", line: "督办：1 个派出去的任务要处理" } };
+
+it.each(["main", "supervisor", "agent"] as const)("is the same line wherever the supervising is done, with a reason for each signal the server knows: %s", async (role) => {
+  held.todos = [];
+  const text = sample("supervisor_message.every_kind"), signals = [...text.matchAll(/signal=(\w+)\)/gu)].map(([, signal]) => signal);
+  expect(signals.length).toBeGreaterThan(8);
+  // as today's hub marks it, as one that gives only the mark, and from a page kept from before either
+  for (const wire of [MARKED, { injected: MARKED.injected, client_msg_id: "sent-1" }, {}]) {
+    await converse(role, { text, ...wire });
+    expect(lines()).toEqual(["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过", "有更新"].map((why) => `done: 督办 · ${why} | Example task | `));
+    expect(host.querySelector("[data-user-bubble], [data-injected], [data-supervision]")).toBeNull();
+  }
+});
+
+it("draws what a supervisor Agent starts with as the tasks it takes on, and not as somebody's message", async () => {
+  held.todos = [];
+  const role = '<persona-context kind="conversation-role">\nSupervise this to-do.\n</persona-context>\n\n', text = role + sample("task_supervisor_attached");
+  const wire = { client_msg_id: "first-1", facets: { native: { agent: "claude", type: "user" } } };
+  for (const chat of ["supervisor", "agent"] as const) {
+    await converse(chat, { text, ...wire });
+    expect(lines()).toEqual(["done: 督办 · 接手 | Example task | ", "done: 督办 · 接手 | Another task | "]);
+    expect(host.querySelector("[data-user-bubble]")).toBeNull();
+  }
+  press(OPEN);
+  expect([...host.querySelectorAll("[data-report-summary] li")].map((li) => li.textContent)).toEqual(["The change is merged", "The checks pass"]);
+  expect(host.textContent).not.toMatch(/todo_example|Monitor and review/u);
+  // the same words from somebody are their message
+  await converse("supervisor", { text: sample("task_supervisor_attached"), ...wire });
+  expect(host.querySelector("[data-user-bubble]")).not.toBeNull();
+});
+
+it("keeps the way to its task over the steps where the message says nothing more, once and only there", () => {
+  const due = wake("1. Task “Ask both on-call rotations” (todo_oncall, signal=check_due): the check you set is due\n");
+  draw("handled", due, [call("a", "todo_get", { id: "todo_oncall" }, 1, 2)]);
+  press(OPEN);
+  expect(one("[data-report-body]")!.textContent).toBe(t("chat-supervisionreport.open_task"));
 });
 
 it("has the mark of the last verdict the turn gave on its task, however the call was written, and the task's own only without one", () => {
@@ -198,16 +278,16 @@ it("has the mark of the last verdict the turn gave on its task, however the call
   expect(mark(call("wrapped", "persona_call", { name: "task_review", arguments: wait }, 0, 1))).toBe("waiting");
   expect(mark(...review({ verdict: "parked" }))).toBe("waiting"); // an older transcript's
   // nothing was said of it, or only a proof; the call was refused, or is still on its way; it was about another task
-  expect(mark()).toBe("next");
-  expect(mark(proof)).toBe("next");
-  expect(mark({ ...waits, result: { id: "r", seq: 1, role: "user", kind: "tool_result", text: "no task", is_error: true } } as typeof waits)).toBe("next");
-  expect(mark(call("open", "task_review", wait, 0))).toBe("next");
-  expect(mark(call("other", "task_review", { ...wait, todo_id: "todo_other" }, 0, 1))).toBe("next");
+  expect(mark()).toBe("unknown");
+  expect(mark(proof)).toBe("unknown");
+  expect(mark({ ...waits, result: { id: "r", seq: 1, role: "user", kind: "tool_result", text: "no task", is_error: true } } as typeof waits)).toBe("unknown");
+  expect(mark(call("open", "task_review", wait, 0))).toBe("unknown");
+  expect(mark(call("other", "task_review", { ...wait, todo_id: "todo_other" }, 0, 1))).toBe("unknown");
 });
 
 it("says that the turn was stopped, once it is", () => {
   draw("handled", STOPPED_REPORT, [call("a", "todo_get", { id: "todo_oncall" }, 1, 2)], true);
-  expect(lines()).toEqual(["done: Ask both on-call rotations | 已中断2s"]);
+  expect(lines()).toEqual(["done: 督办 · 验收 | Ask both on-call rotations | 已中断2s"]);
 });
 
 const BATCH = wake("1. Task “First” (todo_a, signal=worker_fault): the worker could not continue (turn_error); on box session_id=agent-0001\n\n2. Task “Second” (todo_b, signal=accepted)\n   Acceptance criteria: not recorded\n\n3. Task “Third” (todo_c, signal=check_due): the check you set is due\n", ["todo_a", "todo_b", "todo_c"]);
@@ -216,28 +296,29 @@ it("puts each step of a batch on the line of the task it names, with the time it
   held.todos = [{ ...task(0), id: "todo_b", title: "Second", agents: [{ machine_id: "box", session_id: "agent-b", linked_at: at }] }];
   const steps = [call("a", "todo_get", { id: "todo_a" }, 1, 2), call("b", "agent_read", { session_id: "agent-b" }, 3, 9), call("k", "knowledge_search", { query: "x" }, 10, 13)];
   draw("handled", BATCH, steps);
-  expect(lines()).toEqual(["done: First | 异常2s", "done: Second | 7s", "done: Third | 4s"]); // 13 s in all
+  expect(lines()).toEqual(["done: 督办 · 异常 | First | 2s", "done: 督办 · 已结束 | Second | 7s", "done: 督办 · 复查 | Third | 4s"]); // 13 s in all
   act(() => host.querySelectorAll<HTMLButtonElement>(OPEN)[1].click());
   act(() => vi.advanceTimersByTime(1_000));
   expect([...host.querySelectorAll("[data-action-row]")].map((row) => (row as HTMLElement).dataset.toolUse)).toEqual(["b"]);
   forgetExpanded();
   draw("running", BATCH, steps.slice(0, 1).concat(call("b", "agent_read", { session_id: "agent-b" }, 3)));
-  expect(lines().map((line) => line.slice(0, 12))).toEqual(["done: First ", "live: Second", "done: Third "]);
+  expect(lines().map((line) => line.split(" | ").slice(0, 2).join(" "))).toEqual(["done: 督办 · 异常 First", expect.stringContaining("live: 督办 · 已结束 Second"), "done: 督办 · 复查 Third"]);
   expect(host.querySelectorAll("[data-work-state] [data-spinner]")).toHaveLength(1);
 });
 
 it("takes no compact range for the work of one task of a batch before it is opened", () => {
   const range = { kind: "fold", id: "f", item: { id: "fold:f", seq: 2, role: "assistant", kind: "fold", ts: at, fold: { items: 4, tools: 2, thoughts: 0, through_seq: 6, through_id: "z", until: at, tool_names: ["mcp__persona__todo_get"] } } } as unknown as Segment["steps"][number];
   draw("handled", BATCH, [range]);
-  expect(lines()).toEqual(["done: First | 异常", "done: Second | ", "done: Third | "]);
+  expect(lines()).toEqual(["done: 督办 · 异常 | First | ", "done: 督办 · 已结束 | Second | ", "done: 督办 · 复查 | Third | "]);
   expect([...host.querySelectorAll(OPEN)].every((line) => line.hasAttribute("aria-expanded"))).toBe(true); // any of them opens it
 });
 
 it("draws a line for each task of a batch, each open by itself; one with nothing to read opens its task", () => {
-  draw("handled", BATCH);
+  const batch = BATCH.replace("(turn_error); on box", "(turn_error) (The model did not answer.); on box");
+  draw("handled", batch);
   press(OPEN);
-  draw("handled", BATCH);
-  expect([...host.querySelectorAll("[data-report-body]")].map((body) => body.textContent)).toEqual(["异常告警打开任务"]);
+  draw("handled", batch);
+  expect([...host.querySelectorAll("[data-report-body]")].map((body) => body.textContent)).toEqual(["The model did not answer.打开任务"]);
   expect(held.openTask).not.toHaveBeenCalled(); // opening a report goes nowhere
   press("[data-report-task]");
   expect(held.openTask).toHaveBeenLastCalledWith("todo_a");

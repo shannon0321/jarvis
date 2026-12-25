@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/interruptbatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mdtext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -125,26 +126,32 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string) {
 		}
 		s.logf("task %s: reopened: its agent works again", t.ID)
 	}
-	if !isTodoSupervisorTurn(t, mid, sid) {
-		s.tasks.awaiting.Clear(supervision.AwaitingKey{MachineID: mid, SessionID: sid})
-		s.supervise.mu.Lock()
-		if s.supervise.workerFaults[t.ID] == sid {
-			delete(s.supervise.workerFaults, t.ID)
-		}
-		delete(s.supervise.doneReports, workerReportKey{t.ID, mid, sid})
-		s.supervise.mu.Unlock()
-		if t.Supervision != nil {
-			go s.retractWorkerStops(t.ID, mid, sid, time.Now())
-		}
-		s.taskWorks(ctx, t)
+	if !isTodoSupervisorTurn(t, mid, sid) && !s.selfWoke(ctx, t, mid, sid) {
+		s.agentWorks(ctx, t, mid, sid, time.Now())
 	}
 }
 
-// taskWorks is what follows a turn's start on open task t: the stretch of work begins now, and what was judged or
+// agentWorks is what a turn that an Agent of open task t, not its supervisor, works on it since at does to it.
+// s.tasks.completionMu is held.
+func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at time.Time) {
+	s.tasks.awaiting.Clear(supervision.AwaitingKey{MachineID: mid, SessionID: sid})
+	s.supervise.mu.Lock()
+	if s.supervise.workerFaults[t.ID] == sid {
+		delete(s.supervise.workerFaults, t.ID)
+	}
+	delete(s.supervise.doneReports, workerReportKey{t.ID, mid, sid})
+	s.supervise.mu.Unlock()
+	if t.Supervision != nil {
+		go s.retractWorkerStops(t.ID, mid, sid, time.Now())
+	}
+	s.taskWorks(ctx, t, at)
+}
+
+// taskWorks is what follows a turn's start on open task t: the stretch of work began at at, and what was judged or
 // waited for before is moot. s.tasks.completionMu is held (taskWorking, or taskStartMissed for a start nobody heard).
-func (s *Service) taskWorks(ctx context.Context, t Todo) {
+func (s *Service) taskWorks(ctx context.Context, t Todo, at time.Time) {
 	s.tasks.mu.Lock()
-	s.tasks.working[t.ID] = time.Now()
+	s.tasks.working[t.ID] = at
 	s.tasks.mu.Unlock()
 	s.interruptsSoon()          // an interrupted receipt of it reads resumed now (interruptions.go)
 	s.clearTaskCheck(ctx, t.ID) // it judged the work before this turn (task_check.go)
@@ -300,6 +307,9 @@ func (s *Service) taskTurnEndedOutcome(ctx context.Context, machine, sid string)
 
 // taskTurnSettled is taskTurnEnded once the turn stayed still: after its sleep, or afterSettle's timer.
 func (s *Service) taskTurnSettled(ctx context.Context, machine, sid string) {
+	if looked, open := s.lookedOnly(ctx, machine, sid); looked || open {
+		return
+	}
 	if task, ok := s.openTodoOfAgent(s.canonical(machine), sid); ok && task.Supervision != nil && !isTodoSupervisorTurn(task, machine, sid) {
 		if row, ok := s.session(ctx, machine, sid); ok {
 			s.workerTurnSettled(ctx, machine, row)
@@ -338,6 +348,12 @@ func (s *Service) settleTurn(ctx context.Context, machine, sid, unheard string) 
 // settleTurnReporting additionally reports an unreachable agent read, the one settleLater reason that has no other
 // wake guaranteed. Existing callers keep the turnSettle-only wrapper above.
 func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard string, unreachable *bool) turnSettle {
+	switch looked, open := s.lookedOnly(ctx, machine, sid); {
+	case open:
+		return settleLater
+	case looked:
+		return settleRefused
+	}
 	if s.endHeld(ctx, machine, sid) {
 		s.logf("agent %s/%s ended a turn held for a send still out: taken up once that send is answered", machine, short(sid))
 		return settleLater
@@ -765,7 +781,7 @@ func (s *Service) successorOpens(ctx context.Context, t Todo, started proto.Sess
 	}
 	s.logf("task %s: reopened: the owner's message started a new agent for it", t.ID)
 	if cur, ok := s.taskOf(ctx, started.MachineID, started.SessionID); ok && cur.ID == t.ID {
-		s.taskWorks(ctx, cur)
+		s.taskWorks(ctx, cur, time.Now())
 	}
 }
 
@@ -955,4 +971,117 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 		return FeedItem{}, wordsSent{err}
 	}
 	return it, nil
+}
+
+// ---- a parked to-do's Agent working on its own (supervision.Wake) ----
+
+// wakeKey is the Agent session a self-started turn is kept by.
+func (s *Service) wakeKey(machine, sid string) [2]string { return [2]string{s.canonical(machine), sid} }
+
+// agentRow is the Agent's row as its node listed it, else as it says now.
+func (s *Service) agentRow(ctx context.Context, machine, sid string) (proto.Session, bool) {
+	if row, ok := s.nodeSession(machine, sid); ok {
+		return row, true
+	}
+	return s.session(ctx, machine, sid)
+}
+
+// selfWoke notes a turn that the Agent of parked to-do t began on its own: it is not work on the to-do, which stays
+// parked, until it lasts supervision.ShortWake, reports or is spoken to (wakeIsWork). False for any other turn.
+func (s *Service) selfWoke(ctx context.Context, t Todo, machine, sid string) bool {
+	park := t.Supervision.Parking()
+	if park == nil {
+		return false
+	}
+	if row, ok := s.agentRow(ctx, machine, sid); !ok || !row.WokeByTask {
+		return false
+	}
+	started := time.Now()
+	if s.tasks.wakes.Begin(s.wakeKey(machine, sid), supervision.Wake{Todo: t.ID, ParkedAt: park.At, Started: started}) {
+		s.supervise.mu.Lock()
+		after := s.supervise.afterFunc
+		s.supervise.mu.Unlock()
+		supervision.Schedule(after, supervision.ShortWake, func() { s.wakeLasted(context.WithoutCancel(ctx), machine, sid, started) })
+	}
+	return true
+}
+
+// wakeLasted takes a self-started turn for work once the Agent is still at it after supervision.ShortWake.
+func (s *Service) wakeLasted(ctx context.Context, machine, sid string, started time.Time) {
+	w, ok := s.tasks.wakes.Get(s.wakeKey(machine, sid))
+	if !ok || !w.Started.Equal(started) || !w.Stopped.IsZero() {
+		return // decided, or over: its end decides it
+	}
+	if row, ok := s.agentRow(ctx, machine, sid); ok && (row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked) {
+		s.wakeIsWork(ctx, machine, sid)
+	}
+}
+
+// wakeIsWork takes the undecided self-started turn of machine's session, if any, for work on its parked to-do: the
+// park ends. False when there is none.
+func (s *Service) wakeIsWork(ctx context.Context, machine, sid string) bool {
+	w, ok := s.tasks.wakes.Take(s.wakeKey(machine, sid))
+	if !ok {
+		return false
+	}
+	s.tasks.completionMu.Lock()
+	defer s.tasks.completionMu.Unlock()
+	t, ok := s.taskOf(ctx, machine, sid)
+	if !ok || t.ID != w.Todo {
+		return false
+	}
+	s.agentWorks(ctx, t, machine, sid, w.Started)
+	return true
+}
+
+// sentIntoWake: a message a manager sends an Agent at a turn it began on its own goes into that turn, whose row still
+// says nobody started it. The turn is work from now on, as with the owner's message, and no look however soon it ends.
+// The sender may hold s.tasks.completionMu, so the end of the park is not waited for.
+func (s *Service) sentIntoWake(ctx context.Context, machine string, params any) {
+	p, _ := params.(map[string]any)
+	if sid, _ := p["session_id"].(string); sid != "" && s.tasks.wakes.Tell(s.wakeKey(machine, sid)) {
+		go s.wakeIsWork(context.WithoutCancel(ctx), machine, sid)
+	}
+}
+
+// lookedOnly decides the end of a self-started turn of a parked to-do's Agent: a look, of which nothing is made
+// (looked: it was short, the to-do is parked as it was, and something brings the Agent back), or work on the to-do,
+// whose park ends before the end is handled as any other. open: the Agent is still at it. Neither for any other turn.
+func (s *Service) lookedOnly(ctx context.Context, machine, sid string) (looked, open bool) {
+	key := s.wakeKey(machine, sid)
+	w, ok := s.tasks.wakes.Get(key)
+	if !ok {
+		return false, false
+	}
+	row, listed := s.decoratedSession(machine, sid)
+	if listed && (row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked) {
+		return false, true
+	}
+	if w.Stopped.IsZero() { // its end was not heard
+		w.Stopped = time.Now()
+	}
+	if t, ok := s.taskOf(ctx, machine, sid); ok && t.ID == w.Todo && listed && row.WokeByTask {
+		if park := t.Supervision.Parking(); park != nil && w.Look(park.At, row.Wait != nil || sessionwait.Moving(&row, time.Now())) {
+			if _, undecided := s.tasks.wakes.Take(key); !undecided {
+				return false, false // a report, say, made it work meanwhile
+			}
+			s.tasks.mu.Lock()
+			s.tasks.receipted[t.ID] = time.Now() // nothing is due for the stretch: this end, told again, makes nothing
+			s.tasks.mu.Unlock()
+			s.noteLook(ctx, t.ID, row)
+			return true, false
+		}
+	}
+	s.wakeIsWork(ctx, machine, sid)
+	return false, false
+}
+
+// noteLook has the turn sweep make nothing of a look, where the transcript closed its turn (task_turns.go).
+func (s *Service) noteLook(ctx context.Context, todo string, row proto.Session) {
+	s.turnOf(ctx, todo) // the ledger is read
+	if items, read := s.lastTurnItems(ctx, row.MachineID, row.SessionID); read {
+		if end, closed := turnEndOf(items); closed {
+			s.turnSeen(ctx, todo, row, end)
+		}
+	}
 }

@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { isSupervisorRow } from "../lib/agent-filter";
+import { agentLook, type AgentLook } from "../lib/agent-look";
 import { assignSection, personalHideDeps, personalSessions, providerLabel, removeAgentSession, togglePin, updateAgentPrefs, useAgentList, useAgentPrefs, useGoingIds, type AgentPrefs, type AgentSession } from "../lib/agents";
 import { sessionAgent } from "../lib/agent-kind";
 import { useHerdrTabName } from "../lib/agents-display";
@@ -23,6 +24,7 @@ import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
 import { useHeldSides } from "../lib/use-child-sessions";
 import { useFolded } from "../lib/use-folded";
+import { waitLine } from "../lib/waits";
 import { cx, Menu, useNow, type MenuItem } from "../ui/atoms";
 import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
@@ -105,12 +107,16 @@ export const SessionRow = memo(function SessionRow({ s: row, active, go, onMenu,
   const sides = useHeldSides(row.machine_id, row.session_id, Boolean(row.children?.sides));
   const s = useSessionListRow(foldedRow(row, sides && countSides(sides)));
   const tabName = useHerdrTabName(), title = sessionTitle(s, tabName);
-  const alert = useSessionAlertState(s, active), state = away ? "offline" : sessionListState(s);
+  const alert = useSessionAlertState(s, active);
+  const [state, wait] = useMissionPart(({ tasks }): [AgentLook["state"], AgentLook["wait"]] => {
+    const look: AgentLook = away ? { state: "offline" } : agentLook(s, tasks.get(s.todo?.id ?? ""));
+    return [look.state, look.wait];
+  });
   useEffect(() => {
     if (active && sessionAbnormallyEnded(s)) markSessionAlertViewed(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a later end of the same Agent is looked at anew
   }, [active, s.machine_id, s.session_id, s.updated_at, s.completed_at]);
-  const now = useNow(60_000, state !== "working" && state !== "needs_you"), end = rowEnd(s, state, now);
+  const now = useNow(60_000, state !== "working" && state !== "needs_you"), end = rowEnd(s, { state, wait }, now);
   const task = useStore((x) => taskOf(s, title, x.todos));
   const draft = draftLine(useLeftDraft(agentKey(s))), { agent, label } = sessionAgent(s);
   const to: Route = { name: "session", mid: s.machine_id, sid: s.session_id };
@@ -123,14 +129,14 @@ export const SessionRow = memo(function SessionRow({ s: row, active, go, onMenu,
         go(to)(e);
       }}
       aria-current={active ? "page" : undefined}
-      title={[title, sessionTitleDetail(s, tabName), place, task, away || cut ? t("sidebar.offline") : rowReason(s) || state !== "idle" && stateName(state), draft].filter(Boolean).join("\n")}
+      title={[title, sessionTitleDetail(s, tabName), place, task, away || cut ? t("sidebar.offline") : rowReason(s) || (state === "waits" ? [stateName("waiting"), waitLine(wait, now)].filter(Boolean).join(" · ") : state !== "idle" && stateName(state)), draft].filter(Boolean).join("\n")}
       data-sidebar-session=""
       data-sidebar-session-key={agentKey(s)}
       className={cx(rowClass(active, { lit: lit || near, tone: end && state !== "unread" ? "text-ink-2" : "text-ink" }), "select-none [-webkit-touch-callout:none]",
         later && !active && "[content-visibility:auto] [contain-intrinsic-block-size:var(--sidebar-row)]")}
     >
       <span className={MARK}><AgentMark agent={agent} label={label} size={14} className="text-current" /></span>
-      <span className="-ml-0.5 flex w-3 shrink-0 items-center justify-center"><SidebarSessionStatus session={s} away={away || cut} alert={alert} /></span>
+      <span className="-ml-0.5 flex w-3 shrink-0 items-center justify-center"><SidebarSessionStatus session={s} look={state} away={away || cut} alert={alert} /></span>
       <span className="min-w-0 flex-1 truncate">{title}</span>
       {end && <span data-row-age className={cx("shrink-0 text-label text-ink-3 tabular-nums", gives)}>{end}</span>}
     </a>

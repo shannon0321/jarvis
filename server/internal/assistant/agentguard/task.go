@@ -27,7 +27,8 @@ type SendTask struct {
 	ReplaceLeader string `json:"replace_leader"`
 	// PartOf names a related task. The tool resolves its parent before assignment.
 	PartOf string `json:"part_of"`
-	// Supervisor selects a new task's review mode or asserts the mode of an existing task.
+	// Supervisor true gives a new task's request, else the task, a supervisor Agent; with todo_id it asserts that the to-do
+	// has one. false says nothing: the task goes by its request.
 	Supervisor *bool `json:"supervisor"`
 }
 
@@ -64,7 +65,7 @@ type Agreed struct {
 	PartOf string
 	// DoneWhen: the criteria the Agent answers for, as stored: its part's, else the to-do's.
 	DoneWhen []string
-	// Supervisor: a supervisor Agent reviews the to-do (task.supervisor true); false: the conversation does.
+	// Supervisor: a supervisor Agent reviews the to-do, or was chosen to.
 	Supervisor bool
 	// Ledger: the to-do has a supervision ledger, the only place a check_in can move.
 	Ledger bool
@@ -77,7 +78,7 @@ type Agreed struct {
 // A field left out (blank) or equal to what cur holds is no change, so no conflict:
 //   - title: on one line, as given or as stored, equal to one of cur.Titles;
 //   - done_when: as stored, equal to cur.DoneWhen in the same order (the order numbers the criteria);
-//   - part_of: equal to cur.PartOf; supervisor: equal to cur.Supervisor;
+//   - part_of: equal to cur.PartOf; supervisor: false, or true with cur.Supervisor;
 //   - check_in: never a change of the contract, but it needs cur's ledger to move.
 //
 // replace_leader is always a change: it hands a to-do to an Agent that is not on it yet.
@@ -95,8 +96,8 @@ func (t SendTask) Repeats(cur Agreed, storedTitle string, storedDoneWhen []strin
 		return false, fmt.Errorf("task.part_of %q is not its request (%s); move it with todo_update (id and part_of), or omit task.part_of",
 			p, cmp.Or(cur.PartOf, "it has none"))
 	}
-	if t.Supervisor != nil && *t.Supervisor != cur.Supervisor {
-		return false, proto.RefuseWork(proto.WorkErrorSupervision, fmt.Errorf("task.supervisor conflicts with its review mode; omit it or use supervisor: %t", cur.Supervisor))
+	if t.Supervisor != nil && *t.Supervisor && !cur.Supervisor {
+		return false, NoSupervisorAgent(cur.TodoID)
 	}
 	if title := textfmt.OneLine(t.Title); title != "" && !slices.ContainsFunc(cur.Titles, func(have string) bool {
 		have = textfmt.OneLine(have)
@@ -111,4 +112,9 @@ func (t SendTask) Repeats(cur Agreed, storedTitle string, storedDoneWhen []strin
 		return false, errors.New("it has no supervision, so task.check_in has no check to move; omit it")
 	}
 	return true, nil
+}
+
+// NoSupervisorAgent refuses a send whose task says that open to-do id has a supervisor Agent when it has none.
+func NoSupervisorAgent(id string) error {
+	return proto.RefuseWork(proto.WorkErrorSupervision, fmt.Errorf("task.supervisor: to-do %s has no supervisor Agent. Give it one with todo_update (id, supervisor: \"agent\"), or omit task.supervisor", id))
 }

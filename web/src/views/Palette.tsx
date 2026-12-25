@@ -12,13 +12,13 @@ import { useHerdrTabName } from "../lib/agents-display";
 import { contextCommands, parseQuery, openPaletteWith, setPaletteQuery, usePalette, type PaletteCommand } from "../lib/palette";
 import { appCommands, commandKeys, filterCommands, matchPaletteWords, orderGroups, placeHits, terminalHits, type MachinePanes, type PlaceHit, type PlaceInput, type TerminalHit } from "../lib/palette-search";
 import { useNavPages } from "./SidebarParts";
-import { useMission, useStateOf } from "./cockpit/mission-context";
+import { useLookOf, useMission } from "./cockpit/mission-context";
 import { Mark } from "./cockpit/Row";
 import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { openTask } from "../lib/handoff";
-import { taskWord, type MissionRow } from "../lib/mission";
+import type { MissionRow } from "../lib/mission";
 import { compareTodosByClosure } from "../lib/todos";
 import { href, navigate, type Route } from "../lib/router";
 import { composing } from "../lib/send-history";
@@ -167,7 +167,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const runtimeSearchOn = useStore((s) => s.features.includes("sessions_search"));
   const runtimeSearch = useRuntimeSearch({ open: open && !managing, jump: mode === "jump", query: text, capable: runtimeSearchOn, bounded, module: agentSearch, loadError: saved.failed ? t("palette.saved_searches_failed") : "", owner: saved.owner });
   const mission = useMission();
-  const taskStateOf = useStateOf();
+  const lookOf = useLookOf();
   const panesOn = useStore((s) => s.features.includes("terminal_panes")), archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
   // "Go to" (the Mac's quick open): Persona and every page
   const { pages } = useNavPages();
@@ -257,7 +257,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     const tasks = operators ? [] : query
       ? [...mission.tasks.values()].map((row) => taskRow(row, matchPaletteWords(row.title, query, [row.todo!.notes, row.todo!.project].join(" ")))).filter((hit) => hit.score)
         .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND)
-      : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.outside])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);
+      : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.waiting])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);
     // Loaded runtime pages stay reachable; unrelated local groups retain their existing cap.
     let others = 0;
     const window = all.filter((row) => remoteKeys.has(row.key) || others++ < 40);
@@ -440,9 +440,9 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
                 heading: (shown[i - 1] as Row | undefined)?.kind !== r.kind ? <GroupHeading>{t("cockpit.palette_tasks")}</GroupHeading> : null,
                 row: (
                   <button ref={ref} type="button" {...option} data-palette-task={r.row.id} onMouseMove={() => setActive(i)} onClick={() => pick(r)} className={rowClass}>
-                    <span className="flex size-5 shrink-0 items-center justify-center"><Mark state={taskStateOf(r.row)} /></span>
+                    <span className="flex size-5 shrink-0 items-center justify-center"><Mark state={lookOf(r.row).state} /></span>
                     <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{r.row.title}</span>
-                    <span className="shrink-0 text-label text-ink-3">{taskWord(r.row)}</span>
+                    <span className="shrink-0 text-label text-ink-3">{lookOf(r.row).word}</span>
                   </button>
                 ),
               };

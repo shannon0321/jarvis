@@ -146,7 +146,8 @@ func NewBusHub(o BusOptions) *BusHub {
 				assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityMachinesOwn,
 				assistantwire.CapabilityTaskInput, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier,
 				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
-				assistantwire.CapabilityTodoRows, assistantwire.CapabilityRows, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, assistantwire.CapabilityUIPrefs}
+				assistantwire.CapabilityTodoRows, assistantwire.CapabilityRows, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, assistantwire.CapabilityUIPrefs,
+				assistantwire.CapabilityNodeRollout}
 			b.mu.Lock()
 			enabled := b.svc != nil && b.svc.knowledge.HTTPEnabled()
 			b.mu.Unlock()

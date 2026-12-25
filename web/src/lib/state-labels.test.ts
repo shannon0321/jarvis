@@ -5,21 +5,22 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { markAllSeenLabel, STATE_LABEL, stateCount, stateName, waitName, type StateName, type WaitReason } from "./state-labels";
+import { markAllSeenLabel, STATE_LABEL, stateCount, stateName, type StateName } from "./state-labels";
 
 const ZH = join(__dirname, "../i18n/locales/zh-Hans");
 
 /** The names only an agent's or a task's state has (lib-state-labels.json). Done, Unknown, Interrupted, Needs you
  *  (entry name) and Waiting for your reply (row status) also appear across surfaces, so they are not checked here. */
-const NAMES = ["工作中", "完成未看", "已看", "未运行", "待唤醒", "刚做完待看", "做完待看", "待跟进", "全部标为已看", "中断了，任务还没完成", "已中断，任务已完成",
-  // what a waiting task waits on (#11090): 等你 is in OLD, as a page's own word for Needs you
-  "等前置任务", "等合入 / 部署", "等外部", "等后台任务", "等自动重试", "暂停中（不需要你）"];
+const NAMES = ["工作中", "完成未看", "已看", "未运行", "等待中", "刚做完待看", "做完待看", "待跟进", "全部标为已看", "中断了，任务还没完成", "已中断，任务已完成",
+  "暂停中（不需要你）"];
 
 /** Names a page used before #3415 or before the plain-language copy unification. */
-const OLD = ["需要你", "待你回复", "意外终止", "等你", "在做", "待查看", "做完", "做完了", "做完了，还没看", "停着", "等你处理", "需要你处理", "正在工作", "待回答", "全部标为已读"];
+const OLD = ["需要你", "待你回复", "意外终止", "等你", "在做", "待查看", "做完", "做完了", "做完了，还没看", "停着", "等你处理", "需要你处理", "正在工作", "待回答", "全部标为已读",
+  // the five words a wait had before it was one state: 等待中, with what it waits for in its line (lib/waits.ts)
+  "待唤醒", "后台等待中", "等前置任务", "等外部", "等后台任务", "等合入 / 部署", "等自动重试"];
 
-/** The same word meaning something else: empty now that deprecated duplicates were removed. */
-const OTHER_MEANING = new Set<string>([]);
+/** The same word meaning something else: a file on its way, and a step of Main's own work that waits for its turn. */
+const OTHER_MEANING = new Set<string>(["chat-composer.file_waiting", "lib-tasks.state_waiting"]);
 
 function others(): [string, string][] {
   const out: [string, string][] = [];
@@ -37,18 +38,13 @@ describe("state names", () => {
     expect(STATE_LABEL).toEqual({ needs_you: "要你处理", working: "工作中", unread: "完成未看", idle: "已看", offline: "未运行", unknown: "未知" });
     const names: Record<StateName, string> = {
       needs_you: "要你处理", working: "工作中", unread: "完成未看", idle: "已看", offline: "未运行", unknown: "未知",
-      waiting: "待唤醒", bg_waiting: "后台等待中", awaits_reply: "等你回复", just_finished: "刚做完待看", unopened: "做完待看", done: "已完成", interrupted: "中断了", follow_up: "待跟进", not_started: "未开始", failed: "没开起来",
+      waiting: "等待中", awaits_reply: "等你回复", just_finished: "刚做完待看", unopened: "做完待看", done: "已完成", interrupted: "中断了", follow_up: "待跟进", not_started: "未开始", failed: "没开起来",
       ended_unexpectedly: "中断了，任务还没完成",
       ended_unexpectedly_done: "已中断，任务已完成",
     };
     for (const [s, name] of Object.entries(names)) expect(stateName(s as StateName)).toBe(name);
-    const waits: Record<WaitReason, string> = {
-      prerequisite: "等前置任务", external: "等外部", background: "等后台任务",
-    };
-    for (const [r, name] of Object.entries(waits)) expect(waitName(r as WaitReason)).toBe(name);
     expect(stateCount("needs_you", 2)).toBe("2 个要你处理");
     expect(stateCount("unread", 1)).toBe("1 个完成未看");
-    expect(stateCount("bg_waiting", 2)).toBe("2 个后台等待中");
     expect(markAllSeenLabel()).toBe("全部标为已看");
     expect(markAllSeenLabel(3)).toBe("全部标为已看（3）");
   });

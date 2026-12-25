@@ -10,6 +10,7 @@ Start a peer Agent. Reuse a warm session via a2a_send to retain cached context. 
     "title": {"type": "string", "maxLength": 60},
     "machine_id": {"type": "string"},
     "cwd": {"type": "string"},
+    "repo": {"type": "string", "description": "The repository it works on, when cwd is not one."},
     "launcher": {"type": "string"},
     "tier": {"type": "string"},
     "model": {"type": "string", "description": "An id exactly as a tier or the launcher names it, with any vendor/ prefix and [1m] (1M context) suffix: a catalog-only launcher refuses other spellings. Omit for its default."},

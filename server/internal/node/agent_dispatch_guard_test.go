@@ -8,10 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func TestAgentDirectoryGuardResolvesAliases(t *testing.T) {
@@ -250,5 +255,52 @@ func TestAgentDirectoryGuardRefusesTrackDirs(t *testing.T) {
 	}
 	if err := n.guardAgentDirectory(context.Background(), project); err != nil {
 		t.Errorf("a project: %v", err)
+	}
+}
+
+// The incident of 12-25: after a node update a Mac's privacy dialog waited on its screen, every read of ~/Desktop hung,
+// and task_plan, a start and a resume there each ran out their time without a word of why. Each is refused at once now,
+// with nothing done, and once the folder answers it works again.
+func TestAFolderTheComputerHoldsRefusesWhatWouldUseIt(t *testing.T) {
+	n, _, host := echoLiteralRuntime(t)
+	release := make(chan struct{})
+	var reads atomic.Int32
+	n.folders = folderaccess.New(func(string) error {
+		reads.Add(1)
+		<-release
+		return nil
+	}, 20*time.Millisecond)
+	calls := map[string]map[string]any{
+		"worktree.status":   {"cwd": "/w"},
+		"workspace.resolve": {"path": "/w"},
+		"session.start":     {"cwd": "/w", "prompt": "Inspect the source"},
+		"session.send":      {"session_id": echoRuntimeSID, "text": "continue"},
+	}
+	var wg sync.WaitGroup
+	for method, params := range calls {
+		for range 4 {
+			wg.Go(func() {
+				_, err := nodeCall(t, n, method, params)
+				var refused *rpc.Error
+				var data struct {
+					Delivered string `json:"delivered"`
+				}
+				if !errors.As(err, &refused) || refused.Code != "folder_unreadable" || json.Unmarshal(refused.Data, &data) != nil || data.Delivered != "none" {
+					t.Errorf("%s: %v, want folder_unreadable with nothing delivered", method, err)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	if got := reads.Load(); got != 1 {
+		t.Errorf("%d reads of the held folder, want one", got)
+	}
+	if len(host.got("session.send")) != 0 {
+		t.Error("the runtime was sent a message for a folder that is held")
+	}
+	close(release)
+	waitFor(t, "the folder to answer again", func() bool { return n.folderReadable(context.Background(), "/w") == nil })
+	if _, err := nodeCall(t, n, "session.send", calls["session.send"]); err != nil {
+		t.Errorf("send into a folder that answers: %v", err)
 	}
 }

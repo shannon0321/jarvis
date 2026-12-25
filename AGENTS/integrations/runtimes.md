@@ -291,9 +291,16 @@ complete record. It retries the watch and checks the byte tail at a slower inter
 unavailable. When the compact export lands first, matching full steps replace it as they arrive. Native step
 identity keeps messages, thoughts, tools and child work in order. When agy prints a failure notice instead of
 a reply (text starting with `⚠` and a prompt result without usage), the controller reports it as the turn's
-error, classified as a quota, permanent or transient failure, and does not show it as reply text. Work that
-agy starts after a turn ends, such as a background task waking the conversation, keeps the session working
-until the server has been quiet for three seconds.
+error, classified as a quota, permanent or transient failure, and does not show it as reply text.
+
+Work that agy starts on its own, after a timer fires, a background command ends or a message from another of
+its conversations arrives, is a turn of the session: `working` with a `turn_phase`, marked `woke_by_task`. No
+prompt's reply ends it, so it ends once a model step's usage has arrived, no call runs in front of the agent, no
+subagent works, no card waits and three seconds pass without more (ten after a step that wrote no words, from which
+agy goes on seconds later). The reply agy gives a prompt it held open for
+that work ends it too, and ten minutes without a message, with nothing running in front of the agent, end it
+with a line in the node's log. A message sent meanwhile takes the work into its own turn. After a Stop, what the
+CLI still says starts nothing until the next message.
 
 Persona registers its gateway for Antigravity CLI sessions opened in herdr.
 `personad node doctor --fix` repairs that registration. Reopen an existing CLI pane if it cached an earlier

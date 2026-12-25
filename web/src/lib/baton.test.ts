@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { todoView } from "../test-support/todo-view";
 import { batonOf, partsOf, type Baton } from "./baton";
-import { rowAlone, taskState, type MissionRow } from "./mission";
+import { rowAlone, taskLook, type MissionRow } from "./mission";
 import type { Todo, TodoAgent } from "./todos";
 import type { Session } from "./types";
 
@@ -13,7 +13,7 @@ const task = (patch: Partial<Todo> = {}): Todo => ({ id: "t", title: "Export", c
 const sup = (patch: object) => ({ supervision: { supervisor: "main", ...patch } }) as Partial<Todo>;
 const lookup = (_: string, id: string) => ({ session_id: id, machine_id: "box", state: "working", updated_at: at(3) }) as Session;
 const read = (todo: Todo, patch: Partial<MissionRow> = {}): [Baton | undefined, string] => {
-  const row = { ...rowAlone(todo, lookup, NOW), ...patch }, state = taskState(row, true);
+  const row = { ...rowAlone(todo, lookup, NOW), ...patch }, { state } = taskLook(row, true);
   return [batonOf(row, state, [todo]), state];
 };
 const who = (side: Baton["works"] | "main") => side === "main" ? side : side?.session_id;
@@ -29,8 +29,8 @@ describe("the baton", () => {
     ["is Main's to close what an Agent has checked", task({ agents: [work, lead], ...sup({ supervisor: "box/lead", state: "ready_for_main_closeout" }) }), {}, ["checks", "work", "main", false, "handed"]],
     ["is Main's where it sees to a start that failed", task({ agents: [], start_error: "No launcher", view: todoView("persona_working", { next_actor: "main" }) }), {}, ["checks", undefined, "main", false, "handed"]],
     ["is the owner's while they are asked", task(sup({ state: "" })), { asking: true }, ["owner", "work", "main", false, "needs"]],
-    ["is somebody's outside", task({ view: todoView("parked", { next_actor: "external", gate: { label: "Approval" } }) }), {}, ["outside", "work", undefined, false, "quiet"]],
-    ["is nobody's while the work rests", task({ view: todoView("rest") }), {}, ["nobody", "work", undefined, false, "quiet"]],
+    ["is somebody's outside", task({ view: todoView("parked", { next_actor: "external", gate: { label: "Approval" } }) }), {}, ["outside", "work", undefined, false, "waits"]],
+    ["is nobody's while the work rests", task({ view: todoView("rest") }), {}, ["nobody", "work", undefined, false, "waits"]],
   ])("%s", (_, todo, patch, want) => {
     const [baton, state] = read(todo, patch);
     expect([baton?.has, who(baton?.works), who(baton?.checks), baton?.turns, state]).toEqual(want);
@@ -55,5 +55,5 @@ it("counts each part of a goal once, by whoever has it, and none that was called
   const todos = parts.map(([id, patch]) => task({ id, ...patch }));
   const tasks = new Map(todos.map((todo, i) => [todo.id, { ...rowAlone(todo, lookup, NOW), ...parts[i][2] }]));
   const goal = { ...rowAlone(task({ id: "goal" }), lookup, NOW), group: { children: todos, agents: [], total: 7, needs: 1, running: 2, waiting: 3, done: 1 } } as MissionRow;
-  expect(partsOf(goal, tasks, true)).toEqual({ done: 1, live: 2, needs: 1, failed: 1, waits: 1, next: 1 });
+  expect(partsOf(goal, tasks, true)).toEqual({ done: 1, live: 2, needs: 1, failed: 1, waits: 2 });
 });

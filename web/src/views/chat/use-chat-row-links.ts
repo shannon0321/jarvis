@@ -74,20 +74,21 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
       if (viewNow.current === "term") setView("chat");
       const scope = `${mid}/${sid}:`;
       const child = childOfCall(call);
-      const at = () => {
-        const step = child ? call : items.current.find((i) => i.kind === "tool_use" && i.tool_use_id === call)?.id;
-        const line = child ? [...placesNow.current].find(([, ps]) => ps.some((p) => p.sid === child))?.[0]
-          : step && locateItem(items.current, step);
-        return { step, line };
+      /** The row of the chat it is in. The rows follow the records a frame or two later. */
+      const line = () => child ? [...placesNow.current].find(([, ps]) => ps.some((p) => p.sid === child))?.[0]
+        : step() && locateItem(items.current, step()!);
+      const step = () => child ? call : items.current.find((i) => i.kind === "tool_use" && i.tool_use_id === call)?.id;
+      // a child's card is there once it has a place; a subagent's own subagent has no step: only the exchange that draws it knows it
+      const loaded = () => Boolean(child ? line() : step()) || openToCall(scope, call);
+      // fetched, a fold gives way to its steps with the next render, however long that takes
+      const unfold = async (fold: Item) => {
+        if (await expandFold(fold) === false) return;
+        for (const end = performance.now() + GIVE_UP_MS; items.current.some((i) => i.id === fold.id) && performance.now() < end;) await nextFrame();
       };
-      // a subagent's own subagent has a card and no step: only the exchange that draws it knows it
-      const loaded = () => Boolean(at().line) || openToCall(scope, call);
-      const redrawn = async () => { await nextFrame(); await nextFrame(); };
-      if (!await seekCall(loaded, items.current, expandFold, redrawn)) return void toast(t("chat-chatview.call_not_loaded"));
-      const { step, line } = at();
+      if (!await seekCall(loaded, items.current, unfold)) return void toast(t("chat-chatview.call_not_loaded"));
+      const sought = step();
       follow(false);
-      if (line && linesNow.current.some((l) => l.id === line && isRoundLine(l))) openExpanded([roundKey(scope, line)]);
-      if (step) revealItem(scope, step, false);
+      if (sought) revealItem(scope, sought, false);
       // the groups just opened grow over the next frames (Collapse): move once the row holds still, the chat's own
       // scroller only (scrollIntoView would also scroll the opening group's clipped box)
       let opened = false;
@@ -97,17 +98,19 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
           const row = scroller.current?.querySelector<HTMLElement>(`[data-tool-use="${CSS.escape(call)}"]`);
           if (row) return { y: row.getBoundingClientRect().top, value: row };
           if (!opened) {
-            mountLine(line);
+            const at = line();
+            if (at && linesNow.current.some((l) => l.id === at && isRoundLine(l))) openExpanded([roundKey(scope, at)]);
+            mountLine(at);
             opened = openToCall(scope, call);
           }
           return null;
         },
       });
-      if (step) clearReveal();
+      if (sought) clearReveal();
       const sc = scroller.current;
       if (!sc) return;
       // still not drawn: its exchange, where it will be
-      const row = typeof drawn === "string" ? line && mountedChatRow(sc, line) : drawn.value;
+      const at = line(), row = typeof drawn === "string" ? at && mountedChatRow(sc, at) : drawn.value;
       if (!row) return;
       landRow(row, -Math.max(12, (sc.clientHeight - row.getBoundingClientRect().height) / 2));
       row.animate?.([{ backgroundColor: "var(--accent-tint)" }, { backgroundColor: "transparent" }], { duration: 1800, easing: "ease-out" });
@@ -166,8 +169,8 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
   // what runs its subagents: its own agent, by its name
   const harness = session && !isMain ? sessionAgentName(session) : undefined;
   const ctx = useMemo<ChatContextValue>(
-    () => ({ tasks, localSendTimes, subagents: subagents ?? NO_SUBAGENTS, scope: `${mid}/${sid}:`, jumpToCall: jump, workflowCalls: wfCalls, lineStyle, supervisor: role === "supervisor", handedOn, harness, opening: openingId && openingOrigin ? { id: openingId, origin: openingOrigin, opened_by: openingBy, manager: openingManager } : undefined, children: places, embedded }),
-    [tasks, localSendTimes, subagents, mid, sid, jump, wfCalls, lineStyle, role, handedOn, harness, openingId, openingOrigin, openingBy, openingManager, places, embedded],
+    () => ({ tasks, localSendTimes, subagents: subagents ?? NO_SUBAGENTS, scope: `${mid}/${sid}:`, jumpToCall: jump, workflowCalls: wfCalls, lineStyle, handedOn, harness, opening: openingId && openingOrigin ? { id: openingId, origin: openingOrigin, opened_by: openingBy, manager: openingManager } : undefined, children: places, embedded }),
+    [tasks, localSendTimes, subagents, mid, sid, jump, wfCalls, lineStyle, handedOn, harness, openingId, openingOrigin, openingBy, openingManager, places, embedded],
   );
   return { ctx, jump };
 }

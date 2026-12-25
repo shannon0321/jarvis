@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -16,12 +17,20 @@ type compactRecoveryHookOutput struct {
 }
 
 func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in hookInput) *compactRecoveryHookOutput {
-	if req.ReportOnly || in.HookEventName != "SessionStart" || in.Source != "compact" || in.AgentID != "" || in.SessionID == "" || n.peer == nil || !n.isAssistantSession(in.SessionID) {
+	if req.ReportOnly || in.HookEventName != "SessionStart" || in.Source != "compact" || in.AgentID != "" || in.SessionID == "" || n.peer == nil {
 		return nil
 	}
 	st, ok := n.state.Get(in.SessionID)
 	if !ok || st.Guest != nil || st.GuestKind != "" {
 		return nil
+	}
+	if !n.isAssistantSession(in.SessionID) {
+		checkpoint := cmp.Or(st.RecoveryPending, identity.NewUUID())
+		text, settledID := n.supervisorRecovery(parent, in.SessionID, checkpoint)
+		if text == "" {
+			return nil
+		}
+		return &compactRecoveryHookOutput{HookSpecificOutput: map[string]any{"hookEventName": "SessionStart", "additionalContext": text}, session: in.SessionID, checkpoint: settledID}
 	}
 	if st.RecoveryPending == "" && st.RecoveryHookPending {
 		return nil
@@ -50,6 +59,26 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 		return nil
 	}
 	return &compactRecoveryHookOutput{HookSpecificOutput: map[string]any{"hookEventName": "SessionStart", "additionalContext": answer.Recovery}, session: in.SessionID, checkpoint: answer.RecoveryID}
+}
+
+// supervisorRecovery asks the manager for compaction recovery for a non-assistant session. Non-supervisor sessions
+// receive an empty settled answer (Recovery == "" with matching RecoveryID) and settle immediately.
+func (n *Node) supervisorRecovery(parent context.Context, id, checkpoint string) (text, settledID string) {
+	if n.peer == nil || checkpoint == "" {
+		return "", ""
+	}
+	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+	defer cancel()
+	var answer contextAnswer
+	err := n.peer.Call(ctx, "assistant.context", map[string]any{"session_id": id, "recovery_id": checkpoint, "recovery_only": true}, &answer)
+	if err != nil || ctx.Err() != nil || answer.RecoveryID != checkpoint {
+		return "", ""
+	}
+	if answer.Recovery == "" {
+		n.recoverySettled(id, answer.RecoveryID)
+		return "", ""
+	}
+	return answer.Recovery, answer.RecoveryID
 }
 
 func (n *Node) compactRecoveryHookDelivered(out *compactRecoveryHookOutput) {

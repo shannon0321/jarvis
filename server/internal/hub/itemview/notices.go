@@ -2,6 +2,9 @@
 package itemview
 
 import (
+	"cmp"
+	"strings"
+
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -140,6 +143,9 @@ func typedNoticeText(l i18n.Lang, it proto.Item) (string, bool) {
 		if it.ModelRefusal != nil {
 			return modelRefusalText(l, it.ModelRefusal), true
 		}
+		if strings.TrimSpace(it.Text) != "" {
+			return it.Text, true
+		}
 		return tt(l, "fallback_notice"), true
 	case proto.NoticeCodeCheckpoint:
 		return tt(l, "checkpoint"), true
@@ -159,7 +165,11 @@ func typedNoticeText(l i18n.Lang, it proto.Item) (string, bool) {
 		}
 		return tt(l, "runtime_error"), true
 	case proto.NoticeCodeUnknownEvent:
-		return tt(l, "unknown_event", i18n.Args{"type": n.Args["type"]}), true
+		kind := cmp.Or(n.Args["type"], n.Args["event"], n.Args["event_kind"])
+		if kind == "" && it.Facets.Native != nil {
+			kind = it.Facets.Native.Type
+		}
+		return tt(l, "unknown_event", i18n.Args{"type": kind}), true
 	}
 	return "", false
 }

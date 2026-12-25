@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -32,6 +33,11 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 			worker := boxAgent("existing-worker")
 			worker.Launcher, worker.Model, worker.Effort = tiers[tc.workerTier].Launcher, "earlier-example", "high"
 			f.setSessions("box", worker)
+			// The supervisor runs on the tier as it is now, whatever the worker was started with.
+			want := tiers[tc.supervisorTier]
+			want.Model = "current-example"
+			tiers[tc.supervisorTier] = want
+			saveTiers(t, s, tiers)
 			_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
 				"session_id": worker.SessionID, "text": "Check the result",
 				"task": map[string]any{"title": "Check the result", "supervisor": true, "done_when": []string{"Return the result"}},
@@ -40,17 +46,10 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 				t.Fatal(err)
 			}
 			todo := onlyTodo(s)
-			if todo.PlanID != "" || len(todo.Agents) != 1 || todo.Agents[0].SessionID != worker.SessionID {
+			if todo.PlanID != "" || len(todo.Agents) == 0 || todo.Agents[0].SessionID != worker.SessionID {
 				t.Fatalf("expected the existing session without a plan: %+v", todo)
 			}
-			// Read the current tier at dispatch time even if its model changed after adoption.
-			want := tiers[tc.supervisorTier]
-			want.Model = "current-example"
-			tiers[tc.supervisorTier] = want
-			saveTiers(t, s, tiers)
-			if err := s.attachSupervisor(todo.ID, todo.ID, "conv1"); err != nil {
-				t.Fatal(err)
-			}
+			waitFor(t, "its supervisor Agent", func() bool { return isMemberSupervised(todoNow(s, todo.ID)) })
 			started := f.started()
 			if len(started) != 1 || started[0]["launcher"] != want.Launcher || started[0]["model"] != want.Model || started[0]["effort"] != want.Effort {
 				t.Fatalf("supervisor start = %v, want %+v", started, want)
@@ -63,81 +62,67 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 	}
 }
 
-func TestPlanPieceUsesOnlyACompatibleSupervisorAndKeepsItsParent(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		existing ModelTier
-		reuse    bool
-	}{
-		{"different launcher", ModelTier{Launcher: "claude", Model: "review-example", Effort: "high"}, false},
-		{"different model", ModelTier{Launcher: "project-relay", Model: "general-review-example", Effort: "high"}, false},
-		{"different effort", ModelTier{Launcher: "project-relay", Model: "review-example", Effort: "low"}, false},
-		{"matching settings", ModelTier{Launcher: "project-relay", Model: "review-example", Effort: "high"}, true},
+// A subtask whose model profile has a supervisor of its own is not supervised with the others, whatever the request's
+// supervisor runs on: it stays with Main, until it is given that supervisor itself.
+func TestASubtaskWithASupervisorProfileOfItsOwnIsNotShared(t *testing.T) {
+	for name, existing := range map[string]ModelTier{
+		"another model":  {Launcher: "claude", Model: "review-example", Effort: "high"},
+		"the paired one": {Launcher: "project-relay", Model: "review-example", Effort: "high"},
 	} {
-		t.Run(tc.name, func(t *testing.T) { checkPieceSupervisor(t, tc.existing, tc.reuse) })
-	}
-}
+		t.Run(name, func(t *testing.T) {
+			s, f, tiers := dispatchProfile(t)
+			ctx := t.Context()
+			// The generic and paired supervisors share a launcher, with distinct settings.
+			tiers["supervisor"] = ModelTier{Launcher: "project-relay", Model: "general-review-example", Effort: "low"}
+			saveTiers(t, s, tiers)
+			old := boxAgent("old-supervisor")
+			old.Launcher, old.Model, old.Effort = existing.Launcher, existing.Model, existing.Effort
+			f.setSessions("box", old)
+			parent := onBoxTask(t, s, "parent-worker", "conv1", false, "Return the result")
+			if err := s.linkTodoAgentWithSource(ctx, parent.ID, "box", old.SessionID, old.Title, old.Cwd, old.Agent, "", sourceLeader, ""); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{
+				{"title": "Review the result", "prompt": "Read and review the result", "machine": "box", "cwd": "/code/app",
+					"tier": "project", "part_of": parent.ID, "supervisor": true, "done_when": []string{"Return the review"}},
+				{"title": "Write the notes", "prompt": "Write the release notes", "machine": "box", "cwd": "/code/app",
+					"part_of": parent.ID, "done_when": []string{"Notes written"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := leaderRef("box", old.SessionID)
+			var own, shared Todo
+			for _, c := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.PartOf == parent.ID }) {
+				if c.Title == "Review the result" {
+					own = c
+				} else {
+					shared = c
+				}
+			}
+			if supervisorOf(own) != "conv1" || supervisorOf(shared) != ref || supervisorOf(todoNow(s, parent.ID)) != ref {
+				t.Fatalf("own %s, shared %s, request %s: %s", supervisorOf(own), supervisorOf(shared), supervisorOf(todoNow(s, parent.ID)), answer)
+			}
+			waitFor(t, "the workers", func() bool { return len(todoNow(s, own.ID).Agents) == 1 && len(todoNow(s, shared.ID).Agents) == 1 })
+			said, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": parent.ID, "supervisor": "agent"})
+			if err != nil || !strings.Contains(said, "supervises 2 open to-dos") || !strings.Contains(said, "You keep supervising "+own.ID) {
+				t.Fatalf("which ones stay is not said: %s %v", said, err)
+			}
 
-func checkPieceSupervisor(t *testing.T, existing ModelTier, reuse bool) {
-	t.Helper()
-	s, f, tiers := dispatchProfile(t)
-	ctx := t.Context()
-	// The generic and paired supervisors share a launcher, with distinct settings.
-	tiers["supervisor"] = ModelTier{Launcher: "project-relay", Model: "general-review-example", Effort: "low"}
-	saveTiers(t, s, tiers)
-	old := boxAgent("old-supervisor")
-	old.Launcher, old.Model, old.Effort = existing.Launcher, existing.Model, existing.Effort
-	f.setSessions("box", old)
-	parent := onBoxTask(t, s, "parent-worker", "conv1", false, "Return the result")
-	if err := s.linkTodoAgentWithSource(ctx, parent.ID, "box", old.SessionID, old.Title, old.Cwd, old.Agent, "", sourceLeader, ""); err != nil {
-		t.Fatal(err)
-	}
-	ref := leaderRef("box", old.SessionID)
-	if _, _, err := s.updateSupervision(ctx, parent.ID, func(v *Supervision) bool {
-		v.Supervisor, v.Above = ref, "conv1"
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
-		"title": "Review the result", "prompt": "Read and review the result", "machine": "box", "cwd": "/code/app",
-		"tier": "project", "part_of": parent.ID, "supervisor": true, "done_when": []string{"Return the review"},
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	children := s.todosWhere(ctx, "*", func(t *Todo) bool { return t.PartOf == parent.ID })
-	want := "conv1"
-	if reuse {
-		want = ref
-	}
-	if len(children) != 1 || children[0].Supervision == nil || children[0].Supervision.Supervisor != want {
-		t.Fatalf("piece supervision = %+v, want %s", children, want)
-	}
-	child := children[0]
-	waitFor(t, "the child worker", func() bool { return len(todoNow(s, child.ID).Agents) == 1 })
-	if want == ref {
-		if len(f.started()) != 1 || f.started()[0]["launcher"] != existing.Launcher {
-			t.Fatalf("compatible supervisor was not reused: %v", f.started())
-		}
-		return
-	}
-	if root := s.requestOf(ctx, todoNow(s, child.ID), "conv1"); root.ID != child.ID {
-		t.Fatalf("automatic supervision walked across the incompatible boundary: %s", root.ID)
-	}
-	if err := s.attachSupervisor(child.ID, child.ID, "conv1"); err != nil {
-		t.Fatal(err)
-	}
-	started := f.started()
-	if len(started) != 2 || started[0]["launcher"] != "project-relay" || started[0]["model"] != "worker-example" ||
-		started[1]["launcher"] != "project-relay" || started[1]["model"] != "review-example" || started[1]["effort"] != "high" {
-		t.Fatalf("worker and supervisor starts: %v", started)
-	}
-	if cur := todoNow(s, child.ID); cur.PartOf != parent.ID || !isMemberSupervised(cur) || cur.Supervision.Supervisor == ref {
-		t.Fatalf("piece lost its parent or gained the wrong supervisor: %+v", cur)
-	}
-	if cur := todoNow(s, parent.ID); cur.Supervision.Supervisor != ref || len(toSession(f, TodoAgent{MachineID: "box", SessionID: old.SessionID})) != 0 {
-		t.Fatalf("the old supervisor or its assignment changed: %+v", cur.Supervision)
+			choose(t, s, own.ID, taskleader.ByAgent)
+			if err := s.startSeat(own.ID); err != nil {
+				t.Fatal(err)
+			}
+			started, want := f.started(), tiers["supervisor-project"]
+			if last := started[len(started)-1]; len(started) != 3 || last["launcher"] != want.Launcher || last["model"] != want.Model || last["effort"] != want.Effort {
+				t.Fatalf("its own supervisor: %v", started)
+			}
+			if cur := todoNow(s, own.ID); cur.PartOf != parent.ID || !isMemberSupervised(cur) || supervisorOf(cur) == ref {
+				t.Fatalf("the subtask lost its parent or got the wrong supervisor: %+v", cur)
+			}
+			if supervisorOf(todoNow(s, shared.ID)) != ref || len(toSession(f, TodoAgent{MachineID: "box", SessionID: old.SessionID})) != 0 {
+				t.Fatal("the request's supervisor lost a subtask or was told something")
+			}
+		})
 	}
 }
 
@@ -181,7 +166,8 @@ func TestNewMainReusesTheSameAgentSessionAfterHandover(t *testing.T) {
 	}
 }
 
-func TestAutomaticSupervisorStartsOnTheChildsPairedTierWithAnUnknownParentLauncher(t *testing.T) {
+// The first signal of a subtask that chose a supervisor Agent itself starts it on the profile its model tier is paired with.
+func TestASubtasksOwnSupervisorStartsOnItsPairedTier(t *testing.T) {
 	s, f, tiers := dispatchProfile(t)
 	ctx := t.Context()
 	parentRun := boxAgent("existing-parent-worker")
@@ -189,7 +175,7 @@ func TestAutomaticSupervisorStartsOnTheChildsPairedTierWithAnUnknownParentLaunch
 	parent := onBoxTask(t, s, parentRun.SessionID, "conv1", false, "Return the result")
 	_, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title": "Review the original result", "prompt": "Read the result and return a review", "machine": "box", "cwd": "/code/app",
-		"tier": "project", "part_of": parent.ID, "supervisor": true, "done_when": []string{"Return the review"},
+		"tier": "project", "part_of": parent.ID, "done_when": []string{"Return the review"},
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -200,26 +186,19 @@ func TestAutomaticSupervisorStartsOnTheChildsPairedTierWithAnUnknownParentLaunch
 	}
 	childID := children[0].ID
 	waitFor(t, "the child worker link", func() bool { return len(todoNow(s, childID).Agents) == 1 })
-	if !s.superviseAuto(ctx, s.settings(ctx), superviseSignal{Todo: childID, Kind: sigWorkerStopped}) {
+	choose(t, s, childID, taskleader.ByAgent)
+	if !s.superviseAuto(ctx, superviseSignal{Todo: childID, Kind: sigWorkerStopped}) {
 		t.Fatal("automatic supervision did not take the child's signal")
 	}
-	waitFor(t, "the supervisor session.start", func() bool { return len(f.started()) >= 2 })
+	waitFor(t, "the child's supervisor link", func() bool { return isMemberSupervised(todoNow(s, childID)) })
 	started, want := f.started(), tiers["supervisor-project"]
 	if len(started) != 2 || started[1]["launcher"] != want.Launcher || started[1]["model"] != want.Model || started[1]["effort"] != want.Effort {
-		t.Fatalf("supervisor execution = %v/%v/%v (%d total starts), want %s/%s/%s",
-			started[1]["launcher"], started[1]["model"], started[1]["effort"], len(started), want.Launcher, want.Model, want.Effort)
+		t.Fatalf("supervisor execution = %v, want %+v", started, want)
 	}
-	waitFor(t, "the child's supervisor link", func() bool { return isMemberSupervised(todoNow(s, childID)) })
 	if child := todoNow(s, childID); child.PartOf != parent.ID {
 		t.Fatalf("the subtask moved out of its parent: %+v", child)
 	}
 	if after := todoNow(s, parent.ID); after.Supervision.Supervisor != "conv1" || len(after.Agents) != 1 || after.Agents[0].SessionID != parentRun.SessionID {
 		t.Fatalf("the parent was reassigned: %+v", after)
 	}
-}
-
-// attachSupervisor gives the request root a supervisor Agent (the one it has, else a new one) and moves the ledgers of
-// the to-dos it takes over to it (adoptUnder). It fails when trigger, the to-do whose signal asked, stays with above.
-func (s *Service) attachSupervisor(rootID, triggerID, above string) error {
-	return s.attachSupervisorFrom(rootID, triggerID, above, above)
 }

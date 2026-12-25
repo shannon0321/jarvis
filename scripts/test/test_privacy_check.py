@@ -1175,6 +1175,19 @@ class RangeAndPushTests(unittest.TestCase):
                 self.assert_refused_cleanly(result, "refs/heads/" + branch)
                 self.assertIn(hit + ": private value", result.stderr)
 
+    def test_pre_push_public_origin_refuses_wrong_root(self):
+        self.commit("clean.md", "nothing private here\n")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        zero = "0" * 40
+        hook = str(self.repo / "scripts/hooks/pre-push")
+        result = subprocess.run(
+            [hook, "origin", "https://github.com/shannon0321/jarvis.git"],
+            input=f"refs/heads/topic {head} refs/heads/main {zero}\n",
+            cwd=self.repo, env=self.env, capture_output=True, text=True,
+        )
+        self.assert_refused_cleanly(result, "refs/heads/main")
+        self.assertIn("4aafe82d92435bf2756f73f43196d13c24a00fb7", result.stderr)
+
     def test_range_with_unrelated_ends_scans_the_whole_head(self):
         self.orphan("shots", "a clean picture\n", message="clean")
         self.assertEqual(self.scan("--range", "HEAD..shots").returncode, 0)

@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 const maxSupervisionBatchMinutes = supervision.MaxBatchMinutes
@@ -24,6 +24,27 @@ func (p superviseTimings) routineCooldown() time.Duration {
 	return supervision.RoutineCooldown(p.cooldown, superviseRoutineCooldown, p.urgent, p.every)
 }
 
+// leaderSpacing is how long routine news waits after the last message to a supervisor Agent of several to-dos, so that
+// their stops make one turn of it, not one each.
+const leaderSpacing = 3 * time.Minute
+
+// LeaderWaits: while the supervisor Agent's turn runs, which could not take the news up anyway, and within leaderSpacing
+// of its last message. Never longer than a conversation's cooldown.
+func (r *digestRun) LeaderWaits(ctx context.Context, to supervision.LeaderTarget, since, now time.Time) bool {
+	s, most := r.s, r.s.superviseTimings().routineCooldown()
+	if now.Sub(since) >= most {
+		return false
+	}
+	if row, ok := s.session(ctx, to.Machine, to.Session); ok && row.Status == proto.StatusWorking {
+		return true
+	}
+	ref := leaderRef(to.Machine, to.Session)
+	s.supervise.mu.Lock()
+	told := s.supervise.Told[ref]
+	s.supervise.mu.Unlock()
+	return now.Sub(told) < min(leaderSpacing, most) && len(s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })) > 1
+}
+
 func supervisionBatchMinutesOf(v Settings) int {
 	return supervision.BatchMinutes(v.SupervisionBatchMinutes)
 }
@@ -31,8 +52,7 @@ func supervisionBatchMinutesOf(v Settings) int {
 // directReview determines the lifetime of a Main-reviewed park.
 func (s *Service) directReview(t Todo) bool {
 	_, attached := todoSupervisorAgent(t)
-	return t.Supervision != nil && !attached && !s.agentSupervised(t) &&
-		(t.Supervision.SupervisorSource == autosupervise.Explicit || !wantsSupervisor(t))
+	return t.Supervision != nil && !attached && !s.agentSupervised(t) && s.seatOf(t) == ""
 }
 
 // supervisionBatchImmediate bypasses the optional per-recipient batch and the routine cooldown (taskleader.BatchImmediate).
@@ -78,7 +98,7 @@ func (s *Service) setSupervisionBatchMinutes(ctx context.Context, raw json.RawMe
 
 func queueTiming(p superviseTimings, batch time.Duration) supervision.QueueTiming[superviseSignal] {
 	return supervision.QueueTiming[superviseSignal]{
-		Batch: batch, Cooldown: p.routineCooldown(), Immediate: supervisionBatchImmediate,
+		Batch: batch, Cooldown: p.routineCooldown(), Recheck: p.gather, Immediate: supervisionBatchImmediate,
 		Due: func(g superviseSignal, hold time.Time) time.Time {
 			gather := supervision.Signal(g).Window(p.gather, p.completion)
 			return g.descriptor().DueAt(g.At, g.NotBefore, hold, gather)

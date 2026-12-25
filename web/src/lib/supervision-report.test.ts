@@ -96,6 +96,9 @@ it("uses the transcript item's origin before selecting the worker digest layout"
 
 const supervise = (body: string, ids = ["todo_example"]) =>
   formatPersonaEnvelope({ v: 1, id: "example", channel: "supervision", kind: "supervise", todo_ids: ids }, body);
+/** The server's own sample of a message, and what is read out of it. */
+const sample = (name: string) => readFileSync(new URL(`../../../server/internal/assistant/testdata/prompts/${name}.golden`, import.meta.url), "utf8");
+const golden = (name: string) => supervisionReport(sample(name));
 const PROTOCOL = /Cut to fit|spec_rev|Evidence ref|independent checks|Recheck missing|Needs verification|How to handle|source=|session_id|persona-|supervision message from|omitted \d+ chars|\(\+\d+ more\)|What the Agent said/u;
 
 describe("the lines a report carries for the model that reads it", () => {
@@ -149,19 +152,19 @@ describe("the lines a report carries for the model that reads it", () => {
   });
 
   it.each([
-    ["worker_stopped", "the worker ended its turn; on box session_id=internal", "它停下来了"],
-    ["worker_fault", "the worker could not continue (turn_error) (The model request failed.); on box session_id=internal", "异常告警 · The model request failed."],
-    ["check_due", "the check you set is due (Is the import over?); since your last look 25m ago: no transcript progress; on box session_id=internal", "定时复查 · Is the import over?"],
-    ["check_due", "the check you set is due again, unchanged since the last 3 notices; since your last look 25m ago: 4 new transcript entries; on box session_id=internal", "定时复查"],
+    ["worker_stopped", "the worker ended its turn; on box session_id=internal", undefined],
+    ["worker_fault", "the worker could not continue (turn_error) (The model request failed.); on box session_id=internal", "The model request failed."],
+    ["check_due", "the check you set is due (Is the import over?); since your last look 25m ago: no transcript progress; on box session_id=internal", "Is the import over?"],
+    ["check_due", "the check you set is due again, unchanged since the last 3 notices; since your last look 25m ago: 4 new transcript entries; on box session_id=internal", undefined],
     // a detail of several lines closes its bracket on the last one
-    ["worker_fault", "the worker could not continue (turn_error) (The request was refused (see the notes).\n   Try again later.); on box session_id=internal", "异常告警 · The request was refused (see the notes)."],
-    ["worker_stopped", "the worker reported completion; on box session_id=internal", "它停下来了"],
-    ["ready_for_main_closeout", "checks passed, still open for Main to decide (all three hold)", "复核通过 · all three hold"],
-    ["parent_closeout", "the child to-dos are completeAll 2 part_of child to-dos are now done.; on box session_id=internal", "子任务完成"],
+    ["worker_fault", "the worker could not continue (turn_error) (The request was refused (see the notes).\n   Try again later.); on box session_id=internal", "The request was refused (see the notes)."],
+    ["worker_stopped", "the worker reported completion; on box session_id=internal", undefined],
+    ["ready_for_main_closeout", "checks passed, still open for Main to decide (all three hold)", "all three hold"],
+    ["parent_closeout", "the child to-dos are completeAll 2 part_of child to-dos are now done.; on box session_id=internal", undefined],
     ["report", "stuck; on box session_id=internal", "stuck"],
-    ["worker_input", "the worker needs input (blocked); on box session_id=internal", "请求输入"],
+    ["worker_input", "the worker needs input (blocked); on box session_id=internal", undefined],
     ["report", "blocked: the key is missing; on box session_id=internal", "blocked: the key is missing"],
-  ])("says why %s woke Main when the Agent said nothing", (signal, reason, summary) => {
+  ])("reads out of %s only what its line does not say: %s", (signal, reason, summary) => {
     const notice = supervise(`1. Task “Ship” (todo_example, signal=${signal}): ${reason}\n   Acceptance criteria: not recorded\n\nHow to handle this signal:\n- \`${signal}\`: act.\n`);
     expect(supervisionReport(notice)).toEqual([{ todo: "todo_example", title: "Ship", state: /blocked|stuck/u.test(reason) ? "report_blocked" : signal, summary }]);
   });
@@ -169,14 +172,14 @@ describe("the lines a report carries for the model that reads it", () => {
   it("goes by the signal that asks for the most where a task has several, in whatever order they come", () => {
     const LINES = { check_due: "the check you set is due (Is it over?)", worker_input: "the worker needs input (blocked); on box session_id=internal", worker_fault: "the worker could not continue (turn_error) (Refused.)", worker_stopped: "the worker ended its turn" };
     const both = (...signals: (keyof typeof LINES)[]) => { const [{ state, summary }] = supervisionReport(supervise(`1. Task “Ship” (todo_example, signals=${signals.join(", ")})\n${signals.map((signal) => `   - ${signal}: ${LINES[signal]}`).join("\n")}\n`)); return [state, summary]; };
-    for (const order of [["worker_stopped", "worker_input"], ["worker_input", "worker_stopped"]] as const) expect(both(...order)).toEqual(["report_blocked", "请求输入"]);
-    for (const order of [["check_due", "worker_fault"], ["worker_fault", "check_due"]] as const) expect(both(...order)).toEqual(["worker_fault", "异常告警 · Refused."]);
-    expect(both("check_due", "worker_stopped")).toEqual(["check_due", "定时复查 · Is it over?"]);
+    for (const order of [["worker_stopped", "worker_input"], ["worker_input", "worker_stopped"]] as const) expect(both(...order)).toEqual(["report_blocked", undefined]);
+    for (const order of [["check_due", "worker_fault"], ["worker_fault", "check_due"]] as const) expect(both(...order)).toEqual(["worker_fault", "Refused."]);
+    expect(both("check_due", "worker_stopped")).toEqual(["check_due", "Is it over?"]);
     // most headings end in a link to the task, which is no signal
     const linked = supervisionReport(supervise(`1. Task “Ship” (todo_example, signal=worker_input, link https://example.com/todos/todo_example): ${LINES.worker_input}\n`));
-    expect(linked).toMatchObject([{ state: "report_blocked", summary: "请求输入" }]);
+    expect(linked).toEqual([{ todo: "todo_example", title: "Ship", state: "report_blocked" }]);
     const several = supervisionReport(supervise(`1. Task “Ship” (todo_example, signals=worker_stopped, worker_fault, link https://example.com/todos/todo_example)\n   - worker_stopped: ${LINES.worker_stopped}\n   - worker_fault: ${LINES.worker_fault}\n`));
-    expect(several).toMatchObject([{ state: "worker_fault", summary: "异常告警 · Refused." }]);
+    expect(several).toMatchObject([{ state: "worker_fault", summary: "Refused." }]);
   });
 
   it("reads each task of a batch by itself, and nothing from a message with no task in it", () => {
@@ -184,21 +187,37 @@ describe("the lines a report carries for the model that reads it", () => {
       "2. Worker to-do “Second” (todo_b, signal=worker_input): the worker needs input\n   Its evidence:\n   - log\n", ["todo_a", "todo_b"]);
     expect(supervisionReport(batch)).toEqual([
       { todo: "todo_a", title: "First", state: "worker_stopped", summary: "done", criteria: [{ number: 1, state: "met", claimed: true }] },
-      { todo: "todo_b", title: "Second", state: "worker_input", summary: "请求输入", evidence: ["log"] }]);
+      { todo: "todo_b", title: "Second", state: "worker_input", evidence: ["log"] }]);
     expect(supervisionReport(supervise("Needs verification: #1\nHow to handle this signal:\n- act"))).toEqual([{ todo: "todo_example" }]);
   });
 
   it("tells how a closed to-do ended, as the server's own messages put it, without the call and the ids in them", () => {
-    const golden = (name: string) => supervisionReport(readFileSync(new URL(`../../../server/internal/assistant/testdata/prompts/supervise.${name}.golden`, import.meta.url), "utf8"))[0];
-    expect(golden("accepted")).toMatchObject({ state: "accepted", summary: "督办 Agent 验收通过\nhttps://github.com/o/r/pull/9" });
-    expect(golden("cannot")).toMatchObject({ state: "cannot", summary: "the repository is archived" });
-    expect(golden("cancelled")).toMatchObject({ state: "cancelled", summary: "the repository is archived" });
+    expect(golden("supervise.accepted")).toMatchObject([{ state: "accepted", summary: "督办 Agent 验收通过\nhttps://github.com/o/r/pull/9" }]);
+    expect(golden("supervise.cannot")).toMatchObject([{ state: "cannot", summary: "the repository is archived" }]);
+    expect(golden("supervise.cancelled")).toMatchObject([{ state: "cancelled", summary: "the repository is archived" }]);
     const ended = (text: string) => { const [{ state, summary }] = supervisionReport(supervise(`1. Task “Ship” (todo_example, signal=accepted): (${text})\n`)); return [state, summary]; };
     expect(ended('Accepted by its supervisor Agent s2; PR https://example.com/pull/9 (merged); all three hold; todo_get(id="todo_example")')).toEqual(["accepted", "督办 Agent 验收通过 · all three hold\nhttps://example.com/pull/9"]);
     expect(ended('Accepted by the hub; todo_get(id="todo_example")')).toEqual(["accepted", undefined]);
     expect(ended('Accepted by roll-up; PR https://example.com/pull/9')).toEqual(["accepted", "https://example.com/pull/9"]);
     expect(ended('Cancelled, not done; todo_get(id="todo_example")')).toEqual(["cancelled", undefined]);
     expect(ended('Accepted by its supervisor Agent s2; PR merged; verified live; todo_get(id="todo_example")')).toEqual(["accepted", "督办 Agent 验收通过 · PR merged; verified live"]);
+  });
+
+  it("reads the question a card asks, in Main's message and in a supervisor Agent's, without the card's ids", () => {
+    expect(golden("supervise.worker_input").map(({ summary }) => summary)).toEqual(["Which branch should I use?",
+      "Only the owner can decide whether the announcement will be public. Which audience should I prepare it for?"]);
+    const lead = supervise("1. Worker to-do “Ship” (todo_example, signals=worker_stopped, worker_input)\n   - worker_stopped: the worker ended its turn\n   - worker_input: the worker needs input\n" +
+      "   Questions waiting for your decision:\n   - ix_1: Which branch?\n   - ix_2: Which colour?\n   Specification updated (rev 2 → 4): Main updated this to-do's goal.\n");
+    expect(supervisionReport(lead)).toEqual([{ todo: "todo_example", title: "Ship", state: "worker_input", summary: "Which branch?\nWhich colour?" }]);
+  });
+
+  it("reads the tasks a supervisor Agent starts with, whatever is said of where each stands, and takes nobody's words for it", () => {
+    const role = '<persona-context kind="conversation-role">\nSupervise this to-do.\n</persona-context>\n\n', first = sample("task_supervisor_attached");
+    const example = { todo: "todo_example1", title: "Example task", state: "assigned", summary: "1. The change is merged\n2. The checks pass" };
+    expect(supervisionReport(role + first)).toEqual([example, { todo: "todo_example2", title: "Another task", state: "assigned" }]);
+    const standing = first.replace("these to-dos:", "these to-dos. What was told before is not told again:").replace('" on box', ' of "two"" on box: its Agent reported 14:12: "done", next check 14:50');
+    expect(supervisionReport(role + standing)[0]).toEqual({ ...example, title: 'Example task of "two"' });
+    for (const words of [first, `<persona-context kind="message-source">{"author":"user"}</persona-context>\n${role}${first}`]) expect(supervisionReport(words), words.slice(0, 40)).toEqual([]);
   });
 
   it("drops protocol lines from a report that is only words, and says when it cuts a long one", () => {

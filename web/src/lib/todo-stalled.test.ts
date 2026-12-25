@@ -1,10 +1,10 @@
 // Pillar 4 (zero silent stalls): the to-do UI tells three situations apart that used to read alike — a task legitimately
-// parked on something outside (blue, Waiting on external), a running task whose supervisor only set its next check
+// parked on something outside (blue, Waiting), a running task whose supervisor only set its next check
 // (plain Working, never parked), and a task the hub found stalled (red, Lost contact / Stalled, ahead of any park). An
 // interrupted Agent its owner can continue is never hidden by a park. The data is made up.
 import { afterAll, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { parkedLine, type Supervision } from "./supervision";
+import type { Supervision } from "./supervision";
 import { placeOf } from "./todo-place";
 import { stalledLine, TODO_STATUS_INFO, todoLook, todoStatus, type Todo } from "./todos";
 import { todoView } from "../test-support/todo-view";
@@ -30,7 +30,6 @@ function read(todo: Todo) {
     look: todoLook(todo, status),
     zone: placeOf(todo, NOW).zone,
     stalled: stalledLine(todo, status),
-    parked: parkedLine(todo),
   };
 }
 
@@ -55,7 +54,6 @@ describe("a to-do the hub found stalled", () => {
     expect(got.status).toBe("follow_up");
     expect(got.look).toEqual({ label: "已失联", tone: "red" });
     expect(got.stalled).toEqual({ lead: "已失联", reason: "执行 Agent 离线了" });
-    expect(got.parked).toBeUndefined();
   });
 
   it("says Lost contact when its worker or supervisor dropped out, Stalled when nothing picked it up", () => {
@@ -87,16 +85,15 @@ describe("a to-do the hub found stalled", () => {
 
 describe("a legitimately parked to-do", () => {
   const gate = { summary: "The design team has to approve the icons", until: "2026-12-11T09:00:00Z" };
-  it("reads Waiting on external in blue, in the Parked zone with its park's line", () => {
+  it("reads Waiting in blue, in the Parked zone", () => {
     const got = read(task({ supervision: park("external_event"), view: todoView("parked", { gate }) }));
     expect(got.status).toBe("follow_up");
-    expect(got.look).toEqual({ label: "等外部", tone: "blue" });
+    expect(got.look).toEqual({ label: "等待中", tone: "blue" });
     expect(got.zone).toBe("parked");
-    expect(got.parked).toContain("The design team has to approve the icons");
     expect(got.stalled).toBeUndefined();
   });
 
-  it("keeps Parked for one that waits only for a date, still blue", () => {
+  it("is the same word for one that waits only for a date", () => {
     const got = read(task({ supervision: park("date"), view: todoView("parked", { gate }) }));
     expect([got.look, got.zone]).toEqual([{ label: "等待中", tone: "blue" }, "parked"]);
   });
@@ -109,16 +106,15 @@ describe("a running to-do whose supervisor set its next check", () => {
     expect(got.status).toBe("working");
     expect(got.look).toEqual({ label: TODO_STATUS_INFO.working.label, tone: TODO_STATUS_INFO.working.tone });
     expect(got.zone).toBe("active");
-    expect(got.parked).toBeUndefined();
     expect(got.stalled).toBeUndefined();
   });
 });
 
 describe("the English words", () => {
-  it("say Lost contact, Stalled and Waiting on external", async () => {
+  it("say Lost contact, Stalled and Waiting", async () => {
     await initI18n("en");
     expect(stalledLine(task({ stalled: { reason: "worker_interrupted" } }))).toEqual({ lead: "Lost contact", reason: "its Agent was interrupted" });
     expect(stalledLine(task({ stalled: { reason: "no_worker" } }))).toEqual({ lead: "Stalled", reason: "no Agent is on it" });
-    expect(todoLook(task({ supervision: park() }), "follow_up").label).toBe("Waiting on something external");
+    expect(todoLook(task({ supervision: park() }), "follow_up").label).toBe("Waiting");
   });
 });

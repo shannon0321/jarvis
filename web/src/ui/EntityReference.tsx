@@ -18,6 +18,7 @@ import { useLinkManager } from "../lib/manager-choice";
 import { cx } from "./atoms";
 import { lazyOverlay } from "./LazyOverlay";
 import { copyInlineCode } from "./ReplyBlocks";
+import { Mark } from "./WorkMark";
 
 // Loaded strictly on click (never idle: true) so first-screen & idle budgets stay minimal.
 const LazyEntityReferenceOverlay = lazyOverlay(() =>
@@ -190,6 +191,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
     live.machineName,
     live.archived ? t("ui-entityref.archived") : undefined,
     live.statusLabel,
+    live.why,
     !resolvedTitle ? live.hint : undefined,
   ].filter(Boolean);
   const nativeTitle = summaryParts.join(" · ");
@@ -223,7 +225,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
           busy && "opacity-70",
         )}
       >
-        {live.tone && (
+        {live.mark ? <span className="self-center"><Mark state={live.mark} inline calm /></span> : live.tone && (
           <span
             aria-hidden
             data-entity-dot={live.tone}
@@ -276,7 +278,9 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
               <>
                 <span aria-hidden>·</span>
                 <span className="inline-flex items-center gap-1 text-tooltip-fg" data-entity-tooltip-status>
-                  {live.tone && <span aria-hidden className={cx("size-1.5 rounded-full", DOT_CLASS[live.tone])} />}
+                  {/* the card is dark in both themes, and its marks are those of the dark one */}
+                  {live.mark ? <span className="dark"><Mark state={live.mark} inline calm /></span>
+                    : live.tone && <span aria-hidden className={cx("dark size-1.5 rounded-full", DOT_CLASS[live.tone])} />}
                   {live.statusLabel}
                 </span>
               </>
@@ -291,6 +295,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
               {live.hint}
             </span>
           ) : null}
+          {live.why && <span className="text-tooltip-muted [overflow-wrap:anywhere]" data-entity-tooltip-why>{live.why}</span>}
           <span className="font-mono text-submeta text-tooltip-muted [overflow-wrap:anywhere]" data-entity-tooltip-id>
             {fullId}
           </span>

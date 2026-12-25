@@ -157,6 +157,9 @@ func (s *Service) newContinuity() (*continuity.Domain, *continuity.Memory) {
 			s.todoReads.Compacted(ctx, marks, key(r))
 		},
 		func(ctx context.Context, r continuity.Reader) { s.ruleFiles.ContextLost(ctx, r.Session) },
+		func(ctx context.Context, r continuity.Reader) {
+			s.knowledge.Forget(ctx, s.sessionKey(r.Machine, r.Session))
+		},
 		func(_ context.Context, r continuity.Reader) { // a new context can take a new ranking of its tools
 			if s.toolUse != nil {
 				s.toolUse.ReleaseSession(r.Session)

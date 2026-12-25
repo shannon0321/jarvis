@@ -1,17 +1,18 @@
 import { formatDate, t } from "../../i18n";
 import { duration } from "../../lib/format";
 import { safeHref } from "../../lib/peer-a2a";
+import { stateName } from "../../lib/state-labels";
 import type { TodoPlace } from "../../lib/todo-place";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Tag } from "../assistant/parts";
 
-/** What a wait outside says, the same in the row and on the page: its tag (the producer's label, else the kernel's own
- *  word for a delivery or a wait), what ends it, who holds it, how long it has lasted and its link. The words are drawn
+/** What a wait outside says, the same in the row and on the page: its tag (the producer's label, else the state's own
+ *  word), what ends it, who holds it, how long it has lasted and its link. The words are drawn
  *  as the producer wrote them; nothing here picks a word or an icon by them. */
 function gateParts(place: TodoPlace) {
   const gate = place.gate ?? {};
-  const label = gate.label?.trim() || t("todos.gate_waiting");
+  const label = gate.label?.trim() || stateName("waiting");
   const summary = gate.summary?.trim() ?? "";
   return { label, summary, actor: gate.actor?.trim() ?? "", href: safeHref(gate.link), until: gate.until, watched: gate.watched };
 }

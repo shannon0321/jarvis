@@ -65,7 +65,7 @@ func (m *Manager) SignInstalled(ctx context.Context) bool {
 		return false
 	}
 	exe, err := filepath.EvalSymlinks(m.Executable())
-	if err != nil || updatePending(exe) || m.signer.Meets(ctx, exe) {
+	if err != nil || updatePending(exe) || m.signer.Meets(ctx, exe) || m.signer.Keeps(ctx, exe) {
 		return false
 	}
 	signed, err := m.signInstalledLocked(ctx, exe)

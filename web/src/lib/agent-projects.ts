@@ -6,6 +6,7 @@ import { repositoryOfTree } from "./format";
 import { folderAbove, projectFolder, projectName } from "./session-place";
 import type { Session } from "./types";
 import { usageLimitAgent } from "./usage-limit";
+import { moves } from "./waits";
 import { directoryKey } from "./workspace-directory";
 
 const firstSeen = new Map<string, number>();
@@ -45,18 +46,19 @@ export function projectKeys(sessions: readonly Session[]): (s: Session) => strin
   return (s) => { const { folder, named } = placedAt(s); return folder || (known.get(named) ?? named); };
 }
 
-/** Whether an Agent is under way: it works, asks or starts, or goes on by itself once its usage limit lets it. `away`: its computer
+/** Whether an Agent is under way: it works, asks or starts, or goes on by itself once what it waits for is there. `away`: its computer
  *  is out of reach, and what it was doing there says nothing of now. */
 export function underWay(s: Session, now: number, away = false): boolean {
   const state = sessionListState(s);
-  return !away && (state === "needs_you" || state === "working" || Boolean(s.starting)) || usageLimitAgent(s, now);
+  return !away && (state === "needs_you" || state === "working" || Boolean(s.starting || s.wait) || moves(s)) || usageLimitAgent(s, now);
 }
 
 const DAY_MS = 86_400_000;
-/** Whether an Agent stands in the list by itself: it is under way or pinned, or it did something within the last day. Finished and
- *  never opened is no reason: most Agents were started by the assistant, and it has told what came of them. */
+/** Whether an Agent stands in the list by itself: it is under way or pinned, has a task that is open, also one that waits, or did
+ *  something within the last day. Finished and never opened is no reason: most Agents were started by the assistant, and it has told
+ *  what came of them. */
 export const inSight = (s: Session, pins: AgentPins, now: number, away = false): boolean =>
-  underWay(s, now, away) || pins.sessions.includes(agentKey(s)) || now - Date.parse(s.updated_at ?? "") < DAY_MS;
+  underWay(s, now, away) || Boolean(s.todo) || pins.sessions.includes(agentKey(s)) || now - Date.parse(s.updated_at ?? "") < DAY_MS;
 
 /** The Agents (`agentKey`) that stand in the list: everybody with a reason to. `before`: who stood there. While somebody is at the
  *  list nobody goes (`watched`), and one that is on the screen under an opened line (`unfolded`) stays under the pointer. */

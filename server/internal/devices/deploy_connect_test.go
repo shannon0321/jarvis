@@ -14,14 +14,15 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/deployment"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/update/updatetest"
 )
 
-// A machine that comes back on another node build is sent this hub's build (deploy.go updateOnConnect): scripts/deploy
-// deploys and restarts the hub as a plain start, so the manager's only redeploy (after a hub self-update) never ran
-// and a machine that was asleep then stayed on the old node, only logging the mismatch (#2986).
+// A machine that comes back on another node build is sent this hub's build by the automatic update once the build has
+// stood (rollout.go): scripts/deploy deploys and restarts the hub as a plain start, so a redeploy only after a hub
+// self-update never ran and a machine that was asleep then stayed on the old node (#2986).
 
 // buildNode is a node over a dial that reports a build other than the hub's; it answers what the manager asks when a
 // machine connects and counts what an update asks (the link's node.update.* protocol).
@@ -118,15 +119,17 @@ func sshCalls(t *testing.T, calls string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-// A machine that connects on another build is sent the hub's node, and the outcome is kept so the same build is not
-// sent again on every reconnect.
+// A machine that connects on another build is sent the hub's node. A failure stops the automatic update, so the same
+// build is not sent again on every reconnect.
 func TestMachineBackOnAnotherBuildGetsTheHubsNode(t *testing.T) {
+	hubNodeBinary(t, "linux", "amd64", "hub-build") // built before PATH holds nothing but the fake ssh
 	calls := fakeSSH(t)
-	hubNodeBinary(t, "linux", "amd64", "hub-build")
 	d := newTestDevices(t)
 	d.cfg.HubVersion = "hub-build"
 	d.cfg.AutoUpdateNodes = true
-	n := &buildNode{info: proto.NodeInfo{Hostname: "laptop", OS: "linux", Arch: "amd64", Version: "old-build", NodeUpdate: true}}
+	soaked(t, d)
+	n := &buildNode{info: proto.NodeInfo{Hostname: "laptop", OS: "linux", Arch: "amd64", Version: "old-build",
+		Protocol: nodeproto.Version, ProtocolMin: nodeproto.MinManagerVersion, Capabilities: nodeproto.Announced}}
 	m := connectMachine(t, d, MachineConfig{ID: "laptop", Name: "laptop", Kind: "ssh", SSHHost: "laptop.invalid"}, n)
 	if s := m.snapshot(); !s.NodeMismatch {
 		t.Fatalf("connected on another build, no mismatch shown: %+v", s)
@@ -142,6 +145,7 @@ func TestMachineBackOnAnotherBuildGetsTheHubsNode(t *testing.T) {
 	}
 
 	// Back again (the machine was still not reachable, nothing installed): the same build is not pushed a second time.
+	eventually(t, 5*time.Second, "the update stopped at it", func() bool { return rolloutStep(t, d) != "" })
 	m.reconnect()
 	eventually(t, 5*time.Second, "connected again", func() bool { return n.seen("sessions.list") > 1 })
 	time.Sleep(300 * time.Millisecond)
@@ -156,6 +160,7 @@ func TestLinkedMachineBackOnAnotherBuildGetsTheHubsNode(t *testing.T) {
 	d := newTestDevices(t)
 	d.cfg.HubVersion = "hub-build"
 	d.cfg.AutoUpdateNodes = true
+	soaked(t, d)
 	n := &buildNode{
 		info: proto.NodeInfo{Hostname: "box", OS: "linux", Arch: "amd64", Version: "old-build", NodeUpdate: true},
 	}

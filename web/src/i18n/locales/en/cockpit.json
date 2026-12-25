@@ -17,8 +17,6 @@
   "anchor_dispatch": "Dispatched",
   "subtask_path": "{parent} › {title}",
   "subtasks_done": "{count} done",
-  "prerequisite": "Waiting for prerequisite: {title}",
-  "prerequisites": "Waiting for {title} and others ({count} total)",
   "prerequisite_ended": "Prerequisite ended: {title} · Main chat is handling it",
   "back_to_task": "Back to {title}",
   "arrange": "Ask Main chat to arrange this",
@@ -40,7 +38,6 @@
   "delivery": "Delivery",
   "nudge": "Time to chase",
   "recover_hand": "Hand to Main chat",
-  "time_left": "{duration} left",
   "tomorrow_at": "Tomorrow {time}",
   "rail_fold": "Fold the task rail",
   "superseded": "Superseded",
@@ -86,13 +83,10 @@
   "baton_main_closes": "Main chat is closing it",
   "baton_agent_to_check": "The supervisor is to check it",
   "baton_agent_checks": "The supervisor is checking round {round}",
-  "baton_waits_on": "Waits for {who}",
-  "baton_waits_for": "Waits for {who}: {what}",
   "parts_live": "{count} at work",
   "parts_at": "{count} at work",
   "parts_done": "{count} done",
   "parts_needs": "{count} for you",
   "parts_failed": "{count} failed",
-  "parts_waiting": "{count} waiting",
-  "parts_next": "{count} not begun"
+  "parts_waiting": "{count} waiting"
 }

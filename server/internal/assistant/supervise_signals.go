@@ -757,6 +757,7 @@ func (s *Service) superviseLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		s.rehomeLeaderlessWorkers(ctx) // a worker whose leader's task closed is rehomed even with no signal of its own
+		s.reseat(ctx, "", "")          // every open to-do is supervised by whom it is to be (supervise_leader.go)
 		s.handOverFormerMainTasks(ctx) // what a replaced main conversation still holds goes to the main one (main_handover.go)
 		s.superviseWatch(ctx, time.Now())
 		s.escalateHeldAsks(time.Now())
@@ -889,12 +890,14 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	f.Unlisted = !gone && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
 		return bound(a) && (s.listIn(ctx, lists, a.MachineID).unlisted || finding && connectedJustNow(s.devs.ConnectedAt(a.MachineID), now))
 	})
+	hasParts := !slices.ContainsFunc(t.Agents, bound) && s.hasOpenParts(t.ID)
+	f.ExternalWait = hasParts
 	if v != nil {
 		park := v.Parking()
 		f.OwnerWait = v.WaitsOnPeople(t)
-		f.ExternalWait = park != nil && park.WaitingOn != parkDate || t.Holds.Outside || s.awaitingPrerequisites(ctx, t) ||
+		f.ExternalWait = hasParts || park != nil && park.WaitingOn != parkDate || t.Holds.Outside || s.awaitingPrerequisites(ctx, t) ||
 			f.Live == 0 && s.requestStartQueued(ctx, t) // a date-only park is held to its check like any other
-		if f.NextCheckAt, f.NoEffect = v.NextCheckAt, supervision.TrailingNoEffect(v.Runs); park != nil && park.WaitingOn != parkDate {
+		if f.NextCheckAt, f.NoEffect = v.NextCheckAt, supervision.TrailingNoEffect(v.Runs); !hasParts && park != nil && park.WaitingOn != parkDate {
 			f.WaitUntil = park.Until
 		}
 		s.supervise.mu.Lock()
@@ -907,6 +910,9 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	if machine, lead, ok := parseLeaderRef(supervisor); ok { // a supervisor Agent, wherever its own row is
 		on := s.listIn(ctx, lists, machine)
 		f.SupervisorLive = on.unlisted || supervision.SupervisorAlive(on.list, lead)
+		if !on.unlisted && supervision.SupervisorWorking(on.list, lead) {
+			f.Busy = true
+		}
 	}
 	was, shown := s.supervise.stalls.Of(t.ID)
 	st, act := s.supervise.stalls.Observe(t.ID, f)
@@ -927,6 +933,20 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		g.To, g.SupervisorUp, g.Key = s.closeoutTarget(ctx, t), true, "task-"+g.Key // high-priority line to owner or Main
 		s.signal(g)
 	}
+}
+
+// hasOpenParts reports whether parent to-do id has open child parts tracking its work (excluding ask and
+// outside-decision helper to-dos). Each open part runs through stallWatch on its own, so a parent goal that only
+// groups parts (and seats a supervisor Agent without direct workers of its own) is not flagged task_stalled.
+func (s *Service) hasOpenParts(id string) bool {
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	for _, t := range todoRead.Entries() {
+		if t.PartOf == id && t.ID != id && t.InPlay() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 // finishedExits are the done reports of t's workers whose process is gone since (offline, interrupted or no longer

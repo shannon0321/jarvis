@@ -62,12 +62,8 @@ type ConversationRoute struct {
 }
 
 // ResolveNewTaskSupervisor assigns the initial supervisor conversation for a task created by self.
-// Live non-main conversations own the tasks they create unless a request's Supervisor Agent adopts them
-// or the conversation reports quietly instead of supervising.
-func ResolveNewTaskSupervisor(self, main, requestSup string, selfLive, isReporter bool) (supervisor, source string) {
-	if requestSup != "" {
-		return requestSup, ""
-	}
+// Live non-main conversations own the tasks they create unless the conversation reports quietly instead of supervising.
+func ResolveNewTaskSupervisor(self, main string, selfLive, isReporter bool) (supervisor, source string) {
 	if isReporter {
 		return "", ""
 	}

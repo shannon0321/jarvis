@@ -2640,6 +2640,32 @@
       ],
       "type": "object"
     },
+    "SessionWaitWire": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "more": {
+          "type": "integer"
+        },
+        "since": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "SessionWire": {
       "properties": {
         "activity": {
@@ -3138,6 +3164,9 @@
         },
         "updated_at": {
           "type": "string"
+        },
+        "wait": {
+          "$ref": "#/$defs/SessionWaitWire"
         },
         "woke_by_task": {
           "type": "boolean"

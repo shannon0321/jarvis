@@ -257,3 +257,81 @@ func TestNativeRuntimeAgySummaryPropagatesTranscriptTurnError(t *testing.T) {
 		t.Fatalf("native runtime Apply(pane=false) TurnError = %q, want 503 Service Unavailable", s.TurnError)
 	}
 }
+
+func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
+	t.Parallel()
+	const turn1 = "" +
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-25T10:00:00Z","content":"Check"}` + "\n" +
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-25T10:00:01Z","model":"gemini-4-neon-xhigh","content":"Turn 1 done.","input_tokens":10000,"cache_read_tokens":40000,"output_tokens":200}` + "\n"
+	steps, _ := parseAgySteps([]byte(turn1), agyTestID)
+	proj := mapAgySteps(steps, time.Time{}, nil)
+
+	liveAt := time.Date(2026, 12, 25, 10, 0, 5, 0, time.UTC)
+	s := proto.Session{
+		SessionID:     "agy-1",
+		Agent:         "agy",
+		Status:        proto.StatusWorking,
+		ContextTokens: 120_000,
+		ContextWindow: 1_000_000,
+		Activity:      "在跑测试",
+		ActivityAt:    &liveAt,
+		UpdatedAt:     liveAt,
+	}
+	proj.ApplyWithPolicy(&s, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	if s.ContextTokens != 120_000 || s.Facets.Context.Used != 120_000 ||
+		s.Facets.ContextTelemetry.UsedTokens == nil || *s.Facets.ContextTelemetry.UsedTokens != 120_000 {
+		t.Fatalf("lagging disk export regressed live context: tokens=%d meter=%+v tel=%+v",
+			s.ContextTokens, s.Facets.Context, s.Facets.ContextTelemetry)
+	}
+	if s.Facets.Context.InputTokens != nil || s.Facets.ContextTelemetry.InputTokens != nil {
+		t.Fatalf("lagging disk export mixed stale request counters with live used tokens: %+v", s.Facets.ContextTelemetry)
+	}
+	if s.Activity != "在跑测试" || s.ActivityAt == nil || !s.ActivityAt.Equal(liveAt) {
+		t.Fatalf("lagging disk export wiped live activity: %q / %v", s.Activity, s.ActivityAt)
+	}
+
+	// Once disk catches up past the live reading, disk context and detailed request counters apply.
+	const turn2 = turn1 +
+		`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-25T10:00:04Z","content":"Next"}` + "\n" +
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-25T10:00:06Z","model":"gemini-4-neon-xhigh","content":"Turn 2 done.","input_tokens":30000,"cache_read_tokens":120000,"output_tokens":300}` + "\n"
+	steps2, _ := parseAgySteps([]byte(turn2), agyTestID)
+	proj2 := mapAgySteps(steps2, time.Time{}, nil)
+	proj2.ApplyWithPolicy(&s, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	if s.ContextTokens != 150_000 || s.Facets.Context.Used != 150_000 ||
+		s.Facets.ContextTelemetry.InputTokens == nil || *s.Facets.ContextTelemetry.InputTokens != 30_000 {
+		t.Fatalf("caught-up disk export did not apply: tokens=%d tel=%+v", s.ContextTokens, s.Facets.ContextTelemetry)
+	}
+	if s.Activity != "" || s.ActivityAt != nil {
+		t.Fatalf("caught-up disk export reply did not clear older activity: %q / %v", s.Activity, s.ActivityAt)
+	}
+
+	// After a disk CHECKPOINT, stale pre-compaction context drops to 0 while fresh post-compaction ACP usage is kept.
+	const compacted = "" +
+		`{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-25T10:00:00Z","content":"hi"}` + "\n" +
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-25T10:00:01Z","model":"gemini-4-neon-xhigh","content":"done","input_tokens":50000,"cache_read_tokens":450000,"output_tokens":300}` + "\n" +
+		`{"step_index":2,"type":"CHECKPOINT","created_at":"2026-12-25T10:00:02Z","input_tokens":3000,"cache_read_tokens":500000,"output_tokens":4000}` + "\n"
+	compSteps, _ := parseAgySteps([]byte(compacted), agyTestID)
+	compProj := mapAgySteps(compSteps, time.Time{}, nil)
+
+	stalePre := proto.Session{
+		SessionID:     "agy-2",
+		Status:        proto.StatusIdle,
+		ContextTokens: 500_000,
+		UpdatedAt:     time.Date(2026, 12, 25, 10, 0, 1, 0, time.UTC),
+	}
+	compProj.ApplyWithPolicy(&stalePre, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	if stalePre.ContextTokens != 0 {
+		t.Fatalf("stale pre-compaction context was not cleared after checkpoint: %d", stalePre.ContextTokens)
+	}
+
+	freshPost := proto.Session{
+		SessionID:     "agy-3",
+		Status:        proto.StatusWorking,
+		ContextTokens: 32_000,
+		UpdatedAt:     time.Date(2026, 12, 25, 10, 0, 4, 0, time.UTC),
+	}
+	compProj.ApplyWithPolicy(&freshPost, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	if freshPost.ContextTokens != 32_000 || freshPost.Facets.Context.Used != 32_000 {
+		t.Fatalf("post-compaction live ACP context regressed to %d", freshPost.ContextTokens)
+	}
+}

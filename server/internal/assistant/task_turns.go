@@ -1055,7 +1055,7 @@ func (s *Service) taskStartMissed(ctx context.Context, id string) bool {
 	if !ok || t.DoneAt != nil {
 		return false
 	}
-	s.taskWorks(ctx, t)
+	s.taskWorks(ctx, t, time.Now())
 	return true
 }
 

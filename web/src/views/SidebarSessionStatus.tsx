@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { awaitsReply, finishedUnopened, justFinished } from "../lib/agent-groups";
-import { backgroundWaiting } from "../lib/format";
+import type { AgentLook } from "../lib/agent-look";
 import { heldLaunchWorking, launchForSession } from "../lib/launch-handoff";
 import { runtimeIdentity } from "../lib/runtime-list";
 import { heldSeen } from "../lib/seen-outbox";
@@ -18,7 +18,6 @@ import { sessionAfterAnswer } from "../lib/session-answers";
 import { stateName } from "../lib/state-labels";
 import { useStore } from "../lib/store";
 import type { Session } from "../lib/types";
-import { usageLimitLabel } from "../lib/usage-limit";
 import { EndedMark, StatusMark } from "../ui/StatusMark";
 
 export function useSessionListRow(row: Session): Session {
@@ -62,9 +61,9 @@ export function useInterruptedLabel(session: Session, demoted: boolean): string 
   return taskDone ? stateName("ended_unexpectedly_done") : t("sidebar.interrupted_muted");
 }
 
-/** How an Agent stands, in one mark. `away`: its computer is out of reach. `alert` (useSessionAlertState): it ended by itself; that
- *  is said until it was looked at, and from then on nothing of how it ended. */
-export function SidebarSessionStatus({ session: s, away, alert }: { session: Session; away?: boolean; alert: SessionAlertState }) {
+/** How an Agent stands, in one mark. `look`: by itself and by its task (lib/agent-look.ts). `away`: its computer is out of reach. `alert`
+ *  (useSessionAlertState): it ended by itself; that is said until it was looked at, and from then on nothing of how it ended. */
+export function SidebarSessionStatus({ session: s, look, away, alert }: { session: Session; look: AgentLook["state"]; away?: boolean; alert: SessionAlertState }) {
   const state = sessionListState(s), needs = state === "needs_you";
   const ended = !needs && alert === "alert", told = !needs && alert === "interrupted";
   const taskDone = useStore((st) => ended && endedTaskDone(s, st.todos));
@@ -73,7 +72,6 @@ export function SidebarSessionStatus({ session: s, away, alert }: { session: Ses
   const unopened = useStore((st) => !told && finishedUnopened(s, st.mutes));
   if (away) return <><StatusMark state="offline" label={false} /><span className="sr-only">{t("sidebar.offline")}</span></>;
   if (ended) return <EndedMark taskDone={taskDone} />;
-  // a usage limit is a wait: its row says when it is over
-  const seen = told || Boolean(usageLimitLabel(s));
-  return <StatusMark state={seen && state === "unread" ? "idle" : state} awaiting={awaiting} finished={finished} unopened={unopened} waiting={backgroundWaiting(s)} />;
+  if (look === "waits" || look === "working") return <StatusMark state="working" waiting={look === "waits"} />;
+  return <StatusMark state={told && state === "unread" ? "idle" : state} awaiting={awaiting} finished={finished} unopened={unopened} />;
 }

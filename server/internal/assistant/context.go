@@ -58,6 +58,26 @@ func (s *Service) hookRecovery(ctx context.Context, p ContextParams) ContextResu
 	return out
 }
 
+// supervisorCompactRecovery returns the current ledger standings for a task supervisor Agent after natural CLI
+// compaction, reusing RenderTaskSupervisorAttached. Non-supervisor sessions receive an empty settled answer.
+func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, session, recoveryID string) ContextResult {
+	_, lead, ok := s.leaderTask(ctx, machine, session)
+	if !ok {
+		return ContextResult{RecoveryID: recoveryID}
+	}
+	ref := leaderRef(s.canonical(lead.MachineID), lead.SessionID)
+	list := s.openTodos(ctx, func(t *Todo) bool {
+		return t.Supervision != nil && t.Supervision.Supervisor == ref
+	})
+	if len(list) == 0 {
+		return ContextResult{RecoveryID: recoveryID}
+	}
+	return ContextResult{
+		RecoveryID: recoveryID,
+		Recovery:   prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)}),
+	}
+}
+
 // recovered is what conversation p.SessionID is given back after compaction p.RecoveryID beside taken bytes. Its id
 // without a text: nothing is owed. No id: it is owed still, for it could not be read.
 func (s *Service) recovered(ctx context.Context, p ContextParams, taken int) (out ContextResult) {

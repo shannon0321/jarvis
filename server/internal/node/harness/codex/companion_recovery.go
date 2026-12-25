@@ -359,6 +359,7 @@ func (r *Runtime) finishFailedRecovery(s *companionSession, rec *activeRecovery,
 		s.row.TurnError = rec.originalError
 		s.row.SetStartPhase("")
 		s.row.SetTurnPhase("", "")
+		s.toolsOver()
 		if strategy != assetrecovery.StrategyNone && rec.originalError != "" {
 			r.upsertLocked(s, -1, proto.Item{
 				TS:   r.cfg.Clock.Now().UTC(),

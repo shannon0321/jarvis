@@ -105,7 +105,7 @@ describe("跳到发起的这一步", () => {
     const found = await seekCall(() => openToCall(scope, "tu-bg"), page, async (f) => {
       fetched.push(f.id);
       await draw(items); // the fold's steps in its place
-    }, flush);
+    });
     expect(found).toBe(true);
     expect(fetched).toEqual(["fold:g"]);
     expect(host.querySelector('[data-tool-use="tu-bg"]'), "the call's row, its group opened").toBeTruthy();
@@ -113,6 +113,6 @@ describe("跳到发起的这一步", () => {
 
   it("says no once every fold is fetched and the call is still not there", async () => {
     await draw();
-    expect(await seekCall(() => openToCall(scope, "tu-nope"), items, async () => {}, flush)).toBe(false);
+    expect(await seekCall(() => openToCall(scope, "tu-nope"), items, async () => {})).toBe(false);
   });
 });

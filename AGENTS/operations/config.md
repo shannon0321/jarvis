@@ -28,7 +28,7 @@ One setting has one writer. When two places seem to hold the same thing, this is
 | Node-local third-party files | Claude / Codex / Antigravity / OMP `settings.json` | the user or those tools | Read by the node on that computer; the Agents settings page edits the allow-listed subset |
 | Node-local `launcher-environment.json` | Optional file beside the node's runtime socket | The computer's owner | Per-launcher environment and proxy overrides |
 | Node-local `app-server-launchers.json` | Optional file beside the node's runtime socket | The computer's owner | Extra launchers for CLIs that speak Codex's app-server protocol |
-| Node-local `node-signing.json` | the certificate a Mac's resident node signs its builds with | you, on that Mac | Read by the resident node at start; never sent to the hub (`AGENTS/operations/mac-node-signing.md`) |
+| Node-local `node-signing.json` | the certificate a Mac's resident node signs its builds with, or `{"off": true}`; without it, one the Mac makes for itself in `node-signing/` | you, on that Mac | Read by the resident node at start; never sent to the hub (`AGENTS/operations/mac-node-signing.md`) |
 
 Consequences worth remembering:
 
@@ -270,7 +270,7 @@ offers a retry. A historical conversation keeps its recorded launcher and agent 
   summary (title plus at most 140 runes), never as full text. Add the extension's ID (its manifest `name`) here when
   its control panel needs the held-push list; it takes effect when the hub restarts.
 - `shutdown_timeout_seconds` (default 8): total hub shutdown budget, including closing the database connection pool; external `docker stop -t` must be longer.
-- `auto_update_nodes` (default `false`): lets the managers update the computers' nodes by themselves, after a confirmed hub update and when a node on another build reconnects (the hub hands it over in `devices.config`).
+- `auto_update_nodes` (default `true`; only an explicit `false` keeps it off): the managers update the computers' nodes by themselves, one at a time once a release has stood 30 minutes, and stop at the first fault (`AGENTS/10-deployment.md` "Computers that update themselves"; the hub hands it over in `devices.config`).
   Off, a node changes only when someone picks **Redeploy** for its computer.
 
 ## Importing from PostgreSQL

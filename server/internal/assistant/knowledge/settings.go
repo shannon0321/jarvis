@@ -38,6 +38,18 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), full func(http.
 	}
 	handle(assistantwire.KnowledgeMCPPost, mcp)
 	handle(assistantwire.KnowledgeMCPGet, mcp)
+	rules := func(w http.ResponseWriter, r *http.Request) {
+		if full(w, r) {
+			d.serveRules(w, r)
+		}
+	}
+	handle(assistantwire.KnowledgeRulesGet, rules)
+	handle(assistantwire.KnowledgeRulesPost, rules)
+	handle(assistantwire.KnowledgePageGet, func(w http.ResponseWriter, r *http.Request) {
+		if full(w, r) {
+			d.servePage(w, r)
+		}
+	})
 	handle(assistantwire.KnowledgeStoreGet, func(w http.ResponseWriter, r *http.Request) {
 		if full(w, r) {
 			d.status(w, r)

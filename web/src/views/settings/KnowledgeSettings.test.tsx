@@ -7,7 +7,7 @@ import { readKnowledgeStore } from "../../lib/knowledge-store";
 import { prefillPersona } from "../../lib/outbox";
 import { KnowledgeSettings } from "./KnowledgeSettings";
 
-vi.mock("../../lib/knowledge-store", () => ({ readKnowledgeStore: vi.fn() }));
+vi.mock("../../lib/knowledge-store", () => ({ readKnowledgeStore: vi.fn(), readKnowledgeRules: vi.fn(async () => ({ rules: [], ended: [] })) }));
 vi.mock("../../lib/outbox", () => ({ prefillPersona: vi.fn(async () => {}) }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

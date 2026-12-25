@@ -124,8 +124,8 @@ const StretchLines = memo(function StretchLines({ mid, stretch, rows, offscreen,
   const { items, key, sid } = stretch;
   const tasks = useMemo(() => buildTaskIndex(items), [items]);
   const ctx = useMemo<ChatContextValue>(
-    () => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:${key}:`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: base.lineStyle, supervisor: base.supervisor }),
-    [tasks, mid, sid, key, base.lineStyle, base.supervisor],
+    () => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:${key}:`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: base.lineStyle }),
+    [tasks, mid, sid, key, base.lineStyle],
   );
   const readOnly = useMemo<ChatActions | null>(
     () => (actions ? { ...actions, canCompose: false, forward: undefined, fork: undefined, rewind: undefined, images: () => namedPictures(items) } : null),

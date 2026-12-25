@@ -146,6 +146,7 @@ func (s *session) goOffline() {
 		s.row.TurnError = i18n.T(i18n.Default, "rpc-errors.companion_turn_lost")
 	}
 	harness.MarkOffline(&s.row)
+	harness.EndWork(&s.row, s.row.UpdatedAt)
 	s.turn = ""
 }
 

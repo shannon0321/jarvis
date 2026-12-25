@@ -32,13 +32,23 @@ describe("machine deployment", () => {
     }
   });
 
-  it("never offers to redeploy the hub's local node", () => {
+  it("takes the hub's word for its own machine too, and never guesses that it can", () => {
     expect(machineDeployment(machine({ kind: "local" }))).toMatchObject({ supported: false, canDeploy: false });
-    expect(machineDeployment(machine({ kind: "local", can_deploy: true })).reason).toContain("本机升级 hub");
+    expect(machineDeployment(machine({ kind: "local" })).reason).toContain("本机升级 hub");
+    expect(machineDeployment(machine({ kind: "local", can_deploy: true }))).toMatchObject({ supported: true, canDeploy: true, reason: "" });
+    expect(machineDeployment(machine({ kind: "local", can_deploy: false, deploy_reason: "hub 的原因" }))).toMatchObject({ supported: false, reason: "hub 的原因" });
+  });
+
+  it("says of a staged build that it takes over by itself, not that it waits for idle Agents", () => {
+    const staged = machineDeployment(machine({ kind: "link", can_deploy: true, deploying: true, deploy_phase: "pending_reload", deploy_active_agents: 0 }));
+    expect(staged).toMatchObject({ visible: true, busy: true, canDeploy: false, label: "切换中" });
+    expect(staged.message).not.toContain("空闲");
+    expect(staged.message).toContain("不打断 Agent 工作");
   });
 
   it.each([
     ["waiting_idle", "等待空闲", "Agent 空闲"],
+    ["pending_reload", "切换中", "新版已装好"],
     ["transferring", "传输中", "传到这台电脑"],
     ["restarting", "重启中", "重启"],
     ["confirming", "确认中", "确认与 hub 的版本一致"],
@@ -50,7 +60,7 @@ describe("machine deployment", () => {
 
   it("treats only restart and confirmation disconnects as expected, and restores recovery after failure", () => {
     const offline = machine({ kind: "link", online: false, can_deploy: true });
-    for (const deploy_phase of ["waiting_idle", "transferring", undefined] as const) {
+    for (const deploy_phase of ["waiting_idle", "transferring", "pending_reload", undefined] as const) {
       expect(machineDeployment({ ...offline, deploying: true, deploy_phase }).expectedDisconnect).toBe(false);
     }
     for (const deploy_phase of ["restarting", "confirming"] as const) {

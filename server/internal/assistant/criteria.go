@@ -21,9 +21,9 @@ type criterionReport = criteria.Report
 
 func (s *Service) independentVerifier(t Todo) func(string) bool {
 	workers := make(map[string]bool, len(t.Agents))
-	overMembers := supervisesMembers(t)
+	overOthers := supervisesOthers(t)
 	for _, agent := range t.Agents {
-		if agent.Source != sourceReview && (agent.Source != sourceLeader || !overMembers) && agent.SessionID != "" {
+		if agent.Source != sourceReview && (agent.Source != sourceLeader || !overOthers) && agent.SessionID != "" {
 			workers[leaderRef(s.canonical(agent.MachineID), agent.SessionID)] = true
 		}
 	}

@@ -215,10 +215,13 @@ func TestUnreachableLeaderWithNobodyAboveWaitsWithoutAMainConversation(t *testin
 		t.Fatalf("told while nobody could be: %q", n)
 	}
 
-	// A main conversation is set: the decision goes up to it.
+	// A main conversation is set: the worker is its own now, and what waited goes to it.
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	waitFor(t, "the decision to go up to the main conversation", func() bool { return len(f.notices()) == 1 })
-	if n := f.notices()[0]; !strings.Contains(n, "cannot be reached") {
-		t.Fatalf("the main conversation's escalation:\n%s", n)
+	inMain := func() string { return strings.Join(f.notices(), "\n") }
+	waitFor(t, "what waited in the main conversation, and why it is its now", func() bool {
+		return strings.Contains(inMain(), "the worker ended its turn") && strings.Contains(inMain(), "Its supervisor Agent s1 is gone")
+	})
+	if n := inMain(); strings.Count(n, "signal=worker_stopped") != 1 || !strings.Contains(n, "做完了，等你验收") {
+		t.Fatalf("the main conversation's messages:\n%s", n)
 	}
 }

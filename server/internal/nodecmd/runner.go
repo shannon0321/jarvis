@@ -92,37 +92,7 @@ func newRunnerDriver(ctx context.Context, rec noderunner.Record, dir, exe string
 	case "claude":
 		var driver *claude.Runtime
 		call := timed(func(ctx context.Context, m string, p, out any) error { return driver.HostCall(ctx, m, p, out) })
-		var mu sync.Mutex
-		var known []claude.LauncherSpec
-		driver = claude.NewRuntime(claude.Config{Logf: logf, Instance: rec.Instance,
-			State:   filepath.Join(dir, "companions", "claude.json"),
-			IdleTTL: idlereap.TTL(os.Getenv(idlereap.EnvTTL)),
-			Launchers: func(named string) []claude.LauncherSpec { // the host's, the last it gave while it is away
-				var out []claude.LauncherSpec
-				err := call(ctx, "runner.launchers", map[string]string{ // before its hello the host knows it by its kind and instance
-					"kind": rec.Kind, "instance": rec.Instance, "launcher": named}, &out)
-				mu.Lock()
-				defer mu.Unlock()
-				if err == nil {
-					known = out
-				}
-				return known
-			},
-			Transcript: func(id string) (out string) {
-				if driver == nil {
-					return "" // State is still being read, and no host is served: a pending fork asks again as it opens
-				}
-				_ = call(ctx, "runner.transcript", map[string]string{"session_id": id}, &out)
-				return out
-			},
-			TicketIssuer: func(id string) (string, string, error) {
-				ticket, err := (&hostTickets{call}).Issue(ctx, id)
-				if err != nil {
-					return "", "", err
-				}
-				path := filepath.Join(dir, "session-tools", id, "mcp-config.json")
-				return ticket, path, noderunner.WriteCompanionMCP(exe, id, path, ticket)
-			}})
+		driver = claude.NewRuntime(claudeRunnerConfig(ctx, rec, dir, exe, call, func() bool { return driver != nil }, logf))
 		driver.Live(ctx)
 		return runnerDriver{serve: func(c context.Context, conn net.Conn) error { return driver.Serve(c, conn) },
 			busy: driver.Busy, held: driver.Held}, nil
@@ -156,4 +126,44 @@ func newRunnerDriver(ctx context.Context, rec noderunner.Record, dir, exe string
 	driver.Live(ctx)
 	return runnerDriver{serve: func(c context.Context, conn net.Conn) error { return driver.Serve(c, conn) },
 		busy: driver.Busy, held: driver.Held}, nil
+}
+
+func claudeRunnerConfig(ctx context.Context, rec noderunner.Record, dir, exe string, call hostCaller, ready func() bool, logf func(string, ...any)) claude.Config {
+	var mu sync.Mutex
+	var known []claude.LauncherSpec
+	return claude.Config{
+		Logf:     logf,
+		Instance: rec.Instance,
+		State:    filepath.Join(dir, "companions", "claude.json"),
+		IdleTTL:  idlereap.TTL(os.Getenv(idlereap.EnvTTL)),
+		Launchers: func(named string) []claude.LauncherSpec { // the host's, the last it gave while it is away
+			var out []claude.LauncherSpec
+			err := call(ctx, "runner.launchers", map[string]string{ // before its hello the host knows it by its kind and instance
+				"kind": rec.Kind, "instance": rec.Instance, "launcher": named}, &out)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				known = out
+			}
+			return known
+		},
+		Transcript: func(id string) (out string) {
+			if ready == nil || !ready() {
+				return "" // State is still being read, and no host is served: a pending fork asks again as it opens
+			}
+			_ = call(ctx, "runner.transcript", map[string]string{"session_id": id}, &out)
+			return out
+		},
+		TicketIssuer: func(id string) (string, string, error) {
+			ticket, err := (&hostTickets{call}).Issue(ctx, id)
+			if err != nil {
+				return "", "", err
+			}
+			path := filepath.Join(dir, "session-tools", id, "mcp-config.json")
+			return ticket, path, noderunner.WriteCompanionMCP(exe, id, path, ticket)
+		},
+		OnUnhandledEvent: func(e claude.UnhandledEvent) {
+			logf("claude: unhandled %s %s: %s", e.SessionID, e.EventKind, e.Reason)
+		},
+	}
 }

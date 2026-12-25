@@ -320,6 +320,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				return nil, echoUnconfirmed(), true
 			}
 		}
+		// A send may start the Agent's program in its folder, which would hang there if this computer holds it back.
+		if err := n.folderReadable(ctx, listedRow.Cwd); err != nil {
+			return nil, err, true
+		}
 		var said json.RawMessage // what the runtime answered: it may say the message only queued behind the turn
 		destinationID := p.SessionID
 		err := n.sends.onceReplacing(opts.ClientMsgID, previous, func() error {
@@ -370,7 +374,17 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if err := n.syncSupervisorWake(ctx, destination, destinationID, p.SupervisorEpoch); err != nil {
 					return rpc.NotSent(err)
 				}
-				input := map[string]any{"session_id": destinationID, "text": text, "images": p.Images, "client_msg_id": opts.ClientMsgID}
+				sendText, recoveryID := text, ""
+				if !n.isAssistantSession(destinationID) {
+					if st, ok := n.state.Get(destinationID); ok && st.RecoveryPending != "" && st.Guest == nil && st.GuestKind == "" {
+						var recovery string
+						recovery, recoveryID = n.supervisorRecovery(ctx, destinationID, st.RecoveryPending)
+						if recovery != "" {
+							sendText = recovery + "\n\n" + sendText
+						}
+					}
+				}
+				input := map[string]any{"session_id": destinationID, "text": sendText, "images": p.Images, "client_msg_id": opts.ClientMsgID}
 				if caps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}
@@ -388,6 +402,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				n.ttft.arm(destinationID, sentAt, "")
 				out, err := runtimePeerCall(ctx, destination, method, input)
 				said, err = out, unanswered(err)
+				if err == nil && recoveryID != "" {
+					n.prefixObserver().Recovery(destinationID, recoveryID, len(sendText)-len(text))
+					n.recoverySettled(destinationID, recoveryID)
+				}
 				if (err != nil && !maybeDelivered(err)) || (err == nil && runtimeAnswerFlag(out, "queued")) {
 					n.ttft.disarm(destinationID, sentAt)
 				}

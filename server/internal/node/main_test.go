@@ -51,6 +51,8 @@ func TestMain(m *testing.M) {
 	codexStartupLook = time.Second
 	// Nor the user's botmux: a node registers no botmux host unless a test gives it one.
 	botmuxBin = func() string { return "" }
+	// Nor this Mac's Persona Screen: asking about it would set up its signing (nodesign) in the test's home.
+	screenHelperSource = func() string { return "" }
 	// Nor the user's gh outside the test's PATH (ghpath.go).
 	ghFallbackDirs = func() []string { return nil }
 	// Nor the user's Codex catalog: a model recovery on a Codex list runs no `codex debug models` (a test that wants

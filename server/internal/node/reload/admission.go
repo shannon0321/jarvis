@@ -92,9 +92,10 @@ func (r *Admission) Resume() {
 	r.mu.Unlock()
 }
 
-// Prepare waits for natural idle before pausing RPC admission. An RPC update can drain new external assistant
-// turns after its grace, while current turns can still use other RPCs, including interaction answers.
-func (r *Admission) Prepare(ctx context.Context, useHandoffGrace bool, busy func() bool, blocker func() string) error {
+// Prepare pauses RPC admission once no RPC is out and holder names nothing: the work of the host's own that its exec
+// would cut. An RPC update can drain new external assistant turns after its grace, while current turns can still use
+// other RPCs, including interaction answers.
+func (r *Admission) Prepare(ctx context.Context, useHandoffGrace bool, holder func() string) error {
 	r.mu.Lock()
 	grace, graceSet := r.grace, r.graceSet
 	r.mu.Unlock()
@@ -122,13 +123,13 @@ func (r *Admission) Prepare(ctx context.Context, useHandoffGrace bool, busy func
 		}
 		limitReached := !time.Now().Before(deadline)
 		r.mu.Unlock()
-		ready, assistantBusy, blocking := r.tryPause(busy, blocker)
+		ready, held := r.tryPause(holder)
 		if ready {
 			break
 		}
 		if limitReached {
 			r.Resume()
-			return fmt.Errorf("%w: rpc_active=%t assistant_active=%t companion_session=%s", ErrDeferred, idle != nil, assistantBusy, blocking)
+			return fmt.Errorf("%w: rpc_active=%t held_by=%q", ErrDeferred, idle != nil, held)
 		}
 		delay := min(200*time.Millisecond, time.Until(deadline))
 		if !expired && !handoffDeadline.IsZero() {
@@ -150,17 +151,17 @@ func (r *Admission) Prepare(ctx context.Context, useHandoffGrace bool, busy func
 
 // TryPause samples runtime activity without the admission lock. The serial
 // fences RPCs that entered and finished while the runtime was sampled.
-func (r *Admission) TryPause(busy func() bool, blocker func() string) bool {
-	ready, _, _ := r.tryPause(busy, blocker)
+func (r *Admission) TryPause(holder func() string) bool {
+	ready, _ := r.tryPause(holder)
 	return ready
 }
 
-func (r *Admission) tryPause(busy func() bool, blocker func() string) (bool, bool, string) {
+func (r *Admission) tryPause(holder func() string) (bool, string) {
 	r.mu.Lock()
 	serial := r.serial
 	r.mu.Unlock()
-	assistantBusy, blocking := busy(), blocker()
-	return r.commitPause(serial, !assistantBusy && blocking == ""), assistantBusy, blocking
+	held := holder()
+	return r.commitPause(serial, held == ""), held
 }
 
 func (r *Admission) commitPause(serial uint64, idle bool) bool {

@@ -24,6 +24,25 @@ type Server struct {
 	engine *knowledge.Engine
 	source string
 	logf   func(string, ...any)
+	owner  Owner // nil: this caller writes no rules
+}
+
+// Owner proves what the owner said, for the rules that only their word sets (knowledge/rules.go).
+type Owner interface {
+	// Proof is the line of evidence for quote: an answered card (odc_…) or the owner's own words.
+	Proof(ctx context.Context, quote string) (string, error)
+	// AboutMe is searched, with the pages, for what a replaced rule said.
+	AboutMe(ctx context.Context) string
+	// Changed tells the owner what a write did to their rules.
+	Changed(ctx context.Context, change knowledge.RuleChange)
+	// Remembered tells the owner what a non-rule write recorded in the knowledge store.
+	Remembered(ctx context.Context, change knowledge.MemoryChange)
+}
+
+// Owned lets the caller write the owner's rules, each proved by o: the main conversation's session.
+func (s *Server) Owned(o Owner) *Server {
+	s.owner = o
+	return s
 }
 
 func New(engine *knowledge.Engine, transport, caller string) *Server {
@@ -35,7 +54,51 @@ func New(engine *knowledge.Engine, transport, caller string) *Server {
 var (
 	errInvalidToolArguments = errors.New("invalid tool arguments")
 	errSearchLimit          = errors.New("limit must be between 1 and 20")
+	errRuleNotOwner         = errors.New("rules are the owner's: only the main conversation records one, with their words, and Settings ends one; report what you found to your supervisor instead")
+	errRuleQuote            = errors.New("a rule needs quote: the owner's own words, verbatim, or the odc_ id of a card they answered")
 )
+
+// ruleArgs are the arguments that write a standing rule; any of them makes the call one that writes rules.
+type ruleArgs struct {
+	Rule      string `json:"rule"`
+	AppliesTo string `json:"applies_to"`
+	Until     string `json:"until"`
+	Quote     string `json:"quote"`
+	Replaces  string `json:"replaces"`
+}
+
+// ruleWrite is the rule a proves to be the owner's; nil when a writes none.
+func (s *Server) ruleWrite(ctx context.Context, a ruleArgs) (*knowledge.RuleWrite, error) {
+	if a == (ruleArgs{}) {
+		return nil, nil
+	}
+	if s.owner == nil {
+		return nil, errRuleNotOwner
+	}
+	if strings.TrimSpace(a.Quote) == "" {
+		return nil, errRuleQuote
+	}
+	proof, err := s.owner.Proof(ctx, a.Quote)
+	if err != nil {
+		return nil, err
+	}
+	return &knowledge.RuleWrite{Rule: a.Rule, AppliesTo: a.AppliesTo, Until: a.Until, Replaces: a.Replaces, Proof: proof,
+		AboutMe: s.owner.AboutMe(ctx)}, nil
+}
+
+// told passes a written rule or memory change on to the owner.
+func (s *Server) told(ctx context.Context, result knowledge.ChangeResult) {
+	if s.owner == nil || result.Commit == "" {
+		return
+	}
+	if result.Rule != nil {
+		s.owner.Changed(context.WithoutCancel(ctx), *result.Rule)
+		return
+	}
+	if result.Memory != nil {
+		s.owner.Remembered(context.WithoutCancel(ctx), *result.Memory)
+	}
+}
 
 func decode[T any](data json.RawMessage) (T, error) {
 	var v T
@@ -167,6 +230,7 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 			Edits          []edit
 			Verify, Topics []string
 			Preview        bool
+			ruleArgs
 		}](args)
 		if err != nil {
 			return nil, err
@@ -179,13 +243,26 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 			}
 			patch.Edits = append(patch.Edits, change)
 		}
-		return s.engine.Patch(ctx, a.Ref, patch, s.source)
+		if patch.Rule, err = s.ruleWrite(ctx, a.ruleArgs); err != nil {
+			return nil, err
+		}
+		result, err := s.engine.Patch(ctx, a.Ref, patch, s.source)
+		s.told(ctx, result)
+		return result, err
 	case "knowledge_create":
-		a, err := decode[knowledge.Article](args)
+		a, err := decode[struct {
+			knowledge.Article
+			ruleArgs
+		}](args)
 		if err != nil {
 			return nil, err
 		}
-		return s.engine.Create(ctx, a, s.source)
+		if a.Article.Rule, err = s.ruleWrite(ctx, a.ruleArgs); err != nil {
+			return nil, err
+		}
+		result, err := s.engine.Create(ctx, a.Article, s.source)
+		s.told(ctx, result)
+		return result, err
 	default:
 		return nil, errors.New("unknown knowledge tool")
 	}

@@ -57,11 +57,12 @@ func closeoutParentOf(t Todo) parentcloseout.Parent {
 	own.Agents = slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { return a.Source == sourceLeader })
 	p := parentcloseout.Parent{Open: t.DoneAt == nil && !t.Cancelled() && t.StartError == "",
 		NeverWake: isAskTodo(t.ID) || isOutsideDecisionTodo(t.ID), NeverAutoClose: t.IsConcern(), HasAgent: todoHasActiveAgent(own),
-		OwnAgent: todoHasAgents(own), HasLedger: t.Supervision != nil, Updated: t.UpdatedAt}
+		OwnAgent: todoHasAgents(own), Updated: t.UpdatedAt}
 	if t.ReopenedAt != nil {
 		p.Reopened = *t.ReopenedAt
 	}
 	if v := t.Supervision; v != nil {
+		p.HasLedger = len(v.DoneWhen) > 0 || len(v.Reviews) > 0 || v.Escalation != nil
 		p.Parked = v.State == reviewParked
 		if v.UpdatedAt.After(p.Updated) {
 			p.Updated = v.UpdatedAt
@@ -188,8 +189,8 @@ func (s *Service) maybeEmitParentCloseout(ctx context.Context, parent Todo) {
 // closeContainer closes request container parent with the roll-up of its pieces as its result (done by the hub, no model
 // turn) and puts the closed to-do in the owning conversation's feed.
 func (s *Service) closeContainer(ctx context.Context, parent Todo, children []Todo, pieces []parentcloseout.Piece) {
-	if s.outsideBackingPending(parent.ID) {
-		return
+	if asked, err := s.decisions.OpenFor(ctx, parent.ID); asked || err != nil || s.outsideBackingPending(parent.ID) {
+		return // the owner's open question about it would be withdrawn unanswered
 	}
 	decided := append([]parentcloseout.Piece(nil), pieces...)
 	var last time.Time

@@ -31,6 +31,7 @@ const TeamPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: 
 const SidesPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: m.SidesPanel })));
 // an Agent's Background tasks (#5421): opened by hand, outside the first screen
 const BackgroundPanel = lazy(() => import("./chat/BackgroundPanel").then((m) => ({ default: m.BackgroundPanel })));
+const KnowledgePagePanel = lazy(() => import("./knowledge/KnowledgePagePanel").then((m) => ({ default: m.KnowledgePagePanel })));
 
 const WIDTH_KEY = "persona.panelWidth";
 const DEFAULT_WIDTH = 600;
@@ -146,6 +147,7 @@ export function panelName(p: Panel): string {
     case "files": case "git": case "review": return `${p.kind} ${directoryPanelKey(p)}`;
     case "file": return `file ${p.mid}:${p.path}:${p.line ?? ""}-${p.to ?? ""}`;
     case "link": return `link ${p.manager ?? ""} ${p.url}`;
+    case "knowledge": return `knowledge ${p.ref}`;
     case "preview": return `preview ${p.mid}/${p.sid}/${p.port ?? ""}${p.path ?? ""}`;
     default: return `${p.kind} ${p.mid}/${p.sid}`;
   }
@@ -171,6 +173,8 @@ export function PanelBody({ panel: p }: { panel: Panel }) {
       return <SidesPanel mid={p.mid} sid={p.sid} side={p.side} at={p.at} />;
     case "background":
       return <BackgroundPanel mid={p.mid} sid={p.sid} opened={p} />;
+    case "knowledge":
+      return <KnowledgePagePanel pageRef={p.ref} title={p.title} category={p.category} />;
     case "preview":
       return <PreviewPanel mid={p.mid} sid={p.sid} cwd={p.cwd} port={p.port} path={p.path} />;
   }

@@ -14,12 +14,17 @@ func TestEverySignalKindOfASupervisedTodoHasItsRoute(t *testing.T) {
 		KindCheckDue: ToSupervisor, KindParentCloseout: ToSupervisor, KindTodoReady: ToMain, KindAccepted: ToMain, KindMainCloseout: ToMain, KindDeliveryUpdate: ToMain,
 	}
 	for _, kind := range Kinds {
-		if got := Route(kind, ""); got != want[kind] {
+		if got := Route(kind, "", ""); got != want[kind] {
 			t.Errorf("%s goes to %s, want %s", kind, got, want[kind])
 		}
 	}
-	if got := Route(KindWorkerInput, ReportProgress); got != Absorbed {
+	if got := Route(KindWorkerInput, ReportProgress, ""); got != Absorbed {
 		t.Fatal("progress must remain silent")
+	}
+	for fault, want := range map[string]Destination{FaultStartFailed: ToMain, FaultStartUnknown: ToMain, "turn_error": ToSupervisor, "worker_offline": ToSupervisor} {
+		if got := Route(KindWorkerFault, "", fault); got != want {
+			t.Errorf("a %s goes to %s, want %s", fault, got, want)
+		}
 	}
 }
 

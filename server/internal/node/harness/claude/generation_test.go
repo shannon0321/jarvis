@@ -230,3 +230,28 @@ func TestAnUncertainInputMovesWithItsSession(t *testing.T) {
 		t.Fatalf("the next runner would send the message again: %+v", got)
 	}
 }
+
+// A draining runner with zero child processes (s.worker == nil) must release offline sessions even if stale
+// background/subagent/compaction metadata lingered on the row, so Held() reaches zero and the runner steps aside.
+func TestOfflineSessionWithStaleWorkStillReleasesAndDrains(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{Clock: fakeClock{}})
+	r.Drain(true)
+	s := r.newSession(launch{ID: sid, Launcher: "wrapped"})
+	s.row.Status = proto.StatusOffline
+	s.row.Background = []proto.BackgroundTask{{ID: "bg-stale"}}
+	s.row.BackgroundWorking = true
+	s.row.Subagents = []proto.Subagent{{ID: "sub-stale", Running: true, Status: proto.StatusWorking}}
+	s.row.Compaction = &proto.Compaction{State: proto.CompactionRunning}
+	r.sessions[sid] = s
+
+	if !s.quiet(fakeClock{}.Now()) {
+		t.Fatal("offline session without a worker process was treated as busy")
+	}
+	if _, err := r.Release(sid); err != nil {
+		t.Fatalf("release offline session with stale work: %v", err)
+	}
+	if held, draining := r.Held(); held != 0 || !draining {
+		t.Fatalf("after release: held=%d draining=%v; want 0, true", held, draining)
+	}
+}

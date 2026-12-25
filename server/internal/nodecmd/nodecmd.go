@@ -235,6 +235,11 @@ func runNode(ctx context.Context, args []string, b Build) error {
 			if err != nil {
 				exitNodeUsage(err)
 			}
+			if !supervised && legacyService(runtime.GOOS, os.Getenv, os.Getpid(), os.Getppid()) {
+				log.Printf("node --attach: started by the service manager, runs as its service (node --service)")
+				node.DropResidentHandover()
+				return runResidentService(ctx, b)
+			}
 			procs.AtStart()
 			return runResident(ctx, b, supervised)
 		case "runner":

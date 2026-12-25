@@ -3,13 +3,12 @@
 import { useContext } from "react";
 import { t } from "../../i18n";
 import { useColumn } from "../../lib/entry";
-import { taskWord } from "../../lib/mission";
 import { chordKeys } from "../../lib/shortcuts";
 import { cx } from "../../ui/atoms";
 import { Icon, NavIcon } from "../../ui/icons";
 import { PageBar, usePhonePage } from "../../ui/PageHead";
 import "./cockpit.css";
-import { useMission, useStateOf } from "./mission-context";
+import { useLookOf, useMission } from "./mission-context";
 import { useRailControls } from "./rail-context";
 import { Mark } from "./Row";
 
@@ -38,16 +37,16 @@ export function RailFold() {
  *  is out of sight while that stands over it; with no work there is no strip, nor where the bar says that very name, nor on a phone
  *  where Back shows that very task. */
 function Strip() {
-  const { fresh, active, outside, tasks } = useMission();
-  const stateOf = useStateOf();
+  const { fresh, active, waiting, tasks } = useMission();
+  const lookOf = useLookOf();
   const { floating, show } = useRailControls();
   const { task } = useColumn();
   const bar = useContext(PageBar);
 
   // the one the rail shows, a subtask too
-  const row = tasks.get(task?.id ?? "") ?? fresh[0] ?? [...active].sort((a, b) => b.movedAt - a.movedAt)[0] ?? outside[0];
+  const row = tasks.get(task?.id ?? "") ?? fresh[0] ?? [...active].sort((a, b) => b.movedAt - a.movedAt)[0] ?? waiting[0];
   if (!row || bar?.name === row.title.trim() || bar?.phone?.task === row.id) return null;
-  const word = taskWord(row), state = stateOf(row);
+  const { word, state } = lookOf(row);
 
   return (
     <div data-strip className={cx("flex h-8 shrink-0 border-b border-line/70 text-label text-ink-3 [@media(pointer:coarse)]:h-11", floating && "invisible")}>
@@ -56,7 +55,7 @@ function Strip() {
         <Mark state={state} />
         <span className="min-w-0 truncate font-medium text-ink">{row.title}</span>
         {/* that it is under way its mark says, so only a screen reader hears it in words too */}
-        {word && <span data-strip-state className={word === t("cockpit.zone_active") ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{word}</span>}
+        {word && <span data-strip-state className={state === "live" ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{word}</span>}
       </button>
     </div>
   );

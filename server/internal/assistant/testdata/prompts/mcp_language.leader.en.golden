@@ -246,11 +246,6 @@
         "next_check_in": {
           "type": "string",
           "description": "when you want to check on the worker again, such as 30m"
-        },
-        "summary": {
-          "type": "string",
-          "maxLength": 300,
-          "description": "Deprecated. Leave unset."
         }
       }
     }
@@ -342,7 +337,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Pass a supervised task's pending cards up with your recommendation. A supervisor forwards to Main for review. Main can answer what it can decide and hand the cards only the Owner can decide to them with this tool. Owner answers return to the original Agents.",
+    "description": "Pass a supervised task's pending cards up to Main with your recommendation. Main answers what it can decide and hands the Owner the rest. The answers return to the original Agents.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -352,7 +347,7 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "the task's todo id (todo_…), from the supervision message"
+          "description": "from the supervision message"
         },
         "reason": {
           "type": "string",
@@ -364,14 +359,14 @@
         },
         "urgent": {
           "type": "boolean",
-          "description": "true: the user must do or decide this themselves now, so it pushes even in push grading"
+          "description": "true: only the user can, and now: it pushes even in push grading"
         }
       }
     }
   },
   {
     "name": "report_to_supervisor",
-    "description": "Wake Main with a blocker or decision. Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After a question or block, stop for the reply; no task_review wait.",
+    "description": "Wake Main with a blocker or decision on one to-do. Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After a question or block, leave that to-do for the reply; no task_review wait.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -388,9 +383,12 @@
             "progress"
           ]
         },
+        "todo_id": {
+          "type": "string"
+        },
         "text": {
           "type": "string",
-          "description": "What happened and what Main should decide or do"
+          "description": "What happened, what Main should decide or do"
         },
         "evidence": {
           "type": "array",
@@ -401,6 +399,52 @@
         }
       }
     }
+  },
+  {
+    "name": "machine_exec",
+    "description": "Check what a worker did on its own computer: one quick non-interactive shell command there. Read and test only. Never change files, and never merge, push, deploy, send or delete. Only computers your workers are on. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out. For retained output pass machine and cursor without command.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "machine"
+      ],
+      "properties": {
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 65536
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "head",
+            "tail"
+          ]
+        },
+        "cursor": {
+          "type": "string",
+          "description": "next_cursor with same view and target"
+        },
+        "machine": {
+          "type": "string",
+          "description": "id or name"
+        },
+        "command": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "default ~"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "default 20"
+        }
+      }
+    },
+    "defer_loading": true
   },
   {
     "name": "watch_register",

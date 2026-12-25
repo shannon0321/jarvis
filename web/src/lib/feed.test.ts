@@ -242,3 +242,65 @@ it("retains historical started and dismissed plans from feed snapshots without e
   expect(getFeedState().plans.dismissed?.state).toBe("dismissed");
   reset();
 });
+
+describe("rule and memory receipt grouping and in-place undo folding", () => {
+  const rule = (id: string, min: number, text: string, action = "added", ref?: string): FeedItem => ({
+    id, conversation: "c1", at: ago(min), kind: "rule", ...(ref ? { ref } : {}),
+    body: { action, rule: text, applies_to: "global" },
+  });
+  const memory = (id: string, min: number, title: string): FeedItem => ({
+    id, conversation: "c1", at: ago(min), kind: "memory",
+    body: { action: "added", title, summary: title, category: "工作偏好", page: `qa:${id}` },
+  });
+
+  it("groups >=2 adjacent rules or memories into rule_group and folds in-window undos into the original entry", () => {
+    const out = displayLines(
+      [seg("s1", noon(1, 0)), seg("s2", noon(1, 10))],
+      [
+        rule("r1", noon(1, 1), "First rule"),
+        rule("r2", noon(1, 2), "Second rule"),
+        rule("r3", noon(1, 3), "Third rule"),
+        memory("m1", noon(1, 11), "First memory"),
+        memory("m2", noon(1, 12), "Second memory"),
+        rule("u2", noon(1, 15), "Second rule", "undone", "r2"),
+      ],
+    ).filter((row) => row.kind !== "day");
+
+    expect(out.map((row) => row.kind)).toEqual(["chat", "rule_group", "chat", "rule_group"]);
+    const rules = out[1];
+    expect(rules.kind === "rule_group" && rules.receiptKind).toBe("rule");
+    if (rules.kind === "rule_group") {
+      expect(rules.items.map((e) => [e.item.id, Boolean(e.undone)])).toEqual([
+        ["r1", false],
+        ["r2", true],
+        ["r3", false],
+      ]);
+    }
+    const memories = out[3];
+    expect(memories.kind === "rule_group" && memories.receiptKind).toBe("memory");
+    if (memories.kind === "rule_group") {
+      expect(memories.items.map((e) => e.item.id)).toEqual(["m1", "m2"]);
+    }
+  });
+
+  it("keeps a single rule with in-place undo and retains an orphan undo whose original is outside the window", () => {
+    const out = displayLines(
+      [],
+      [
+        rule("r1", noon(1, 1), "Solo rule"),
+        rule("u1", noon(1, 2), "Solo rule", "undone", "r1"),
+        rule("u_orphan", noon(1, 3), "Older rule", "undone", "r_missing"),
+      ],
+    ).filter((row) => row.kind !== "day");
+
+    expect(out).toHaveLength(2);
+    expect(out[0].kind === "feed" && out[0].item.id === "r1" && out[0].undone).toBe(true);
+    expect(out[1].kind === "feed" && out[1].item.id === "u_orphan" && !out[1].undone).toBe(true);
+  });
+
+  it("does not merge receipts across a day divider", () => {
+    const out = displayLines([], [rule("r_y", noon(2), "Yesterday"), rule("r_t", noon(1), "Today")]);
+    expect(out.filter((r) => r.kind === "rule_group")).toHaveLength(0);
+    expect(out.filter((r) => r.kind === "feed")).toHaveLength(2);
+  });
+});

@@ -106,9 +106,10 @@ func residentArgs(args []string) (supervised bool, err error) {
 	return supervised, nil
 }
 
-// residentSigner is this Mac's node signing setting (nodesign): nil without one, or when it cannot be read (logged).
+// residentSigner is this Mac's node signing (nodesign): nil off a Mac, when the setting says off, or when it cannot be
+// set up (logged).
 func residentSigner(program string) nodeupdate.Signer {
-	s, err := nodesign.FromFile(program)
+	s, err := nodesign.Resident(program)
 	if err != nil {
 		log.Printf("node signing: %v; builds run with the signature they come with", err)
 	}
@@ -146,8 +147,8 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 		Signer: residentSigner(b.Program), RequestReload: requestReload,
 	})
 	defer updater.Close()
-	// A build another path put here (the hub's ssh deploy script, deploy.sh, install.sh) with a signing certificate set
-	// up on this Mac: signed now, and run again before serving, as a rollback is (AGENTS/operations/mac-node-signing.md).
+	// A build another path put here (the hub's ssh deploy script, deploy.sh, install.sh) on a Mac: signed now, and run
+	// again before serving, as a rollback is (AGENTS/operations/mac-node-signing.md).
 	signed := !updater.RestartRequired() && updater.SignInstalled(ctx)
 	if updater.RestartRequired() || signed {
 		check, err := residentReplacementInfo(ctx, updater.Executable(), b.Program)
@@ -219,6 +220,7 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 				return
 			}
 			if retiring, _ := residentlock.RetirementRequested(socket); retiring {
+				resident.Leaving(true)
 				if err := resident.Prepare(ctx, false, true); err == nil {
 					stillRequested, _ := residentlock.RetirementRequested(socket)
 					if stillRequested {
@@ -236,9 +238,11 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 			installed = image
 			if installed.Digest == running.Digest {
 				checked, updateID, deferred = "", "", false
+				resident.Leaving(false)
 				continue
 			}
 			if installed.Digest == rejected {
+				resident.Leaving(false)
 				continue
 			}
 			if installed.Digest != checked {
@@ -257,7 +261,8 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 					continue
 				}
 				checked, deferred = installed.Digest, false
-				logger.Printf("resident reload: candidate staged; draining idle work")
+				resident.Leaving(true)
+				logger.Printf("resident reload: candidate staged; it takes over once no work of the host's own is out")
 			}
 			if err := updater.DeferActivation(updateID, installed.Digest); err != nil {
 				logger.Printf("resident reload: could not renew the staged candidate: %v", err)

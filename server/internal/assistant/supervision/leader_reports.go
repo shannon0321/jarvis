@@ -18,18 +18,20 @@ type LeaderReportRoute struct {
 }
 
 type LeaderReports interface {
-	ReportRoute(context.Context, string, string) (LeaderReportRoute, bool)
+	// ReportRoute finds the to-do a report of kind is about: the one named, else the only one its sender supervises.
+	ReportRoute(ctx context.Context, machine, session, kind, todo string) (LeaderReportRoute, error)
 	AllowReport(machine, session string, at time.Time) bool
 	RecordProgress(context.Context, string, string, string, time.Time)
 	OpenEscalation(context.Context, LeaderReportRoute, Escalation, string) error
 	QueueReport(Signal)
 }
 
-// ReportToOrigin sends a supervisor's report above its current assignment.
-func (d *Domain) ReportToOrigin(ctx context.Context, machine, session, kind, body string, evidence []string, now time.Time) (string, error) {
-	r, ok := d.reports.ReportRoute(ctx, machine, session)
-	if !ok {
-		return "", fmt.Errorf("your task has no available conversation above it for review")
+// ReportToOrigin sends a supervisor's report about to-do todo ("" for its only one) above its current assignment. A
+// question or a block holds that to-do alone.
+func (d *Domain) ReportToOrigin(ctx context.Context, machine, session, todo, kind, body string, evidence []string, now time.Time) (string, error) {
+	r, err := d.reports.ReportRoute(ctx, machine, session, kind, todo)
+	if err != nil {
+		return "", err
 	}
 	if !d.reports.AllowReport(r.Machine, r.Session, now) {
 		return "", fmt.Errorf("too many reports: combine what remains into one report later")

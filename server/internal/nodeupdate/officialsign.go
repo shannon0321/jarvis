@@ -4,7 +4,8 @@ import (
 	"context"
 	"os/exec"
 	"runtime"
-	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/nodesign"
 )
 
 var officialRequirement = func(ctx context.Context, path string) ([]byte, error) {
@@ -24,11 +25,7 @@ func OfficialSigned(ctx context.Context, path string) bool {
 		return false
 	}
 	out, err := officialRequirement(ctx, path)
-	if err != nil {
-		return false
-	}
-	text := string(out)
-	if !strings.Contains(text, "designated => identifier ") || !strings.Contains(text, "certificate") || strings.Contains(text, "cdhash") {
+	if err != nil || !nodesign.CertificateRequirement(string(out)) {
 		return false
 	}
 	return officialVerify(ctx, path) == nil

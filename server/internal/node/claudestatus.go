@@ -153,16 +153,3 @@ func sameLive(a, b *proto.SessionLive) bool {
 	x.At, y.At = "", ""
 	return x == y
 }
-
-// backgroundWaits supplies the live process identity from the host inventory.
-func (n *Node) backgroundWaits(s *proto.Session) bool {
-	return n.bgWait.Waits(s, func() map[string]int {
-		out := map[string]int{}
-		for _, c := range n.liveClaudes() {
-			if c.SessionID != "" {
-				out[c.SessionID] = c.pid
-			}
-		}
-		return out
-	})
-}

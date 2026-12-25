@@ -31,10 +31,11 @@ func escalatingLeaderOn(t *testing.T, store Store) (*Service, *fakeHub, Todo, To
 	return s, f, root, worker
 }
 
-// escalate is the supervisor's report_to_supervisor of kind with text.
+// escalate is the supervisor's report_to_supervisor of kind with text, about the request it sits on.
 func escalate(t *testing.T, s *Service, kind, text string) {
 	t.Helper()
-	if res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": kind, "text": text}); res.IsError {
+	root, _, _ := s.leaderTask(t.Context(), "box", "s1")
+	if res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": kind, "text": text, "todo_id": root.ID}); res.IsError {
 		t.Fatalf("report %s: %s", kind, resultText(res))
 	}
 }
@@ -93,10 +94,10 @@ func TestASupervisorsQuestionWaitsOnMainUntilAnswered(t *testing.T) {
 	if e == nil || e.Kind != "question" || e.Body != text || e.At.IsZero() {
 		t.Fatalf("escalation = %+v", e)
 	}
-	for _, id := range []string{root.ID, worker.ID} {
-		if read := leaderCall(s, "todo_get", map[string]any{"id": id}); read.IsError || !strings.Contains(resultText(read), text) ||
-			!strings.Contains(resultText(read), "open_question: open (question), task "+root.ID+", from box/s1 at "+e.At.Format(time.RFC3339Nano)) {
-			t.Fatalf("todo_get %s did not show the blocking question: %s", id, resultText(read))
+	for id, shows := range map[string]bool{root.ID: true, worker.ID: false} { // it holds the request, not its subtask
+		if read := leaderCall(s, "todo_get", map[string]any{"id": id}); read.IsError || strings.Contains(resultText(read), text) != shows ||
+			strings.Contains(resultText(read), "open_question: open (question), task "+root.ID+", from box/s1 at "+e.At.Format(time.RFC3339Nano)) != shows {
+			t.Fatalf("todo_get %s: the blocking question shown want %v: %s", id, shows, resultText(read))
 		}
 	}
 	if got := storedEscalation(t, s, root.ID); got["kind"] != "question" || got["text"] != oneLine(text) || got["body"] != text || got["from"] != "box/s1" || got["at"] == nil {
@@ -121,10 +122,8 @@ func TestASupervisorsQuestionWaitsOnMainUntilAnswered(t *testing.T) {
 		t.Fatalf("the list omits the escalation: %v", sup)
 	}
 
-	res := leaderWaitOn(s, worker.ID)
-	if !res.IsError || !strings.Contains(resultText(res), "not an outside wait") ||
-		!strings.Contains(resultText(res), "native question tool") || todoNow(s, worker.ID).Supervision.Parking() != nil {
-		t.Fatalf("a wait on Main's answer was recorded: %s", resultText(res))
+	if res := leaderWaitOn(s, worker.ID); res.IsError {
+		t.Fatalf("a question about the request held its subtask: %s", resultText(res))
 	}
 
 	s.sendDigest(t.Context())
@@ -189,7 +188,6 @@ func TestAcceptKeepsTaskOpenWhileItsSupervisorNeedsADecision(t *testing.T) {
 	if res := leaderCall(s, "task_review", withTodo(worker.ID, acceptArgs(worker))); res.IsError {
 		t.Fatalf("accept the design worker: %s", resultText(res))
 	}
-	mainAcceptsVerified(t, s, worker.ID)
 	review := func() error {
 		_, err := runJSON(t, s, root.Origin, "task_review", withTodo(root.ID, acceptArgs(root)))
 		return err
@@ -229,9 +227,8 @@ func TestQuestionAdmissionCannotOvertakeAnAcceptedReview(t *testing.T) {
 	if res := leaderCall(s, "task_review", withTodo(worker.ID, acceptArgs(worker))); res.IsError {
 		t.Fatalf("accept the design worker: %s", resultText(res))
 	}
-	mainAcceptsVerified(t, s, worker.ID)
 	question := func() error {
-		_, err := s.reportToOrigin(t.Context(), "box", "s1", upReportQuestion, "Should we proceed?", nil, time.Now())
+		_, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportQuestion, "Should we proceed?", nil, time.Now())
 		return err
 	}
 	// The accepted ledger already exists when the feed is published, and the
@@ -428,7 +425,8 @@ func TestMainTaskEditsSettleOnlyQuestionsTheyAdvance(t *testing.T) {
 	}{
 		{"cosmetic edit", root.ID, map[string]any{"remind": "4h"}, false},
 		{"same criteria", root.ID, map[string]any{"done_when": root.Supervision.DoneWhen, "why": "Keep existing criteria"}, false},
-		{"answer in task notes", worker.ID, map[string]any{"notes": "Use the example region for this rollout."}, true},
+		{"another task's notes", worker.ID, map[string]any{"notes": "Keep the login page as it is."}, false},
+		{"answer in task notes", root.ID, map[string]any{"notes": "Use the example region for this rollout."}, true},
 		{"move the scope forward", root.ID, map[string]any{"done_when": []string{"Verify the example region"}, "effects": []string{}, "why": "The example region was selected"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -453,7 +451,13 @@ func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
 	s, f, root, worker := escalatingLeader(t)
 	agent, _ := workerAgent(worker)
 	f.setSessions(agent.MachineID, boxAgent("s1"), boxAgent(agent.SessionID))
-	escalate(t, s, "question", "Which deployment should the worker verify?")
+	ask := func(text string) {
+		t.Helper()
+		if res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": "question", "text": text, "todo_id": worker.ID}); res.IsError {
+			t.Fatal(resultText(res))
+		}
+	}
+	ask("Which deployment should the worker verify?")
 	ctx, err := s.supervisoryAction(t.Context(), "server", root.Origin, agent.MachineID, agent.SessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -462,13 +466,13 @@ func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
 	if err := s.call(ctx, agent.MachineID, DeviceSessionSend, params, nil); err != nil {
 		t.Fatal(err)
 	}
-	if e := storedEscalation(t, s, root.ID); e != nil {
+	if e := storedEscalation(t, s, worker.ID); e != nil {
 		t.Fatalf("the worker received Main's instruction, but the question stayed open: %v", e)
 	}
 
-	escalate(t, s, "question", "Which log is authoritative?")
+	ask("Which log is authoritative?")
 	s.supervisedWriteDelivered(ctx, agent.MachineID, DeviceSessionSend, params)
-	if e := storedEscalation(t, s, root.ID); e["body"] != "Which log is authoritative?" {
+	if e := storedEscalation(t, s, worker.ID); e["body"] != "Which log is authoritative?" {
 		t.Fatalf("an older delivery cleared a newer question: %v", e)
 	}
 }

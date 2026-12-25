@@ -31,7 +31,7 @@ export function settingsAt(search: string, hash = ""): { tab: Tab | null; sub: s
   const old = q.get("tab");
   const legacy = old ? LEGACY_TABS[old] : undefined;
   const t = (legacy?.tab ?? old) as Tab;
-  if (!TABS.includes(t)) return { tab: null, sub: null, section: null };
+  if (!TABS.includes(t)) return { tab: null, sub: null, section: sectionOfHash(hash, "general") };
   const param = SUB[t];
   const sub = param ? q.get(param) : null;
   const section = legacy?.section ?? sectionOfHash(hash, t);
@@ -52,5 +52,6 @@ export function redirectLegacySettings(search: string, hash: string): string | n
 function sectionOfHash(hash: string, tab: Tab): SettingsSection | null {
   const section = hash.startsWith("#settings-") ? hash.slice("#settings-".length) : "";
   if (tab === "models" && (section === "providers" || section === "model-config")) return section;
+  if (tab === "general" && section === "rules") return "rules";
   return null;
 }

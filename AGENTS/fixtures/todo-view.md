@@ -94,15 +94,15 @@ failed start is open: it has `start_error` and `start_failed_at`, and no `done_a
 | `due_day_in_loc` | todo · todo · `rest` | rows 13, 14 | other · rest |
 | `step_and_parent_both_ask` | needs_you · needs_you · `agent_asks`, from its step, with both asks | row 2, 3.4 "Steps roll up" | waiting · owner_decides |
 | `steps_working_and_limited` | working · working · `agent_running`, from its step | row 5, 3.4 "Steps roll up" | shelved · stale |
-| `finished_with_a_limited_run` | ready · just_finished · `finished_unseen` | rows 2, 9, 10 | other · rest |
+| `finished_with_a_limited_run` | waiting · waiting · `usage_limit` | rows 2, 8b | other · rest |
 | `someday_back` | todo · todo · `rest` | rows 12, 13, 14 | shelved · stale |
 | `run_waits_on_agent` | waiting · waiting · `someone_else` | row 10 | working · agent_running |
 | `run_waits_on_external` | waiting · waiting · `someone_else` | row 10 | working · agent_running |
-| `transient_retry_stays_background` | working · working · `background` | rows 2, 5 | waiting · agent_asks |
+| `transient_retry_waits_for_the_model` | waiting · waiting · `background` | rows 2, 8b | waiting · agent_asks |
 | `working_and_waiting_runs` | working · working · `agent_running` | rows 5, 10 | working · agent_running |
 | `usage_limit_before_run_waits` | waiting · waiting · `usage_limit` | rows 2, 10 | other · rest |
-| `loop_stays_background` | working · working · `background` | row 5 | working · agent_running |
-| `run_waits_unseen_without_wake` | ready · just_finished · `finished_unseen` | rows 9, 10 | just_done · finished_unseen |
+| `loop_waits_for_its_timer` | waiting · waiting · `timer` | row 8b | working · agent_running |
+| `run_waits_unseen_without_wake` | waiting · waiting · `someone_else` | rows 8b, 9 | just_done · finished_unseen |
 | `decision_safe_choice` | needs_you · needs_you · `owner_decides`, its ask `safe` as the manager lists it | row 3, 3.7 | waiting · owner_decides |
 | `decision_irreversible_open` | needs_you · needs_you · `owner_decides`, its ask `open` as the manager lists it | row 3, 3.7, 5 decision 4(a) | waiting · owner_decides |
 | `decision_visible_to_others_open` | needs_you · needs_you · `owner_decides`, its ask `open` as the manager lists it | row 3, 3.7, 5 decision 4(a) | waiting · owner_decides |
@@ -111,6 +111,14 @@ failed start is open: it has `start_error` and `start_failed_at`, and no `done_a
 | `run_question_with_options_safe` | needs_you · needs_you · `agent_asks`, a `question` by its card, `safe` | row 2, 3.7 | waiting · agent_asks |
 | `run_plan_open_with_card` | needs_you · needs_you · `agent_asks`, a `plan` by its card, `open` | row 2, 3.7 | waiting · agent_asks |
 | `run_permission_is_tool` | needs_you · needs_you · `agent_asks`, a `tool` by its card, `open` | row 2, 3.7 | waiting · agent_asks |
+| `own_timer_unseen` | waiting · waiting · `timer` | row 8b | — |
+| `tests_run_on_beside_a_timer` | working · working · `background` | row 5 | — |
+| `command_only_waits` | waiting · waiting · `command` | row 8b | — |
+| `handed_in_with_a_timer_left` | ready · just_finished · `finished_unseen` | row 5a | — |
+| `parked_beside_an_own_timer` | waiting · waiting · `parked` | row 8 | — |
+| `supervisor_looks_again` | waiting · waiting · `check_ahead` | row 12b | — |
+| `a_stop_is_not_believed_at_once` | working · working · `agent_running` | row 8c | — |
+| `a_look_is_no_work` | waiting · waiting · `check_ahead` | row 12b | — |
 
 The last column is what the hub's former triage (`triageTodo`, since removed) answered for the same input, for the
 web's shadow comparison; the view differs from it only where 6.3 changes a rule. It was computed as of commit
@@ -124,8 +132,8 @@ no steps.
   origin, no supervision, no Agent); for an interrupted run the owner when nobody supervises the to-do, only the owner
   can recover the error or its supervisor Agent is gone, else Main (a conversation supervises it, or its supervisor
   Agent escalated) or `supervisor`, the row then in Working with the `interrupted` reason, and none once its supervisor
-  parked it after the cut (the park places it); `system` for `agent_running`, `starting`, `queued`, `background` and
-  `usage_limit`; `external` for `parked`, `someone_else`, `pr_open`, `deferred` and an open `delivering` (a request
+  parked it after the cut (the park places it); `system` for `agent_running`, `starting`, `queued`, `background`,
+  `usage_limit`, `timer` and `command`; `external` for `parked`, `someone_else`, `pr_open`, `deferred` and an open `delivering` (a request
   holding on a step's delivery); `main` for `persona_working`, or `supervisor` while its supervisor Agent holds the
   question of a run and has not passed it up;
   otherwise its keeper: its supervisor Agent (the owner once it is gone), Main for a to-do a conversation supervises or
@@ -140,6 +148,8 @@ no steps.
   does not. The manager works this out from the turn it holds in memory: after a restart the move is the owner's
   (`actor_test.go`, `spec/fixtures/cockpit/handed_over.json`).
 
+- `wait`, what brings an open to-do on while nobody is at it (`TodoWait`: `kind`, `who`, `what`, `until`, `since`,
+  `more`), on every Waiting row that names it and on no other row; see "What a row waits for".
 - `since`, when the reason began: `start_failed_at` for `failed_start`, `done_at` for closed to-dos; the deciding run's `state_since`
   (else its `updated_at`) for `agent_asks`, `interrupted`, `awaits_reply`, `persona_working`, `agent_running`,
   `starting`, `background`, `usage_limit` and a run's `someone_else`; the moment the work finished for the three
@@ -152,7 +162,9 @@ no steps.
   rules read, of the to-do and of its open steps, at which the view reads differently. The windows: `done_at` + 24
   hours for closed work (then Done); `seen_at` + 24 hours for
   finished work (then `finished_seen`); the reset + 10 minutes of any run's usage limit (then the run reads as cut off,
-  `interrupted`, in Needs you), whichever row holds the to-do now; the `wake_at` + 5 minutes of a retry the hub has
+  `interrupted`, in Needs you), whichever row holds the to-do now; 25 seconds after a run's turn ended without saying what
+  comes next (then it is no longer counted as work); 5 minutes past the time of a timer the run set itself and of its
+  supervisor's next look (then a wait that woke nobody counts no more); the `wake_at` + 5 minutes of a retry the hub has
   scheduled (then the hub drops the wake as long overdue and the run reads as cut off); each PR's `checked_at` + 15
   minutes (then the facts are stale); the end of a message to Main that started no turn (then the owner's again);
   `someday_until` (then back in its place); the last activity + 48 hours, or the
@@ -307,13 +319,13 @@ Where the proposal and today's code leave a choice open, these cases make it; ch
   own id rides beside it (`interaction`): it names the card to answer, not the ask, since a session may end one card
   and show another while it keeps waiting.
 - **A line's run text** prefers the run's `activity` (what it does now) to its `last_text`.
-- **Several runs:** the first that holds of asks, a usage limit, cut off, awaiting a reply, unread, waiting on
-  another Agent or a named outside event, background, starting and running decides each run's state. The rows pick a
-  run by its state, in the table's order (Working takes a run that works, else one that starts, else one in the
-  background; Waiting takes a run on a usage limit, else one that waits on another Agent or an outside event), and
-  among runs in the same state the first in the list's order (the newest link first), except that every asking run is
-  an ask, the oldest first. So a run that works keeps its to-do in Working while another of its runs waits
-  (`working_and_waiting_runs`). A run the hub does not list reads as offline and places nothing.
+- **Several runs:** the first that holds of asks, a usage limit, cut off, awaiting a reply, background work that goes
+  on, a wait, unread, starting and running decides each run's state. The rows pick a run by its state, in the table's
+  order (Working takes a run that works, else one that starts, else one in the background; Waiting takes a run on a usage
+  limit, else one that says what brings it back), and among runs in the same state the first in the list's order (the
+  newest link first), except that every asking run is an ask, the oldest first. So a run that works keeps its to-do in
+  Working while another of its runs waits (`working_and_waiting_runs`). A run the hub does not list reads as offline and
+  places nothing.
 - **A computer that does not answer** the hub's session list leaves its runs offline, and the to-do gets no Inactive
   mark (nor a `next_change_at` toward one): a run there may be working on it, as the direction tree judges no task
   stuck then.
@@ -325,26 +337,20 @@ Where the proposal and today's code leave a choice open, these cases make it; ch
   on another Agent (`work.on` `agent`) or on an outside event it names (`external` with a `work.wait`), such as a
   deploy, CI or a time, and the hub wakes it to check, when its wake switch is on. 3.4 files "what wakes it" waits
   under Waiting, so the owner sees what the to-do waits for instead of a spinner: reason `someone_else`, line
-  `run_waits` (`run_waits_on_agent`, `run_waits_on_external`). It is row 10's last reason, after an open PR and a
-  usage limit (`usage_limit_before_run_waits`), as 6.3 lists them. A usage limit's own wait (`external` with a
-  `resets_at`) is never one: the rows read the limit itself. Today's hub files them as Working.
-- **`background` is work that brings the run back by itself with nothing named to wait for**: background work still
-  running after its turn ended (`background_working`); a turn that ended blocked on `external` with no `work.wait` and
-  no `work.agent`, which the hub writes for background commands and for a `/loop` between its ticks, and which ends by
-  itself and is never woken (the hub's `managerWaits`; `loop_stays_background`); or the hub sending "Continue" after a
-  moment's model failure (`work.on` `transient`). All stay in Working under their own reason. Filing a `/loop` under
-  Waiting, with its next tick as the wake, would be a decision of its own, with an `on` of its own.
-- **A named wait nobody has seen reads as finished** (`run_waits_unseen_without_wake`): with the wake switch off (the
-  default) the hub schedules no wake for it and leaves its turn `unread`, and unread comes before a wait, as row 9
-  comes before row 10. The to-do is in Just finished, line `finished`, until the owner sees the run; then it is
-  Waiting.
-- **A moment's model failure the hub retries is not cut off** (`transient_retry_stays_background`): the session keeps
-  its `turn_error`, but while the hub's "Continue" is on its way (`work.on` `transient` with a `wake_at`) the run reads
-  as `background`, as the hub writes no Interrupted receipt until its retries run out
-  (automatic continuation after transient errors). The hub drops a wake 5 minutes after it
-  was due (`wakeGrace`), and so does the view, which names that moment as `next_change_at`: with no `wake_at` the run
-  reads as cut off while its `turn_error` stays, and with neither nothing brings it back, so it places nothing. Today's
-  hub reads it as cut off at once.
+  `run_waits` (`run_waits_on_agent`, `run_waits_on_external`), row 8b. A usage limit comes first
+  (`usage_limit_before_run_waits`); its own wait (`external` with a `resets_at`) is never a named one: the rows read the
+  limit itself. An open pull request (row 10) comes after it.
+- **`background` is work of a run's own that goes on after its turn** (a subagent, a workflow, a command that does
+  something: `background_working` and not `background_waiting`, the manager's word on the row); the to-do stays in Working.
+  A run that only waits is Waiting under what it waits for, never in Working (see "What a row waits for").
+- **A named wait nobody has seen is Waiting all the same** (`run_waits_unseen_without_wake`): what brings it on is known,
+  so it does not read as finished, whether or not the owner has seen the turn.
+- **A moment's model failure the hub retries is not cut off** (`transient_retry_waits_for_the_model`): the session keeps
+  its `turn_error`, but while the hub's "Continue" is on its way (`work.on` `transient` with a `wake_at`) the run waits
+  for the model, as the hub writes no Interrupted receipt until its retries run out (automatic continuation after
+  transient errors). The hub drops a wake 5 minutes after it was due (`wakeGrace`), and so does the view, which names that
+  moment as `next_change_at`: with no `wake_at` the run reads as cut off while its `turn_error` stays, and with neither
+  nothing brings it back, so it places nothing. Today's hub reads it as cut off at once.
 - **"Cannot be done" is the owner's decision** (row 3): an ask on the to-do, kind `decision`, with nothing to choose
   from on the row.
 - **Finished work stays in Just finished while nobody has seen it**, however long: deployed, a run's unread turn,
@@ -377,6 +383,34 @@ Where the proposal and today's code leave a choice open, these cases make it; ch
 - **A start that fails on a to-do already closed** changes nothing: it stays closed, with the close's `done_at`.
 - **A due day ends at midnight in `loc`**, and a task due ahead gets no Inactive mark (`due_day_in_loc`, where the day
   has ended in UTC but not in the owner's zone).
+
+## What a row waits for
+
+A turn that is over is not work, and an Agent that waits is not finished. The manager says, once per row
+(`assistant/sessionwait`), what brings an Agent back by itself (`session.wait`); the view takes it, or says what else
+brings the to-do on. The kinds, the first that holds winning: `outside` (somebody or something: an approval, a deploy, a
+watch), `task` (a task before it, or a free slot), `model` (a usage limit, a retry), `agent` (another Agent's answer),
+`command` (a background command that only waits), `timer` (a time the Agent set itself), `check` (its supervisor's next
+look; `who` is `main` or `supervisor`). Two rules hold over every case: a row never has an open turn and a `wait`, and
+work that moves is never a wait.
+
+The order a row is placed by (rows not listed are as above): closed, failed to start, asked, the owner decides, can wait,
+working (background work that goes on included), handed in (row 5a: whatever else still stands, its review comes first),
+parked (row 8), watched or in a lease (8a), queued, its Agent's own wait (8b), stopped less than 25 seconds ago (8c: it
+still counts as work, and `next_change_at` names when it stops counting), finished recently (9), an open pull request
+(10), finished and seen, the reminder, someday, holding, and last the supervisor's next look (12b, `check_ahead`: nothing
+else says what comes next).
+
+- **A supervisor Agent's look is no work**: while another Agent or an open step does the to-do's work, its supervisor's
+  turn places nothing (`a_look_is_no_work`); a supervisor alone on a request does the work itself.
+- **Nor is a parked Agent's own**: a turn the parked to-do's Agent began by itself (`woke_by_task`) places nothing
+  until it is work on the to-do. It becomes work, and ends the park, once it lasts two minutes, reports, or gets a
+  message, the owner's or a manager's (`assistant/supervision.ShortWake`); one that ends sooner, with something left
+  that brings the Agent back, tells the supervisor nothing, and one that leaves nothing is a stop like any other.
+- **A park's time is the time said**, also where the parked Agent looks by a timer of its own
+  (`parked_beside_an_own_timer`). A park for a date alone says whose look it is, as `check`.
+- **A wait long past its time counts no more**: 5 minutes after a timer's or a look's time, 10 after a usage limit's
+  reset.
 
 **Task dependencies.** A queued task is in Waiting, with System holding the next move. Its `waiting_on` links name
 the tasks it waits for. A dependency that ended without completion has `ended: true` and Main holds the next move.

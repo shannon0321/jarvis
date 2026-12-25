@@ -49,6 +49,9 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	prompt := prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
 		LastReply: clip(last.LastText, 2000), Text: text})
 	prompt = s.withTodoDecisions(sctx, t.ID, prompt)
+	place := s.todoPlace(sctx, t)
+	place.Origin = s.folderOrigin(m.ID, last.Cwd)
+	prompt, told := s.rulesFirst(sctx, m.ID, prompt, place)
 	params := map[string]any{"cwd": last.Cwd, "launcher": last.Launcher, "model": "", "effort": "", "tab_name": t.Title,
 		"prompt": prompt}
 	if last.PermissionMode != "" {
@@ -70,6 +73,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	}
 	c := res.Session
 	c.MachineID = cmp.Or(c.MachineID, m.ID)
+	told(c.SessionID)
 	link := s.linkTodoAgent
 	if t.DoneAt != nil {
 		link = s.linkTodoAgentOfDoneTask

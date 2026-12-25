@@ -559,6 +559,33 @@ func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, since int)
 	return runtimeWatchAttempt{since: since, token: h.nextWatchToken}
 }
 
+// compactionsFinished reports session IDs on h whose compaction just transitioned from running to finished while the
+// session stayed alive (not offline). Used to arm post-compaction recovery for runtime supervisor sessions.
+func (b *runtimeRegistry) compactionsFinished(h *runtimeConn, list []proto.Session) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var running map[string]bool
+	for i := range h.sessions {
+		if c := h.sessions[i].Compaction; c != nil && c.State == proto.CompactionRunning {
+			if running == nil {
+				running = map[string]bool{}
+			}
+			running[h.sessions[i].SessionID] = true
+		}
+	}
+	if len(running) == 0 {
+		return nil
+	}
+	var done []string
+	for i := range list {
+		id := list[i].SessionID
+		if running[id] && (list[i].Compaction == nil || list[i].Compaction.State != proto.CompactionRunning) && list[i].Status != proto.StatusOffline {
+			done = append(done, id)
+		}
+	}
+	return done
+}
+
 // setSessions records a runtime's list and returns sessions to rewatch and driven ids.
 func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map[string]runtimeWatchAttempt, []string) {
 	b.mu.Lock()
@@ -882,6 +909,22 @@ func (b *runtimeRegistry) quiet(h *runtimeConn) (ids []string) {
 		}
 	}
 	return ids
+}
+
+// allOffline reports whether h has published its session list and every listed session is offline (zero live
+// processes or active turns).
+func (b *runtimeRegistry) allOffline(h *runtimeConn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.listed {
+		return false
+	}
+	for i := range h.sessions {
+		if h.sessions[i].Status != proto.StatusOffline || h.sessions[i].Starting || h.sessions[i].AtWork() {
+			return false
+		}
+	}
+	return true
 }
 
 // moved routes calls to the successor until it publishes its own inventory. One that has the session open already says

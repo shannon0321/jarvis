@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,8 +345,9 @@ func TestStallWatchTakesAGoneSupervisorAgentsTaskToMainAfterFiveMinutes(t *testi
 		t.Fatal("Main was told before the supervisor had five minutes to come back")
 	}
 	s.superviseWatch(ctx, now.Add(supervision.StallRecoverWithin))
-	if esc, ok := pendingFaults(s, w.ID)[supervision.FaultTaskStalled]; !ok || esc.To != "conv1" || !esc.SupervisorUp || !strings.Contains(esc.Detail, "supervisor gone") {
-		t.Fatalf("after five minutes: %+v, want one task_stalled line to Main", pendingFaults(s, w.ID))
+	root, _ := s.todoNow(s.supervisorRootOf("box/s1"))
+	if back, ok := pendingFaults(s, root.ID)["session_gone"]; !ok || back.To != "conv1" || !slices.Equal(back.HandedOver, []string{w.ID}) || supervisorOf(todoNow(s, w.ID)) != "conv1" {
+		t.Fatalf("after five minutes: %+v, want the task back with Main", pendingFaults(s, root.ID))
 	}
 }
 
@@ -765,5 +767,101 @@ func TestAnUnsupervisedWorkerOnAComputerThatNeverListsIsTold(t *testing.T) {
 	}
 	if told < 5*time.Minute || told > 20*time.Minute {
 		t.Fatalf("Main was told after %s, want once the computer has been away for about ten minutes", told)
+	}
+}
+
+// A manager hot-swap wipes in-memory RunStartedAt and RunBook state while a supervisor Agent is mid-turn reviewing a
+// task. Because the supervisor's session row is still StatusWorking, StallFacts.Busy stays true so no false
+// task_stalled (no worker for 1m) fires mid-review; once the supervisor goes idle with nothing moving the task,
+// stallWatch detects the real stall normally.
+func TestWorkingSupervisorSuppressesFalseTaskStalledAfterHotSwap(t *testing.T) {
+	s, _, todo, list := unlistedTask(t, "box/leader01")
+	ctx := t.Context()
+	now := time.Now().UTC().Add(supervision.UnlistedStartGrace)
+	worker := todo.Agents[0]
+	supervisor := proto.Session{
+		SessionID: "leader01",
+		MachineID: "box",
+		Cwd:       "/code/app",
+		Agent:     "claude",
+		Status:    proto.StatusWorking,
+		UpdatedAt: now,
+	}
+	// Simulate post-hot-swap state: worker is idle, NextCheckAt is nil, and in-memory RunStartedAt is nil,
+	// while the supervisor Agent is actively working on its review turn.
+	list(workerRow(worker, proto.StatusIdle, now.Add(-2*time.Minute)), supervisor)
+	for _, after := range []time.Duration{0, time.Minute, 2 * time.Minute} {
+		s.superviseWatch(ctx, now.Add(after))
+		if got := pendingFaults(s, todo.ID); len(got) != 0 {
+			t.Fatalf("at +%s while supervisor is StatusWorking: false stall wake %+v", after, got)
+		}
+		if st, stalled := s.supervise.stalls.Of(todo.ID); stalled {
+			t.Fatalf("at +%s while supervisor is StatusWorking: marked stalled %+v", after, st)
+		}
+	}
+	// Once the supervisor finishes its turn without setting a check or starting a worker, stallWatch fires past grace.
+	supervisor.Status = proto.StatusIdle
+	afterIdle := now.Add(3 * time.Minute)
+	list(workerRow(worker, proto.StatusIdle, now.Add(-2*time.Minute)), supervisor)
+	s.superviseWatch(ctx, afterIdle)
+	s.superviseWatch(ctx, afterIdle.Add(supervision.StallGrace+time.Second))
+	if got := pendingFaults(s, todo.ID)[supervision.FaultTaskStalled]; got.Todo != todo.ID {
+		t.Fatalf("after supervisor went idle without acting: want task_stalled, got %+v", pendingFaults(s, todo.ID))
+	}
+}
+
+// A parent goal that seats a supervisor Agent and tracks its work in open child parts has no direct workers of its own,
+// and its supervisor cannot call task_review on its own seat ("not one of your workers"). While open parts exist,
+// stallWatch must not flag the parent goal task_stalled (each open part is watched individually).
+func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	ctx := t.Context()
+	freezeDigestTimers(ctx, s)
+	parent, err := s.createTodo(ctx, "Swarm Goal", "Coordinate all parts.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, parent.ID, "conv1", []string{"All parts shipped"}, 15); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(ctx, parent.ID, "box", "leader01", parent.Title, "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	part, err := s.createTodo(ctx, "Child Part", "Ship the fix.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{PartOf: &parent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, part.ID, "box/leader01", []string{"Fix merged"}, 15); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(ctx, part.ID, "box", "worker01", part.Title, "/code/app", "claude", "", sourceWorker, ""); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(supervision.UnlistedStartGrace)
+	f.setSessions("box",
+		proto.Session{SessionID: "leader01", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle, UpdatedAt: now},
+		proto.Session{SessionID: "worker01", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, UpdatedAt: now},
+	)
+	for _, after := range []time.Duration{0, time.Minute, 5 * time.Minute, 10 * time.Minute} {
+		s.superviseWatch(ctx, now.Add(after))
+		if got := pendingFaults(s, parent.ID); len(got) != 0 {
+			t.Fatalf("at +%s with open child part running: parent goal flagged stalled %+v", after, got)
+		}
+		if st, stalled := s.supervise.stalls.Of(parent.ID); stalled {
+			t.Fatalf("at +%s with open child part running: parent goal marked stalled %+v", after, st)
+		}
+	}
+	// Once all child parts close, an unclosed parent goal without a check is watched normally again.
+	doneAt := now.Add(11 * time.Minute)
+	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{Done: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	s.superviseWatch(ctx, doneAt)
+	s.superviseWatch(ctx, doneAt.Add(supervision.StallGrace+time.Second))
+	if got := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; got.Todo != parent.ID {
+		t.Fatalf("after last child part closed with parent left open: want task_stalled, got %+v", pendingFaults(s, parent.ID))
 	}
 }

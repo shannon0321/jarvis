@@ -99,9 +99,12 @@ func requestOfPieces(t *testing.T) (s *Service, f *fakeHub, root Todo, pieces []
 	return s, f, root, pieces, lead
 }
 
-func TestSupervisorProofsAloneCannotRollUpTheParent(t *testing.T) {
+// A request that waits for the owner on one subtask, or has one that takes an irreversible action, does not end on its
+// supervisor Agent's word: that subtask is Main's to close.
+func TestSupervisorProofsAloneCannotRollUpAParentWithAnEffect(t *testing.T) {
 	s, f, root, pieces, lead := requestOfPieces(t)
 	off := closeoutClock(s)
+	declareEffect(t, s, pieces[1].ID, "merge")
 	for _, p := range pieces {
 		leadAccepts(t, s, lead, p.ID)
 	}
@@ -112,10 +115,24 @@ func TestSupervisorProofsAloneCannotRollUpTheParent(t *testing.T) {
 		t.Fatalf("premature roll-up: %+v", got)
 	}
 	messages := strings.Join(f.notices(), "\n")
-	for _, p := range pieces {
-		if !strings.Contains(messages, p.ID) || !todoNow(s, p.ID).AwaitingMain() {
-			t.Fatalf("missing review of %s: %q", p.ID, messages)
-		}
+	if todoNow(s, pieces[0].ID).DoneAt == nil || strings.Contains(messages, pieces[0].ID) {
+		t.Fatalf("the ordinary subtask is not closed, or Main was woken for it: %q", messages)
+	}
+	if !strings.Contains(messages, pieces[1].ID) || !todoNow(s, pieces[1].ID).AwaitingMain() {
+		t.Fatalf("missing review of %s: %q", pieces[1].ID, messages)
+	}
+}
+
+// declareEffect has the plan of to-do id declare that it takes action.
+func declareEffect(t *testing.T, s *Service, id, action string) {
+	t.Helper()
+	todo := todoNow(s, id)
+	plan, i, err := s.currentPlanAssignment(t.Context(), todo)
+	if err == nil {
+		err = s.patchPlanTask(t.Context(), plan.ID, i, func(p *PlanTask) { p.Effects = append(p.Effects, action) })
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

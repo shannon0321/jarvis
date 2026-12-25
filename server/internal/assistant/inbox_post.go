@@ -2,12 +2,14 @@ package assistant
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
+	"github.com/shannon0321/jarvis/server/internal/deeplink"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -40,6 +42,22 @@ func (s *Service) inboxPostRun(ctx context.Context, task schedule.Task, run sche
 		Summary: text, Tier: inbox.TierFYI, Reason: reason}, time.Now()); err != nil {
 		s.logf("task %s: Inbox row: %v", task.ID, err)
 	}
+}
+
+// nodeUpdatesStopped is the Inbox's row that the automatic update of the computers stopped at machine (devices'
+// rollout). The owner has to act on it, so it is there whatever the Inbox Sources page says of the assistant's posts.
+func (s *Service) nodeUpdatesStopped(ctx context.Context, machine, name, why string) error {
+	if err := s.inbox.Ready(ctx); err != nil {
+		return err
+	}
+	l := s.lang(ctx)
+	_, err := s.inbox.Post(ctx, machine, "node-update", inbox.PostArgs{
+		Title:   i18n.T(l, "assistant-inbox_post.node_update_title", i18n.Args{"name": name}),
+		Summary: i18n.T(l, "assistant-inbox_post.node_update_body", i18n.Args{"name": name, "why": i18n.DeploymentText(l, why)}),
+		Tier:    inbox.TierAction,
+		Reason:  i18n.T(l, "assistant-inbox_post.node_update_reason"),
+	}, deeplink.Web(s.webBase(ctx), "/machines/"+url.PathEscape(machine)), time.Now())
+	return err
 }
 
 // postToInbox fences the Inbox write against deletion of the source conversation.

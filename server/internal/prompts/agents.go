@@ -151,19 +151,47 @@ func RenderTaskLeader(language string) string {
 	return render("agents/task_leader", struct{ Language string }{language})
 }
 
-// RenderTaskReviewCloseout is the supervisor's receipt after closing a to-do.
-func RenderTaskReviewCloseout() string { return render("agents/task_review_closeout", nil) }
+// TaskReviewCloseout is what a supervisor Agent hears of its acceptance of to-do ID: Closed by it, else verified for Main
+// to close and why (none: the to-do is the Agent's own, or stands alone). Again: it was verified before.
+type TaskReviewCloseout struct {
+	ID                string
+	Closed, Again     bool
+	Effects, Releases []string
+	Unread, Owner     bool
+}
+
+// RenderTaskReviewCloseout is the supervisor Agent's receipt after an acceptance (agents/task_review_closeout).
+func RenderTaskReviewCloseout(c TaskReviewCloseout) string {
+	return render("agents/task_review_closeout", c)
+}
 
 // TaskSupervisorAttached is the note of a supervisor Agent the hub attached to a request already under way.
 type TaskSupervisorAttached struct {
 	Todos []SupervisedTodo // the to-dos it supervises now
 }
 
-// SupervisedTodo is one to-do a supervisor Agent the hub attached takes over: its Agents are the ones at work.
+// SupervisedTodo is one to-do whose supervision changes hands, and where it stands (shared/standing): what the
+// supervisor before was told and did not rule on is not told again.
 type SupervisedTodo struct {
 	ID, Title, Machine string
 	Criteria           []string
+	State              string // one of the Stands constants, "" for a to-do its Agent works on
+	Since, Check, On   string // since when, the next check, and what the state is about: a report, an error, what it waits for
+	Round, Asks        int    // how often it was sent back, and how many questions of its Agent's are unanswered
+	Asked              string // what its supervisor asked the main conversation and got no answer to
 }
+
+// Where a to-do whose supervision changes hands can stand.
+const (
+	StandsNotStarted = "not_started"
+	StandsPlanned    = "planned"
+	StandsDelivered  = "delivered"
+	StandsReported   = "reported"
+	StandsStopped    = "stopped"
+	StandsRework     = "rework"
+	StandsParked     = "parked"
+	StandsVerified   = "verified"
+)
 
 // TaskMember is the brief of an Agent that joins a to-do others work on: the to-do's goal and the member's own part.
 type TaskMember struct {

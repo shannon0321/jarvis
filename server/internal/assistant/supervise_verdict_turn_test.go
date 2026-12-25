@@ -90,14 +90,16 @@ func TestAVerdictRecordsWhetherItsWorkerMovedOn(t *testing.T) {
 func TestABlockedReportRecordsWhetherItsWorkerMovedOn(t *testing.T) {
 	s, worker, begin := toldOfTurn(t)
 	begin("turn-b")
-	escalate(t, s, upReportBlocked, "The worker waits for a credential.")
+	if res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": upReportBlocked, "text": "The worker waits for a credential."}); res.IsError {
+		t.Fatal(resultText(res))
+	}
 	got := verdictTurnOf(t, s, worker.ID)
 	if got["outcome"] != supervision.VerdictSuperseded || got["act"] != upReportBlocked || got["working"] != true {
 		t.Fatalf("event %v", got)
 	}
 	root, _, ok := s.leaderTask(t.Context(), "box", "s1")
-	if !ok || root.Supervision.Escalation == nil {
-		t.Fatalf("the report did not open its escalation: %+v", root.Supervision)
+	if v := todoNow(s, worker.ID).Supervision; !ok || v.Escalation == nil || root.Supervision.Escalation != nil {
+		t.Fatalf("the report did not open its escalation on the one to-do it can be about: %+v", v)
 	}
 }
 

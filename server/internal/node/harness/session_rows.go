@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,6 +28,35 @@ func MarkOffline(s *proto.Session) {
 	}
 	s.Status = proto.StatusOffline
 }
+
+// EndWork ends what s had under way when its process went: the background commands, the sub-agents and a compaction ran
+// in it. A row that kept them stayed at work for good, though the list a manager gets does not say so: its session never
+// left an older runner, and a node without runners waited for it and took no update.
+func EndWork(s *proto.Session, now time.Time) {
+	if s.Compaction != nil && s.Compaction.State == proto.CompactionRunning {
+		s.Compaction = nil
+	}
+	if len(s.Background) > 0 {
+		ended := slices.Clone(s.BackgroundEnded())
+		for _, task := range s.Background {
+			task.Status, task.EndedAt, task.CanStop = proto.TaskStatusCancelled, &now, false
+			ended = append(ended, task)
+		}
+		s.SetBackgroundEnded(ended[max(0, len(ended)-endedKept):])
+	}
+	s.Background, s.BackgroundWorking = nil, false
+	if slices.ContainsFunc(s.Subagents, func(a proto.Subagent) bool { return a.Running }) {
+		s.Subagents = slices.Clone(s.Subagents)
+		for i := range s.Subagents {
+			if a := &s.Subagents[i]; a.Running {
+				a.Running, a.Status = false, proto.SubagentStatusCancelled
+			}
+		}
+	}
+}
+
+// endedKept bounds the outcomes of background commands a row keeps.
+const endedKept = 100
 
 // RetainMovingSessions keeps a draining runner's pre-release rows while the host finishes
 // moving those sessions to the successor, preventing a transient missing or stale-row gap.

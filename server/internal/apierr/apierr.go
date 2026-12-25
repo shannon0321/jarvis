@@ -418,6 +418,9 @@ var rpcFailureKeys = map[string]string{
 	proto.CodeSwitchNotStopped:      "rpc-errors.switch_not_stopped",
 	proto.CodeSwitchFailed:          "rpc-errors.switch_failed",
 	proto.CodeSwitchFailedStopped:   "rpc-errors.switch_failed_stopped",
+
+	// an Antigravity server that has no model list yet (node agyruntime)
+	"model_catalog_unavailable": "rpc-errors.model_catalog_unavailable",
 }
 
 // notFoundKeys word a node's not_found by why its session's history can't be read (data.reason, node/transcript_files.go

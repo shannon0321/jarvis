@@ -78,7 +78,8 @@ type Runtime struct {
 	sessions       map[string]row
 	natives        map[string]*native
 	turns          map[string][]*turn
-	wakes          map[string]*time.Timer
+	wakes          map[string]*turn // the turn the CLI is at on its own (wake.go)
+	stopped        map[string]bool  // under mu: stopped since its last message: what the CLI still says starts no turn
 	watermarks     map[string]int64
 	pending        map[string]*turnRPC
 	publishMu      sync.Mutex
@@ -136,7 +137,7 @@ func NewRuntime(cfg RuntimeConfig) *Runtime {
 	}
 	r := &Runtime{
 		cfg: cfg, inventoryReady: cfg.Data == "", sessions: make(map[string]row), natives: make(map[string]*native),
-		turns: make(map[string][]*turn), wakes: make(map[string]*time.Timer), pending: make(map[string]*turnRPC),
+		turns: make(map[string][]*turn), wakes: make(map[string]*turn), stopped: make(map[string]bool), pending: make(map[string]*turnRPC),
 		cards: make(map[string]*pendingInteraction), live: make(map[string]*liveWork), watermarks: make(map[string]int64),
 		elders: make(map[string]row), left: make(map[string]time.Time),
 	}
@@ -234,9 +235,8 @@ func (r *Runtime) stopServers() {
 	for _, n := range r.natives {
 		natives = append(natives, n)
 	}
-	for id, wake := range r.wakes {
-		wake.Stop()
-		delete(r.wakes, id)
+	for id := range r.wakes {
+		r.dropWakeLocked(id)
 	}
 	r.mu.Unlock()
 	var wg sync.WaitGroup
@@ -575,8 +575,9 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	s.setConversation(n.conversation)
 	if p.Model != "" || p.Effort != "" {
 		sample, found := r.catalogFor(s.Launcher)
-		if !found {
-			return row{}, modelSelectionError(p.Model)
+		if !found { // no server has listed a model yet, this one neither
+			r.detach(n)
+			return row{}, errModelsUnread()
 		}
 		selection, _, err := sample.catalog.selection(p.Model, p.Effort, p.Effort != "")
 		if err != nil {
@@ -634,7 +635,13 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	}
 	if s.Model != "" && s.Model != n.appliedModel() {
 		if err := n.conn.Call(ctx, acp.MethodSessionSetModel, acp.SetModelRequest{SessionID: n.conversation, ModelID: s.Model}, nil); err != nil {
-			return nativeSendFailure(err)
+			if !n.unlisted || !acp.IsCode(err, acp.CodeInvalidParams) {
+				return nativeSendFailure(err)
+			}
+			if !running(s) && !hasRuntimeWork(s) {
+				r.detach(n) // the next send starts a server that may read the list
+			}
+			return errModelsUnread()
 		}
 		n.mu.Lock()
 		n.model = s.Model
@@ -683,9 +690,18 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 // turnRefused withdraws an input the CLI did not take.
 func (r *Runtime) turnRefused(id string, cursor *turnCursor) {
 	r.mu.Lock()
-	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor })
+	var refused *turn
+	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool {
+		if t.cursor == cursor {
+			refused = t
+		}
+		return t.cursor == cursor
+	})
 	s := r.sessions[id]
 	r.retireInputLocked(&s, cursor)
+	if refused != nil && refused.took != nil && s.ActiveTurn == nil && r.wakes[id] == nil {
+		r.resumeWakeLocked(&s, refused)
+	}
 	if err := r.persistLocked(s); err != nil {
 		r.cfg.Logf("agy: save refused turn: %v", err)
 		r.sessions[id] = s
@@ -827,5 +843,5 @@ func (r *Runtime) Busy() bool {
 			return true
 		}
 	}
-	return len(r.cards) > 0 || len(r.live) > 0
+	return len(r.cards) > 0 || len(r.live) > 0 || len(r.wakes) > 0
 }

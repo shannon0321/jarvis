@@ -425,7 +425,8 @@ func New(o Options) *Service {
 	s.schedAgent = s.newSchedAgentDomain()
 	s.sched = schedule.New(s.scheduleDependencies())
 	s.brief = briefing.New[*briefFacts](scheduleClock{})
-	s.knowledge = knowledge.New(knowledge.Dependencies{Store: o.KnowledgeStore, HTTP: identity.Getenv("PERSONA_KNOWLEDGE_MCP") == "1"})
+	s.knowledge = knowledge.New(knowledge.Dependencies{Store: o.KnowledgeStore, HTTP: identity.Getenv("PERSONA_KNOWLEDGE_MCP") == "1",
+		Records: ownerRecords{s}, Lines: ruleLines{s}, Memory: knowledgeMemory{s}, Lang: s.lang, Logf: s.logf})
 	s.knowledge.Register(s.handle, userOnly)
 	s.wireLifecycleHooks(nil)
 	s.lifecycle = s.newLifecycleDomain()
@@ -719,6 +720,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		unlock := s.lockTaskSpace(taskRoot)
 		defer unlock()
 	}
+	params, rulesTold := s.tellRules(ctx, device, method, params)
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return beforeNodeWrite(method, err)
@@ -766,6 +768,12 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		s.supervisedWriteDelivered(ctx, device, method, params)
 		round.Sent(&s.preempt, res, time.Now())
 		s.turnDelivered(params, res, turnIn)
+		if turnIn != nil {
+			s.sentIntoWake(ctx, device, params)
+		}
+		if rulesTold != nil && inputDelivered(res) {
+			rulesTold()
+		}
 	}
 	if sent, ok := params.(map[string]any); ok && method == DeviceAssistantSend {
 		s.recordManagerSend(device, sent, res, err) // the north star's availability (north_star.go)
@@ -1012,7 +1020,8 @@ func (s *Service) userSpokeText(ctx context.Context, r SessionRef, text string) 
 	s.askLaterSpoke(ctx, r.SessionID) // one asked without waiting stays up; that they wrote is kept (ask_later.go)
 	s.unarchiveOnSend(r.MachineID, r.SessionID)
 	s.userSpoke(r.SessionID)
-	if s.reporterStopped(ctx, r.SessionID) { // talked to again: its tasks are told to it again (#3308)
+	s.wakeIsWork(ctx, r.MachineID, r.SessionID) // the owner writes to an Agent working on its own (tasks_follow.go)
+	if s.reporterStopped(ctx, r.SessionID) {    // talked to again: its tasks are told to it again (#3308)
 		s.setReporterStopped(ctx, r.SessionID, "")
 	}
 }
@@ -1069,6 +1078,7 @@ func (s *Service) finishTurn(ctx context.Context, r SessionRef, stamped bool) {
 	go s.registerInlineTurn(context.WithoutCancel(ctx), r)
 	s.afterSettle(context.WithoutCancel(ctx), s.registerInlineTurnSettled, r.MachineID, r.SessionID)
 	s.availTurnEnded(ctx, r.MachineID, r.SessionID, time.Now()) // an assistant conversation's round (availability.go)
+	s.tasks.wakes.Stop(s.wakeKey(r.MachineID, r.SessionID), time.Now())
 	s.afterSettle(context.WithoutCancel(ctx), s.taskTurnSettled, r.MachineID, r.SessionID)
 	go s.workTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID)    // its triage (agents_work_turns.go)
 	go s.channelTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID) // a channel's answer, the sync mirror

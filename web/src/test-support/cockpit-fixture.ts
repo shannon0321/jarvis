@@ -22,7 +22,7 @@ export interface CockpitFixture {
   /** The tasks the seven questions are about, which the tray over the message box asks. */
   asked: string[];
   /** The ids of each zone of the rail, in no order. */
-  rail: Record<"active" | "outside" | "done" | "reminders", string[]>;
+  rail: Record<"active" | "waiting" | "done" | "reminders", string[]>;
   /** An Agent (`<machine>/<session>`) for each way the rail stands beside one. */
   agents: Record<"one_task" | "subtask" | "supervisor" | "several_tasks" | "no_task" | "finished", string>;
   todos: Todo[];

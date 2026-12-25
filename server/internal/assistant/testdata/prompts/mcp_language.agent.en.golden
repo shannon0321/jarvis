@@ -488,6 +488,10 @@
         "cwd": {
           "type": "string"
         },
+        "repo": {
+          "type": "string",
+          "description": "The repository it works on, when cwd is not one."
+        },
         "launcher": {
           "type": "string"
         },

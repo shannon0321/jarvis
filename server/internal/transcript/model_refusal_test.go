@@ -201,3 +201,51 @@ func TestObserveModelFallbackMatchesFullParse(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemModelFallbackAndConsentFallbackStored(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "model_fallback with content",
+			line: `{"type":"system","subtype":"model_fallback","uuid":"mf1","trigger":"overloaded","originalModel":"primary-model","fallbackModel":"fallback-model","content":"Switched to fallback-model because primary-model is overloaded"}`,
+			want: "Switched to fallback-model because primary-model is overloaded",
+		},
+		{
+			name: "model_fallback without content synthesizes transition",
+			line: `{"type":"system","subtype":"model_fallback","uuid":"mf2","trigger":"model_not_found","originalModel":"primary-model","fallbackModel":"fallback-model","content":""}`,
+			want: "primary-model → fallback-model (model_not_found)",
+		},
+		{
+			name: "model_consent_fallback with content",
+			line: `{"type":"system","subtype":"model_consent_fallback","uuid":"mc1","choice":"cancelled","originalModel":"primary-model","fallbackModel":"fallback-model","persistedAsDefault":false,"content":"Switched to fallback-model for this session · primary-model requires usage credits"}`,
+			want: "Switched to fallback-model for this session · primary-model requires usage credits",
+		},
+		{
+			name: "model_consent_fallback without content synthesizes transition",
+			line: `{"type":"system","subtype":"model_consent_fallback","uuid":"mc2","choice":"switch_default","original_model":"primary-model","fallback_model":"fallback-model"}`,
+			want: "primary-model → fallback-model",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var m Meta
+			m.TrackTurnState()
+			it := only(t, ParseLine(1, []byte(tc.line), &m))
+			if it.Kind != proto.KindNotice || it.Role != "system" || it.Text != tc.want {
+				t.Fatalf("got %+v, want notice %q", it, tc.want)
+			}
+			if it.ModelRefusal != nil {
+				t.Fatalf("non-refusal fallback should not attach ModelRefusal: %+v", it.ModelRefusal)
+			}
+			if it.Facets == nil || it.Facets.Notice == nil || it.Facets.Notice.Code != proto.NoticeCodeModelFallback {
+				t.Fatalf("missing model_fallback notice facet: %+v", it.Facets)
+			}
+			if m.ModelFallback != nil {
+				t.Fatalf("non-refusal fallback should not set refusal ModelFallback state: %+v", m.ModelFallback)
+			}
+		})
+	}
+}

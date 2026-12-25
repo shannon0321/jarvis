@@ -58,21 +58,36 @@ func (e *Engine) Document(ctx context.Context, ref, section string) (Document, e
 }
 
 type Article struct {
-	Markdown  string   `json:"markdown"`
-	Questions []string `json:"questions"`
-	Kind      string   `json:"kind,omitempty"`
-	Domain    string   `json:"domain,omitempty"`
-	Preview   bool     `json:"preview,omitempty"`
+	Markdown  string     `json:"markdown"`
+	Questions []string   `json:"questions"`
+	Kind      string     `json:"kind,omitempty"`
+	Domain    string     `json:"domain,omitempty"`
+	Preview   bool       `json:"preview,omitempty"`
+	Rule      *RuleWrite `json:"-"` // the owner's rule the page states, proved by the caller
 }
 
 func (e *Engine) Create(ctx context.Context, a Article, source string) (ChangeResult, error) {
 	if a.Kind == "" {
 		a.Kind = "qa"
+		if a.Rule != nil {
+			a.Kind = "decision"
+		}
 	}
 	if kind, ok := kinds()[a.Kind]; !ok || kind.Role == "reference" || a.Kind == "index" {
 		return ChangeResult{}, errors.New("invalid authored knowledge kind")
 	}
+	if a.Rule != nil && a.Kind != "decision" {
+		return ChangeResult{}, errors.New("a rule lives on a decision page of its own: leave out kind, or give decision")
+	}
 	body := strings.TrimSpace(strings.ReplaceAll(a.Markdown, "\r\n", "\n")) + "\n"
+	if a.Rule != nil { // what proves the rule is the page's evidence
+		line := "- " + e.now().UTC().Format(time.DateOnly) + " " + ownerKind + " " + strings.Join(strings.Fields(a.Rule.Proof), " ")
+		proved, err := addSection(body, evidenceHeading(splitSections(body, 0)), "", line)
+		if err != nil {
+			return ChangeResult{}, err
+		}
+		body = strings.TrimSpace(proved) + "\n"
+	}
 	title, rest, _ := strings.Cut(body, "\n")
 	title, ok := strings.CutPrefix(title, "# ")
 	title = strings.TrimSpace(title)
@@ -91,13 +106,23 @@ func (e *Engine) Create(ctx context.Context, a Article, source string) (ChangeRe
 		slug = slug[:72]
 	}
 	if slug == "" {
-		slug = fmt.Sprintf("page-%x", sha256.Sum256([]byte(title)))
+		sum := sha256.Sum256([]byte(title))
+		slug = fmt.Sprintf("page-%x", sum)
+		if a.Rule != nil {
+			slug = fmt.Sprintf("rule-%x", sum[:4]) // a hand-out names the page
+		}
 	}
 	name := path.Join("knowledge/entities", entityFolder(a.Kind), slug+".md")
 	change := Change{Operation: "upsert", Paths: []string{name}, Body: &body, Verify: a.Questions, createOnly: true, source: source, DryRun: a.Preview,
 		Message: "knowledge: create " + a.Kind + " article",
 		Set:     map[string]string{"title": title, "summary": summary, "last_confirmed": date, "domain": strings.TrimSpace(a.Domain), "entity_type": a.Kind},
 		Add:     map[string][]string{"source": {sourceKind}, "topics": terms(title + " " + summary)}}
+	if a.Rule != nil {
+		change.rule, change.owner, change.Message = a.Rule, true, "knowledge: the owner set a rule"
+		if sourceKind != ownerKind {
+			change.Add["source"] = append(change.Add["source"], ownerKind)
+		}
+	}
 	return e.Change(ctx, change)
 }
 
@@ -205,6 +230,7 @@ type PagePatch struct {
 	Topics  []string
 	Verify  []string
 	Preview bool
+	Rule    *RuleWrite // the owner's rule the page states, proved by the caller
 }
 
 func (e *Engine) Patch(ctx context.Context, ref string, p PagePatch, source string) (ChangeResult, error) {
@@ -213,7 +239,7 @@ func (e *Engine) Patch(ctx context.Context, ref string, p PagePatch, source stri
 		return ChangeResult{}, errors.New("an edit needs the ref a read returned, with its revision")
 	}
 	summary := strings.Join(strings.Fields(p.Summary), " ")
-	if len(p.Edits) == 0 && summary == "" && len(p.Topics) == 0 {
+	if len(p.Edits) == 0 && summary == "" && len(p.Topics) == 0 && p.Rule == nil {
 		return ChangeResult{}, errors.New("give at least one edit, a summary or topics")
 	}
 	change := Change{Operation: "patch", Paths: []string{ref[:i]}, Edits: p.Edits, Verify: p.Verify, DryRun: p.Preview,
@@ -223,6 +249,9 @@ func (e *Engine) Patch(ctx context.Context, ref string, p PagePatch, source stri
 	}
 	if len(p.Topics) != 0 {
 		change.Add = map[string][]string{"topics": p.Topics}
+	}
+	if p.Rule != nil {
+		change.rule, change.owner, change.Message = p.Rule, true, "knowledge: the owner set a rule"
 	}
 	return e.Change(ctx, change)
 }

@@ -11,7 +11,7 @@ import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { spaceTodos, spaceView } from "../lib/space-page";
 import { getSession, useStore } from "../lib/store";
 import { retryAgentList, useFullAgentSessions } from "../lib/sessions";
-import { rowAlone, taskWord } from "../lib/mission";
+import { rowAlone } from "../lib/mission";
 import type { Session } from "../lib/types";
 import { shortPath } from "../lib/format";
 import { Button, cx, EASE, IconButton, Loading } from "../ui/atoms";
@@ -19,7 +19,7 @@ import { PageHead } from "../ui/PageHead";
 import { Icon } from "../ui/icons";
 import { MarkSeenDialog, SpaceMenu } from "./AgentMenus";
 import { Tag } from "./assistant/parts";
-import { useMissionPart, useStateOf } from "./cockpit/mission-context";
+import { useLookOf, useMissionPart } from "./cockpit/mission-context";
 import { Mark } from "./cockpit/Row";
 import { RenameSpaceDialog } from "./chat/SessionDialogs";
 import { AgentRow } from "./machines/AgentRow";
@@ -29,7 +29,7 @@ import { markAllSeenLabel, stateCount } from "../lib/state-labels";
 
 export function SpacePage({ mid, space }: { mid: string; space: string }) {
   const machines = useStore((s) => s.machines);
-  const stateOf = useStateOf();
+  const lookOf = useLookOf();
   const rows = useMissionPart((mission) => mission.tasks);
   const loaded = useStore((s) => s.loaded);
   // The computer's agents, read as its page reads them (MachineDetail): a hub that pages its Agents list pushes no
@@ -185,14 +185,14 @@ export function SpacePage({ mid, space }: { mid: string; space: string }) {
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                   {linked.map((x) => {
                     const to: Route = { name: "todos", id: x.id };
-                    const row = x.todo && (rows.get(x.todo.id) ?? rowAlone(x.todo, getSession, Date.now()));
+                    const look = x.todo && lookOf(rows.get(x.todo.id) ?? rowAlone(x.todo, getSession, Date.now()));
                     return (
                       <a key={x.id} href={href(to)} onClick={(e) => onLinkClick(e, to)} className="flex items-center gap-3 px-4 py-2.5 focus-ring-inset transition-colors hover:bg-hover">
                         <Icon name="todo" size={14} className="shrink-0 text-ink-3" />
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{x.title}</span>
                         <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">{x.via === "space" ? t("space-page.todo_via_space") : t("space-page.todo_via_agent")}</span>
                         {x.todo?.kind === "concern" && <Tag><span data-testid="todo-concern">{t("todos.concern")}</span></Tag>}
-                        {row && <span title={row.line} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-label text-ink-2"><Mark state={stateOf(row)} inline />{taskWord(row)}</span>}
+                        {look && <span title={look.why || undefined} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-label text-ink-2"><Mark state={look.state} inline />{look.word}</span>}
                         <Icon name="chevronRight" size={13} className="shrink-0 text-ink-3" />
                       </a>
                     );

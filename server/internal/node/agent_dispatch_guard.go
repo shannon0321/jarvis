@@ -18,6 +18,9 @@ import (
 // The destination owns path resolution: the hub cannot resolve a remote symlink.
 func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 	cwd = proto.ExpandHome(strings.TrimSpace(cwd), n.home)
+	if err := n.folderReadable(ctx, cwd); err != nil { // first: what follows reads the folder too
+		return err
+	}
 	blocked := identity.IsAssistantDir(cwd)
 	resolved, err := filepath.EvalSymlinks(cwd)
 	if err == nil {
@@ -57,6 +60,24 @@ func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 		return refusal("agent_assistant_workspace", i18n.T(i18n.From(ctx), "rpc-errors.agent_assistant_workspace"), nil)
 	}
 	return nil
+}
+
+// folderReadable refuses what would use cwd while this computer does not let the node read it (folderaccess); nothing
+// was done then.
+func (n *Node) folderReadable(ctx context.Context, cwd string) error {
+	cwd = proto.ExpandHome(strings.TrimSpace(cwd), n.home)
+	if !filepath.IsAbs(cwd) {
+		return nil
+	}
+	held, err := n.folders.Held(ctx, cwd)
+	if !held {
+		return err
+	}
+	program := "persona-node"
+	if n.exe != "" {
+		program = filepath.Base(n.exe)
+	}
+	return refusal("folder_unreadable", i18n.T(i18n.From(ctx), "rpc-errors.folder_unreadable", i18n.Args{"path": cwd, "program": program}), nil)
 }
 
 // agentRulesFile supplies the owner's standing rules for Agents started on this computer.

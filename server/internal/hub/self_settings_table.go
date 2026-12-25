@@ -120,7 +120,7 @@ func (h *Hub) updateSettingsSelf() []selfsettings.Setting {
 				return h.putUpdateSettings(ctx, map[string]any{"source": val})
 			}}.Setting(l),
 		selfsettings.Value{Key: "hub.auto_update", About: "on (the default): the hub installs a new release by itself once the assistant and the Agents are idle; off: it only tells the user one is there", Get: autoGet, Put: autoPut}.Setting(l),
-		selfsettings.Value{Key: "hub.auto_update_nodes", About: "on: the personad on the user's computers is updated together with the hub", Get: nodesGet, Put: nodesPut}.Setting(l),
+		selfsettings.Value{Key: "hub.auto_update_nodes", About: "on (the default): 30 minutes after a release the personad on the user's computers is updated, one computer at a time, the hub's own first; the first fault stops it and is said in the Inbox", Get: nodesGet, Put: nodesPut}.Setting(l),
 	}
 }
 

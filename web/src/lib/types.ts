@@ -699,6 +699,36 @@ export interface KnowledgeStoreStatus {
   revision: string;
 }
 
+/** One of the owner's standing rules (GET /assistant/knowledge/rules): the sentence, "global" or "repo:<id>", since
+ *  when, and the owner's words or answers behind it. */
+export interface KnowledgeRule {
+  page: string;
+  rule: string;
+  applies_to: string;
+  since?: string;
+  until?: string;
+  quotes?: string[];
+  disputed?: string[];
+}
+
+/** The rules in force, and those ended or past their date, which can be restored. */
+export interface KnowledgeRules {
+  rules: KnowledgeRule[];
+  ended: KnowledgeRule[];
+}
+
+/** One knowledge page as the app reader displays it (GET /assistant/knowledge/page?ref=…). */
+export interface KnowledgePage {
+  ref: string;
+  title: string;
+  summary?: string;
+  domain?: string;
+  category?: string;
+  kind?: string;
+  last_confirmed?: string;
+  text: string;
+}
+
 /** Causal position of a complete live-text observation. */
 export interface LiveAnchor extends Required<Pick<SessionTextPatch, "turn" | "rev">> {
   nativeInputID?: SessionTextPatch["native_input_id"];

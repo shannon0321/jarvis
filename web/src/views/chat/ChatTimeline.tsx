@@ -15,7 +15,7 @@ import { CardConversation } from "../extensions/assistant-card-context";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { useFlash } from "../../ui/motion";
 import { prefersReducedMotion } from "../../lib/busy-motion";
-import { DayLine, FeedLineView } from "../assistant/Tasks";
+import { DayLine, FeedGroupView, FeedLineView } from "../assistant/Tasks";
 import type { useChatSearchControls } from "./ChatSearchControls";
 import { EarlierFailure, JumpPill, ReturnPill } from "./ChatTimelinePills";
 import { AnchorEdge } from "../cockpit/TaskAnchor";
@@ -253,7 +253,8 @@ export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, project
   const timelineRenderers = {
     handoff: (row) => <Suspense fallback={null}><RolloverCard row={row} mid={mid} sid={sid} /></Suspense>,
     day: (row) => isMain ? <DayLine key={row.id} date={row.date} /> : <div key={row.id} data-day-divider={row.id}><DayLine date={row.date} /></div>,
-    feed: (row) => <FeedLineView key={row.id} item={row.item} />,
+    feed: (row) => <FeedLineView key={row.id} item={row.item} undone={row.undone} />,
+    rule_group: (row) => <FeedGroupView key={row.id} receiptKind={row.receiptKind} items={row.items} />,
     mode: (row) => <ModeChangeDivider key={row.id} change={row.change} session={session} />,
     chat: renderChat,
     line: renderChat,
@@ -277,6 +278,7 @@ export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, project
                 case "handoff": return timelineRenderers.handoff(row);
                 case "day": return timelineRenderers.day(row);
                 case "feed": return timelineRenderers.feed(row);
+                case "rule_group": return timelineRenderers.rule_group(row);
                 case "mode": return timelineRenderers.mode(row);
                 case "chat": return timelineRenderers.chat(row);
                 case "line": return timelineRenderers.line(row);

@@ -10,10 +10,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/deployment"
+	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
@@ -61,9 +64,10 @@ var errAutoNodeUpdatesDisabled = errors.New("automatic node upgrades are disable
 // deployRun is one deployment's private completion signal. Its error is written before done closes and never
 // overwritten by a later deployment.
 type deployRun struct {
-	done   chan struct{}
-	staged chan struct{}
-	err    error
+	done      chan struct{}
+	staged    chan struct{}
+	err       error
+	delivered bool // the node has the build: what fails now is not its going away (deploy_rpc.go deploymentPhase)
 }
 
 // RedeployStatus returns once the staging boundary is known. Legacy peers that
@@ -164,7 +168,7 @@ func (m *Machine) waitDeploy(ctx context.Context, run *deployRun) error {
 // beginDeployLocked starts one outcome wait for every caller that joins this deployment.
 func (m *Machine) beginDeployLocked(phase string) *deployRun {
 	m.deploying, m.deployErr, m.deployPhase = true, "", phase
-	m.deployRun = &deployRun{done: make(chan struct{}), staged: make(chan struct{})}
+	m.deployRun = &deployRun{done: make(chan struct{}), staged: make(chan struct{}), delivered: phase == "pending_reload"}
 	return m.deployRun
 }
 
@@ -184,14 +188,9 @@ func (m *Machine) startDeploy() error {
 	return err
 }
 
-// startAutoDeploy is startDeploy for the updates the manager makes by itself (a machine back on another build, the
-// update after the hub's): only a build of the hub's own version goes, the hub's or its release's; a fallback build
-// is left to Redeploy (errFallbackOnRedeploy), as nobody chose to run another version than the hub's.
-func (m *Machine) startAutoDeploy() error {
-	_, err := m.startDeployOf(true)
-	return err
-}
-
+// startDeployOf starts a deployment, or joins the one under way. auto is the automatic update's (rollout.go): only a
+// build of the hub's own version goes, the hub's or its release's; a fallback build is left to Redeploy
+// (errFallbackOnRedeploy), as nobody chose to run another version than the hub's.
 func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 	if auto && !m.d.config().AutoUpdateNodes {
 		return nil, errAutoNodeUpdatesDisabled
@@ -263,9 +262,9 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 			m.d.logf("[%s] deployed build %s", m.cfg.ID, target)
 		}
 		if ctx.Err() == nil {
-			m.saveDeployOutcome(ctx, target, err)
+			m.saveDeployOutcome(ctx, target, run.delivered, err)
 			if err == nil {
-				go m.updateOnConnect(ctx)
+				m.d.rollout.Nudge()
 			}
 		}
 		m.d.changed()
@@ -319,145 +318,11 @@ func (m *Machine) resumeStagedSSH(record nodeDeployRecord) {
 		m.endDeployLocked(err)
 		m.mu.Unlock()
 		if err == nil {
-			m.saveDeployOutcome(ctx, record.Target, nil)
-			go m.updateOnConnect(ctx) // the hub may have moved on while this build waited
+			m.saveDeployOutcome(ctx, record.Target, true, nil)
+			m.d.rollout.Nudge() // the hub may have moved on while this build waited
 		}
 		m.d.changed()
 	}()
-}
-
-// updateNodeWait bounds how long updateNodes stays with one machine: a deploy gives up after 15 minutes, but an older
-// node first waits for its Agents.
-const updateNodeWait = 16 * time.Minute
-
-// updateNodes redeploys each connected machine whose node is not the hub's build, one at a time, and queues the
-// update of an offline one reached over its link or connector (devices.update_nodes: the hub updated itself and put
-// the release's node binaries where "Redeploy" takes them).
-func (d *Devices) updateNodes(ctx context.Context) {
-	if !d.config().AutoUpdateNodes {
-		return
-	}
-	for _, m := range d.machinesNow() {
-		m.mu.Lock()
-		local, online, info := m.cfg.Kind == "local", m.online, m.info
-		offlineLinked := !m.online && m.rpcDeploymentLocked()
-		m.mu.Unlock()
-		if offlineLinked {
-			if err := m.queueOfflineNodeUpdate(ctx); err != nil {
-				d.logf("update: [%s] queue node update: %v", m.cfg.ID, err)
-			}
-			continue
-		}
-		if local || !online {
-			continue
-		}
-		// The build its platform resolves to (the hub's, or the newest release this manager drives); not known while
-		// the release site is away, and then left alone. A fallback build is offered, sent only on Redeploy.
-		pkg, known := d.resolvedPackageKnown(ctx, info)
-		if !known || !buildDiffers(pkg.Version, info.Version) {
-			continue
-		}
-		if pkg.Fallback {
-			d.logf("update: [%s] node %s is not build %s, a fallback (not the hub's version): sent only on Redeploy", m.cfg.ID, info.Version, pkg.Version)
-			continue
-		}
-		run, err := m.startDeployOf(true)
-		if err != nil {
-			d.logf("update: [%s] %v", m.cfg.ID, err)
-			continue
-		}
-		wait := time.NewTimer(updateNodeWait)
-		select {
-		case <-run.done:
-		case <-run.staged: // it activates as its own work ends; the next machine does not wait for that
-		case <-wait.C:
-		case <-ctx.Done():
-		}
-		wait.Stop()
-		if ctx.Err() != nil {
-			return
-		}
-	}
-}
-
-// updateOnConnect gives a machine that comes back on another node build the hub's own (conn.go serve has just
-// connected it). Only a hub that updates itself asks the manager to redeploy (selfupdate.go confirm ->
-// devices.update_nodes); scripts/deploy/deploy.sh writes the hub's binaries where Redeploy takes them and restarts
-// the hub, which is a plain start, so a machine that was asleep then, or that it could not reach, kept the old
-// node: serve only logged the mismatch and the machine showed the version mismatch until someone pressed Redeploy.
-//
-// The hub's own machine is updated so too, also when the hub comes back on another build (Configure): only through its
-// resident's staged update, never a restart of a node that cannot stage.
-//
-// One attempt per machine and build: its outcome is kept (node.deploy.<id>, so it is known again after a hub
-// restart) and a build that failed (the machine unreachable, a node that cannot run it, one that rolled back after
-// a failed start) is not sent again on every reconnect. Redeploy still tries. When that record cannot be read it
-// does not deploy either: it could not record the outcome, so a flapping machine would get a transfer per reconnect.
-func (m *Machine) updateOnConnect(ctx context.Context) {
-	if !m.d.config().AutoUpdateNodes {
-		return
-	}
-	m.mu.Lock()
-	online, deploying, info := m.online, m.deploying, m.info
-	m.mu.Unlock()
-	// The hub's own machine takes the hub's build only from a resident that stages it, activating it once its host's
-	// own work ends: a hub switch leaves that machine's node image as it was.
-	if m.cfg.Kind == "local" && !stagesWhileBusy(info) || m.d.hubVersion() == "" || !online || deploying {
-		return
-	}
-	if m.d.linkSwitchUnfinished(m.cfg.ID) { // nothing recorded: the next connection after the switch looks again
-		return
-	}
-	// The hub's build, or the release's its platform resolves to. Not known while the release site is away: nothing is
-	// sent or recorded then (a queued update waits too), and the next connection looks again.
-	pkg, known := m.d.resolvedPackageKnown(ctx, info)
-	if !known {
-		m.d.logf("[%s] node %s: which build it should run is not known now (the release site does not answer)", m.cfg.ID, info.Version)
-		return
-	}
-	version := pkg.Version
-	if skew := info.RunnerSkew(version); !nodeMismatch(version, info) || skew != nil && skew.Installed == skew.Target {
-		return // its node is that build, or has it installed already
-	}
-	if pkg.Fallback {
-		// Another version than the hub's: offered on the machine's card, sent only when someone chooses Redeploy.
-		m.d.logf("[%s] node %s is not build %s, a fallback (not the hub's version): sent only on Redeploy", m.cfg.ID, info.Version, version)
-		return
-	}
-	if m.d.opts.Store != nil {
-		var record nodeDeployRecord
-		found, err := m.d.opts.Store.Setting(ctx, m.deployRecordKey(), &record)
-		switch {
-		case err != nil:
-			m.d.logf("[%s] read the last node update: %v", m.cfg.ID, err)
-			return
-		case found && record.Target == version:
-			if record.State == "failed" {
-				m.mu.Lock()
-				changed := !m.deploying && m.deployErr != record.Error
-				if changed {
-					m.deployErr = record.Error
-				}
-				m.mu.Unlock()
-				if changed {
-					m.d.changed()
-				}
-			}
-			return // this build was tried already: a queued one continues in nodeUpdateConnected, a failed one waits for Redeploy
-		}
-	}
-	m.d.logf("[%s] node %s is not build %s: send it that", m.cfg.ID, info.Version, version)
-	if err := m.startAutoDeploy(); errors.Is(err, errFallbackOnRedeploy) {
-		m.d.logf("[%s] build %s turned out a fallback: sent only on Redeploy", m.cfg.ID, version)
-	} else if err != nil {
-		m.d.logf("[%s] update: %v", m.cfg.ID, err)
-		// the reason stays on the machine's card, as a failed Redeploy's does
-		m.mu.Lock()
-		m.deployErr = err.Error()
-		m.mu.Unlock()
-		m.d.changed()
-		m.saveDeployOutcome(ctx, version, err)
-	}
 }
 
 // stagesWhileBusy: info's node is a resident that stages an update while its host has work (nodeproto.NodeUpdateStage).
@@ -484,31 +349,253 @@ func (d *Devices) RunnerSkew(id string) *proto.RunnerSkew {
 	return info.RunnerSkew(d.nodeTarget(info))
 }
 
-// StageRunnerBuild is the update the manager makes by itself on a connection (updateOnConnect), for a task about to
-// start on machine id's runner of an older build: the same setting, record and resident checks hold. It reports
-// whether a deployment to the machine is under way.
-func (d *Devices) StageRunnerBuild(ctx context.Context, id string) bool {
+// Updating reports whether a build is on its way to machine id: what a task that just started on a runner of an older
+// build says of it (assistant/machinedeploy). Nothing is sent for it: the automatic update goes by the rollout.
+func (d *Devices) Updating(id string) bool {
 	m := d.machineByID(id)
 	if m == nil {
 		return false
 	}
-	m.updateOnConnect(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.deploying
 }
 
 // saveDeployOutcome keeps what came of a deploy over ssh or tailcat (the update protocol saves its own,
-// deploy_rpc.go), so updateOnConnect does not send a machine the same build again on every reconnect.
-func (m *Machine) saveDeployOutcome(ctx context.Context, target string, err error) {
+// deploy_rpc.go), for the next connection and the rollout.
+func (m *Machine) saveDeployOutcome(ctx context.Context, target string, delivered bool, err error) {
 	if target == "" {
 		return
 	}
-	record := nodeDeployRecord{Target: target, State: "succeeded", At: time.Now().UTC()}
+	record := nodeDeployRecord{Target: target, State: "succeeded", Delivered: delivered, At: time.Now().UTC()}
 	if err != nil {
 		record.State, record.Error = "failed", err.Error()
 	}
 	if saveErr := m.saveDeployRecord(ctx, record); saveErr != nil {
 		m.d.logf("[%s] save node deployment: %v", m.cfg.ID, saveErr)
 	}
+}
+
+// ---- the automatic update (devices/rollout) ----
+
+// nodeFleet is the computers as the automatic update sees and updates them.
+type nodeFleet struct{ d *Devices }
+
+func (f nodeFleet) Release() (string, bool) {
+	cfg := f.d.config()
+	return cfg.HubVersion, cfg.AutoUpdateNodes && cfg.HubVersion != "dev"
+}
+
+// Computers are the owner's computers as listed, the hub's own first; one waiting to be confirmed is none yet.
+func (f nodeFleet) Computers() []rollout.Computer {
+	cfg := f.d.config()
+	var out []rollout.Computer
+	for _, m := range f.d.machinesNow() {
+		if slices.Contains(cfg.Pending, m.cfg.ID) {
+			continue
+		}
+		m.mu.Lock()
+		name, online, info := m.name(), m.online, m.info
+		m.mu.Unlock()
+		hub := m.cfg.Kind == "local" && !m.derived
+		target := cfg.HubVersion
+		if !hub { // what its platform resolves to (packages.go), so a node on the fallback build needs none
+			target = f.d.nodeTarget(info)
+		}
+		c := rollout.Computer{ID: m.cfg.ID, Name: name, Online: online, Version: info.Version, Current: !buildDiffers(target, info.Version)}
+		if hub {
+			out = slices.Insert(out, 0, c)
+		} else {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Update brings machine id to build version: it runs it already, or it has it and runs it when its node can (a
+// resident stages while its host works), or it is sent it by the resident update. A build the hub no longer has is
+// never sent.
+func (f nodeFleet) Update(ctx context.Context, id, version string, before func()) error {
+	m := f.d.machineByID(id)
+	if m == nil {
+		return rollout.ErrNotSent
+	}
+	for sent := 0; ; {
+		m.mu.Lock()
+		online, running, run, info := m.online, m.info.Version, m.deployRun, m.info
+		m.mu.Unlock()
+		if online && running == version {
+			return nil
+		}
+		if run != nil { // under way already (a Redeploy, or an update a restart left): what comes of it is this one's
+			if err := m.rolloutWait(ctx, run, version); err != nil {
+				return err
+			}
+			continue
+		}
+		if record := m.deployRecord(ctx); record.Target == version && record.Delivered {
+			switch record.State {
+			case "failed":
+				return errors.New(record.Error)
+			case "succeeded": // it ran it, and runs another build now
+				return i18n.Err("devices-deploy.rolled_back")
+			case "queued": // the node has it: nodeUpdateConnected takes the update up again when it is back
+				select {
+				case <-ctx.Done():
+					return m.rolloutLate(version)
+				case <-time.After(m.deployRetry):
+				}
+				continue
+			}
+		}
+		// The hub's own machine takes a build only from a resident that stages it, activating it once its host's own
+		// work ends; an older one updates with the hub.
+		if !online || version != f.d.hubVersion() || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) {
+			return rollout.ErrNotSent
+		}
+		if sent == 2 { // the build it had staged, then this one: it still runs another
+			return i18n.Err("devices-deploy.rolled_back")
+		}
+		sent++
+		before()
+		started, err := m.startDeployOf(true)
+		if err != nil { // nothing reached the node: no build from here for it (the card says why)
+			f.d.logf("[%s] automatic update: %v", m.cfg.ID, err)
+			return rollout.ErrNotSent
+		}
+		if err := m.rolloutWait(ctx, started, version); err != nil {
+			return err
+		}
+	}
+}
+
+// rolloutDrops is how often the connection may break before a computer has a build, which it is then sent again
+// when it is back, before that is a fault.
+const rolloutDrops = 3
+
+// rolloutWait is what run means for the rollout: a computer that went away before it had the build is passed,
+// anything else that failed is a fault.
+func (m *Machine) rolloutWait(ctx context.Context, run *deployRun, version string) error {
+	select {
+	case <-run.done:
+	case <-ctx.Done():
+		return m.rolloutLate(version)
+	}
+	if run.err == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// A broken connection may be seen by the transfer before the machine is marked offline.
+	if away := !m.online || errors.Is(run.err, rpc.ErrClosed) || errors.Is(run.err, errOffline); !away || run.delivered {
+		return run.err
+	}
+	if m.droppedBuild != version {
+		m.dropped, m.droppedBuild = 0, version
+	}
+	if m.dropped++; m.dropped > rolloutDrops {
+		return run.err
+	}
+	return rollout.ErrNotSent
+}
+
+// rolloutLate is why the computer does not run version after rollout.UpdateWait.
+func (m *Machine) rolloutLate(version string) error {
+	m.mu.Lock()
+	online, running := m.online, m.info.Version
+	m.mu.Unlock()
+	if !online {
+		return i18n.Err("devices-deploy.rollout_gone")
+	}
+	wait := i18n.T(i18n.Default, "devices-deploy.minutes", i18n.Args{"count": int(rollout.UpdateWait / time.Minute)})
+	return i18n.Err("devices-deploy.rollout_late", i18n.Args{"version": running, "wait": wait})
+}
+
+// deployRecord is the machine's last update as kept; the zero record when there is none or it does not read.
+func (m *Machine) deployRecord(ctx context.Context) nodeDeployRecord {
+	var record nodeDeployRecord
+	if m.d.opts.Store == nil {
+		return record
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if found, err := m.d.opts.Store.Setting(ctx, m.deployRecordKey(), &record); err != nil || !found {
+		return nodeDeployRecord{}
+	}
+	return record
+}
+
+// folderQuestion asks whether the node reads an Agent's folder, the folder after it (worktree.status, which answers for
+// any folder it can read, a removed one too). A held folder hangs it, so it has a shorter wait than other questions,
+// for a Mac with many held folders still to be updated in time.
+const (
+	folderQuestion = "worktree.status "
+	folderWait     = 12 * time.Second
+)
+
+// Questions are what a computer is asked before and after an update: its Agents' list, each CLI's own settings, the
+// launchers it lists, and on a Mac each Agent's folder. macOS takes an update of an unsigned node for a new program and
+// holds its folders back until allowed (AGENTS/operations/mac-node-signing.md), which nothing else here sees.
+func (f nodeFleet) Questions(id string) []string {
+	out := []string{"sessions.list"}
+	for _, cli := range devicewire.AgentSettings {
+		out = append(out, cli.List)
+	}
+	out = append(out, "launchers.list")
+	if m := f.d.machineByID(id); m != nil {
+		var folders []string
+		m.mu.Lock()
+		if m.info.OS == "darwin" {
+			for i := range m.sessions {
+				if s := &m.sessions[i]; s.Cwd != "" && !s.IsDeleted() {
+					folders = append(folders, folderQuestion+s.Cwd)
+				}
+			}
+		}
+		m.mu.Unlock()
+		slices.Sort(folders)
+		out = append(out, slices.Compact(folders)...)
+	}
+	return out
+}
+
+var cliNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
+
+// Ask puts a question to machine id's node: nil when it answers, else why not, for the owner.
+func (f nodeFleet) Ask(ctx context.Context, id, question string) error {
+	m := f.d.machineByID(id)
+	if m == nil {
+		return errOffline
+	}
+	var answer struct {
+		Sessions []proto.Session `json:"sessions"`
+	}
+	method, params := question, map[string]any{}
+	folder, isFolder := strings.CutPrefix(question, folderQuestion)
+	if isFolder {
+		method, params = "worktree.status", map[string]any{"cwd": folder}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, folderWait)
+		defer cancel()
+	}
+	err := m.call(ctx, method, params, &answer)
+	if err == nil {
+		return nil
+	}
+	args := i18n.Args{"err": err.Error()}
+	switch {
+	case isFolder:
+		args["path"] = folder
+		return i18n.Err("devices-deploy.rollout_folder", args)
+	case question == "sessions.list":
+		return i18n.Err("devices-deploy.rollout_agents", args)
+	case question == "launchers.list":
+		return i18n.Err("devices-deploy.rollout_launchers", args)
+	}
+	for _, cli := range devicewire.AgentSettings {
+		if cli.List == question {
+			args["cli"] = cliNames[cli.CLI]
+		}
+	}
+	return i18n.Err("devices-deploy.rollout_settings", args)
 }

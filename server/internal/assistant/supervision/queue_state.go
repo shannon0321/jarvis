@@ -64,6 +64,7 @@ func (b *Queue[S]) RetryLocked(now time.Time, wait time.Duration, wake func()) {
 // QueueTiming supplies the channel's gather clock and immediate-delivery policy.
 type QueueTiming[S QueuedSignal[S]] struct {
 	Batch, Cooldown time.Duration
+	Recheck         time.Duration // how soon what waits for a busy supervisor Agent is looked at again
 	Immediate       func(S) bool
 	Due             func(S, time.Time) time.Time
 }
@@ -131,11 +132,35 @@ func (b *Queue[S]) GateBatches(order []string, groups map[string][]S, now time.T
 	return out
 }
 
+// GateLeaders holds routine news (Signal.Routine) for a supervisor Agent while waits says so, looking again after every
+// recheck; since is when the first of it was raised. News that does not wait takes along what does.
+func (b *Queue[S]) GateLeaders(order []LeaderTarget, lists map[LeaderTarget][]S, now time.Time, mu sync.Locker, recheck time.Duration, waits func(to LeaderTarget, since time.Time) bool) []LeaderTarget {
+	out := make([]LeaderTarget, 0, len(order))
+	for _, ref := range order {
+		to, list := ref.Machine+"/"+ref.Session, lists[ref]
+		routine := !slices.ContainsFunc(list, func(g S) bool { return !g.SignalValue().Routine() || g.SignalValue().Delivery != nil })
+		if routine && waits(ref, EarliestAt(list, func(g S) time.Time { return g.SignalValue().At })) {
+			mu.Lock()
+			b.holdLocked(to, list, func(signal *Signal) { signal.BatchUntil, signal.NotBefore = now.Add(recheck), now.Add(recheck) })
+			mu.Unlock()
+			continue
+		}
+		lists[ref] = b.releaseBatch(mu, to, list)
+		out = append(out, ref)
+	}
+	return out
+}
+
 func (b *Queue[S]) holdBatch(mu sync.Locker, to string, deadline time.Time, list []S) {
 	mu.Lock()
 	defer mu.Unlock()
 	b.Init()
 	b.Batch[to] = deadline
+	b.holdLocked(to, list, func(signal *Signal) { signal.BatchUntil = deadline })
+}
+
+func (b *Queue[S]) holdLocked(to string, list []S, until func(*Signal)) {
+	b.Init()
 	for _, g := range list {
 		if b.Sent[g.QueueID()] == g.SignalValue().Key {
 			delete(b.Sent, g.QueueID())
@@ -144,7 +169,8 @@ func (b *Queue[S]) holdBatch(mu sync.Locker, to string, deadline time.Time, list
 			g = cur
 		}
 		signal := g.SignalValue()
-		signal.BatchTo, signal.BatchUntil = to, deadline
+		signal.BatchTo = to
+		until(&signal)
 		b.Pending[g.QueueID()] = g.WithSignal(signal)
 	}
 }
@@ -164,6 +190,9 @@ func (b *Queue[S]) releaseBatch(mu sync.Locker, to string, current []S) []S {
 	out := MergeQueuedSignals(held, current)
 	for i := range out {
 		signal := out[i].SignalValue()
+		if signal.NotBefore.Equal(signal.BatchUntil) { // a supervisor Agent's hold (GateLeaders)
+			signal.NotBefore = time.Time{}
+		}
 		signal.BatchTo, signal.BatchUntil = "", time.Time{}
 		out[i] = out[i].WithSignal(signal)
 		b.Sent[out[i].QueueID()] = signal.Key

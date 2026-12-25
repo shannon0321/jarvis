@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyCompleteSessions, connect, getSession, getState, rememberSessionRow, reset, upsertSession } from "./store";
 import { archiveAgent, appArchiveDeps } from "./agent-archives";
 import { RUNTIME_HINT_WINDOW_MS, runtimeSessions } from "./runtime-list";
-import { isWaiting } from "./agent-groups";
 import { backgroundCount } from "./workflows";
 import type { ListCounts } from "./session-list";
 import type { Session } from "./types";
@@ -200,14 +199,6 @@ describe("negotiated bounded runtime lists", () => {
     expect(getState().sessions.demo.map((s) => s.session_id)).toEqual(["legacy"]);
     expect(getState().sessionSummaries).toEqual([]);
     expect(requests.some((r) => r.pathname === "/api/v1/sessions" && !r.search)).toBe(true);
-  });
-});
-
-describe("summary-aware background state", () => {
-  it("uses explicit waiting false rather than stale arrays", () => {
-    expect(isWaiting(session("s", { waiting: false, background: [{ id: "old", kind: "shell" }] }))).toBe(false);
-    expect(isWaiting(session("s", { waiting: true }))).toBe(true);
-    expect(isWaiting(session("s", { waiting: true, state: "working" }))).toBe(false);
   });
 });
 

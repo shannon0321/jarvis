@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { t } from "../../i18n";
 import { useAgentTitles } from "../../lib/agent-title";
 import { shortDuration } from "../../lib/format";
-import { isQuiet, taskState } from "../../lib/mission";
+import { isQuiet, taskLook } from "../../lib/mission";
 import { needsYouLabel } from "../../lib/needs-you";
 import { useMission, useRailClock } from "./mission-context";
 import { piecesOf, useAtWork } from "./rail-rows";
@@ -28,8 +28,8 @@ export function useDockAgents(): (DockAgent & { letter: string })[] {
   for (const { session, from } of mission.needs) {
     if (session) add({ ...session, name: from, state: "needs", line: needsYouLabel(), movedAt: 0 });
   }
-  // taskState as with the hub in reach: without it these are the ones that were at work, and their ring is hollow
-  const work = piecesOf(mission).filter((row) => { const state = taskState(row, true); return state === "live" || state === "handed" && row.goesOn || state === "quiet" && row.away; })
+  // as with the hub in reach: without it these are the ones that were at work, and their ring is hollow
+  const work = piecesOf(mission).filter((row) => { const { state } = taskLook(row, true); return state === "live" || state === "handed" && row.goesOn || state === "away"; })
     .map((row) => ({ row, at: atWork(row) })).sort((a, b) => b.row.movedAt - a.row.movedAt);
   const place = [...kept.current.keys()];
   const listed = ({ at }: typeof work[number]) => { const i = place.indexOf(`${at.mid}/${at.sid}`); return i < 0 ? place.length : i; };

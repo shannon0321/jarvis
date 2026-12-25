@@ -250,17 +250,24 @@ func (s *Service) fitLauncher(ctx context.Context, m Device, own startPick, para
 
 // nameTaskLauncher reads what conversation sid named for task t on computer m: a model written "<launcher>/<model>" names
 // both, and "<launcher>/" the launcher with its own model. It was sent whole to the default launcher's CLI as a model's
-// name. Main names any launcher, for the owner; another conversation keeps to those the owner has Agents start on. A
-// first part that no computer has as a launcher is a vendor's, and the whole is a model id.
+// name. Main names any launcher, for the owner; another conversation keeps to those the owner has Agents start on. The
+// whole is a model id where the launcher that would run it lists it so, or no computer has a launcher of the first part.
 func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t *PlanTask) error {
 	name, model, both := strings.Cut(t.Model, "/")
 	if !both || t.Launcher != "" || !s.launcherSomewhere(ctx, m.ID, name) {
 		return nil
 	}
-	if !s.isMain(ctx, sid) {
+	runs := *t
+	if err := s.applyTaskTier(ctx, &runs); err != nil {
+		return err
+	}
+	if s.launcherModelSet(ctx, m.ID, s.startLauncher(ctx, runs.Launcher))[t.Model] {
+		return nil
+	}
+	if !s.isMain(ctx, sid) { // only the owner's Agents launcher and tiers, with a profile in use or without
 		own, err := s.agentLaunchers(ctx)
-		if err == nil {
-			err = own.admit(name)
+		if err == nil && !own.has(name, "") {
+			err = notAnAgentsLauncher(name)
 		}
 		if err != nil {
 			return err
@@ -269,13 +276,16 @@ func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t 
 	if err := s.launcherScopeErr(ctx, m.ID, name); err != nil {
 		return err
 	}
-	t.Launcher, t.Model = name, model
+	t.Launcher, t.NamedLauncher, t.Model = name, name, model
 	return nil
 }
 
 // launcherSomewhere: name is a launcher: a CLI's own or one kept in Persona, one that machine lists now, or one that some
-// other computer was last seen with.
+// other computer was last seen with. A direct API provider that no Agent starts on (finishModel) is none.
 func (s *Service) launcherSomewhere(ctx context.Context, machine, name string) bool {
+	if l, ok := s.managedNamed(ctx, name); ok && l.Kind == "api" && !messagesAPI(l.API) {
+		return false
+	}
 	if s.namedCLI(ctx, machine, name) != "" {
 		return true
 	}

@@ -2,12 +2,12 @@ package assistant
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -294,104 +294,47 @@ func TestTaskPlanSupervisorTrueAdoptsAWorkerQuestion(t *testing.T) {
 	}
 }
 
-func TestTaskPlanPerTaskSupervisorIsolationAcrossParentAndPieces(t *testing.T) {
-	t.Run("skip child does not join root supervisor", func(t *testing.T) {
-		s, f, root := adoptedRequest(t)
-		lead, _ := supervisorAgentOf(s, root.ID)
-
-		child := planWithTool(t, s, f, map[string]any{
-			"title":      "Quick status check",
-			"prompt":     "Check whether the staging health endpoint returns 200.",
-			"machine":    "box",
-			"cwd":        "/code/app",
-			"part_of":    root.ID,
-			"supervisor": false,
-			"done_when":  []string{"Health status reported"},
-		})
-		if child.Supervision.Supervisor != "conv1" {
-			t.Fatalf("child supervisor = %q, want conv1", child.Supervision.Supervisor)
+// supervisor: true on one subtask gives the request its supervisor Agent, which every subtask shares, whatever it says
+// itself. Only todo_update takes one out again.
+func TestTaskPlansSupervisorIsTheRequestsForAllItsSubtasks(t *testing.T) {
+	ctx := t.Context()
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	parent, err := s.createTodo(ctx, "Release checklist", "Track release pieces", "", "") // made by hand: no conversation opened it
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := func(title string, more map[string]any) Todo {
+		task := map[string]any{"title": title, "prompt": "Do " + title, "machine": "box", "cwd": "/code/app", "part_of": parent.ID, "done_when": []string{title + " done"}}
+		maps.Copy(task, more)
+		return planWithTool(t, s, f, task)
+	}
+	before := plan("Post summary", nil)
+	if supervisorOf(before) != "conv1" {
+		t.Fatalf("nobody chose, and %s supervises", supervisorOf(before))
+	}
+	asked := plan("Release build", map[string]any{"supervisor": true})
+	waitFor(t, "the request's supervisor Agent", func() bool { _, ok := supervisorAgentOf(s, parent.ID); return ok })
+	lead, _ := supervisorAgentOf(s, parent.ID)
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	later := plan("Quick status check", map[string]any{"supervisor": false})
+	for _, c := range []Todo{before, asked, later} {
+		waitFor(t, c.Title+" under it", func() bool { return supervisorOf(todoNow(s, c.ID)) == ref })
+		if _, own := supervisorAgentOf(s, c.ID); own {
+			t.Fatalf("%s has a supervisor of its own", c.Title)
 		}
-		reviewWaits(t, s, child.ID)
-		waitFor(t, "child stop routed to main", func() bool {
-			return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), child.ID)
-		})
-		if cur := todoNow(s, child.ID); cur.Supervision.Supervisor != "conv1" {
-			t.Fatalf("child was adopted by root supervisor: %+v", cur.Supervision)
-		}
-		if strings.Contains(toSession(f, lead), child.ID) {
-			t.Fatalf("root supervisor received skipped child's signal: %s", toSession(f, lead))
-		}
+	}
+	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": later.ID, "supervisor": "main"}); err != nil {
+		t.Fatal(err)
+	}
+	listAutoAgents(s, f)
+	reviewWaits(t, s, later.ID)
+	waitFor(t, "its stop in the main conversation", func() bool {
+		return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), later.ID)
 	})
-
-	t.Run("supervised child does not attach to skipped parent", func(t *testing.T) {
-		s, f := newQuietServiceOn(t, todoTestDB(t))
-		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-
-		parent := planWithTool(t, s, f, map[string]any{
-			"title":      "Coordinate notes",
-			"prompt":     "Collect summary notes.",
-			"machine":    "box",
-			"cwd":        "/code/app",
-			"supervisor": false,
-			"done_when":  []string{"Summary ready"},
-		})
-		child := planWithTool(t, s, f, map[string]any{
-			"title":      "Deep audit",
-			"prompt":     "Perform full audit and verify invariants.",
-			"machine":    "box",
-			"cwd":        "/code/app",
-			"part_of":    parent.ID,
-			"supervisor": true,
-			"done_when":  []string{"Audit verified"},
-		})
-		reviewWaits(t, s, child.ID)
-		waitFor(t, "supervisor assigned to child", func() bool {
-			cur := todoNow(s, child.ID)
-			return s.isLeaderRef(supervisorOf(cur))
-		})
-		if _, parentHasSup := supervisorAgentOf(s, parent.ID); parentHasSup {
-			t.Fatal("skipped parent unexpectedly received a supervisor Agent")
-		}
-		reviewWaits(t, s, parent.ID)
-		waitFor(t, "parent stop routed directly to main", func() bool {
-			return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), parent.ID)
-		})
-	})
-
-	t.Run("only a piece that asks for a supervisor is adopted", func(t *testing.T) {
-		ctx := t.Context()
-		s, f := newQuietServiceOn(t, todoTestDB(t))
-		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-
-		parent, err := s.createTodo(ctx, "Release checklist", "Track release pieces", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		optedIn := planWithTool(t, s, f, map[string]any{
-			"title":      "Release build",
-			"prompt":     "Run release build and verify artifacts.",
-			"machine":    "box",
-			"cwd":        "/code/app",
-			"part_of":    parent.ID,
-			"supervisor": true,
-			"done_when":  []string{"Artifacts verified"},
-		})
-		defaultChild := planWithTool(t, s, f, map[string]any{
-			"title":     "Post summary",
-			"prompt":    "Draft a short status summary.",
-			"machine":   "box",
-			"cwd":       "/code/app",
-			"part_of":   parent.ID,
-			"done_when": []string{"Summary drafted"},
-		})
-		reviewWaits(t, s, optedIn.ID)
-		waitFor(t, "supervisor attached to parent for opted-in child", func() bool {
-			return todoNow(s, optedIn.ID).Supervision.SupervisorSource == autosupervise.Auto
-		})
-		if cur := todoNow(s, defaultChild.ID); cur.Supervision.Supervisor != "conv1" {
-			t.Fatalf("non-opted-in child was adopted: %+v", cur.Supervision)
-		}
-	})
+	if supervisorOf(todoNow(s, later.ID)) != "conv1" || supervisorOf(todoNow(s, asked.ID)) != ref || strings.Contains(toSession(f, lead), "Quick status check") {
+		t.Fatalf("one subtask back with Main: %s, the other %s", supervisorOf(todoNow(s, later.ID)), supervisorOf(todoNow(s, asked.ID)))
+	}
 }
 
 func TestTaskPlanSupervisorSchemaValidationAndLegacyDeserialization(t *testing.T) {
@@ -465,7 +408,7 @@ func TestAgentSendTaskSupervisorOverride(t *testing.T) {
 		existing := onBoxTask(t, s, "w3000001", "conv1", false, "Existing done")
 
 		if _, err := s.runTool(ctx, "server", "conv1", "agent_send",
-			sendArgs("w3000002", "Help out.", `{"todo_id":"`+existing.ID+`","supervisor":true}`)); err == nil || !strings.Contains(err.Error(), "task.supervisor conflicts") || len(sendsTo(f, "box", "w3000002")) != 0 {
+			sendArgs("w3000002", "Help out.", `{"todo_id":"`+existing.ID+`","supervisor":true}`)); err == nil || !strings.Contains(err.Error(), "has no supervisor Agent") || len(sendsTo(f, "box", "w3000002")) != 0 {
 			t.Fatalf("conflicting supervisor: %v", err)
 		}
 		if _, err := s.runTool(ctx, "server", "conv1", "agent_send", sendArgs("w3000002", "Help out.", `{"todo_id":"`+existing.ID+`","supervisor":false}`)); err != nil {

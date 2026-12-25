@@ -14,6 +14,7 @@
   "fork_mismatch": "所选回复与对话历史不再匹配，请刷新后重试。",
   "fork_subagents": "Antigravity 无法为调用过原生子 Agent 的对话创建分支。",
   "launcher_model_unavailable": "当前启动器暂未提供所选配置下的模型 {model}。请刷新模型列表或重新选择。",
+  "model_catalog_unavailable": "Antigravity 还没读到模型列表，请稍后再试。",
   "node_restarting": "此电脑正在重启 Persona，请稍后重试。",
   "codex_attach_available": "连接已有的 app-server 后可使用它的会话控制。",
   "retired_inbox": "这段已归档的收件箱对话仅供查看。",
@@ -137,5 +138,7 @@
   "conversation_retired": "此会话已不再运行该对话。",
   "agent_assistant_workspace": "不能在助手工作区派出 Agent。请选择项目目录或独立的 worktree；尚未启动 Agent。",
   "codex_writable_symlink": "无法以 workspace-write 模式启动 Codex：可写根目录下的 {name} 是符号链接，沙箱无法保护该只读路径。请改用项目目录作为 cwd，或选择只读模式。尚未启动，也未修改符号链接。",
-  "workdir_gone": "这台电脑上已经没有 {path} 这个文件夹了，Agent 无法在那里启动或恢复。请把文件夹放回来，或在现有的文件夹里新开一个 Agent。消息没有发出。"
+  "workdir_gone": "这台电脑上已经没有 {path} 这个文件夹了，Agent 无法在那里启动或恢复。请把文件夹放回来，或在现有的文件夹里新开一个 Agent。消息没有发出。",
+  "folder_unreadable": "这台电脑没有让 Persona 读取 {path}，这次操作没有执行。Mac 上更新节点后常见：请在这台 Mac 的弹窗里点「允许」，或到「系统设置 › 隐私与安全性 › 文件与文件夹」打开 {program} 的权限，然后重试。",
+  "agy_start_timeout": "Antigravity 在 {seconds} 秒内没有打开对话，这次启动已结束。消息没有发出，请重试。"
 }

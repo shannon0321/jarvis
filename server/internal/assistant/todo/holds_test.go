@@ -37,6 +37,8 @@ func TestASnapshotDropsHoldsOfAnEndedAssignment(t *testing.T) {
 		{"the supervisor left", []TodoAgent{released(lead), worker}, question("m/lead", 1), nil, false, true},
 		{"another supervisor took over", []TodoAgent{{MachineID: "m", SessionID: "lead2", Source: SourceLeader, LinkedAt: at(0)}, worker}, question("m/lead", 1), nil, false, true},
 		{"both began before the to-do was reopened", []TodoAgent{lead, worker}, question("m/lead", 1), &ended, false, false},
+		{"its request's supervisor asks about a part", []TodoAgent{worker}, question("m/lead", 1), nil, true, true},
+		{"its request has another supervisor since", []TodoAgent{worker}, question("m/lead0", 1), nil, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			v := &Supervision{Supervisor: "m/lead", Escalation: c.question}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type AgentMutes, awaitsReply, isWaiting, justFinished, sessionHost } from "./agent-groups";
+import { type AgentMutes, awaitsReply, justFinished, sessionHost } from "./agent-groups";
 import { byAttention } from "./format";
-import type { AgentState, Session, WorkState } from "./types";
+import type { AgentState, Session } from "./types";
 
 const date = (hour: number) => `2026-01-01T${String(hour).padStart(2, "0")}:00:00Z`;
 const session = (id: string, state: AgentState, patch: Partial<Session> = {}): Session => ({
@@ -35,18 +35,6 @@ describe("待你回复（#5096）", () => {
   it("组内排序（byAttention）：待你回复在完成未看之后、工作中之前", () => {
     const all = [session("idle", "idle"), session("working", "working"), asking("reply"), session("unread", "unread"), session("needs", "needs_you")];
     expect(ids(all.sort(byAttention))).toEqual(["needs", "unread", "reply", "working", "idle"]);
-  });
-});
-
-describe("a wait that ends without the user", () => {
-  const waits = (work?: Partial<WorkState>) => isWaiting(session("a", "idle", { work: work && { phase: "blocked", ...work } as WorkState }));
-  it("is one the hub wakes, or that wakes itself", () => {
-    expect(waits({ on: "external", wait: "部署", wake_at: date(5) })).toBe(true);
-    expect(waits({ on: "external", line: "后台 2 个任务在跑" })).toBe(true);
-    expect(waits({ on: "external", wait: "部署" })).toBe(false); // nobody will wake it
-    expect(waits({ on: "user", wake_at: date(5) })).toBe(false);
-    expect(waits({ phase: "done" })).toBe(false);
-    expect(waits()).toBe(false);
   });
 });
 

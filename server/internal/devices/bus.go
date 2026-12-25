@@ -72,7 +72,7 @@ func (d *Devices) Request(ctx context.Context, method string, params json.RawMes
 		}
 		return devicewire.MachineEntry{Entry: entry}, true, nil
 	case devicewire.MethodUpdateNodes:
-		go d.updateNodes(context.WithoutCancel(ctx))
+		d.rollout.Nudge() // the node packages are in place: the automatic update goes by the rollout
 		return map[string]any{}, true, nil
 	case devicewire.MethodUsageGatewayAccounts:
 		return d.UsageGatewayAccounts(), true, nil

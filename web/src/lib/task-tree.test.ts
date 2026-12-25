@@ -70,6 +70,20 @@ describe("the baton", () => {
     expect(Object.keys(has(team, working("a"))).at(-1)).toBe("lead");
   });
 
+  // The owner's report of 2026-12-25: two helpers of a task still under way had been archived, the hub had no row of them, and the tree
+  // took that for work of theirs.
+  it("is never that of one that is not there any more: archived, deleted or no longer listed", () => {
+    const there = (rows: Record<string, string>): SessionLookup =>
+      Object.assign((_: string, id: string) => rows[id] ? { session_id: id, state: rows[id] } as Session : undefined, { gone: (_: string, id: string) => !rows[id] });
+    const helper = agent("web", { source: "spawned", via: "box/work" });
+    expect(has(task([agent("work"), helper]), there({ work: "working" }))).toEqual({ work: "works:works", web: "works:waits" });
+    // the only Agent of a task that is listed as running, and the one that checks it
+    expect(has(task([agent("work")]), there({}))).toEqual({ work: "works:waits" });
+    expect(has(task([agent("work"), lead], sup({ state: "pending_review" })), there({}))).toEqual({ work: "works:handed", lead: "checks:waits" });
+    // one the page has not read yet is not known to be gone
+    expect(has(task([agent("work"), helper]), (_, id) => id === "work" ? { session_id: id, state: "working" } as Session : undefined)).toEqual({ work: "works:works", web: "works:works" });
+  });
+
   it("over a task with parts, is the supervisor's while it checks one of them, and the leader's only while it is seen at work", () => {
     const part = { ...task([agent("work")], sup({ state: "pending_review" })), id: "part", part_of: "t" } as Todo;
     const goal = task([agent("main-worker"), lead]);

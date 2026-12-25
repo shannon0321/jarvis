@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
@@ -291,6 +292,12 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	if !unchanged && view.NotesMode == todoread.NotesFull {
 		s.todoReads.Record(ctx, marks, sessionKey, t.ID, view.SpecRevision, t.Notes, time.Now())
 	}
+	if recordRead && t.DoneAt == nil && s.isMain(ctx, self) && supervisorOf(t) == self && len(result.Content) > 0 {
+		// Main reviews this task itself, so it sees the rules the task was handed, once in its context.
+		if block := s.knowledge.Show(ctx, s.sessionKey(machine, self), s.todoPlace(ctx, t)); block != "" {
+			result.Content[0].Text += "\n\n" + block
+		}
+	}
 	if self == "" || !recordRead {
 		return result, nil
 	}
@@ -373,17 +380,22 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 			view.Responsible += " (" + hints + ")"
 		}
 	}
-	root := s.escalationTask(ctx, t)
-	if e, from := openTodoEscalation(root); e != nil && (from == leaderRef(s.canonical(machine), self) || (s.isMain(ctx, self) || s.ownsTodo(ctx, self, root, false)) && s.conversationAbove(ctx, root) == self) {
-		view.Escalation = e.ToolLine(root.ID, from)
+	for _, asked := range s.openQuestions(ctx, t) {
+		if e, from := openTodoEscalation(asked); from == leaderRef(s.canonical(machine), self) || (s.isMain(ctx, self) || s.ownsTodo(ctx, self, asked, false)) && s.conversationAbove(ctx, asked) == self {
+			view.Escalation += e.ToolLine(asked.ID, from)
+		}
 	}
 	if ask, open := s.askCopy(t.ID); open && outsideDecisionOpen(&ask, t) {
 		view.DecisionID = projection.DecisionAskID(ask.AskedAt)
 	}
 	for _, ag := range t.Agents {
-		state := "no longer works on it"
+		does := "works on it"
+		if ag.Source == sourceLeader {
+			does = "supervises it"
+		}
+		state := "no longer " + does
 		if ag.ReleasedAt == nil {
-			state = "works on it"
+			state = does
 			if c, ok := s.session(ctx, ag.MachineID, ag.SessionID); ok && c.Status != "" {
 				state += ", " + string(c.Status)
 			}
@@ -504,7 +516,24 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	if err != nil {
 		return "", err
 	}
-	return s.editToolTodo(ctx, machine, self, t, fields, args)
+	choice, chosen, err := s.supervisorArg(ctx, self, t, fields["supervisor"])
+	if err != nil {
+		return "", err
+	}
+	if !chosen {
+		return s.editToolTodo(ctx, machine, self, t, fields, args)
+	}
+	edited := ""
+	if delete(fields, "supervisor"); len(fields) > 1 { // more than its id: first, so that a new part_of counts
+		if edited, err = s.editToolTodo(ctx, machine, self, t, fields, args); err != nil {
+			return "", err
+		}
+		edited += "\n"
+	} else if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
+		return todoNotAllowed(err)
+	}
+	said, err := s.supervisorChosen(ctx, self, t.ID, choice)
+	return edited + said, err
 }
 
 func (s *Service) editToolTodo(ctx context.Context, machine, self string, t Todo, fields map[string]json.RawMessage, args json.RawMessage) (_ string, err error) {
@@ -568,7 +597,7 @@ func (s *Service) editToolTodo(ctx context.Context, machine, self string, t Todo
 		return "", err
 	}
 	if !changed && scope == nil {
-		return "", errors.New("nothing to change: give metadata, related_to, done_when or checks")
+		return "", errors.New("nothing to change: give metadata, supervisor, related_to, done_when or checks")
 	}
 	if changed {
 		if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
@@ -608,6 +637,65 @@ func (s *Service) editToolTodo(ctx context.Context, machine, self string, t Todo
 		s.mainAdvancedTask(ctx, self, t, now)
 	}
 	return result + "Updated: " + s.todoLine(out, loc), nil
+}
+
+// supervisorArg is todo_update's supervisor for to-do t: whom the main conversation chooses to supervise it and its parts.
+func (s *Service) supervisorArg(ctx context.Context, self string, t Todo, raw json.RawMessage) (choice taskleader.Choice, given bool, err error) {
+	if raw == nil {
+		return "", false, nil
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", false, errors.New("supervisor is agent, main or parent")
+	}
+	choice, err = taskleader.ReadChoice(v)
+	switch {
+	case err != nil:
+		return "", false, err
+	case !s.isMain(ctx, self):
+		return "", false, errors.New("only the main conversation chooses who supervises a to-do")
+	case t.DoneAt != nil:
+		return "", false, fmt.Errorf("to-do %s is closed: nobody supervises it", t.ID)
+	}
+	return choice, true, nil
+}
+
+// supervisorChosen has choice of conversation self take effect for to-do id and its parts, and says who supervises what
+// now: where what self takes over stands, and which parts stay with it.
+func (s *Service) supervisorChosen(ctx context.Context, self, id string, choice taskleader.Choice) (string, error) {
+	of := func(t *Todo) bool {
+		return t.Supervision != nil && (t.ID == id && hasOwnWork(*t) || requestIDOf(t) == id)
+	}
+	before := s.openTodos(ctx, of)
+	if err := s.chooseSupervisor(ctx, id, choice, self); err != nil {
+		return "", fmt.Errorf("its supervisor could not be changed: %w", err)
+	}
+	said, mine := prompts.SupervisorChoice{ID: id}, []Todo{}
+	for _, was := range before {
+		if t, ok := s.todoNow(was.ID); ok && supervisorOf(was) != self && supervisorOf(t) == self {
+			mine = append(mine, t)
+		}
+	}
+	said.Mine = s.standings(ctx, mine, false)
+	cur, _ := s.todoNow(id)
+	seat, chosen := s.todoNow(s.seatOf(cur))
+	if !chosen {
+		return prompts.RenderSupervisorChoice(said), nil
+	}
+	said.Agent = "waiting"
+	if _, seated := todoSupervisorAgent(seat); seated {
+		said.Agent = "seated"
+	} else if s.autoGate().Flying(seat.ID) {
+		said.Agent = "starting"
+	}
+	for _, t := range s.openTodos(ctx, of) {
+		if s.seatOf(t) == seat.ID && s.sharesSeat(ctx, t, seat.ID) {
+			said.Count++
+		} else {
+			said.Kept = append(said.Kept, t.ID)
+		}
+	}
+	return prompts.RenderSupervisorChoice(said), nil
 }
 
 // todoScopeChange decodes the scope fields and preserves the scope authority of each caller.

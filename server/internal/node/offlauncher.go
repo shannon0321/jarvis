@@ -26,9 +26,10 @@ type claudeRun struct {
 }
 
 // offLauncher: session id was started by Persona on a launcher (its record names one), and the live claude running it,
-// as the scan of running claudes last saw it, was not started with Persona's --mcp-config. False when the scan saw no
-// live claude of it (stopped, gone since, two claudes on it, a system whose command lines the scan does not read), and
-// for an assistant conversation, which runs with an MCP config of its own.
+// as the scan of running claudes last saw it, was not started with Persona's --mcp-config (either the shared
+// <node dir>/mcp.json or a stream-json companion's per-session session-tools/<id>/mcp-config.json). False when the scan
+// saw no live claude of it (stopped, gone since, two claudes on it, a system whose command lines the scan does not
+// read), and for an assistant conversation, which runs with an MCP config of its own.
 func (n *Node) offLauncher(id string) bool {
 	if st, ok := n.state.Get(id); !ok || st.Launcher == "" {
 		return false
@@ -37,9 +38,15 @@ func (n *Node) offLauncher(id string) bool {
 	if !ok || !processAlive(r.PID, r.Start) || n.isAssistantSession(id) {
 		return false
 	}
-	return !claude.HasMCPConfig(r.MCPConfig, n.agentMCPConfig())
+	return !claude.HasMCPConfig(r.MCPConfig, n.agentMCPConfig()) && !claude.HasMCPConfig(r.MCPConfig, n.sessionMCPConfig(id))
 }
 
-// agentMCPConfig is the --mcp-config every Claude Code Agent Persona starts carries (claudeCommandLine): what tells
-// its claude from one started otherwise.
+// agentMCPConfig is the --mcp-config every terminal Claude Code Agent Persona starts carries (claudeCommandLine): what
+// tells its claude from one started otherwise.
 func (n *Node) agentMCPConfig() string { return filepath.Join(n.dir, "mcp.json") }
+
+// sessionMCPConfig is the per-session --mcp-config every stream-json Claude runner passes for session id
+// (runtime_companions.go, nodecmd/runner.go).
+func (n *Node) sessionMCPConfig(id string) string {
+	return filepath.Join(n.dir, "session-tools", id, "mcp-config.json")
+}

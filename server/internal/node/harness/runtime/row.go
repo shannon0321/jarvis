@@ -78,6 +78,27 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		if agy && p.AgyStopped(s.Status) {
 			s.Background = nil
 		}
+		if p.Builtin && s.Status == proto.StatusOffline {
+			// An offline built-in session has no live process; clear stale work fields an older runner left behind
+			// so ownership and quiet handovers never treat a dead process as at work.
+			s.Background, s.BackgroundWorking = nil, false
+			if s.Compaction != nil && s.Compaction.State == proto.CompactionRunning {
+				s.Compaction = nil
+			}
+			for j := range s.Subagents {
+				if s.Subagents[j].Running {
+					subs := make([]proto.Subagent, len(s.Subagents))
+					copy(subs, s.Subagents)
+					for k := j; k < len(subs); k++ {
+						if subs[k].Running {
+							subs[k].Running, subs[k].Status = false, proto.SubagentStatusCancelled
+						}
+					}
+					s.Subagents = subs
+					break
+				}
+			}
+		}
 		if s.AgentLabel == "" && (s.Agent == rt || (agent != "" && s.Agent == agent && agent != "claude") || daemon && s.Agent != "claude") {
 			// The runtime runs its own agent (DSH, opencode-<pid>): the apps call it by the runtime's name. A daemon is called by the
 			// name its config gives, whatever agent it runs (a platform running DSH), unless that is Claude Code.
@@ -192,7 +213,7 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		} else if s.ContextBreakdown() != nil {
 			s.SetContextBreakdown(nil)
 		}
-		p.projectWork(s, agy)
+		p.projectWork(s, agy || (p.Builtin && !daemon))
 		turnmodel.ApplyContext(s)
 		out = append(out, *s)
 	}

@@ -4,29 +4,12 @@ import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { setWhole, useCockpit } from "../../lib/cockpit";
 import { litBy, useIsLit } from "../../lib/lit";
-import type { TaskState } from "../../lib/mission";
-import { cx, Spinner } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { cx } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
-import { StateGlyph } from "../../ui/icons/StateGlyph";
 import "./cockpit.css";
 import { RollCount } from "./RollCount";
 
-/** What a mark says: where a task stands, that a line is a reminder, or that it is somebody. */
-export type MarkState = TaskState | "reminder" | "agent";
-
-/** The mark before a line; work that goes on turns as it does in the sidebar and the chat, and a task nobody has begun has a broken ring.
- *  `inline`: among words, at their size. `calm`: in a list all marks stand still. */
-export function Mark({ state, inline, calm }: { state: MarkState; inline?: boolean; calm?: boolean }) {
-  const icon = state === "failed" ? "alertCircle" : state === "done" ? "check" : state === "undone" ? "minus" : state === "reminder" ? "clock" : undefined;
-  return (
-    <span aria-hidden data-mark={state} data-inline={inline || undefined} className="ck-mark-cell">
-      {state === "live" && !calm ? <Spinner size={inline ? 10 : 12} className="text-status-working" />
-        : state === "next" ? <StateGlyph state="next" size={inline ? 11 : 13} />
-        : icon ? <Icon name={icon} size={inline ? 12 : 13} className={state === "failed" ? "text-red" : "text-ink-3"} /> : <span className="ck-dot" data-s={state} />}
-    </span>
-  );
-}
+export { Mark, type MarkState } from "../../ui/WorkMark";
 
 /** The row opens what it names. With a mouse the branch under it is a target of its own and goes to whoever has the task, and so does the
  *  mark of one that asks, to its question (`onAsk`); a finger has the one target. */
@@ -72,7 +55,7 @@ export function Row({ mark, lead, title, tip, more, end, branch, lit: held, onOp
 }
 
 /** Rows a zone shows before the rest fold into one line; a single one left over is simply shown. */
-const SHOWN: Record<string, number> = { active: 5, outside: 3, done: 3, reminders: 1 };
+const SHOWN: Record<string, number> = { active: 5, waiting: 3, done: 3, reminders: 1 };
 
 /** One zone: its name and how many, then its lines. */
 export function Zone<T>({ id, title, rows, render, home, ground }: {

@@ -2,11 +2,13 @@ import { t } from "../i18n";
 import type { Machine, MachineLinkSwitch } from "./types";
 
 const PHASES = {
+  // only a node that cannot take a build while its Agents work
   waiting_idle: { label: t("lib-machine-deploy.waiting_idle"), message: t("lib-machine-deploy.waiting_idle_message") },
   transferring: { label: t("lib-machine-deploy.transferring"), message: t("lib-machine-deploy.transferring_message") },
+  pending_reload: { label: t("lib-machine-deploy.pending_reload"), message: t("lib-machine-deploy.pending_reload_message") },
   restarting: { label: t("lib-machine-deploy.restarting"), message: t("lib-machine-deploy.restarting_message") },
   confirming: { label: t("lib-machine-deploy.confirming"), message: t("lib-machine-deploy.confirming_message") },
-} satisfies Record<Exclude<NonNullable<Machine["deploy_phase"]>, "pending_reload">, { label: string; message: string }>;
+} satisfies Record<NonNullable<Machine["deploy_phase"]>, { label: string; message: string }>;
 
 /** A switch to Persona Link is under way (#10662, lib/link-switch.ts): the computer may be offline and of kind link
  *  meanwhile, as expected. Here, not there, because the first screen reads it. */
@@ -21,11 +23,12 @@ export function disconnectExpected(m: Machine): boolean {
   return !m.online && ((!m.deploy_error && (m.deploy_phase === "restarting" || m.deploy_phase === "confirming")) || linkSwitchRunning(m.link_switch));
 }
 
-/** Older hubs can deploy SSH nodes, but never advertised an update path for linked nodes. */
+/** The hub says whether it can update a computer's node, its own computer's too (`can_deploy`). Older hubs, which do not,
+ *  can deploy SSH nodes only. */
 export function machineDeployment(m: Machine) {
   const linked = m.kind === "link" || m.kind === "service";
-  const supported = m.kind !== "local" && (m.can_deploy ?? !linked);
-  const phase = m.deploy_phase && PHASES[m.deploy_phase === "pending_reload" ? "waiting_idle" : m.deploy_phase];
+  const supported = m.can_deploy ?? (!linked && m.kind !== "local");
+  const phase = m.deploy_phase && PHASES[m.deploy_phase];
   const busy = !!(m.deploying || phase);
   const canDeploy = supported && (!linked || m.online);
   const reason = !supported

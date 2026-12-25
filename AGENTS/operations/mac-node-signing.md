@@ -1,111 +1,104 @@
 # Keeping a Mac node's privacy permissions across updates
 
-For people who run Agents on their own Mac through its resident node and have given that node macOS privacy
-permissions (Full Disk Access, Accessibility, Documents and the like). Without the setting nothing changes.
+For people who run Agents on their own Mac through its resident node and give that node macOS privacy permissions
+(Full Disk Access, Accessibility, Screen Recording, Desktop and Documents folders). There is nothing to set up: the node
+signs its builds with a certificate the Mac makes for itself, and a permission given once keeps applying through updates.
 
-## Why the permissions go away
+## Why permissions went away
 
 macOS privacy permissions (TCC) remember a program by its designated requirement (DR). Go's linker signs darwin builds
-ad hoc, with the identifier `a.out` and no certificate:
-
-```console
-$ codesign -dv ~/.persona/bin/personad
-Identifier=a.out
-CodeDirectory v=20400 size=… flags=0x20002(adhoc,linker-signed) …
-Signature=adhoc
-TeamIdentifier=not set
-$ codesign -d -r- ~/.persona/bin/personad
-# designated => cdhash H"…"
-```
-
-An ad-hoc DR is the build's cdhash, so every node update (Redeploy, the hub's ssh deploy, tailcat,
-`scripts/deploy/deploy.sh`) installs a program TCC has never seen: the permissions stop applying and macOS
-asks again, or a prompt waits on a screen nobody is looking at. Signing ad hoc again under a fixed identifier
-(`codesign -f -s - -i com.shannon0321.jarvis.personad`) changes the name only; the DR stays `cdhash H"…"`.
-
-A certificate's signature has a DR made of the identifier and the certificate:
+ad hoc, with the identifier `a.out`, and such a DR is the one build's `cdhash H"…"`, so every update installed a program
+TCC had never seen: permissions stopped applying and macOS asked again, or a prompt waited on a screen nobody looked at.
+Signing ad hoc again under a fixed identifier changes only the name. A certificate's signature has a DR made of the
+identifier and the certificate, which every build signed the same way meets:
 
 ```text
-designated => identifier "com.shannon0321.jarvis.personad" and anchor apple generic and certificate leaf[subject.CN] = "Apple Development: <name> (<id>)" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+designated => identifier "com.shannon0321.jarvis.persona-node" and certificate leaf = H"<the certificate's SHA-1>"
 ```
 
-Every build signed with the same certificate under the same identifier meets it, so permissions granted once keep
-applying through updates.
+## What the node does
 
-## Setting it up
+- At its first start it makes a **certificate of its own**: self-signed, valid 30 years, with its key in
+  `~/.persona/node-signing/` (`key.pem`, `cert.pem`, mode 0600; the data directory, `PERSONA_HOME` moves it). It imports
+  both into a keychain there (`signing.keychain-db`), opened with a password made from the key. Nobody is asked anything:
+  no password and no trust setting, and the login keychain is not touched. `codesign` finds the key only in a keychain on
+  the user's search list, so the node puts this one there while it signs and takes it off again.
+- It signs its program under `com.shannon0321.jarvis.persona-node` (`com.shannon0321.jarvis.personad` for a node that runs `personad`), and a
+  copy of the live-screen helper (below), with that certificate. A build that already carries a release's certificate
+  signature (Developer ID) is left as it is.
+- **Allow once.** The first signed build is a new program to macOS: allow it when macOS asks, or in System Settings ›
+  Privacy & Security turn `persona-node` off and on again in each list it is in (Full Disk Access too), or remove it and
+  add `~/.persona/bin/persona-node` again. From then on updates keep the permissions.
+- **Keep the folder.** Deleting `~/.persona/node-signing` makes a new certificate, and macOS asks for everything again.
 
-1. **A code signing certificate in the Mac's login keychain.** An Apple Development certificate works: Xcode › Settings ›
-   Accounts › Manage Certificates makes one for any Apple ID. List what this Mac can sign with:
+While a prompt waits, the node refuses a start, a send or `task_plan`'s folder check with `folder_unreadable` after 5 s.
 
-   ```sh
-   security find-identity -v -p codesigning
-   #   1) <40 hex digits> "Apple Development: me@example.com (ABCDE12345)"
-   ```
+## The price
 
-2. **Let codesign use the key once, in Terminal**, so the keychain never holds the node up asking. Sign any copy and
-   answer the dialog with the login password and **Always Allow**:
+The key is a file, and the keychain asks nobody. **Any program that runs as your user can sign a program with this
+certificate under the node's identifier, and take the permissions given to the node, Full Disk Access included.** A
+certificate of your own that `codesign` may use without asking (Always Allow) has the same price. Builds that are only
+ad hoc give nothing away and keep nothing: `{"off": true}` (below) chooses that.
 
-   ```sh
-   cp /usr/bin/true /tmp/sign-check && codesign -f -s "<certificate name>" /tmp/sign-check
-   ```
+## Check it
 
-3. **Write `~/.persona/node-signing.json`** (the node's data directory; `PERSONA_HOME` moves it):
+```sh
+codesign -dv ~/.persona/bin/persona-node      # Identifier=com.shannon0321.jarvis.persona-node, no Signature=adhoc
+codesign -d -r- ~/.persona/bin/persona-node   # designated => identifier "com.shannon0321.jarvis.persona-node" and certificate leaf = H"…"
+grep 'node signing' ~/.persona/node-attach.log
+```
 
-   ```json
-   {"identity": "Apple Development: me@example.com (ABCDE12345)"}
-   ```
+## Your own certificate, or none
 
-   `identity` is the name exactly as `security find-identity` prints it between the quotes, or its 40-digit SHA-1.
-   `identifier` is optional: `com.shannon0321.jarvis.personad`, or `com.shannon0321.jarvis.persona-node` for a node that runs `persona-node`.
+`~/.persona/node-signing.json` comes before the Mac's own certificate:
 
-4. **Restart the node**: `launchctl kickstart -k gui/$(id -u)/com.persona.node`. At start it signs its program and runs
-   the signed file. Check:
+```json
+{"identity": "Apple Development: me@example.com (ABCDE12345)"}
+```
 
-   ```sh
-   codesign -dv ~/.persona/bin/personad      # Identifier=com.shannon0321.jarvis.personad, TeamIdentifier=<your team>, no Signature=adhoc
-   codesign -d -r- ~/.persona/bin/personad   # designated => identifier "com.shannon0321.jarvis.personad" and … certificate leaf …
-   grep 'node signing' ~/.persona/node-attach.log
-   ```
+- `identity` is the name exactly as `security find-identity -v -p codesigning` prints it between the quotes, or its
+  40-digit SHA-1; `identifier` is optional (default `com.shannon0321.jarvis.<program>`). The certificate's key is in the login
+  keychain (Xcode › Settings › Accounts › Manage Certificates makes an Apple Development one for any Apple ID). Let
+  `codesign` use it once, in Terminal, and answer the dialog with **Always Allow**, so the keychain never holds the node
+  up: `cp /usr/bin/true /tmp/sign-check && codesign -f -s "<certificate name>" /tmp/sign-check`.
+- `{"off": true}` signs nothing: builds run with the signature they come with.
 
-5. **Grant the permissions once more.** The first signed build is a new program to macOS. In System Settings › Privacy &
-   Security, for Full Disk Access and every other list the node is in, turn `personad` off and on again, or remove it and
-   add `~/.persona/bin/personad` again. From then on updates keep the permissions.
-
-**Turning it off**: delete the file and restart the node. The program stays signed until the next update replaces it;
-after that builds run with the signature they come with, and permissions last one build again.
+Restart the node after a change: `launchctl kickstart -k gui/$(id -u)/com.persona.node`. A change of certificate is a new
+program to macOS. With `off`, the program stays signed until the next update replaces it.
 
 ## When the node signs
 
-Only the resident node launchd runs (`com.persona.node`, `node --attach`) signs, in the login session, where the login
-keychain is open: from an ssh session codesign fails with `errSecInternalComponent`.
+Only the resident node launchd runs (`com.persona.node`) signs; a named certificate needs its login keychain, so from an
+ssh session `codesign` fails with `errSecInternalComponent`.
 
 - **An update over the node RPC** (Redeploy of a computer connected through Persona Link): once the upload's size,
   sha256, build info and self-check pass, the node signs a copy of it, runs the signed copy's `node-update-check`, and
-  swaps in that copy. The transaction records the signed file's sha256, so confirmation and rollback
-  compare the installed program with what was actually
-  installed. The upload stays as it came until the swap, so a retried commit checks it against the hub's sha256 again.
-- **Any other path** (the hub's ssh deploy script, tailcat, `scripts/deploy/deploy.sh`, a copy by hand):
-  the resident node signs its program at start and before a reload when the file does not meet the setting. A signed,
-  checked copy replaces the file only while the file is still the build it was copied from, and the node then runs the
-  signed file (an exec: same process). An update awaiting confirmation is left alone.
+  swaps in that copy. The transaction records the signed file's sha256, so confirmation and rollback compare the
+  installed program with what was actually installed. The upload stays as it came until the swap, so a retried commit
+  checks it against the hub's sha256 again.
+- **Any other path** (the hub's ssh deploy script, tailcat, `scripts/deploy/deploy.sh`, a copy by hand): the resident
+  node signs its program at start and before a reload when the file does not meet the setting. A signed, checked copy
+  replaces the file only while the file is still the build it was copied from, and the node then runs the signed file
+  (an exec: same process). An update awaiting confirmation is left alone, and signed once the hub confirms it when the node
+  that installed it did not sign (an older build): the node then reloads into the signed file.
 - **Nothing else compares the program's bytes.** The hub, its deploy scripts and Redeploy compare versions
   (`personad version`, `node.info`), which signing does not change; persona-link copies a program only where there is
   none.
 - **A failure never stops the node.** It is logged (`node signing: …` in `node-attach.log`). An update then installs
   signed ad hoc under the identifier (a new build has a new cdhash anyway), or as it came when even that fails. At start
-  the program keeps the signature it has, which may still match the permissions given to it. Usual causes: the
-  certificate's name is not exact, the keychain is locked or asks (codesign gets 15 seconds), the certificate expired.
+  the program keeps the signature it has, which may still match the permissions given to it.
 
-The node of the hub's own Mac runs under the hub's or the manager's agent, and macOS holds it to that agent's program; this setting does not sign those programs, nor the Persona Link app.
+The node of the hub's own Mac runs under the hub's or the manager's agent, and macOS holds it to that agent's program;
+this does not sign those programs, nor the Persona Link app.
 
-**The live-screen video helper (Persona Screen) uses the same setting.** Its Screen Recording grant is its own, so
-signing the node alone wouldn't keep it. With this setting the node runs its own copy, `~/.persona/bin/Persona
-Screen.app`, signed with the same certificate under the helper's bundle id (`<link id>.screen`). It copies and signs
-again only when Persona Link installs a different helper, and checks the copy meets the requirement before it replaces
-the old one. It never re-signs the helper inside Persona Link.app, since that would break the app's own seal. When
-signing fails it runs the installed helper, as the node itself does. The first signed copy is a new program to macOS:
-allow **Persona Screen** under Screen & System Audio Recording once more. Without the setting the installed helper
-runs; Persona Link builds it the same way each time, so its grant lasts until the helper itself changes.
+**The live-screen video helper (Persona Screen).** Its Screen Recording grant is its own, so signing the node alone would
+not keep it. The node runs its own copy, `~/.persona/bin/Persona Screen.app`, signed with the node's certificate under
+the helper's bundle id (`<link id>.screen`). It copies and signs again only when Persona Link installs a different helper,
+and checks the copy meets the requirement before it replaces the old one. It never re-signs the helper inside
+Persona Link.app, since that would break the app's own seal. A helper with a release's signature runs where it is, and
+when signing fails the installed one runs, as the node's own program does. The first signed copy is a new program to
+macOS: allow **Persona Screen** under Screen & System Audio Recording once more (the node asks macOS for it the first time
+the live screen is opened).
 
 ## Builds
 

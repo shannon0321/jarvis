@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -47,6 +48,7 @@ type Start struct {
 	ParentTask  string `json:"parent_task,omitempty"`
 	FanoutLimit int    `json:"fanout_limit,omitempty"`
 	CWD         string `json:"cwd"`
+	Repo        string `json:"repo,omitempty"` // the repository it works on, for the owner's rules
 	Launcher    string `json:"launcher,omitempty"`
 	ByMain      bool   `json:"by_main,omitempty"` // Main makes the start, for the owner (a handover can give Main another session before it goes)
 	Tier        string `json:"tier,omitempty"`    // the Agent preset the caller named
@@ -103,6 +105,7 @@ type a2aCreateArgs struct {
 	Title       string `json:"title"`
 	Machine     string `json:"machine_id"`
 	CWD         string `json:"cwd"`
+	Repo        string `json:"repo"`
 	Launcher    string `json:"launcher"`
 	Tier        string `json:"tier"`
 	Model       string `json:"model"`
@@ -170,7 +173,7 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if !dev.Online && !dev.Reachable {
 		return nil, fmt.Errorf("%w: %s is offline", errA2AUnavailable, machine)
 	}
-	start := &Start{SpawnContract: contract, CWD: cwd, Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
+	start := &Start{SpawnContract: contract, CWD: cwd, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
 		Model: strings.TrimSpace(a.Model), Effort: a.Effort, Label: label, Pending: true, ByMain: s.visibility.Main(ctx, c.Ref)}
 	if a.FanoutLimit != nil {
 		start.FanoutLimit = limit
@@ -336,19 +339,29 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 	request["session_id"] = m.TargetSession
 	launcher, _ := request["launcher"].(string)
 	source := s.a2aSource(ctx, m)
-	request["prompt"] = a2aText(m, source, s.a2aLaunchEntry(ctx, m.TargetMachine, launcher))
+	prompt := a2aText(m, source, s.a2aLaunchEntry(ctx, m.TargetMachine, launcher))
+	var told func(Ref)
+	if s.standing != nil {
+		var rules string
+		rules, told = s.standing.Brief(ctx, m.TargetMachine, m.Start.CWD, m.Start.Repo, m.Start.Label, m.Text)
+		prompt = prompts.WithConversationRole(prompt, rules)
+	}
+	request["prompt"] = prompt
 	request["message_source"] = source
 	m.State, m.Attempted = a2aSending, s.clock.Now().UTC()
 	if err := s.save(ctx, st, m, s.startTimeout()+time.Second); err != nil {
 		return err
 	}
-	msgID, machine := m.ID, m.TargetMachine
+	msgID, machine, target := m.ID, m.TargetMachine, m.target()
 	go func() {
 		ctx, cancel := s.clock.WithTimeout(s.runContext(), s.startTimeout())
 		defer cancel()
 		var out struct{ Session proto.Session }
 		err := s.nodes.Call(ctx, machine, assistantwire.DeviceSessionStart, request, &out)
 		definite := err != nil && !s.launches.StartUnknown(err)
+		if told != nil && !definite {
+			told(target)
+		}
 		if out.Session.SessionID == "" && !definite {
 			return // unknown: the worker settles it from the computer's session list
 		}

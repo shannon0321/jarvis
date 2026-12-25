@@ -156,6 +156,14 @@ func SupervisorAlive(sessions []proto.Session, id string) bool {
 	return i >= 0 && !sessions[i].Archived && sessions[i].Status != proto.StatusOffline && sessions[i].Status != proto.StatusInterrupted
 }
 
+// SupervisorWorking reports whether supervisor Agent session id is running a turn now as its computer lists it:
+// listed, not archived, and StatusWorking. Across a manager restart that clears in-memory run timers, a working
+// supervisor keeps its supervised tasks busy so the stall watch does not fire a false task_stalled wake mid-review.
+func SupervisorWorking(sessions []proto.Session, id string) bool {
+	i := slices.IndexFunc(sessions, func(c proto.Session) bool { return c.SessionID == id })
+	return i >= 0 && !sessions[i].Archived && sessions[i].Status == proto.StatusWorking
+}
+
 // TrailingNoEffect counts the latest finished supervision runs in a row that changed nothing on the task.
 func TrailingNoEffect(runs []Run) int {
 	n := 0

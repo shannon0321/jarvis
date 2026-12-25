@@ -371,3 +371,109 @@ func TestASessionAtWorkOnTheCurrentRunnerHasMoved(t *testing.T) {
 		t.Fatalf("the session was let go to a runner that does not have it: %v", err)
 	}
 }
+
+// A host about to be replaced moves no session of its own accord: its exec waits for the move under way, and hundreds of
+// quiet sessions follow each other for minutes. It ends the pass at the move it is at, still tells the older runner to
+// drain, and still moves the session a message is for. The next host does the rest, a move that was cut included.
+func TestAHostAboutToBeReplacedStartsNoMove(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "epochs.json")
+	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Outdated: true}, sessions: map[string]bool{}}
+	for i := range 30 {
+		old.sessions[fmt.Sprintf("s%03d", i)] = false
+	}
+	cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "agy"}, sessions: map[string]bool{}}
+	runners := []Runner{old, cur}
+	staged, moved := false, 0
+	c := &Coordinator{Moves: Open(path), Leaving: func() bool { return staged }, OnMoved: func(string, Runner, Runner) {
+		moved++
+		staged = staged || moved == 3 // the next build is there while the pass runs
+	}}
+	c.Pass(t.Context(), runners)
+	c.Pass(t.Context(), runners)
+	if moved != 3 || c.Moves.Busy() || len(old.sessions) != 27 {
+		t.Fatalf("%d sessions moved, %d left, on the way %v; want 3 and none", moved, len(old.sessions), c.Moves.Busy())
+	}
+	if err := c.Move(t.Context(), old, cur, "s029"); err != nil || !cur.Owns("s029") {
+		t.Fatalf("a message did not move its session: %v", err)
+	}
+	old.refuse, cur.refuse = true, true
+	if err := c.Move(t.Context(), old, cur, "s028"); err == nil {
+		t.Fatal("a move both runners refused counted")
+	}
+	old.refuse, cur.refuse = false, false
+	c.Pass(t.Context(), runners)
+	if len(c.Moves.Unfinished()) != 1 {
+		t.Fatal("a host about to go finished a cut move")
+	}
+
+	// Another kind's older runner says hello meanwhile: it is told to drain, so that new sessions start on the new build.
+	other := &fakeRunner{conn: Conn{Serial: 3, Born: time.Unix(1, 0), Kind: "codex", Outdated: true}, sessions: map[string]bool{"t": false}}
+	newer := &fakeRunner{conn: Conn{Serial: 4, Born: time.Unix(2, 0), Kind: "codex"}, sessions: map[string]bool{}}
+	c.Pass(t.Context(), []Runner{other, newer})
+	if !other.Conn().Draining || len(other.sessions) != 1 {
+		t.Fatalf("draining %v, sessions %v", other.Conn().Draining, other.sessions)
+	}
+
+	next := &Coordinator{Moves: Open(path)}
+	next.Pass(t.Context(), runners)
+	if len(old.sessions) != 0 || len(cur.sessions) != 30 || len(next.Moves.Unfinished()) != 0 {
+		t.Fatalf("the next host left %d of 30, %d cut", len(old.sessions), len(next.Moves.Unfinished()))
+	}
+}
+
+type offlineFakeRunner struct {
+	*fakeRunner
+	offline     bool
+	releaseBusy bool
+}
+
+func (r *offlineFakeRunner) AllOffline() bool { return r.offline }
+
+func (r *offlineFakeRunner) Call(ctx context.Context, method string, params, out any) error {
+	if r.releaseBusy && method == "runtime.release" {
+		return &rpc.Error{Code: codeBusy, Message: "the session is at work"}
+	}
+	return r.fakeRunner.Call(ctx, method, params, out)
+}
+
+// An older draining runner whose sessions are all offline (zero live processes) yet refuses runtime.release is retired
+// after WedgedOfflineAfter so it cannot occupy a MaxLive slot forever; a runner with any live session is never retired.
+func TestWedgedOfflineDrainingRunnerIsRetiredWithoutTouchingLiveRunners(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	wedged := &offlineFakeRunner{
+		fakeRunner:  &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "claude", Outdated: true}, sessions: map[string]bool{"stuck": false}},
+		offline:     true,
+		releaseBusy: true,
+	}
+	live := &offlineFakeRunner{
+		fakeRunner: &fakeRunner{conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "claude", Outdated: true}, sessions: map[string]bool{"busy": true}},
+		offline:    false,
+	}
+	cur := &offlineFakeRunner{
+		fakeRunner: &fakeRunner{conn: Conn{Serial: 3, Born: time.Unix(3, 0), Kind: "claude"}, sessions: map[string]bool{}},
+		offline:    false,
+	}
+	var retired []int
+	c := &Coordinator{
+		Moves:       Open(""),
+		Clock:       func() time.Time { return now },
+		RetireEmpty: func(r Runner) { retired = append(retired, r.Conn().Serial) },
+	}
+	runners := []Runner{wedged, live, cur}
+	c.Pass(t.Context(), runners) // drains wedged & live, hits agent_busy on wedged, starts wedged clock
+	if !wedged.Conn().Draining || len(retired) != 0 {
+		t.Fatalf("after first pass: draining=%v retired=%v", wedged.Conn().Draining, retired)
+	}
+	now = now.Add(WedgedOfflineAfter - time.Second)
+	c.Pass(t.Context(), runners)
+	if len(retired) != 0 {
+		t.Fatalf("retired before WedgedOfflineAfter: %v", retired)
+	}
+	now = now.Add(time.Second)
+	c.Pass(t.Context(), runners)
+	if !slices.Equal(retired, []int{1}) {
+		t.Fatalf("retired = %v, want [1] only (never live runner 2)", retired)
+	}
+}

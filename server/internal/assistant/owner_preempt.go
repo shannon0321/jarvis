@@ -97,6 +97,9 @@ func (s *Service) recordDirectOwnerInput(p assistantwire.UserSpokeParams) {
 		in.ID = newTurnID()
 	}
 	s.turnMoved(p.SessionID, func() { s.turnCtx.Delivered(p.SessionID, in) })
+	if s.isMain(context.Background(), p.SessionID) {
+		s.knowledge.OwnerTyped(context.Background(), p.Text) // a rule's quote is looked for in it
+	}
 	s.escalationAnswered(context.Background(), p.MachineID, p.SessionID, inputAt)
 }
 
@@ -234,6 +237,9 @@ func (s *Service) workerQuestionAuthority(ctx context.Context, a ownerfence.Acti
 func (s *Service) supervisedWriteDelivered(ctx context.Context, machine, method string, params any) {
 	if a, ok := ownerfence.ActionOf(ctx); ok && s.canonical(machine) == a.Target.Machine {
 		if session, text := ownerfence.WriteTarget(method, params); session == a.Target.Session && strings.TrimSpace(text) != "" && !exitText(text) {
+			// A supervisor Agent asks about subtasks it does not sit on, too. First: the message may name the to-do it does
+			// sit on, whose question the next lines end.
+			s.mainAnswered(context.WithoutCancel(ctx), a.Supervisor.Session, leaderRef(a.Target.Machine, a.Target.Session), text, a.StartedAt)
 			if t, ok := s.taskOf(ctx, a.Target.Machine, a.Target.Session); ok {
 				s.mainAdvancedTask(context.WithoutCancel(ctx), a.Supervisor.Session, t, a.StartedAt)
 				s.supervise.runs.NoteEffect(a.Supervisor.Session, t.ID, supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: leaderRef(a.Target.Machine, a.Target.Session)}, time.Now())

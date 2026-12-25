@@ -343,13 +343,17 @@ func overrideHub(t *testing.T) (*Service, *fakeHub) {
 	f.mu.Lock()
 	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "relay", Source: "zshrc", Agent: "codex"}, proto.Launcher{Name: "claude", Source: "zshrc"})
 	f.agentModels = map[string][]proto.AgentModel{
-		"gateway": {{ID: "gw-model", Default: true}, {ID: "gw-quick"}},
+		"gateway": {{ID: "gw-model", Default: true}, {ID: "gw-quick"}, {ID: "claude/gw-routed"}},
 		"relay":   {{ID: "relay-small", Default: true}, {ID: "relay-large"}},
 		"claude":  {{ID: "claude-example", Default: true}},
 	}
 	f.mu.Unlock()
 	putTierProfiles(t, s, "economy", map[string]ModelTier{"quick": {Launcher: "gateway", Model: "gw-quick", Effort: "high"}}, nil)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	if err := s.putSetting(t.Context(), launchersManagedKey, []storedLauncher{{ManagedLauncher: proto.ManagedLauncher{
+		Name: "vendorapi", Kind: "api", API: "responses", BaseURL: "https://api.example.com", Model: "model-a"}}}); err != nil {
+		t.Fatal(err)
+	}
 	return s, f
 }
 
@@ -368,6 +372,8 @@ func TestMainNamesATasksLauncherWithItsModel(t *testing.T) {
 		{"a model its list lacks", "relay/relay-next", "", "relay", "relay-next"},
 		{"a tier's own launcher", "gateway/gw-model", "", "gateway", "gw-model"},
 		{"a vendor is no launcher", "vendor/model-a", "", "gateway", "vendor/model-a"},
+		{"an id that begins like one", "claude/gw-routed", "", "gateway", "claude/gw-routed"},
+		{"an API provider starts no Agent", "vendorapi/model-a", "", "gateway", "vendorapi/model-a"},
 		{"a model no launcher lists", "gw-next", "quick", "gateway", "gw-next"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -385,7 +391,8 @@ func TestMainNamesATasksLauncherWithItsModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if named := strings.Contains(c.model, "/") && !strings.HasPrefix(c.model, "vendor/"); named && (p.Tasks[0].Launcher != c.launcher || p.Tasks[0].Model != c.sent) {
+			if named := strings.HasPrefix(c.model, c.launcher+"/"); named && (p.Tasks[0].NamedLauncher != c.launcher || p.Tasks[0].Launcher != c.launcher || p.Tasks[0].Model != c.sent) ||
+				!named && p.Tasks[0].NamedLauncher != "" {
 				t.Fatalf("the plan does not record what was named: %+v", p.Tasks[0])
 			}
 		})
@@ -421,22 +428,53 @@ func TestATasksLauncherAndModelAreCheckedBeforeAnythingStarts(t *testing.T) {
 	if _, err := s.toolTaskPlan(t.Context(), "side1", overridePlan("box", "gateway/gw-model")); err != nil {
 		t.Fatalf("another conversation naming a launcher that Agents start on: %v", err)
 	}
+	// With no profile in use there are no tiers: another conversation still names only the launcher set for Agents.
+	s, f := launcherFitHub(t)
+	f.mu.Lock()
+	f.zshrc["box"] = append(f.zshrc["box"], proto.Launcher{Name: "relay", Source: "zshrc", Agent: "codex"})
+	f.mu.Unlock()
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	if _, err := s.toolTaskPlan(t.Context(), "side1", overridePlan("box", "relay/relay-large")); err == nil || !strings.Contains(err.Error(), "not the Agents' launcher") || len(startsOf(f)) != 0 {
+		t.Fatalf("another conversation named a launcher with no profile in use: %v, %v", err, startsOf(f))
+	}
 }
 
 // The other workers of a task start from what the task names, each on its own tier's launcher and model: what the first
 // one's start filled in is its own, and the launcher named for the task goes with it only where no tier says otherwise.
 func TestAWorkerRunsItsOwnTiersModel(t *testing.T) {
-	task := PlanTask{Machine: "box", Cwd: "/code/app", Tier: "quick", Launcher: "gateway", Model: "gw-quick", Effort: "high", Permission: "default", defaulted: true}
-	task.callerPick = &startPick{tier: "quick"}
-	if d := planWorkerTask(task, planwire.Worker{Tier: "review"}); d.Tier != "review" || d.Launcher != "" || d.Model != "" || d.Effort != "" || d.Permission != "" {
-		t.Errorf("a worker of another tier starts with the first one's launch: %+v", d)
+	filled := PlanTask{Machine: "box", Tier: "quick", Launcher: "gateway", Model: "gw-quick", Effort: "high", Permission: "default", defaulted: true,
+		callerPick: &startPick{tier: "quick", permission: "default"}}
+	preset := PlanTask{Machine: "box", Tier: "quick", Launcher: "gateway", Model: "gw-quick", Permission: "bypassPermissions", defaulted: true,
+		callerPick: &startPick{permission: "default"}, startFilled: startFill{preset: true}}
+	named := PlanTask{Machine: "box", Launcher: "relay", NamedLauncher: "relay", Model: "relay-large", Effort: "xhigh"}
+	retried := named // the owner's Retry with another launcher of that computer, read from the store
+	retried.Launcher, retried.Model = "other", ""
+	for _, c := range []struct {
+		name string
+		task PlanTask
+		w    planwire.Worker
+		want startPick
+	}{
+		{"another tier", filled, planwire.Worker{Tier: "review"}, startPick{tier: "review"}},
+		{"what a policy filled in is the first one's", preset, planwire.Worker{}, startPick{permission: "default"}},
+		{"a launcher named for the task goes along", named, planwire.Worker{Machine: "l4"}, startPick{launcher: "relay", model: "relay-large", effort: "xhigh"}},
+		{"but not over a tier", named, planwire.Worker{Tier: "review"}, startPick{tier: "review", effort: "xhigh"}},
+		{"one fitted to the task's computer stays", PlanTask{Machine: "l4", Launcher: "claude"}, planwire.Worker{Machine: "box"}, startPick{}},
+		{"so does one picked for a retry there", retried, planwire.Worker{Machine: "l4"}, startPick{effort: "xhigh"}},
+	} {
+		if d := planWorkerTask(c.task, c.w); d.launchPick() != c.want {
+			t.Errorf("%s: the worker starts with %+v, want %+v", c.name, d.launchPick(), c.want)
+		}
 	}
-	task.Launcher, task.Model, task.Tier, task.defaulted = "relay", "relay-large", "", false
-	task.callerPick = &startPick{launcher: "relay", model: "relay-large", effort: "xhigh"}
-	if d := planWorkerTask(task, planwire.Worker{Machine: "l4"}); d.Launcher != "relay" || d.Model != "relay-large" || d.Effort != "xhigh" {
-		t.Errorf("a worker on another computer lost the launcher named for the task: %+v", d)
-	}
-	if d := planWorkerTask(task, planwire.Worker{Tier: "review"}); d.Launcher != "" || d.Model != "" {
-		t.Errorf("a worker's own tier was given another launcher's model: %+v", d)
+}
+
+// The model named for a task is checked against each worker's launcher too.
+func TestAWorkersLauncherIsNotSentAnothersModel(t *testing.T) {
+	s, f := overrideHub(t)
+	saveTier(t, s, "review", ModelTier{Launcher: "relay", Model: "relay-small"})
+	workers := `,"workers":[{"title":"app","prompt":"Build it.","tier":"quick"},{"title":"reviewer","prompt":"Review it.","tier":"review"}]`
+	_, err := s.toolTaskPlan(t.Context(), "conv1", overridePlan("box", "gw-model", workers))
+	if err == nil || !strings.Contains(err.Error(), `worker 2: launcher "relay" runs this task and does not list model "gw-model"`) || len(startsOf(f)) != 0 {
+		t.Fatalf("want a rejection of worker 2, got %v and starts %v", err, startsOf(f))
 	}
 }

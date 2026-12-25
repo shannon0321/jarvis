@@ -39,10 +39,10 @@ export function MachineDeploy({ machine, className, onDetails }: { machine: Mach
   if (!deployment.visible) return null;
 
   return (
-    <div className={cx("mx-4 flex items-center gap-2 rounded-[8px] bg-orange-tint py-1.5 pl-2.5 pr-1.5 text-[12px] text-orange", className)}>
+    <div className={cx("mx-4 flex items-center gap-2 rounded-[8px] bg-field py-1.5 pl-2.5 pr-1.5 text-[12px] text-ink-2", className)}>
       <div className="min-w-0 flex-1 break-words" role="status">
         {deployment.message && <p>{deployment.message}</p>}
-        {deployment.error && <p>{deployment.error}</p>}
+        {deployment.error && <p className="text-red">{deployment.error}</p>}
         {deployment.reason && !deployment.busy && <p>{deployment.reason}</p>}
       </div>
       {onDetails && (

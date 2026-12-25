@@ -639,3 +639,50 @@ func TestKnowledgeMountedSessionCatalogAndCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentsListOmitsOffLauncherForOnLauncherRuntimeClaudeAndAllowsA2AInherit(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	now := time.Now().UTC()
+	onLauncher := proto.Session{
+		SessionID:        "11111111-2222-3333-4444-555555555555",
+		SourceKind:       proto.SourceRuntime,
+		SourceInstanceID: "claude",
+		Agent:            "claude",
+		Launcher:         "claude-custom",
+		Model:            "claude-sonnet-5-6",
+		Effort:           "max",
+		Cwd:              "/code/app",
+		Status:           proto.StatusWorking,
+		UpdatedAt:        now,
+	}
+	bareResume := proto.Session{
+		SessionID:   "66666666-7777-8888-9999-aaaaaaaaaaaa",
+		Agent:       "claude",
+		Launcher:    "claude-custom",
+		OffLauncher: true,
+		Cwd:         "/code/app",
+		Status:      proto.StatusIdle,
+		UpdatedAt:   now,
+	}
+	f.setSessions("box", onLauncher, bareResume)
+
+	out, err := runJSON(t, s, "conv1", "agents_list", map[string]any{"machine": "box", "state": "all"})
+	if err != nil {
+		t.Fatalf("agents_list: %v", err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, onLauncher.SessionID) && strings.Contains(line, "off_launcher") {
+			t.Fatalf("runtime session falsely flagged off_launcher: %s", line)
+		}
+		if strings.Contains(line, bareResume.SessionID) && !strings.Contains(line, "off_launcher") {
+			t.Fatalf("bare resumed session missing off_launcher warning: %s", line)
+		}
+	}
+	got, err := agents.ResolveRun(agents.Run{}, agents.Run{}, onLauncher)
+	if err != nil || got.Launcher != "claude-custom" || got.Model != "claude-sonnet-5-6" || got.Effort != "max" {
+		t.Fatalf("ResolveRun on-launcher runtime Claude = %+v, %v", got, err)
+	}
+	if _, err := agents.ResolveRun(agents.Run{}, agents.Run{}, bareResume); err == nil {
+		t.Fatal("ResolveRun inherited launcher from an off_launcher session")
+	}
+}

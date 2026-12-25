@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 func (t nativeThread) parentID() string {
@@ -83,6 +85,7 @@ func (p *companion) childLocked(parent *companionSession, id, name, role, model,
 		return
 	}
 	r := p.r
+	at := r.cfg.Clock.Now().UTC()
 	child := p.threads[id]
 	if child == nil {
 		child = r.newSession(Profile{Name: parent.row.Launcher}, parent.row.Cwd)
@@ -92,13 +95,15 @@ func (p *companion) childLocked(parent *companionSession, id, name, role, model,
 		child.row.ParentSessionID, child.row.ParentThreadID = parent.row.SessionID, parent.row.SourceThreadID
 		child.row.RootSessionID = cmp.Or(parent.row.RootSessionID, parent.row.SessionID)
 		child.row.Capabilities = &proto.SessionCapabilities{Read: true}
+		child.row.SetStartedAt(at)
 		child.ready, child.process = true, p
 		p.threads[id], r.sessions[child.row.SessionID] = child, child
+	} else if child.row.StartedAt().IsZero() {
+		child.row.SetStartedAt(at)
 	}
 	child.row.Title = cmp.Or(name, child.row.Title, role)
 	child.row.Model = cmp.Or(model, child.row.Model)
 	child.row.LastText = cmp.Or(message, child.row.LastText)
-	at := r.cfg.Clock.Now().UTC()
 	child.row.UpdatedAt = at
 	canonical, display, running := proto.SubagentStatusRunning, "working", true
 	switch status {
@@ -139,6 +144,129 @@ func (p *companion) subagentItem(id string, child *companionSession, turn, relat
 	}
 	return proto.Item{TS: p.r.cfg.Clock.Now().UTC(), Role: "assistant", Kind: proto.KindNotice, Text: text,
 		Facets: &proto.ItemFacets{TurnID: turn, Subagent: facet}}
+}
+
+// turnTools is what a thread's current turn is at.
+type turnTools struct {
+	turn    string
+	asked   bool      // a message came in it: no task's report began it
+	running []toolRun // its calls that are not over, in the order they began
+}
+
+type toolRun struct {
+	id, doing string
+	at        time.Time
+}
+
+// toolsOf starts turn's bookkeeping unless it is under way: nothing runs, no message has come, and the row says
+// nothing of the turn before. The CLI can name a turn in its items before turn/started.
+func (s *companionSession) toolsOf(turn string) {
+	if s.tools.turn == turn {
+		return
+	}
+	s.toolsOver()
+	s.tools.turn, s.row.WokeByTask = turn, false
+}
+
+// toolsOver: the turn is over, or gone, and the row says nothing of what it was at.
+func (s *companionSession) toolsOver() {
+	s.tools = turnTools{}
+	s.row.Activity, s.row.ActivityAt = "", nil
+}
+
+// itemWork follows an item of the current turn as it starts or ends: whether a task's report began the turn
+// (WokeByTask: a compatible app-server wakes an idle thread with one), what its latest tool call does (Activity), and the phase that
+// leaves it in ("": the item says none). The calls of a step run side by side, so the turn is at a tool until the last
+// of them ends.
+func (s *companionSession) itemWork(item nativeItem, started bool, now time.Time) string {
+	switch item.Type {
+	case "userMessage":
+		s.tools.asked, s.row.WokeByTask = true, false
+	case "taskNotification":
+		s.row.WokeByTask = s.row.WokeByTask || !s.tools.asked
+	case "agentMessage":
+		s.row.Activity, s.row.ActivityAt = "", nil // its words are what it does now
+	}
+	phase := itemPhase(item.Type, started)
+	if itemPhase(item.Type, true) != proto.TurnPhaseExecuting {
+		return phase
+	}
+	s.tools.running = slices.DeleteFunc(s.tools.running, func(run toolRun) bool { return run.id == item.ID })
+	if started && !item.Background {
+		s.tools.running = append(s.tools.running, toolRun{item.ID, toolLine(item), now})
+	}
+	if len(s.tools.running) == 0 {
+		return proto.TurnPhaseThinking
+	}
+	run := s.tools.running[len(s.tools.running)-1]
+	s.row.Activity, s.row.ActivityAt = run.doing, &run.at
+	return proto.TurnPhaseExecuting
+}
+
+// toolLine says what a tool item does, in transcript.Activity's words.
+func toolLine(item nativeItem) string {
+	name, input := cmp.Or(item.Tool, item.Type), map[string]string{}
+	var detail struct {
+		Path          string `json:"path"`
+		FilePath      string `json:"filePath"`
+		FilePathSnake string `json:"file_path"`
+		Changes       []struct {
+			Path string `json:"path"`
+		} `json:"changes"`
+		Query  string `json:"query"`
+		Action *struct {
+			Queries []string `json:"queries"`
+		} `json:"action"`
+		Prompt  string `json:"prompt"`
+		Message string `json:"message"`
+	}
+	if len(item.Raw) != 0 {
+		_ = json.Unmarshal(item.Raw, &detail)
+	}
+	switch item.Type {
+	case "commandExecution":
+		argv := shellArgv(item.Command)
+		name, input = "shell", map[string]string{"command": argv[len(argv)-1], "description": cmp.Or(item.Description, item.ToolSummary)}
+	case "sleep":
+		name = "sleep"
+	case "fileChange":
+		name = "Edit"
+		filePath := cmp.Or(detail.Path, detail.FilePath, detail.FilePathSnake)
+		for _, change := range detail.Changes {
+			if change.Path != "" {
+				filePath = change.Path
+				break
+			}
+		}
+		if filePath != "" {
+			input["file_path"] = filePath
+		}
+	case "webSearch":
+		name = "WebSearch"
+		query := strings.TrimSpace(detail.Query)
+		if query == "" && detail.Action != nil {
+			for _, q := range detail.Action.Queries {
+				if q = strings.TrimSpace(q); q != "" {
+					query = q
+					break
+				}
+			}
+		}
+		if query != "" {
+			input["query"] = query
+		}
+	case "collabAgentToolCall":
+		if strings.EqualFold(item.Tool, "wait") {
+			name = "wait_agent"
+		} else {
+			name = "Task"
+			if desc := cmp.Or(item.Description, item.ToolSummary, item.AgentName, item.AgentRole, detail.Prompt, detail.Message); desc != "" {
+				input["description"] = desc
+			}
+		}
+	}
+	raw, _ := json.Marshal(input)
+	return transcript.Activity(name, raw)
 }
 
 func (p *companion) backgroundLocked(s *companionSession, id, itemID, command, summary, status string, exit *int, turn string) {

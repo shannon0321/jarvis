@@ -51,7 +51,7 @@ func TestHubOnlyUpdateSetsAsideOldNodeBuilds(t *testing.T) {
 
 	// Node updates on: the release's builds replace them (TestUpdateNodesBinariesInPlace), and one the release does not
 	// bring goes aside all the same (TestUpdateNodesSetsAsideWhatTheReleaseDoesNotCarry).
-	h.cfg.AutoUpdateNodes = true
+	h.cfg.AutoUpdateNodes = new(true)
 	write("personad-linux-amd64", "v2 build")
 	h.version = "v3"
 	h.upd.updateNodes(context.Background(), "", "v2")
@@ -73,7 +73,9 @@ func TestUpdaterReadsPrivateFileSource(t *testing.T) {
 	}
 }
 
-func TestHubOnlySlotKeepsRemoteAgentsIndependent(t *testing.T) {
+// Behind the edge a hub's update waits for no Agent of a resident node or in a terminal, on any machine and with node
+// updates on too. It waits for one that may run in the process of a temporary node.
+func TestASlotsUpdateWaitsForNoAgentItDoesNotCut(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, m, _, _ := updatingHub(t, p, "release")
 	setSessions(m, proto.Session{SessionID: "long-task", Status: proto.StatusWorking, Host: proto.EngineHerdr})
@@ -89,16 +91,14 @@ func TestHubOnlySlotKeepsRemoteAgentsIndependent(t *testing.T) {
 	if len(h.updateBusy()) != 0 {
 		t.Fatal("resident node should survive transport reconnect")
 	}
-	m.info.NodeUpdate = false
-	setSessions(m, proto.Session{SessionID: "long-task", Status: proto.StatusWorking, Host: proto.EngineHerdr})
-	h.cfg.AutoUpdateNodes = true
-	if len(h.updateBusy()) != 1 {
-		t.Fatal("fleet update did not wait for agent")
-	}
-	h.cfg.AutoUpdateNodes = false
+	h.cfg.AutoUpdateNodes = new(true)
 	m.cfg.Kind = "local"
+	if busy := h.updateBusy(); len(busy) != 0 {
+		t.Fatalf("an Agent of the hub's own resident node held the update: %+v", busy)
+	}
+	m.info.NodeUpdate = false
 	if len(h.updateBusy()) != 1 {
-		t.Fatal("local agent was not protected")
+		t.Fatal("an Agent in the process of a temporary node was not protected")
 	}
 }
 

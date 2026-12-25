@@ -2,7 +2,7 @@
 // Whether a task waits for the owner is answered here alone, by the list the rail draws, so no two places can disagree.
 // The provider (views/cockpit/mission-context.tsx) feeds it.
 import { createContext, useContext } from "react";
-import { taskState, type Mission, type TaskState } from "./mission";
+import { taskLook, type Mission, type TaskState } from "./mission";
 import { usePicked } from "./store-state";
 
 export interface MissionView extends Mission {
@@ -18,7 +18,7 @@ export interface MissionView extends Mission {
   hold: (on: boolean) => void;
 }
 
-export const EMPTY_MISSION: Mission = { tasks: new Map(), loaded: false, needs: [], active: [], agents: [], outside: [], reminders: [], done: [] };
+export const EMPTY_MISSION: Mission = { tasks: new Map(), loaded: false, needs: [], active: [], agents: [], waiting: [], reminders: [], done: [] };
 
 /** The mission as it is now, for whoever draws a part of it. */
 export function missionStore(view: MissionView) {
@@ -50,6 +50,6 @@ export const useMission = () => useMissionPart((mission) => mission);
 export function useTaskState(id: string | undefined): TaskState | undefined {
   return useMissionPart((mission) => {
     const row = id ? mission.tasks.get(id) : undefined;
-    return row && taskState(row, mission.online);
+    return row && taskLook(row, mission.online).state;
   });
 }

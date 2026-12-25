@@ -4,20 +4,11 @@
 import { t } from "../i18n";
 import type { AgentState, TodoLaunchState } from "./types";
 
-/** An agent's state (AgentState), Waiting, Waiting in the background (#6045), Awaiting reply (#5096), Just finished (an agent's turn or a to-do, #9751), Finished, not opened (an agent's turn past Just finished, #14447), and the states only a task or a summary has: Done, Interrupted, Follow-up, Not started, Didn't start; Ended unexpectedly, an Agent that stopped without being asked to (lib/session-list-state.ts sessionAlertState). A task whose agent waits to be brought back (#3274) is named by what it waits on (waitName). */
-export type StateName = AgentState | "waiting" | "bg_waiting" | "awaits_reply" | "just_finished" | "unopened" | "done" | "interrupted" | "follow_up" | "not_started" | "failed" | "ended_unexpectedly" | "ended_unexpectedly_done";
+/** An agent's state (AgentState), Waiting (nobody is at it, and it goes on by itself: lib/waits.ts says what for), Awaiting reply (#5096), Just finished (an agent's turn or a to-do, #9751), Finished, not opened (an agent's turn past Just finished, #14447), and the states only a task or a summary has: Done, Interrupted, Follow-up, Not started, Didn't start; Ended unexpectedly, an Agent that stopped without being asked to (lib/session-list-state.ts sessionAlertState). */
+export type StateName = AgentState | "waiting" | "awaits_reply" | "just_finished" | "unopened" | "done" | "interrupted" | "follow_up" | "not_started" | "failed" | "ended_unexpectedly" | "ended_unexpectedly_done";
 
 export function stateName(s: StateName): string {
   return t(`lib-state-labels.${s}`);
-}
-
-/** What a waiting task waits on (#11090, lib/todos.ts todoWait): another Agent, something outside Persona, or its own
- *  background work or a retry that brings it back. None asks anything of the owner. */
-export type WaitReason = "prerequisite" | "external" | "background";
-
-/** A waiting task's state word: Waiting on a prerequisite, on something external, on background work. */
-export function waitName(r: WaitReason): string {
-  return t(`lib-state-labels.waits_${r}`);
 }
 
 export function launchLabel(state: TodoLaunchState): string {
@@ -30,7 +21,7 @@ export function launchLabel(state: TodoLaunchState): string {
 }
 
 /** The states a list counts in its headers and summaries: "3 need you". */
-export type CountedState = "needs_you" | "working" | "bg_waiting" | "unread" | "done";
+export type CountedState = "needs_you" | "working" | "unread" | "done";
 
 export function stateCount(s: CountedState, count: number): string {
   return t(`lib-state-labels.count_${s}`, { count });

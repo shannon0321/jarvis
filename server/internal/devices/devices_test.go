@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -617,15 +618,24 @@ func TestBusUpTellsTheHubEverything(t *testing.T) {
 	}
 }
 
-// The hub updated itself: the manager redeploys the machines on another build, never the hub machine's own.
-func TestUpdateNodesSkipsTheHubsOwn(t *testing.T) {
+// The hub's own machine goes first in the automatic update; an old resident there, which cannot stage a build while
+// it works, is passed: it updates with the hub.
+func TestAnOldResidentOnTheHubsOwnMachineIsPassed(t *testing.T) {
 	d := newTestDevices(t)
 	d.cfg.HubVersion = "v2"
 	d.cfg.AutoUpdateNodes = true
+	box := newMachine(d, MachineConfig{ID: "box", Name: "Box", Kind: kindLink})
+	box.online, box.info.Version = true, "v1"
+	d.addEntry(box)
 	local := newMachine(d, MachineConfig{ID: "hub", Name: "Hub", Kind: "local"})
 	local.online, local.info.Version = true, "v1"
 	d.addEntry(local)
-	d.updateNodes(context.Background())
+	if c := (nodeFleet{d}).Computers(); len(c) != 2 || c[0].ID != "hub" || c[1].ID != "box" || c[0].Current {
+		t.Fatalf("the hub's own first: %+v", c)
+	}
+	if err := (nodeFleet{d}).Update(context.Background(), "hub", "v2", func() {}); !errors.Is(err, rollout.ErrNotSent) {
+		t.Fatal(err)
+	}
 	if s := local.snapshot(); s.Deploying || s.DeployError != "" {
 		t.Fatalf("tried to deploy to the hub's own machine: %+v", s)
 	}

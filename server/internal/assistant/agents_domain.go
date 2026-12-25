@@ -6,6 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devices"
@@ -26,8 +27,26 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 				s.todosChanged(ctx)
 			}
 		},
-		StartTimeout: func() time.Duration { return agentStartTimeout }, Logf: s.logf, Peers: s.peerA2A,
+		StartTimeout: func() time.Duration { return agentStartTimeout }, Logf: s.logf, Peers: s.peerA2A, Standing: agentStanding{s},
 	})
+}
+
+// agentStanding hands a new peer Agent the owner's rules; a work computer's gets none.
+type agentStanding struct{ s *Service }
+
+func (a agentStanding) Brief(ctx context.Context, machine, cwd, repo, title, prompt string) (string, func(agents.Ref)) {
+	if a.s.isWorkMachine(machine) {
+		return "", nil
+	}
+	var named []string
+	if repo != "" {
+		named = []string{repo}
+	}
+	rules, told := a.s.knowledge.Brief(ctx, knowledge.Place{Named: named, Origin: a.s.folderOrigin(machine, cwd), Texts: []string{title, prompt}})
+	if told == nil {
+		return rules, nil
+	}
+	return rules, func(ref agents.Ref) { told(a.s.sessionKey(ref.Machine, ref.Session)) }
 }
 
 type agentNodes struct{ s *Service }

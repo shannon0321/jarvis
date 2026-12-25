@@ -1,0 +1,78 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// knowledgeReadsKept is how long a read counts, and what a session was told of the rules is kept.
+const knowledgeReadsKept = 60 * 24 * time.Hour
+
+// PutKnowledgeRead records that session on machine opened the knowledge page at at, and drops reads older than
+// knowledgeReadsKept.
+func (d *DB) PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO knowledge_reads (machine_id, session_id, page, read_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (machine_id, session_id, page) DO UPDATE SET read_at = excluded.read_at`, machine, session, page, at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM knowledge_reads WHERE read_at < $1`, at.Add(-knowledgeReadsKept))
+		return err
+	})
+}
+
+// KnowledgeTold is what session was told of the owner's rules; nil when nothing is kept.
+func (d *DB) KnowledgeTold(ctx context.Context, session string) ([]byte, error) {
+	var told string
+	err := d.QueryRow(ctx, `SELECT told FROM knowledge_told WHERE session = $1`, session).Scan(&told)
+	if errors.Is(err, ErrNoRows) {
+		return nil, nil
+	}
+	return []byte(told), err
+}
+
+// PutKnowledgeTold keeps what session was told of the owner's rules at at, and drops what is older than
+// knowledgeReadsKept.
+func (d *DB) PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO knowledge_told (session, told, told_at) VALUES ($1, $2, $3)
+			ON CONFLICT (session) DO UPDATE SET told = excluded.told, told_at = excluded.told_at`, session, string(told), at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM knowledge_told WHERE told_at < $1`, at.Add(-knowledgeReadsKept))
+		return err
+	})
+}
+
+// ownerWordsKept is how long what the owner typed is kept: a little over the week a quote is looked for in.
+const ownerWordsKept = 8 * 24 * time.Hour
+
+// PutOwnerWords keeps words the owner typed at at, and drops what is older than ownerWordsKept.
+func (d *DB) PutOwnerWords(ctx context.Context, words string, at time.Time) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO knowledge_owner_words (said_at, words) VALUES ($1, $2)`, at, words); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM knowledge_owner_words WHERE said_at < $1`, at.Add(-ownerWordsKept))
+		return err
+	})
+}
+
+// OwnerWordsSince are the words the owner typed since, newest first.
+func (d *DB) OwnerWordsSince(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := d.Query(ctx, `SELECT words FROM knowledge_owner_words WHERE said_at >= $1 ORDER BY said_at DESC`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var words string
+		if err := rows.Scan(&words); err != nil {
+			return nil, err
+		}
+		out = append(out, words)
+	}
+	return out, rows.Err()
+}

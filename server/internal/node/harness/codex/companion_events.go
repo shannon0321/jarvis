@@ -297,7 +297,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		s.row.Archived, activity = method == "thread/archived", false
 		r.keepLocked()
 	case "thread/closed", "thread/deleted":
-		s.goOffline()
+		s.goOffline(r.cfg.Clock.Now().UTC())
 		activity = false
 		p.cancelCardsLocked(s, "")
 	case "thread/reverted":
@@ -315,6 +315,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		}
 		s.restrictedState.NoteTurnStarted()
 		s.turn, s.row.Status = e.Turn.ID, proto.StatusWorking
+		s.toolsOf(e.Turn.ID)
 		s.row.SetTurnPhase(proto.TurnPhaseThinking, "")
 		s.row.TurnError = ""
 		p.turnStateLocked(s, e.Turn, true)
@@ -369,6 +370,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 				p.turnStateLocked(s, e.Turn, false)
 				s.row.SetStartPhase("")
 				s.row.SetTurnPhase(proto.TurnPhaseSubmitting, "")
+				s.toolsOver()
 				clear(s.deltas)
 				clear(s.reasoning)
 				r.deltaLocked(s, "", "")
@@ -400,6 +402,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			}
 			s.turn, s.row.Status = "", proto.StatusIdle
 			s.row.Compaction = nil
+			s.toolsOver()
 			p.turnStateLocked(s, e.Turn, false)
 			s.row.TurnError = origErr
 			s.row.SetStartPhase("")
@@ -442,7 +445,8 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			}
 		}
 		if s.turn != "" && s.turn == e.TurnID {
-			if phase := itemPhase(e.Item.Type, method == "item/started"); phase != "" {
+			s.toolsOf(e.TurnID)
+			if phase := s.itemWork(e.Item, method == "item/started", r.cfg.Clock.Now().UTC()); phase != "" {
 				s.row.SetTurnPhase(phase, "")
 			}
 		}
@@ -698,7 +702,7 @@ func itemPhase(kind string, started bool) string {
 		return proto.TurnPhaseThinking
 	case "agentMessage":
 		return proto.TurnPhaseResponding
-	case "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall", "collabAgentToolCall":
+	case "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall", "collabAgentToolCall", "sleep":
 		if started {
 			return proto.TurnPhaseExecuting
 		}

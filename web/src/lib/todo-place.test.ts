@@ -18,10 +18,10 @@ describe("placeOf", () => {
     expect(at(todo("ask", { view: view({ phase: "needs_you", section: "needs_you", reason: "agent_asks" }) }))).toMatchObject({ zone: "needs_you", tier: "now" });
     expect(at(todo("later", { view: view({ phase: "needs_you", section: "can_wait", reason: "awaits_reply" }) }))).toMatchObject({ zone: "needs_you", tier: "later" });
     expect(at(todo("run", { view: view({}) }))).toMatchObject({ zone: "active" });
-    expect(at(todo("limit", { view: view({ phase: "waiting", section: "waiting", reason: "usage_limit", next_actor: "system" }) }))).toMatchObject({ zone: "active" });
+    expect(at(todo("limit", { view: view({ phase: "waiting", section: "waiting", reason: "usage_limit", next_actor: "system" }) }))).toMatchObject({ zone: "parked", tier: "waits" });
     const gate = { label: "Approval", summary: "The database team approves", until: iso(-HOUR) };
     const parked = at(todo("park", { view: view({ phase: "waiting", section: "waiting", reason: "parked", next_actor: "external", since: iso(2 * HOUR), gate }) }));
-    expect(parked).toMatchObject({ zone: "parked", tier: "outside", nudge: false, gate, since: NOW - 2 * HOUR });
+    expect(parked).toMatchObject({ zone: "parked", tier: "waits", nudge: false, gate, since: NOW - 2 * HOUR });
     expect(at(todo("idle", { view: view({ phase: "todo", section: "todo", reason: "rest", inactive: iso(50 * HOUR) }) }))).toMatchObject({ zone: "parked", tier: "aside" });
     expect(at(todo("own", { view: view({ phase: "todo", section: "todo", reason: "rest", next_actor: "owner" }) }))).toMatchObject({ zone: "needs_you", tier: "later" });
     expect(at(todo("fresh", { done_at: iso(HOUR), view: view({ phase: "done", section: "just_finished", reason: "closed_unseen" }) }))).toMatchObject({ zone: "done", tier: "fresh" });
@@ -70,11 +70,11 @@ describe("comparePlaced", () => {
     expect(rows.sort(comparePlaced).map(({ todo }) => todo.id)).toEqual(["closed-again", "closed"]);
   });
 
-  it("orders Parked's waits outside longest first, above what was set aside", () => {
+  it("orders Parked's waits longest first, above what was set aside", () => {
     const rows = [
       { todo: todo("aside"), place: place({ zone: "parked", tier: "aside", since: NOW - 90 * HOUR }) },
-      { todo: todo("newer"), place: place({ zone: "parked", tier: "outside", since: NOW - HOUR }) },
-      { todo: todo("older"), place: place({ zone: "parked", tier: "outside", since: NOW - 30 * HOUR }) },
+      { todo: todo("newer"), place: place({ zone: "parked", tier: "waits", since: NOW - HOUR }) },
+      { todo: todo("older"), place: place({ zone: "parked", tier: "waits", since: NOW - 30 * HOUR }) },
     ];
     expect([...rows].sort(comparePlaced).map((r) => r.todo.id)).toEqual(["older", "newer", "aside"]);
   });

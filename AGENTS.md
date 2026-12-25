@@ -229,7 +229,12 @@ Keep owner input, control, interaction answers and completion receipts available
 order and distinguish native acceptance from application. Restore session identity and rebind tools before readiness.
 Treat incomplete inventories as unobserved and commit review effects with their processed-event receipts.
 
-Details → [AGENTS/13-lifecycle.md](AGENTS/13-lifecycle.md)
+**An update interrupts no Agent and waits for none to be idle.** The hub's blue-green switch and a computer's update
+(its runners drain at each turn's end) keep every turn running, so put a release and the computers on it as soon as
+they are ready. A release or an update never needs the node's service restarted, and you do not restart it.
+
+Details → [AGENTS/13-lifecycle.md](AGENTS/13-lifecycle.md) and
+[AGENTS/10-deployment.md](AGENTS/10-deployment.md#updates-interrupt-nothing)
 
 ### 17. Anti-regression laws
 

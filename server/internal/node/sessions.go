@@ -165,7 +165,6 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 				}
 				// Background shells keep running after the turn ends; background subagents are listed as subagents.
 				n.setBackground(&s, m)
-				s.BackgroundWaiting = n.backgroundWaits(&s) // bgwait.go (#6045)
 				s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
 				s.Subagents = n.subagentsSince(id, claudeStarts[id])
 			}

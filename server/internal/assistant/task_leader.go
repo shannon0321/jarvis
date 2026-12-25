@@ -21,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
@@ -41,8 +42,6 @@ const (
 	// leader's task id), as sourceReview marks a reviewer.
 	sourceLeader = todo.SourceLeader
 	sourceWorker = todo.SourceWorker
-	// leaderWorkersMost bounds the workers of one leader that are open at a time.
-	leaderWorkersMost = 8
 )
 
 // supervisorAgent is the to-do's supervisor Agent: its task leader's active row. A to-do has at most one
@@ -72,6 +71,13 @@ func todoWorkingMembers(t Todo) []membership.Member { return membership.Working(
 func supervisesMembers(t Todo) bool {
 	_, ok := todoSupervisorAgent(t)
 	return ok && (isMemberSupervised(t) || len(todoWorkingMembers(t)) > 0)
+}
+
+// supervisesOthers: t has a supervisor Agent whose sessions are no work on t: it was chosen to supervise t or its parts,
+// or others work on t (supervisesMembers).
+func supervisesOthers(t Todo) bool {
+	_, ok := todoSupervisorAgent(t)
+	return ok && (t.SupervisorChoice != "" || supervisesMembers(t))
 }
 
 // The persisted role outlives the last worker and is independent of who reviews the parent.
@@ -155,7 +161,7 @@ func (s *Service) leaderDefaults(ctx context.Context, t *PlanTask, workers []Tod
 // attachWorker puts agent c of machine am, which works on no open task, under the supervisor Agent of to-do
 // task.TodoID as a new worker (agent_send with task.todo_id): a to-do of its own beneath that to-do, supervised by the
 // supervisor, with task's criteria; text is what it is told, its first instruction. Only the conversation that
-// supervises that to-do, or the main conversation, attaches; the supervisor's bound on open workers holds.
+// supervises that to-do, or the main conversation, attaches.
 func (s *Service) attachWorker(ctx context.Context, self string, am Device, c proto.Session, task sendTask, text string) (*handedTask, error) {
 	root, ok := s.todoNow(strings.TrimSpace(task.TodoID))
 	if !ok || root.DoneAt != nil {
@@ -188,9 +194,6 @@ func (s *Service) attachWorker(ctx context.Context, self string, am Device, c pr
 	tiers := s.supervisionTiers(ctx)
 	if !s.leaderAllowsTier(ctx, tiers, tiers.WorkerPreset(c), lead) {
 		return nil, errors.New("the existing supervisor does not match the worker's profile; nothing was sent")
-	}
-	if err := s.checkLeaderRoom(ctx, root, lead, 1); err != nil {
-		return nil, fmt.Errorf("to-do %s: %w", root.ID, err)
 	}
 	if member {
 		return s.attachMemberAs(ctx, self, root.Supervision.Supervisor, am, c, task)
@@ -287,6 +290,11 @@ func (s *Service) replaceTodoLeader(ctx context.Context, self string, am Device,
 	s.leaderLinksChanged(ctx, true)
 	s.todosChanged(ctx)
 	s.settleMemberSignals(ctx, t)
+	if t.SupervisorChoice != "" { // the supervisor Agent it had is gone, and this conversation supervises the new Agent
+		if err := s.chooseSupervisor(ctx, t.ID, taskleader.ByMain, self); err != nil {
+			s.logf("task %s: supervised by %s after its leader was replaced: %v", t.ID, short(self), err)
+		}
+	}
 	return &handedTask{todo: t, self: self, supervisor: self,
 		replacement: true, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID}}, nil
 }
@@ -504,39 +512,6 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 	return profile.Tools()
 }
 
-// checkLeaderRoom refuses a plan that would leave the leader's task with more than leaderWorkersMost open workers. The
-// workers are counted by the task they belong to (the supervisor ref or a worker row via the leader's task), so a leader
-// started again does not get a new allowance.
-func (s *Service) checkLeaderRoom(ctx context.Context, root Todo, lead TodoAgent, adding int) error {
-	ref := leaderRef(lead.MachineID, lead.SessionID)
-	_ = s.ensureTodosLoaded(ctx)
-	var pieces []int // the working members of each open worker's to-do
-	todoRead := s.todos.Read()
-	for _, t := range todoRead.Entries() {
-		if t.DoneAt != nil || t.ID == root.ID || t.Supervision == nil && !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Source == sourceWorker }) {
-			continue
-		}
-		belongs := t.Supervision != nil && t.Supervision.Supervisor == ref
-		for _, a := range t.Agents {
-			belongs = belongs || a.Source == sourceWorker && a.Via == root.ID && a.Active()
-		}
-		if belongs {
-			pieces = append(pieces, len(todoWorkingMembers(*t)))
-		}
-	}
-	todoRead.Close()
-	own := 0
-	if isMemberSupervised(root) { // its own Agents are members the supervisor supervises too
-		own = len(todoWorkingMembers(root))
-	}
-	open := membership.Load(pieces, own) // a member counts as a worker did: at most leaderWorkersMost at a time
-	if open+adding > leaderWorkersMost {
-		return fmt.Errorf("at most %d workers of your task are open at a time (%d now): wait for some to finish; nothing was planned",
-			leaderWorkersMost, open)
-	}
-	return nil
-}
-
 // ---- supervision messages ----
 
 // leaderAbove is the task whose agent supervises worker task t, with that agent's session (the ledger's), ok when t is
@@ -584,7 +559,7 @@ func (s *Service) escalateLeaderSignal(ctx context.Context, g superviseSignal) s
 	if lead, own := todoSupervisorAgent(t); up == "" && own && t.Supervision != nil && !s.isLeaderRef(t.Supervision.Supervisor) {
 		up, sid = t.Supervision.Supervisor, lead.SessionID // the supervisor's own to-do: its own supervisor decides
 	}
-	if up == "" && s.adoptedPiece(t) { // no leader task above an adopted piece: the conversation above decides
+	if up == "" && s.agentSupervised(t) { // no leader task above it: the conversation above decides
 		_, sid, _ = parseLeaderRef(t.Supervision.Supervisor)
 		up = s.conversationAbove(ctx, t)
 	}
@@ -597,24 +572,53 @@ func (s *Service) escalateLeaderSignal(ctx context.Context, g superviseSignal) s
 
 // reportToOrigin routes to the current supervisor's conversation above and fences new questions against terminal reviews
 // and against the supervisor's own closeout while it awaits Main: that question would block the acceptance it asks for.
-func (s *Service) reportToOrigin(ctx context.Context, machine, session, kind, body string, evidence []string, now time.Time) (string, error) {
-	return s.supervisionFlow.ReportToOrigin(ctx, machine, session, kind, body, evidence, now)
+func (s *Service) reportToOrigin(ctx context.Context, machine, session, todo, kind, body string, evidence []string, now time.Time) (string, error) {
+	return s.supervisionFlow.ReportToOrigin(ctx, machine, session, todo, kind, body, evidence, now)
 }
 
 type supervisionLeaderReports struct{ s *Service }
 
-func (h supervisionLeaderReports) ReportRoute(ctx context.Context, machine, session string) (supervision.LeaderReportRoute, bool) {
+func (h supervisionLeaderReports) ReportRoute(ctx context.Context, machine, session, kind, todo string) (supervision.LeaderReportRoute, error) {
 	s := h.s
 	t, lead, ok := s.leaderTask(ctx, machine, session)
+	if ok {
+		var err error
+		if t, err = s.reportedTodo(ctx, t, lead, kind, strings.TrimSpace(todo)); err != nil {
+			return supervision.LeaderReportRoute{}, err
+		}
+	}
 	to := s.conversationAbove(ctx, t)
 	if !ok || to == "" || s.reporterStopped(ctx, to) {
-		return supervision.LeaderReportRoute{}, false
+		return supervision.LeaderReportRoute{}, errors.New("your task has no available conversation above it for review")
 	}
 	r := supervision.LeaderReportRoute{Task: t.ID, Conversation: to, Machine: lead.MachineID, Session: lead.SessionID, LinkedAt: lead.LinkedAt}
 	if p := t.Supervision.Parking(); p != nil {
 		r.ParkReviewer = p.Reviewer
 	}
-	return r, true
+	return r, nil
+}
+
+// reportedTodo is the to-do a report of supervisor Agent lead, on the seat of to-do seat, is about. A question or block
+// holds that to-do until it is answered, so one that supervises several has to name it.
+func (s *Service) reportedTodo(ctx context.Context, seat Todo, lead TodoAgent, kind, id string) (Todo, error) {
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	list := s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })
+	switch i := slices.IndexFunc(list, func(t Todo) bool { return t.ID == id }); {
+	case i >= 0:
+		return list[i], nil
+	case id == seat.ID, id == "" && (kind == upReportProgress || len(list) == 0):
+		return seat, nil
+	case id != "":
+		return Todo{}, errLeaderScope
+	case len(list) == 1:
+		return list[0], nil
+	}
+	ids := make([]string, len(list))
+	for i, t := range list {
+		ids[i] = t.ID
+	}
+	return Todo{}, fmt.Errorf("todo_id: you supervise %d open to-dos, so say which one this %s is about (%s), or %s for all of it. The others go on meanwhile",
+		len(list), kind, strings.Join(ids, ", "), seat.ID)
 }
 
 func (h supervisionLeaderReports) AllowReport(machine, session string, at time.Time) bool {
@@ -630,10 +634,11 @@ func (h supervisionLeaderReports) OpenEscalation(ctx context.Context, r supervis
 	var fenced error
 	var reviewed Todo
 	_, written, err := s.updateSupervisionGuarded(ctx, r.Task, func(current Todo) bool {
-		a, has := todoSupervisorAgent(current)
+		_, a, on := s.leaderTask(ctx, r.Machine, r.Session)
 		fenced = supervision.FenceQuestion(r.Task, &e, current.AwaitingMain(), current.Supervision.LastReview())
-		if fenced != nil || !has || a.MachineID != r.Machine || a.SessionID != r.Session || !a.LinkedAt.Equal(r.LinkedAt) ||
-			current.DoneAt != nil {
+		seat, _ := todoSupervisorAgent(current)
+		if fenced != nil || !on || !a.LinkedAt.Equal(r.LinkedAt) || current.DoneAt != nil ||
+			supervisorOf(current) != leaderRef(r.Machine, r.Session) && seat.SessionID != a.SessionID {
 			return false
 		}
 		reviewed = current
@@ -649,13 +654,7 @@ func (h supervisionLeaderReports) OpenEscalation(ctx context.Context, r supervis
 		return cmp.Or(fenced, errLeaderScope)
 	}
 	s.superviseNote(ctx, reviewed, BriefEvent{By: e.From, Act: uplink.ActEscalate, Change: note, Why: e.Kind})
-	of := reviewed // a leader's own to-do has no worker: the report is about the one it still supervises
-	if _, has := workerAgent(of); !has {
-		if open := s.openLeaderWorkers(of); len(open) == 1 {
-			of = open[0]
-		}
-	}
-	s.noteVerdictTurn(of.ID, r.Session, e.Kind, s.verdictTurn(of, r.Session))
+	s.noteVerdictTurn(reviewed.ID, r.Session, e.Kind, s.verdictTurn(reviewed, r.Session))
 	return nil
 }
 
@@ -663,36 +662,48 @@ func (h supervisionLeaderReports) QueueReport(g supervision.Signal) {
 	h.s.signal(superviseSignal(g))
 }
 
-func openTodoEscalation(t Todo) (*supervision.Escalation, string) {
-	lead, ok := todoSupervisorAgent(t)
-	if !ok || t.DoneAt != nil || t.Supervision == nil {
-		return nil, ""
-	}
-	from := leaderRef(lead.MachineID, lead.SessionID)
-	if e := t.Supervision.Escalation; e.Current(from, lead.LinkedAt) {
-		return e, from
-	}
-	return nil, ""
-}
+// openTodoEscalation is the open question t's supervisor Agent raised about it, and who asked (Todo.OpenQuestion).
+func openTodoEscalation(t Todo) (*supervision.Escalation, string) { return t.OpenQuestion() }
 
-func (s *Service) escalationTask(ctx context.Context, t Todo) Todo {
-	if lead, _, ok := s.leaderSupervisor(t); ok {
-		if root, _, found := s.leaderTask(ctx, lead.MachineID, lead.SessionID); found {
-			return root
+// openQuestions are the to-dos with an open question of their supervisor Agent: t, and t's parts.
+func (s *Service) openQuestions(ctx context.Context, t Todo) []Todo {
+	return s.openTodos(ctx, func(o *Todo) bool {
+		if o.ID != t.ID && requestIDOf(o) != t.ID {
+			return false
 		}
-	}
-	return t
+		q, _ := o.OpenQuestion()
+		return q != nil
+	})
 }
 
+// mainAdvancedTask ends the question open about t once the conversation it went to acted on t.
 func (s *Service) mainAdvancedTask(ctx context.Context, self string, t Todo, at time.Time) {
-	root := s.escalationTask(ctx, t)
-	if (s.isMain(ctx, self) || s.ownsTodo(ctx, self, root, false)) && s.conversationAbove(ctx, root) == self {
-		s.endEscalation(ctx, root.ID, at)
+	if (s.isMain(ctx, self) || s.ownsTodo(ctx, self, t, false)) && s.conversationAbove(ctx, t) == self {
+		s.endEscalation(ctx, t.ID, at)
 	}
 }
 
+// askedBy are the open to-dos Agent ref ("machine/session") has a question open about: the one it sits on, or subtasks
+// it supervises from the seat above them (Todo.OpenQuestion).
+func (s *Service) askedBy(ctx context.Context, ref string) []Todo {
+	return s.openTodos(ctx, func(t *Todo) bool { q, from := t.OpenQuestion(); return q != nil && from == ref })
+}
+
+// mainAnswered ends what Agent ref asked that a message text of conversation self to it answers: the questions about the
+// to-dos text names, else all of them.
+func (s *Service) mainAnswered(ctx context.Context, self, ref, text string, at time.Time) {
+	asked := s.askedBy(ctx, ref)
+	if named := slices.DeleteFunc(slices.Clone(asked), func(t Todo) bool { return !strings.Contains(text, t.ID) }); len(named) > 0 {
+		asked = named
+	}
+	for _, t := range asked {
+		s.mainAdvancedTask(ctx, self, t, at)
+	}
+}
+
+// escalationAnswered ends the questions of supervisor Agent machine/session: what came into its session answers them.
 func (s *Service) escalationAnswered(ctx context.Context, machine, session string, at time.Time) {
-	if t, _, ok := s.leaderTask(ctx, machine, session); ok {
+	for _, t := range s.askedBy(ctx, leaderRef(s.canonical(machine), session)) {
 		s.endEscalation(ctx, t.ID, at)
 	}
 }
@@ -720,7 +731,10 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 	if g.SupervisorUp || !found || t.DoneAt != nil {
 		return TodoAgent{}, "", false
 	}
-	dest = taskleader.Route(g.Kind, g.Report)
+	dest = signalRoute(g)
+	if g.Kind == sigParentCloseout && !s.agentSupervised(t) { // a request with nothing of its own to check
+		dest = taskleader.ToMain
+	}
 	lead, attached := todoSupervisorAgent(t)
 	if !attached && s.agentSupervised(t) {
 		lead, _, ok = s.leaderSupervisor(t)
@@ -746,11 +760,6 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 	return TodoAgent{}, "", false
 }
 
-// adoptedPiece: t's ledger names the supervisor Agent the hub attached to its request (it holds no row of that Agent).
-func (s *Service) adoptedPiece(t Todo) bool {
-	return s.agentSupervised(t) && t.Supervision.SupervisorSource == autosupervise.Auto
-}
-
 // leaderRoute resolves the recipient of a supervisor signal or explicit card rung. The caller escalates if the
 // supervisor cannot be reached. Signals for the conversation above use digestTo.
 func (s *Service) leaderRoute(g superviseSignal) (lead TodoAgent, handled, reachable bool) {
@@ -759,7 +768,7 @@ func (s *Service) leaderRoute(g superviseSignal) (lead TodoAgent, handled, reach
 	}
 	t, ok := s.todoNow(g.Todo)
 	rung := nativeWorkerQuestion(g) // a card's rung is the supervisor's whatever kind of to-do the card is on
-	if !ok || !rung && (isMemberSupervised(t) || taskleader.Route(g.Kind, g.Report) != taskleader.ToSupervisor) {
+	if !ok || !rung && (isMemberSupervised(t) || signalRoute(g) != taskleader.ToSupervisor) {
 		// what the supervisor does not judge goes to the conversation above (digestTo)
 		return TodoAgent{}, false, false
 	}
@@ -1010,6 +1019,9 @@ func (s *Service) supervisorTold(ctx context.Context, lead TodoAgent, entries []
 	s.consumeDueChecks(ctx, signals)
 	s.wakesTold(ctx, signals)
 	s.turnsTold(ctx, signals)
+	s.supervise.mu.Lock()
+	s.supervise.ToldRecipient(leaderRef(lead.MachineID, lead.SessionID), time.Now())
+	s.supervise.mu.Unlock()
 	s.logf("supervise: %d signal(s) to task leader %s", len(signals), short(lead.SessionID))
 }
 
@@ -1085,6 +1097,8 @@ func (s *Service) leaderScopedTool(ctx context.Context, machine, session, name s
 	case "agent_send":
 		res, err := s.leaderAgentSend(ctx, lead, args)
 		return toolreg.Result(withRefusalReceipt(name, s.lang(ctx), res, err))
+	case machineexec.Tool:
+		res, err = s.leaderMachineExec(ctx, lead, args)
 	default:
 		res, err = s.leaderSubtreeTool(ctx, root, lead, name, args)
 	}
@@ -1467,8 +1481,9 @@ func (s *Service) rehomeLeaderlessWorkers(ctx context.Context) {
 	}
 }
 
-// rehomeWorker keeps an orphan open until a conversation can take over. An explicit
-// cancellation of the whole request still applies to all its pieces.
+// rehomeWorker keeps an orphan open until a conversation can take over. An explicit cancellation of the whole request
+// takes with it only the workers its task leader dispatched itself (linked by Via): a subtask stays, whoever supervised
+// it, as it does when a conversation did.
 func (s *Service) rehomeWorker(ctx context.Context, t Todo) (cur Todo, cancelled bool) {
 	if t.AwaitingMain() {
 		return t, false
@@ -1478,7 +1493,9 @@ func (s *Service) rehomeWorker(ctx context.Context, t Todo) (cur Todo, cancelled
 		return t, false
 	}
 	up, _ := s.supervisorAboveTask(ctx, t)
-	cancelledRoot := lead.ID != "" && lead.Cancelled() // its whole to-do was called off: its workers go with it
+	cancelledRoot := lead.ID != "" && lead.Cancelled() && t.PartOf == "" && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+		return a.Source == sourceWorker && a.Via == lead.ID
+	})
 	if !cancelledRoot && (up == "" || s.isLeaderRef(up)) {
 		return t, false
 	}
@@ -1500,10 +1517,7 @@ func (s *Service) rehomeWorker(ctx context.Context, t Todo) (cur Todo, cancelled
 	}
 	var pending bool
 	v, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
-		v.Supervisor = up
-		if v.SupervisorSource == autosupervise.Auto { // an adopted piece goes back as it was: the hub's own decision again
-			v.SupervisorSource, v.Above = "", ""
-		}
+		v.Supervise(up, "", "")
 		if v.State == reviewRework {
 			v.State = reviewPending // what the leader asked for is with the worker: the new supervisor reviews what comes back
 		}

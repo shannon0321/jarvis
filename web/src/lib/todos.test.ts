@@ -23,7 +23,8 @@ describe("todoStatus reads the manager's view", () => {
 
   it("names each reason, whatever its Agents' sessions last said", () => {
     expect([status("agent_asks"), status("owner_decides"), status("awaits_reply")]).toEqual(["needs_you", "needs_you", "needs_you"]);
-    expect([status("agent_running"), status("persona_working"), status("background")]).toEqual(["working", "working", "waiting"]);
+    // its own work goes on after the turn; a timer, or a command that only waits, brings it back
+    expect([status("agent_running"), status("persona_working"), status("background"), status("timer"), status("command")]).toEqual(["working", "working", "working", "waiting", "waiting"]);
     expect([status("usage_limit"), status("finished_unseen"), status("parked"), status("rest")]).toEqual(["usage_limit", "unread", "follow_up", "follow_up"]);
   });
 
@@ -51,11 +52,11 @@ describe("todoStatus reads the manager's view", () => {
     expect([todoStatus(base), todoStatus({ ...base, agents: [] }), todoStatus({ ...base, done_at: at })]).toEqual(["follow_up", "not_started", "done"]);
   });
 
-  it("says what a waiting one waits on (#11090), neutral: nothing is needed from the owner", () => {
+  it("has one word for every wait, neutral: nothing is needed from the owner", () => {
     const waits = (on: string) => ({ ...base, view: todoView("someone_else", { line: { key: "run_waits", args: { on } } }) });
-    for (const [todo, label] of [[waits("agent"), "等前置任务"], [waits("external"), "等外部"], [{ ...base, view: todoView("background") }, "等后台任务"]] as const) {
+    for (const todo of [waits("agent"), waits("external"), { ...base, view: todoView("timer") }]) {
       expect(todoStatus(todo)).toBe("waiting");
-      expect(todoLook(todo, "waiting")).toEqual({ label, tone: "idle" });
+      expect(todoLook(todo, "waiting")).toEqual({ label: "等待中", tone: "idle" });
     }
   });
 });

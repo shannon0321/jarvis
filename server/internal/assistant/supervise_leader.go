@@ -14,9 +14,15 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
+	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -37,12 +43,8 @@ func (s *Service) planTaskSupervisor(ctx context.Context, conversation string, t
 	if task.Parent != "" {
 		return conversation
 	}
-	reqSup := ""
-	if task.ReuseTodo == "" {
-		reqSup = s.requestSupervisor(ctx, task.PartOf, task)
-	}
 	_, isReporter := s.reporterOf(ctx, conversation)
-	sup, _ := supervision.ResolveNewTaskSupervisor(conversation, s.settings(ctx).Main, reqSup, s.supervisionOwner(ctx, conversation, false), isReporter)
+	sup, _ := supervision.ResolveNewTaskSupervisor(conversation, s.settings(ctx).Main, s.supervisionOwner(ctx, conversation, false), isReporter)
 	return sup
 }
 
@@ -108,23 +110,6 @@ func (s *Service) effectiveSupervisor(ctx context.Context, cfg Settings, t Todo)
 		return cfg.Main
 	}
 	return t.Supervision.Supervisor
-}
-
-// requestSupervisor is the reference of the supervisor Agent of the open request id (a piece's part_of) while it has room
-// for another worker, else "".
-func (s *Service) requestSupervisor(ctx context.Context, id string, task PlanTask) string {
-	root, ok := s.todoNow(id)
-	lead, has := todoSupervisorAgent(root)
-	if !ok || !has || root.DoneAt != nil || !task.AutoSupervisor ||
-		s.checkLeaderRoom(ctx, root, lead, 1) != nil {
-		return ""
-	}
-	tiers := s.supervisionTiers(ctx)
-	tier := cmp.Or(task.Tier, tiers.WorkerPreset(proto.Session{Launcher: task.Launcher, Model: task.Model, Effort: task.Effort}))
-	if !s.leaderAllowsTier(ctx, tiers, tier, lead) {
-		return ""
-	}
-	return leaderRef(lead.MachineID, lead.SessionID)
 }
 
 // rehomeSupervisedTodos moves retired or lost conversation assignments to main without
@@ -475,42 +460,283 @@ func (s *Service) endSessionCardsThrough(machine, session string, through time.T
 	return len(ids) > 0
 }
 
-// ---- the supervisor Agent the hub attaches ----
+// ---- the supervisor Agent on a to-do's seat ----
 
-// wantsSupervisor reports whether t asked for a supervisor Agent; every other task is its conversation's to supervise.
-func wantsSupervisor(t Todo) bool { return t.Supervision != nil && t.Supervision.AutoSupervisor }
+// Who is to supervise a to-do is a choice, on it or on the to-do it is a part of (taskleader.Seat); its ledger names who
+// does. reseat is the one way from the first to the second. It runs on every change and on every pass of the watch, any
+// number of times, so what a restart cut short is completed.
 
-// canAutoSupervise is the task-side eligibility before a signal needs judgment.
-func (s *Service) canAutoSupervise(t Todo) bool {
-	if !t.InPlay() || !wantsSupervisor(t) ||
-		t.Supervision.SupervisorSource == autosupervise.Explicit || s.agentSupervised(t) || t.Supervision.Parking() != nil {
-		return false // parked: Main waits on it, and its signals stay Main's
+// requestIDOf is the to-do t is a part of: its part_of, else the one its worker was put beneath (via).
+func requestIDOf(t *Todo) string {
+	if t.PartOf != "" {
+		return t.PartOf
 	}
-	if _, leads := todoSupervisorAgent(t); leads {
-		return false // the request already has a supervisor
+	if i := slices.IndexFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && a.Source == sourceWorker }); i >= 0 {
+		return t.Agents[i].Via
 	}
-	_, hasWorker := workerAgent(t)
-	return hasWorker
+	return ""
 }
 
-// superviseAuto starts or finds the task's Supervisor Agent before ordinary conversation delivery.
-func (s *Service) superviseAuto(ctx context.Context, here Settings, g superviseSignal) bool {
-	t, ok := s.todoNow(g.Todo)
-	if !ok || !s.autoJudgment(g) || !s.canAutoSupervise(t) {
+// seatOf is the to-do whose supervisor Agent was chosen to supervise t, "" for its conversation.
+func (s *Service) seatOf(t Todo) string {
+	request, choice := "", taskleader.Follow
+	if r, ok := s.todoNow(requestIDOf(&t)); ok && s.leaderOpen(r) {
+		request, choice = r.ID, taskleader.Choice(r.SupervisorChoice)
+	}
+	return taskleader.Seat(t.ID, taskleader.Choice(t.SupervisorChoice), request, choice)
+}
+
+// sharesSeat: t is supervised with the others of request seat. One whose model profile has a supervisor of its own is
+// not: its conversation supervises it.
+func (s *Service) sharesSeat(ctx context.Context, t Todo, seat string) bool {
+	tiers := s.supervisionTiers(ctx)
+	return t.ID == seat || len(tiers) == 0 || tiers.Paired(s.todoWorkerTier(ctx)(tiers, t)) == ""
+}
+
+// hasOwnWork: t has something of its own to check, criteria or an Agent; a request that only groups its parts has not.
+func hasOwnWork(t Todo) bool {
+	return hasWorker(t) || t.Supervision != nil && len(t.Supervision.DoneWhen) > 0
+}
+
+// hasWorker: an Agent works on t now.
+func hasWorker(t Todo) bool { return len(todoWorkingMembers(t)) > 0 }
+
+// openTodos are the open to-dos keep takes, oldest first, the owner's own among them.
+func (s *Service) openTodos(ctx context.Context, keep func(*Todo) bool) []Todo {
+	if s.ensureTodosLoaded(ctx) != nil {
+		return nil
+	}
+	read := s.todos.Read()
+	var out []Todo
+	for _, t := range read.Entries() {
+		if t.DoneAt == nil && !isAskTodo(t.ID) && !t.Cancelled() && keep(t) {
+			out = append(out, copyTodoLocked(t))
+		}
+	}
+	read.Close()
+	slices.SortFunc(out, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+	return out
+}
+
+// underSeat are the open to-dos the supervisor Agent on seat is to supervise: its parts, and seat for its own work.
+func (s *Service) underSeat(ctx context.Context, seat Todo) []Todo {
+	list := s.openTodos(ctx, func(t *Todo) bool {
+		return t.Supervision != nil && (requestIDOf(t) == seat.ID || t.ID == seat.ID && hasOwnWork(*t))
+	})
+	return slices.DeleteFunc(list, func(t Todo) bool { return s.seatOf(t) != seat.ID || !s.sharesSeat(ctx, t, seat.ID) })
+}
+
+// unseated is the to-do whose seat waits for the supervisor Agent chosen for t; "" when t has whom it is to have.
+func (s *Service) unseated(t Todo) string {
+	if t.Supervision == nil || s.agentSupervised(t) {
+		return ""
+	}
+	return s.seatOf(t)
+}
+
+// awaitsSupervisor: t's Agent is at work, and the supervisor Agent chosen for it is not there yet.
+func (s *Service) awaitsSupervisor(ctx context.Context, t Todo) bool {
+	seat, ok := s.todoNow(s.unseated(t))
+	_, seated := todoSupervisorAgent(seat)
+	return ok && !seated && hasWorker(t) && t.InPlay() && s.sharesSeat(ctx, t, seat.ID)
+}
+
+// chooseSupervisor records whom the owner or Main chose to supervise to-do id and its parts, and sees to it (reseat).
+func (s *Service) chooseSupervisor(ctx context.Context, id string, choice taskleader.Choice, told string) error {
+	t, _ := s.todoNow(id)
+	if _, seated := todoSupervisorAgent(t); seated && choice == taskleader.Follow { // its own Agent goes first: one nobody chose stays
+		if err := s.chooseSupervisor(ctx, id, taskleader.ByMain, told); err != nil {
+			return err
+		}
+	}
+	if t.SupervisorChoice != string(choice) {
+		if _, err := s.editTodo(ctx, id, db.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
+			return err
+		}
+	}
+	s.autoGate().Retry(id)
+	s.reseat(ctx, id, told)
+	return nil
+}
+
+// reseat has request id and its parts, every open to-do for "", supervised by whom they are to be: a request with many
+// open parts gets a supervisor Agent unasked, the ledgers change hands, the Agent a seat waits for is started, and the
+// one the conversation was chosen over is let go. told is the conversation or supervisor Agent that hears otherwise where
+// the to-dos it takes over stand.
+func (s *Service) reseat(ctx context.Context, id, told string) {
+	of := func(t *Todo) bool { return id == "" || t.ID == id || requestIDOf(t) == id }
+	s.seatUnasked(ctx, of)
+	var moved []Todo
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.Supervision != nil }) {
+		if s.assignSupervisor(ctx, t) {
+			moved = append(moved, t)
+		}
+	}
+	s.followSupervisors(ctx, moved, told)
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.SupervisorChoice != "" }) {
+		lead, seated := todoSupervisorAgent(t)
+		switch chosen := t.SupervisorChoice == string(taskleader.ByAgent); {
+		case chosen && !seated && slices.ContainsFunc(s.underSeat(ctx, t), wantsLook):
+			s.seatAgent(ctx, t)
+		case !chosen && seated:
+			s.unseatAgent(ctx, t, lead)
+		}
+	}
+}
+
+// seatUnasked chooses a supervisor Agent for the requests in of that nobody chose for once so many of the parts it would
+// supervise are open (taskleader.SeatedFrom), and says so in one line of the conversation that supervised them. An Agent
+// that sits there already, from a manager that knew no choice, counts as chosen.
+func (s *Service) seatUnasked(ctx context.Context, of func(*Todo) bool) {
+	parts := map[string][]Todo{}
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.Supervision != nil && t.SupervisorChoice == "" }) {
+		parts[requestIDOf(&t)] = append(parts[requestIDOf(&t)], t)
+	}
+	for _, r := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.SupervisorChoice == "" }) {
+		_, seated := todoSupervisorAgent(r)
+		shared := parts[r.ID]
+		if len(shared) >= taskleader.SeatedFrom && !seated {
+			shared = slices.DeleteFunc(shared, func(t Todo) bool { return !s.sharesSeat(ctx, t, r.ID) })
+		}
+		open := len(shared)
+		if !seated && open < taskleader.SeatedFrom {
+			continue
+		}
+		_, err := s.editTodoGuarded(ctx, r.ID, db.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}, func(cur Todo) error {
+			if cur.SupervisorChoice != "" || !s.leaderOpen(cur) {
+				return db.ErrTodoChanged // chosen or closed meanwhile
+			}
+			return nil
+		})
+		if err != nil {
+			s.logf("task %s: a supervisor Agent for its %d open parts: %v", r.ID, open, err)
+		} else if !seated {
+			s.logf("task %s: %d parts are open, so a supervisor Agent supervises them", r.ID, open)
+			s.supervisorNotice(ctx, r, "assistant-tasks.supervisor_unasked", i18n.Args{"title": oneLine(r.Title), "count": open})
+		}
+	}
+}
+
+// supervisorNotice writes one line about who supervises request r into the conversation it belongs to, with no turn.
+func (s *Service) supervisorNotice(ctx context.Context, r Todo, key string, args i18n.Args) {
+	if to := s.conversationAbove(ctx, r); to != "" {
+		if _, err := s.appendFeed(ctx, to, feedNotice, "", noticeBody{Text: i18n.T(s.lang(ctx), key, args)}); err != nil {
+			s.logf("task %s: supervisor notice: %v", r.ID, err)
+		}
+	}
+}
+
+// assignSupervisor has t's ledger name whom t is to have: the supervisor Agent on its seat once it is there, else the
+// conversation above. False when it does.
+func (s *Service) assignSupervisor(ctx context.Context, t Todo) bool {
+	was, ref := supervisorOf(t), ""
+	if seat, ok := s.todoNow(s.seatOf(t)); ok && (t.ID != seat.ID || hasOwnWork(t)) {
+		if lead, seated := todoSupervisorAgent(seat); seated {
+			if ref = leaderRef(lead.MachineID, lead.SessionID); ref != was && !s.sharesSeat(ctx, t, seat.ID) {
+				ref = ""
+			}
+		}
+	}
+	if ref == was || ref == "" && !s.agentSupervised(t) {
 		return false
 	}
-	from := s.effectiveSupervisor(ctx, here, t)
-	root := s.requestOf(ctx, t, from)
-	above := s.autoSupervisorAbove(ctx, root, from)
-	open := 0
-	if _, has := todoSupervisorAgent(root); has {
-		open = len(s.openLeaderWorkers(root))
+	to, source, above := ref, autosupervise.Auto, ""
+	if ref == "" {
+		to, source = s.conversationAbove(ctx, t), ""
+	} else {
+		above = autosupervise.Above(t.Supervision.Above, t.Origin, was, s.settings(ctx).Main, s.isLeaderRef)
 	}
-	if take, _ := s.adoptable(ctx, root, from, t.ID, open); !slices.ContainsFunc(take, func(x Todo) bool { return x.ID == t.ID }) {
-		return false // nothing of it to adopt now (or the supervisor's bound is reached): the main conversation, no cooldown
+	_, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
+		if v.Supervisor != was {
+			return false // it changed hands since: the next pass looks again
+		}
+		v.Supervise(to, source, above)
+		v.AutoSupervisor = ref != ""
+		return true
+	})
+	if err != nil {
+		s.logf("task %s: supervisor: %v", t.ID, err)
+	} else if changed {
+		s.logf("task %s: supervised by %s, before by %s", t.ID, short(to), short(was))
 	}
+	return err == nil && changed
+}
+
+// followSupervisors has what waits about the to-dos in moved, given as they were, go to who supervises them now: the
+// questions their Agents ask, with the time they waited, the signals not told yet, and, but to the one told already, the
+// stops the supervisor before heard of and did not rule on. A digest may hold the locks this takes, so it runs by itself.
+func (s *Service) followSupervisors(ctx context.Context, moved []Todo, told string) {
+	if len(moved) == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.taskStarting.Add(1)
+	go func() {
+		defer s.taskStarting.Add(-1)
+		from := map[string]map[string]bool{}
+		for _, t := range moved {
+			was := supervisorOf(t)
+			if cur, ok := s.todoNow(t.ID); ok {
+				s.moveWorkerQuestions(ctx, t.ID, was, supervisorOf(cur))
+				if supervisorOf(cur) != told {
+					s.stopsAgain(ctx, cur)
+				}
+			}
+			s.waitsForSupervisor(t.ID) // what an Agent that left was not told goes on at once
+			if from[was] == nil {
+				from[was] = map[string]bool{}
+			}
+			from[was][t.ID] = true
+		}
+		for was, ids := range from {
+			s.rehomeQueuedSupervision(ctx, was, "", ids, s.todosOf(ctx, "*"), s.webBase(ctx))
+		}
+		s.supervise.mu.Lock()
+		s.scheduleDigestLocked(time.Now())
+		s.supervise.mu.Unlock()
+	}()
+}
+
+// stopsAgain raises the stops of t's Agents once more for its new supervisor, as if they were not told yet. One a verdict
+// covers is not told (supervision.StaleStop).
+func (s *Service) stopsAgain(ctx context.Context, t Todo) {
+	for _, row := range s.taskAgents(ctx, t) {
+		g := superviseSignal{Todo: t.ID, Kind: sigWorkerStopped, Machine: row.MachineID, Session: row.SessionID, Key: s.workerTurnKey(t, row), Members: true}
+		s.clearSent([]superviseSignal{g})
+		s.supervise.dedupMu.Lock()
+		_ = s.forgetSupervision(ctx, []superviseSignal{g}, "")
+		s.supervise.dedupMu.Unlock()
+		s.workerTurnSettled(ctx, row.MachineID, row)
+	}
+}
+
+// superviseAuto holds signal g for the supervisor Agent chosen for its to-do, which it starts when need be. False: the
+// conversation hears it, as nobody was chosen or the last start failed.
+func (s *Service) superviseAuto(ctx context.Context, g superviseSignal) bool {
+	t, ok := s.todoNow(g.Todo)
+	if !ok || !s.autoJudgment(g) || !s.awaitsSupervisor(ctx, t) {
+		return false
+	}
+	seat, _ := s.todoNow(s.seatOf(t))
+	return s.seatAgent(ctx, seat)
+}
+
+// supervisorLaunching: the supervisor Agent that is to hear signal g is starting.
+func (s *Service) supervisorLaunching(g superviseSignal) bool {
+	t, ok := s.todoNow(g.Todo)
+	return ok && s.autoJudgment(g) && s.autoGate().Flying(s.unseated(t))
+}
+
+// wantsLook: an Agent is at work on t, and nobody has verified it or waits with it for something outside.
+func wantsLook(t Todo) bool {
+	return hasWorker(t) && t.InPlay() && !t.AwaitingMain() && t.Supervision.Parking() == nil
+}
+
+// seatAgent starts the supervisor Agent the seat on to-do seat waits for, one start at a time. False for a while after a
+// start that failed: the conversation supervises meanwhile.
+func (s *Service) seatAgent(ctx context.Context, seat Todo) bool {
 	gate := s.autoGate()
-	switch gate.Begin(root.ID) {
+	switch gate.Begin(seat.ID) {
 	case autosupervise.Fallback:
 		return false
 	case autosupervise.Wait:
@@ -519,17 +745,184 @@ func (s *Service) superviseAuto(ctx context.Context, here Settings, g superviseS
 	s.taskStarting.Add(1)
 	go func() {
 		defer s.taskStarting.Add(-1)
-		err := s.attachSupervisorFrom(root.ID, t.ID, from, above)
+		err := s.startSeat(seat.ID)
 		wait, why := autosupervise.Cooling(err, err != nil && strings.Contains(err.Error(), errStartingAgain))
-		gate.Wait(root.ID, wait)
+		gate.Wait(seat.ID, wait)
 		if err != nil {
-			s.logf("supervise: request %s: no supervisor Agent for %s (its signals go to the main conversation, no new try for %s): %s: %v", root.ID, t.ID, wait, why, err)
+			s.logf("supervise: request %s: no supervisor Agent (its signals go to the main conversation, no new try for %s): %s: %v", seat.ID, wait, why, err)
+		}
+		if wait == autosupervise.Cooldown && gate.FirstFail(seat.ID) {
+			s.supervisorNotice(context.WithoutCancel(ctx), seat, "assistant-tasks.supervisor_not_started",
+				i18n.Args{"title": oneLine(seat.Title), "reason": clip(oneLine(err.Error()), 200), "minutes": int(wait / time.Minute)})
 		}
 		s.supervise.mu.Lock()
 		s.scheduleDigestLocked(time.Now())
 		s.supervise.mu.Unlock()
 	}()
 	return true
+}
+
+func (s *Service) startSeat(id string) error {
+	ctx := context.Background()
+	seat, ok := s.todoNow(id)
+	if !ok || !s.leaderOpen(seat) || seat.SupervisorChoice != string(taskleader.ByAgent) {
+		return nil // closed or taken back meanwhile
+	}
+	if _, seated := todoSupervisorAgent(seat); seated {
+		return nil
+	}
+	lead, binding, err := s.startSupervisorAgent(ctx, seat)
+	if err != nil {
+		return err
+	}
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	s.reseat(ctx, id, ref)
+	if !s.supervises(ref) { // all of it was closed or taken back meanwhile: no row and no running Agent stays behind
+		_ = s.releaseStoppedAgents(ctx, id, []TodoAgent{lead})
+		sctx, cancel := context.WithTimeout(ctx, agentArchiveCloseTimeout)
+		defer cancel()
+		_ = s.sessionDriver(lead.MachineID).Stop(sctx, lead.SessionID)
+		return autosupervise.ErrNothing
+	}
+	s.deliverTaskFirstInput(ctx, id, lead.MachineID, lead.SessionID, binding)
+	return nil
+}
+
+// unseatAgent lets supervisor Agent lead of to-do seat go: its row is released and its session stopped and archived.
+func (s *Service) unseatAgent(ctx context.Context, seat Todo, lead TodoAgent) {
+	if err := s.releaseStoppedAgents(ctx, seat.ID, []TodoAgent{lead}); err != nil {
+		s.logf("task %s: let supervisor Agent %s go: %v", seat.ID, short(lead.SessionID), err)
+		return
+	}
+	s.logf("supervise: supervisor Agent %s of %s is let go: nobody chooses one for it any more", short(lead.SessionID), seat.ID)
+	s.endSessionCards(lead.MachineID, lead.SessionID)
+	go s.stopCancelledAgent(context.WithoutCancel(ctx), seat.ID, lead.MachineID, lead.SessionID)
+}
+
+// acceptance is what decides who closes t, which its supervisor Agent lead found done, with the to-dos that wait for t
+// or its request (waitersOf). The plans are read only when nothing else has Main close it.
+func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a taskleader.Acceptance, waiters []string) {
+	seat, _, sits := s.leaderTask(ctx, lead.MachineID, lead.SessionID)
+	a.Part = sits && t.ID != seat.ID && requestIDOf(&t) == seat.ID
+	decision, err := s.decisions.OpenFor(ctx, t.ID)
+	a.Owner = t.Origin == "" || s.ownerWaits(t) || s.cardsWaitForOwner(t) || s.outsideBackingPending(t.ID) || decision || err != nil // one made by hand is the owner's
+	if !a.Part || a.Owner {
+		return a, nil
+	}
+	plans, err := s.planExecutionHistory(ctx)
+	book, after, broken := s.pieceGraph(ctx)
+	if err != nil || broken != nil {
+		a.Unread = true
+		return a, nil
+	}
+	ends := []string{t.ID}
+	if _, parts := s.closeoutPieces(seat.ID); s.endsWith(seat, parts, t.ID) {
+		ends = append(ends, seat.ID)
+	}
+	var read bool
+	a.Effects, read = s.everDeclared(t, plans)
+	a.Unread = !read
+	for id, x := range book {
+		if x.DoneAt != nil || id == t.ID || !slices.ContainsFunc(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), func(dep string) bool { return slices.Contains(ends, dep) }) &&
+			!s.queuedBehind(ctx, id, t, plans) {
+			continue
+		}
+		effects, read := s.everDeclared(*x, plans)
+		if a.Unread = a.Unread || !read; len(effects) > 0 {
+			a.Releases = append(a.Releases, id)
+		}
+	}
+	slices.Sort(a.Releases)
+	return a, s.waitersOf(t)
+}
+
+// ownerWaits: a card about t waits for the owner, an Agent of it is paused for them, its supervisor asked something
+// about it that is not answered, or the owner checks it themselves.
+func (s *Service) ownerWaits(t Todo) bool {
+	question, _ := openTodoEscalation(t)
+	return t.Holds.Owner || t.Supervision != nil && len(t.Supervision.Control.Pauses()) > 0 || question != nil || s.ownerVerifies(t)
+}
+
+// cardsWaitForOwner: a card of an Agent of t is pending and not held for its supervisor. A secret or a form counts too,
+// which Holds leaves out. Not for use under the to-dos' lock.
+func (s *Service) cardsWaitForOwner(t Todo) bool {
+	var cards []proto.Interaction
+	s.fleet.mu.Lock()
+	for _, p := range s.fleet.interactions {
+		if !p.ix.SupervisorPending {
+			cards = append(cards, p.ix)
+		}
+	}
+	s.fleet.mu.Unlock()
+	return slices.ContainsFunc(cards, func(ix proto.Interaction) bool {
+		return t.HeldBy(s.canonical(ix.MachineID), ix.SessionID, ix.CreatedAt)
+	})
+}
+
+// waitersOf are the open to-dos that name t or its request in their after, sorted.
+func (s *Service) waitersOf(t Todo) (ids []string) {
+	request := requestIDOf(&t)
+	read := s.todos.Read()
+	defer read.Close()
+	for id, x := range read.Entries() {
+		if x.DoneAt == nil && (slices.Contains(x.After, t.ID) || request != "" && slices.Contains(x.After, request)) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// endsWith: request r, whose parts are parts, closes by itself once part id is closed.
+func (s *Service) endsWith(r Todo, parts []parentcloseout.Piece, id string) bool {
+	for i := range parts {
+		parts[i].Done = parts[i].Done || parts[i].ID == id
+	}
+	return parentcloseout.IsContainer(closeoutParentOf(r), parts) && parentcloseout.Ready(parts)
+}
+
+// queuedBehind: a start of to-do id waits for the directory an Agent of t works in.
+func (s *Service) queuedBehind(ctx context.Context, id string, t Todo, plans []*TaskPlan) bool {
+	for _, p := range plans {
+		for _, task := range p.Tasks {
+			if task.TodoID != id || task.Queue == nil || task.Queue.Workspace == nil {
+				continue
+			}
+			wait := task.Queue.Workspace
+			key := s.taskDirKey(ctx, wait.Machine)
+			if wait.OwnerID == t.ID || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+				return a.Active() && s.effectiveMachine(a.MachineID) == s.effectiveMachine(wait.Machine) && key(a.Cwd) == key(wait.Path)
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// everDeclared are the irreversible actions to-do t declared in any round one of plans gave it and in any change of its
+// scope. read is false when the plan it came from is not among them.
+func (s *Service) everDeclared(t Todo, plans []*TaskPlan) (effects []string, read bool) {
+	read = t.PlanID == ""
+	for _, p := range plans {
+		read = read || p.ID == t.PlanID
+		for _, task := range p.Tasks {
+			if task.TodoID != t.ID && task.ReuseTodo != t.ID {
+				continue
+			}
+			effects = append(effects, task.Effects...)
+			if task.Phase == effectgate.PhaseEffect && len(task.Effects) == 0 {
+				effects = append(effects, task.Phase)
+			}
+		}
+	}
+	if brief, ok := s.briefOfTodo(t.ID); ok {
+		for _, e := range brief.Log {
+			effects = append(effects, e.Effects...)
+		}
+	}
+	slices.Sort(effects)
+	return slices.Compact(effects), read
 }
 
 func (s *Service) supervisionTiers(ctx context.Context) supervision.Tiers {
@@ -567,46 +960,6 @@ func (s *Service) leaderAllowsTier(ctx context.Context, tiers supervision.Tiers,
 	return tiers.AllowsLeader(workerTier, row)
 }
 
-// requestOf finds the nearest request that can supervise the worker on its assigned resource.
-func (s *Service) requestOf(ctx context.Context, t Todo, from string) Todo {
-	if t.PartOf == "" {
-		return t
-	}
-	tiers, workerTier := s.supervisionTiers(ctx), s.todoWorkerTier(ctx)
-	tier := workerTier(tiers, t)
-	seen := map[string]bool{t.ID: true}
-	for t.PartOf != "" && !seen[t.PartOf] {
-		parent, ok := s.todoNow(t.PartOf)
-		if !ok || parent.DoneAt != nil || parent.Cancelled() ||
-			parent.Supervision != nil && !parent.Supervision.AutoSupervisor ||
-			parent.Origin != t.Origin && (parent.Supervision == nil || parent.Supervision.Supervisor != from) {
-			break
-		}
-		if lead, has := todoSupervisorAgent(parent); has {
-			if !s.leaderAllowsTier(ctx, tiers, tier, lead) {
-				break
-			}
-		} else if parentTier := workerTier(tiers, parent); (parentTier != "" || len(todoWorkingMembers(parent)) != 0) &&
-			supervision.SupervisorPreset(tiers, tier) != supervision.SupervisorPreset(tiers, parentTier) {
-			break
-		}
-		t = parent
-		seen[t.ID] = true
-	}
-	return t
-}
-
-func (s *Service) autoSupervisorAbove(ctx context.Context, root Todo, from string) string {
-	cfg := s.settings(ctx)
-	var above string
-	if root.Supervision != nil {
-		above = root.Supervision.Above
-	}
-	return autosupervise.Above(above, root.Origin, from, cfg.Main, func(id string) bool {
-		return s.isLeaderRef(id)
-	})
-}
-
 // autoGate is the book of the supervisors the hub attaches by itself.
 func (s *Service) autoGate() *autosupervise.Gate {
 	b := &s.supervise
@@ -621,266 +974,133 @@ func (s *Service) autoGate() *autosupervise.Gate {
 	return b.auto
 }
 
-func (s *Service) attachSupervisorFrom(rootID, triggerID, from, above string) error {
-	ctx := context.Background()
-	root, ok := s.todoNow(rootID)
-	if !ok || root.DoneAt != nil {
-		return nil // closed meanwhile: nothing to supervise
-	}
-	lead, has := todoSupervisorAgent(root)
-	var err error
-	var binding *assistantwire.SessionBinding
-	if !has {
-		lead, binding, err = s.startSupervisorAgent(ctx, root, from, triggerID)
-	} else if _, listed := s.session(ctx, lead.MachineID, lead.SessionID); !listed {
-		err = fmt.Errorf("its supervisor Agent %s is not listed", lead.SessionID)
-	}
-	if err != nil {
-		return err
-	}
-	s.adoptUnder(ctx, root, lead, from, above, triggerID)
-	if t, ok := s.todoNow(triggerID); ok && t.DoneAt == nil && (t.Supervision == nil || t.Supervision.Supervisor != leaderRef(lead.MachineID, lead.SessionID)) {
-		if !has && !s.supervises(leaderRef(lead.MachineID, lead.SessionID)) { // started for nothing: no row, no Agent stays behind
-			_ = s.releaseStoppedAgents(ctx, root.ID, []TodoAgent{lead})
-			go func() {
-				sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentArchiveCloseTimeout)
-				defer cancel()
-				_ = s.sessionDriver(lead.MachineID).Stop(sctx, lead.SessionID)
-			}()
-		}
-		if len(s.openLeaderWorkers(root)) >= leaderWorkersMost {
-			return autosupervise.ErrBound
-		}
-		return autosupervise.ErrNothing
-	}
-	s.deliverTaskFirstInput(ctx, root.ID, lead.MachineID, lead.SessionID, binding)
-	return nil
-}
-
-// supervisorGone gives the to-dos supervisor Agent ref supervised for the hub back to the conversation above them: ledger
-// supervisor that conversation, source and Above cleared (removed: source explicit, so the hub starts no new supervisor by
-// itself; else the request may get one after the cooldown), their queued signals gathered again, one notice to each. It
-// answers whether anything went back.
+// supervisorGone gives the to-dos of supervisor Agent ref, which is gone, back to the conversation above them at once,
+// and tells that conversation where each of them stands. removed: somebody took the Agent away, which is choosing the
+// conversation; else the seat gets another Agent after the cooldown. It answers whether anything went back.
 func (s *Service) supervisorGone(ctx context.Context, ref string, removed bool) bool {
 	machine, sid, ok := parseLeaderRef(ref)
 	if !ok {
 		return false
 	}
-	archivedClose := s.archiveCloseRequested(machine, sid)
-	removed = removed || archivedClose
+	removed = removed || s.archiveCloseRequested(machine, sid)
 	s.endSessionCards(machine, sid)
-	mine := slices.DeleteFunc(s.todosOf(ctx, "*"), func(t Todo) bool {
-		return t.DoneAt != nil || t.Cancelled() || t.AwaitingMain() || t.Supervision == nil || t.Supervision.Supervisor != ref || t.Supervision.SupervisorSource != autosupervise.Auto
-	})
+	mine := s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })
+	root := s.supervisorRootOf(ref)
 	gate := s.autoGate()
-	if root := s.supervisorRootOf(ref); len(mine) > 0 && !removed && root != "" {
-		gate.Fail(root) // before the ledgers move: no signal starts a new supervisor in between
+	if seat, ok := s.todoNow(root); ok && len(mine) > 0 {
+		if lead, seated := todoSupervisorAgent(seat); !removed {
+			gate.Fail(root) // before the ledgers move: no signal starts a new supervisor in between
+		} else if !seated || leaderRef(lead.MachineID, lead.SessionID) == ref {
+			if _, err := s.editTodo(ctx, root, db.TodoEdit{SupervisorChoice: new(string(taskleader.ByMain))}); err != nil {
+				s.logf("task %s: its supervisor Agent was taken away: %v", root, err)
+			}
+		}
 	}
-	moved, first := map[string]map[string]bool{}, map[string]string{}
+	back := map[string][]Todo{} // as they were, by the conversation they return to
 	for _, t := range mine {
-		back := s.conversationAbove(ctx, t)
+		to := s.conversationAbove(ctx, t)
 		if _, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
 			if v.Supervisor != ref {
 				return false
 			}
-			v.Supervisor, v.SupervisorSource = autosupervise.Back(back, removed)
-			v.Above = ""
+			v.Supervise(to, "", "")
+			v.AutoSupervisor = false
 			return true
-		}); err != nil || !changed {
-			continue
+		}); err == nil && changed {
+			back[to] = append(back[to], t)
 		}
-		if moved[back] == nil {
-			moved[back], first[back] = map[string]bool{}, t.ID
+	}
+	if len(back) == 0 {
+		return false
+	}
+	// Its row goes too: a to-do that holds a supervisor Agent's row would send its signals to it as to its own root.
+	_ = s.releaseStoppedAgents(ctx, root, slices.DeleteFunc(s.supervisorRows(ref), func(a TodoAgent) bool { return !a.Active() }))
+	gate.Gone(ref)
+	s.logf("supervise: supervisor Agent %s is gone (removed %v): its to-dos went back to the conversation above", short(sid), removed)
+	for to, list := range back {
+		ids := make([]string, len(list))
+		for i, t := range list {
+			ids[i] = t.ID
 		}
-		moved[back][t.ID] = true
+		about := cmp.Or(root, ids[0])
+		if len(back) > 1 {
+			about = ids[0] // signals about one to-do replace each other, whoever they go to
+		}
+		s.signal(superviseSignal{Todo: about, Kind: sigWorkerFault, To: to, FaultKind: "session_gone", SupervisorUp: true, Key: "supervisor-gone@" + ref, At: time.Now(),
+			Unreachable: true, HandedOver: ids, Detail: autosupervise.GoneNotice(sid, len(ids), removed)})
+		s.followSupervisors(ctx, list, to)
 	}
-	if len(moved) > 0 {
-		// Its row goes too: a to-do that holds a supervisor Agent's row would send its signals to it as to its own root.
-		_ = s.releaseStoppedAgents(ctx, s.supervisorRootOf(ref), slices.DeleteFunc(s.supervisorRows(ref), func(a TodoAgent) bool { return !a.Active() }))
-		gate.Gone(ref)
-		s.logf("supervise: supervisor Agent %s is gone (removed %v): its to-dos went back to the conversation above", short(sid), removed)
-		go func() { // a digest may hold the locks the regathering takes
-			for back, ids := range moved {
-				s.rehomeQueuedSupervision(context.WithoutCancel(ctx), back, "", ids, s.todosOf(ctx, "*"), s.webBase(ctx))
-				if !archivedClose {
-					s.signal(superviseSignal{Todo: first[back], Kind: sigWorkerFault, To: back, FaultKind: "session_gone", SupervisorUp: true, Key: "supervisor-gone@" + ref, At: time.Now(), Unreachable: true,
-						Detail: autosupervise.GoneNotice(sid, len(ids), removed)})
-				}
-			}
-		}()
-	}
-	return len(moved) > 0
+	return true
 }
 
-// supervisorRootOf is the to-do that holds supervisor Agent ref's row (active or not).
+// supervisorRootOf is the to-do on whose seat supervisor Agent ref sits, else the last one it sat on.
 func (s *Service) supervisorRootOf(ref string) string {
+	id, last := "", TodoAgent{}
+	s.eachSupervisorRow(ref, func(t *Todo, a TodoAgent) {
+		if id == "" || a.Active() && !last.Active() || a.Active() == last.Active() && a.LinkedAt.After(last.LinkedAt) {
+			id, last = t.ID, a
+		}
+	})
+	return id
+}
+
+// supervisorRows are the rows of supervisor Agent ref on any to-do.
+func (s *Service) supervisorRows(ref string) (out []TodoAgent) {
+	s.eachSupervisorRow(ref, func(_ *Todo, a TodoAgent) { out = append(out, a) })
+	return out
+}
+
+func (s *Service) eachSupervisorRow(ref string, row func(*Todo, TodoAgent)) {
 	machine, sid, _ := parseLeaderRef(ref)
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	for _, t := range todoRead.Entries() {
-		if slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.Source == sourceLeader && a.SessionID == sid && s.canonical(a.MachineID) == s.canonical(machine)
-		}) {
-			return t.ID
+	machine = s.canonical(machine)
+	read := s.todos.Read()
+	defer read.Close()
+	for _, t := range read.Entries() {
+		for _, a := range t.Agents {
+			if a.Source == sourceLeader && a.SessionID == sid && s.canonical(a.MachineID) == machine {
+				row(t, a)
+			}
 		}
 	}
-	return ""
 }
 
 // reclaimRemovedSupervisors returns the to-dos of a supervisor Agent the owner removed (its row dismissed, archived or
 // released on a request still open) to the conversation above.
 func (s *Service) reclaimRemovedSupervisors(ctx context.Context) {
 	refs := map[string]bool{}
-	for _, t := range s.todosOf(ctx, "*") {
-		if t.DoneAt != nil || t.Supervision == nil || t.Supervision.SupervisorSource != autosupervise.Auto || isMemberSupervised(t) || !s.agentSupervised(t) {
-			continue
-		}
-		ref := t.Supervision.Supervisor
-		if root, ok := s.todoNow(s.supervisorRootOf(ref)); ok && root.DoneAt == nil && !slices.ContainsFunc(s.supervisorRows(ref), func(a TodoAgent) bool { return a.Active() }) {
-			refs[ref] = true
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return strings.Contains(supervisorOf(*t), "/") }) {
+		if ref := supervisorOf(t); !refs[ref] && s.isLeaderRef(ref) {
+			root, ok := s.todoNow(s.supervisorRootOf(ref))
+			refs[ref] = ok && s.leaderOpen(root) && !slices.ContainsFunc(s.supervisorRows(ref), TodoAgent.Active)
 		}
 	}
-	for ref := range refs {
-		s.supervisorGone(ctx, ref, true)
+	for ref, removed := range refs {
+		if removed {
+			s.supervisorGone(ctx, ref, true)
+		}
 	}
 }
 
-// supervisorRows are the rows of supervisor Agent ref on any to-do.
-func (s *Service) supervisorRows(ref string) []TodoAgent {
-	machine, sid, _ := parseLeaderRef(ref)
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	var out []TodoAgent
-	for _, t := range todoRead.Entries() {
-		for _, a := range t.Agents {
-			if a.Source == sourceLeader && a.SessionID == sid && s.canonical(a.MachineID) == s.canonical(machine) {
-				out = append(out, a)
-			}
-		}
-	}
-	return out
-}
-
-// adoptable are the to-dos the supervisor Agent of request root takes over from conversation above: root itself when
-// above supervises it and Agents of its own work on it, and each open dispatched piece above supervises, trigger first,
-// as many as fit under the supervisor's bound given open workers; left are the pieces that do not.
-func (s *Service) adoptable(ctx context.Context, root Todo, above, trigger string, open int) (take, left []Todo) {
-	mine := func(t Todo) bool {
-		return t.DoneAt == nil && !t.Cancelled() && wantsSupervisor(t) &&
-			(t.Supervision.Supervisor == above || t.Supervision.Supervisor == "") && t.Supervision.SupervisorSource != autosupervise.Explicit &&
-			t.Supervision.Parking() == nil // what above parked stays with it
-	}
-	todoRead := s.todos.Read()
-	var pieces []Todo
-	for _, t := range todoRead.Entries() {
-		if t.PartOf != "" && t.ID != root.ID && mine(*t) {
-			pieces = append(pieces, copyTodoLocked(t))
-		}
-	}
-	todoRead.Close()
-	triggerTodo, _ := s.todoNow(trigger)
-	tiers, workerTier := s.supervisionTiers(ctx), s.todoWorkerTier(ctx)
-	preset := supervision.SupervisorPreset(tiers, workerTier(tiers, triggerTodo))
-	if mine(root) && len(todoWorkingMembers(root)) != 0 && supervision.SupervisorPreset(tiers, workerTier(tiers, root)) == preset {
-		take = append(take, root)
-	}
-	pieces = slices.DeleteFunc(pieces, func(t Todo) bool {
-		return supervision.SupervisorPreset(tiers, workerTier(tiers, t)) != preset || s.requestOf(ctx, t, above).ID != root.ID
-	})
-	slices.SortFunc(pieces, func(a, b Todo) int {
-		if a.ID == trigger && b.ID != trigger {
-			return -1
-		}
-		if b.ID == trigger && a.ID != trigger {
-			return 1
-		}
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
-	})
-	fit, left := autosupervise.Fit(open, pieces, leaderWorkersMost)
-	return append(take, fit...), left
-}
-
-// adoptUnder moves the ledger supervisor of what adoptable names to supervisor Agent lead (SupervisorSource auto, Above
-// the conversation it came from) and has what waited in that conversation's queue gathered again. Agent rows stay as
-// they are. What does not fit under the supervisor's bound stays with above.
-func (s *Service) adoptUnder(ctx context.Context, root Todo, lead TodoAgent, from, above, trigger string) {
-	ref := leaderRef(lead.MachineID, lead.SessionID)
-	take, left := s.adoptable(ctx, root, from, trigger, len(s.openLeaderWorkers(root)))
-	moved := map[string]bool{}
-	for _, t := range take {
-		if s.giveToSupervisor(ctx, t.ID, ref, from, s.autoSupervisorAbove(ctx, t, above)) {
-			moved[t.ID] = true
-		}
-	}
-	if len(left) > 0 {
-		s.logf("supervise: supervisor Agent %s of %s has room for no more workers: %d piece(s) stay with %s", short(lead.SessionID), root.ID, len(left), short(above))
-	}
-	if len(moved) > 0 {
-		s.logf("supervise: supervisor Agent %s of %s took over %d to-do(s)", short(lead.SessionID), root.ID, len(moved))
-		s.rehomeQueuedSupervision(ctx, from, "", moved, s.todosOf(ctx, "*"), s.webBase(ctx))
-	}
-}
-
-// giveToSupervisor makes supervisor Agent ref the ledger supervisor of to-do id, which above supervised or ref already
-// does, and records above as the conversation above it. False when the ledger names another supervisor.
-func (s *Service) giveToSupervisor(ctx context.Context, id, ref, from, above string) bool {
-	_, changed, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-		if v.Supervisor != ref && v.Supervisor != from && v.Supervisor != "" || v.SupervisorSource == autosupervise.Explicit || !v.AutoSupervisor {
-			return false
-		}
-		v.Supervisor, v.SupervisorSource, v.Above = ref, autosupervise.Auto, above
-		return true
-	})
-	if err != nil {
-		s.logf("task %s: supervisor Agent: %v", id, err)
-	} else if changed {
-		s.moveWorkerQuestions(id, ref, above, s.settings(ctx).Main)
-	}
-	return err == nil && changed
-}
-
-// leaveSupervisorAgent: adopted piece t moved to another request; it goes back to the conversation above.
-func (s *Service) leaveSupervisorAgent(ctx context.Context, t Todo) {
-	if !s.adoptedPiece(t) || isMemberSupervised(t) {
-		return
-	}
-	back, source := autosupervise.Back(s.conversationAbove(ctx, t), false)
-	_, _, _ = s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
-		if v.Supervisor != t.Supervision.Supervisor {
-			return false
-		}
-		v.Supervisor, v.SupervisorSource, v.Above = back, source, ""
-		return true
-	})
-}
-
-// startSupervisorAgent starts the supervisor Agent of request root with the leader defaults (leaderDefaults), linked
-// to it as a task leader's Agent is. It goes around takeTodoForTask: the Agents already working on root are not stopped,
+// startSupervisorAgent starts the supervisor Agent of to-do seat with the leader defaults (leaderDefaults), linked to it
+// as a task leader's Agent is. It goes around takeTodoForTask: the Agents already working on seat are not stopped,
 // released or briefed again, no to-do or plan card is made, and the owner is asked nothing. The to-do's one start on its
-// way (claimTaskStart) keeps a second supervisor from starting beside it.
-func (s *Service) startSupervisorAgent(ctx context.Context, root Todo, from, trigger string) (TodoAgent, *assistantwire.SessionBinding, error) {
-	take, _ := s.adoptable(ctx, root, from, trigger, 0)
-	if len(take) == 0 {
-		return TodoAgent{}, nil, autosupervise.ErrNothing // decided before the start: nothing to adopt, nothing is started
+// way (claimTaskStart) keeps a second supervisor from starting beside it. Its first message says where each to-do stands.
+func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgent, *assistantwire.SessionBinding, error) {
+	list := s.underSeat(ctx, seat)
+	if len(list) == 0 {
+		return TodoAgent{}, nil, autosupervise.ErrNothing
 	}
-	st, claimed := s.claimTaskStart(root.ID)
+	st, claimed := s.claimTaskStart(seat.ID)
 	if !claimed {
 		return TodoAgent{}, nil, errors.New(errStartingAgain)
 	}
-	defer s.endTaskStart(root.ID, st, proto.Session{})
-	note := prompts.TaskSupervisorAttached{}
-	for _, t := range take {
-		e := prompts.SupervisedTodo{ID: t.ID, Title: t.Title, Criteria: t.Supervision.DoneWhen}
-		if a, ok := workerAgent(t); ok {
-			e.Machine = a.MachineID
-			if d, ok := s.device(ctx, a.MachineID); ok {
-				e.Machine = d.Name
-			}
-		}
-		note.Todos = append(note.Todos, e)
+	defer s.endTaskStart(seat.ID, st, proto.Session{})
+	t := PlanTask{Title: seat.Title, Role: roleLeader, TodoID: seat.ID, supervising: true,
+		Prompt: prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)})}
+	s.leaderDefaults(ctx, &t, list)
+	for _, under := range list { // it holds that work to the owner's rules it was handed
+		t.StandingRepos = append(t.StandingRepos, s.todoPlace(ctx, under).Named...)
 	}
-	t := PlanTask{Title: root.Title, Role: roleLeader, TodoID: root.ID, supervising: true, Prompt: prompts.RenderTaskSupervisorAttached(note)}
-	s.leaderDefaults(ctx, &t, take)
 	if !s.placeTask(ctx, &t) {
 		return TodoAgent{}, nil, fmt.Errorf("no computer to start it on (%q)", t.Machine)
 	}
@@ -896,15 +1116,73 @@ func (s *Service) startSupervisorAgent(ctx context.Context, root Todo, from, tri
 	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer lcancel()
 	if err := s.linkPlanAgent(lctx, t, mid, sid, false); err != nil {
-		go s.stopCancelledAgent(context.WithoutCancel(ctx), root.ID, mid, sid) // started, but the request closed meanwhile
+		go s.stopCancelledAgent(context.WithoutCancel(ctx), seat.ID, mid, sid) // started, but the request closed meanwhile
 		return TodoAgent{}, nil, fmt.Errorf("link its supervisor Agent: %w", err)
 	}
-	cur, _ := s.todoNow(root.ID)
+	cur, _ := s.todoNow(seat.ID)
 	lead, ok := todoSupervisorAgent(cur)
 	if !ok {
 		return TodoAgent{}, nil, errors.New("its supervisor Agent was not linked")
 	}
 	return lead, t.preparedSession, nil
+}
+
+// standings say of each to-do in list where it stands, read off the ledger and the sessions now, for whoever takes its
+// supervision over: what the one before was told and did not rule on is in it. criteria adds what done means.
+func (s *Service) standings(ctx context.Context, list []Todo, criteria bool) []prompts.SupervisedTodo {
+	loc := s.location(ctx)
+	at := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(loc).Format(toolTimeLayout)
+	}
+	out := make([]prompts.SupervisedTodo, 0, len(list))
+	for _, t := range list {
+		e, v := prompts.SupervisedTodo{ID: t.ID, Title: t.Title}, t.Supervision
+		if criteria {
+			e.Criteria = v.DoneWhen
+		}
+		worker, works := workerAgent(t)
+		if works {
+			e.Machine = worker.MachineID
+			if d, ok := s.device(ctx, worker.MachineID); ok {
+				e.Machine = d.Name
+			}
+		}
+		row, _ := s.session(ctx, worker.MachineID, worker.SessionID)
+		if v.NextCheckAt != nil {
+			e.Check = at(*v.NextCheckAt)
+		}
+		if q, _ := openTodoEscalation(t); q != nil {
+			e.Asked = q.Text
+		}
+		e.Asks = len(s.waitingCards(t.ID, supervisorOf(t)))
+		park := v.ParkedState()
+		switch p := v.Progress; {
+		case t.FailedStart():
+			e.State = prompts.StandsNotStarted
+		case t.AwaitingMain():
+			e.State, e.Since = prompts.StandsVerified, at(v.LastReview().At)
+		case park != nil:
+			e.State, e.Check, e.On = prompts.StandsParked, at(park.Until), cmp.Or(park.Summary, park.Label, park.Reason)
+		case v.State == reviewPending:
+			e.State = prompts.StandsDelivered
+			if v.PendingSince != nil {
+				e.Since = at(*v.PendingSince)
+			}
+		case !hasWorker(t):
+			e.State = prompts.StandsPlanned
+		case p != nil && (p.Kind == upReportQuestion || p.Kind == upReportBlocked):
+			e.State, e.On, e.Since = prompts.StandsReported, p.Text, at(p.At)
+		case row.TurnError != "" || row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted:
+			e.State, e.On = prompts.StandsStopped, clip(oneLine(row.TurnError), 160)
+		case v.State == reviewRework:
+			e.State, e.Round = prompts.StandsRework, v.Round
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // memberView is open to-do id as attach, detach and move see it for caller (a conversation or a supervisor Agent's ref).

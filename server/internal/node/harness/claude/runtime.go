@@ -105,6 +105,7 @@ type session struct {
 	activePermission string
 	history          string
 	turn             string
+	activeTools      []activeTool
 	cancelInputRPC   context.CancelFunc
 	interruption     *interruptFlight
 	liveTurn         proto.LiveAnchor
@@ -800,6 +801,7 @@ func (c *connection) modes(ctx context.Context, s *session, p params) (any, erro
 		}
 		err := apply(map[string]any{"subtype": "set_model", "model": model}, func() {
 			s.row.Model, s.row.RequestedModel, s.launch.Model = *p.Model, p.Model, *p.Model
+			s.row.ModelFallback = nil
 		})
 		if rejection := (*rpc.Error)(nil); errors.As(err, &rejection) && *p.Model != "" {
 			return nil, c.relaunch(ctx, s, w, p) // the CLI refused a model its own list lacks

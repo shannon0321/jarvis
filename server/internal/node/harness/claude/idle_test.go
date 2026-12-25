@@ -253,3 +253,66 @@ func TestClaudeIdleUsesLiveTimerReceipts(t *testing.T) {
 		})
 	}
 }
+
+// A session whose process went has nothing at work, however it went: closed with its task, ended by itself, or stopped
+// because it did not answer. One that kept a background command, a sub-agent or a compaction on its row counted as busy
+// for good: it never left an older runner, and a node without runners waited for it for days and took no update.
+func TestASessionWithoutItsProcessHasNoWorkLeft(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*testing.T, *connection, *session, *childFake){
+		"closed": func(t *testing.T, c *connection, _ *session, _ *childFake) {
+			if _, err := c.request(t.Context(), "session.close", json.RawMessage(`{"session_id":"`+sid+`"}`)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"exited":  func(_ *testing.T, _ *connection, _ *session, p *childFake) { p.Stop() },
+		"stopped": func(_ *testing.T, c *connection, s *session, _ *childFake) { c.endWorker(s) },
+		"unsettled interrupt": func(t *testing.T, c *connection, s *session, _ *childFake) {
+			s.mu.Lock()
+			s.turn = "t1"
+			s.row.Status = proto.StatusWorking
+			s.mu.Unlock()
+			if _, err := c.interrupt(t.Context(), s, false); err != nil {
+				t.Fatal(err)
+			}
+			// Worker ignores the interrupt control request, so finishInterrupt times out and stops it.
+			time.Sleep(c.cfg.ControlTimeout + time.Second)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				processes := make(chan *childFake, 1)
+				r := NewRuntime(Config{Clock: fakeClock{}, Spawner: spawnFake{started: processes},
+					Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
+				c := &connection{Runtime: r, ctx: t.Context(), peer: &harness.PeerRef{}}
+				s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
+				r.sessions[sid] = s
+				if err := c.open(s); err != nil {
+					t.Fatal(err)
+				}
+				p := <-processes
+				t.Cleanup(p.Stop)
+				p.emit(t, `{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"call-1","task_type":"local_bash","description":"Watch the export"}`,
+					`{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"call-2","task_type":"local_agent","description":"Check the totals"}`,
+					`{"type":"system","subtype":"status","status":"compacting"}`)
+				synctest.Wait()
+				if row := s.snapshot(); len(row.Background) != 1 || len(row.Subagents) != 1 || !row.Subagents[0].Running || row.Compaction == nil || s.quiet(time.Now()) {
+					t.Fatalf("before: %+v", row)
+				}
+				end(t, c, s, p)
+				synctest.Wait()
+				row := s.snapshot()
+				if row.AtWork() || row.BackgroundWorking || row.Compaction != nil || !s.quiet(time.Now()) {
+					t.Fatalf("still at work without a process: %+v", row)
+				}
+				if done := row.BackgroundEnded(); len(done) != 1 || done[0].Status != proto.TaskStatusCancelled || done[0].EndedAt == nil {
+					t.Fatalf("the background command's end is not told: %+v", done)
+				}
+				if a := row.Subagents[0]; a.Running || a.Status != proto.SubagentStatusCancelled {
+					t.Fatalf("the sub-agent: %+v", a)
+				}
+			})
+		})
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rowsync"
+	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/media"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
@@ -893,7 +894,8 @@ func (s *Service) todoRoutes() {
 
 	// PATCH /api/v1/todos/{id}: update title, notes, done, due_at | due_date, remind_at, priority, project ("" clears it),
 	// part_of ("" clears it), after ([] clears it), and responsible (null clears it), checked as todo_pieces.go and
-	// todo_responsible.go say
+	// todo_responsible.go say; supervisor_choice (the owner's: "agent", "main", "" as its request has it) says who
+	// supervises it and its parts (supervise_leader.go)
 	s.handle("PATCH /api/v1/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !todoWriter(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
@@ -921,11 +923,24 @@ func (s *Service) todoRoutes() {
 			After                json.RawMessage `json:"after"`
 			RequireAcceptedAfter *bool           `json:"require_accepted_after"`
 			Responsible          json.RawMessage `json:"responsible"`
+			SupervisorChoice     *string         `json:"supervisor_choice"`
 			todo.PlanInput
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
+		}
+		var choice taskleader.Choice
+		if in.SupervisorChoice != nil {
+			if !fullRole(r) {
+				apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
+				return
+			}
+			var err error
+			if choice, err = taskleader.ReadChoice(*in.SupervisorChoice); err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
 		}
 		if in.Pinned != nil && !fullRole(r) || in.ExpectedUpdatedAt != nil && (!fullRole(r) || in.Done == nil || !*in.Done) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
@@ -988,6 +1003,13 @@ func (s *Service) todoRoutes() {
 				apierr.Write(w, http.StatusInternalServerError, err)
 			}
 			return
+		}
+		if in.SupervisorChoice != nil {
+			if err := s.chooseSupervisor(r.Context(), id, choice, ""); err != nil {
+				apierr.Write(w, http.StatusInternalServerError, err)
+				return
+			}
+			resTodo, _ = s.todoNow(id)
 		}
 		apierr.WriteJSON(w, map[string]any{"todo": resTodo})
 	})

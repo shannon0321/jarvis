@@ -16,7 +16,10 @@ import { SupervisionLog } from "./SupervisionLog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+// one base for every time of a run: the page shows clock times, and a minute that turns between two reads of the clock would
+// make the expected line one minute off
+const NOW = Date.now();
+const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const verdict = (kind: string, minutes: number, patch: Partial<TodoVerdict> = {}) => ({ at: at(minutes), kind, by: { kind: "persona" }, ...patch }) as TodoVerdict;
 const todo = (patch: Partial<Todo> = {}) => ({ id: "t", title: "Export the bills", created_at: at(500), updated_at: at(1), agents: [{ machine_id: "box", session_id: "work", linked_at: at(500) }], ...patch }) as Todo;
 

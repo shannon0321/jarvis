@@ -97,12 +97,15 @@ func (s *companionSession) lastStatus() string {
 
 // goOffline captures the outcome before dropping the native turn. Resume creates
 // a fresh session, without the retired process's stop cause or failure.
-func (s *companionSession) goOffline() {
+func (s *companionSession) goOffline(now time.Time) {
 	if s.lastStatus() == proto.StatusWorking && s.row.TurnError == "" {
 		s.row.TurnError = i18n.T(i18n.Default, "rpc-errors.companion_turn_lost")
 	}
 	harness.MarkOffline(&s.row)
+	harness.EndWork(&s.row, now)
+	clear(s.processIDs)
 	s.turn = ""
+	s.toolsOver()
 }
 
 func (r *Runtime) reapIdle(now time.Time, ttl time.Duration) {
@@ -140,7 +143,7 @@ func (r *Runtime) reserveIdleLocked(s *companionSession) bool {
 	r.starts[s.row.SessionID], r.starts[s.row.SourceThreadID] = ch, ch
 	p.retired = true
 	for _, t := range p.threads {
-		t.goOffline()
+		t.goOffline(r.cfg.Clock.Now().UTC())
 		t.process = nil
 	}
 	return true

@@ -32,10 +32,10 @@ import (
 // private 0600 Unix socket and a token, and joins the socket to screen.dial's stream once the helper has connected and
 // said the token.
 //
-// With this Mac's node signing setting (nodesign, AGENTS/operations/mac-node-signing.md) the node runs its own copy of the
-// helper, ~/.persona/bin/Persona Screen.app, signed with that certificate under the helper's bundle id: its Screen
-// Recording grant then survives updates of the helper. Without the setting it runs the helper where Persona Link put
-// it; Persona Link builds it the same way each time, so the grant lasts until the helper itself changes.
+// The node runs its own copy of the helper, ~/.persona/bin/Persona Screen.app, signed with the node's certificate
+// (nodesign, AGENTS/operations/mac-node-signing.md) under the helper's bundle id: its Screen Recording grant then
+// survives updates of the helper. A helper that already carries a release's signature, and a Mac whose signing is off,
+// run it where Persona Link put it.
 
 // advertiseScreenVideo says whether the computer and browser statuses carry screen_video, and whether the node asks
 // macOS for the helper's grant (askScreenPermission). Enabled once clients could decode video (#3954
@@ -66,20 +66,19 @@ var screenHelperSource = func() string {
 type helperSigner interface {
 	Sign(ctx context.Context, path string) error
 	Meets(ctx context.Context, path string) bool
+	Keeps(ctx context.Context, path string) bool
 }
 
-// screenSigner is this Mac's node signing setting for the helper (nil without one), signing under bundleID. A
+// screenSigner is this Mac's node signing for the helper (nil when it signs nothing), signing under bundleID. A
 // variable for tests.
 var screenSigner = func(bundleID string) (helperSigner, error) {
-	if runtime.GOOS != "darwin" {
-		return nil, nil
-	}
-	c, err := nodesign.Load(nodesign.Path())
-	if err != nil || c.Identity == "" {
+	c, err := nodesign.Current()
+	if err != nil {
 		return nil, err
 	}
 	// The certificate the node signs with, under the helper's own bundle id: the node's identifier is the node's.
-	s := nodesign.New(nodesign.Config{Identity: c.Identity, Identifier: bundleID}, "")
+	c.Identifier = bundleID
+	s := nodesign.New(c, "")
 	if s == nil {
 		return nil, nil // a nil *Signer in the interface would not read as nil
 	}
@@ -109,6 +108,7 @@ type helperResolver struct {
 var screenSignRetry = time.Minute
 
 // helper is the bundle to start: the signed copy when this Mac signs, else the installed one; "" without a helper.
+// A release's signature on the installed helper is kept, so it runs there.
 // Signing happens once per version of the installed helper. A failure falls back to the installed one and is retried.
 func (r *helperResolver) helper(ctx context.Context, logf func(string, ...any)) string {
 	source := screenHelperSource()
@@ -130,7 +130,7 @@ func (r *helperResolver) helper(ctx context.Context, logf func(string, ...any)) 
 	if err != nil {
 		logf("screen helper: node signing setting: %v", err)
 	}
-	if signer == nil || bundleID == "" {
+	if signer == nil || bundleID == "" || signer.Keeps(ctx, source) {
 		return source
 	}
 	if p, err := signedHelperCopy(ctx, signer, source, stamp); err != nil {
@@ -268,13 +268,17 @@ func (c *permissionCache) get(ctx context.Context, helper string) string {
 	return "unknown"
 }
 
-// current is the helper to run, as helper says, and the installed helper's version (its stamp; "" when unreadable).
+// current is the helper to run, as helper says, and the version macOS was asked about (screenAsks): the installed
+// helper's stamp ("" when unreadable), and for the signed copy a mark of its own, since it is another program to macOS.
 func (r *helperResolver) current(ctx context.Context, logf func(string, ...any)) (string, string) {
 	path := r.helper(ctx, logf)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if path == "" {
 		return "", ""
+	}
+	if r.stamp != "" && path != r.source {
+		return path, r.stamp + " signed"
 	}
 	return path, r.stamp
 }

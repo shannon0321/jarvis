@@ -42,6 +42,9 @@ type Engine struct {
 	SendWhileBusy string
 	// Efforts are the reasoning efforts its sessions offer; nil: proto.EffortLevels.
 	Efforts []string
+	// SleepsThroughCommands: a background command that ends after the turn is told to nobody, so it brings no session back
+	// (Codex); every other engine starts a turn with its result.
+	SleepsThroughCommands bool
 	// LauncherSwitch is how its sessions move to another launcher (proto.LauncherSwitchPolicy*), and HandoffTarget the
 	// engine a handoff continues them on; "" for none.
 	LauncherSwitch, HandoffTarget string
@@ -96,7 +99,7 @@ var engines = []Engine{
 		Harness: Harness{Unnamed: true, ResumableSources: []string{""}, AssistantBackend: true, PromptOptional: true,
 			PersonaMCP: true, TerminalModes: true, UnreportedModel: true}},
 	{ID: "codex", Family: FamilyAppServer, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
-		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Codex, Efforts: proto.CodexEffortLevels,
+		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Codex, Efforts: proto.CodexEffortLevels, SleepsThroughCommands: true,
 		LauncherSwitch: proto.LauncherSwitchPolicyHandoff, HandoffTarget: "claude",
 		AppServer: AppServer{Executable: "codex", IdleReap: true, TurnPolicy: true, TurnModel: true, WorkerQuestions: true},
 		Harness: Harness{Sources: []string{"codex_app_server", "codex_history"}, QueueSources: []string{"codex_app_server"},

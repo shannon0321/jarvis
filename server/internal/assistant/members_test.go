@@ -439,34 +439,6 @@ func TestTheSupervisorAgentsFirstTurnBeforeTheLedgerMovesIsNotTheWorkersTurn(t *
 	}
 }
 
-// The bound of workers one supervisor Agent has open at a time counts members: the Agents working on its to-do count as
-// the pieces it hands out did.
-func TestTheSupervisorBoundCountsMembers(t *testing.T) {
-	s, _, todo, lead := supervisedRequest(t)
-	ctx := context.Background()
-	for i := range leaderWorkersMost - 2 { // with the first Agent, seven members
-		if err := s.linkTodoAgentWithSource(ctx, todo.ID, "box", fmt.Sprintf("extra-%04d", i), "extra", "/code/app", "claude", "", "manual", ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := len(todoWorkingMembers(todoNow(s, todo.ID))); got != leaderWorkersMost-1 {
-		t.Fatalf("%d members", got)
-	}
-	root := todoNow(s, todo.ID)
-	if err := s.checkLeaderRoom(ctx, root, lead, 2); err == nil || !strings.Contains(err.Error(), "at most 8 workers") || !strings.Contains(err.Error(), "(7 now)") {
-		t.Fatalf("room for two more workers: %v", err)
-	}
-	if got := s.requestSupervisor(ctx, root.ID, PlanTask{AutoSupervisor: true}); got != leaderRef(lead.MachineID, lead.SessionID) {
-		t.Fatalf("supervisor for the eighth worker = %q", got)
-	}
-	if err := s.linkTodoAgentWithSource(ctx, root.ID, "box", "extra-final", "extra", "/code/app", "claude", "", "manual", ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.requestSupervisor(ctx, root.ID, PlanTask{AutoSupervisor: true}); got != "" {
-		t.Fatalf("supervisor for the ninth worker = %q", got)
-	}
-}
-
 // One scenario end to end: two members on two computers work one to-do, each reports its part, the to-do waits for review
 // once the last has finished, and one acceptance of its one ledger closes it.
 func TestTwoMembersOnTwoComputersOneLedgerOneAcceptance(t *testing.T) {

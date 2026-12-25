@@ -442,31 +442,6 @@ func TestStagedSSHRequiresExactServingVersion(t *testing.T) {
 	}
 }
 
-// A machine whose build is staged waits for its own work: the others are updated meanwhile.
-func TestUpdateNodesGoesOnPastAStagedMachine(t *testing.T) {
-	hubNodeBinary(t, "linux", "amd64", "new-build")
-	d := newTestDevices(t)
-	d.cfg.HubVersion, d.cfg.AutoUpdateNodes = "new-build", true
-	m := newMachine(d, MachineConfig{ID: "busy", Kind: "ssh", SSHHost: "example.invalid"})
-	m.online = true
-	m.info = proto.NodeInfo{OS: "linux", Arch: "amd64", Version: "old-build"}
-	d.addEntry(m)
-	run := m.beginDeployLocked("pending_reload")
-	done := make(chan struct{})
-	go func() { d.updateNodes(t.Context()); close(done) }()
-	select {
-	case <-done:
-		t.Fatal("did not wait for the transfer")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(run.staged)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("still waiting for a machine whose build is staged")
-	}
-}
-
 func TestDeployChecksumMismatchKeepsExistingExecutable(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, "personad")

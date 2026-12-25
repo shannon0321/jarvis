@@ -67,7 +67,7 @@ export function MachineAlertSheet(p: AlertSheetProps) {
         ) : kind === "disk" ? (
           <DiskSection machine={m} metrics={p.metrics} redeploy={redeploy} />
         ) : kind === "mismatch" || kind === "deploy_failed" ? (
-          <DeploySection machine={m} agents={p.agents} />
+          <DeploySection machine={m} />
         ) : kind === "offline" ? (
           <OfflineSection machine={m} reason={offlineReason(m)} onReconnect={p.onReconnect} onRedeploy={() => p.onKind("mismatch")} />
         ) : (

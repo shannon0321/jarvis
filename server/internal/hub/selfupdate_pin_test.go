@@ -63,7 +63,7 @@ func releasesHub(t *testing.T, src *updatetest.Releases, base string) (*Hub, str
 	t.Helper()
 	h, _, target, execs := updatingHub(t, newPublisher(t, "unused", 202611021500), "release")
 	h.cfg.Update.URL = base
-	h.cfg.AutoUpdateNodes = true
+	h.cfg.AutoUpdateNodes = new(true)
 	h.upd.client = src.Client()
 	return h, target, execs
 }

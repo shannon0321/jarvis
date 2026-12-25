@@ -179,8 +179,8 @@ func (s *Service) orphanOf(id string) (TodoOrphan, bool) {
 // is connected could not be asked, so nothing can be said of t this time.
 func (s *Service) orphanAgents(ctx context.Context, t Todo, reachable map[string]bool, lists map[string]map[string]proto.Session, failed map[string]bool) (agents []orphanAgent, known bool) {
 	for _, a := range t.Agents {
-		// A planned leader's disappearance still needs the dispatcher's attention.
-		if a.ReleasedAt != nil || a.DismissedAt != nil || isTodoSupervisorRow(t, a) && supervisesMembers(t) {
+		// A planned leader's disappearance still needs the dispatcher's attention; a supervisor's is told by supervisorGone.
+		if a.ReleasedAt != nil || a.DismissedAt != nil || isTodoSupervisorRow(t, a) && supervisesOthers(t) {
 			continue
 		}
 		oa := orphanAgent{machine: a.MachineID, session: a.SessionID, reachable: reachable[a.MachineID], linked: a.LinkedAt}

@@ -1,5 +1,4 @@
-import { formatDate, t } from "../i18n";
-import { waitName } from "./state-labels";
+import { t } from "../i18n";
 import type { Todo } from "./todos";
 
 // A task the main conversation supervises (#3124): what done means, where its review
@@ -178,22 +177,6 @@ export function reviewState(todo: Pick<Todo, "done_at"> & { supervision?: Superv
   if (todo.done_at) return st === "accepted" || st === "cancelled" ? st : "";
   if (st === "ready_for_main_closeout") return "pending_review";
   return st === "parked" && (!todo.supervision?.parked || todo.supervision.escalation) ? "" : st;
-}
-
-/** A legitimate park's word (#3804): Parked for one that waits only for a date, Waiting on external for one that waits
- *  on someone, an outside event, a PR or CI, or a prerequisite to-do. Drawn in the blue of a wait outside, never over a stalled to-do (todos.ts stalledLine). */
-export function parkedLabel(sup: Supervision | undefined): string {
-  return sup?.parked?.waiting_on === "date" ? t("assistant-tasks.review_parked") : waitName("external");
-}
-
-/** "Parked until Nov 14, 9:00 AM · The design team has to pick the icon set first": a parked task in a line, for its
- *  row among the tasks in progress and for its page; undefined for a task that is not parked, and for one the hub found
- *  stalled (`stalled`, todos.ts stalledLine): its park no longer holds it, so the stall is said instead. */
-export function parkedLine(todo: (Pick<Todo, "done_at" | "stalled"> & { supervision?: Supervision }) | undefined): string | undefined {
-  const p = todo?.supervision?.parked;
-  if (!todo || !p || todo.stalled || reviewState(todo) !== "parked") return undefined;
-  const time = formatDate(p.until, { dateStyle: "medium", timeStyle: "short" });
-  return time ? t("assistant-tasks.review_parked_until", { time, reason: p.reason }) : t("assistant-tasks.review_parked_reason", { reason: p.reason });
 }
 
 export function controlWaitLabel(todo: Pick<Todo, "done_at" | "supervision">): string | undefined {

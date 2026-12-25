@@ -375,3 +375,86 @@ func TestUsageLimitNoticesDistinguishWarningsFromRejectionsInBothLanguages(t *te
 		}
 	}
 }
+
+func TestUnknownEventNoticeResolvesTypeFromAllArgsAndNativeRef(t *testing.T) {
+	items := []proto.Item{
+		{Kind: proto.KindNotice, Role: "system", Facets: &proto.ItemFacets{
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeUnknownEvent, Args: map[string]string{"type": "system.typed"}},
+		}},
+		// Claude decoder and eventdiag historically populated event / event_kind without type.
+		{Kind: proto.KindNotice, Role: "system", Facets: &proto.ItemFacets{
+			Native: &proto.NativeRef{Agent: "claude", Type: "system.future"},
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeUnknownEvent, Args: map[string]string{"event": "system.future", "event_kind": "system.future", "reason": "unrecognized_system_subtype"}},
+		}},
+		{Kind: proto.KindNotice, Role: "system", Facets: &proto.ItemFacets{
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeUnknownEvent, Args: map[string]string{"event_kind": "stream_event.custom"}},
+		}},
+		{Kind: proto.KindNotice, Role: "system", Facets: &proto.ItemFacets{
+			Native: &proto.NativeRef{Agent: "claude", Type: "native_only_frame"},
+			Notice: &proto.NoticeFacet{Code: proto.NoticeCodeUnknownEvent},
+		}},
+	}
+	wantByLang := map[i18n.Lang][]string{
+		i18n.En: {
+			"Unrecognized event: system.typed",
+			"Unrecognized event: system.future",
+			"Unrecognized event: stream_event.custom",
+			"Unrecognized event: native_only_frame",
+		},
+		i18n.ZhHans: {
+			"未知事件：system.typed",
+			"未知事件：system.future",
+			"未知事件：stream_event.custom",
+			"未知事件：native_only_frame",
+		},
+	}
+	for lang, want := range wantByLang {
+		got := Localize(lang, items)
+		for i, exp := range want {
+			if got[i].Text != exp {
+				t.Errorf("%s item[%d].Text = %q, want %q", lang, i, got[i].Text, exp)
+			}
+		}
+	}
+}
+
+func TestModelFallbackNoticePreservesExplanationAcrossTranscriptAndHub(t *testing.T) {
+	var meta transcript.Meta
+	meta.TrackTurnState()
+	lines := []string{
+		`{"type":"system","subtype":"model_fallback","uuid":"mf1","trigger":"overloaded","originalModel":"primary-model","fallbackModel":"fallback-model","content":"Switched to fallback-model because primary-model is overloaded"}`,
+		`{"type":"system","subtype":"model_consent_fallback","uuid":"mf2","choice":"cancelled","originalModel":"primary-model","fallbackModel":"fallback-model","content":"Switched to fallback-model for this session · primary-model requires usage credits"}`,
+	}
+	var parsed []proto.Item
+	for i, line := range lines {
+		parsed = append(parsed, transcript.ParseLine(i+1, []byte(line), &meta)...)
+	}
+	// Empty-text fallback notice still localizes to the generic fallback_notice text.
+	parsed = append(parsed, proto.Item{
+		ID: "mf3", Seq: 3, Role: "system", Kind: proto.KindNotice,
+		Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeModelFallback}},
+	})
+	wire, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received []proto.Item
+	if err := json.Unmarshal(wire, &received); err != nil {
+		t.Fatal(err)
+	}
+	for lang, generic := range map[i18n.Lang]string{
+		i18n.En:     "Switched to a fallback model",
+		i18n.ZhHans: "已切换到备用模型",
+	} {
+		got := Localize(lang, received)
+		if got[0].Text != "Switched to fallback-model because primary-model is overloaded" {
+			t.Errorf("%s model_fallback = %q", lang, got[0].Text)
+		}
+		if got[1].Text != "Switched to fallback-model for this session · primary-model requires usage credits" {
+			t.Errorf("%s model_consent_fallback = %q", lang, got[1].Text)
+		}
+		if got[2].Text != generic {
+			t.Errorf("%s empty model_fallback = %q, want %q", lang, got[2].Text, generic)
+		}
+	}
+}

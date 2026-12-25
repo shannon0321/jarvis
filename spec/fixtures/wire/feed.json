@@ -89,5 +89,44 @@
         "/items/2/ref": null
       }
     }
+  },
+  {
+    "name": "feed_memory_receipt",
+    "description": "Non-rule knowledge writes from the main conversation append a lightweight memory receipt with a path-free logical page reference.",
+    "source": [
+      "server/internal/knowledge/memory.go: MemoryChange",
+      "server/internal/assistant/fleet_tools.go: ruleLines.AddMemory"
+    ],
+    "derived": true,
+    "decoder": "feed",
+    "input": {
+      "items": [
+        {
+          "id": "feed_mem_1",
+          "conversation": "conv_example",
+          "at": "2026-01-02T03:04:05Z",
+          "kind": "memory",
+          "body": {
+            "action": "added",
+            "category": "问答记忆",
+            "domain": "tooling",
+            "kind": "qa",
+            "page": "qa:example-memory",
+            "summary": "Remember the preference.",
+            "title": "Example memory"
+          }
+        }
+      ],
+      "plans": {}
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/body/action": "added",
+        "/items/0/body/category": "问答记忆",
+        "/items/0/body/page": "qa:example-memory",
+        "/items/0/kind": "memory"
+      }
+    }
   }
 ]

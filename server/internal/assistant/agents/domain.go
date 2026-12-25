@@ -129,7 +129,17 @@ type Dependencies struct {
 	StartTimeout    func() time.Duration
 	// Peers: nil leaves external peers out of the A2A tools.
 	Peers Peers
-	Logf  func(string, ...any)
+	// Standing: nil hands the owner's rules to no peer.
+	Standing Standing
+	Logf     func(string, ...any)
+}
+
+// Standing is the owner's standing rules as a new peer Agent is told them (assistant/knowledge); later changes reach it
+// as its messages are sent.
+type Standing interface {
+	// Brief is the rules of the work prompt, titled title, gives a new peer in cwd on machine, on repository repo when
+	// named; told records that the peer got them.
+	Brief(ctx context.Context, machine, cwd, repo, title, prompt string) (rules string, told func(Ref))
 }
 
 // Domain owns the A2A messages between peer sessions and the delivery worker's wake signal.
@@ -150,6 +160,7 @@ type Domain struct {
 	startTimeout    func() time.Duration
 	logf            func(string, ...any)
 	peers           Peers
+	standing        Standing
 	wake            chan struct{}
 }
 
@@ -161,7 +172,7 @@ func New(deps Dependencies) *Domain {
 		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
 		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission,
 		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
-		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, wake: make(chan struct{}, 1),
+		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, wake: make(chan struct{}, 1),
 	}
 }
 

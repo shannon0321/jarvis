@@ -3,14 +3,18 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
+	"github.com/shannon0321/jarvis/server/internal/node/reload"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -24,6 +28,7 @@ type fakeDriver struct {
 	draining bool
 	busy     map[string]bool
 	calls    []string
+	release  chan struct{} // a release waits for one (nil: none does)
 }
 
 func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
@@ -35,6 +40,9 @@ func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
 			Draining bool   `json:"draining"`
 		}
 		_ = json.Unmarshal(raw, &p)
+		if method == "runtime.release" && f.release != nil {
+			<-f.release
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, method+" "+p.ID)
@@ -67,27 +75,9 @@ func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
 	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
 		t.Fatal(err)
 	}
-	dir := noderunner.Dir(filepath.Dir(socket))
 	rh := NewRuntimeHost("fixture", socket)
 	rh.EnableAutoCompanions()
-	connect := func(gen, exe string, d *fakeDriver) *runtimeConn {
-		lease, err := noderunner.Register(dir, noderunner.Record{Kind: "codex", Gen: gen, Instance: "runner-" + gen, Exe: exe})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(lease.Close)
-		host, runner := net.Pipe()
-		t.Cleanup(func() { _ = host.Close(); _ = runner.Close() })
-		d.serve(t, runner)
-		peer := rpc.New("host", host)
-		go func() { _ = peer.Serve(t.Context(), host) }()
-		h := rh.reg.add(peer)
-		h.pid = os.Getpid()
-		if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: "codex", Instance: "runner-" + gen}); err != nil {
-			t.Fatalf("hello of %s: %v", gen, err)
-		}
-		return h
-	}
+	connect := func(gen, exe string, d *fakeDriver) *runtimeConn { return codexRunner(t, rh, gen, exe, d) }
 	oldDriver, newDriver := &fakeDriver{busy: map[string]bool{"working": true}}, &fakeDriver{}
 	old := connect("v1", "an-older-build", oldDriver)
 	current := connect("v2", noderunner.Installed(), newDriver)
@@ -130,6 +120,76 @@ func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
 	}
 	if h, _, _ := rh.reg.belongs("working"); h != current || !slices.Contains(newDriver.calls, "runtime.adopt working") {
 		t.Fatal("the session's next turn would run on the draining runner")
+	}
+}
+
+// codexRunner has a runner of build exe, driven by d, say hello to rh.
+func codexRunner(t *testing.T, rh *RuntimeHost, gen, exe string, d *fakeDriver) *runtimeConn {
+	t.Helper()
+	lease, err := noderunner.Register(noderunner.Dir(filepath.Dir(rh.path)), noderunner.Record{Kind: "codex", Gen: gen, Instance: "runner-" + gen, Exe: exe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Close)
+	host, runner := net.Pipe()
+	t.Cleanup(func() { _ = host.Close(); _ = runner.Close() })
+	d.serve(t, runner)
+	peer := rpc.New("host", host)
+	go func() { _ = peer.Serve(t.Context(), host) }()
+	h := rh.reg.add(peer)
+	h.pid = os.Getpid()
+	if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: "codex", Instance: "runner-" + gen}); err != nil {
+		t.Fatalf("hello of %s: %v", gen, err)
+	}
+	return h
+}
+
+// The host's update waits for no Agent at work in a runner and for none of the idle sessions on their way to the new
+// runner but the one it is moving: a computer with a thousand of them waited over three minutes for its new build.
+func TestAnUpdateWaitsForNoRunnersSession(t *testing.T) {
+	shortHome(t)
+	t.Setenv(noderunner.Env, "codex")
+	socket := RuntimeSocketPath()
+	for _, d := range []string{filepath.Dir(socket), filepath.Dir(nodeclient.LaunchKeyPath())} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+		t.Fatal(err)
+	}
+	rh := NewRuntimeHost("fixture", socket)
+	rh.EnableAutoCompanions()
+	driver := &fakeDriver{busy: map[string]bool{"working": true}, release: make(chan struct{})}
+	old := codexRunner(t, rh, "v1", "an-older-build", driver)
+	codexRunner(t, rh, "v2", noderunner.Installed(), &fakeDriver{})
+	rows := []proto.Session{{SessionID: "working", Status: proto.StatusWorking}}
+	for i := range 1000 {
+		rows = append(rows, proto.Session{SessionID: fmt.Sprintf("idle-%d", i), Status: proto.StatusIdle})
+	}
+	rh.reg.setSessions(old, rows)
+
+	resident := NewResidentReload(rh)
+	pass := make(chan struct{})
+	go func() { defer close(pass); rh.generationPass(t.Context()) }()
+	driver.release <- struct{}{}
+	for !rh.coordinator().Moves.Busy() { // the second move is under way
+		runtime.Gosched()
+	}
+	resident.Leaving(true)
+	if err := resident.Prepare(t.Context(), false, true); !errors.Is(err, reload.ErrDeferred) {
+		t.Fatalf("a session was cut on its way: %v", err)
+	}
+	close(driver.release)
+	<-pass
+	if err := resident.Prepare(t.Context(), false, true); err != nil {
+		t.Fatalf("the update still waits, for %q: %v", resident.holder(), err)
+	}
+	rh.generationPass(t.Context())
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	if moved := len(driver.calls) - 1; moved > 3 || slices.Contains(driver.calls, "runtime.release working") { // the drain is one call
+		t.Fatalf("%d sessions were moved before the update", moved)
 	}
 }
 

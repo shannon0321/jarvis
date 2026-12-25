@@ -542,6 +542,8 @@ type SuperviseEntry struct {
 	Look *SuperviseLook
 	// Fresh: a closeout's fresh_required criteria and what Main's acceptance must send for each.
 	Fresh []SuperviseFresh
+	// Standings: where each to-do stands that its lost supervisor Agent gives back.
+	Standings []SupervisedTodo
 }
 
 // SuperviseLook is what moved on a task since its supervisor last looked at it.

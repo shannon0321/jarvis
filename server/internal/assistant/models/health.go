@@ -198,14 +198,15 @@ func (s *Domain) healthSaveLocked(ctx context.Context) {
 	}
 }
 
-// Records lists health by machine and launcher, excluding expired transient starts.
+// Records lists health by machine and launcher: what works, and the failures that still hold (Unusable). One whose quota
+// has reset, or that is too old to count, is left out: every reader took it for a launcher that fails now.
 func (s *Domain) Records(ctx context.Context, state, machine string) []LauncherHealth {
 	b := &s.health
 	b.mu.Lock()
 	s.healthLoadLocked(ctx)
 	out := []LauncherHealth{}
 	for _, r := range b.recs {
-		if (state == "" || r.State == state) && (machine == "" || r.Machine == machine) && (!r.transientStartFailure() || r.Unusable(s.now())) {
+		if (state == "" || r.State == state) && (machine == "" || r.Machine == machine) && (r.State == HealthOK || r.Unusable(s.now())) {
 			out = append(out, cleanHealth(*r))
 		}
 	}

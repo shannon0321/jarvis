@@ -1,4 +1,4 @@
-Wake Main with a blocker or decision. Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After a question or block, stop for the reply; no task_review wait.
+Wake Main with a blocker or decision on one to-do. Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After a question or block, leave that to-do for the reply; no task_review wait.
 
 ```json
 {
@@ -7,7 +7,8 @@ Wake Main with a blocker or decision. Hard rule: text is at most 300 characters 
   "additionalProperties": false,
   "properties": {
     "kind": {"type": "string", "enum": ["blocked", "question", "progress"]},
-    "text": {"type": "string", "description": "What happened and what Main should decide or do"},
+    "todo_id": {"type": "string"},
+    "text": {"type": "string", "description": "What happened, what Main should decide or do"},
     "evidence": {"type": "array", "maxItems": 8, "items": {"type": "string"}}
   }
 }

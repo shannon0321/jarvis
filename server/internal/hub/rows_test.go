@@ -224,6 +224,43 @@ func TestSessionRowsReplaceTheHintsAndAnOpenChatGetsItsCompleteRow(t *testing.T)
 	}
 }
 
+// An archived session has no pushed row. A page that has its computer's rows and none of a session it knows takes that one to be
+// out of reach (web/src/lib/todo-owner-needs.ts), so a to-do's Agent that Main archived is not drawn at work.
+func TestSessionRowsLeaveOutAnArchivedSession(t *testing.T) {
+	h := newTestHub(t)
+	lead, helper := demoSession("lead", "working", ""), demoSession("helper", "idle", "")
+	m := rowsMachine(h, lead, helper)
+	app := rowsApp(h, true)
+	ready := rowsFrame(t, nextTyped(t, app, "rows"))
+	held := func() (ids []string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.rowsRoute(w, httptest.NewRequest("GET", "/api/v1/rows?set=session/demo", nil))
+		var page proto.RowsPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Sets) != 1 {
+			t.Fatalf("the computer's set: %d %s (%v)", w.Code, w.Body, err)
+		}
+		for _, row := range page.Sets[0].Rows {
+			ids = append(ids, row.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if ids := held(); !slices.Equal(ids, []string{"helper", "lead"}) {
+		t.Fatalf("before: %v", ids)
+	}
+	// what the computer still lists of an archived one is its row, not running
+	helper.Status, helper.State, helper.Archived = proto.StatusOffline, proto.StateOffline, true
+	m.setSessionList([]proto.Session{lead, helper})
+	h.sessionsChanged(m)
+	if f := rowsFrame(t, nextTyped(t, app, "rows")); f.Base != ready.Digest || len(f.Rows) != 0 || !slices.Equal(f.Gone, []string{"helper"}) {
+		t.Fatalf("the change that archives it: %+v", f)
+	}
+	if ids := held(); !slices.Equal(ids, []string{"lead"}) {
+		t.Fatalf("after: %v", ids)
+	}
+}
+
 func TestTheRowsRouteAnswersWholeSets(t *testing.T) {
 	h := newTestHub(t)
 	putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)})

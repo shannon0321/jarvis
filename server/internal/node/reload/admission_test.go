@@ -12,8 +12,8 @@ func TestResidentDrainReportsNonTransferableWorkAndReopensAdmission(t *testing.T
 	synctest.Test(t, func(t *testing.T) {
 		var a Admission
 		start := time.Now()
-		err := a.Prepare(t.Context(), true, func() bool { return false }, func() string { return "claude-fixture" })
-		if err == nil || !strings.Contains(err.Error(), "companion_session=claude-fixture") || time.Since(start) != DrainLimit {
+		err := a.Prepare(t.Context(), true, func() string { return "session claude-fixture" })
+		if err == nil || !strings.Contains(err.Error(), `held_by="session claude-fixture"`) || time.Since(start) != DrainLimit {
 			t.Fatalf("drain after %s: %v", time.Since(start), err)
 		}
 		if err := a.EnterHeadless(); err != nil {
@@ -26,24 +26,23 @@ func TestDeferredGateCanRetryOnTheNextIdleBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var a Admission
 		blocker := "active-companion"
-		busy := func() bool { return false }
 		read := func() string { return blocker }
-		if err := a.Prepare(t.Context(), true, busy, read); !errors.Is(err, ErrDeferred) {
+		if err := a.Prepare(t.Context(), true, read); !errors.Is(err, ErrDeferred) {
 			t.Fatalf("busy drain returned %v", err)
 		}
 		leave, err := a.Enter()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a.TryPause(busy, read) {
+		if a.TryPause(read) {
 			t.Fatal("blocked companion allowed replacement")
 		}
 		blocker = ""
-		if a.TryPause(busy, read) {
+		if a.TryPause(read) {
 			t.Fatal("active RPC allowed replacement")
 		}
 		leave()
-		if !a.TryPause(busy, read) {
+		if !a.TryPause(read) {
 			t.Fatal("deferred replacement missed the next idle boundary")
 		}
 	})
@@ -51,15 +50,15 @@ func TestDeferredGateCanRetryOnTheNextIdleBoundary(t *testing.T) {
 
 func TestActivityBetweenSnapshotAndPauseInvalidatesIt(t *testing.T) {
 	var a Admission
-	raced := func() bool {
+	raced := func() string {
 		leave, err := a.Enter()
 		if err != nil {
 			t.Fatal(err)
 		}
 		leave()
-		return false
+		return ""
 	}
-	if a.TryPause(raced, func() string { return "" }) {
+	if a.TryPause(raced) {
 		t.Fatal("activity during the idle snapshot did not fence the switch")
 	}
 }

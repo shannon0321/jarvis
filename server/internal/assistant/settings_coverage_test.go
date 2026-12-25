@@ -40,6 +40,7 @@ var settingsWriteCoverage = map[string]string{
 	"POST /api/v1/launchers/catalog":           "exempt: reads a gateway's catalog for the editor and saves nothing",
 	"POST /api/v1/launchers/import/parse":      "exempt: parses a pasted configuration that may hold a key, and saves nothing",
 	"PUT /api/v1/assistant/knowledge/store":    "knowledge.store",
+	assistantwire.KnowledgeRulesPost:           "exempt: the owner ends, restores or undoes their own rule; Main records one only with their words, through the knowledge tools",
 	"POST /api/v1/assistant/saved-prompts":     "assistant.saved_prompts",
 	"PUT /api/v1/assistant/saved-prompts/{id}": "assistant.saved_prompts",
 	"PUT /api/v1/agents/display-settings":      "agents.display",

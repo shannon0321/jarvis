@@ -439,7 +439,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		m.directFailed = time.Time{}
 	}
 	rewatch := map[string]bool{}
-	updates := false // a queued update and a build check follow a list, or an incompatible node's update-only connection
+	updates := false // a queued update and the rollout follow a list, or an incompatible node's update-only connection
 	for id := range m.watched {
 		rewatch[id] = true
 	}
@@ -523,12 +523,12 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	close(listed)
 	m.firstTried() // configured and listed: the calls that waited for it go now
 	if updates {
-		// A queued update goes on, and a node back on another build is given the one it should run (deploy_rpc.go,
-		// deploy.go). Which build that is may take the release site (packages.go): looked up off this path, so the
-		// calls that waited for the machine and its live sessions never wait on it.
+		// A queued update goes on, and the rollout gives a node back on another build the one it should run when its
+		// turn comes (deploy_rpc.go, rollout.go). Which build that is may take the release site (packages.go): looked
+		// up off this path, so the calls that waited for the machine and its live sessions never wait on it.
 		go func() {
 			m.nodeUpdateConnected(ctx, c.peer, info)
-			m.updateOnConnect(ctx)
+			m.d.rollout.Nudge()
 		}()
 	}
 	if f := m.d.opts.OnConnected; f != nil && compat.Incompatible == "" {

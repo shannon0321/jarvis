@@ -1,7 +1,7 @@
 {
   "title_hub_update_channel": "Hub 更新渠道",
   "title_hub_auto_update": "Hub 自动更新",
-  "title_hub_auto_update_nodes": "随 Hub 一起更新各台电脑",
+  "title_hub_auto_update_nodes": "Hub 更新后自动更新各台电脑",
   "title_notifications_devices": "设备通知",
   "title_ui_language": "所有设备的界面语言",
   "title_agent_settings_claude": "Claude Code 设置",

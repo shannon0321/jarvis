@@ -313,8 +313,8 @@ func TestOfflineLeaderSuccessAcknowledgesFilteredBatch(t *testing.T) {
 	}
 }
 
-// An unreachable leader's signal is delivered as a decision above it; the original worker signal must not replay too.
-func TestUnreachableLeaderEscalationReplacesPending(t *testing.T) {
+// A supervisor that was taken away gives its to-do back: the signal it did not get is told the conversation above once.
+func TestAGoneSupervisorsSignalGoesToTheConversationAboveOnce(t *testing.T) {
 	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
@@ -332,11 +332,15 @@ func TestUnreachableLeaderEscalationReplacesPending(t *testing.T) {
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "unreachable-leader", At: time.Now()}
 	s.signal(g)
 	s.sendDigest(ctx)
-	if got := strings.Join(f.noticesTo("conv1"), "\n"); !strings.Contains(got, todo.ID) || !strings.Contains(got, "cannot be reached") {
-		t.Fatalf("the leader's decision did not reach main:\n%s", got)
+	if got := strings.Join(f.noticesTo("conv1"), "\n"); strings.Count(got, "signal=worker_stopped") != 1 || !strings.Contains(got, todo.ID) || supervisorOf(todoNow(s, todo.ID)) != "conv1" {
+		t.Fatalf("the signal did not reach main:\n%s", got)
 	}
-	if got := storedSupervisePending(t, s); len(got) != 0 {
-		t.Fatalf("the escalated worker signal remained for a duplicate restart delivery: %+v", got)
+	waitFor(t, "where the to-do stands, and nothing left for a duplicate delivery", func() bool {
+		s.sendDigest(ctx)
+		return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), "Where each stands") && len(storedSupervisePending(t, s)) == 0
+	})
+	if got := strings.Join(f.noticesTo("conv1"), "\n"); strings.Count(got, "signal=worker_stopped") != 1 {
+		t.Fatalf("the stop was told again:\n%s", got)
 	}
 }
 

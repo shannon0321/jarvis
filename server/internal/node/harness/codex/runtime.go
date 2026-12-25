@@ -99,6 +99,7 @@ type companionSession struct {
 	turns                                              []string
 	liveTurn                                           proto.LiveAnchor
 	liveInputTurn                                      string
+	tools                                              turnTools // what the current turn is at (companion_work.go)
 	pendingInput                                       string
 	inputRPC                                           *companionInput
 	interruption                                       *companionInterrupt
@@ -529,7 +530,7 @@ func (p *companion) ended() {
 			s.recovery = nil
 		}
 		if s.ready && s.row.Status != proto.StatusOffline {
-			s.goOffline()
+			s.goOffline(r.cfg.Clock.Now().UTC())
 			p.cancelCardsLocked(s, "")
 		}
 	}

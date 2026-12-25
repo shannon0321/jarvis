@@ -138,6 +138,7 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 	delete(r.live, id)
 	delete(r.turns, id)
 	delete(r.watermarks, id)
+	delete(r.stopped, id)
 	err := r.saveInventoryLocked()
 	r.mu.Unlock()
 	if n != nil {

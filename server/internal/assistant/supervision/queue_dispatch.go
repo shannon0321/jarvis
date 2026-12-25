@@ -17,6 +17,8 @@ type DigestEffects[S QueuedSignal[S]] interface {
 	WithoutMain(context.Context, S, func(string) bool) bool
 	Prepare(context.Context, func(string) bool) DigestRoutes
 	DeliverLeader(context.Context, LeaderTarget, []S, time.Time)
+	// LeaderWaits: routine news for a supervisor Agent, the first of it raised at since, waits for more.
+	LeaderWaits(ctx context.Context, to LeaderTarget, since, now time.Time) bool
 	ScheduleLocked(time.Time)
 	RetryLocked()
 }
@@ -194,6 +196,14 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	}
 	if gating { // each conversation's own spacing; the main conversation hears a completion report at once
 		order = b.GateBatches(order, groups, now, mu, p, func(to string) bool { return to == main })
+		mu.Lock()
+		effects.ScheduleLocked(now)
+		mu.Unlock()
+	}
+	if told := b.GateLeaders(leaderOrder, leaders, now, mu, p.Recheck, func(to LeaderTarget, since time.Time) bool {
+		return effects.LeaderWaits(ctx, to, since, now)
+	}); len(told) < len(leaderOrder) {
+		leaderOrder = told
 		mu.Lock()
 		effects.ScheduleLocked(now)
 		mu.Unlock()

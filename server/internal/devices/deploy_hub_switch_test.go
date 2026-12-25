@@ -3,12 +3,16 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -35,56 +39,67 @@ func (n *updatingNode) counts() (begin, commits int) {
 	return n.begin, n.commits
 }
 
-// A hub that comes back on another build has its own machine's resident stage that build: once, only staged (the
-// resident activates it at its host's next idle boundary), and not again for the same build.
-func TestHubSwitchStagesTheLocalNodeOnce(t *testing.T) {
+// The hub's own machine gets the hub's build from the automatic update once that build has stood, staged while its
+// host works; a computer that then runs another build again has rolled back, which stops it.
+func TestTheHubsOwnMachineStagesTheBuildOnce(t *testing.T) {
 	d, m, n := hubMachineFixture(t)
 	n.committed = make(chan struct{})
-	d.hubSwitched(d.deployContext())
+	var told []string
+	var mu sync.Mutex
+	d.opts.UpdatesStopped = func(_ context.Context, machine, _, why string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, machine+": "+why)
+		return nil
+	}
+	soaked(t, d)
 	select {
 	case <-n.committed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the hub's build was not staged on its own machine")
 	}
-	if run := m.deployRunNow(); run != nil {
-		if err := m.waitDeploy(context.Background(), run); err != nil {
-			t.Fatalf("staged update: %v", err)
-		}
-	}
 	var record nodeDeployRecord
-	if found, err := d.opts.Store.Setting(context.Background(), m.deployRecordKey(), &record); err != nil || !found ||
-		record.Target != "new-build" || record.State != "succeeded" {
-		t.Fatalf("its record: found %v, %v, %+v", found, err, record)
-	}
+	eventually(t, 5*time.Second, "the update confirmed", func() bool {
+		found, err := d.opts.Store.Setting(context.Background(), m.deployRecordKey(), &record)
+		return err == nil && found && record.State == "succeeded"
+	})
 	n.mu.Lock()
 	staged := n.stageWhileBusy
 	n.mu.Unlock()
-	if !staged {
-		t.Fatal("the update was not sent to be staged while the host works")
+	if record.Target != "new-build" || !record.Delivered || !staged {
+		t.Fatalf("its record: %+v, staged while the host works: %v", record, staged)
 	}
+	eventually(t, 5*time.Second, "the step done", func() bool { return rolloutStep(t, d) == "" })
+
 	m.mu.Lock()
-	m.info.Version = "old-build" // the same hub build is seen again (another switch, a reconnect)
+	m.info.Version = "old-build" // it went back
 	m.mu.Unlock()
-	m.updateOnConnect(context.Background()) // what hubSwitched runs for it
+	d.rollout.Nudge()
+	want := "example-node: " + i18n.T(i18n.Default, "devices-deploy.rolled_back")
+	eventually(t, 5*time.Second, "stopped at it", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(told) == 1 && told[0] == want
+	})
 	if begin, commits := n.counts(); begin != 1 || commits != 1 {
-		t.Fatalf("the same build was staged again: begin %d, commits %d", begin, commits)
+		t.Fatalf("the same build was sent again: begin %d, commits %d", begin, commits)
 	}
 }
 
-// With node updates off, or a node that cannot stage while it works, a hub switch leaves the hub machine's node alone.
-func TestHubSwitchLeavesTheLocalNodeWhenItMayNotStage(t *testing.T) {
+// With node updates off, or a node that cannot stage while it works, the hub machine's node is left alone.
+func TestTheHubsOwnMachineIsLeftWhenItMayNotStage(t *testing.T) {
 	for name, set := range map[string]func(*Devices, *Machine){
 		"updates off": func(d *Devices, _ *Machine) { d.cfg.AutoUpdateNodes = false },
 		"no staging":  func(_ *Devices, m *Machine) { m.info.Capabilities = []string{nodeproto.NodeUpdate} },
-		"image already installed": func(_ *Devices, m *Machine) {
-			m.info.Capabilities = append(m.info.Capabilities, nodeproto.RunnerBuilds)
-			m.info.Runners = &proto.RunnerBuilds{Installed: "new-build"}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, m, n := hubMachineFixture(t)
 			set(d, m)
-			m.updateOnConnect(context.Background())
+			if _, on := (nodeFleet{d}).Release(); on {
+				if err := (nodeFleet{d}).Update(context.Background(), m.cfg.ID, "new-build", func() {}); !errors.Is(err, rollout.ErrNotSent) {
+					t.Fatal(err)
+				}
+			}
 			if begin, _ := n.counts(); begin != 0 || m.deployRunNow() != nil {
 				t.Fatal("the hub machine's node was updated")
 			}

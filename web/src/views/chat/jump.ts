@@ -34,17 +34,16 @@ export function useCallSeeker(scope: string, nodes: WorkNode[]) {
 }
 
 /** Whether the call is among the steps loaded (`found`). A long chat's first page folds runs of work (fold_work): one that is
- *  not there may be in one of `folds`, which are fetched newest first (`expand`, then `settle` for the exchanges to redraw)
- *  until it shows up. The groups stay as they are meanwhile. False: it is not in the loaded history. */
-export async function seekCall(found: () => boolean, folds: Item[], expand: (f: Item) => Promise<boolean | void>, settle: () => Promise<void>): Promise<boolean> {
+ *  not there may be in one of `folds`, which are unfolded newest first until it shows up (`unfold`: done once the steps are
+ *  in). The groups stay as they are meanwhile. False: it is not in the loaded history. */
+export async function seekCall(found: () => boolean, folds: Item[], unfold: (f: Item) => Promise<void>): Promise<boolean> {
   if (found()) return true;
   for (const f of folds.filter((i) => i.kind === "fold" && i.fold).reverse()) {
     try {
-      await expand(f);
+      await unfold(f);
     } catch {
       return false;
     }
-    await settle();
     if (found()) return true;
   }
   return false;

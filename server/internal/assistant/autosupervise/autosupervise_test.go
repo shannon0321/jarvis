@@ -20,25 +20,6 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func TestAStartSaysWhetherItWantsASupervisorAgent(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name                    string
-		wanted, agentSupervised bool
-		source, wantSource      string
-	}{
-		{name: "not asked keeps the owner's removal", source: Explicit, wantSource: Explicit},
-		{name: "asked again after the removal may attach one", wanted: true, source: Explicit, wantSource: ""},
-		{name: "asked while an Agent supervises it keeps its source", wanted: true, agentSupervised: true, source: Explicit, wantSource: Explicit},
-		{name: "asked the first time", wanted: true},
-	} {
-		dst, source := !tc.wanted, tc.source
-		if Ask(&dst, &source, tc.wanted, tc.agentSupervised); dst != tc.wanted || source != tc.wantSource {
-			t.Errorf("%s: wanted=%v source=%q", tc.name, dst, source)
-		}
-	}
-}
-
 func TestTwoAskersForOneRootGetOneStart(t *testing.T) {
 	t.Parallel()
 	g := New(&fakeClock{at: time.Unix(1000, 0)})
@@ -105,20 +86,6 @@ func TestAboveKeepsTheRouteOrFavorsTheOriginatingConversation(t *testing.T) {
 	}
 }
 
-func TestFitAdoptsWhatFitsUnderTheBound(t *testing.T) {
-	t.Parallel()
-	take, left := Fit(6, []string{"a", "b", "c"}, 8)
-	if len(take) != 2 || len(left) != 1 || left[0] != "c" {
-		t.Fatalf("take %v left %v", take, left)
-	}
-	if take, left = Fit(9, []string{"a"}, 8); len(take) != 0 || len(left) != 1 {
-		t.Fatalf("over the bound already: take %v left %v", take, left)
-	}
-	if take, left = Fit(0, []string{"a"}, 8); len(take) != 1 || left != nil {
-		t.Fatalf("room: take %v left %v", take, left)
-	}
-}
-
 func TestCoolingSaysHowLongEachWayOfFailingWaits(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -128,7 +95,6 @@ func TestCoolingSaysHowLongEachWayOfFailingWaits(t *testing.T) {
 	}{
 		{nil, false, 0},
 		{ErrNothing, false, 0},
-		{ErrBound, false, 0},
 		{errors.New("its agent is starting again already"), true, RetryAfter},
 		{errors.New("no computer to start it on"), false, Cooldown},
 	} {
@@ -175,10 +141,33 @@ func TestMissedSessionsAndGoneSupervisors(t *testing.T) {
 	if !g.Left("box/s2") || g.Missed("box/s2") != 1 {
 		t.Fatal("gone is remembered and clears the count")
 	}
-	if b, src := Back("conv1", true); b != "conv1" || src != Explicit {
-		t.Fatalf("removed: %q %q", b, src)
+}
+
+// Somebody who asks for the supervisor does not wait out the cooldown of an earlier failure.
+func TestAskingAgainEndsTheCooldown(t *testing.T) {
+	t.Parallel()
+	g := New(&fakeClock{at: time.Unix(1000, 0)})
+	g.Fail("todo_a")
+	if g.Begin("todo_a") != Fallback {
+		t.Fatal("no cooldown after a failure")
 	}
-	if _, src := Back("conv1", false); src != "" {
-		t.Fatalf("stopped: source %q", src)
+	if g.Retry("todo_a"); g.Begin("todo_a") != Start || g.Begin("todo_a") != Wait {
+		t.Fatal("asked again, and no start")
+	}
+}
+
+// A run of failed starts is said once; a start that works, or somebody asking again, has the next failure said again.
+func TestAFailedStartIsSaidOncePerRun(t *testing.T) {
+	g := New(&fakeClock{at: time.Unix(1000, 0)})
+	if !g.FirstFail("r") || g.FirstFail("r") {
+		t.Fatal("a run of failures is not said exactly once")
+	}
+	g.Wait("r", 0)
+	if !g.FirstFail("r") {
+		t.Fatal("not said again after a start that worked")
+	}
+	g.Retry("r")
+	if !g.FirstFail("r") {
+		t.Fatal("not said again after somebody asked")
 	}
 }

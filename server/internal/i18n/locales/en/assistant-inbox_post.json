@@ -1,4 +1,7 @@
 {
   "label": "Assistant",
-  "every_reason": "Your task puts every run in the Inbox"
+  "every_reason": "Your task puts every run in the Inbox",
+  "node_update_title": "Automatic updates stopped at {name}",
+  "node_update_body": "{why}\n\nThe other computers keep their build. Once this is fixed (press Redeploy on {name} if it still runs the old build), they follow.",
+  "node_update_reason": "Automatic computer updates"
 }

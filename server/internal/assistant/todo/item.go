@@ -112,6 +112,10 @@ type Todo struct {
 	After                []string `json:"after,omitempty"`
 	RelatedIDs           []string `json:"related_ids,omitempty"`
 	RequireAcceptedAfter bool     `json:"require_accepted_after,omitempty"`
+	// SupervisorChoice: who the owner or the main conversation chose to supervise it (taskleader.Choice): "agent", a
+	// supervisor Agent its parts share, or "main"; empty follows the to-do it is a part of. Who does so now is in
+	// Supervision.Supervisor of each to-do.
+	SupervisorChoice string `json:"supervisor_choice,omitempty"`
 	// Brief: what was asked when the work was handed out, with its log, and Lineage: the to-dos that carried the work
 	// (#3822, task_brief.go). Filled in where the apps read the to-dos (withBrief); absent for a to-do with no brief.
 	Brief   *TaskBrief    `json:"brief,omitempty"`
@@ -252,7 +256,7 @@ func (t *Todo) SetPlan(row db.TodoRow) {
 	t.RestoredAt, t.SomedayUntil = row.RestoredAt, row.SomedayUntil
 	t.InboxItem = row.InboxItem
 	t.PartOf, t.After = row.PartOf, slices.Clone(row.After)
-	t.RequireAcceptedAfter = row.RequireAcceptedAfter
+	t.RequireAcceptedAfter, t.SupervisorChoice = row.RequireAcceptedAfter, row.SupervisorChoice
 	t.Responsible = todorecord.ClonePtr(row.Responsible)
 }
 
@@ -270,7 +274,7 @@ func (t *Todo) KeepPlan(row *db.TodoRow) {
 	row.RestoredAt, row.SomedayUntil = t.RestoredAt, t.SomedayUntil
 	row.InboxItem = t.InboxItem
 	row.PartOf, row.After = t.PartOf, slices.Clone(t.After)
-	row.RequireAcceptedAfter = t.RequireAcceptedAfter
+	row.RequireAcceptedAfter, row.SupervisorChoice = t.RequireAcceptedAfter, t.SupervisorChoice
 	row.Responsible = todorecord.ClonePtr(t.Responsible)
 }
 

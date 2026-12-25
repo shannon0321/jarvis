@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -435,23 +434,4 @@ func (s *Service) fillStateMarks(machine string, list []proto.Session, now time.
 			delete(s.fleet.hooked, k)
 		}
 	}
-}
-
-// backgroundWaiting (Session.BackgroundWaiting, #6045): working only because of background work, and that work only
-// waits: the node found its background commands waiting, and no subagent or workflow runs (those are work).
-func backgroundWaiting(sess proto.Session) bool {
-	if !sess.BackgroundWorking || !sess.BackgroundWaiting {
-		return false
-	}
-	for _, a := range sess.Subagents {
-		if a.Running {
-			return false
-		}
-	}
-	for _, w := range sess.Workflows {
-		if w.Running {
-			return false
-		}
-	}
-	return !slices.ContainsFunc(sess.Background, func(t proto.BackgroundTask) bool { return t.Kind == "agent" || t.Kind == "workflow" })
 }

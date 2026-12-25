@@ -70,7 +70,7 @@ export interface TaskPlan {
   created_at?: string;
 }
 
-type FeedKind = "plan" | "task" | "answered" | "receipt" | "routed" | "review" | "report" | "notice" | "brief";
+type FeedKind = "plan" | "task" | "answered" | "receipt" | "routed" | "review" | "report" | "notice" | "brief" | "rule" | "memory";
 
 export interface FeedItem {
   after_seq?: number;
@@ -507,4 +507,4 @@ onConversationDeleted((_mid, sid) => {
 });
 
 export { answeredItems, assistantAnswered, drawnFeed, feedNotice, field, mergeInto, isLegacyScheduledRunNotice, sentByPersona, type AnsweredItem } from "./feed-content";
-export { dayLabel, displayLines, loadedFrom, startOfDay, type DisplayLine } from "./feed-lines";
+export { dayLabel, displayLines, loadedFrom, startOfDay, type DisplayLine, type ReceiptFeedEntry } from "./feed-lines";

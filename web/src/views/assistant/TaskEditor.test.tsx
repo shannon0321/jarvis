@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { blankTask, type Task, TASK_AGENT_TARGET_FEATURE, TASK_PUSH_FEATURE, withRepeat } from "../../lib/routines";
+import { blankTask, type Run, type Task, TASK_AGENT_TARGET_FEATURE, TASK_PUSH_FEATURE, withRepeat } from "../../lib/routines";
 import { getState } from "../../lib/store";
 import { Toasts } from "../../ui/atoms";
-import { TaskEditor } from "./TaskEditor";
+import { RunLine, TaskEditor } from "./TaskEditor";
 import { Routines } from "./Routines";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { loadPages } from "../../lib/lazy-page";
@@ -152,6 +152,22 @@ describe("basics", () => {
       expect(await at(() => lines()[1])).toBe("/s/laptop/earlier");
       expect(await at(() => button(t("assistant-taskeditor.view_last")))).toBe("/s/laptop/earlier");
       expect(await at(() => button(t("assistant-taskeditor.same_chat")))).toBe("/s/box/own");
+    });
+
+    it("says why a run did not go on where the one before it did, by the reason the hub recorded", () => {
+      const run: Run = { id: "r1", kind: "routine", ref_id: "t1", title: "早报", due: "", at: "2026-11-05T09:00:00Z", status: "ok", conversation: "new", execution: { machine_id: "box", launcher: "agy" } };
+      const said = (conversation_reason?: string) => {
+        act(() => root.render(<RunLine run={{ ...run, conversation_reason }} now={new Date("2026-11-05T10:00:00Z")} />));
+        return host.querySelector("details p")!.textContent;
+      };
+      const started = t("assistant-taskeditor.conversation_new");
+      for (const reason of ["context_full", "execution_changed", "legacy_context", "source_unavailable", "conversation_gone"]) {
+        expect(said(reason)).toBe(`${started} · ${t(`assistant-taskeditor.reason_${reason}`)}`);
+      }
+      expect(said("context_full")).toContain("上下文已用满");
+      expect(said("context_full")).not.toContain("不兼容");
+      expect(said("a_reason_of_a_newer_hub")).toBe(started);
+      expect(said()).toBe(started);
     });
 
     it("names the hub's time zone for a daily time and a cron expression, not 'your time zone'", async () => {

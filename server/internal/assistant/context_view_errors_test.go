@@ -284,3 +284,48 @@ func TestGoldenViewErrors(t *testing.T) {
 		{At: "11-05 09:42", Errors: []string{"close the persona-view code fence"}},
 	}, Later: true}))
 }
+
+func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *testing.T) {
+	ctx := context.Background()
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	f.setSessions("box",
+		proto.Session{SessionID: "lead-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking},
+		proto.Session{SessionID: "worker-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle},
+	)
+	parent, err := s.createTodo(ctx, "Parent goal", "Track parts.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := s.createTodo(ctx, "Child fix", "Fix the bug.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{PartOf: &parent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, part.ID, "box/lead-1", []string{"tests green"}, 15); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(ctx, parent.ID, "box", "lead-1", parent.Title, "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(ctx, part.ID, "box", "worker-1", part.Title, "/code/app", "claude", "", sourceWorker, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active supervisor Agent gets RenderTaskSupervisorAttached with current ledger standings & criteria.
+	got := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-1", "recovery_only": true})
+	if got.RecoveryID != "rec-1" || !strings.Contains(got.Recovery, part.ID) || !strings.Contains(got.Recovery, "Child fix") || !strings.Contains(got.Recovery, "tests green") {
+		t.Fatalf("supervisor compact recovery = %+v", got)
+	}
+	// Ordinary worker gets an empty settled response with zero leak.
+	ordinary := nodeContext(t, s, "box", map[string]any{"session_id": "worker-1", "recovery_id": "rec-2", "recovery_only": true})
+	if ordinary.RecoveryID != "rec-2" || ordinary.Recovery != "" {
+		t.Fatalf("ordinary worker received recovery: %+v", ordinary)
+	}
+	// Without recovery_only, non-assistant callers still receive empty ContextResult.
+	nonRecovery := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1"})
+	if nonRecovery.Recovery != "" || nonRecovery.CompactInstructions != "" {
+		t.Fatalf("non-recovery call leaked assistant context: %+v", nonRecovery)
+	}
+}

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantEntries } from "./assistant-entries";
-import { askOf, closedWord, justFinished, lastEvent, missionOf, isQuiet, QUIET_MS, rowAlone, taskState, taskWord, type Mission, type MissionRow, type TaskState } from "./mission";
+import { askOf, closedWord, justFinished, lastEvent, missionOf, isQuiet, QUIET_MS, rowAlone, taskLook, type Mission, type MissionRow, type TaskState } from "./mission";
 import type { OwnerAction } from "./owner-actions";
 import { makeSessionLookup, type Todo } from "./todos";
 import type { TodoSummary } from "./todo-view-wire";
 import { handedIn, turnTaking } from "./todo-supervisor";
 import type { ExternalDecision, Interaction, Session } from "./types";
-import { stateName, waitName } from "./state-labels";
+import { stateName } from "./state-labels";
 import { t } from "../i18n";
 
 const NOW = Date.parse("2026-12-23T14:41:00+08:00");
@@ -32,7 +32,7 @@ describe("missionOf", () => {
       todo("yesterday", { done_at: at(60 * 20), view: view("done") }),
       todo("dropped", { done_at: at(5), cancelled_at: at(5), view: view("done") }),
     ]);
-    expect([ids(m.active), ids(m.outside), ids(m.done)]).toEqual([["run"], ["ci"], ["today", "dropped"]]);
+    expect([ids(m.active), ids(m.waiting), ids(m.done)]).toEqual([["run"], ["ci"], ["today", "dropped"]]);
   });
 
   it("lists what closed today without being done after what was, and never says it just finished", () => {
@@ -60,8 +60,8 @@ describe("missionOf", () => {
     const m = mission([asks, stopped], [], [{ kind: "interaction", id: "ix", revision: ix.created_at!, interaction: ix }],
       { needsYou: [{ kind: "task", key: "task:asks", todo: asks, asks: [ix] }] });
     expect(m.needs.map((n) => [n.todo?.id, n.ask, n.from])).toEqual([["asks", "Keep the old link?", "Task asks"]]);
-    expect(ids(m.active)).toEqual(["asks", "stopped"]);
-    expect(m.active.map((row) => taskState(row, true))).toEqual(["needs", "next"]);
+    expect([ids(m.active), ids(m.waiting)]).toEqual([["asks"], ["stopped"]]);
+    expect([...m.active, ...m.waiting].map((row) => taskLook(row, true).state)).toEqual(["needs", "waits"]);
   });
 
   it("ties a decision to its task and gives a new round a new card", () => {
@@ -80,7 +80,7 @@ describe("missionOf", () => {
   it("has an Agent at work that belongs to no task beside the tasks, and never among them", () => {
     const m = mission([todo("t", { agents: on("a") })], [session("a", 0)], [], { agents: [session("x", 0, { title: "Tidy up", activity: "running tests" })] });
     expect(ids(m.active)).toEqual(["t"]);
-    expect(m.agents).toMatchObject([{ id: "agent:mac/x", title: "Tidy up", line: "running tests" }]);
+    expect(m.agents).toMatchObject([{ id: "agent:mac/x", title: "Tidy up", line: "" }]);
   });
 });
 
@@ -109,16 +109,16 @@ describe("justFinished", () => {
     const reminder = todo("reminder", { remind_at: at(-1440), view: view("todo", { reason: "rest", next_actor: "owner" }) });
     const outside = todo("outside", { view: view("waiting", { next_actor: "external", gate: { label: "CI", actor: "CI" } }) });
     const before = mission([reminder, outside]);
-    expect([ids(before.reminders), ids(before.outside)]).toEqual([["reminder"], ["outside"]]);
+    expect([ids(before.reminders), ids(before.waiting)]).toEqual([["reminder"], ["outside"]]);
     expect(justFinished(before, mission([{ ...reminder, ...done }, { ...outside, ...done }]))).toEqual([]);
   });
 });
 
-describe("taskState", () => {
+describe("where a task stands", () => {
   const superseded = view("done", { line: { key: "superseded" } });
   const outside = { next_actor: "external", gate: { label: "CI", actor: "CI" } } as const;
   const state = (extra: Partial<Todo>, minutes?: number, patch: Partial<MissionRow> = {}, online = true) =>
-    taskState({ ...mission([todo("t", extra)], minutes === undefined ? [] : [session("s", minutes)]).tasks.get("t")!, ...patch }, online);
+    taskLook({ ...mission([todo("t", extra)], minutes === undefined ? [] : [session("s", minutes)]).tasks.get("t")!, ...patch }, online).state;
 
   it.each<[string, TaskState, TaskState]>([
     ["done", state({ done_at: at(1), view: view("done") }), "done"],
@@ -134,16 +134,17 @@ describe("taskState", () => {
     ["handed in, with Main to accept it", state({ agents: on("s"), supervision: { supervisor: "main", state: "pending_review" } }, 1), "handed"],
     ["checked by its supervisor, with Main to accept it", state({ agents: [...on("s"), { machine_id: "mac", session_id: "lead", linked_at: at(50), source: "leader" }], supervision: { supervisor: "mac/lead", state: "ready_for_main_closeout" } }, 1), "handed"],
     ["at its supervisor's check", state({ agents: [...on("s"), { machine_id: "mac", session_id: "lead", linked_at: at(50), source: "leader" }], supervision: { supervisor: "mac/lead", state: "pending_review" } }, 1), "handed"],
-    ["handed in, with the hub out of reach", state({ agents: on("s"), supervision: { supervisor: "main", state: "pending_review" } }, 1, {}, false), "quiet"],
-    ["at work, with the hub out of reach", state({ agents: on("s") }, 1, {}, false), "quiet"],
-    ["waiting on somebody else", state({ view: view("waiting", outside) }), "quiet"],
-    ["waiting on somebody else for too long", state({ view: view("waiting", { ...outside, gate: { label: "CI", until: at(120) } }) }), "quiet"],
-    ["waiting for its turn", state({ view: view("todo", { reason: "queued" }) }), "next"],
-    ["with nobody on it", state({ view: view("todo") }), "next"],
+    ["handed in, with the hub out of reach", state({ agents: on("s"), supervision: { supervisor: "main", state: "pending_review" } }, 1, {}, false), "away"],
+    ["at work, with the hub out of reach", state({ agents: on("s") }, 1, {}, false), "away"],
+    ["waiting on somebody else", state({ view: view("waiting", outside) }), "waits"],
+    ["waiting on somebody else for too long", state({ view: view("waiting", { ...outside, gate: { label: "CI", until: at(120) } }) }), "waits"],
+    ["waiting for its turn", state({ view: view("todo", { reason: "queued" }) }), "waits"],
+    ["with nobody on it", state({ view: view("todo") }), "waits"],
+    ["its Agent at rest, whatever for", state({ agents: on("s"), view: view("todo") }, 1), "waits"],
   ])("%s", (_, got, want) => expect(got).toBe(want));
 
   it("is the same for a task the list does not hold", () => {
-    expect(taskState(rowAlone(todo("gone", { done_at: at(1), cancelled_at: at(1), view: view("done") }), () => undefined, NOW), true)).toBe("undone");
+    expect(taskLook(rowAlone(todo("gone", { done_at: at(1), cancelled_at: at(1), view: view("done") }), () => undefined, NOW), true).state).toBe("undone");
   });
 });
 
@@ -162,16 +163,16 @@ describe("one word for a task, wherever it is named", () => {
     ["waiting for its supervisor by the older field", supervised({ control_phase: "ready_for_review" }), t("assistant-tasks.review_pending"), true],
     ["reported done and stopped", stopped(reported), t("assistant-tasks.review_pending"), true],
     ["reported done and still at work", supervised(reported), t("cockpit.zone_active"), false],
-    ["reported done, and judged since", stopped({ ...reported, reviews: [{ at: at(1), verdict: "rework" }], state: "rework" } as Partial<Supervision>), t("cockpit.zone_active"), false],
-    ["waiting on somebody else", { view: view("waiting", { next_actor: "external", gate: { label: "CI" } }) }, waitName("external"), false],
+    ["reported done, and judged since", stopped({ ...reported, reviews: [{ at: at(1), verdict: "rework" }], state: "rework" } as Partial<Supervision>), stateName("waiting"), false],
+    ["waiting on somebody else", { view: view("waiting", { next_actor: "external", gate: { label: "CI" } }) }, stateName("waiting"), false],
     ["a reminder not due", { remind_at: at(-1440), view: view("todo", { reason: "rest", next_actor: "owner" }) }, t("cockpit.reminders"), false],
     ["called off", { ...done, cancelled_at: at(1) }, t("lib-todos.review_cancelled"), false],
     ["finished", done, t("cockpit.finished"), false],
   ])("%s", (_, extra, word, isIn) => {
     const task = todo("t", extra);
     // by itself, as a name in the chat has it, and in the list, as every other place does
-    expect(taskWord(rowAlone(task, () => undefined, NOW))).toBe(word);
-    expect(taskWord(mission([task]).tasks.get("t")!)).toBe(word);
+    expect(taskLook(rowAlone(task, () => undefined, NOW), true).word).toBe(word);
+    expect(taskLook(mission([task]).tasks.get("t")!, true).word).toBe(word);
     // and whose turn it is, and its line under a parent, take the same side
     if (!task.supervision) return;
     expect(turnTaking(task, [task], false)?.[0].agent.session_id).toBe(isIn ? "lead" : "w");
@@ -182,10 +183,10 @@ describe("one word for a task, wherever it is named", () => {
     const filed = todo("t", { view: view("needs_you", { phase: "needs_you", reason: "agent_asks", next_actor: "owner" }), agents: on("w") });
     const ix = { id: "ix", kind: "question", machine_id: "mac", session_id: "w", created_at: at(3), questions: [{ question: "Confirm it?" }] } as Interaction;
     const asked = mission([filed], [], [{ kind: "interaction", id: "ix", revision: ix.created_at!, interaction: ix }], { needsYou: [{ kind: "task", key: "task:t", todo: filed, asks: [ix] }] });
-    expect([taskState(asked.tasks.get("t")!, true), taskWord(asked.tasks.get("t")!), asked.needs.length]).toEqual(["needs", stateName("needs_you"), 1]);
+    expect([taskLook(asked.tasks.get("t")!, true).state, taskLook(asked.tasks.get("t")!, true).word, asked.needs.length]).toEqual(["needs", stateName("needs_you"), 1]);
     for (const row of [mission([filed]).tasks.get("t")!, rowAlone(filed, () => undefined, NOW)]) {
-      expect(taskState(row, true)).not.toBe("needs");
-      for (const said of [taskWord(row), row.label, row.line]) expect(said).not.toContain(stateName("needs_you"));
+      expect(taskLook(row, true).state).not.toBe("needs");
+      for (const said of [taskLook(row, true).word, row.label, row.line]) expect(said).not.toContain(stateName("needs_you"));
     }
   });
 });
@@ -225,13 +226,13 @@ describe("an offline computer", () => {
     const m = away([todo("goal"), todo("step", { part_of: "goal", agents: on("a") })], [session("a", 0)]);
     for (const id of ["goal", "step"]) {
       const row = m.tasks.get(id)!;
-      expect([taskState(row, true), taskWord(row), row.line]).toEqual(["quiet", t("cockpit.zone_active"), t("cockpit.computer_offline", { name: "MacBook" })]);
+      expect([taskLook(row, true).state, taskLook(row, true).word, row.line]).toEqual(["away", t("sidebar.offline"), t("cockpit.computer_offline", { name: "MacBook" })]);
     }
   });
 
   it("says why once the hub has lost its Agent, and files the task as one nobody works on", () => {
     const row = away([todo("t", { agents: on("a"), view: view("todo", { phase: "todo", reason: "rest", next_actor: "main" }) })], [session("a", 9, { status: "unknown", state: "unknown" as Session["state"], last_text: "Batch 2 is out." })]).tasks.get("t")!;
-    expect([taskState(row, true), row.line]).toEqual(["quiet", t("cockpit.computer_offline", { name: "MacBook" })]);
+    expect([taskLook(row, true).state, row.line]).toEqual(["away", t("cockpit.computer_offline", { name: "MacBook" })]);
   });
 
   it("says why nobody checks work that is in, once its supervisor's computer is lost", () => {
@@ -249,12 +250,12 @@ describe("an offline computer", () => {
       todo("in", { agents: on("a"), supervision: { supervisor: "linux/b", state: "pending_review" } }),
     ], [session("a", 0)]);
     expect([...m.tasks.values()].map((row) => row.away)).toEqual([undefined, undefined, undefined]);
-    expect(taskState(m.tasks.get("both")!, true)).toBe("live");
+    expect(taskLook(m.tasks.get("both")!, true).state).toBe("live");
   });
 
   it("stills an Agent of no task too", () => {
     const [row] = away([], [], [session("x", 0, { title: "Tidy up", activity: "running tests" })]).agents;
-    expect([taskState(row, true), row.line]).toEqual(["quiet", t("cockpit.computer_offline", { name: "MacBook" })]);
+    expect([taskLook(row, true).state, row.line]).toEqual(["away", t("cockpit.computer_offline", { name: "MacBook" })]);
   });
 });
 
@@ -340,7 +341,7 @@ describe("grouped tasks", () => {
     const m = mission([todo("other"), goal(), step("ask", { view: view("needs_you") }), step("run"), step("done", done)], [], [asks("ask")]);
     expect(ids(m.active)).toEqual(["goal", "other"]);
     expect(m.active[0].group).toMatchObject({ needs: 1, running: 1, waiting: 0, done: 1, total: 3 });
-    expect([taskState(m.active[0], true), taskWord(m.active[0])]).toEqual(["needs", stateName("needs_you")]);
+    expect([taskLook(m.active[0], true).state, taskLook(m.active[0], true).word]).toEqual(["needs", stateName("needs_you")]);
     // the goal's mark leads to its part's question, and to its own first where it has one
     const own = { ...asks("goal"), revision: "own" } as OwnerAction, key = m.needs[0].key;
     expect([m.needs[0].parent?.id, askOf("ask", m.needs), askOf("goal", m.needs), askOf("other", m.needs)]).toEqual(["goal", key, key, undefined]);
@@ -350,7 +351,7 @@ describe("grouped tasks", () => {
   it("names no second number: while nothing in it moves its word is not the hub's count, which has the ones called off as closed", () => {
     const parent = goal({ agents: [], view: view("waiting", { phase: "waiting", reason: "queued", next_actor: "system", steps: { done: 2, total: 4, queued: 2 } }) });
     const row = mission([parent, step("a", queued), step("b", queued), step("c", done), step("d", { ...done, cancelled_at: at(3) })]).tasks.get("goal")!;
-    expect([taskState(row, true), taskWord(row), row.group!.done, row.group!.total]).toEqual(["next", t("cockpit.zone_active"), 1, 3]);
+    expect([taskLook(row, true).state, taskLook(row, true).word, row.group!.done, row.group!.total]).toEqual(["waits", stateName("waiting"), 1, 3]);
   });
 
   describe("an Agent that goes on after its subtask was closed", () => {
@@ -370,7 +371,7 @@ describe("grouped tasks", () => {
       expect(rows).toEqual(["goal"]);
       expect(under).toEqual(["agent:mac/a"]);
       // what is closed stays closed: the Agent is at work, its subtask is not
-      expect(taskState(m.tasks.get("motion")!, true)).toBe("cancelled_at" in extra || extra.view ? "undone" : "done");
+      expect(taskLook(m.tasks.get("motion")!, true).state).toBe("cancelled_at" in extra || extra.view ? "undone" : "done");
       expect(m.tasks.get("goal")!.group).toMatchObject(m.tasks.get("motion")!.todo!.cancelled_at || extra.view ? { done: 0, total: 1, running: 1 } : { done: 1, total: 2, running: 1 });
     });
 
@@ -382,8 +383,8 @@ describe("grouped tasks", () => {
     it("is what keeps its goal in progress when nothing else there moves", () => {
       const waits = goal({ view: view("waiting", { next_actor: "external", gate: { label: "CI" } }) });
       const { rows, m } = file([waits, closed(), step("ci", { view: view("waiting", { next_actor: "external", gate: { label: "CI" } }) })]);
-      expect([rows, ids(m.outside)]).toEqual([["goal"], []]);
-      expect([taskState(m.tasks.get("goal")!, true), taskWord(m.tasks.get("goal")!)]).toEqual(["live", t("cockpit.zone_active")]);
+      expect([rows, ids(m.waiting)]).toEqual([["goal"], []]);
+      expect([taskLook(m.tasks.get("goal")!, true).state, taskLook(m.tasks.get("goal")!, true).word]).toEqual(["live", t("cockpit.zone_active")]);
     });
 
     it("stands by itself once no goal is open over it, in no list of tasks, and says that its task is over", () => {
@@ -402,16 +403,16 @@ describe("grouped tasks", () => {
     });
   });
 
-  it("files task waits in progress even when Main must handle an ended prerequisite, and prefers the current projection", () => {
+  it("files a task that waits for another with what waits, one whose prerequisite is over for good with what is under way, and prefers the current projection", () => {
     const wait = todo("wait", { view: view("waiting", { reason: "queued", next_actor: "main", waiting_on: [
       { id: "gone", title: "Earlier release", parent: "Collector", ended: true },
     ] }), prerequisite_blockers: ["obsolete"] });
     const legacy = todo("legacy", { prerequisite_blockers: [wait.id], view: view("todo") });
     const external = todo("outside", { view: view("waiting", { next_actor: "external", gate: { label: "A reply" } }) });
     const m = mission([wait, legacy, external]);
-    expect(ids(m.active).sort()).toEqual([legacy.id, wait.id]);
+    expect(ids(m.active)).toEqual([wait.id]);
     expect(m.tasks.get(wait.id)).toMatchObject({ failed: true, waiting: [{ id: "gone", ended: true }] });
     expect(m.tasks.get(legacy.id)?.waiting).toEqual([{ id: wait.id, title: wait.title, ended: false }]);
-    expect(ids(m.outside)).toEqual([external.id]);
+    expect(ids(m.waiting).sort()).toEqual([legacy.id, external.id].sort());
   });
 });

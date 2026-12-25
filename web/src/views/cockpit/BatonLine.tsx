@@ -4,7 +4,7 @@
 import { useState, type CSSProperties } from "react";
 import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
-import { runsOn, useStep } from "../../lib/agent-runs";
+import { runsOn } from "../../lib/agent-runs";
 import { useAgentTitle } from "../../lib/agent-title";
 import type { Baton, PartCounts } from "../../lib/baton";
 import { clock, shortDuration } from "../../lib/format";
@@ -16,6 +16,7 @@ import { useStore } from "../../lib/store";
 import { timeMs } from "../../lib/times";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoAgent } from "../../lib/todos";
+import { waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -23,10 +24,13 @@ import { revealNeed } from "./reveal-need";
 
 const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
 
-/** `need`: the task's question to its owner. */
-export function BatonLine({ row, baton: { has, works, checks, turns, since }, need, now }: { row: MissionRow; baton: Baton; need?: MissionNeed; now: number }) {
+/** `why`: what there is to say of how the task stands (lib/mission.ts taskLook). `need`: its question to its owner. */
+export function BatonLine({ row, why, baton: { has, works, checks, turns: under, since }, need, now }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number }) {
   const lookup = useTodoLookup(), machines = useStore((s) => s.machines);
   useModelLists();
+  const holds = has === "works" || has === "nobody" ? works : has === "checks" && checks !== "main" ? checks : undefined;
+  // nothing turns beside one that is not there any more
+  const turns = under && !(holds && lookup.gone?.(holds.machine_id, holds.session_id));
   // handed on while it is looked at, its words come once the two have passed each other
   const [was, setWas] = useState({ has, fresh: false });
   if (was.has !== has) setWas({ has, fresh: true });
@@ -34,22 +38,22 @@ export function BatonLine({ row, baton: { has, works, checks, turns, since }, ne
   const session = (agent: TodoAgent) => lookup(agent.machine_id, agent.session_id);
   const computer = (agent: TodoAgent) => machines.find((m) => m.id === agent.machine_id);
   const facts = (agent: TodoAgent) => runsOn(agent, session(agent), computer(agent)?.name ?? "");
-  const step = useStep(has === "works", works && session(works)?.activity);
   // where one has the row to itself the computer is in the tip: it is on the task's own page
-  const own = works ? facts(works) : [], runs = dots(...own.slice(1)) || own[0] || row.line;
-  const long = since > 0 && shortDuration(now - since);
+  const own = works ? facts(works) : [], runs = dots(...own.slice(1)) || own[0] || (works ? row.label : row.line);
+  const long = since > 0 && now - since >= 60_000 && shortDuration(now - since);
   const [words, tone] = ((): [string, string?] => {
     if (has === "owner" && need && !row.failed) return [t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask }), "text-attention"];
     if (row.failed) return [row.label, "text-red"];
-    if (has === "works") return [dots(sup?.state === "rework" && t("cockpit.baton_rework", { round: sup.round || 1 }), step ?? runs)];
-    if (has === "outside") return waits(row, now);
-    if (has !== "checks") return [row.away || todo.view?.reason === "usage_limit" ? row.line : works && computer(works)?.online === false ? t("cockpit.computer_offline", { name: computer(works)!.name }) : dots(runs, long)];
+    if (has === "works") return [dots(sup?.state === "rework" && t("cockpit.baton_rework", { round: sup.round || 1 }), runs)];
+    // overdue, somebody should be asked
+    if (has === "outside" && row.place?.nudge) return [waitLine(row.wait, now, t("cockpit.nudge")), "text-attention"];
+    // where nothing can say what it waits for, who it was with stands, and for how long nothing has moved
+    if (has !== "checks") return [why || (works && computer(works)?.online === false ? t("cockpit.computer_offline", { name: computer(works)!.name }) : dots(runs, long))];
     if (mainHasIt(todo)) return [t("cockpit.with_main")];
     if (sup?.state === "ready_for_main_closeout") return [dots(t(turns ? "cockpit.baton_main_closes" : "cockpit.baton_main_to_close"), long)];
     if (checks === "main") return [dots(t(turns ? "cockpit.baton_main_checks" : "cockpit.baton_main_to_check"), long)];
     return [turns ? t("cockpit.baton_agent_checks", { round: (sup?.round ?? 0) + 1 }) : dots(t("cockpit.baton_agent_to_check"), long)];
   })();
-  const holds = has === "works" || has === "nobody" ? works : has === "checks" && checks !== "main" ? checks : undefined;
   const called = useAgentTitle(holds?.machine_id, holds?.session_id ?? "");
   const go = () => {
     if (has === "owner" && need) revealNeed(need.key);
@@ -72,29 +76,21 @@ export function BatonLine({ row, baton: { has, works, checks, turns, since }, ne
   );
 }
 
-/** What it waits for outside, and for how long yet; when it is overdue, that somebody should be asked. */
-function waits({ place }: MissionRow, now: number): [string, string?] {
-  const who = place?.gate?.actor?.trim(), what = place?.gate?.label?.trim(), left = timeMs(place?.gate?.until) - now, since = place?.since ?? 0;
-  const words = who && what ? t("cockpit.baton_waits_for", { who, what }) : who || what ? t("cockpit.baton_waits_on", { who: (who || what)! }) : t("todos.gate_waiting");
-  if (place?.nudge) return [dots(words, t("cockpit.nudge")), "text-attention"];
-  return [dots(words, left > 0 ? t("cockpit.time_left", { duration: shortDuration(left) }) : since > 0 && shortDuration(now - since))];
-}
-
 /** Dots a line has room for, and beside a bar. */
 const ROOM = 36, BESIDE = 24;
 
 /** The counts in words, for a tip, a screen reader and the goal's own page. */
-export const partWords = ({ done, live, needs, failed, waits, next }: PartCounts) => dots(done > 0 && t("cockpit.parts_done", { count: done }), live > 0 && t("cockpit.parts_at", { count: live }), needs > 0 && t("cockpit.parts_needs", { count: needs }),
-  failed > 0 && t("cockpit.parts_failed", { count: failed }), waits > 0 && t("cockpit.parts_waiting", { count: waits }), next > 0 && t("cockpit.parts_next", { count: next }));
+export const partWords = ({ done, live, needs, failed, waits }: PartCounts) => dots(done > 0 && t("cockpit.parts_done", { count: done }), live > 0 && t("cockpit.parts_at", { count: live }), needs > 0 && t("cockpit.parts_needs", { count: needs }),
+  failed > 0 && t("cockpit.parts_failed", { count: failed }), waits > 0 && t("cockpit.parts_waiting", { count: waits }));
 
-/** A goal's parts, a dot for each: what is over, what somebody is at, what waits for the owner, what failed, what waits or has not begun. Where
+/** A goal's parts, a dot for each: what is over, what somebody is at, what waits for the owner, what failed, what waits. Where
  *  they are too many for the line what is over is one bar, by its share, and what is left of the rest is a number. */
 export function PartsStrip({ counts, said }: { counts: PartCounts; /** The words stand beside it. */ said?: boolean }) {
-  const { done, live, needs, failed, waits, next } = counts, total = done + live + needs + failed + waits + next, folds = total > ROOM;
+  const { done, live, needs, failed, waits } = counts, total = done + live + needs + failed + waits, folds = total > ROOM;
   // what asks for somebody is never the part that is left out
   let room = folds ? BESIDE : ROOM;
   const fit = (count: number) => { const shown = Math.min(count, room); room -= shown; return shown; };
-  const [asks, broke] = [fit(needs), fit(failed)], [at, rest] = [fit(live), fit(waits + next)], over = total - done - asks - broke - at - rest;
+  const [asks, broke] = [fit(needs), fit(failed)], [at, rest] = [fit(live), fit(waits)], over = total - done - asks - broke - at - rest;
   const row = (state: string, count: number) => Array.from({ length: count }, (_, i) => <i key={`${state}${i}`} data-part={state} />);
   return (
     <span data-parts={total} {...said ? { "aria-hidden": true } : { role: "img", "aria-label": partWords(counts) }} className="ck-parts">

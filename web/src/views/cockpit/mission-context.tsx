@@ -7,7 +7,7 @@ import { useDecisions } from "../../lib/decisions";
 import { useInteractiveTerminalsKnown } from "../../lib/interactive-terminals";
 import { useShownManager } from "../../lib/manager-choice";
 import { machineWithHub } from "../../lib/mesh";
-import { justFinished, missionOf, taskState, type Mission, type MissionRow, type TaskState } from "../../lib/mission";
+import { justFinished, missionOf, taskLook, type Mission, type MissionRow, type TaskLook } from "../../lib/mission";
 import { EMPTY_MISSION as EMPTY, MissionContext, missionStore, useMissionPart, type MissionView } from "../../lib/mission-store";
 import { useNeedsYou } from "../../lib/needs-you";
 import { sharedClock } from "../../lib/shared-clock";
@@ -30,10 +30,10 @@ export function useNothingListed(): boolean {
 /** The rail's clock: how long ago. */
 export const useRailClock = sharedClock(15_000);
 
-/** Where the work of a row stands now (lib/mission.ts taskState). */
-export function useStateOf(): (row: MissionRow) => TaskState {
+/** How the work of a row stands now: its mark, its word and its line (lib/mission.ts taskLook). */
+export function useLookOf(): (row: MissionRow) => TaskLook {
   const online = useMissionPart((mission) => mission.online);
-  return (row) => taskState(row, online);
+  return (row) => taskLook(row, online);
 }
 
 /** The lists the mission is made of answer one after another. A count drawn from some of them is wrong, so none is drawn

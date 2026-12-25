@@ -31,6 +31,13 @@ type Metadata struct {
 	Topics        []string   `yaml:"topics"`
 	Relations     []string   `yaml:"relations"`
 	Source        stringList `yaml:"source"`
+	// Rule, AppliesTo and Until are the owner's standing rule that a decision page states (rules.go); Said is what
+	// proved it theirs, oldest first, which only a proved rule write adds.
+	Said      stringList `yaml:"said"`
+	Rule      string     `yaml:"rule"`
+	AppliesTo stringList `yaml:"applies_to"`
+	Until     string     `yaml:"until"`
+	Disputed  stringList `yaml:"disputed"`
 }
 
 type stringList []string
@@ -94,6 +101,10 @@ func parsePage(name, raw string) (sourcePage, error) {
 	meta.Topics = normalizedMetadataList(meta.Topics)
 	meta.Relations = normalizedMetadataList(meta.Relations)
 	meta.Source = normalizedMetadataList(meta.Source)
+	meta.AppliesTo = normalizedMetadataList(meta.AppliesTo)
+	meta.Disputed = normalizedMetadataList(meta.Disputed)
+	meta.Said = normalizedMetadataList(meta.Said)
+	meta.Rule = strings.TrimSpace(meta.Rule)
 	sections := splitSections(body, offset)
 	if meta.Title == "" {
 		for _, section := range sections {
@@ -251,10 +262,12 @@ func corpusDirectory(name string) bool {
 
 func redactPage(p Page, root string) Page {
 	for _, field := range []*string{&p.Metadata.Title, &p.Metadata.Summary, &p.Metadata.Domain, &p.Metadata.Project,
-		&p.Metadata.EntityID, &p.Metadata.EntityType, &p.Metadata.Role, &p.Metadata.Status, &p.Metadata.LastConfirmed, &p.Metadata.SupersededBy} {
+		&p.Metadata.EntityID, &p.Metadata.EntityType, &p.Metadata.Role, &p.Metadata.Status, &p.Metadata.LastConfirmed, &p.Metadata.SupersededBy,
+		&p.Metadata.Rule, &p.Metadata.Until} {
 		*field = redact(*field, root)
 	}
-	for _, list := range [][]string{p.Metadata.Aliases, p.Metadata.Topics, p.Metadata.Relations, p.Metadata.Source} {
+	for _, list := range [][]string{p.Metadata.Aliases, p.Metadata.Topics, p.Metadata.Relations, p.Metadata.Source,
+		p.Metadata.AppliesTo, p.Metadata.Disputed, p.Metadata.Said} {
 		for i := range list {
 			list[i] = redact(list[i], root)
 		}
