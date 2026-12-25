@@ -44,6 +44,13 @@ const contrast = task("contrast", { part_of: "polish", agents: [link("contrast")
 const icons = task("icons", { part_of: "polish", ...completed });
 const solo = task("solo", { part_of: "swarm", agents: [link("solo")] });
 const small = [goal, topic, layout, type, contrast, icons, solo];
+// a large one, past two topics: two at work, and one that waits beside a subtask of the goal's that waits too
+const large = () => {
+  const topics = [task("a", { part_of: "swarm" }), task("b", { part_of: "swarm" }), task("c", { part_of: "swarm", ...waits })];
+  const running = [...slices("a", 2), ...slices("b", 2)];
+  const waiting = [task("c-0", { part_of: "c", agents: [link("c-0")], ...waits }), task("parked", { part_of: "swarm", agents: [link("parked")], ...waits })];
+  return { todos: [goal, ...topics, ...running, ...waiting], sessions: [...working(running), session("c-0", "idle"), session("parked", "idle")] };
+};
 const smallSessions = [session("layout", "working"), session("type", "working"), session("contrast", "idle"), session("solo", "working")];
 
 let host: HTMLDivElement, root: Root;
@@ -57,6 +64,12 @@ const open = async (todos: Todo[], sessions: Session[], interactions: Interactio
 };
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
 const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
+/** An item of the root's menu. */
+const choose = async (label: string) => {
+  await click(q(".ut-more-btn"));
+  await click([...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) => item.textContent === label));
+};
+const waitFold = () => q<HTMLButtonElement>('[data-branch-head="wait"]')!;
 const node = (id: string) => q(`[data-flip="grp:${id}"] [data-group-node]`)!;
 const toggle = (id: string) => q<HTMLButtonElement>(`[data-branch-head="grp:${id}"]`)!;
 const opened = (id: string) => toggle(id).getAttribute("aria-expanded") === "true";
@@ -165,14 +178,36 @@ describe("a topic in a goal", () => {
 
   it("opens and shuts every topic and fold with the root's menu", async () => {
     await open(small, smallSessions);
-    const choose = async (label: string) => {
-      await click(q(".ut-more-btn"));
-      await click([...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) => item.textContent === label));
-    };
     await choose(t("cockpit.tree_collapse_all"));
     expect([opened("polish"), row("layout")]).toEqual([false, null]);
     await choose(t("cockpit.tree_expand_all"));
     expect([opened("polish"), ...["layout", "contrast", "icons"].map((id) => row(id) !== null)]).toEqual([true, true, true, true]);
+  });
+
+  it.each<[string, string | undefined, boolean]>([
+    ["nothing in the middle", undefined, false],
+    ["a part at work in the middle", "a-0", false],
+    ["a waiting subtask in the middle", "parked", true],
+    ["a part of a waiting topic in the middle", "c-0", true],
+  ])("starts the goal's Waiting fold shut in a large tree, unless it holds the Agent in the middle: %s", async (_, agent, opens) => {
+    const { todos, sessions } = large();
+    await open(todos, sessions, [], agent);
+    expect([waitFold().getAttribute("aria-expanded"), row("parked") !== null]).toEqual([String(opens), opens]);
+    // the Agent's topic in it stands open as well
+    expect(q('[data-branch-head="grp:c"]')?.getAttribute("aria-expanded")).toBe(opens ? String(agent === "c-0") : undefined);
+  });
+
+  it("keeps a large tree's Waiting fold as it was pressed, whatever is in the middle, and the root's menu moves it", async () => {
+    const { todos, sessions } = large();
+    await open(todos, sessions, [], "parked");
+    await click(waitFold());
+    await act(async () => { putTodo({ ...todos[1], title: "Renamed", updated_at: new Date(Date.now() + 1).toISOString() }); });
+    await settle();
+    expect([waitFold().getAttribute("aria-expanded"), row("parked")]).toEqual(["false", null]);
+    await choose(t("cockpit.tree_expand_all"));
+    expect([waitFold().getAttribute("aria-expanded"), row("parked") !== null]).toEqual(["true", true]);
+    await choose(t("cockpit.tree_collapse_all"));
+    expect(waitFold().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("holds a part that finishes in place with its tick before it goes to the finished ones", async () => {

@@ -941,7 +941,8 @@ tests read and a preview can serve.
     work turns), its name, done of all, and a button to its own page, always there. Shut, its second line is its dots and whom they wait
     for; open, its subtasks stand one axis further in, at work, waiting and done as in the goal, and a fold has a head only where something
     stands over it. By itself it is open while work is under way in a small goal (two topics and eight parts at work at most), and in a
-    larger one only where it asks, failed or has the Agent in the middle; a press stands.
+    larger one only where it asks, failed or has the Agent in the middle; a press stands. The goal's own Waiting fold goes by the same
+    rule: open in a small goal, in a larger one only where it holds the Agent in the middle.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded; no model sums them up, and no message to an Agent is ever shown as one.

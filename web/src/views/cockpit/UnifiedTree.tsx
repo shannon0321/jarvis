@@ -32,6 +32,7 @@ import { Chevron } from "../../ui/icons/IconTurn";
 import { Glide } from "./Glide";
 import { useLookOf, useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
+import { isOn } from "./rail-rows";
 import { Mark } from "./Row";
 import { CollabBranchUnits, FoldHead, SingleWorkerRow, TreeGroupRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
 import { useFinishedHold, type OpenTier } from "./use-finished-hold";
@@ -278,9 +279,8 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     prevTiersRef.current = tiers;
   });
 
-  // Waiting expanded by default (collapsible per task ID); Completed collapsed by default unless no open work exists.
+  // Completed collapsed by default unless no open work exists.
   const hasOpen = running.length + shownAgents.length + waiting.length > 0;
-  const waitOpen = !whole.includes(`wait:${row.id}`);
   const doneOpen = whole.includes(row.id) || !hasOpen;
 
   // Which topics open by themselves (anti-bloat, 5/20/100): every one with work under way while the tree is small, else
@@ -296,6 +296,14 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const setTopic = (topic: MissionRow, open: boolean) => {
     setWhole(`grp-open:${topic.id}`, open);
     setWhole(`grp-shut:${topic.id}`, !open);
+  };
+  // The goal's Waiting fold goes by the same rule: open while the tree is small, else only where it holds the Agent that
+  // has the middle of the page. A press stands.
+  const waitOpen = whole.includes(`wait-open:${row.id}`) || !whole.includes(`wait:${row.id}`)
+    && (small || waiting.some((part) => part.group ? hasFocus(part) : isOn(part, agent)));
+  const setWait = (open: boolean) => {
+    setWhole(`wait-open:${row.id}`, open);
+    setWhole(`wait:${row.id}`, !open);
   };
   // In a topic a fold has a head only where something else stands over it, and then it starts shut.
   const foldsOf = (topic: MissionRow) => {
@@ -336,7 +344,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const hasExpandableBranches = hasWait || hasDone || hasAnyCollabFold || topics.length > 0;
 
   const handleExpandAll = () => {
-    setWhole(`wait:${row.id}`, false);
+    setWait(true);
     if (hasDone) setWhole(row.id, true);
     for (const topic of topics) {
       setTopic(topic, true);
@@ -350,7 +358,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     }
   };
   const handleCollapseAll = () => {
-    if (hasWait) setWhole(`wait:${row.id}`, true);
+    if (hasWait) setWait(false);
     setWhole(row.id, false);
     for (const topic of topics) {
       setTopic(topic, false);
@@ -563,7 +571,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
               className="ut-u mx-2"
             >
               {waitOpen && <span aria-hidden className="ut-head-stem" />}
-              <FoldHead name="wait" state="waits" count={waiting.length} open={waitOpen} anchor onToggle={() => setWhole(`wait:${row.id}`, waitOpen)} />
+              <FoldHead name="wait" state="waits" count={waiting.length} open={waitOpen} anchor onToggle={() => setWait(!waitOpen)} />
             </div>
             {waitOpen && (
               <div data-sheet="wait" data-has-next={hasDone ? "" : undefined} data-task-parts className="ut-sheet mx-2">
