@@ -263,22 +263,41 @@ func (r Registry) Refusal(session Session, name string) error {
 	return Unknown(name)
 }
 
+// live is the manifest Invoke hands the extensions' live dispatch name with: the list's when it carries it, else the
+// session's extension tags. ok says session may call it there; some names never go.
+func (r Registry) live(session Session, name string) (m ToolManifest, ok bool) {
+	entry := r.byName[name]
+	if entry.Domain == "knowledge" || name == "persona_settings" || entry.Domain == "a2a" || entry.Domain == "secrets" ||
+		len(session.ExtensionTags) == 0 {
+		return ToolManifest{}, false
+	}
+	m = extensionManifest(name)
+	m.CapabilitiesTag = session.ExtensionTags
+	if entry.Domain == "extension" {
+		m = entry.ToolManifest // the list's own labels
+	}
+	_, _, ok = session.permits(Entry{ToolManifest: m})
+	return m, ok
+}
+
+// Unlisted is what Invoke does with name, a tool no list carries, on the extensions' live dispatch: the tags the
+// owner's tool policy selects it by there, whether session may call it, and whether only that policy keeps it from it.
+func (r Registry) Unlisted(session Session, name string) (tags []string, callable, disabled bool) {
+	if r.Lists(name) || len(session.ExtensionTags) == 0 {
+		return nil, false, false
+	}
+	m, callable := r.live(session, name)
+	return m.labels(), callable, !callable && session.disabled(Entry{ToolManifest: m})
+}
+
 // Invoke uses the same profile selection as Catalog. Dynamic extensions can resolve
 // a call against their live tool registry, without first fetching their declarations.
 func (r Registry) Invoke(ctx context.Context, session Session, call CallContext, name string, args json.RawMessage, extension, assistant Handler) (proto.ToolResult, error) {
 	entry, allowed := r.Resolve(session, name)
-	reserved := entry.Domain == "knowledge" || name == "persona_settings" || entry.Domain == "a2a" || entry.Domain == "secrets"
-	if !reserved && extension != nil && len(session.ExtensionTags) > 0 {
-		m := extensionManifest(name)
-		m.CapabilitiesTag = session.ExtensionTags
-		if entry.Domain == "extension" {
-			m = entry.ToolManifest // the list's own labels
-		}
-		if _, _, ok := session.permits(Entry{ToolManifest: m}); ok {
-			result, err := extension(ctx, call, name, args)
-			if !errors.Is(err, ErrNotOffered) {
-				return result, err
-			}
+	if _, ok := r.live(session, name); ok && extension != nil {
+		result, err := extension(ctx, call, name, args)
+		if !errors.Is(err, ErrNotOffered) {
+			return result, err
 		}
 	}
 	if !allowed {

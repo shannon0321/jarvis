@@ -230,16 +230,19 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 			return proto.TextResult(i18n.T(i18n.En, "assistant-privacy.tool_denied"), true)
 		}
 	}
-	ctx, err = s.askFirst(ctx, registry, meta, name, args)
-	if err != nil {
-		return proto.TextResult(err.Error(), true)
-	}
 	var own toolreg.Handler
 	switch {
 	case meta.Call.Assistant:
 		own = s.invokeAssistant
 	case role != sessioncap.Supervisor:
-		own = s.invokeGranted // an assistant tool the owner's tool policy gave an Agent
+		own = s.granted(registry, meta) // an assistant tool the owner's tool policy gave an Agent
+	}
+	// An assistant tool passes the owner's tool policy after the ceilings every assistant call passes (Service.Tool and
+	// granted), so that the owner is never asked about a call that is refused anyway.
+	if entry, _ := registry.Resolve(meta.Session, name); own == nil || !slices.Contains(entry.CapabilitiesTag, "assistant") {
+		if err := s.policyGate(ctx, registry, meta, name, args); err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
 	}
 	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
 	return toolreg.Result(result, err)
@@ -261,36 +264,45 @@ func (s *Service) invokeAssistant(ctx context.Context, call toolreg.CallContext,
 	return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: call.MachineID, SessionID: call.SessionID}), nil
 }
 
-// invokeGranted runs an assistant tool the owner's tool policy gave a conversation that is not the assistant's, under
-// the ceilings every assistant call passes.
-func (s *Service) invokeGranted(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-	own := ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID}
-	if err := s.assistantCeilings(ctx, own); err != nil {
-		return proto.ToolResult{}, err
+// granted runs an assistant tool the owner's tool policy gave a conversation that is not the assistant's, under the
+// ceilings every assistant call passes and then the policy.
+func (s *Service) granted(registry toolreg.Registry, meta toolreg.ModelSession) toolreg.Handler {
+	return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+		own := ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID}
+		if err := s.assistantCeilings(ctx, own); err != nil {
+			return proto.ToolResult{}, err
+		}
+		if err := s.policyGate(ctx, registry, meta, name, args); err != nil {
+			return proto.ToolResult{}, err
+		}
+		entry, ok := registry.Builtin(name)
+		if !ok {
+			return proto.ToolResult{}, toolreg.Unknown(name)
+		}
+		return entry.Invoke(s.callerContext(ctx, own), call, args)
 	}
-	entry, ok := s.toolRegistry(nil, nil).Builtin(name)
-	if !ok {
-		return proto.ToolResult{}, toolreg.Unknown(name)
-	}
-	return entry.Invoke(s.callerContext(ctx, own), call, args)
 }
 
-type ownerAskedKey struct{}
-
-// askFirst holds a call the owner's tool policy asks about until they allow it: once, however many entry points it
-// passes (mcpCallRun, then Service.Tool).
-func (s *Service) askFirst(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, name string, args json.RawMessage) (context.Context, error) {
-	if asked, _ := ctx.Value(ownerAskedKey{}).(string); asked == name {
-		return ctx, nil
-	}
-	ctx = context.WithValue(ctx, ownerAskedKey{}, name)
+// policyGate holds a call for the owner's tool policy: it waits for the owner's card when the policy asks about the
+// tool, and refuses a connector's unlisted tool the policy disabled. A call refused anyway passes, to be refused.
+func (s *Service) policyGate(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, name string, args json.RawMessage) error {
 	policy := meta.Session.Policy.(sessioncap.Policy)
-	_, allowed := registry.Resolve(meta.Session, name)
-	// A call refused anyway needs no card. A live extension tool no list carried is asked about by its name.
-	if allowed && policy.Asks(name, registry.Tags(name)) || !registry.Lists(name) && policy.Asks(name, nil) {
-		return ctx, s.toolPolicy.Confirm(ctx, ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}, name, args)
+	tags := registry.Tags(name)
+	if _, allowed := registry.Resolve(meta.Session, name); !allowed {
+		// A tool no list carries runs only when the extensions' live dispatch offers it (connector.Manifest.Unlisted).
+		live, callable, disabled := registry.Unlisted(meta.Session, name)
+		if !callable && !disabled || s.ext == nil || !s.ext.ConnectorTool(name) {
+			return nil
+		}
+		if disabled {
+			return toolreg.Disabled(name)
+		}
+		tags = live
 	}
-	return ctx, nil
+	if !policy.Asks(name, tags) {
+		return nil
+	}
+	return s.toolPolicy.Confirm(ctx, ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}, name, args)
 }
 
 func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {

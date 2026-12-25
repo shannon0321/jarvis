@@ -232,13 +232,16 @@ func TestLater(t *testing.T) {
 // A stored policy that no longer decodes keeps the last that did, and says why once.
 func TestCompiledKeepsTheLastGoodPolicy(t *testing.T) {
 	var c Compiled
-	// Unread since the start: what it restricts is unknown.
-	if p, err := c.Use("", "", errors.New("the store is busy")); p != nil || err == nil || c.Read() {
-		t.Fatalf("first read failed: %+v %v %v", p, err, c.Read())
+	// Unread, or nothing that compiles yet: what the owner restricts is unknown.
+	if p, err := c.Use("", "", errors.New("the store is busy")); p != nil || err == nil || c.Good() {
+		t.Fatalf("first read failed: %+v %v %v", p, err, c.Good())
+	}
+	if p, err := c.Use("d0", `{"version":1,"newer_field":true}`, nil); p != nil || err == nil || c.Good() {
+		t.Fatalf("a first policy that does not compile: %+v %v %v", p, err, c.Good())
 	}
 	good := `{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}`
 	p, err := c.Use("d1", good, nil)
-	if err != nil || p.For(KindWorker) == nil || !c.Read() {
+	if err != nil || p.For(KindWorker) == nil || !c.Good() {
 		t.Fatalf("%+v %v", p, err)
 	}
 	for i := range 2 {
@@ -256,6 +259,29 @@ func TestCompiledKeepsTheLastGoodPolicy(t *testing.T) {
 	// After a clear, a bad one keeps none.
 	if none, err := c.Use("d3", `{`, nil); none != nil || err == nil {
 		t.Fatalf("bad after none: %+v %v", none, err)
+	}
+}
+
+// Shut leaves each kind its floor and nothing else, whatever tool there is.
+func TestShutLeavesOnlyTheFloor(t *testing.T) {
+	shut := Shut()
+	for _, kind := range Kinds {
+		p := Builtin(kind.Role(), []string{"demo_get_item"}).Under(shut.For(kind))
+		for _, name := range floor[kind.Role()] {
+			if !allows(p, name, []string{"worker", "assistant", "tag:write"}, false) {
+				t.Errorf("%s: the floor tool %s is gone", kind, name)
+			}
+		}
+		for _, tags := range [][]string{{"assistant", "knowledge", "worker", "tag:read"}, {"extension:shared", "extension:guest", "tag:write"}} {
+			if allows(p, "demo_get_item", tags, false) {
+				t.Errorf("%s: a tool above the floor runs", kind)
+			}
+		}
+	}
+	// It is a policy like any other: it compiles from its canonical form and says nothing of approval.
+	again, err := ParseToolPolicy(shut.Canonical())
+	if err != nil || string(again.Canonical()) != string(shut.Canonical()) || Builtin(Main, nil).Under(shut.For(KindMain)).Asks("demo", nil) {
+		t.Fatalf("%s %v", shut.Canonical(), err)
 	}
 }
 

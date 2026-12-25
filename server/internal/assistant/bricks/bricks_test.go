@@ -295,6 +295,9 @@ func TestAPausedPolicyIsStillCompared(t *testing.T) {
 	if out := r.set(t, noPolicyDoc); out != approvalops.WaitingText || len(r.cards) != 1 {
 		t.Fatalf("dropping a paused deny was saved at once: %s", out)
 	}
+	if out, _ := r.tool(`{"action":"get","key":"tool_policy"}`); !strings.Contains(out, `"paused":true`) {
+		t.Fatalf("the pause is not told: %s", out)
+	}
 }
 
 // Losing an ask, and a selector that could reach tools added later, are wider.
@@ -325,6 +328,10 @@ func TestDryRunAndWhoMayWrite(t *testing.T) {
 	}
 	if _, found, err := r.store.ExtensionBrick(t.Context(), db.BrickPolicy, policyID); found || err != nil || len(r.cards) != 0 || r.changed != 0 {
 		t.Fatalf("a dry run changed something: %v %v", found, err)
+	}
+	huge := `{"version":1,"roles":{"worker":{"deny":["` + strings.Repeat("a", db.MaxBrickBody) + `"]}}}`
+	if out, isErr := r.tool(`{"action":"set","dry_run":true,"value":` + huge + `}`); !isErr || !strings.Contains(out, "at most 64 KiB") {
+		t.Fatalf("an oversized dry run: %.200s", out)
 	}
 	r.main = false
 	for _, action := range []string{`{"action":"set","value":` + narrow + `}`, `{"action":"export"}`, `{"action":"import"}`} {

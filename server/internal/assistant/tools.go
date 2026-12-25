@@ -178,7 +178,7 @@ func (s *Service) toolResult(ctx context.Context, call ToolCall) proto.ToolResul
 	if !ok || !s.isOwnTool(ctx, call.Name) {
 		return proto.TextResult(registry.Refusal(meta.Session, call.Name).Error(), true)
 	}
-	if ctx, err = s.askFirst(ctx, registry, meta, call.Name, call.Arguments); err != nil {
+	if err := s.policyGate(ctx, registry, meta, call.Name, call.Arguments); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
 	return toolreg.Result(entry.Invoke(s.callerContext(ctx, call), meta.Call, call.Arguments))

@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -289,5 +291,196 @@ func TestToolPolicyReachesTheClient(t *testing.T) {
 		if listed.Name == "machine_exec" {
 			t.Error("the runtime registers a denied tool")
 		}
+	}
+}
+
+// answerOrNoCard runs call and returns its answer, failing on any card it raises.
+func answerOrNoCard(t *testing.T, s *Service, call func() proto.ToolResult) proto.ToolResult {
+	t.Helper()
+	done := make(chan proto.ToolResult, 1)
+	go func() { done <- call() }()
+	waitFor(t, "an answer", func() bool { return len(done) == 1 || len(s.pendingInteractions()) > 0 })
+	if cards := s.pendingInteractions(); len(cards) != 0 {
+		t.Fatalf("a card for a call that is refused anyway: %+v", cards)
+	}
+	return <-done
+}
+
+// onCard waits for call's one card, about tool (any when ""), answers it and returns the call's answer.
+func onCard(t *testing.T, s *Service, tool string, allow bool, call func() proto.ToolResult) proto.ToolResult {
+	t.Helper()
+	done := make(chan proto.ToolResult, 1)
+	go func() { done <- call() }()
+	waitFor(t, "a card", func() bool { return len(s.pendingInteractions()) == 1 })
+	ix := s.pendingInteractions()[0]
+	if tool != "" && ix.ToolName != tool {
+		t.Fatalf("card for %q, want %q", ix.ToolName, tool)
+	}
+	if err := s.resolveApproved(devicewire.WithOwnerAnswer(t.Context()), ix.ID, proto.Resolution{Allow: &allow}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return <-done
+}
+
+// unlistedExt is a connector with one tool that no list carries and that is called by name
+// (connector.Manifest.Unlisted).
+type unlistedExt struct {
+	leanBudgetExt
+	ran int // read after the call's answer
+}
+
+func (*unlistedExt) AgentTools(context.Context, bool) (agents, assistantOnly []proto.Tool) {
+	return nil, nil
+}
+
+func (*unlistedExt) ConnectorTool(name string) bool { return name == "demo_unlisted" }
+
+func (e *unlistedExt) CallTool(_ context.Context, _, _, name string, _ json.RawMessage, _ bool) (proto.ToolResult, bool) {
+	if name != "demo_unlisted" {
+		return proto.ToolResult{}, false
+	}
+	e.ran++
+	return proto.TextResult("ran", false), true
+}
+
+// A connector's unlisted tool is under the owner's tool policy like a listed one: asked about by its tags, refused as
+// disabled when denied, and never asked about where it cannot run.
+func TestToolPolicyHoldsUnlistedTools(t *testing.T) {
+	s, f, tool := policyMain(t)
+	ext := &unlistedExt{}
+	s.SetExtensions(ext)
+	root := startTaskLeader(t, s, f)
+	f.mu.Lock()
+	f.hello.Assistant.WorkMachines = []string{"work-box"}
+	f.mu.Unlock()
+	const asking = `"main":{"ask":["tag:write"]},"supervisor":{"ask":["tag:write"]}`
+	if r := policyReportOf(t, tool(setPolicy(`{"version":1,"roles":{`+asking+`,"worker":{"ask":["tag:extension","demo_typo"]}}}`))); !r.Saved {
+		t.Fatalf("%+v", r)
+	}
+	call := func(machine, session, name string, assistant bool) func() proto.ToolResult {
+		return func() proto.ToolResult {
+			return s.mcpCall(context.Background(), machine, session, name, json.RawMessage(`{}`), assistant)
+		}
+	}
+	for _, caller := range []func() proto.ToolResult{call("server", "conv1", "demo_unlisted", true), call("box", "standalone-worker", "demo_unlisted", false)} {
+		ran := ext.ran
+		if res := onCard(t, s, "demo_unlisted", false, caller); !res.IsError || ext.ran != ran {
+			t.Fatalf("denied on the card: %+v, ran %d", res, ext.ran-ran)
+		}
+		if res := onCard(t, s, "demo_unlisted", true, caller); res.IsError || ext.ran != ran+1 {
+			t.Fatalf("allowed on the card: %+v, ran %d", res, ext.ran-ran)
+		}
+	}
+	ran := ext.ran
+	for _, tc := range []struct {
+		call func() proto.ToolResult
+		want string
+	}{
+		// A name nothing offers, a supervisor without extension tools, a work computer.
+		{call("box", "standalone-worker", "demo_typo", false), "unknown tool demo_typo"},
+		{call("box", root.Agents[0].SessionID, "demo_unlisted", false), "unknown tool demo_unlisted"},
+		{call("work-box", "standalone-worker", "demo_unlisted", false), i18n.T(i18n.En, "assistant-privacy.tool_denied")},
+	} {
+		if res := answerOrNoCard(t, s, tc.call); !res.IsError || res.Content[0].Text != tc.want {
+			t.Fatalf("got %+v, want %q", res, tc.want)
+		}
+	}
+	if r := policyReportOf(t, tool(setPolicy(`{"version":1,"roles":{`+asking+`,"worker":{"ask":["tag:extension","demo_typo"],"deny":["tag:write"]}}}`))); !r.Saved {
+		t.Fatalf("%+v", r)
+	}
+	if res := answerOrNoCard(t, s, call("box", "standalone-worker", "demo_unlisted", false)); res.Content[0].Text != "demo_unlisted is disabled by the owner's tool policy" || ext.ran != ran {
+		t.Fatalf("a denied unlisted tool: %+v", res)
+	}
+}
+
+// The owner is asked only about a call the ceilings every assistant call passes let through, whichever way it goes.
+func TestToolPolicyAsksOnlyPastTheCeilings(t *testing.T) {
+	s, _, tool := policyMain(t)
+	res := onCard(t, s, "persona_settings", true, func() proto.ToolResult {
+		return tool(setPolicy(`{"version":1,"roles":{"main":{"ask":["task_plan"]},"worker":{"allow":["task_plan"],"ask":["task_plan"]}}}`))
+	})
+	if res.IsError {
+		t.Fatalf("%+v", res)
+	}
+	putGuard(t, s, DispatchGuard{Enabled: true, Targets: []DispatchGuardTarget{
+		{MachineID: "server", SessionID: "conv1", Deny: []string{"task_plan"}},
+		{MachineID: "box", SessionID: "standalone-worker", Deny: []string{"task_plan"}},
+	}})
+	for _, tc := range []struct {
+		machine, session string
+		assistant        bool
+	}{{"server", "conv1", true}, {"box", "standalone-worker", false}} {
+		res := answerOrNoCard(t, s, func() proto.ToolResult {
+			return s.mcpCall(context.Background(), tc.machine, tc.session, "task_plan", json.RawMessage(`{}`), tc.assistant)
+		})
+		if !res.IsError || !strings.Contains(res.Content[0].Text, dispatchGuardRefusalText) {
+			t.Fatalf("%s: %+v", tc.session, res)
+		}
+	}
+}
+
+// A stored policy that cannot be applied, met at the start, leaves only the floor, and the main conversation repairs
+// it on the owner's card. Met later, the last good one stays.
+func TestAToolPolicyThatCannotBeAppliedLeavesOnlyTheFloor(t *testing.T) {
+	const kept = `{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}`
+	const tamper = `UPDATE extension_bricks SET body = '{"version":1,"roles":{}}'`
+	for name, broken := range map[string][]string{
+		"changed under its digest": {kept, tamper},
+		"a newer build's":          {`{"version":1,"newer_field":true}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			database := todoTestDB(t)
+			if _, err := database.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", broken[0], 0); err != nil {
+				t.Fatal(err)
+			}
+			for _, change := range broken[1:] {
+				if _, err := database.Exec(ctx, change); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, f := newQuietServiceOn(t, database)
+			f.mu.Lock()
+			f.hello.Locale = "en"
+			f.mu.Unlock()
+			tool := func(args string) proto.ToolResult {
+				return s.mcpCall(context.Background(), "server", "conv1", "persona_settings", json.RawMessage(args), true)
+			}
+			listed := func(machine, session string, assistant bool) []string {
+				return guardNamesOf(s.sessionMCPTools(ctx, machine, session, assistant, false))
+			}
+			if main, worker := listed("server", "conv1", true), listed("box", "w1", false); !slices.Equal(main, []string{"persona_settings"}) ||
+				!slices.Equal(worker, []string{"report_to_supervisor"}) {
+				t.Fatalf("at the start: main %v, worker %v", main, worker)
+			}
+			if res := s.mcpCall(ctx, "box", "w1", "a2a_create", json.RawMessage(`{}`), false); res.Content[0].Text != "a2a_create is disabled by the owner's tool policy" {
+				t.Fatalf("%+v", res)
+			}
+			if out := tool(`{"action":"get","key":"tool_policy"}`).Content[0].Text; !strings.Contains(out, `"error"`) ||
+				!strings.Contains(out, `"in_force":{"version":1,"roles":{"assistant":{"deny":["tag:read","tag:write"]}`) {
+				t.Fatalf("get does not say what applies: %s", out)
+			}
+			if res := onCard(t, s, "persona_settings", true, func() proto.ToolResult { return tool(setPolicy(kept)) }); res.IsError {
+				t.Fatalf("repair: %+v", res)
+			}
+			repaired := func(when string) {
+				t.Helper()
+				if worker := listed("box", "w1", false); slices.Contains(worker, "a2a_create") || !slices.Contains(worker, "a2a_read") {
+					t.Fatalf("%s: worker %v", when, worker)
+				}
+			}
+			repaired("after the repair")
+			if _, err := database.Exec(ctx, tamper); err != nil {
+				t.Fatal(err)
+			}
+			repaired("tampered again")
+			// Setting what is in force saves it again, and needs no card.
+			if r := policyReportOf(t, answerOrNoCard(t, s, func() proto.ToolResult { return tool(setPolicy(kept)) })); !r.Saved {
+				t.Fatalf("%+v", r)
+			}
+			if out := tool(`{"action":"get","key":"tool_policy"}`).Content[0].Text; strings.Contains(out, `"error"`) || !strings.Contains(out, `"activation_state":"active"`) {
+				t.Fatalf("after saving it again: %s", out)
+			}
+		})
 	}
 }

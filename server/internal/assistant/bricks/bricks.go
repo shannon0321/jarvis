@@ -221,11 +221,14 @@ func (d *Domain) InForce(ctx context.Context) (body, digest string, revision int
 
 type state struct {
 	State    string          `json:"activation_state"`
+	Paused   bool            `json:"paused,omitempty"` // apart from the state: in force neither way
 	Revision int64           `json:"revision,omitempty"`
 	Digest   string          `json:"digest,omitempty"`
 	Policy   json.RawMessage `json:"policy,omitempty"`
 	Pending  *pending        `json:"pending,omitempty"`
 	Error    string          `json:"error,omitempty"`
+	// InForce is what applies when it is not the stored policy.
+	InForce json.RawMessage `json:"in_force,omitempty"`
 }
 
 type pending struct {
@@ -238,11 +241,16 @@ func (d *Domain) state(ctx context.Context) (state, error) {
 	if err != nil {
 		return state{}, err
 	}
-	s := state{State: b.State(d.held(b.PendingCardID)), Revision: b.Revision}
+	s := state{State: b.State(d.held(b.PendingCardID)), Paused: b.Paused, Revision: b.Revision}
 	if b.Body != "" {
 		s.Digest, s.Policy = b.Digest, json.RawMessage(b.Body)
 		if _, err := d.deps.Policy.Check(s.Policy); err != nil {
-			s.Error = err.Error() + " (the last policy that could be applied stays)"
+			s.Error = err.Error()
+		} else if !b.Approved() {
+			s.Error = "the stored policy is not the approved one"
+		}
+		if current := d.deps.Policy.Current(ctx); current != "" && current != b.Body {
+			s.InForce = json.RawMessage(current)
 		}
 	}
 	if b.PendingDigest != "" {
@@ -256,7 +264,7 @@ func (d *Domain) list(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.Policy, s.Pending = nil, nil
+	s.Policy, s.Pending, s.InForce = nil, nil, nil
 	return marshal(s), nil
 }
 
@@ -288,12 +296,16 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 	if err != nil {
 		return "", err
 	}
+	if len(body) > db.MaxBrickBody {
+		return "", db.ErrBrickTooLarge // a dry run says so too
+	}
 	st, brick, _, err := d.brick(ctx)
 	if err != nil {
 		return "", err
 	}
 	before := d.base(ctx, brick)
-	if body == before {
+	// Setting what is in force changes nothing, unless the stored row is not that: then it is saved again.
+	if body == before && (brick.Body == "" || brick.Approved()) {
 		if brick.PendingDigest == "" || dryRun {
 			return receipt(report{Unchanged: true, DryRun: dryRun}), nil
 		}

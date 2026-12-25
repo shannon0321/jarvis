@@ -41,17 +41,21 @@ func (s *Service) withToolLoading(ctx context.Context, registry toolreg.Registry
 }
 
 // ownerPolicy is the owner's tool policy in force and its revision (0: none). A stored one that cannot be applied
-// keeps the last that could; one never read since the start is an error, so nothing runs unrestricted meanwhile.
+// keeps the last that could. With none known since the start, such a one leaves only the floor, and a store that cannot
+// be read is the caller's error: nothing runs unrestricted meanwhile.
 func (s *Service) ownerPolicy(ctx context.Context) (*sessioncap.ToolPolicy, int64, error) {
 	body, digest, revision, err := s.toolPolicy.InForce(ctx)
 	policy, trouble := s.policies.Use(digest, body, err)
 	if trouble != nil {
 		s.logf("tool_policy: %v", trouble)
 	}
-	if errors.Is(err, bricks.ErrUnread) && !s.policies.Read() {
+	switch {
+	case s.policies.Good():
+		return policy, revision, nil
+	case errors.Is(err, bricks.ErrUnread):
 		return nil, 0, err
 	}
-	return policy, revision, nil
+	return sessioncap.Shut(), revision, nil
 }
 
 // newToolPolicy is persona_settings' tool_policy, its cards raised like any other of the manager's.

@@ -267,41 +267,50 @@ func (k *KindPolicy) Approval(name string, tags []string) string {
 	return ""
 }
 
-// Compiled keeps the policy last compiled from the store: one that no longer decodes keeps the last that did, else
-// none.
+// Shut is what applies when a stored policy cannot be and none before it is known: every kind of conversation keeps
+// only its floor, so nothing runs unrestricted and the owner can still repair it from the main chat.
+func Shut() *ToolPolicy {
+	p := &ToolPolicy{Version: 1, Roles: map[Kind]*KindPolicy{}}
+	for _, kind := range Kinds {
+		p.Roles[kind] = &KindPolicy{Deny: []string{"tag:read", "tag:write"}} // every tool has one of the two
+	}
+	return p
+}
+
+// Compiled keeps the policy last compiled from the store: one that no longer decodes keeps the last that did.
 type Compiled struct {
 	mu     sync.Mutex
 	digest string
 	policy *ToolPolicy
+	good   bool // policy is the store's answer: compiled, or its word that there is none
 	failed string
-	read   bool // the store has answered once
 }
 
-// Read says whether the store has ever answered: before that, what is in force is unknown.
-func (c *Compiled) Read() bool {
+// Good says whether the store has ever answered with a policy that compiles, or that there is none: before that, what
+// the owner restricts is unknown.
+func (c *Compiled) Good() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.read
+	return c.good
 }
 
-// Use compiles body, named by its digest ("" for no policy); unread is why the store could not say what is in force.
-// The error is trouble not yet reported; the policy is the one to apply.
-func (c *Compiled) Use(digest, body string, unread error) (*ToolPolicy, error) {
+// Use compiles body, named by its digest ("" for no policy); broken is why the store could not say what is in force,
+// or keeps what may not be applied. The error is trouble not yet reported; the policy is the last good one.
+func (c *Compiled) Use(digest, body string, broken error) (*ToolPolicy, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.read = c.read || unread == nil
-	err := unread
+	err := broken
 	switch {
 	case err != nil:
 	case body == "":
-		c.digest, c.policy, c.failed = "", nil, ""
+		c.digest, c.policy, c.good, c.failed = "", nil, true, ""
 		return nil, nil
 	case digest == c.digest:
 		return c.policy, nil
 	default:
 		var p ToolPolicy
 		if p, err = ParseToolPolicy([]byte(body)); err == nil {
-			c.digest, c.policy, c.failed = digest, &p, ""
+			c.digest, c.policy, c.good, c.failed = digest, &p, true, ""
 			return c.policy, nil
 		}
 	}
