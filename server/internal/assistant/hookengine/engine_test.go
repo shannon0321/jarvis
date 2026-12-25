@@ -42,7 +42,8 @@ func TestManagerRulesApplyAtOrchestrationBoundaries(t *testing.T) {
 	}
 	e := New(Dependencies{Home: home})
 	session := hookwire.SessionContext{TodoID: "one"}
-	if r := e.Check(t.Context(), hookwire.TaskPlanned, session, map[string]any{}); r.Action != hookwire.Deny || r.Err().Error() != "criteria required" {
+	if r := e.Check(t.Context(), hookwire.TaskPlanned, session, map[string]any{}); r.Action != hookwire.Deny ||
+		r.Err().Error() != "hook plan (the owner's rule) refused this call: criteria required. Do not retry it unchanged." {
 		t.Fatalf("planning: %+v", r)
 	}
 	if _, r := e.Signal(t.Context(), session, "report.progress", "ongoing", nil); r.Action != hookwire.Suppress {

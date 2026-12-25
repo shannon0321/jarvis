@@ -122,7 +122,8 @@ func TestCodexApprovalsPassThroughTheHooks(t *testing.T) {
 		{"id":"secret","event":"PreToolCall","match":{"tool_names":["apply_patch"],"path_globs":["**/secret.txt"]},"handler":{"type":"declarative","action":"ask_owner","reason":"secrets"}},
 		{"id":"no-wipe","event":"PreToolCall","match":{"tool_names":["mcp__demo__wipe"]},"handler":{"type":"declarative","action":"deny","reason":"no wiping"}},
 		{"id":"rewrite","event":"PreToolCall","match":{"command_regex":"^token"},"handler":{"type":"declarative","action":"transform_payload","transform_payload":{"tool_name":"Bash","raw_tool_name":"exec_command","tool_kind":"execute","tool_input":{"command":"redacted"}}}},
-		{"id":"no-card","event":"InteractionRequested","match":{"tool_names":["Bash"]},"handler":{"type":"declarative","action":"deny","reason":"no cards"}}`)
+		{"id":"no-card","event":"InteractionRequested","match":{"tool_names":["Bash"]},"handler":{"type":"declarative","action":"deny","reason":"no cards"}},
+		{"id":"lead-make","event":"PreToolCall","match":{"tool_names":["Bash"],"command_regex":"^make "},"handler":{"type":"declarative","action":"ask_supervisor","reason":"check"}}`)
 	p, c, f := newFakeCodex(t, n, cwd)
 	p.id = testThread
 	c.threadID, c.turnID = testThread, "turn-1"
@@ -184,6 +185,11 @@ func TestCodexApprovalsPassThroughTheHooks(t *testing.T) {
 	before := len(fh.interactions())
 	if d := command(7, "go vet"); d != "decline" || len(fh.interactions()) != before {
 		t.Fatalf("a refused card: %s, asked %d", d, len(fh.interactions())-before)
+	}
+
+	// A supervisor's yes on the hook's card is not the owner's: Codex's own card still meets the owner's rule for cards.
+	if d := command(8, "make all"); d != "decline" || len(fh.interactions()) != before+1 || fh.interactions()[before].HookRoute != "ask_supervisor" {
+		t.Fatalf("a supervisor's yes: %s, asked %d", d, len(fh.interactions())-before)
 	}
 }
 

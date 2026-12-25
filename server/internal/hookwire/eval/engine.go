@@ -591,9 +591,13 @@ func (t *turns) keep(session string) bool {
 	return t.kept[session] <= hookwire.ContinueLimit
 }
 
+// rank says which of the gates' answers stands. A question for the owner is above one for a supervisor: a rule that asks an
+// Agent must not take the owner's question away.
 func rank(action hookwire.Action) int {
 	switch action {
-	case hookwire.AskOwner, hookwire.AskSupervisor:
+	case hookwire.AskOwner:
+		return 6
+	case hookwire.AskSupervisor:
 		return 5
 	case hookwire.ContinueTurn, hookwire.Suppress:
 		return 4

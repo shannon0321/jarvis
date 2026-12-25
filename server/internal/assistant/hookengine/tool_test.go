@@ -161,7 +161,8 @@ func TestTheToolGate(t *testing.T) {
 	if !e.Judges(call("agent_archive")) || e.Judges(call("agents_list")) {
 		t.Fatal("Judges")
 	}
-	if _, err := e.BeforeTool(t.Context(), call("agent_archive"), allowed); err == nil || err.Error() != "kept" {
+	if _, err := e.BeforeTool(t.Context(), call("agent_archive"), allowed); err == nil ||
+		err.Error() != "hook deny (the owner's rule) refused this call: kept. Do not retry it unchanged." {
 		t.Fatalf("deny: %v", err)
 	}
 	if _, err := e.BeforeTool(t.Context(), call("agent_send"), refused); err == nil || err.Error() != "not today" {

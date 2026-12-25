@@ -3,7 +3,6 @@ package hookengine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 
@@ -78,10 +77,10 @@ func (e *Engine) BeforeTool(ctx context.Context, call ToolCall, ask Ask) (Verdic
 	}
 	switch result.Action {
 	case hookwire.Deny:
-		return v, errors.New(Result{result}.HookReason())
+		return v, Result{result}.Err()
 	case hookwire.AskOwner, hookwire.AskSupervisor:
 		if ask == nil {
-			return v, errors.New(Result{result}.HookReason())
+			return v, Result{result}.Err()
 		}
 		if err := ask(ctx, result.Action, result.RuleID, Result{result}.HookReason(), v.Args); err != nil {
 			return v, err

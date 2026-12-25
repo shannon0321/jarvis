@@ -27,6 +27,7 @@ const (
 	whyContinues      = "keeps_turns_going"
 	whySuppresses     = "hides_reports"
 	whyWeakens        = "weakens_a_guard"
+	whyCutsOff        = "comes_between_the_owner_and_agents"
 )
 
 // pendingRule is one change of a stored rule, with what it is weighed against.
@@ -70,7 +71,7 @@ func restricts(r hookwire.RuleConfig) bool {
 }
 
 // grants is what the rule does beyond refusing and asking: running, sending or saying something the owner has not let
-// run, be sent or be said.
+// run, be sent or be said, or refusing where that takes the owner's say.
 func grants(r hookwire.RuleConfig) []string {
 	if r.Off() {
 		return nil
@@ -95,6 +96,15 @@ func grants(r hookwire.RuleConfig) []string {
 	}
 	if len(h.InjectContext) > 0 || len(h.EmitMessages) > 0 || h.Action == hookwire.InjectContext || h.Action == hookwire.EmitMessages {
 		out = append(out, whyAddsContext)
+	}
+	// An escalation cannot be asked about, so a question for the owner refuses it like a deny.
+	if h.Action == hookwire.Deny || h.Action == hookwire.AskSupervisor || h.Action == hookwire.AskOwner && r.Event == hookwire.OwnerEscalated {
+		switch r.Event {
+		case hookwire.TurnEnd: // a refused stop keeps the turn going
+			out = append(out, whyContinues)
+		case hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.OwnerEscalated:
+			out = append(out, whyCutsOff)
+		}
 	}
 	return out
 }

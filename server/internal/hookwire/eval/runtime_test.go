@@ -126,6 +126,22 @@ func run(t *testing.T, e *Engine, in hookwire.Invocation) Result {
 	return got
 }
 
+// A question for the owner stands over one for a supervisor, whichever rule asks first.
+func TestAQuestionForTheOwnerStandsOverOneForASupervisor(t *testing.T) {
+	t.Parallel()
+	lead := stored(t, `{"id":"lead","event":"PreToolCall","priority":-1,"handler":{"type":"declarative","action":"ask_supervisor"}}`)
+	mine := stored(t, `{"id":"mine","event":"PreToolCall","handler":{"type":"declarative","action":"ask_owner"}}`)
+	undecided := stored(t, `{"id":"check","event":"PreToolCall","handler":{"type":"command","command":["x"],"failure_policy":"ask_owner"}}`)
+	for _, owners := range []Stored{mine, undecided} {
+		m := &memory{}
+		m.set(lead, owners)
+		e := New(Dependencies{Store: m, Commands: &commands{answer: exits(1)}})
+		if got := run(t, e, toolCall("Bash")); got.Action != hookwire.AskOwner || got.RuleID != owners.Rule.ID {
+			t.Errorf("%s: %s by %s", owners.Rule.ID, got.Action, got.RuleID)
+		}
+	}
+}
+
 // A rule with a match key or a mode nobody knows is off, never read as matching everything; the file's other rules
 // stay.
 func TestARuleItCannotReadAsWrittenIsOff(t *testing.T) {

@@ -406,4 +406,21 @@ func TestHookEffects(t *testing.T) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	// Where a refusal takes the owner's say, or keeps a turn going, it waits on the owner.
+	for added, want := range map[string][]string{
+		"PreToolCall ask_supervisor":     nil,
+		"InteractionRequested ask_owner": nil,
+		"InteractionRequested deny":      {whyCutsOff},
+		"UserInputSubmit ask_supervisor": {whyCutsOff},
+		"OwnerEscalated ask_owner":       {whyCutsOff},
+		"TurnEnd deny":                   {whyContinues},
+		"TurnEnd ask_owner":              nil,
+		"TaskReviewed deny":              nil,
+	} {
+		event, action, _ := strings.Cut(added, " ")
+		r, err := eval.CheckRule(json.RawMessage(`{"id":"a","event":"` + event + `","handler":{"type":"declarative","action":"` + action + `"}}`))
+		if got := whyExpands(nil, &r); err != nil || !slices.Equal(got, want) {
+			t.Errorf("add %s: %v %v, want %v", added, got, err, want)
+		}
+	}
 }

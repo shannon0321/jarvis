@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
@@ -206,10 +208,11 @@ func (r Result) HookReason() string {
 	return r.RuleID
 }
 
+// Err refuses what the rules deny, or ask about where nobody can be asked; nil otherwise.
 func (r Result) Err() error {
 	switch r.Action {
 	case hookwire.Deny, hookwire.AskOwner, hookwire.AskSupervisor:
-		return errors.New(r.HookReason())
+		return Refusal(r.RuleID, "refused this call", r.HookReason())
 	default:
 		return nil
 	}
@@ -232,6 +235,18 @@ func (e *Engine) dispatch(ctx context.Context, event hookwire.Event, session hoo
 		return failed(err)
 	}
 	return Result{result}
+}
+
+// Refusal is what an Agent reads when a rule refused or held its call: that a rule of the owner's did it (did) and
+// why, so it does not send the same again. With no rule, the hooks themselves failed and why says it all.
+func Refusal(rule, did, why string) error {
+	if rule == "" {
+		return errors.New(why)
+	}
+	if why = strings.TrimRight(why, ". "); why != "" && why != rule {
+		did += ": " + why
+	}
+	return fmt.Errorf("hook %s (the owner's rule) %s. Do not retry it unchanged.", rule, did)
 }
 
 // failed refuses what could not be put to the hooks.

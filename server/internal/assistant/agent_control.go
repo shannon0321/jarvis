@@ -811,7 +811,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	info := hookwire.SessionContext{MachineID: machine, SessionID: session, Role: "worker", TodoID: s.activeTodoOf(machine, session)}
 	evidence := hookengine.ReportEvidence(a.Evidence)
 	if signal, result := s.lifecycleHooks.Signal(ctx, info, "report."+a.Kind, text, evidence); result.Action == hookwire.Suppress {
-		return result.HookReason(), nil
+		return hookengine.Refusal(result.RuleID, "held this report back", result.HookReason()).Error(), nil
 	} else if err := result.Err(); err != nil {
 		return "", err
 	} else {

@@ -188,7 +188,8 @@ func TestAPersonaToolCallMeetsItsHooksOnce(t *testing.T) {
 		`{"action":"set","key":"hooks","value":{"id":"no-writes","event":"PreToolCall","match":{"tool_names":["demo_write_item"]},"handler":{"type":"declarative","action":"deny","reason":"read only"}}}`), true); res.IsError {
 		t.Fatal(res.Content[0].Text)
 	}
-	if res := managerRuns("box", "worker01", "demo_write_item", false); !res.IsError || res.Content[0].Text != "read only" || len(ext.calls) != 1 {
+	if res := managerRuns("box", "worker01", "demo_write_item", false); !res.IsError || res.Content[0].Text != "hook no-writes (the owner's rule) refused this call: read only. Do not retry it unchanged." ||
+		len(ext.calls) != 1 {
 		t.Fatalf("a denied connector call: %+v, calls %v", res, ext.calls)
 	}
 	// The floor is the owner's way back: no rule holds it, and observers still see it.
@@ -287,4 +288,33 @@ func TestHookCommandsRunOnlyInFoldersHere(t *testing.T) {
 			t.Errorf("%q: %q, want %q", machine, got, want)
 		}
 	}
+}
+
+// A refused or held Persona call says which rule of the owner's did it, and not to send the same again.
+func TestARefusedPersonaCallSaysWhichRuleDidIt(t *testing.T) {
+	s := managerWithNodes(t)
+	call := func(name, args string) proto.ToolResult {
+		return s.mcpCall(t.Context(), "server", "conv1", name, json.RawMessage(args), true)
+	}
+	if res := call("persona_settings", `{"action":"set","key":"hooks","value":{"version":1,"hooks":[
+		{"id":"no-lists","event":"PreToolCall","match":{"tool_names":["agents_list"]},"handler":{"type":"declarative","action":"deny"}},
+		{"id":"ask-work","event":"PreToolCall","match":{"tool_names":["todo_create"]},"handler":{"type":"declarative","action":"ask_owner","reason":"sure?"}}]}}`); res.IsError {
+		t.Fatal(res.Content[0].Text)
+	}
+	says := func(res proto.ToolResult, want string) {
+		t.Helper()
+		if !res.IsError || res.Content[0].Text != want {
+			t.Errorf("%q, want %q", res.Content[0].Text, want)
+		}
+	}
+	says(call("agents_list", `{}`), "hook no-lists (the owner's rule) refused this call. Do not retry it unchanged.")
+	held := make(chan proto.ToolResult, 1)
+	go func() { held <- call("todo_create", `{"title":"Demo"}`) }()
+	waitFor(t, "the card", func() bool { return len(s.pendingInteractions()) == 1 })
+	no := false
+	answer := proto.Resolution{Allow: &no, Message: "not now."}
+	if err := s.resolveApproved(devicewire.WithOwnerAnswer(t.Context()), s.pendingInteractions()[0].ID, answer, nil); err != nil {
+		t.Fatal(err)
+	}
+	says(<-held, "hook ask-work (the owner's rule) held this call and it was not allowed: not now. Do not retry it unchanged.")
 }

@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -235,9 +233,9 @@ func (s *Service) askHook(meta toolreg.ModelSession, name string) hookengine.Ask
 			HookRoute: string(action)})
 		switch {
 		case err != nil:
-			return fmt.Errorf("hook %s: nobody could be asked about %s, so it did not run: %w", rule, name, err)
+			return hookengine.Refusal(rule, "held this call and nobody could be asked, so it did not run", err.Error())
 		case !r.Allowed() || action == hookwire.AskOwner && !r.UserAllowed():
-			return errors.New(cmp.Or(r.Message, reason, rule))
+			return hookengine.Refusal(rule, "held this call and it was not allowed", cmp.Or(r.Message, reason))
 		}
 		return nil
 	}

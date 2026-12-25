@@ -49,7 +49,7 @@ Use `key: "launchers"` on a direct owner request. `list` or `get` returns the ma
 
 ## Lifecycle hooks
 
-`hooks` are rules run at lifecycle events: they deny or ask about a tool call, run a command or post to a webhook. `describe` it first. `set` takes one rule or `{"version":1,"hooks":[…]}`; `remove` takes its `id`. `dry_run: true` with an `invocation` shows which rules would match it, and runs nothing. A change that only adds a refusal or a question saves at once; one that runs, sends, rewrites, adds model text or weakens a guard waits on the owner's card. A rule that keeps failing is paused (a closed one still refuses): change it or remove it, or set one the manager paused again to resume it.
+`hooks` are rules run at lifecycle events: they deny or ask about a tool call, run a command or post to a webhook. `describe` it first. `set` takes one rule or `{"version":1,"hooks":[…]}`; `remove` takes its `id`. `dry_run: true` with an `invocation` shows which rules would match it, and runs nothing. A change that only adds a refusal or a question saves at once; one that runs, sends, rewrites, adds model text, keeps a turn going, weakens a guard, or stands between the owner and an Agent (their messages, cards and escalations) waits on the owner's card. A rule that keeps failing is paused (a closed one still refuses): change it or remove it, or set one the manager paused again to resume it.
 
 ## Standing authorizations
 

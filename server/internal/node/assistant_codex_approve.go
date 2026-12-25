@@ -211,7 +211,7 @@ func (c *codexConn) askPhone(ctx context.Context, ix proto.Interaction, accept, 
 // What the PreToolCall hooks decided of an app-server approval; "" leaves it to the ordinary approval.
 const (
 	hookDenied  = "deny"
-	hookAllowed = "allow" // the owner or the supervisor allowed it on the hook's card
+	hookAllowed = "allow" // the owner allowed it on the hook's card
 )
 
 // toolHooks puts an app-server approval of a tool call to the user's PreToolCall rules and the config gate, whatever
@@ -247,7 +247,10 @@ func (c *codexConn) toolHooks(ctx context.Context, ix proto.Interaction, cwd, na
 		if err := n.approveHook(ctx, card, result); err != nil {
 			return hookDenied, err.Error()
 		}
-		return hookAllowed, ""
+		// A supervisor's yes is not the owner's: Codex's own card is still asked, past the owner's rules for cards.
+		if result.Action == hookwire.AskOwner {
+			return hookAllowed, ""
+		}
 	}
 	return "", ""
 }
