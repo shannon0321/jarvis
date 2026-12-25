@@ -93,7 +93,9 @@
           "description": "absolute paths of files to hand over"
         }
       }
-    }
+    },
+    "core_rank": 1,
+    "exposure": "eager"
   },
   {
     "name": "watch_register",
@@ -194,7 +196,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_list",
@@ -204,7 +207,8 @@
       "properties": {},
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_cancel",
@@ -221,7 +225,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_acquire",
@@ -257,7 +262,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_renew",
@@ -274,7 +280,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_release",
@@ -291,7 +298,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_list",
@@ -305,7 +313,8 @@
       },
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "decision_get",
@@ -323,7 +332,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "decision_complete",
@@ -377,7 +387,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "a2a_sessions",
@@ -420,7 +431,8 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "a2a_read",
@@ -462,7 +474,8 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "a2a_create",
@@ -531,7 +544,8 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "a2a_send",
@@ -600,6 +614,7 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   }
 ]

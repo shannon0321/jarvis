@@ -3920,8 +3920,8 @@ export interface ConnectorTool {
    */
   shell?: string[];
   /**
-   * Set by Persona itself on an assistant conversation's tool list: a rarely used tool is sent by name only and
-   * loaded with tool search when needed (#7317). A connector does not need to send it; the manager sets it on every
+   * Set by Persona itself on a conversation's tool list: the tool is not declared up front; it is found through
+   * persona_call, or with tool search (#7317). A connector does not need to send it; the manager sets it on every
    * list whatever a connector sent.
    */
   defer_loading?: boolean;
@@ -3932,18 +3932,24 @@ export interface ConnectorTool {
    */
   work_guide_tool?: boolean;
   /**
-   * Set by Persona itself on an assistant conversation's tool list: the tool's place among the ones such
-   * conversations call most, from 1 for the most called; absent for any other. A runtime that can declare only so
+   * Set by Persona itself on a conversation's tool list: the tool's place, from 1, among the ones declared up front
+   * to that kind of conversation, its role's floor first; absent for any other. A runtime that can declare only so
    * many tools (Antigravity's) declares these first, in this order. A connector does not need to send it; the manager
    * sets it on every list whatever a connector sent.
    */
   core_rank?: number;
   /**
-   * Set by Persona itself on an assistant conversation's tool list while assistant.load_all_tools is on, on every
-   * tool without a core_rank: a runtime that can declare only so many tools declares these after the core ones, while
-   * they fit. A connector does not need to send it; the manager sets it on every list whatever a connector sent.
+   * Set by Persona itself while assistant.load_all_tools is on, on every tool declared up front only because of it: a
+   * runtime that can declare only so many tools declares these after the others, while they fit. A connector does not
+   * need to send it; the manager sets it on every list whatever a connector sent.
    */
   fill?: boolean;
+  /**
+   * Set by Persona itself: how the tool is disclosed, eager (declared up front, with its core_rank) or lazy (behind
+   * persona_call), as defer_loading says too. A connector does not need to send it; the manager sets it on every list
+   * whatever a connector sent.
+   */
+  exposure?: string;
 }
 
 /**

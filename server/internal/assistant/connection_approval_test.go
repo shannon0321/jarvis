@@ -70,7 +70,7 @@ func TestConnectionNeedsNativeDecisionBeforeClaim(t *testing.T) {
 	}
 }
 
-// Only Main's persona_settings declares connections, and Main loads it up front (toolpriority.MainOnly); any other
+// Only Main's persona_settings declares connections, and Main loads it up front (its floor, sessioncap); any other
 // conversation's stays behind persona_call.
 func TestConnectionDeclarationIsMainOnlyAndLoadsUpFrontForMain(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))

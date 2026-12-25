@@ -503,13 +503,8 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 	profile := sessioncap.SupervisorProfile()
 	if s.knowledge.Mounted() {
 		profile.AllowTools = append(profile.AllowTools, prompts.KnowledgeTools...)
-		for _, name := range prompts.KnowledgeTools {
-			if prompts.KnowledgeEager(name) {
-				profile.EagerTools = append(profile.EagerTools, name)
-			}
-		}
 	}
-	return profile.Tools()
+	return s.withToolLoading(ctx, profile.Tools(), sessioncap.Supervisor, sessioncap.KindSupervisor)
 }
 
 // ---- supervision messages ----

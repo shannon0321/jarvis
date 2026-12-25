@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestAgyDeclarationsProjectNestedEnumsAndReservePersonaCall(t *testing.T) {
 		rank:        1,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"ready":{"type":"boolean","enum":[true,false]},"mode":{"type":"string","enum":["plan","edit"]}},"required":["mode"]}`),
 	}
-	got, exposed := agyDeclarations([]declaration{core}, true)
+	got, exposed := agyDeclarations([]declaration{core}, true, true, nil)
 	if len(got) != 2 || !exposed || !reflect.DeepEqual(got[1], agyDeclaration(progressiveDeclaration())) {
 		t.Fatalf("canonical gateway missing from %d declarations", len(got))
 	}
@@ -43,11 +42,11 @@ func TestAgyEnforcesTheBudgetEvenWithoutRanks(t *testing.T) {
 	for i := range 6 {
 		tools = append(tools, declaration{Name: fmt.Sprintf("example_%d", i), Description: "An example tool.", InputSchema: input})
 	}
-	small, exposed := agyDeclarations(tools[:2], false)
+	small, exposed := agyDeclarations(tools[:2], false, false, nil)
 	if exposed || len(small) != 2 {
 		t.Fatal("a worker whose tools fit received a gateway")
 	}
-	got, exposed := agyDeclarations(tools, false)
+	got, exposed := agyDeclarations(tools, false, false, nil)
 	body, err := json.Marshal(got)
 	if err != nil || len(body) > toolpriority.AgyDeclareBytes || !exposed || len(got) != 4 || got[3].Name != "persona_call" {
 		t.Fatalf("overflow produced %d bytes and %d declarations (gateway %v, error %v)", len(body), len(got), exposed, err)
@@ -91,8 +90,9 @@ func TestAgyKeepsExplicitlyLoadedWorkflowToolsTyped(t *testing.T) {
 		})
 	}
 	got, exposed := (&progressiveCatalog{}).declarations(snapshot, true)
-	// task_plan is a core task tool and goes first, then the essential todo_update, then the ranked todo_create and
-	// machine_exec ahead of the unranked tool; oversized_core cannot fit even cut short, so it is deferred and named.
+	// A list of an older Manager, which ranks nothing: task_plan is a core task tool and goes first, then the essential
+	// todo_update, then todo_create and machine_exec of its core list ahead of the other; oversized_core cannot fit
+	// even cut short, so it is deferred and named.
 	want := []string{"task_plan", "todo_update", "todo_create", "machine_exec", "small_other", "persona_call"}
 	if !exposed || !reflect.DeepEqual(toolNames(got), want) {
 		t.Fatalf("expected the priority tools (without schedule_followup), an unranked tool and the gateway, got %v", toolNames(got))
@@ -191,9 +191,9 @@ func TestAgyAgentsListIsEagerWithItsFiltersUnderBudgetPressure(t *testing.T) {
 			Name: "busy_core", Description: "A large declaration.", rank: 1,
 			InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("x", toolpriority.AgyDeclareBytes-1000))),
 		},
-		{Name: agents.Name, Description: agents.Description, InputSchema: agents.InputSchema},
+		{Name: agents.Name, Description: agents.Description, InputSchema: agents.InputSchema, rank: 2},
 	}
-	got, _ := agyDeclarations(tools, true)
+	got, _ := agyDeclarations(tools, true, true, nil)
 	wire, err := json.Marshal(got)
 	if err != nil || len(wire) > toolpriority.AgyDeclareBytes {
 		t.Fatalf("declarations: %d bytes, %v", len(wire), err)
@@ -228,70 +228,6 @@ func TestScopedReadsFitBothCatalogProjections(t *testing.T) {
 			t.Fatalf("%d bytes: %v", len(wire), err)
 		}
 		t.Logf("bounded=%t bytes=%d", bounded, len(wire))
-	}
-}
-
-// The Manager's room and the MCP server's budget are one figure: what the Manager ranks core within
-// toolpriority.AgyCoreBudget, weighed with toolpriority.AgyDeclaredSize, Antigravity is given whole and uncut, the core
-// task tools among it. A ranked tool past it is deferred behind persona_call, named in its description and listed by
-// its catalog, never dropped, and the core task tools stay declared.
-func TestAgyDeclaresWhatTheManagerRanksAndNamesWhatDoesNotFit(t *testing.T) {
-	t.Parallel()
-	room := toolpriority.AgyCoreBudget()
-	var tools []declaration
-	for i, name := range toolpriority.Main() {
-		spec := prompts.Tool(name)
-		if weight := 1 + toolpriority.AgyDeclaredSize(name, spec.Description, spec.InputSchema); weight <= room {
-			room -= weight
-			tools = append(tools, declaration{Name: name, Description: spec.Description, InputSchema: spec.InputSchema, rank: i + 1})
-		}
-	}
-	core := []string{"todo_get", "todo_list", "task_plan", "task_review", "agent_read", "agent_send"}
-	got, exposed := agyDeclarations(tools, true)
-	names := toolNames(got)
-	if !exposed || len(got) != len(tools)+1 || names[len(names)-1] != prompts.PersonaCall {
-		t.Fatalf("the ranked tools were not all declared: %v", names)
-	}
-	for i, tool := range got[:len(tools)] {
-		if tool.Description != tools[i].Description {
-			t.Errorf("%s was cut short although the Manager's room held it", tool.Name)
-		}
-	}
-	for _, name := range core {
-		if !slices.Contains(names, name) {
-			t.Errorf("core task tool %s is not declared: %v", name, names)
-		}
-	}
-	wire, err := json.Marshal(got)
-	if err != nil || len(wire) > toolpriority.AgyDeclareBytes {
-		t.Fatalf("declarations: %d bytes, %v", len(wire), err)
-	}
-	t.Logf("main core on Antigravity: %d tools, %d bytes declared, %d left of %d", len(tools), len(wire), toolpriority.AgyDeclareBytes-len(wire), toolpriority.AgyDeclareBytes)
-
-	oversized := declaration{Name: "oversized_ranked", Description: "Oversized.", rank: 99, InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("x", toolpriority.AgyDeclareBytes)))}
-	snapshot := toolSnapshot{Tools: append(slices.Clone(tools), oversized)}
-	got, exposed = agyDeclarations(snapshot.Tools, true)
-	names = toolNames(got)
-	if !exposed || slices.Contains(names, "oversized_ranked") || names[len(names)-1] != prompts.PersonaCall {
-		t.Fatalf("declarations with an overflowing tool: %v", names)
-	}
-	gateway := got[len(got)-1].Description
-	if _, names, _ := strings.Cut(gateway, "call them here by name: "); !strings.Contains(names, "oversized_ranked") {
-		t.Fatalf("the gateway does not name the deferred tool: %q", gateway)
-	}
-	for _, tool := range snapshot.Tools { // every ranked tool is declared or named; the core task tools are declared
-		name := tool.Name
-		declared, named := slices.Contains(names, name), strings.Contains(gateway, " "+name+",") || strings.Contains(gateway, " "+name+".")
-		if declared == named || toolpriority.CoreTask(name) && !declared {
-			t.Errorf("%s: declared %v, named by persona_call %v: %v", name, declared, named, names)
-		}
-	}
-	page, _ := json.Marshal(progressivePage(snapshot, got, "oversized", ""))
-	if !strings.Contains(string(page), `name\":\"oversized_ranked\",\"summary\":\"Oversized.\",\"loaded\":false`) {
-		t.Fatalf("persona_call's catalog does not list the deferred tool: %s", page)
-	}
-	if wire, _ := json.Marshal(got); len(wire) > toolpriority.AgyDeclareBytes {
-		t.Fatalf("declarations with an overflowing tool: %d bytes", len(wire))
 	}
 }
 

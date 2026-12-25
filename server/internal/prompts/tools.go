@@ -71,6 +71,9 @@ type AgyDeferred struct {
 
 func RenderAgyDeferred(in AgyDeferred) string { return render("tools/agy_deferred", in) }
 
+// RenderCatalogSources goes with a persona_call listing too long for one page, which names each source instead.
+func RenderCatalogSources() string { return render("tools/catalog_sources", nil) }
+
 // PlanReceipt is task_plan's answer: each task as it was queued, the plan (whose receipt distinguishes a queued plan
 // from verified startup), who supervises the tasks ("self", "main", "agent" for a supervisor Agent, a leader
 // conversation's id, or "" for none) and the notices on duplicates and possible parents, already rendered. Unasked: the

@@ -93,6 +93,8 @@
           "description": "absolute paths of files to hand over"
         }
       }
-    }
+    },
+    "core_rank": 1,
+    "exposure": "eager"
   }
 ]

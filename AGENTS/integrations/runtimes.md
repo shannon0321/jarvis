@@ -275,9 +275,10 @@ its own process session and ends with the runtime host. The runtime host also st
 hosts that earlier Persona versions left running.
 
 The Persona MCP server starts with the session's tool ticket. The gateway marks selected declarations for immediate
-loading with `antigravity/alwaysLoad`, within the 18,800-byte budget shared with the Manager. Under pressure it
-prioritizes core task tools, essential tools and then Manager-ranked tools. Authorized tools that are deferred
-or do not fit stay available through `persona_call` with their full schemas.
+loading with `antigravity/alwaysLoad`, within an 18,800-byte budget, taken in the order the manager ranks them
+(`core_rank`, the role's floor first). Authorized tools that are deferred or do not fit stay available through
+`persona_call` with their full schemas. Its description names what did not fit when it was first declared and then
+stays as it is, so a later change does not break the conversation's cached prompt.
 Before a managed session's first input, the controller restarts its server when the session's binding grants a catalog
 other than the one the server listed. A conversation whose session has A2A tools opens with Persona's routing rule appended
 to its system prompt.

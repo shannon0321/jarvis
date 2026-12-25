@@ -99,7 +99,8 @@ parallel channel.
    never seen Persona.
 2. Add the name to the tool list of the conversation kind that gets it (`toolNames` in `assistant/tools.go`, or the
    list of a narrower kind). The MCP server declares its own catalog tool, `persona_call`, from the authorized
-   session snapshot. `TestEveryMCPToolIsUsed` fails for a description no Go code names.
+   session snapshot. `TestEveryMCPToolIsUsed` fails for a description no Go code names. A tool waits behind
+   `persona_call` unless the kind's table in `assistant/sessioncap` declares it up front.
 3. Handle it in the domain: decode with `strictParams(name, args, &p)` (unknown fields are refused), return
    `(string, error)`. Results are text for a model: English, short, with the ids it needs for the next call; errors
    say what to do differently.
@@ -165,8 +166,8 @@ context. A store that leaves out what a conversation was already told registers 
 (`continuity.Domain`, `assistant/recovery_records.md`), whichever message carries them.
 
 `TestLeanBudgets` (`assistant/lean_budget_test.go`) holds shrink-only ceilings for what every request carries: the
-standing rules, the tool counts, the core tools' bytes, the role rules an Agent gets with a task and a to-do
-supervisor's own tools. A signal's handling rule travels with the supervision message that carries the signal
+standing rules, the tool counts, the role rules an Agent gets with a task, and each conversation kind's eager tools,
+measured with a knowledge store mounted. A signal's handling rule travels with the supervision message that carries the signal
 (`assistant/supervise_signal.md` and `agents/worker_supervise_signal.md`).
 
 A supervisor Agent lists and runs only its scoped tool profile. A test checks the tool names in its prompts against

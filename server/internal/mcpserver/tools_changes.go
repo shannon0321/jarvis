@@ -16,6 +16,7 @@ type toolsListedKey struct{}
 type toolSnapshot struct {
 	Tools       []declaration
 	Progressive bool
+	Ordered     bool // the Manager ranked the tools or said how each is disclosed (agyDeclarations)
 	Revision    string
 	Session     string
 }
@@ -25,7 +26,7 @@ func toolsChanged() notification {
 }
 
 // Ignore ordering and ranks, but not schema/description/visibility changes.
-// A task update or adaptive rank shift that did not change this Agent's capabilities must
+// A task update or a rank change that did not change this Agent's capabilities must
 // not refresh the client's model context.
 func (s toolSnapshot) fingerprint() string {
 	items := make([]string, 0, len(s.Tools))

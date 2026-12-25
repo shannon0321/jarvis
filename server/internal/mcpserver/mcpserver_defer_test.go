@@ -127,10 +127,11 @@ func TestToolsListOrdersTheManagersCoreToolsFirst(t *testing.T) {
 		})
 	}
 	t.Setenv("PERSONA_ASSISTANT", "0")
-	for _, tool := range listedTools(t, `[{"name":"todo_get","core_rank":3},{"name":"model_profiles"}]`) {
-		if tool.Meta != nil {
-			t.Fatalf("an agent's %s carries _meta: %v", tool.Name, tool.Meta)
-		}
+	// An agent's ranked tools load up front, its others do not; an older node passes the rank and drops the exposure.
+	got := listedTools(t, `[{"name":"model_profiles"},{"name":"watch_list","defer_loading":true},{"name":"report_to_supervisor","core_rank":1}]`)
+	if !slices.Equal(toolNames(got), []string{"report_to_supervisor", "model_profiles", "persona_call"}) ||
+		!maps.Equal(got[0].Meta, always) || got[1].Meta != nil {
+		t.Fatalf("an agent's declared list: %v, _meta %v %v", toolNames(got), got[0].Meta, got[1].Meta)
 	}
 }
 
@@ -167,7 +168,7 @@ func TestAgyDefersWorkerA2AAndConditionsBehindPersonaCall(t *testing.T) {
 		Description: "Oversized tool.",
 		InputSchema: map[string]any{"type": "object", "description": strings.Repeat("x", toolpriority.AgyDeclareBytes)},
 	}}, snapshot.Tools...)
-	listed, exposed = catalog.declarations(snapshot, true)
+	listed, exposed = (&progressiveCatalog{}).declarations(snapshot, true) // another connection, packed afresh
 	if !exposed || !reflect.DeepEqual(toolNames(listed), want) {
 		t.Fatalf("AGY worker declarations under budget pressure = %v (exposed=%v), want %v", toolNames(listed), exposed, want)
 	}

@@ -179,26 +179,33 @@ func TestPersonaCallNotifiesTheClientWhenAToolIsLoaded(t *testing.T) {
 
 func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T) {
 	tools := []proto.Tool{{Name: "persona_call", Description: "An older manager's duplicate."}}
-	for i := range 21 {
-		tools = append(tools, proto.Tool{Name: fmt.Sprintf("record_%02d", i), Description: "Read a record. Secondary keyword.", DeferLoading: i > 0})
+	for i := range 200 {
+		tools = append(tools, proto.Tool{Name: fmt.Sprintf("record_%03d", i), Description: "Read a record. Secondary keyword.", DeferLoading: i > 0})
 	}
 	fakeNode(t, func(int) ([]byte, error) {
 		return json.Marshal(proto.MCPToolsSnapshot{Assistant: new(true), Tools: tools})
 	})
 	ctx := t.Context()
 	var c progressiveCatalog
-	first, failed := progressiveText(t, &c, ctx, `{}`)
-	if failed || strings.Count(first, `"loaded":false`) != 19 ||
-		!strings.Contains(first, `"name":"record_00","summary":"Read a record.","loaded":true`) ||
-		!strings.Contains(first, `"next_cursor":"20"`) || strings.Contains(first, "persona_call") {
+	whole, failed := progressiveText(t, &c, ctx, `{}`)
+	if failed || !strings.HasPrefix(whole, `{"tools":[],"sources":[{"source":"record","tools":200}]`) || strings.Contains(whole, "persona_call") {
+		t.Fatalf("the whole catalog: %q", whole)
+	}
+	first, failed := progressiveText(t, &c, ctx, `{"query":"READ record_"}`)
+	var page struct {
+		NextCursor string `json:"next_cursor"`
+	}
+	if failed || json.Unmarshal([]byte(first), &page) != nil || page.NextCursor == "" ||
+		!strings.Contains(first, `"name":"record_000","summary":"Read a record.","loaded":true`) ||
+		!strings.Contains(first, `"name":"record_001","summary":"Read a record.","loaded":false`) {
 		t.Fatalf("first page: %q", first)
 	}
-	last, failed := progressiveText(t, &c, ctx, `{"query":"READ record_","cursor":"20"}`)
-	if failed || last != `{"tools":[{"name":"record_20","summary":"Read a record.","loaded":false}]}` {
+	last, failed := progressiveText(t, &c, ctx, `{"query":"READ record_","cursor":"199"}`)
+	if failed || last != `{"tools":[{"name":"record_199","summary":"Read a record.","loaded":false}]}` {
 		t.Fatalf("filtered last page: %q", last)
 	}
 	empty, failed := progressiveText(t, &c, ctx, `{"query":"secondary"}`)
-	if failed || !strings.HasPrefix(empty, `{"tools":[],"available":["record_00",`) {
+	if failed || !strings.HasPrefix(empty, `{"tools":[],"available":["record_000",`) {
 		t.Fatalf("search must use just the first sentence: %q", empty)
 	}
 	for _, args := range []string{`{"cursor":"-1"}`, `{"query":"secondary","cursor":"1"}`, `{"name":"persona_call"}`, `{"name":"unknown","describe":true}`} {
@@ -206,7 +213,7 @@ func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T
 			t.Fatalf("accepted %s: %s", args, out)
 		}
 	}
-	for _, args := range []string{`{"extra":true}`, `{"name":"record_00","arguments":[]}`, `{"load":["record_00"],"query":"record"}`} {
+	for _, args := range []string{`{"extra":true}`, `{"name":"record_000","arguments":[]}`, `{"load":["record_000"],"query":"record"}`} {
 		if _, err := c.handle(ctx, "test", progressiveRequestOf(args)); err == nil || err.Code != -32602 {
 			t.Fatalf("accepted invalid request %s: %v", args, err)
 		}

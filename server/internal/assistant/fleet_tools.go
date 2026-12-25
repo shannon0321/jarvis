@@ -135,6 +135,10 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 		}
 	}
 	ranked := meta.Call.Assistant && role != sessioncap.Guest
+	kind := sessioncap.Kind(role)
+	if role == sessioncap.Assistant && s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled {
+		kind = sessioncap.KindScheduled
+	}
 	a2a := role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Worker && !meta.Session.WorkNode && s.agents.Discoverable(ctx, agents.Ref{Machine: s.canonical(machine), Session: session})
 	var denied map[string]bool
 	if ranked && (machine != "" || session != "") {
@@ -143,7 +147,7 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 	tools := newToolRegistry(shared, own, nil, nil).Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
 		return !denied[m.Name] && (m.Domain != "a2a" || a2a)
 	})
-	return s.withToolLoading(ctx, session, tools, ranked, sessioncap.RoleEager(role)), ranked, nil
+	return s.withToolLoading(ctx, tools, role, kind), ranked, nil
 }
 
 func withoutA2A(m toolreg.ToolManifest) bool { return m.Domain != "a2a" }

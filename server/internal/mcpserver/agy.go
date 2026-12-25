@@ -21,12 +21,13 @@ func ServeAgy(ctx context.Context, version string, in io.Reader, out io.Writer, 
 	return Serve(context.WithValue(ctx, agyGatewayKey{}, readTicket), version, in, out)
 }
 
-// agyDeclarations are the declarations Antigravity gets of tools, within toolpriority.AgyDeclareBytes, and whether
-// the persona_call gateway is among them. When they do not all fit, every tool starts behind the gateway, whose
-// description names it. Taken in the order of agyPriority, a tool is declared when its bytes, less the name the gateway
-// no longer carries, still fit, with its description cut to the first paragraph where only that fits. The list so fits
-// after every step and nothing declared is taken back; what did not fit gets another turn once later names are gone.
-func agyDeclarations(tools []declaration, requireGateway bool) ([]declaration, bool) {
+// agyDeclarations are what Antigravity gets of tools within toolpriority.AgyDeclareBytes, and whether persona_call is
+// among them. The tools come in the Manager's order, the floor and the most important first; a list from a Manager that
+// ordered nothing is put in agyPriority's. A tool is declared when it fits beside persona_call, cut to its first
+// paragraph where only that fits; what does not fit waits behind persona_call, whose description names it. gateway is
+// persona_call as this process first declared it, nil before: its description stays as it was, so what a conversation
+// has cached of it does not change.
+func agyDeclarations(tools []declaration, requireGateway, ordered bool, gateway *declaration) ([]declaration, bool) {
 	waiting := make([]declaration, len(tools))
 	used := 1 // the opening bracket; agyWeight has the comma or bracket after each tool
 	for i, tool := range tools {
@@ -36,16 +37,24 @@ func agyDeclarations(tools []declaration, requireGateway bool) ([]declaration, b
 	if !requireGateway && used <= toolpriority.AgyDeclareBytes {
 		return waiting, false
 	}
-	if gateway := agyGateway(nil); used+agyWeight(gateway) <= toolpriority.AgyDeclareBytes {
-		return append(waiting, gateway), true
+	persona := func(deferred []declaration) declaration {
+		if gateway != nil {
+			return *gateway
+		}
+		return agyGateway(deferred)
 	}
-	slices.SortStableFunc(waiting, func(a, b declaration) int { return cmp.Compare(agyPriority(a.Name), agyPriority(b.Name)) })
+	if all := persona(nil); used+agyWeight(all) <= toolpriority.AgyDeclareBytes {
+		return append(waiting, all), true
+	}
+	if !ordered {
+		slices.SortStableFunc(waiting, func(a, b declaration) int { return cmp.Compare(agyPriority(a.Name), agyPriority(b.Name)) })
+	}
 	used = 1
 	out := make([]declaration, 0, len(tools)+1)
 	for {
 		var left []declaration
 		for i, tool := range waiting {
-			room := toolpriority.AgyDeclareBytes - used - agyWeight(agyGateway(slices.Concat(left, waiting[i+1:])))
+			room := toolpriority.AgyDeclareBytes - used - agyWeight(persona(slices.Concat(left, waiting[i+1:])))
 			if agyWeight(tool) > room {
 				short := agyCompact(tool)
 				if agyWeight(short) > room {
@@ -58,22 +67,21 @@ func agyDeclarations(tools []declaration, requireGateway bool) ([]declaration, b
 			out = append(out, tool)
 		}
 		if len(left) == len(waiting) {
-			return append(out, agyGateway(left)), true
+			return append(out, persona(left)), true
 		}
 		waiting = left
 	}
 }
 
-// agyPriority reserves the knowledge and core task tools, then the essential ones, then the Manager's ranked ones.
+// agyPriority orders the list of a Manager that neither ranks its tools nor says how each is disclosed (an older
+// build), as this server did before: the core task tools, then the essential ones, then that build's core list.
 func agyPriority(name string) int {
-	switch {
-	case prompts.KnowledgeEager(name):
-		return -1
-	case toolpriority.CoreTask(name):
+	switch name {
+	case "todo_get", "todo_list", "task_plan", "task_review", "agent_read", "agent_send":
 		return 0
-	case toolpriority.Direct(name):
+	case "agents_list", "machines_list", "todo_update", "interaction_answer", "ask_escalate", "report_to_supervisor":
 		return 1
-	case toolpriority.Rank(name) > 0:
+	case "machine_exec", "todo_create", "list_followups", "decision_request", "decision_get", "decision_complete", "persona_settings":
 		return 2
 	}
 	return 3

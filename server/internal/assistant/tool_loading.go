@@ -4,25 +4,29 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Persona declares core tools up front and leaves the rest behind persona_call, unless assistant.load_all_tools is
-// on. Antigravity takes declarations in rank order within its byte budget. Setting changes wake the MCP tool watch.
-
-// The adaptive ranking starts with the manifest ranks.
-var coreTools = toolreg.CoreNames()
-
-func (s *Service) withToolLoading(ctx context.Context, self string, tools []proto.Tool, deferring bool, eager func(string) bool) []proto.Tool {
+// Persona declares up front what the conversation's kind lists (assistant/sessioncap) and leaves the rest behind
+// persona_call, unless assistant.load_all_tools is on; a guest declares its whole grant. Antigravity takes
+// declarations in rank order within its byte budget. Setting changes wake the MCP tool watch.
+func (s *Service) withToolLoading(ctx context.Context, tools []proto.Tool, role sessioncap.Role, kind sessioncap.Kind) []proto.Tool {
 	settings := s.settings(ctx)
-	p := toolreg.Loading{Ranking: deferring, LoadAll: settings.LoadAllTools != nil && *settings.LoadAllTools, WorkGuide: settings.workGuideOn(), EagerNames: eager}
-	if deferring {
-		p.Ranks = s.coreRanks(ctx, self, tools)
+	all := kind == sessioncap.KindGuest || settings.LoadAllTools != nil && *settings.LoadAllTools
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = t.Name
 	}
-	return toolreg.MarkLoading(newToolRegistry(nil, nil, nil, nil), tools, p)
+	return toolreg.MarkLoading(newToolRegistry(nil, nil, nil, nil), tools, toolreg.Loading{
+		Ranks: sessioncap.CoreRanks(role, kind, names),
+		All:   all,
+		// The work guide is the assistant's: a scheduled run's patrol tools never wait for it.
+		WorkGuide: !all && settings.workGuideOn() && (kind == sessioncap.KindMain || kind == sessioncap.KindAssistant),
+	})
 }
 
 // loadAllTools: every Persona tool loads up front (assistant.load_all_tools, off by default).

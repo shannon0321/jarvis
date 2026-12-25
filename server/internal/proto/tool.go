@@ -11,23 +11,30 @@ type Tool struct {
 	// runtime refuses them in an assistant conversation's shell, where the gate and its credentials are not, and points
 	// at the tool.
 	Shell []string `json:"shell,omitempty"`
-	// DeferLoading: an assistant tool used too rarely to send in full with every request; the manager marks them
-	// (assistant/tool_loading.go). personad mcp exposes it through persona_call until selected. Older MCP servers
-	// advertise the name without alwaysLoad so Claude Code can find it with ToolSearch.
+	// DeferLoading: not declared up front; personad mcp exposes it through persona_call until selected. The manager
+	// marks it from its disclosure table (assistant/sessioncap). Older MCP servers advertise the name without
+	// alwaysLoad so Claude Code can find it with ToolSearch.
 	DeferLoading bool `json:"defer_loading,omitempty"`
-	// CoreRank: one of the tools an assistant conversation calls most, by its place in the manager's list from 1, the
-	// most called (assistant/tool_loading.go coreTools); 0 is any other. The manager sets it for an assistant
-	// conversation whatever assistant.load_all_tools says, and personad mcp declares the tools in this order, which
-	// decides what a runtime that can declare only so many (Antigravity) gets up front. Absent (an older manager): the
-	// tools keep the order they came in.
+	// CoreRank: the place from 1 of a tool declared up front, the role's floor first. personad mcp declares the tools in
+	// this order, which decides what a runtime that can declare only so many (Antigravity) gets up front. 0: not
+	// declared up front, or an older manager, which ranked only the tools an assistant conversation calls most.
 	CoreRank int `json:"core_rank,omitempty"`
-	// Fill: assistant.load_all_tools is on and the tool is not a core one. The extension schemas and SDKs declare it, so
-	// the manager still sets it; no current program reads it.
+	// Fill: assistant.load_all_tools is on and the tool is not in the kind's table. The extension schemas and SDKs
+	// declare it, so the manager still sets it; no current program reads it.
 	Fill bool `json:"fill,omitempty"`
 	// WorkGuideTool is discoverable on demand in an opted-in Assistant conversation.
 	// Older MCP servers ignore it and keep advertising the original tool.
 	WorkGuideTool bool `json:"work_guide_tool,omitempty"`
+	// Exposure is how the manager discloses the tool: ExposureEager or ExposureLazy, which DeferLoading says too.
+	// Empty from an older manager.
+	Exposure string `json:"exposure,omitempty"`
 }
+
+// A tool's Exposure.
+const (
+	ExposureEager = "eager"
+	ExposureLazy  = "lazy"
+)
 
 // MCPToolsSnapshot is the node's local MCP discovery reply. A missing Assistant
 // is an older node that did not report its verified role.

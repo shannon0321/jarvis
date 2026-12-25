@@ -1,6 +1,5 @@
 // Package tooluse records how the assistant's conversations use their tools, with no argument value in it: how often
-// each tool is called on each runtime (the usage that orders the core tools). The assistant Service lends it what it
-// needs through Host.
+// each tool is called on each runtime. The assistant Service lends it what it needs through Host.
 package tooluse
 
 import (
@@ -63,8 +62,6 @@ type Book struct {
 	usage   usageDoc
 	changes int64 // increases with every change; Flush compares it with what it wrote
 	written int64
-
-	core coreState // the adaptive core tools (core.go)
 }
 
 // New makes a book; Load reads what was stored before.
@@ -85,8 +82,8 @@ func (b *Book) logf(format string, args ...any) {
 	}
 }
 
-// Load reads the stored usage and core tools once, adding what was recorded before it; later calls do
-// nothing. A value that cannot be read is logged and left out.
+// Load reads the stored usage once, adding what was recorded before it; later calls do nothing. A value that cannot
+// be read is logged and left out.
 func (b *Book) Load(ctx context.Context) {
 	b.mu.Lock()
 	done := b.loaded
@@ -99,7 +96,6 @@ func (b *Book) Load(ctx context.Context) {
 	if _, err := b.h.Load(ctx, UsageKey, &usage); err != nil {
 		b.logf("tool use: read usage: %v", err)
 	}
-	b.loadCore(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for day, runtimes := range usage.Days {

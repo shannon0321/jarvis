@@ -617,15 +617,17 @@ func TestKnowledgeMountedSessionCatalogAndCalls(t *testing.T) {
 		t.Fatal("mount did not invalidate tools")
 	}
 	lead := startTaskLeader(t, s, f).Agents[0].SessionID
-	for _, tools := range [][]proto.Tool{
+	for i, tools := range [][]proto.Tool{
 		s.sessionMCPTools(ctx, "server", "conv1", true, false),
 		s.sessionMCPTools(ctx, "box", "worker", false, false),
 		s.sessionMCPTools(ctx, "box", lead, false, false),
 		s.runtimeLeaderTools(ctx, "box", lead, false),
 	} {
 		for _, name := range prompts.KnowledgeTools {
-			if !slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == name && t.DeferLoading == (name == "knowledge_scan") }) {
-				t.Fatalf("missing or wrongly deferred %s", name)
+			// Main writes knowledge; a rare write of an Agent's or a supervisor's loads first.
+			lazy := name == "knowledge_scan" || i > 0 && (name == "knowledge_patch" || name == "knowledge_create")
+			if !slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == name && t.DeferLoading == lazy }) {
+				t.Fatalf("%d: missing or wrongly deferred %s", i, name)
 			}
 		}
 	}

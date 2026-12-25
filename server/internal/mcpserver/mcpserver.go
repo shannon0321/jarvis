@@ -572,27 +572,28 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		cwd, err := os.Getwd()
 		guide = err == nil && assistantskills.WorkGuideReady(cwd)
 	}
-	ranked := assistant && slices.ContainsFunc(res.Tools, func(t proto.Tool) bool { return t.CoreRank > 0 })
-	snapshot := toolSnapshot{Tools: make([]declaration, 0, len(res.Tools)), Progressive: assistant, Revision: res.Revision, Session: res.Session}
+	ordered := slices.ContainsFunc(res.Tools, func(t proto.Tool) bool { return t.CoreRank > 0 || t.Exposure != "" })
+	snapshot := toolSnapshot{Tools: make([]declaration, 0, len(res.Tools)), Progressive: assistant, Ordered: ordered,
+		Revision: res.Revision, Session: res.Session}
 	for _, t := range res.Tools {
 		if t.Name == prompts.PersonaCall { // An older manager may still send its own definition.
 			continue
 		}
-		knowledge := prompts.KnowledgeEager(t.Name)
 		tool := declaration{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema,
-			deferred: !guest && !knowledge && (t.DeferLoading || guide && t.WorkGuideTool)}
+			deferred: !guest && (t.DeferLoading || guide && t.WorkGuideTool)}
 		if len(t.InputSchema) == 0 {
 			tool.InputSchema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		if (assistant || knowledge) && !t.DeferLoading {
+		// An agent's ranked tools load up front too. The rank, unlike the exposure, passes through an older node.
+		if !t.DeferLoading && (assistant || t.CoreRank > 0) {
 			tool.Meta = map[string]bool{claudeAlwaysLoad: true}
 		}
-		// The manager's most called tools go first (assistant/tool_loading.go), and ahead of them a command gate's tool
-		// the node adds to a runtime's chat, which that chat's instructions name.
+		// The manager's ranked tools go first in its order (assistant/sessioncap), and ahead of them a command gate's
+		// tool the node adds to a runtime's chat, which that chat's instructions name.
 		switch {
-		case ranked && t.CoreRank > 0:
+		case t.CoreRank > 0:
 			tool.rank = t.CoreRank + 1
-		case ranked && len(t.Shell) > 0:
+		case ordered && len(t.Shell) > 0:
 			tool.rank = 1
 		}
 		snapshot.Tools = append(snapshot.Tools, tool)

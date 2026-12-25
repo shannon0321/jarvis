@@ -14,36 +14,34 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// These ceilings track what conversations carry in every request. Keep the static prompts and schemas lean.
+// These ceilings track what conversations carry in every request, measured with a knowledge store mounted as live
+// sessions have it. Keep the static prompts and schemas lean.
 const (
 	bareStandingRulesBytesBudget         = 1_711
 	standingRulesWithGuidanceBytesBudget = 2_217
 	// assistantToolsBudget caps the assistant conversation's total builtin tool list (toolNames). The owner asked for
 	// schedule_update, which edits a routine or follow-up in place; it loads through persona_call, not up front.
 	assistantToolsBudget = 21
-	// coreToolsBudget caps the assistant conversation's static core tool list (coreTools). It includes the planning
-	// tools (task_plan, todo_list, todo_create, list_followups) a main conversation needs after every compaction, and
-	// the owner-requested Main-only decision and settings tools (toolpriority.MainOnly).
-	coreToolsBudget = 16
 	// agentToolsBudget: the Agents' own tools an Agent always lists (AgentTools).
 	agentToolsBudget = 1
-	// coreToolBytesBudget: the static core tools declared up front, in wire bytes ({name, description, input_schema}
-	// as JSON), the extensions' and the Lark tools aside.
-	coreToolBytesBudget = 22_200
-	// mainEagerWireBytesBudget: a main conversation's actual eager wire tools plus persona_call (its own larger
-	// persona_settings schema included).
-	mainEagerWireBytesBudget = 24_800
+	// Main's eager tools (its floor and table, sessioncap) and their wire bytes ({name, description, input_schema} as
+	// JSON) with persona_call, its own larger persona_settings and knowledge write schemas included.
+	mainEagerToolsBudget     = 21
+	mainEagerWireBytesBudget = 27_572
+	// A scheduled task's run: the patrol's tools and persona_call.
+	scheduledEagerToolsBudget     = 9
+	scheduledEagerWireBytesBudget = 11_211
 	// Role text in the first-message context block, in bytes.
 	workerRoleBytesBudget     = 221
 	supervisorRoleBytesBudget = 480
 	// The Supervisor Agent's eager review tools and full wire declaration (including persona_call).
-	leaderToolsBudget          = 7
-	leaderToolBytesBudget      = 6_450
-	leaderEagerWireBytesBudget = 7_500
-	// workerToolBytesBudget: a standalone worker Agent's actual eager wire tools plus persona_call
-	// (ConditionTools and A2AToolNames stay behind persona_call).
-	workerEagerToolsBudget = 1
-	workerToolBytesBudget  = 3_100
+	leaderToolsBudget          = 9
+	leaderToolBytesBudget      = 7_282
+	leaderEagerWireBytesBudget = 8_308
+	// A standalone worker Agent's actual eager tools and their wire bytes with persona_call (ConditionTools and
+	// A2AToolNames stay behind persona_call).
+	workerEagerToolsBudget = 3
+	workerToolBytesBudget  = 3_920
 	// mainSettingsToolBytesBudget: Main's persona_settings declaration in wire bytes; its launcher and connection
 	// details and every key's schema are behind describe (progressive disclosure), so it must not grow back.
 	mainSettingsToolBytesBudget = 3_645
@@ -86,7 +84,6 @@ func TestLeanBudgets(t *testing.T) {
 		}
 	}
 	check("assistant tools", len(toolNames), assistantToolsBudget)
-	check("static core tools", len(coreTools), coreToolsBudget)
 	check("Agents' always-listed tools", len((&Service{}).AgentTools()), agentToolsBudget)
 
 	wire := func(tools []proto.Tool) int {
@@ -119,7 +116,6 @@ func TestLeanBudgets(t *testing.T) {
 		return append(slices.Clone(eager), proto.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema})
 	}
 
-	check("static core tools (wire bytes)", wire(toolsNamed(coreTools)), coreToolBytesBudget)
 	mainSettings := prompts.Tool("main_persona_settings")
 	check("Main's persona_settings (wire bytes)", wire([]proto.Tool{{Name: "persona_settings", Description: mainSettings.Description, InputSchema: mainSettings.InputSchema}}), mainSettingsToolBytesBudget)
 
@@ -127,6 +123,7 @@ func TestLeanBudgets(t *testing.T) {
 	// across Main, Supervisor and standalone Worker so deferred regressions cannot bypass the budget.
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	s.SetExtensions(leanBudgetExt{})
+	rulesKnowledge(t, s)
 	ctx := t.Context()
 
 	mainCatalog := s.sessionMCPTools(ctx, "server", "conv1", true, false)
@@ -134,7 +131,13 @@ func TestLeanBudgets(t *testing.T) {
 	if !mainDeferred || !slices.ContainsFunc(mainCatalog, func(tool proto.Tool) bool { return assistantwire.IsConditionTool(tool.Name) }) {
 		t.Fatal("main catalog lacked deferred condition tools")
 	}
+	check("main eager tools", len(mainEager), mainEagerToolsBudget)
 	check("main eager tools + persona_call (wire bytes)", wire(withGateway(mainEager, mainDeferred)), mainEagerWireBytesBudget)
+
+	s.originSet(ctx, "server", "patrol", OriginTask, "patrol", "")
+	scheduled, scheduledDeferred := eagerOf(s.sessionMCPTools(ctx, "server", "patrol", true, false))
+	check("a scheduled run's eager tools", len(scheduled), scheduledEagerToolsBudget)
+	check("a scheduled run's eager tools + persona_call (wire bytes)", wire(withGateway(scheduled, scheduledDeferred)), scheduledEagerWireBytesBudget)
 
 	root := startTaskLeader(t, s, f)
 	supCatalog := s.sessionMCPTools(ctx, "box", root.Agents[0].SessionID, false, false)

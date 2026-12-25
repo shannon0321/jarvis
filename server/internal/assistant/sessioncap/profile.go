@@ -25,7 +25,6 @@ type RoleCapabilityProfile struct {
 	Extends          Role                       `json:"extends,omitempty"`
 	IncludeTags      []string                   `json:"include_tags,omitempty"`
 	AllowTools       []string                   `json:"allow_tools,omitempty"`
-	EagerTools       []string                   `json:"-"`
 	DenyTools        []string                   `json:"deny_tools,omitempty"`
 	SchemaOverrides  map[string]json.RawMessage `json:"schema_overrides,omitempty"`
 	InteractionRoute InteractionRoute           `json:"interaction_routing,omitzero"`
@@ -51,7 +50,6 @@ func SupervisorProfile() RoleToolProfile {
 		ID:          Supervisor,
 		IncludeTags: []string{"knowledge"},
 		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
-		EagerTools:  assistantwire.ManagedSupervisorTools(),
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),
 			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // Main's queueing of open questions is not theirs
@@ -102,24 +100,9 @@ func (p RoleCapabilityProfile) Tools() []proto.Tool {
 		if len(override) > 0 && override[0] == '{' {
 			spec.InputSchema = override
 		}
-		deferLoading := len(p.EagerTools) > 0 && !slices.Contains(p.EagerTools, name)
-		tools = append(tools, proto.Tool{Name: name, Description: spec.Description, InputSchema: spec.InputSchema, DeferLoading: deferLoading})
+		tools = append(tools, proto.Tool{Name: name, Description: spec.Description, InputSchema: spec.InputSchema})
 	}
 	return tools
-}
-
-// RoleEager returns the eager-tool predicate for a non-assistant role. Authorized tools
-// outside this set stay behind persona_call by default without changing role authority.
-func RoleEager(role Role) func(string) bool {
-	switch role {
-	case Supervisor:
-		eager := SupervisorProfile().EagerTools
-		return func(name string) bool { return slices.Contains(eager, name) }
-	case Worker:
-		return func(name string) bool { return slices.Contains(assistantwire.AgentToolNames, name) }
-	default:
-		return nil
-	}
 }
 
 // Policy layers explicitly selected custom profiles over the verified built-in role. The built-in

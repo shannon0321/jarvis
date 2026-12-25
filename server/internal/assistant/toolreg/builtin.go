@@ -1,7 +1,6 @@
 package toolreg
 
 import (
-	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -27,7 +26,7 @@ func builtins() []ToolManifest {
 	assistant := func(domain, channel, name string, guide, mutates bool, tags ...string) ToolManifest {
 		return ToolManifest{
 			Name: name, SchemaName: name, Domain: domain, CapabilitiesTag: append([]string{"assistant", domain}, tags...),
-			TargetChannel: channel, CoreRankHint: toolpriority.Rank(name), WorkGuide: guide && !toolpriority.Direct(name), MutatesExternal: mutates,
+			TargetChannel: channel, WorkGuide: guide, MutatesExternal: mutates,
 		}
 	}
 	out := []ToolManifest{
@@ -36,7 +35,7 @@ func builtins() []ToolManifest {
 		assistant("schedule", "schedule", "schedule_state_set", false, false),
 		assistant("schedule", "schedule", "schedule_cancel", false, false),
 		assistant("schedule", "schedule", "list_followups", false, false),
-		assistant("machines", "", "machines_list", true, false),
+		assistant("machines", "", "machines_list", false, false),
 		assistant("machines", "", "machine_redeploy", false, true),
 		assistant("machines", "", "machine_exec", false, true),
 		assistant("agents", "", "agents_list", false, false),
@@ -47,11 +46,11 @@ func builtins() []ToolManifest {
 		assistant("interactions", "supervision", "ask_escalate", false, true),
 		assistant("settings", "", "persona_settings", false, true),
 		assistant("tasks", "supervision", "task_plan", true, true, "orchestration:plan"),
-		assistant("tasks", "supervision", "task_review", true, true, "supervision:review"),
+		assistant("tasks", "supervision", "task_review", false, true, "supervision:review"),
 		assistant("todo", "", "todo_list", true, false, "todo:read"),
 		assistant("todo", "", "todo_get", true, false, "todo:read"),
 		assistant("todo", "", "todo_create", true, false, "todo:write"),
-		assistant("todo", "", "todo_update", true, false, "todo:write"),
+		assistant("todo", "", "todo_update", false, false, "todo:write"),
 		{Name: "report_to_supervisor", SchemaName: "report_to_supervisor", Domain: "supervision", TargetChannel: "supervision",
 			CapabilitiesTag: []string{"worker", "supervision:report"}, AllowWorkNode: true, MutatesExternal: true},
 		// secret_store is called by the approved local CLI and deliberately has no MCP declaration.
@@ -69,13 +68,12 @@ func builtins() []ToolManifest {
 	}
 	for _, name := range assistantwire.DecisionTools {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions"},
-			CoreRankHint: toolpriority.Rank(name), MutatesExternal: name == "decision_complete"})
+			MutatesExternal: name == "decision_complete"})
 	}
 	// The assistant's own (its profile includes "decisions:request"): never the workers' (they include "decisions") nor a
 	// supervisor's (its list is explicit).
 	for _, name := range assistantwire.DecisionRequestTools {
-		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions:request"},
-			CoreRankHint: toolpriority.Rank(name)})
+		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions:request"}})
 	}
 	for _, name := range assistantwire.A2AToolNames {
 		tags := []string{"a2a"}
@@ -90,23 +88,11 @@ func builtins() []ToolManifest {
 	return out
 }
 
-// AssistantNames and CoreNames also feed existing prompt checks and adaptive ranking.
+// AssistantNames are the tools only assistant conversations get; prompt checks read them.
 func AssistantNames() []string {
 	var names []string
 	for _, m := range builtins() {
 		if slices.Contains(m.CapabilitiesTag, "assistant") {
-			names = append(names, m.Name)
-		}
-	}
-	return names
-}
-
-func CoreNames() []string {
-	specs := builtins()
-	slices.SortFunc(specs, func(a, b ToolManifest) int { return a.CoreRankHint - b.CoreRankHint })
-	var names []string
-	for _, m := range specs {
-		if m.CoreRankHint > 0 {
 			names = append(names, m.Name)
 		}
 	}

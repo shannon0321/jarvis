@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -23,6 +24,7 @@ type progressiveCatalog struct {
 	mu       sync.Mutex
 	selected map[string]bool
 	notify   func()
+	gateway  *declaration // Antigravity's persona_call as first declared (agyDeclarations)
 }
 
 const (
@@ -79,10 +81,15 @@ func (c *progressiveCatalog) project(s toolSnapshot, agy bool) ([]declaration, b
 		}
 		tools = append(tools, tool)
 	}
-	// The Manager pins ranks to a session. Preserve declaration order on ties.
+	// In the Manager's order; ties keep the order they came in.
 	slices.SortStableFunc(tools, func(a, b declaration) int { return cmp.Compare(a.order(), b.order()) })
 	if agy {
-		return agyDeclarations(tools, s.Progressive || lazy)
+		declared, exposed := agyDeclarations(tools, s.Progressive || lazy, s.Ordered, c.gateway)
+		if exposed && c.gateway == nil {
+			gateway := declared[len(declared)-1]
+			c.gateway = &gateway
+		}
+		return declared, exposed
 	}
 	if lazy {
 		return append(tools, progressiveDeclaration()), true
@@ -200,25 +207,45 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 	return toolResult(proto.TextResult(strings.Join(messages, " "), len(loaded) == 0))
 }
 
+// catalogPageBytes bounds a page of persona_call's listing, as JSON.
+const catalogPageBytes = 8 << 10
+
+type catalogEntry struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+	Loaded  bool   `json:"loaded"`
+}
+
+// catalogSource is where tools come from, the part of their names before the first "_", with how many it has.
+type catalogSource struct {
+	Source string `json:"source"`
+	Tools  int    `json:"tools"`
+}
+
+type catalogPage struct {
+	Tools      []catalogEntry `json:"tools"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+	// Sources stands for a listing of everything, or the names of everything, too long for one page.
+	Sources []catalogSource `json:"sources,omitempty"`
+	Hint    string          `json:"hint,omitempty"`
+	// Available names every tool of the caller's role when a search matches none, so it can still load one.
+	Available []string `json:"available,omitempty"`
+}
+
 func progressivePage(s toolSnapshot, declared []declaration, query, cursor string) map[string]any {
-	type entry struct {
-		Name    string `json:"name"`
-		Summary string `json:"summary"`
-		Loaded  bool   `json:"loaded"`
-	}
 	loaded := make(map[string]bool, len(declared))
 	for _, tool := range declared {
 		loaded[tool.Name] = true
 	}
 	keywords := strings.Fields(strings.ToLower(query))
 	type match struct {
-		entry
+		catalogEntry
 		found, inName int // how many keywords the tool has, and how many of them in its name
 	}
 	hits := make([]match, 0, len(s.Tools))
 	for _, tool := range s.Tools {
 		sentence := firstSentence(tool.Description)
-		hit := match{entry: entry{Name: tool.Name, Summary: toolSummary(sentence), Loaded: loaded[tool.Name]}}
+		hit := match{catalogEntry: catalogEntry{Name: tool.Name, Summary: toolSummary(sentence), Loaded: loaded[tool.Name]}}
 		for _, word := range keywords {
 			if strings.Contains(strings.ToLower(tool.Name), word) {
 				hit.found, hit.inName = hit.found+1, hit.inName+1
@@ -237,9 +264,9 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 		}
 		return cmp.Or(cmp.Compare(b.found, a.found), cmp.Compare(b.inName, a.inName))
 	})
-	matches := make([]entry, 0, len(hits))
+	matches := make([]catalogEntry, 0, len(hits))
 	for _, hit := range hits {
-		matches = append(matches, hit.entry)
+		matches = append(matches, hit.catalogEntry)
 	}
 	start := 0
 	if cursor != "" {
@@ -249,13 +276,19 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 		}
 		start = offset
 	}
-	end := min(start+20, len(matches))
-	page := struct {
-		Tools      []entry `json:"tools"`
-		NextCursor string  `json:"next_cursor,omitempty"`
-		// Available names every tool of the caller's role when a search matches none, so it can still load one.
-		Available []string `json:"available,omitempty"`
-	}{Tools: matches[start:end]}
+	page := catalogPage{Tools: []catalogEntry{}}
+	if len(keywords) == 0 && cursor == "" && jsonBytes(catalogPage{Tools: matches}) > catalogPageBytes {
+		page.Sources, page.Hint = catalogSources(s.Tools), prompts.RenderCatalogSources()
+		return catalogResult(page, false)
+	}
+	end, size := start, jsonBytes(catalogPage{Tools: []catalogEntry{}, NextCursor: strconv.Itoa(len(matches))})
+	for ; end < len(matches); end++ {
+		size += jsonBytes(matches[end]) + 1
+		if size > catalogPageBytes && end > start {
+			break
+		}
+	}
+	page.Tools = matches[start:end]
 	if end < len(matches) {
 		page.NextCursor = strconv.Itoa(end)
 	}
@@ -263,8 +296,30 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 		for _, tool := range s.Tools {
 			page.Available = append(page.Available, tool.Name)
 		}
+		if jsonBytes(page.Available) > catalogPageBytes {
+			page.Available, page.Sources, page.Hint = nil, catalogSources(s.Tools), prompts.RenderCatalogSources()
+		}
 	}
 	return catalogResult(page, false)
+}
+
+func catalogSources(tools []declaration) []catalogSource {
+	count := map[string]int{}
+	for _, tool := range tools {
+		source, _, _ := strings.Cut(tool.Name, "_")
+		count[source]++
+	}
+	out := make([]catalogSource, 0, len(count))
+	for _, source := range slices.Sorted(maps.Keys(count)) {
+		out = append(out, catalogSource{Source: source, Tools: count[source]})
+	}
+	return out
+}
+
+// jsonBytes is the size of value as catalogResult sends it.
+func jsonBytes(value any) int {
+	body, _ := json.Marshal(value)
+	return len(body)
 }
 
 // summaryRunes bounds a catalog entry's summary, whatever harness reads the catalog; the search still reads the whole

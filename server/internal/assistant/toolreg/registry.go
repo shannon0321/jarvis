@@ -19,7 +19,6 @@ type ToolManifest struct {
 	SchemaName      string   `json:"schema_name,omitempty"`
 	CapabilitiesTag []string `json:"capabilities_tag,omitempty"`
 	TargetChannel   string   `json:"target_channel,omitempty"`
-	CoreRankHint    int      `json:"core_rank_hint,omitempty"`
 	WorkGuide       bool     `json:"work_guide,omitempty"`
 	AllowWorkNode   bool     `json:"allow_work_node,omitempty"`
 	MutatesExternal bool     `json:"mutates_external,omitempty"`

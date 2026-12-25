@@ -225,11 +225,6 @@ func (s *Service) newContinuity() (*continuity.Domain, *continuity.Memory) {
 		func(ctx context.Context, r continuity.Reader) {
 			s.knowledge.Forget(ctx, s.sessionKey(r.Machine, r.Session))
 		},
-		func(_ context.Context, r continuity.Reader) { // a new context can take a new ranking of its tools
-			if s.toolUse != nil {
-				s.toolUse.ReleaseSession(r.Session)
-			}
-		},
 	)
 }
 

@@ -171,7 +171,9 @@
           }
         }
       }
-    }
+    },
+    "core_rank": 1,
+    "exposure": "eager"
   },
   {
     "name": "agent_read",
@@ -220,7 +222,9 @@
           "type": "string"
         }
       }
-    }
+    },
+    "core_rank": 5,
+    "exposure": "eager"
   },
   {
     "name": "agent_send",
@@ -251,7 +255,9 @@
           "description": "when you want to check on the worker again, such as 30m"
         }
       }
-    }
+    },
+    "core_rank": 6,
+    "exposure": "eager"
   },
   {
     "name": "todo_get",
@@ -293,7 +299,9 @@
           "type": "boolean"
         }
       }
-    }
+    },
+    "core_rank": 7,
+    "exposure": "eager"
   },
   {
     "name": "interaction_answer",
@@ -336,7 +344,9 @@
           "description": "optional: in a sentence, why this answer (kept with the task's decision when a supervision message handed you the card)"
         }
       }
-    }
+    },
+    "core_rank": 4,
+    "exposure": "eager"
   },
   {
     "name": "ask_escalate",
@@ -365,7 +375,9 @@
           "description": "true: only the user can, and now: it pushes even in push grading"
         }
       }
-    }
+    },
+    "core_rank": 3,
+    "exposure": "eager"
   },
   {
     "name": "report_to_supervisor",
@@ -402,7 +414,9 @@
           }
         }
       }
-    }
+    },
+    "core_rank": 2,
+    "exposure": "eager"
   },
   {
     "name": "machine_exec",
@@ -448,7 +462,8 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "machines_list",
@@ -462,7 +477,8 @@
         }
       }
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_register",
@@ -563,7 +579,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_list",
@@ -573,7 +590,8 @@
       "properties": {},
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_cancel",
@@ -590,7 +608,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_acquire",
@@ -626,7 +645,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_renew",
@@ -643,7 +663,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_release",
@@ -660,7 +681,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "lease_list",
@@ -674,7 +696,8 @@
       },
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "decision_get",
@@ -692,7 +715,8 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "decision_complete",
@@ -746,6 +770,7 @@
       ],
       "additionalProperties": false
     },
-    "defer_loading": true
+    "defer_loading": true,
+    "exposure": "lazy"
   }
 ]

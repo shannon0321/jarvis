@@ -4,39 +4,56 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
-// The tools that load up front, pinned with their order (their rank on Antigravity): adding, dropping or moving one is
-// a reviewed change (#7317). Each is still a tool here under that name (a rename would silently defer it).
-func TestCoreToolsPinned(t *testing.T) {
-	want := []string{
-		"agent_read", "agents_list", "todo_get", "machine_exec", "task_review", "task_plan",
-		"agent_send", "machines_list", "todo_update", "todo_list", "todo_create", "list_followups",
-		"decision_request", "decision_get", "decision_complete", "persona_settings",
-	}
-	if !slices.Equal(coreTools, want) {
-		t.Fatalf("core tools changed:\n got %q\nwant %q", coreTools, want)
-	}
-	for _, name := range coreTools {
-		func() {
-			defer func() {
-				if recover() != nil {
-					t.Errorf("core tool %s is no MCP tool here: renamed or removed?", name)
-				}
-			}()
-			prompts.Tool(name)
-		}()
+// What each kind of conversation declares up front, with its ranks (Antigravity takes them from the first): adding,
+// dropping or moving one is a reviewed change (#7317). Each is still a tool of its role under that name, so a rename
+// cannot silently leave it behind persona_call.
+func TestEachKindsDisclosureIsPinned(t *testing.T) {
+	registry := newToolRegistry(nil, nil, nil, nil)
+	for _, tc := range []struct {
+		role sessioncap.Role
+		kind sessioncap.Kind
+		want []string
+	}{
+		{sessioncap.Main, sessioncap.KindMain, []string{"persona_settings", "knowledge_search", "knowledge_read",
+			"agent_read", "todo_get", "agent_archive", "task_review", "agent_send", "agents_list", "machine_exec",
+			"task_plan", "knowledge_patch", "knowledge_create", "todo_list", "todo_create", "list_followups",
+			"decision_request", "decision_get", "decision_complete", "todo_update", "machines_list"}},
+		{sessioncap.Assistant, sessioncap.KindAssistant, []string{"knowledge_search", "knowledge_read", "agent_read",
+			"todo_get", "agent_archive", "task_review", "agent_send", "agents_list", "machine_exec", "task_plan",
+			"knowledge_patch", "knowledge_create", "todo_list", "todo_create", "list_followups", "todo_update",
+			"machines_list"}},
+		{sessioncap.Assistant, sessioncap.KindScheduled, []string{"agents_list", "agent_read", "agent_send",
+			"agent_archive", "todo_get", "task_review", "schedule_state_set", "knowledge_search", "knowledge_read"}},
+		{sessioncap.Supervisor, sessioncap.KindSupervisor, []string{"task_review", "report_to_supervisor",
+			"ask_escalate", "interaction_answer", "agent_read", "agent_send", "todo_get", "knowledge_search",
+			"knowledge_read"}},
+		{sessioncap.Worker, sessioncap.KindWorker, []string{"report_to_supervisor", "knowledge_search", "knowledge_read"}},
+	} {
+		var names []string
+		for _, tool := range registry.Catalog(toolreg.Session{Policy: sessioncap.Builtin(tc.role, nil), Knowledge: true}, nil) {
+			names = append(names, tool.Name)
+		}
+		ranks := sessioncap.CoreRanks(tc.role, tc.kind, names)
+		got := make([]string, len(ranks))
+		for name, rank := range ranks {
+			got[rank-1] = name
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tc.kind, got, tc.want)
+		}
 	}
 }
 
@@ -73,8 +90,9 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 			t.Errorf("%s: listed %v, deferred %v; want deferred %v", name, ok, tool.DeferLoading, deferred)
 		}
 	}
-	for name, tool := range got { // o1 is no main conversation: Main's own core tools stay deferred
-		if tool.DeferLoading == (slices.Contains(coreTools, name) && !toolpriority.MainOnly(name)) {
+	side := sessioncap.CoreRanks(sessioncap.Assistant, sessioncap.KindAssistant, slices.Collect(maps.Keys(got)))
+	for name, tool := range got { // o1 is no main conversation: its own table, not Main's
+		if tool.DeferLoading != (side[name] == 0) {
 			t.Errorf("%s: deferred %v", name, tool.DeferLoading)
 		}
 	}
@@ -128,10 +146,9 @@ func mcpToolList(t *testing.T, s *Service, session string, assistant, guest bool
 	return got
 }
 
-// Antigravity has no ToolSearch: an assistant conversation's core tools are declared to it by their rank, the most
-// called first, whatever assistant.load_all_tools says. A guest's and an agent's lists carry no rank, and a rank a tool
-// arrived with (a connector program's) is the manager's to set.
-func TestToolLoadingRanksCoreToolsForRuntimesWithoutToolSearch(t *testing.T) {
+// Antigravity has no ToolSearch: every tool declared up front carries its rank and its exposure, whatever the kind of
+// conversation, and a rank a tool arrived with (a connector program's) is the Manager's to set.
+func TestToolLoadingRanksWhatEachKindDeclares(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.f.hello.Assistant.MachineID = "mac"
 	s := ft.s
@@ -140,31 +157,61 @@ func TestToolLoadingRanksCoreToolsForRuntimesWithoutToolSearch(t *testing.T) {
 	if err := s.guestSet(ctx, "mac", "g1", []string{"lark_agent_reply", "lark_chats"}); err != nil {
 		t.Fatal(err)
 	}
-	check := func(what string, got map[string]proto.Tool, ranked, fill bool) {
+	check := func(what string, got map[string]proto.Tool, role sessioncap.Role, kind sessioncap.Kind, all bool) {
 		t.Helper()
 		if len(got) == 0 {
 			t.Fatalf("%s: no tools", what)
 		}
+		table := sessioncap.CoreRanks(role, kind, slices.Collect(maps.Keys(got)))
+		taken := map[int]bool{}
 		for name, tool := range got {
-			rank := 0
-			if ranked && !toolpriority.MainOnly(name) { // o1 is no main conversation
-				rank = slices.Index(coreTools, name) + 1
+			eager := table[name] > 0 || all
+			if tool.DeferLoading == eager || (tool.CoreRank > 0) != eager || (tool.Exposure == proto.ExposureEager) != eager {
+				t.Errorf("%s: %s ranked %d, deferred %v, %q; want eager %v", what, name, tool.CoreRank, tool.DeferLoading, tool.Exposure, eager)
 			}
-			if tool.CoreRank != rank || tool.Fill != (fill && rank == 0) {
-				t.Errorf("%s: %s ranked %d, fill %v; want %d, %v", what, name, tool.CoreRank, tool.Fill, rank, fill && rank == 0)
+			if rank := table[name]; rank > 0 && kind != sessioncap.KindGuest && tool.CoreRank != rank || tool.Fill != (all && table[name] == 0) {
+				t.Errorf("%s: %s ranked %d, fill %v; the table says %d", what, name, tool.CoreRank, tool.Fill, rank)
 			}
+			if tool.CoreRank > 0 && (tool.CoreRank > len(got) || taken[tool.CoreRank]) {
+				t.Errorf("%s: %s repeats or skips rank %d", what, name, tool.CoreRank)
+			}
+			taken[tool.CoreRank] = true
 		}
 	}
 	listed := mcpToolList(t, s, "o1", true, false)
-	if listed["agent_read"].CoreRank != 1 || listed["machine_exec"].CoreRank != 4 || listed["computer_run"].CoreRank != 0 || listed["conn_read"].CoreRank != 0 {
-		t.Fatalf("ranks: agent_read %d, machine_exec %d, computer_run %d, conn_read %d", listed["agent_read"].CoreRank,
-			listed["machine_exec"].CoreRank, listed["computer_run"].CoreRank, listed["conn_read"].CoreRank)
+	if listed["agent_read"].CoreRank != 1 || listed["conn_read"].CoreRank != 0 || listed["computer_run"].CoreRank != 0 {
+		t.Fatalf("ranks: agent_read %d, conn_read %d, computer_run %d", listed["agent_read"].CoreRank,
+			listed["conn_read"].CoreRank, listed["computer_run"].CoreRank)
 	}
-	check("load_all_tools off", listed, true, false)
-	check("a guest", mcpToolList(t, s, "g1", true, true), false, false)
-	check("an agent", mcpToolList(t, s, "a1", false, false), false, false)
+	check("load_all_tools off", listed, sessioncap.Assistant, sessioncap.KindAssistant, false)
+	check("a guest", mcpToolList(t, s, "g1", true, true), sessioncap.Guest, sessioncap.KindGuest, false)
+	check("an agent", mcpToolList(t, s, "a1", false, false), sessioncap.Worker, sessioncap.KindWorker, false)
 	setSettings(t, s, func(v *Settings) { on := true; v.LoadAllTools = &on })
-	check("load_all_tools on", mcpToolList(t, s, "o1", true, false), true, true)
+	check("load_all_tools on", mcpToolList(t, s, "o1", true, false), sessioncap.Assistant, sessioncap.KindAssistant, true)
+}
+
+// A scheduled task's run declares its patrol tools, so no run loads them one by one, and the work guide defers none.
+func TestAScheduledRunDeclaresItsPatrolTools(t *testing.T) {
+	ft := newFleetTest(t)
+	ft.f.hello.Assistant.MachineID = "mac"
+	s := ft.s
+	rulesKnowledge(t, s)
+	s.originSet(t.Context(), "mac", "run1", OriginTask, "patrol", "")
+	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
+	patrol := []string{"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
+		"schedule_state_set", "knowledge_search", "knowledge_read"}
+	got := mcpToolList(t, s, "run1", true, false)
+	for name, tool := range got {
+		eager := slices.Index(patrol, name) + 1
+		if tool.CoreRank != eager || tool.DeferLoading != (eager == 0) || tool.WorkGuideTool {
+			t.Errorf("%s: ranked %d, deferred %v, work guide %v", name, tool.CoreRank, tool.DeferLoading, tool.WorkGuideTool)
+		}
+	}
+	for _, name := range patrol {
+		if _, ok := got[name]; !ok {
+			t.Errorf("a patrol lacks %s", name)
+		}
+	}
 }
 
 // assistant.load_all_tools through persona_settings: off by default, a change asks on the phone with its own card, and
@@ -178,7 +225,7 @@ func TestLoadAllToolsSetting(t *testing.T) {
 	}
 	get := func() string { out, _ := tool(`{"action":"get","key":"assistant.load_all_tools"}`); return out }
 	deferred := func() bool {
-		return s.withToolLoading(ctx, "", []proto.Tool{{Name: "model_profiles"}}, true, nil)[0].DeferLoading
+		return s.withToolLoading(ctx, []proto.Tool{{Name: "model_profiles"}}, sessioncap.Assistant, sessioncap.KindAssistant)[0].DeferLoading
 	}
 	if get() != "false" || !deferred() {
 		t.Fatalf("default: %s, deferred %v", get(), deferred())
@@ -257,7 +304,7 @@ func TestLoadAllToolsReachesRunningConversations(t *testing.T) {
 func TestToolLoadingCopies(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	in := []proto.Tool{{Name: "agent_read", DeferLoading: true}, {Name: "model_profiles"}}
-	out := s.withToolLoading(context.Background(), "", in, true, nil)
+	out := s.withToolLoading(context.Background(), in, sessioncap.Assistant, sessioncap.KindAssistant)
 	if out[0].DeferLoading || !out[1].DeferLoading {
 		t.Fatalf("marked %+v", out)
 	}
@@ -271,51 +318,50 @@ func TestWorkGuideLoadingScope(t *testing.T) {
 	set := func(on, all bool) { setSettings(t, s, func(v *Settings) { v.WorkGuide = &on; v.LoadAllTools = &all }) }
 	ctx := t.Context()
 	tools := []proto.Tool{{Name: "todo_get"}, {Name: "task_plan"}, {Name: "todo_extension"}, {Name: "persona_settings"}}
+	list := func(role sessioncap.Role, kind sessioncap.Kind) []proto.Tool {
+		return s.withToolLoading(ctx, tools, role, kind)
+	}
 	set(false, false)
-	baseline := s.withToolLoading(ctx, "ordinary", tools, true, nil)
+	baseline := list(sessioncap.Assistant, sessioncap.KindAssistant)
 	set(true, false)
 	for _, tc := range []struct {
-		name                  string
-		ctx                   context.Context
-		self                  string
-		assistant, todo, plan bool
+		name  string
+		role  sessioncap.Role
+		kind  sessioncap.Kind
+		guide bool
 	}{
-		{"assistant", ctx, "ordinary", true, true, true},
-		{"agent or guest", ctx, "ordinary", false, false, false},
+		{"main", sessioncap.Main, sessioncap.KindMain, true},
+		{"assistant", sessioncap.Assistant, sessioncap.KindAssistant, true},
+		{"a scheduled run", sessioncap.Assistant, sessioncap.KindScheduled, false},
+		{"agent", sessioncap.Worker, sessioncap.KindWorker, false},
+		{"guest", sessioncap.Guest, sessioncap.KindGuest, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := s.withToolLoading(tc.ctx, tc.self, tools, tc.assistant, nil)
-			if got[0].WorkGuideTool != tc.todo || got[1].WorkGuideTool != tc.plan || got[2].WorkGuideTool || got[3].WorkGuideTool {
+			got := list(tc.role, tc.kind)
+			if got[0].WorkGuideTool != tc.guide || got[1].WorkGuideTool != tc.guide || got[2].WorkGuideTool || got[3].WorkGuideTool {
 				t.Fatal(got)
 			}
 		})
 	}
 	set(true, true)
-	for _, tool := range s.withToolLoading(ctx, "ordinary", tools, true, nil) {
+	for _, tool := range list(sessioncap.Assistant, sessioncap.KindAssistant) {
 		if tool.WorkGuideTool || tool.DeferLoading {
 			t.Fatalf("load_all_tools left a tool behind discovery: %+v", tool)
 		}
 	}
 	set(false, false)
 	b, _ := json.Marshal(baseline)
-	off, _ := json.Marshal(s.withToolLoading(ctx, "ordinary", tools, true, nil))
+	off, _ := json.Marshal(list(sessioncap.Assistant, sessioncap.KindAssistant))
 	if string(b) != string(off) || tools[0].WorkGuideTool {
 		t.Fatal("rollback or copy", string(off), string(b))
 	}
 }
 
-func TestAgentsListStaysEagerWithTheWorkGuideAndAdaptiveRanking(t *testing.T) {
+func TestAgentsListStaysEagerWithTheWorkGuide(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
 	ft.f.hello.Assistant.MachineID = "mac"
 	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
-	asMainRuntime(t, s, "agy")
-	now := time.Now()
-	adaptRecord(s, &now)
-	for range 300 {
-		s.toolUse.Record(tooluse.Call{Tool: "agent_read", Runtime: "agy", OK: true})
-	}
-	s.adaptToolUse(t.Context(), false)
 	tool := mcpToolList(t, s, "o1", true, false)["agents_list"]
 	if tool.Name == "" || tool.CoreRank == 0 || tool.DeferLoading || tool.WorkGuideTool {
 		t.Fatalf("agents_list was not eager: %+v", tool)

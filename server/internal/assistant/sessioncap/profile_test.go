@@ -170,55 +170,19 @@ func roleHome(t *testing.T, doc string) string {
 	return home
 }
 
-func TestRoleEagerAndSupervisorDeferredTools(t *testing.T) {
+// A supervisor declares its managed tools and the knowledge reads; its other tools and knowledge writes wait.
+func TestASupervisorDeclaresItsManagedToolsAndKnowledgeReads(t *testing.T) {
 	t.Parallel()
-	profile := SupervisorProfile()
-	var eager, deferred []string
-	for _, tool := range profile.Tools() {
-		if tool.DeferLoading {
-			deferred = append(deferred, tool.Name)
-		} else {
-			eager = append(eager, tool.Name)
-		}
+	var names []string
+	for _, tool := range SupervisorProfile().Tools() {
+		names = append(names, tool.Name)
 	}
-	if !slices.Equal(eager, assistantwire.ManagedSupervisorTools()) {
-		t.Fatalf("supervisor eager tools = %v, want %v", eager, assistantwire.ManagedSupervisorTools())
-	}
-	if want := slices.Concat([]string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools); !slices.Equal(deferred, want) {
-		t.Fatalf("supervisor deferred tools = %v, want %v", deferred, want)
-	}
-
-	supEager := RoleEager(Supervisor)
-	if supEager == nil {
-		t.Fatal("RoleEager(Supervisor) = nil")
-	}
-	for _, name := range assistantwire.ManagedSupervisorTools() {
-		if !supEager(name) {
-			t.Errorf("RoleEager(Supervisor)(%q) = false, want true", name)
-		}
-	}
-	for _, name := range assistantwire.ConditionTools {
-		if supEager(name) {
-			t.Errorf("RoleEager(Supervisor)(%q) = true, want false", name)
-		}
-	}
-
-	workerEager := RoleEager(Worker)
-	if workerEager == nil {
-		t.Fatal("RoleEager(Worker) = nil")
-	}
-	if !workerEager("report_to_supervisor") {
-		t.Error("RoleEager(Worker)(report_to_supervisor) = false, want true")
-	}
-	for _, name := range slices.Concat(assistantwire.ConditionTools, assistantwire.A2AToolNames) {
-		if workerEager(name) {
-			t.Errorf("RoleEager(Worker)(%q) = true, want false", name)
-		}
-	}
-
-	for _, role := range []Role{Main, Assistant, Guest} {
-		if RoleEager(role) != nil {
-			t.Errorf("RoleEager(%q) != nil", role)
+	names = append(names, "knowledge_search", "knowledge_read", "knowledge_patch", "knowledge_create")
+	ranks := CoreRanks(Supervisor, KindSupervisor, names)
+	eager := append(assistantwire.ManagedSupervisorTools(), "knowledge_search", "knowledge_read")
+	for _, name := range names {
+		if (ranks[name] > 0) != slices.Contains(eager, name) {
+			t.Errorf("%s: rank %d", name, ranks[name])
 		}
 	}
 }

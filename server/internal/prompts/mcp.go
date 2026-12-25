@@ -6,17 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 )
 
 // KnowledgeTools is the common catalog across both MCP transports.
 var KnowledgeTools = []string{"knowledge_search", "knowledge_read", "knowledge_patch", "knowledge_create", "knowledge_scan"}
-
-func KnowledgeEager(name string) bool {
-	return name != "knowledge_scan" && slices.Contains(KnowledgeTools, name)
-}
 
 // MCPTool is one MCP tool as the model sees it: what it is for and its arguments (with their descriptions).
 type MCPTool struct {

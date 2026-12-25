@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -92,59 +92,32 @@ func TestRegistryPreservesWorkReceiptOnError(t *testing.T) {
 	}
 }
 
-func TestCoreNamesPromotesMachineExecAndDefersLowFrequencyTools(t *testing.T) {
-	t.Parallel()
-	core := CoreNames()
-	if got := slices.Index(core, "machine_exec"); got != 3 {
-		t.Fatalf("machine_exec core index = %d in %v, want 3", got, core)
-	}
-	for _, lazy := range slices.Concat(
-		[]string{"computer_run", "computer_state", "browser_look", "browser_run",
-			"schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "machine_redeploy"},
-		assistantwire.ConditionTools,
-	) {
-		if slices.Contains(core, lazy) {
-			t.Errorf("low-frequency tool %q unexpectedly in CoreNames: %v", lazy, core)
-		}
-	}
-	for _, planning := range []string{"task_plan", "todo_list", "todo_create", "list_followups"} {
-		if !slices.Contains(core, planning) {
-			t.Errorf("planning tool %q missing from CoreNames: %v", planning, core)
-		}
-	}
-	ext := Extensions([]proto.Tool{
-		{Name: "computer_run"}, {Name: "computer_state"}, {Name: "browser_look"}, {Name: "browser_run"},
-	}, "extension:assistant", nil)
-	for _, entry := range ext.Manifests() {
-		if entry.CoreRankHint != 0 {
-			t.Errorf("extension %q CoreRankHint = %d, want 0", entry.Name, entry.CoreRankHint)
-		}
-	}
-}
-
-func TestMarkLoadingDefersNonEagerRoleTools(t *testing.T) {
+func TestMarkLoadingDeclaresTheRankedAndDefersTheRest(t *testing.T) {
 	t.Parallel()
 	r := New(BuiltinProviders(nil)...)
-	in := []proto.Tool{
-		{Name: "report_to_supervisor", CoreRank: 2, Fill: true},
-		{Name: "watch_register"},
-		{Name: "a2a_sessions"},
-	}
-	eager := func(name string) bool { return name == "report_to_supervisor" }
-	marked := MarkLoading(r, in, Loading{EagerNames: eager})
-	if marked[0].DeferLoading || !marked[1].DeferLoading || !marked[2].DeferLoading {
-		t.Fatalf("role defer flags = %+v", marked)
-	}
-	for _, tool := range marked {
-		if tool.CoreRank != 0 || tool.Fill || tool.WorkGuideTool {
-			t.Errorf("non-assistant tool carried ranking metadata: %+v", tool)
+	in := []proto.Tool{{Name: "watch_register", CoreRank: 7, Fill: true}, {Name: "agent_read"}, {Name: "machines_list"},
+		{Name: "report_to_supervisor", DeferLoading: true}}
+	ranks := map[string]int{"report_to_supervisor": 1, "agent_read": 2}
+	check := func(what string, got []proto.Tool, want []proto.Tool) {
+		t.Helper()
+		for i, tool := range got {
+			w := want[i]
+			w.Exposure = proto.ExposureEager
+			if w.CoreRank == 0 {
+				w.Exposure, w.DeferLoading = proto.ExposureLazy, true
+			}
+			w.Name = tool.Name
+			if !reflect.DeepEqual(tool, w) {
+				t.Errorf("%s: %s = %+v, want %+v", what, tool.Name, tool, w)
+			}
 		}
 	}
-	all := MarkLoading(r, in, Loading{LoadAll: true, EagerNames: eager})
-	for _, tool := range all {
-		if tool.DeferLoading {
-			t.Errorf("LoadAll=true left %q deferred", tool.Name)
-		}
+	check("ranked", MarkLoading(r, in, Loading{Ranks: ranks, WorkGuide: true}),
+		[]proto.Tool{{}, {CoreRank: 2, WorkGuideTool: true}, {}, {CoreRank: 1}})
+	check("all", MarkLoading(r, in, Loading{Ranks: ranks, All: true}),
+		[]proto.Tool{{CoreRank: 3, Fill: true}, {CoreRank: 2}, {CoreRank: 4, Fill: true}, {CoreRank: 1}})
+	if in[0].CoreRank != 7 || !in[3].DeferLoading {
+		t.Fatalf("the given list changed: %+v", in)
 	}
 }
 
