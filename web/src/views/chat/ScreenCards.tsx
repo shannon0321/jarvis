@@ -125,7 +125,7 @@ export function PlainScreenCard({ ix }: { ix: Interaction }) {
           )}
         </div>
       ) : (
-        <pre className="max-h-56 overflow-auto rounded-[8px] bg-[#1b1c1f] px-3 py-2 font-mono text-[11.5px] leading-[1.5] whitespace-pre text-[#e6e7e9]">{ix.screen}</pre>
+        <pre className="max-h-56 overflow-auto rounded-[8px] bg-tooltip-bg px-3 py-2 font-mono text-[11.5px] leading-[1.5] whitespace-pre text-tooltip-fg">{ix.screen}</pre>
       )}
     </InteractionCardFrame>
   );

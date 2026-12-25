@@ -65,7 +65,7 @@ export function ChatComposerSlot({ mid, sid, session, isMain, access, turn, voic
           <p>{t(transcriptHost.text)}</p>
           {transcriptHost.canResume && session
             ? <Suspense fallback={null}><TakeoverAction key={draftKey} session={session} /></Suspense>
-            : desktopLink && <a href={desktopLink} className="shrink-0 whitespace-nowrap text-accent hover:underline">{t("chat-chatview.open_in_codex")}</a>}
+            : desktopLink && <a href={desktopLink} className="shrink-0 whitespace-nowrap text-accent-ink hover:underline">{t("chat-chatview.open_in_codex")}</a>}
         </div>
       )}
       {stoppedLine ? (

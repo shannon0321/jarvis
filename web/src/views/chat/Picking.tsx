@@ -62,7 +62,7 @@ export function PickRow({ pick, message, side }: PickRowProps) {
         data-pick={on ? "on" : brought ? "brought" : "off"}
       >
         {brought ? (
-          <span aria-hidden className={cx("absolute flex size-4 items-center justify-center rounded-chip bg-accent-tint text-accent", side ? "top-5 right-full mr-1.5" : "top-2.5 left-1.5")}>
+          <span aria-hidden className={cx("absolute flex size-4 items-center justify-center rounded-chip bg-accent-tint text-ink", side ? "top-5 right-full mr-1.5" : "top-2.5 left-1.5")}>
             <Icon name="check" size={10} />
           </span>
         ) : (
@@ -162,7 +162,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
       role="switch"
       aria-checked={include}
       onClick={() => void pick.setInclude(!include)}
-      className={cx("inline-flex h-7 shrink-0 touch-hit items-center gap-1.5 rounded-full px-2.5 text-label font-semibold whitespace-nowrap", include ? "bg-accent-tint text-accent" : "text-ink-2 shadow-hairline")}
+      className={cx("inline-flex h-7 shrink-0 touch-hit items-center gap-1.5 rounded-full px-2.5 text-label font-semibold whitespace-nowrap", include ? "bg-accent-tint text-accent-ink" : "text-ink-2 shadow-hairline")}
       data-pick-questions={include ? "on" : "off"}
     >
       <CheckMark on={include} round />
@@ -189,7 +189,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
         <div className="flex rounded-[14px] bg-surface shadow-card">
           {actions.map((a) => (
             <button key={a.key} type="button" disabled={!count || a.busy} onClick={a.run} data-testid={`pick-${a.key}`}
-              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-submeta text-accent disabled:text-ink-3">
+              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-submeta text-accent-ink disabled:text-ink-3">
               <Icon name={a.icon} size={18} />
               <span className="max-w-full truncate">{a.label}</span>
             </button>

@@ -271,7 +271,7 @@ function Filter({ label, all, value, options, labelOf = launcherName, onChange, 
   disabled?: boolean;
 }) {
   return (
-    <label className={cx("relative inline-flex h-7 items-center rounded-full px-3 text-[12px] shadow-hairline", value !== null ? "bg-accent/12 text-accent" : "bg-inset text-ink-2", disabled && "opacity-50")}>
+    <label className={cx("relative inline-flex h-7 items-center rounded-full px-3 text-[12px] shadow-hairline", value !== null ? "bg-accent-tint text-accent-ink" : "bg-inset text-ink-2", disabled && "opacity-50")}>
       <span className="sr-only">{label}</span>
       <select
         className="cursor-pointer appearance-none bg-transparent pr-4 outline-none disabled:cursor-not-allowed"
@@ -360,7 +360,7 @@ function Throughput({ data, kinds, hover, onHover, model, launcher, onClear }: {
           {model !== null || launcher !== null ? (
             <>
               {t("machines-usage.empty_filtered")}{" "}
-              <button type="button" className="text-accent hover:underline" onClick={onClear}>{t("machines-usage.clear_filters")}</button>
+              <button type="button" className="text-accent-ink hover:underline" onClick={onClear}>{t("machines-usage.clear_filters")}</button>
             </>
           ) : (
             t(data.range === "7d" ? "machines-usage.empty_week" : "machines-usage.empty")
@@ -536,7 +536,7 @@ function Shares({ title, shares, selected, onPick }: { title: string; shares: { 
         return (
           <button key={s.key} type="button" onClick={() => onPick(s.key)} aria-pressed={selected === s.key} className={cx("block w-full rounded-[6px] py-2 text-left hover:bg-inset/60", i > 0 && "border-t border-line")}>
             <div className="flex items-baseline gap-2">
-              <span className={cx("min-w-0 flex-1 truncate text-[12px]", !s.note && "font-mono", selected === s.key ? "text-accent" : "text-ink")}>
+              <span className={cx("min-w-0 flex-1 truncate text-[12px]", !s.note && "font-mono", selected === s.key ? "text-accent-ink" : "text-ink")}>
                 {s.label}
                 {s.note && <> <span className="font-mono text-[11px] text-ink-3">{s.note}</span></>}
               </span>

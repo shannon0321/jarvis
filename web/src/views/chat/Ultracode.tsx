@@ -121,7 +121,7 @@ export function UltracodeLostNote({ session }: { session: Session }) {
           data-testid="ultracode-reopen"
           disabled={ask?.sending}
           onClick={() => void reopen()}
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-accent enabled:hover:underline disabled:opacity-50"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-accent-ink enabled:hover:underline disabled:opacity-50"
         >
           <RefreshMark busy={ask?.sending} size={12} />
           {t("ultracode.reopen")}

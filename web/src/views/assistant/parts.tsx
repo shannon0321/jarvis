@@ -67,9 +67,9 @@ export function SectionTitle({ children, right }: { children: React.ReactNode; r
 }
 
 /** A rounded square holding a row's icon. */
-export function IconTile({ icon, tone = "accent" }: { icon: IconName; tone?: "accent" | "red" | "muted" | "green" | "orange" }) {
+export function IconTile({ icon, tone = "neutral" }: { icon: IconName; tone?: "neutral" | "red" | "muted" | "green" | "orange" }) {
   const tones = {
-    accent: "bg-accent-tint text-accent-ink",
+    neutral: "bg-inset text-ink-2",
     red: "bg-red-tint text-red",
     muted: "bg-field text-ink-3",
     green: "bg-green-tint text-green",

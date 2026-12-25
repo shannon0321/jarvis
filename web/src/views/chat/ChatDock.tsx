@@ -148,7 +148,7 @@ function AttentionNote({ session }: { session: Session }) {
       <span className="flex h-[18px] shrink-0 items-center"><StatusMark state="needs_you" /></span>
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">{reason}</span>
       {link && (
-        <a href={link} target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-accent hover:underline">
+        <a href={link} target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-accent-ink hover:underline">
           <Icon name="external" size={12} />
           {t("chat-chatview.open_in_lark")}
         </a>

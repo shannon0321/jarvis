@@ -97,7 +97,7 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
           {m.name && <span className="block truncate text-[11px] text-ink-3">{m.name}</span>}
         </span>
         {isDefault ? (
-          <span className={cx(MODEL_DEFAULT, "bg-accent-tint font-medium text-accent")}>{t("settings-providerwizard.default")}</span>
+          <span className={cx(MODEL_DEFAULT, "bg-accent-tint font-medium text-ink")}>{t("settings-providerwizard.default")}</span>
         ) : (
           // on an unchecked row it also checks it; there it shows on hover and focus (always on touch), so a long list
           // stays quiet, like the row actions of the other lists
@@ -118,7 +118,7 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
           {showEffort && <><div role="group" aria-label={t("settings-providerwizard.efforts_supported", { id: m.id })} className="flex flex-wrap gap-1">
             {EFFORT_LEVELS.map((e) => (
               <button key={e} type="button" aria-pressed={m.efforts.includes(e)} onClick={() => toggleEffort(e)}
-                className={cx("touch-hit h-6 whitespace-nowrap rounded-chip px-2 text-[11px] transition-colors duration-150", m.efforts.includes(e) ? "bg-accent-tint font-medium text-accent" : "bg-inset text-ink-3 shadow-hairline hover:text-ink-2")}>
+                className={cx("touch-hit h-6 whitespace-nowrap rounded-chip px-2 text-[11px] transition-colors duration-150", m.efforts.includes(e) ? "bg-accent-tint font-medium text-accent-ink" : "bg-inset text-ink-3 shadow-hairline hover:text-ink-2")}>
                 {effortLabel(e)}
               </button>
             ))}
@@ -334,7 +334,7 @@ function ClaudeTiers({ f, setF, saved, open, onToggle }: { f: ProviderForm; setF
           <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-3">{t("settings-providerwizard.tiers_intro")}</span>
         </span>
         <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={bodyId}
-          className="touch-hit inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[12px] font-medium text-accent hover:underline">
+          className="touch-hit inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[12px] font-medium text-accent-ink hover:underline">
           {open ? t("settings-providerwizard.tiers_close") : t("settings-providerwizard.tiers_adjust")}
           <Chevron open={open} from="down" size={10} />
         </button>

@@ -52,7 +52,7 @@ function ContextBody({ c }: { c: Context }) {
           target="_blank"
           rel="noreferrer"
           onClick={(e) => clickLink(e, c.url, c.title, manager)}
-          className="flex w-fit max-w-full min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-accent hover:underline"
+          className="flex w-fit max-w-full min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-accent-ink hover:underline"
         >
           <Icon name="external" size={12} className="shrink-0" />
           <span className="min-w-0 truncate">{t("chat-contextgroup.open_url", { url: c.url })}</span>

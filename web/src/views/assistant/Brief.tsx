@@ -183,7 +183,7 @@ function UnshippedRow({ row, conversation }: { row: BriefUnshipped; conversation
         <div className="text-[13.5px] font-medium [overflow-wrap:anywhere]">{row.title}</div>
         <div className="text-label text-ink-2">
           {stage}
-          {link && <> · <a href={link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{t("assistant-brief.unshipped_link")}</a></>}
+          {link && <> · <a href={link} target="_blank" rel="noreferrer" className="text-accent-ink hover:underline">{t("assistant-brief.unshipped_link")}</a></>}
         </div>
       </div>
       {answered ? (
@@ -226,7 +226,7 @@ export function BriefCard({ item }: { item: FeedItem }) {
         </Section>
       )}
 
-      <Section icon="clock" tint="bg-accent-tint text-accent" title={t("assistant-brief.past_head", { hours: body.hours, done: body.done_total, failed: body.failed_total })}>
+      <Section icon="clock" tint="bg-field text-ink-2" title={t("assistant-brief.past_head", { hours: body.hours, done: body.done_total, failed: body.failed_total })}>
         {past === 0 && <div className="py-1 text-meta text-ink-2">{t("assistant-brief.none")}</div>}
         {body.failed.map((x) => (
           <div key={`${x.kind}-${x.id}-${x.at}`} className="flex items-start gap-2 py-1 text-meta" data-brief-row="failed">

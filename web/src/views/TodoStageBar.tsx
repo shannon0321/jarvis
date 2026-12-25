@@ -1,6 +1,7 @@
 // The todo detail's stage bar (#2776): Plan → Develop → Review → Merge → Deploy → Verified with the current step marked, drawn
 // in Beautiful UI's language rather than the Feishu report's emoji: passed steps are green with a check, the current
-// one is the accent color, the ones ahead are hollow. Labels take the page's ink tokens, so both themes read the same.
+// one is the blue of work under way (--status-working), the ones ahead are hollow. Labels take the page's ink tokens, so
+// both themes read the same.
 // Work closed with nothing left to deploy (`stage_done`, #11590) ends with Done after the steps it went through, all
 // passed: no current step is left behind, and no step it never took is ticked.
 import { t } from "../i18n";
@@ -23,7 +24,7 @@ const STAGE_LABEL: Record<Step, string> = {
 
 const DOT: Record<TodoStageState, string> = {
   done: "bg-green-tint text-green",
-  current: "bg-accent text-white ring-2 ring-accent-tint",
+  current: "bg-status-working text-white ring-2 ring-(--lit-ring)",
   ahead: "border border-line-strong bg-surface",
 };
 
@@ -69,7 +70,7 @@ export function TodoStageBar({ stage, stageKind, done = false }: { stage?: strin
                   {state === "done" ? (
                     <Icon name="check" size={9} />
                   ) : state === "current" ? (
-                    <span aria-hidden className="size-1.5 rounded-full bg-white" />
+                    <span aria-hidden className="size-1.5 rounded-full bg-surface" />
                   ) : null}
                 </span>
                 <span aria-hidden className={cx(i === steps.length - 1 && "opacity-0", connector(state, "after"))} />

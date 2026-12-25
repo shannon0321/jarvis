@@ -44,7 +44,7 @@ export function AgentConditions({ query, onQuery, search, want, sessions, onDone
         }}
         className={cx(
           "touch-hit relative flex h-6 min-w-6 shrink-0 items-center justify-center gap-0.5 rounded-control px-1 text-meta hover:bg-hover hover:text-ink-2",
-          count > 0 ? "font-semibold text-accent" : "text-ink-3",
+          count > 0 ? "font-semibold text-accent-ink" : "text-ink-3",
           open && "bg-hover",
         )}
       >

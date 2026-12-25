@@ -253,11 +253,11 @@ function Reply({ reply }: { reply: DocReply }) {
         <div className="text-[13px] leading-[1.6] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
           {reply.content.map((s, i) =>
             s.kind === "mention" ? (
-              <span key={i} className="font-medium text-accent">
+              <span key={i} className="font-medium text-ink">
                 {s.text}
               </span>
             ) : s.href ? (
-              <a key={i} href={s.href} onClick={(e) => clickLink(e, s.href, undefined, manager)} target="_blank" rel="noreferrer noopener" className="text-accent underline-offset-2 hover:underline">
+              <a key={i} href={s.href} onClick={(e) => clickLink(e, s.href, undefined, manager)} target="_blank" rel="noreferrer noopener" className="text-accent-ink underline-offset-2 hover:underline">
                 {s.text}
               </a>
             ) : (

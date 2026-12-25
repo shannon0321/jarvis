@@ -13,7 +13,7 @@ export function DeliveryFact({ todo, className }: { todo: Todo; className?: stri
       {pr && (
         // the row opens the to-do on a click: the link only opens the PR
         <a href={pr.url} target="_blank" rel="noreferrer noopener" aria-label={pr.label} onClick={(e) => e.stopPropagation()}
-          className="mr-1 text-accent hover:underline pointer-coarse:touch-hit">{pr.text}</a>
+          className="mr-1 text-accent-ink hover:underline pointer-coarse:touch-hit">{pr.text}</a>
       )}
       {t(`todos.delivery_${held.state}`)}
       {held.gate && <> · {t("todos.delivery_gate", { gate: held.gate })}</>}

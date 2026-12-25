@@ -85,7 +85,7 @@ export function Profile() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <Icon name={u.repeating ? "loop" : "bell"} size={12} className="shrink-0 text-accent-ink" />
+                      <Icon name={u.repeating ? "loop" : "bell"} size={12} className="shrink-0 text-ink-3" />
                       <span className="truncate text-[13px] font-medium text-ink">{u.title}</span>
                     </span>
                     <span className="block truncate text-[11.5px] text-ink-3">{u.detail} · {untilLabel(u.at, now)}</span>

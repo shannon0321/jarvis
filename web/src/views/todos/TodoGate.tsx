@@ -37,7 +37,7 @@ export function GateCard({ place }: { place: TodoPlace }) {
         {next && <span>{t("todos.gate_next", { time: next })}</span>}
         {watched && <span>{t("todos.gate_watched")}</span>}
       </div>
-      {href && <a href={href} target="_blank" rel="noreferrer" className="mt-2.5 inline-block text-[12.5px] font-medium text-accent hover:underline" data-testid="todo-gate-link">{t("todos.gate_open")}</a>}
+      {href && <a href={href} target="_blank" rel="noreferrer" className="mt-2.5 inline-block text-[12.5px] font-medium text-accent-ink hover:underline" data-testid="todo-gate-link">{t("todos.gate_open")}</a>}
     </div>
   );
 }

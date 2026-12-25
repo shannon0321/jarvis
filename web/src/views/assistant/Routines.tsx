@@ -25,7 +25,6 @@ import { contextMenuProps } from "../../ui/context-menu";
 import { NO_HOVER, useMedia } from "../../ui/media-query";
 import type { MenuAt } from "../../ui/menu-model";
 import { Icon, type IconName } from "../../ui/icons";
-import { Pill } from "../settings/SettingsParts";
 import { Empty, IconTile, SectionTitle, Switch } from "./parts";
 import { RunLine, TaskEditor } from "./TaskEditor";
 import { t } from "../../i18n";
@@ -320,7 +319,7 @@ function RoutinesPage({ scope }: { scope: number }) {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <Icon name={u.repeating ? "loop" : "bell"} size={12} className="shrink-0 text-accent-ink" />
+                          <Icon name={u.repeating ? "loop" : "bell"} size={12} className="shrink-0 text-ink-3" />
                           <span className="truncate text-[13px] font-medium text-ink">{u.title}</span>
                         </div>
                         <div className="truncate text-[11.5px] text-ink-3">{u.detail} · {untilLabel(u.at, now)}</div>
@@ -388,8 +387,9 @@ function RoutinesPage({ scope }: { scope: number }) {
   );
 }
 
-const OUTCOME_LOOK: Record<RunOutcome, { icon: IconName; tone: string }> = {
-  running: { icon: "loop", tone: "text-accent-ink" },
+// Work under way is a blue mark beside neutral words (DESIGN_SYSTEM.md 2.1); orange stays for what a press opens.
+const OUTCOME_LOOK: Record<RunOutcome, { icon: IconName; tone: string; mark?: string }> = {
+  running: { icon: "loop", tone: "text-ink-2", mark: "text-status-working" },
   ok: { icon: "check", tone: "text-ink-3" },
   skipped: { icon: "minus", tone: "text-ink-3" },
   failed: { icon: "x", tone: "text-red" },
@@ -440,12 +440,12 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
       className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 focus-ring focus-ring-inset focus-visible:rounded-control"
     >
       <span className={cx("mt-0.5", !task.enabled && "opacity-60")}>
-        <IconTile icon={taskMark(task)} tone={with_?.danger ? "red" : task.enabled ? "accent" : "muted"} />
+        <IconTile icon={taskMark(task)} tone={with_?.danger ? "red" : task.enabled ? "neutral" : "muted"} />
       </span>
       <div className={cx("min-w-0 flex-1", !task.enabled && "opacity-75")}>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[13.5px] font-medium text-ink">{taskTitle(task)}</span>
-          {task.created_by === "assistant" && task.repeat !== "once" && <Pill tone="accent">{t("assistant-routines.created_by_persona")}</Pill>}
+          {task.created_by === "assistant" && task.repeat !== "once" && <span className="shrink-0 text-label whitespace-nowrap text-ink-3">{t("assistant-routines.created_by_persona")}</span>}
         </div>
         <div className="mt-0.5 truncate text-[12px] text-ink-2">
           {ruleText(task)}
@@ -455,7 +455,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
           {!task.agent_target && task.inbox === "every" && ` · ${t("assistant-routines.inbox_every")}`}
         </div>
         {agentLabel && (
-          <div className="mt-0.5 flex items-center gap-1 truncate text-[11.5px] text-accent-ink">
+          <div className="mt-0.5 flex items-center gap-1 truncate text-[11.5px] text-ink-3">
             <Icon name="agent" size={11} className="shrink-0" />
             <span className="truncate" title={agentLabel}>{agentLabel}</span>
           </div>
@@ -470,7 +470,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
         )}
         {last && (
           <div data-last-run={last.outcome} className={cx("mt-0.5 flex items-center gap-1 text-[11.5px]", OUTCOME_LOOK[last.outcome].tone)}>
-            <Icon name={OUTCOME_LOOK[last.outcome].icon} size={11} className="shrink-0" />
+            <Icon name={OUTCOME_LOOK[last.outcome].icon} size={11} className={cx("shrink-0", OUTCOME_LOOK[last.outcome].mark)} />
             <span className="truncate tabular-nums">{last.reason ? t("assistant-routines.last_failed", { text: last.text, error: last.reason }) : last.text}</span>
           </div>
         )}

@@ -273,7 +273,7 @@ function AgentSessionView({ id }: { id: string }) {
                 {o.status === "failed" && (
                   <>
                     <span className="text-red">{o.error || t("agents-agentsview.send_failed")}</span>
-                    <button type="button" onClick={() => void deliver(o)} className="flex items-center gap-1 text-accent hover:underline">
+                    <button type="button" onClick={() => void deliver(o)} className="flex items-center gap-1 text-accent-ink hover:underline">
                       <Icon name="retry" size={11} /> {t("agents-agentsview.retry")}
                     </button>
                     <button type="button" onClick={() => commitOut(discardPersonalOutgoing(outgoingStore, outRef.current, o.clientId), false)} className="hover:text-ink-2">{t("agents-agentsview.discard")}</button>

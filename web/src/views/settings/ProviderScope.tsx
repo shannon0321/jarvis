@@ -127,7 +127,7 @@ export function ProviderScope({ scope, setScope, old, kind, agent, assign = fals
                   ) : has && removed && !typed ? (
                     <span className="flex flex-wrap items-center gap-x-2">
                       <span>{t("settings-providerscope.key_removed")}</span>
-                      <button type="button" onClick={() => setScope((x) => ({ ...x, remove: x.remove.filter((y) => y !== id) }))} className="touch-hit whitespace-nowrap text-accent hover:underline">
+                      <button type="button" onClick={() => setScope((x) => ({ ...x, remove: x.remove.filter((y) => y !== id) }))} className="touch-hit whitespace-nowrap text-accent-ink hover:underline">
                         {t("settings-providerscope.undo")}
                       </button>
                     </span>

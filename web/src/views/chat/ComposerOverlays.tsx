@@ -140,9 +140,9 @@ function SuggestionPill({ text, onFill, onSend }: SuggestionProps) {
         title={hasFinePointer() ? t("chat-composer.suggestion_use_hint") : undefined}
         className="touch-hit flex min-w-0 flex-1 items-center gap-2 rounded-full py-1 pr-1 pl-2.5 text-left transition-colors hover:bg-hover"
       >
-        <Icon name="sparkles" size={13} className="shrink-0 text-accent" />
+        <Icon name="sparkles" size={13} className="shrink-0 text-accent-ink" />
         <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{text}</span>
-        <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-accent">{t("chat-composer.suggestion_use")}</span>
+        <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-accent-ink">{t("chat-composer.suggestion_use")}</span>
       </button>
       {onSend && (
         <button

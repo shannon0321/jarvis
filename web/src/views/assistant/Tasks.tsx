@@ -32,7 +32,7 @@ export const FeedLineView = memo(function FeedLineView({ item, undone }: { item:
       return (
         <div className="flex flex-col gap-2">
           <div className="flex flex-col items-end gap-1 pl-10">
-            <span className="inline-flex items-center gap-1 text-label font-medium text-accent">
+            <span className="inline-flex items-center gap-1 text-label font-medium text-ink-3">
               <Icon name={item.body?.interrupted === true ? "stop" : "send"} size={11} />
               {item.body?.interrupted === true ? t("assistant-tasks.said_to_interrupting", { title }) : t("assistant-tasks.say_to", { title })}
             </span>

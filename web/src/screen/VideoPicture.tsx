@@ -216,7 +216,7 @@ export function FallbackLine({ fallback, asked, onAllowAgain }: { fallback: Fall
     <>
       {fallback === "notAllowed" ? (
         <button type="button" onClick={() => setHow(true)} data-testid="screen-fallback-help" className="rounded-control bg-surface/90 px-3 py-1.5 text-label text-ink-2 shadow-overlay backdrop-blur-md">
-          {words} <span className="text-accent">{t("screen-video.how_to_turn_on")}</span>
+          {words} <span className="text-accent-ink">{t("screen-video.how_to_turn_on")}</span>
         </button>
       ) : (
         <p role="status" data-testid="screen-fallback" className="rounded-control bg-surface/90 px-3 py-1.5 text-label text-ink-2 shadow-overlay backdrop-blur-md">

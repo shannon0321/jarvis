@@ -591,7 +591,7 @@ export function RunLine({ run, now, onOpen, showTitle }: { run: Run; now: Date; 
 function RunMark({ outcome }: { outcome: RunOutcome }) {
   if (outcome === "running")
     return (
-      <span aria-label={t("assistant-taskeditor.status_running")} role="img" className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-ink">
+      <span aria-label={t("assistant-taskeditor.status_running")} role="img" className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-field text-status-working">
         <Icon name="loop" size={11} />
       </span>
     );
