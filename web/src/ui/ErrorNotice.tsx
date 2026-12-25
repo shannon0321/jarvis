@@ -68,9 +68,19 @@ export function Notice({
     </span>
   );
   const words = (
-    <div className="min-w-0 flex-1">
+    <div className={cx("min-w-0 flex-1", compact && Boolean(details) && "flex flex-wrap items-center gap-x-3")}>
       <div className={cx(compact ? "text-label" : "text-meta", "leading-5 [overflow-wrap:anywhere] text-ink")}>{message}</div>
-      {description && <div className={cx(compact ? "mt-0.5 leading-snug" : "mt-1 leading-5", "text-label text-ink-2")}>{description}</div>}
+      {description && <div className={cx(compact ? "mt-0.5 basis-full leading-snug" : "mt-1 leading-5", "text-label text-ink-2")}>{description}</div>}
+      {/* a bar has no row of its own for it: it stands after what happened, and the actions keep their place */}
+      {compact && details && (
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="touch-hit flex items-center gap-1 font-medium leading-5 whitespace-nowrap text-ink-2 transition-colors hover:text-ink">
+            <Chevron open={open} size={11} />
+            {open ? (hideDetailsLabel ?? t("ui-errornotice.hide_details")) : (detailsLabel ?? t("ui-errornotice.details"))}
+          </button>
+          {open && <div className="mt-0.5 basis-full leading-snug text-ink-2 [overflow-wrap:anywhere]" data-error-details>{details}</div>}
+        </>
+      )}
       {!compact && (
         <>
           <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">

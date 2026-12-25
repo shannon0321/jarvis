@@ -995,7 +995,11 @@ describe("permission", () => {
     await act(async () => button(t("chat-interactions.allow")).click());
     const note = () => host.querySelector<HTMLElement>("[data-answer-failed]");
     const retry = () => host.querySelector<HTMLButtonElement>('[data-testid="answer-retry"]');
-    expect(note()?.textContent).toBe(t("chat-interactions.not_delivered") + t("app.retry"));
+    expect(note()?.textContent).toBe(t("chat-interactions.not_delivered") + t("ui-errornotice.details") + t("app.retry"));
+    // what got in the way is a press away
+    expect(note()!.querySelector("[data-error-details]")).toBeNull();
+    act(() => note()!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(note()!.querySelector("[data-error-details]")!.textContent).toBe("offline");
     // still there when the card is closed and opened again
     act(() => root.render(null));
     act(() => root.render(<InteractionCard ix={permission} />));
@@ -1011,7 +1015,7 @@ describe("permission", () => {
     act(() => root.render(<TrayCard.Provider value={{ sends: "card" }}><InteractionCard ix={permission} /></TrayCard.Provider>));
     await act(async () => button(t("chat-interactions.allow")).click());
     expect([...host.querySelectorAll("[data-answer-failed]")].map((note) => note.closest("[data-card-actions]") !== null)).toEqual([true]);
-    expect(host.querySelector("[data-card-actions]")!.textContent).toContain(t("chat-interactions.not_delivered") + t("app.retry"));
+    expect(host.querySelector("[data-card-actions]")!.textContent).toContain(t("chat-interactions.not_delivered") + t("ui-errornotice.details") + t("app.retry"));
   });
 
   /** The chat's dock as ChatView feeds it: this session's pending cards and the ones just answered here. */

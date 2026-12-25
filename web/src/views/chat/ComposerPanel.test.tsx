@@ -116,6 +116,19 @@ describe("the + (#5324)", () => {
     expect(option("Composer.tsx").className).toContain("[@media(pointer:coarse)]:h-11");
   });
 
+  it("has its way out in sight for a finger, which has no Esc, and leaves the keyboard down", async () => {
+    fine = false;
+    render();
+    click(plus());
+    await settle();
+    const close = () => panel()!.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composerpanel.close")}"]`)!;
+    // drawn on a phone and a touch screen alone (CSS)
+    expect(close().parentElement!.className).toContain("pointer-coarse:block");
+    click(close());
+    expect(panel()).toBeNull();
+    expect(document.activeElement).not.toBe(box());
+  });
+
   it("dismisses the touch keyboard on open and the panel on an outside tap (#11237)", async () => {
     fine = false;
     render();

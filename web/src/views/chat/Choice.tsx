@@ -11,7 +11,7 @@ export function DigitHint({ n }: { n: number }) {
 
 /** The digit an option is chosen by, which is its mark too: filled once it is chosen, and `tick`, a tick in the digit's place. */
 export function KeyMark({ n, on, danger, tick }: { n: number; on: boolean; danger?: boolean; tick?: boolean }) {
-  return <span aria-hidden data-key-hint data-choice-mark className={cx("mt-px flex size-4.5 shrink-0 items-center justify-center rounded-full font-mono text-submeta tabular-nums transition-colors duration-200", on ? danger ? "bg-danger-fill text-white" : "bg-ink text-canvas" : "text-ink-2 shadow-[inset_0_0_0_1.5px_var(--line-strong)]")}>
+  return <span aria-hidden data-key-hint data-choice-mark data-danger={danger || undefined} className={cx("mt-px flex size-4.5 shrink-0 items-center justify-center rounded-full font-mono text-submeta tabular-nums transition-colors duration-200", on ? danger ? "bg-danger-fill text-white" : "bg-ink text-canvas" : "text-ink-2 shadow-[inset_0_0_0_1.5px_var(--line-strong)]")}>
     {on && tick ? <Icon name="check" size={11} /> : n}
   </span>;
 }
@@ -86,6 +86,7 @@ export function Choice({
         {hint !== undefined && <DigitHint n={hint} />}
         <span
           data-choice-mark
+          data-danger={danger || undefined}
           className={cx(
             "mt-[3px] flex size-3.5 shrink-0 items-center justify-center transition-colors duration-200",
             multi ? "rounded-[4px]" : "rounded-full",

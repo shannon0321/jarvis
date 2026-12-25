@@ -1,10 +1,12 @@
-// The composer's one panel for + and @ (#5324, cindy's AtMentionPanel, at the owner's request). From the + it covers the
-// box, a search box on top taking the keys; a typed @ opens it above the box, filtered by the text after the @, the keys
-// staying in the box (ComposerPanelHandle). An empty query lists "Add" (files or images, Plan mode where the session has
-// modes) and a few of each resource; a typed one every match in one list. The resources are Persona's (iOS
-// PromptComposer.swift): files this chat's tools touched and the session's folder (a query with a slash browses that folder
-// on the session's computer: `src/` lists src), the hub's workspaces in the Persona assistant, other sessions. Picking a
-// folder keeps browsing, a file types `@path `, a workspace or a session becomes a context chip (Composer.tsx).
+// The composer's one panel for + and @ (#5324, cindy's AtMentionPanel, at the owner's request). A typed @ opens it above the
+// box, filtered by the text after the @, the keys staying in the box (ComposerPanelHandle). From the + it has a search box
+// on top taking the keys: with a mouse it grows out of the box, on a finger's screen it stands above the box, with a ✕.
+// Either way it stays off what the chat keeps over the box (PickerMenu). An empty query lists "Add" (files or images, Plan
+// mode where the session has modes) and a few of each resource; a typed one every match in one list. The resources are
+// Persona's (iOS PromptComposer.swift): files this chat's tools touched and the session's folder (a query with a slash
+// browses that folder on the session's computer: `src/` lists src), the hub's workspaces in the Persona assistant, other
+// sessions. Picking a folder keeps browsing, a file types `@path `, a workspace or a session becomes a context chip
+// (Composer.tsx).
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { api, enc } from "../../lib/api";
 import { stampedHeaders } from "../../lib/manager-choice";
@@ -26,6 +28,7 @@ import { useStore } from "../../lib/store";
 import { useLightLayer } from "../../lib/back-close";
 import { hasFinePointer, NARROW, useMedia } from "../../lib/viewport";
 import { useComposition } from "../../lib/ime";
+import { IconButton } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { useEscapeClose } from "../../ui/overlay";
 import { t } from "../../i18n";
@@ -303,8 +306,8 @@ export function ComposerPanel({
   };
   useImperativeHandle(handle, () => ({ key }));
 
-  // from the +: a press anywhere else closes it (the + itself toggles it). pointerdown, so a touch closes it too: it covers
-  // the composer, and a phone's tap sends no mousedown when the page handles the touch
+  // from the +: a press anywhere else closes it (the + itself toggles it). pointerdown, so a touch closes it too: a phone's
+  // tap sends no mousedown when the page handles the touch
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (from !== "plus") return;
@@ -383,8 +386,8 @@ export function ComposerPanel({
         if (from === "plus" && !root.current?.contains(e.relatedTarget as Node | null)) onClose(false);
       }}
       header={from === "plus" && (
-        <div className="relative shrink-0 px-1 pb-1.5">
-          <Icon name="search" size={12} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-3" />
+        <div className="relative flex shrink-0 items-center gap-1 px-1 pb-1.5">
+          <Icon name="search" size={12} className="pointer-events-none absolute top-4 left-3.5 -translate-y-1/2 text-ink-3" />
           <input
             ref={searchBox}
             type="text"
@@ -408,8 +411,12 @@ export function ComposerPanel({
               }
               if (e.key !== "Tab" && key(e.key)) e.preventDefault();
             }}
-            className="h-8 w-full truncate rounded-full border border-line bg-transparent pr-2 pl-7 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong [@media(pointer:coarse)]:text-[16px]"
+            className="h-8 min-w-0 flex-1 truncate rounded-full border border-line bg-transparent pr-2 pl-7 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong [@media(pointer:coarse)]:text-[16px]"
           />
+          {/* a finger has no Esc: the way out is in sight on a phone and a touch screen */}
+          <span className="hidden shrink-0 max-sm:block pointer-coarse:block">
+            <IconButton icon="x" size={32} iconSize={14} label={t("chat-composerpanel.close")} onClick={() => onClose(hasFinePointer())} />
+          </span>
         </div>
       )}
       empty={!entries.length && skillStatus !== "loading" && (

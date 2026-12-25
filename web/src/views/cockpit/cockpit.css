@@ -113,10 +113,11 @@
 
 /* ── The tray over Main's message box: the questions that wait (DecisionDock.tsx). It has one colour, the theme's orange, for what
    the owner has done and where they are; everything else is grey. A card that says something in another colour elsewhere says it
-   in words alone here. ── */
+   in words alone here. Red stays red and says one of two things: an answer did not go through, or a choice destroys (ruled
+   2026-12-25). ── */
 .ck-tray {
   --amber: var(--accent); --attention: var(--ink-2); --accent-ink: var(--ink-3); --accent-tint: var(--field);
-  --red: var(--ink); --red-tint: var(--field); --danger-wash: var(--field); --danger-fill: color-mix(in srgb, var(--ink-3) 60%, #000);
+  --red-tint: var(--field); --danger-wash: var(--field);
   --green: var(--ink-2); --green-tint: var(--field); --orange: var(--ink-2); --orange-tint: var(--field);
   background: var(--card); box-shadow: 0 0 0 1px var(--line);
 }
@@ -146,8 +147,9 @@ button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
 /* What a card asks and what answers it are always there: only what stands between them scrolls. Of a title that is higher than `--stays`, five
    lines or so, the last ones stay, where the question is. `--head`, `--row`: how high the two are (DeckCard, with px-3.5 pt-ring pb-3).
    Sideways a finger takes the card itself (use-swipe.ts). */
-.ck-card { --side: 14px; --stays: calc(var(--kb-h) * .18); scroll-padding-block: min(var(--head, 0px), var(--stays)) var(--row, 0px); touch-action: pan-y; }
-.ck-card [data-card-frame-head] { position: sticky; z-index: 1; top: min(calc(var(--spacing-ring) * -1), calc(var(--stays) - var(--head, 0px))); margin: calc(var(--spacing-ring) * -1) calc(var(--side) * -1) -6px; padding: var(--spacing-ring) var(--side) 6px; background: var(--card); }
+/* the sticky title and buttons leave a control next to them the room of its focus ring */
+.ck-card { --side: 14px; --stays: calc(var(--kb-h) * .18); scroll-padding-block: calc(min(var(--head, 0px), var(--stays)) + var(--spacing-ring)) calc(var(--row, 0px) + var(--spacing-ring)); touch-action: pan-y; }
+.ck-card [data-card-frame-head] { position: sticky; z-index: 1; top: min(calc(var(--spacing-ring) * -1), calc(var(--stays) - var(--head, 0px))); margin: calc(var(--spacing-ring) * -1) calc(var(--side) * -1) -2px; padding: var(--spacing-ring) var(--side) 2px; background: var(--card); }
 .ck-card[data-over] [data-card-frame-head] { box-shadow: 0 1px 0 var(--line); }
 .ck-card [data-card-frame-actions] { flex-wrap: wrap; }
 .ck-card input { scroll-margin-block: 8px; }
@@ -156,7 +158,11 @@ button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
 .ck-deck:has(> .ck-gone) > * { overflow: hidden; }
 .ck-gone { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .ck-gone * { animation: none !important; }
-/* a question's place in the run: a piece of one thin line, filled once it has its answer; the open one is longer and dark */
+/* a question's place in the run: a piece of one thin line, filled once it has its answer; the open one is longer and dark.
+   A finger needs a piece it can hit (the open one counts for two), and the ring of the keyboard stays inside the tray's edge */
+.ck-segs { width: min(36%, calc(var(--pieces) * 28px)); }
+@media (pointer: coarse) { .ck-segs { width: min(50%, calc((var(--pieces) + 1) * 28px)); } }
+.ck-seg:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
 .ck-seg { position: relative; min-width: 0; height: 40px; flex: 1 1 0; transition: flex-grow 220ms var(--ease-out-strong); }
 .ck-seg::before, .ck-seg::after { content: ""; position: absolute; inset: 18.5px 2px; border-radius: 2px; }
 .ck-seg::before { background: var(--line-strong); transition: background-color 220ms var(--ease-out-strong); }
@@ -169,6 +175,7 @@ button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
 .ck-tray [data-key-hint] { border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color 120ms, color 120ms, border-radius 120ms; }
 .ck-tray :is(button[aria-pressed="true"], [data-written]):not(.ck-write > *) { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .ck-tray :is(button[aria-pressed="true"], [data-written]) > [data-choice-mark] { background: var(--accent); color: var(--card); box-shadow: none; }
+.ck-tray :is(button[aria-pressed="true"], [data-written]) > [data-choice-mark][data-danger] { background: var(--danger-fill); color: white; }
 .ck-tray :is(button[aria-pressed="true"], [data-written]) > [data-key-hint][data-choice-mark] { border-radius: 50%; }
 /* an Agent's question has the line to write in from the start: it takes the frame of the field that opens (.ck-write) */
 .ck-tray label:has(> [data-own-answer]:focus) { background: none; box-shadow: inset 0 0 0 1px var(--accent); }

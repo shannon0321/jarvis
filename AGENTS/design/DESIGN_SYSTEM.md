@@ -353,7 +353,9 @@ a new screen reuses the one beside it.
 ### 3.1 Chat surfaces
 
 - Composer (`views/chat/Composer.tsx`): one text field that grows with the draft, what is attached to it, `+`, and send or stop. Its
-  overlays are `ComposerPanel.tsx` (`+` and `@`) and `SlashPalette.tsx` (`/`).
+  overlays are `ComposerPanel.tsx` (`+` and `@`) and `SlashPalette.tsx` (`/`). They open above whatever the chat keeps over the box
+  (the tray, a goal), never across it. From `+` with a mouse on a wide screen and nothing over the box it grows out of the box; on a
+  finger's screen it too stands above the box and the row under it, and has a ✕.
 - **The row under the box** (`ComposerBar.tsx`) is the same in the main conversation, an Agent's, New Agent and a first message, and it
   stays in sight: the owner looks there for the model, the thinking effort, the computer and the directory, and none of the four may be
   missing at any width. At its right stand the model with its maker's logo, the effort and the permission, each a press that opens its
@@ -829,6 +831,8 @@ tests read and a preview can serve.
   evidence line is seen whole.
 - **Its head** is the owner's orange dot, "To decide" and the name of what the question is about, which opens it; a question Main asks for
   itself names nobody. Nothing on the card says once more that it waits.
+- **Its colour** is the theme's orange, for what the owner has done and where they are; the rest is grey, whatever a card would paint
+  elsewhere. Red stays red and says one of two things: an answer did not go through, or a choice destroys.
 - **One question** is a card with two lines of why and its answers. A click or its digit sends it, except where the answer is dangerous or
   asks to be confirmed: that takes one more press on the card's own button. Whoever asks, the answers are numbered, the owner's own words
   last; what is chosen has a tick. The button comes with the answer it sends, a choice to confirm, several ticks or the first of the owner's own

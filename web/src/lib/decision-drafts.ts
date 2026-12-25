@@ -11,6 +11,8 @@ const MAX_DECISION_DRAFTS = 100;
 export interface CardDraft {
   /** Why it did not go through. */
   error?: string;
+  /** What got in the way, where `error` only says that it did not arrive. */
+  details?: string;
   /** The question changed under this answer: it counts again once the owner has chosen on what is asked now. */
   stale?: true;
   /** The question no longer waits. It stands with this answer and the reason until the owner takes it off the list. */

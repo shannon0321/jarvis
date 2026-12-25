@@ -1,7 +1,7 @@
 import { useContext, type Ref } from "react";
 import { useComposition } from "../../lib/ime";
 import { useFieldInView } from "../../lib/viewport";
-import { Button, Kbd } from "../../ui/atoms";
+import { Button, cx, Kbd } from "../../ui/atoms";
 import { DigitHint, KeyMark } from "./Choice";
 import { TrayCard } from "./interaction-card-context";
 
@@ -38,9 +38,12 @@ export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled
 }) {
   const ime = useComposition();
   const inView = useFieldInView();
+  const written = Boolean(value.trim());
+  // laid out as the option rows over it (Choice): mark and words stand where theirs do, and the field fills the row, so the
+  // whole row takes a finger. Off, it dims as they do, unless it holds the answer that is on its way.
   return (
-    <label data-written={Boolean(value.trim()) || undefined} className="-mx-1.5 flex items-center gap-2 rounded-control px-1.5 py-1 max-sm:min-h-11 transition-colors focus-within:bg-hover hover:bg-hover">
-      {hint !== undefined && numbered ? <KeyMark n={hint} on={Boolean(value.trim())} tick /> : <>
+    <label data-written={written || undefined} className={cx("-mx-1.5 flex items-start gap-2 rounded-control px-1.5 py-1.5 max-sm:min-h-11 max-sm:py-3 transition-colors focus-within:bg-hover hover:bg-hover", !written && "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-40")}>
+      {hint !== undefined && numbered ? <KeyMark n={hint} on={written} tick /> : <>
         {hint !== undefined && <DigitHint n={hint} />}
         <span aria-hidden className="size-3.5 shrink-0" />
       </>}
@@ -59,7 +62,8 @@ export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled
         data-own-answer
         // focused in a box that scrolls, it lands clear of the card's sticky answer row below and of a sticky title
         // above (the assistant's Pending tray), rather than under either; also as the keyboard comes up (useFieldInView)
-        className="min-h-7 min-w-0 flex-1 scroll-my-14 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+        // A finger's screen sets 16 px in a field (styles.css): the words that only say what it is stay as small as the options'
+        className="-my-1.5 min-w-0 flex-1 scroll-my-14 bg-transparent py-1.5 text-meta leading-snug text-ink outline-none placeholder:text-meta placeholder:text-ink-3 max-sm:-my-3 max-sm:pt-2.5 max-sm:pb-3.5 max-sm:leading-5"
       />
     </label>
   );

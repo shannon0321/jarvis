@@ -3,7 +3,7 @@
 // none, and the foot sends what is chosen in one go while the rest goes on waiting. What is sent leaves the tray at once and becomes the
 // receipt in Main (carry.ts); refused, it comes back with its choice. The tray opens by itself and never takes the keyboard: a question
 // asked for (revealNeed) does.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { focusComposer } from "../../lib/card-keys";
@@ -293,7 +293,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
 /** Every question as a piece of one thin line, each a way to it: filled once it has its answer. */
 function Segments({ items, opened, onOpen }: { items: readonly TrayItem[]; opened?: string; onOpen: (key: string, index: number) => void }) {
   return (
-    <div role="group" aria-label={t("decisions.progress")} style={{ width: `min(36%, ${items.length * 28}px)` }} className="ml-auto flex max-w-60 shrink-0 items-center">
+    <div role="group" aria-label={t("decisions.progress")} style={{ "--pieces": items.length } as CSSProperties} className="ck-segs ml-auto flex max-w-60 shrink-0 items-center">
       {items.map(({ need, chosen }, i) => {
         const state = chosen ? "chosen" : "waits";
         return <button key={need.key} type="button" data-seg={state} aria-current={need.key === opened ? "step" : undefined} title={need.ask}

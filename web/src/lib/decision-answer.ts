@@ -20,7 +20,8 @@ const choiceOf = ({ d, draft }: DecisionAnswer) => selectedPreset(d, draft)?.lab
 function settle(answer: DecisionAnswer, refused: Refusal | undefined) {
   const { d, draft } = answer;
   if (refused) {
-    setDecisionDraft(d, { ...draft, ...refused });
+    // nothing said of an earlier try stays beside what is said of this one
+    setDecisionDraft(d, { selection: draft.selection, customText: draft.customText, ...refused });
     if (!refused.gone) releaseDecision(d, false);
     return;
   }

@@ -3,7 +3,7 @@ import { clearInteractionDraft, readInteractionDraft } from "./interaction-draft
 // same, send the same and see the one answer on its way for each card.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { ApiError, enc, onCredentialChange } from "./api";
+import { ApiError, enc, errorText, onCredentialChange } from "./api";
 import { answerLines, endedText, type Resolution, type ResolveResult } from "./answered";
 import { fields } from "./elicitation";
 import { interactionCanAnswer } from "./format";
@@ -56,7 +56,7 @@ interface Pending {
 const pending = new Map<string, Pending>();
 /** The last answer to a card that did not go through, until one does. `again` sends the same one; there is none for an
  *  answer that no longer fits, and none for a secret, which is not kept to be sent later. */
-export interface AnswerFailure { error: string; again?: () => void; /** The answer on the card is another one by now: its own button sends that. */ changed: () => boolean }
+export interface AnswerFailure { error: string; /** Why, in words, where `error` only says that it did not arrive. */ details?: string; again?: () => void; /** The answer on the card is another one by now: its own button sends that. */ changed: () => boolean }
 const failures = new Map<string, AnswerFailure>();
 export const forgetAnswerFailures = () => failures.clear();
 onCredentialChange(forgetAnswerFailures);
@@ -164,7 +164,7 @@ async function sendLate(ix: Interaction, { todo, round, fixed }: NonNullable<Ret
     // answered elsewhere, or closed: its to-do says which
     const already = e instanceof ApiError && e.status === 409, now = already && await readTodoAction(todo).catch(() => undefined);
     if (now) putTodo({ ...now.todo, manager: todo.manager });
-    return already ? { ok: true, already } : failed(ix, { error: t("chat-interactions.not_delivered"), again: () => void answerCard(ix, body) });
+    return already ? { ok: true, already } : failed(ix, { error: t("chat-interactions.not_delivered"), details: errorText(e), again: () => void answerCard(ix, body) });
   }
   clearInteractionDraft(ix);
   void refreshTodos();
@@ -193,6 +193,6 @@ async function send(ix: Interaction, body: Resolution, from: AnswerFrom, headers
       return { ok: false, error: endedText(e.body.status) };
     }
     if (e instanceof ApiError && e.code === "prompt_changed") return failed(ix, { error: t("chat-interactions.prompt_changed") });
-    return failed(ix, { error: t("chat-interactions.not_delivered"), again: ix.secret ? undefined : () => void answerCard(ix, body, from) });
+    return failed(ix, { error: t("chat-interactions.not_delivered"), details: errorText(e), again: ix.secret ? undefined : () => void answerCard(ix, body, from) });
   }
 }

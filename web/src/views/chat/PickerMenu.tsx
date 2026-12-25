@@ -1,9 +1,12 @@
 import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { EASE } from "../../ui/atoms";
 import { placePickerCard } from "../../ui/overlay";
+import { hasFinePointer, mediaMatches, PHONE } from "../../lib/viewport";
 
 const CARD_WIDTH = 280;
 const EDGE = 8;
+/** The least a panel is worth opening into. */
+const ROOM = 144;
 type Place = { side: "inside" | "left" | "right"; top: number; height: number; clippedTitle: boolean };
 export type PickerButton = ComponentProps<"button">;
 
@@ -34,6 +37,8 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
     const popup = p?.parentElement;
     const anchor = popup?.offsetParent;
     if (!p || !popup || !anchor) return;
+    // what a chat keeps over its box: the questions that wait, a goal, a notice (ChatDock.tsx)
+    const docked = anchor.closest("[data-chat-dock]")?.querySelector<HTMLElement>("[data-chat-dock-above]");
     // New-chat composers can sit midway down the page. Size against the actual anchor
     // and visible keyboard viewport, including when an ancestor scrolls.
     const fit = () => {
@@ -41,10 +46,17 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
       const view = window.visualViewport;
       const top = view?.offsetTop ?? 0;
       const bottom = top + (view?.height ?? innerHeight);
-      const above = (mode === "plus" ? box.bottom : box.top - EDGE) - top - EDGE;
+      // The panel opens above all that, never across it, unless that leaves it no room.
+      const dockTop = docked?.offsetHeight ? docked.getBoundingClientRect().top + (parseFloat(getComputedStyle(docked).paddingTop) || 0) : box.top;
+      const roof = dockTop - top - 2 * EDGE >= ROOM ? dockTop : box.top;
+      // From the + with a mouse on a wide screen and nothing over the box, it grows out of the box. A finger's screen keeps
+      // the box and the row under it in sight.
+      const covers = mode === "plus" && roof >= box.top && hasFinePointer() && !mediaMatches(PHONE);
+      const foot = covers ? box.bottom : roof - EDGE;
+      const above = foot - top - EDGE;
       const below = bottom - box.bottom - 2 * EDGE;
-      const flip = mode !== "plus" && above < 144 && below > above;
-      popup.style.bottom = flip ? "auto" : "";
+      const flip = !covers && above < ROOM && below > above;
+      popup.style.bottom = flip ? "auto" : `${box.bottom - foot}px`;
       popup.style.top = flip ? "calc(100% + 8px)" : "";
       p.style.setProperty("--picker-room", Math.max(1, flip ? below : above) + "px");
       measure();
@@ -53,6 +65,7 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
     fit();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
     observer?.observe(anchor);
+    if (docked) observer?.observe(docked);
     window.addEventListener("resize", fit);
     window.visualViewport?.addEventListener("resize", fit);
     window.addEventListener("scroll", scroll, true);
@@ -83,7 +96,7 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
 
   return (
     <div ref={root} data-composer-panel={mode === "slash" ? undefined : mode} data-slash-palette={mode === "slash" || undefined}
-      className={`absolute left-0 z-20 max-w-full ${mode === "plus" ? "bottom-0" : "bottom-full mb-2"}`}
+      className="absolute left-0 z-20 max-w-full"
       style={{ width, animation: `pop-in 150ms ${EASE} both`, transformOrigin: "bottom left" }}
       onBlur={onBlur} onMouseDown={e => { if (!(e.target as Element).closest("input")) e.preventDefault(); }}>
       <div ref={panel} className="relative flex max-h-[min(400px,calc(var(--kb-h)*0.5),var(--picker-room,400px))] flex-col rounded-xl border border-line bg-surface p-1.5 shadow-overlay">

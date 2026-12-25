@@ -49,7 +49,7 @@ export function InteractionCardFrame({ title, titleContent, kicker, waits, note,
     if (tapGuard) mergeRefs(tapGuard.ref, rootKeys?.ref)(div);
     else if (rootKeys?.ref) rootKeys.ref.current = div;
   };
-  const refused = failure && <Notice tone="danger" compact role="alert" data-answer-failed className={inTray ? "min-w-0 basis-full" : "mt-2"} message={failure.error}
+  const refused = failure && <Notice tone="danger" compact role="alert" data-answer-failed className={inTray ? "min-w-0 basis-full" : "mt-2"} message={failure.error} details={failure.details}
     actions={failure.again && !failure.changed() && <Button size="sm" testId="answer-retry" onClick={failure.again}>{t("app.retry")}</Button>} />;
   const handBack = onDismiss && (
     <button

@@ -123,7 +123,7 @@ export function DecisionQuestionView({ d, draft, busy, brief, mode = "own", onEd
             {needsConfirm ? t("decisions.send_confirm") : t("decisions.send")}
           </Button>}
     >
-      {draft.error && <Notice tone="danger" compact role="alert" data-decision-item-error className="mt-2" message={draft.error} />}
+      {draft.error && <Notice tone="danger" compact role="alert" data-decision-item-error className="mt-2" message={draft.error} details={draft.details} />}
 
       <div role="group" aria-label={t("decisions.options_label")} className="mt-2 flex min-w-0 flex-col gap-ring max-sm:gap-0.5">
         {card.actions.map((action, i) => {

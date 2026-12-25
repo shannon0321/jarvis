@@ -1,22 +1,23 @@
-import { ApiError, api, enc, isTransient } from "./api";
+import { ApiError, api, enc, errorText, isTransient } from "./api";
 import { t } from "../i18n";
 import { DECISION_CUSTOM_ACTION, type CardDraft } from "./decision-drafts";
 import type { ExternalDecision } from "./types";
 
 export interface DecisionAnswer { d: ExternalDecision; draft: CardDraft }
-/** Why an answer did not go through, for the card. `gone`: somebody was faster, and the question waits no more. */
-export interface Refusal { error: string; gone?: true }
+/** Why an answer did not go through, for the card. `gone`: somebody was faster, and the question waits no more.
+ *  `details`: what got in the way, in words, where `error` only says that it did not arrive. */
+export interface Refusal { error: string; details?: string; gone?: true }
 
 /** The most the hub's assistant takes at once (server/internal/assistant/decisions maxBatch). */
 const BATCH = 20;
 
 /** Somebody was faster or the question changed, else it was not delivered, which sending it again may settle. */
-function refusal(code: string | undefined, away = false): Refusal {
+function refusal(code: string | undefined, away = false, why?: string): Refusal {
   if (code === "decision_not_pending") return { error: t("decisions.not_pending"), gone: true };
   if (code === "decision_state_changed") return { error: t("decisions.changed") };
-  return { error: t(away ? "decisions.not_delivered_away" : "decisions.not_delivered") };
+  return { error: t(away ? "decisions.not_delivered_away" : "decisions.not_delivered"), details: why };
 }
-const refusalOf = (e: unknown) => refusal(e instanceof ApiError ? e.code : undefined, isTransient(e));
+const refusalOf = (e: unknown) => refusal(e instanceof ApiError ? e.code : undefined, isTransient(e), errorText(e));
 
 const pickOf = ({ d, draft }: DecisionAnswer) => ({
   action_id: draft.selection,

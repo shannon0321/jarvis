@@ -462,8 +462,11 @@ describe("a question that ran out", () => {
     answer = (path) => path.endsWith("/accept") ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined;
     await show();
     await click(choice("Canary"));
-    expect([choice("Canary").getAttribute("aria-pressed"), card()!.querySelector("[data-answer-failed]")!.textContent, echo()])
-      .toEqual(["true", t("chat-interactions.not_delivered") + t("app.retry"), []]);
+    const note = () => card()!.querySelector<HTMLElement>("[data-answer-failed]")!;
+    expect([choice("Canary").getAttribute("aria-pressed"), note().textContent, echo()])
+      .toEqual(["true", t("chat-interactions.not_delivered") + t("ui-errornotice.details") + t("app.retry"), []]);
+    await click(note().querySelector("button[aria-expanded]"));
+    expect(note().querySelector("[data-error-details]")!.textContent).toBe(t("lib-api.hub_unavailable"));
     answer = undefined;
     todos = [];
     await click(byId("answer-retry"));
@@ -953,6 +956,24 @@ describe("a part of them does not arrive", () => {
     expect(shown()).toBe("Pick a day for moved");
   });
 
+  it("says only what stopped the last try", async () => {
+    decisions = [question("one"), question("two")];
+    await show();
+    await press("1", document.body);
+    await press("2", document.body);
+    answer = () => Response.json({ error: "boom" }, { status: 500 });
+    await click(send());
+    await sealSeen();
+    const note = () => card()!.querySelector<HTMLElement>("[data-decision-item-error]")!;
+    expect(note().querySelector("button[aria-expanded]")).not.toBeNull();
+    // refused for its own reason this time: what got in the way before is not said again
+    answer = undefined;
+    refused = { one: "decision_state_changed", two: "decision_state_changed" };
+    await click(send());
+    await sealSeen();
+    expect([note().textContent, note().querySelector("button[aria-expanded]")]).toEqual([t("decisions.changed"), null]);
+  });
+
   it("a request that does not get through wipes nothing: every choice waits for the next press", async () => {
     decisions = [question("one"), question("two")];
     await show();
@@ -962,7 +983,10 @@ describe("a part of them does not arrive", () => {
     await click(send());
     await sealSeen();
     expect(states()).toEqual(["*chosen", "chosen"]);
-    expect(card()!.querySelector("[data-decision-item-error]")!.textContent).toBe(t("decisions.not_delivered"));
+    const note = () => card()!.querySelector<HTMLElement>("[data-decision-item-error]")!;
+    expect(note().textContent).toBe(t("decisions.not_delivered") + t("ui-errornotice.details"));
+    await click(note().querySelector("button[aria-expanded]"));
+    expect(note().querySelector("[data-error-details]")!.textContent).toBe(t("lib-api.server_error"));
     answer = undefined;
     writes = [];
     await click(send());

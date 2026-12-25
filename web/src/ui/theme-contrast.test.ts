@@ -75,11 +75,16 @@ describe("default palette contrast", () => {
       for (const mark of ["accent", "ink-2", "ink-3"]) expect(contrast(t[mark], t.card), `--${mark} in the tray`).toBeGreaterThanOrEqual(3);
       expect(contrast(t["ink-3"], t.field), "recommended").toBeGreaterThanOrEqual(4.5);
     });
-    it(`${scheme}: whatever a card brings into the tray, it is drawn in grey or in the theme's orange`, () => {
-      const own = /\.ck-tray \{([^}]*)\}/.exec(readFileSync(new URL("../views/cockpit/cockpit.css", import.meta.url), "utf8"))![1];
+    // ruled 2026-12-25: red says that an answer did not go through, or that a choice destroys, in the tray too
+    it(`${scheme}: whatever a card brings into the tray is drawn in grey or the theme's orange, but what failed or destroys is red`, () => {
+      const cockpit = readFileSync(new URL("../views/cockpit/cockpit.css", import.meta.url), "utf8");
+      const own = /\.ck-tray \{([^}]*)\}/.exec(cockpit)![1];
       const role = (name: string) => new RegExp(`--${name}: ([^;]+);`).exec(own)?.[1];
       expect(role("amber")).toBe("var(--accent)");
-      for (const name of ["red", "green", "orange", "attention", "accent-ink", "red-tint", "green-tint", "orange-tint", "accent-tint", "danger-wash"]) expect(role(name), name).toMatch(/^var\(--(?:ink|ink-2|ink-3|field)\)$/);
+      for (const name of ["green", "orange", "attention", "accent-ink", "red-tint", "green-tint", "orange-tint", "accent-tint", "danger-wash"]) expect(role(name), name).toMatch(/^var\(--(?:ink|ink-2|ink-3|field)\)$/);
+      expect([role("red"), role("danger-fill")]).toEqual([undefined, undefined]);
+      // a chosen answer's tick is the tray's orange, unless the choice destroys
+      expect(cockpit).toContain("> [data-choice-mark][data-danger] { background: var(--danger-fill); color: white; }");
       expect(own).not.toMatch(/#(?!000\b)[0-9a-f]{3,8}/i);
     });
     it(`${scheme}: semantic tints are pale while error and selection fills stay neutral`, () => {
