@@ -195,7 +195,7 @@ func agyParseLine(index int, typ, status, at, content string) string {
 	return fmt.Sprintf(`{"step_index":%d,"type":%q,"status":%q,"created_at":%q,"content":%q}`+"\n", index, typ, status, at, content)
 }
 
-func TestReaderReusesProjectionAndParsesOnlyTheAppendedBytes(t *testing.T) {
+func TestReaderReusesProjectionAndPreservesBodiesAcrossNativeChanges(t *testing.T) {
 	t.Parallel()
 	ref := Ref{t.TempDir(), agyTestID}
 	r := New(Dependencies{Clock: testClock{}})
@@ -209,11 +209,9 @@ func TestReaderReusesProjectionAndParsesOnlyTheAppendedBytes(t *testing.T) {
 	if again := readFixture(t, r, ref); first != again {
 		t.Fatal("unchanged metadata produced a new projection")
 	}
-	before := r.current(ref)
-	before.full.fold.steps[0].Content = "Marked cached step" // a whole parse cannot see this marker
 	appendFixture(t, file, done+tool[:20])
 	second := readFixture(t, r, ref)
-	if second == first || second.items[0].Text != "Marked cached step" || second.items[1].Text != "Final" || second.seq != 2 || second.token != first.token {
+	if second == first || second.items[0].Text != "Hello" || second.items[1].Text != "Final" || second.seq != 2 || second.token != first.token {
 		t.Fatalf("append or partial record: %+v", second.items)
 	}
 	if first.items[0].Text != "Hello" || first.items[1].Text != "Draft" {

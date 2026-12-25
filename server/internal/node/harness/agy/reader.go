@@ -222,6 +222,7 @@ type generation struct {
 	fork        *generation
 	effective   []agyStep
 	projection  *Projection
+	bytes       int64
 	used        atomic.Int64 // when it was last read, in Unix nanoseconds (reader_budget.go)
 }
 
@@ -248,6 +249,9 @@ func (r *Reader) current(ref Ref) *generation {
 
 // commit compares generations, never file metadata. An older read racing a publication must retry from the winner.
 func (r *Reader) commit(ref Ref, before, next *generation) bool {
+	if !next.projection.rowOnly {
+		next.bytes = next.retainedBytes()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.cache[ref]
@@ -374,19 +378,14 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 	if next.fork != nil && len(next.fork.effective) > 0 {
 		source = next.fork.projection.source
 		sourceInfo = next.fork.projection.file
-		i, _ := slices.BinarySearchFunc(next.fork.effective, *ov.Fork.Through+1, compareStep)
-		for i < len(next.fork.effective) && next.fork.effective[i].seq == *ov.Fork.Through+1 {
-			i++
+		steps, err = next.forkPrefix()
+		if err != nil {
+			return nil, err
 		}
-		steps = next.fork.effective[:i]
-		if len(steps) == 0 {
-			ov.Fork = nil
-		}
-	} else {
-		ov.Fork = nil
 	}
-	effective, ovHash := applyOverlay(steps, ov)
-	next.effective = annotateInputs(effective, next.inputs)
+	forked := next.fork != nil && len(steps) > 0
+	effective, ovHash := next.overlaySteps(steps, forked)
+	next.effective = effective
 	h := empty(ref)
 	h.rowOnly = rowOnly
 	h.source, h.file = source, sourceInfo
@@ -397,12 +396,6 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 		}
 	}
 	h.kind = kind
-	for _, step := range full.fold.steps {
-		if step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT") {
-			h.fullInput = step
-			break
-		}
-	}
 	fallback := time.Time{}
 	if sourceInfo != nil {
 		fallback = sourceInfo.ModTime().UTC()
@@ -412,7 +405,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 	}
 	if ovHash != "" {
 		h.token += ":overlay:" + ovHash
-		if ov.Fork != nil {
+		if forked {
 			h.token += ":" + agyDigest(next.fork.projection.token)
 		}
 	}
@@ -439,8 +432,27 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 		next.fork == nil && !before.projection.fallbackTimes && canAppendSteps(before.effective, next.effective) {
 		start = len(before.effective)
 		h.continueProjection(before.projection)
+	} else if before != nil && next.fork == nil {
+		if err := restoreExports(brain, &next.full, &next.compact); err != nil {
+			return nil, err
+		}
+		steps, _, _ = reconcileExports(next.full, next.compact)
+		next.effective, _ = next.overlaySteps(steps, false)
+	}
+	for _, step := range next.full.fold.steps {
+		if step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT") {
+			h.fullInput = step
+			if step.stripped {
+				h.fullInput = before.projection.fullInput
+			}
+			break
+		}
 	}
 	h.mapSteps(next.effective[start:], fallback)
+	stripSettledSteps(next.full.fold.steps)
+	stripSettledSteps(next.compact.fold.steps)
+	stripSettledSteps(steps)
+	stripSettledSteps(next.effective)
 	if !rowOnly {
 		if sameOverlay {
 			h.workItems = before.projection.workItems
@@ -475,8 +487,79 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 
 var errChanged = errors.New("conversation export changed during read")
 
+func (g *generation) overlaySteps(steps []agyStep, forked bool) ([]agyStep, string) {
+	ov := g.overlay
+	if !forked {
+		ov.Fork = nil
+	}
+	steps, hash := applyOverlay(steps, ov)
+	return annotateInputs(steps, g.inputs), hash
+}
+
+// forkPrefix rebuilds the parent's effective steps from the export snapshots it projected.
+func (g *generation) forkPrefix() ([]agyStep, error) {
+	parent := g.fork
+	var steps []agyStep
+	if parent.fork != nil {
+		var err error
+		steps, err = parent.forkPrefix()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		brain, err := parent.ref.open()
+		if err != nil {
+			return nil, errChanged
+		}
+		defer brain.Close()
+		full, compact := parent.full, parent.compact
+		if err := restoreExports(brain, &full, &compact); err != nil {
+			return nil, err
+		}
+		steps, _, _ = reconcileExports(full, compact)
+	}
+	steps, _ = parent.overlaySteps(steps, parent.fork != nil && len(steps) > 0)
+	through := *g.overlay.Fork.Through + 1
+	i, _ := slices.BinarySearchFunc(steps, through, compareStep)
+	for i < len(steps) && steps[i].seq == through {
+		i++
+	}
+	return slices.Clone(steps[:i]), nil
+}
+
+func restoreExports(brain *os.Root, full, compact *nativeExport) error {
+	if err := full.restoreBodies(brain, TranscriptPath); err != nil {
+		return err
+	}
+	return compact.restoreBodies(brain, compactTranscriptPath)
+}
+
+// A remap needs bodies, but keeps the revision already compared with the preceding generation.
+func (g *nativeExport) restoreBodies(brain *os.Root, path string) error {
+	if !slices.ContainsFunc(g.fold.steps, stepBodyStripped) {
+		return nil
+	}
+	fresh := nativeExport{file: g.file, fold: agyFold{conversation: g.fold.conversation, compact: g.fold.compact}}
+	if err := fresh.parse(brain, path, nil); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errChanged
+		}
+		return err
+	}
+	if fresh.length != g.length || fresh.samples != g.samples {
+		return errChanged
+	}
+	g.fold = fresh.fold
+	return nil
+}
+
+func stepBodyStripped(s agyStep) bool { return s.stripped }
+
 func canAppendSteps(before, after []agyStep) bool {
 	if len(before) == 0 || len(after) <= len(before) || after[len(before)].seq <= before[len(before)-1].seq {
+		return false
+	}
+	if slices.ContainsFunc(after[len(before):], stepBodyStripped) {
 		return false
 	}
 	if &before[0] == &after[0] {

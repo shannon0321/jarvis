@@ -46,6 +46,26 @@ type agyStep struct {
 	record          [32]byte
 	rendered        [32]byte
 	backgroundStart string
+	stripped        bool
+}
+
+func (s *agyStep) stripBody() {
+	s.Content, s.Thinking, s.Error = "", "", ""
+	s.ToolSummary, s.ToolSummaryCamel, s.ClientMsgID, s.Model = "", "", "", ""
+	s.Usage, s.agyStepUsage = nil, agyStepUsage{}
+	s.Media, s.ToolCalls = nil, nil
+	s.stripped = true
+}
+
+func stripSettledSteps(steps []agyStep) {
+	for i := range steps {
+		s := &steps[i]
+		// A published prefix is already stripped or still running. Input
+		// annotation can set ClientMsgID again, only on its own copy.
+		if (!s.stripped || s.ClientMsgID != "") && !isAgyStepRunning(s.Status) {
+			s.stripBody()
+		}
+	}
 }
 
 type agyRevision struct {
@@ -216,10 +236,12 @@ func (f *agyFold) add(raw []byte) {
 			} else if !isAgyStepRunning(last.Status) && step.rendered != last.rendered {
 				rev.native = fmt.Sprintf("%x", step.record[:10])
 			}
-			for len(steps) > 0 && steps[len(steps)-1].seq >= step.seq {
-				steps = steps[:len(steps)-1]
+			for at > 0 && steps[at-1].seq >= step.seq {
+				at--
 			}
-			at = len(steps)
+			// Release discarded bodies in the owned tail before shortening the slice.
+			clear(steps[max(at, f.frozen):])
+			steps = steps[:at]
 		}
 	}
 	// Include the conversation and branch so IDs survive completions but not rewinds.

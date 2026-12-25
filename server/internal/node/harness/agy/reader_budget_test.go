@@ -2,19 +2,43 @@ package agy
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// held puts a generation of conversation id, read from size export bytes at used, into the reader's cache as the most
-// recently read one.
+// held adds a generation charged size bytes to the cache as its most recently read entry.
 func (r *Reader) held(t *testing.T, id string, size int64, used time.Time) {
 	t.Helper()
-	g := &generation{ref: Ref{Root: "/data", Conversation: id}, full: nativeExport{length: size}}
+	g := &generation{ref: Ref{Root: "/data", Conversation: id}, bytes: size}
 	g.used.Store(used.UnixNano())
 	r.mu.Lock()
 	r.cache[g.ref] = r.lru.PushFront(g)
 	r.mu.Unlock()
+}
+
+func TestTheByteCeilingChargesRetainedBodies(t *testing.T) {
+	t.Parallel()
+	g := generation{projection: &Projection{items: []proto.Item{{Text: "original"}}}}
+	step := &agyStep{Content: strings.Repeat("body", 1000)}
+	g.full.fold.steps = []agyStep{*step}
+	g.effective = g.full.fold.steps
+	before := g.retainedBytes()
+	g.full.length = 1 << 30
+	if g.retainedBytes() != before {
+		t.Fatal("export length changed the heap charge")
+	}
+	g.full.fold.steps[0].stripBody()
+	if got := before - g.retainedBytes(); got != int64(len(step.Content)) {
+		t.Fatalf("stripping released %d charged bytes, want %d", got, len(step.Content))
+	}
+	before = g.retainedBytes()
+	g.projection.items[0].Text += step.Content
+	if got := g.retainedBytes() - before; got != int64(len(step.Content)) {
+		t.Fatalf("projected text added %d charged bytes, want %d", got, len(step.Content))
+	}
 }
 
 func (r *Reader) kept() []string {
