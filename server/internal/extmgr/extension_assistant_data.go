@@ -432,7 +432,7 @@ func (ps *extensions) assistantDataStatus(ctx context.Context, id string, force 
 		}
 		skills = append(skills, off(AssistantDataView{Contribution: it.ID, Kind: "skills", Path: it.Dir, Limit: dataSkillsMost}))
 	}
-	// Inbox context (extension_prompt_context.go): read when a prompt is built, nothing to adopt.
+	// Inbox context (extension_prompt_context.go): nothing to adopt.
 	var contexts []AssistantDataView
 	if on {
 		contexts = ps.contextViews(p)

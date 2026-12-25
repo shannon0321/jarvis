@@ -42,9 +42,9 @@ func larkItem(h *inboxHub, feed string) *InboxItem {
 	return nil
 }
 
-// A Feishu DM from arrival to the reply: one received entry a batch (how many, who, the messages, where the batch
-// starts), rule triage with its tier and reason, the second batch, the reply sent.
-func TestInboxChainFromArrivalToReply(t *testing.T) {
+// A Feishu DM as it arrives: one received entry a batch (how many, who, the messages, where the batch starts), rule
+// triage with its tier and reason, the second batch.
+func TestInboxChainFromArrival(t *testing.T) {
 	ctx := context.Background()
 	lark := &extensionLark{}
 	h, _ := admitHub(t, nil, lark)
@@ -86,16 +86,6 @@ func TestInboxChainFromArrivalToReply(t *testing.T) {
 	}
 	if second.Count != 2 || second.Link.Position != "103" || len(second.Messages) != 2 || second.Messages[0].Text != "顺便" {
 		t.Fatalf("second batch: %+v", second)
-	}
-
-	if _, err := h.reply(ctx, it.ID, "周四给你"); err != nil {
-		t.Fatal(err)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	last := it.Chain[len(it.Chain)-1]
-	if last.Kind != ChainSent || last.Text != "发了飞书消息" || last.Link == nil || last.Link.Position != "104" || it.DoneBy != "replied" {
-		t.Fatalf("sent: %+v, done by %q", last, it.DoneBy)
 	}
 }
 
@@ -149,12 +139,9 @@ func TestInboxChainSynthesizedForOldItems(t *testing.T) {
 	}
 	b := newInbox()
 	b.items[old.ID] = old
-	b.noteSent(old, at.Add(2*time.Hour))
-	if k := chainKinds(old); len(k) != 3 || k[0] != ChainReceived || k[1] != ChainTriaged || k[2] != ChainSent || old.Chain[2].ID != "c3" {
+	b.noteSelfReplied(old, at.Add(2*time.Hour))
+	if k := chainKinds(old); len(k) != 3 || k[0] != ChainReceived || k[1] != ChainTriaged || k[2] != ChainSelfReplied || old.Chain[2].ID != "c3" {
 		t.Fatalf("kept: %v %+v", k, old.Chain)
-	}
-	if old.Chain[2].Link.UID != 8 {
-		t.Fatalf("a mail reply answers the newest: %+v", old.Chain[2].Link)
 	}
 }
 
@@ -181,7 +168,7 @@ func TestInboxChainKeepsTheNewest(t *testing.T) {
 	it := &InboxItem{ID: "x", Lark: &InboxLark{FeedID: "f"}, Last: "1"}
 	b.noteReceived(it, inboxSeen{}, nil)
 	for range chainMax + 5 {
-		b.noteSent(it, time.Now())
+		b.noteSelfReplied(it, time.Now())
 	}
 	if len(it.Chain) != chainMax || it.Chain[len(it.Chain)-1].ID != "c56" {
 		t.Fatalf("%d entries, last %s", len(it.Chain), it.Chain[len(it.Chain)-1].ID)

@@ -44,8 +44,6 @@ func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall)
 		return h.observeLarkReply(ctx, p.Params)
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsAssistant:
 		return map[string]any{"instructions": h.extensions.extensionInstructions(ctx, a.BaseDigest, h.extensions.instructionPlugins(a.AvailableTools)), "skills": h.extensions.extensionSkillsFor(a.MachineID)}, nil
-	case assistantwire.AppPlugins + " " + assistantwire.PluginsInboxContext:
-		return h.extensions.inboxContext(), nil
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsSkillsNeed:
 		if v, ok := h.extensions.skillsSent.Load(a.MachineID); ok {
 			for _, n := range a.Names {

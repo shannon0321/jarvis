@@ -213,7 +213,7 @@ type InboxReply struct {
 	Changes []StatusChange `json:"changes,omitempty"`
 }
 
-// StatusChange moves one row's status column to a value it offers (the hub's DocChange).
+// StatusChange moves one row's status column to a value it offers.
 type StatusChange struct {
 	Ref   string `json:"ref"`
 	Field string `json:"field"`

@@ -10040,7 +10040,6 @@ MODEL_DEFINITIONS = [
     ("agent.new", "Agents", "默认模型", "launcher"),
     ("kb", "后台处理", "默认模型", "api"),
     ("lark.agent", "飞书 /agent", "Agents", "launcher"),
-    ("inbox.draft", "草拟回复", "后台处理", "api"),
     ("conversation.handoff", "主对话切换交接", "后台处理", "api"),
     ("subscription.recipe", "订阅规则生成", "后台处理", "api"),
     ("schedule", "定时任务", "主对话", "launcher"),
@@ -10048,7 +10047,7 @@ MODEL_DEFINITIONS = [
 MODEL_SCOPES = {
     "assistant": ["与当前 persona 的直接对话", "定时任务"],
     "agent.new": ["新建 Agent", "飞书 /agent"],
-    "kb": ["草拟回复", "主对话切换交接", "扩展的模型调用"],
+    "kb": ["主对话切换交接", "扩展的模型调用"],
 }
 MODEL_CATEGORY_FOR = {pid: {"主对话": "assistant", "Agents": "agent.new", "后台处理": "kb"}.get(group, pid)
                       for pid, _, group, _ in MODEL_DEFINITIONS}
@@ -10060,12 +10059,12 @@ MODEL_DESCRIPTIONS = {
     "zh-Hans": {
         "assistant": "与你直接对话、拆解工作并分派任务。",
         "agent.new": "Persona 在你的电脑上启动的交互式 Agent。",
-        "kb": "仅用于按需草拟收件箱回复、主对话切换交接与扩展模型调用；平时后台不自动调用。",
+        "kb": "仅用于按需的主对话切换交接与扩展模型调用；平时后台不自动调用。",
     },
     "en": {
         "assistant": "Talks with you, splits work and hands it out.",
         "agent.new": "The Agents Persona starts on your computers.",
-        "kb": "Inbox reply drafts, main chat handoffs, and extension model calls, on demand; idle by default.",
+        "kb": "Main chat handoffs and extension model calls, on demand; idle by default.",
     },
 }
 
@@ -10083,7 +10082,7 @@ def listed_model_configuration(lang="zh-Hans"):
     # MOCK_MODEL_USAGE=1 (#10498): on-demand background processing calls with honest per-purpose breakdown.
     if os.environ.get("MOCK_MODEL_USAGE") == "1":
         breakdown = [
-            dict(id="inbox.draft", name="Draft replies" if en else "草拟回复",
+            dict(id="kb", name="Background processing" if en else "后台处理",
                  calls=7, failures=1, input_tokens=6_800, output_tokens=1_950,
                  cache_read_input_tokens=900, cache_creation_input_tokens=0),
             dict(id="conversation.handoff", name="Main chat handoff" if en else "主对话切换交接",

@@ -9,7 +9,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 // ---- the routes: the manager's ----
@@ -67,8 +66,6 @@ func (h *Manager) inboxItemRaw(ctx context.Context, id string) ([]byte, bool) {
 
 // ---- what the manager asks of the inbox's sources (app.call inbox.*) ----
 
-var errCannotReply = i18n.ErrEnglish("inbox-errors.cannot_reply")
-
 // inboxAppCall answers the manager's calls about the inbox's sources; ok false for one that is not theirs.
 func (h *Manager) inboxAppCall(ctx context.Context, p assistantwire.AppCall) (json.RawMessage, bool, error) {
 	var out any
@@ -94,22 +91,6 @@ func (h *Manager) inboxAppCall(ctx context.Context, p assistantwire.AppCall) (js
 		out = map[string]any{}
 	case assistantwire.AppInbox + " " + assistantwire.InboxConfigMethod:
 		out = h.inboxConfigView(ctx)
-	case assistantwire.AppInbox + " " + assistantwire.InboxReply:
-		var a struct {
-			Source string               `json:"source"`
-			Reply  connector.InboxReply `json:"reply"`
-			SendID string               `json:"send_id"`
-		}
-		if err = json.Unmarshal(p.Params, &a); err == nil {
-			in, ok := connector.As[connector.Inbox](h.connectorOf(a.Source))
-			if !ok {
-				h.logf("inbox: reply %s through %s not sent: %s (no connector)", a.SendID, a.Source, assistantwire.CodeInboxSourceUnavailable)
-				return nil, true, inboxSendRefusal(errCannotReply) // its connector is not here (the plugin switched off)
-			}
-			var sent assistantwire.InboxSent
-			sent.Already, err = h.sendInboxOnce(ctx, a.SendID, a.Source, func(ctx context.Context) error { return in.Reply(ctx, a.Reply) })
-			out = sent
-		}
 	case assistantwire.AppInbox + " " + assistantwire.InboxSettle:
 		var a struct {
 			Source  string   `json:"source"`

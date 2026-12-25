@@ -57,12 +57,6 @@ const (
 	// InboxMailFlags: InboxMailFlagsAsk → InboxMailFlags: which of a mailbox's mails are still there, read or not (a mail
 	// item's mail off the account's latest page, #5993); at most InboxMailFlagsMost UIDs, peeked (nothing is marked).
 	InboxMailFlagsMethod = "inbox.mail_flags"
-	// InboxReplyMail: {account_id, uid, mailbox, text, send_id} → InboxSent: the reply to that mail, sent from the
-	// account that got it.
-	InboxReplyMail = "inbox.reply_mail"
-	// InboxReply: {source, reply: connectorwire.InboxReply, send_id} → InboxSent: a reply (or a document's status moves)
-	// through a connector (the source's, or the plugin's that took Feishu over).
-	InboxReply = "inbox.reply"
 	// InboxSettle: {source, threads} → {over: {thread: why}}: the connector's open threads its rules now leave out.
 	InboxSettle = "inbox.settle"
 	// InboxGroupTool: {source, call: connectorwire.GroupToolCall} → {result}: one of the connector's tools for relating a
@@ -74,13 +68,6 @@ const (
 	// append_id again (the answer lost on the way) is answered from what the connector said, not sent again.
 	InboxGroupAppend = "inbox.group_append"
 )
-
-// InboxSent is a reply's answer: Already, it had gone out before under the same send_id (a retry after the answer was
-// lost, the bus dropping or the manager restarting): nothing was sent again. The extension manager keeps the send ids
-// (sent_messages) for good.
-type InboxSent struct {
-	Already bool `json:"already,omitempty"`
-}
 
 // Error codes of the inbox on the bus.
 const (
@@ -95,10 +82,8 @@ const (
 	CodeInboxRefreshFailed = "inbox_refresh_failed"
 )
 
-// Why a reply to an inbox item did not go out (#9125): the extension manager's answer to inbox.reply and
-// inbox.reply_mail, and the apps' code on POST /api/v1/inbox/{id}/reply.
-// Each means nothing was sent; a send that may have gone out is
-// CodeAssistantInDoubt instead. The message is a fixed sentence: never the source's own output.
+// Why a reply to an inbox item did not go out (#9125). No build sends inbox replies now; the codes stay reserved.
+// Each means nothing was sent; a send that may have gone out is CodeAssistantInDoubt instead.
 const (
 	// CodeInboxCannotReply: the item has no way to be answered through its source (a read-only document, a thread with
 	// no chat to post to). Reply in the source's own app.

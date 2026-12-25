@@ -16,8 +16,6 @@ var ErrNoItem = i18n.ErrEnglish("inbox-errors.no_item")
 // rolled back, so the request can be retried.
 var ErrNotPersisted = i18n.ErrEnglish("inbox-errors.save_failed")
 
-var ErrCannotReply = i18n.ErrEnglish("inbox-errors.cannot_reply")
-
 // InboxItemsJSON are the open items and the recently done ones as stored: the owner's Inbox view (assistant/inboxview).
 func (d *Domain) InboxItemsJSON(ctx context.Context) ([]json.RawMessage, error) {
 	if err := d.Ready(ctx); err != nil {

@@ -21,7 +21,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -30,50 +29,20 @@ type fakeInbox struct {
 	mu        sync.Mutex
 	svc       *Domain
 	conns     []connector.Connector
-	extension map[string]bool   // the plugins' connectors
-	kinds     map[string]string // "<connector>/<kind>" → how a plugin describes it
-	off       map[string]bool   // read with nothing: "Send to inbox" off, not signed in, waiting for the triage model
-	failing   map[string]error  // Collect fails
+	extension map[string]bool  // the plugins' connectors
+	off       map[string]bool  // read with nothing: "Send to inbox" off, not signed in, waiting for the triage model
+	failing   map[string]error // Collect fails
 	cfg       assistantwire.InboxConfig
-	// model is every inbox purpose's model (nil: none set up), models by purpose over it: manager.json's "ai" and its
-	// triage / judge / kb connections in the hello (models_resolve.go's baselines; drafts are kb's).
-	model   *ai.Client
-	models  map[string]*ai.Client
-	changed []assistantwire.InboxChanged
-	// sent are the send ids of the replies that went out (inbox.reply, inbox.reply_mail): the same one again is
-	// answered already, as the hub does; inDoubt makes the next reply's answer cut off after it went out.
-	sent      map[string]bool
-	inDoubt   bool
+	// model is what a test hands the hub (nil: none set up); the inbox asks for none.
+	model     *ai.Client
+	changed   []assistantwire.InboxChanged
 	inboxHook func(context.Context)
 }
 
 func newFakeInbox() *fakeInbox {
-	return &fakeInbox{extension: map[string]bool{}, kinds: map[string]string{}, off: map[string]bool{}, failing: map[string]error{},
-		models: map[string]*ai.Client{}, sent: map[string]bool{}}
+	return &fakeInbox{extension: map[string]bool{}, off: map[string]bool{}, failing: map[string]error{}}
 }
 
-// sendOnce is the hub's send-once guard (hub/inbox.go sendInboxOnce): a send id that went out is already sent.
-func (in *fakeInbox) sendOnce(sendID string, send func() error) (assistantwire.InboxSent, error) {
-	in.mu.Lock()
-	already, cut := sendID != "" && in.sent[sendID], in.inDoubt
-	in.inDoubt = false
-	in.mu.Unlock()
-	if already {
-		return assistantwire.InboxSent{Already: true}, nil
-	}
-	if err := send(); err != nil {
-		return assistantwire.InboxSent{}, err
-	}
-	in.mu.Lock()
-	in.sent[sendID] = sendID != ""
-	in.mu.Unlock()
-	if cut {
-		return assistantwire.InboxSent{}, rpc.ErrDropped
-	}
-	return assistantwire.InboxSent{}, nil
-}
-
-// read is one round of the sources as the hub reads them.
 func (in *fakeInbox) read(ctx context.Context, round string) assistantwire.InboxRound {
 	in.mu.Lock()
 	conns := slices.Clone(in.conns)
@@ -119,16 +88,6 @@ func (in *fakeInbox) read(ctx context.Context, round string) assistantwire.Inbox
 		_, src.Meta = connector.As[connector.EventWriter](c)
 		src.MetaDescription = strings.TrimSpace(c.Manifest().MetaDescription)
 		_, src.Settles = connector.As[connector.InboxSettler](c)
-		in.mu.Lock()
-		for _, kind := range c.Manifest().Kinds {
-			if d := in.kinds[c.ID()+"/"+kind]; d != "" {
-				if src.Kinds == nil {
-					src.Kinds = map[string]string{}
-				}
-				src.Kinds[kind] = d
-			}
-		}
-		in.mu.Unlock()
 		r.Sources = append(r.Sources, src)
 	}
 	return r
@@ -445,7 +404,7 @@ func waitForItem(t *testing.T, h *inboxHub, id string, landed func(*InboxItem) b
 	t.Fatal("the concurrent request never landed on the item")
 }
 
-// The fake supplies connector replies and collects fixture rounds through the real domain.
+// The fake collects fixture rounds through the real domain.
 type testOptions struct {
 	Hub   *fakeInbox
 	Store func() Store
@@ -465,7 +424,7 @@ func newTestInbox(opt testOptions) *Domain {
 		}
 	}
 	d := New(Dependencies{Store: opt.Store, Settings: settings, Sources: source, GroupSource: source,
-		Publisher: source, Drafts: source, Model: source, Clock: inboxClock{}, Language: func() i18n.Lang { return i18n.Default }, Logf: opt.Logf})
+		Publisher: source, Clock: inboxClock{}, Language: func() i18n.Lang { return i18n.Default }, Logf: opt.Logf})
 	source.svc = d
 	return d
 }
@@ -499,21 +458,6 @@ func (in *fakeInbox) InboxChanged(ctx context.Context, event assistantwire.Inbox
 	}
 }
 func (in *fakeInbox) InboxNeedsYou(int) {}
-
-func (in *fakeInbox) DraftProfile(context.Context) (string, string) { return "", "Simplified Chinese" }
-func (in *fakeInbox) DraftNotes(context.Context) string             { return "" }
-func (in *fakeInbox) DraftContext(context.Context) (assistantwire.ExtensionContextResult, error) {
-	return assistantwire.ExtensionContextResult{}, nil
-}
-func (in *fakeInbox) CompleteDraft(ctx context.Context, system, input string, maxTokens int) (string, error) {
-	in.mu.Lock()
-	model := in.model
-	if draft := in.models[purposeDraft]; draft != nil {
-		model = draft
-	}
-	in.mu.Unlock()
-	return model.Complete(ctx, system, input, maxTokens)
-}
 
 func (h *inboxHub) collectInbox(ctx context.Context, round string) { _ = h.in.collect(ctx, round) }
 
@@ -607,12 +551,6 @@ func (h *inboxHub) setConfig(fn func(*assistantwire.InboxConfig)) {
 }
 
 // The hub's rounds, by the names its tests used.
-
-func (h *inboxHub) reply(ctx context.Context, id, text string, changes ...DocChange) (InboxItem, error) {
-	return h.Reply(ctx, id, text, "", changes...)
-}
-
-const purposeDraft = "inbox.draft"
 const (
 	roundFull = assistantwire.RoundFull
 	roundPoll = assistantwire.RoundPoll
@@ -628,14 +566,6 @@ func (in *fakeInbox) SettledThreads(ctx context.Context, source string, threads 
 		return c.Settle(ctx, threads), nil
 	}
 	return nil, nil
-}
-func (in *fakeInbox) ReplyToSource(ctx context.Context, source string, reply connector.InboxReply, sendID string) error {
-	c, ok := connector.As[connector.Inbox](in.conn(source))
-	if !ok {
-		return errors.New("this item cannot be replied to")
-	}
-	_, err := in.sendOnce(sendID, func() error { return c.Reply(ctx, reply) })
-	return err
 }
 func (in *fakeInbox) GroupHistory(ctx context.Context, source string, call connector.GroupToolCall) (string, error) {
 	g, ok := connector.As[connector.Grouper](in.conn(source))

@@ -299,31 +299,6 @@ func (b *inboxBook) noteSelfReplied(it *InboxItem, at time.Time) {
 		Text: i18n.T(b.userLang(), "assistant-inbox_chain.self_replied", i18n.Args{"source": b.sourceName(it.Source)}), Link: &InboxChainLink{Type: LinkSource}})
 }
 
-// noteSent records a message Persona sent for the item. Under b.mu.
-func (b *inboxBook) noteSent(it *InboxItem, at time.Time) {
-	key := "sent_reply"
-	switch {
-	case it.Lark != nil:
-		key = "sent_lark"
-	case it.Mail != nil:
-		key = "sent_mail"
-	case it.Doc != nil, it.Moment != nil, it.Connector != nil:
-		key = "sent_comment"
-	}
-	b.chainAdd(it, InboxChainEntry{Kind: ChainSent, At: at.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain."+key), Link: sentLink(it)})
-}
-
-// sentLink is where a sent message is: Feishu's at the end of the chat (where a reply lands), else the source.
-func sentLink(it *InboxItem) *InboxChainLink {
-	if it.Mail != nil && len(it.Mail.UIDs) > 0 {
-		return &InboxChainLink{Type: LinkSource, UID: it.Mail.UIDs[len(it.Mail.UIDs)-1]}
-	}
-	if it.Lark != nil && it.Last != "" {
-		return &InboxChainLink{Type: LinkSource, Position: it.Last}
-	}
-	return sourceLink(it)
-}
-
 // atomOf is the item's atom: the source's stable key of the thing (a chat, a mail thread, a PR), with its source.
 func atomOf(it *InboxItem) string {
 	switch {

@@ -38,9 +38,3 @@ func RenderTodoDecisions(d TodoDecisions) string {
 	}
 	return render("todo/decisions", d)
 }
-
-// ExtensionContext is one extension's text for a prompt: Name is the extension's, Text what it wrote (cleaned and
-// within its limit by the extension manager).
-type ExtensionContext struct {
-	Name, Text string
-}

@@ -16,16 +16,6 @@ type GroupSource interface {
 	Append(context.Context, string, connector.GroupAppend) (connector.InboxThing, error)
 }
 
-type DraftSource interface {
-	DraftProfile(context.Context) (owner, language string)
-	DraftNotes(context.Context) string
-	DraftContext(context.Context) (assistantwire.ExtensionContextResult, error)
-}
-
-type DraftModel interface {
-	CompleteDraft(context.Context, string, string, int) (string, error)
-}
-
 type Clock interface {
 	Now() time.Time
 	After(time.Duration) <-chan time.Time
@@ -34,7 +24,6 @@ type Clock interface {
 type Sources interface {
 	Config(context.Context) (assistantwire.InboxConfig, error)
 	SettledThreads(context.Context, string, []string) (map[string]string, error)
-	ReplyToSource(context.Context, string, connector.InboxReply, string) error
 	GroupHistory(context.Context, string, connector.GroupToolCall) (string, error)
 }
 
@@ -55,8 +44,6 @@ type Dependencies struct {
 	TaskLinks    TaskLinks
 	ForwardStore ForwardStore
 	GroupSource  GroupSource
-	Drafts       DraftSource
-	Model        DraftModel
 	Clock        Clock
 	Logf         func(string, ...any)
 }
@@ -68,7 +55,6 @@ type Domain struct {
 	seq          uint64
 	deps         Dependencies
 	groups       grouping
-	draftContext draftContext
 	forward      forwardLedger
 	routing      taskPass
 	earlyForward taskPass

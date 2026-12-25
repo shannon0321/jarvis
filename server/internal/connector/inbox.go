@@ -70,7 +70,7 @@ type Inbox interface {
 
 // ErrCannotReply is a Reply refused before anything was sent because the thing has no way to be answered through the
 // connector (a read-only document, a thread with no chat to post to). Wrap it (fmt.Errorf("%w: …")) without the
-// thread or other identifiers: the apps get only its kind (inbox_cannot_reply, #9125).
+// thread or other identifiers.
 var ErrCannotReply = errors.New("this item cannot be replied to through its connector")
 
 // InboxSettler is an inbox whose rules can close items the hub still has open (made under older rules, or of a

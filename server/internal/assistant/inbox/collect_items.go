@@ -36,9 +36,6 @@ func (d *Domain) openCollection(ctx context.Context, r assistantwire.InboxRound)
 		if src.Extension {
 			b.extensions[src.ID] = true
 		}
-		for kind, d := range src.Kinds {
-			b.kinds[src.ID+"/"+kind] = d
-		}
 		if src.Via != "" {
 			b.vias[src.ID] = inboxVia{connector: src.Via, source: src.ViaSource, chats: src.Chats}
 		}

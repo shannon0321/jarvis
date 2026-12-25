@@ -21,13 +21,6 @@ func (h *Manager) adminNow() time.Time {
 	return time.Now()
 }
 
-// The send_messages states (the hub's send.go): a send claimed, done, or cut off without knowing.
-const (
-	sendDelivered = "delivered"
-	sendUnknown   = "unknown"
-	sendSending   = "sending"
-)
-
 // screenPort is macOS's Screen Sharing (VNC).
 const screenPort = 5900
 

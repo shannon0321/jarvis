@@ -14,7 +14,6 @@ import (
 // extensionLark is the plugin that took Feishu over (connector lark), on made-up things.
 type extensionLark struct {
 	things []connector.InboxThing
-	got    []connector.InboxReply
 }
 
 func (*extensionLark) ID() string   { return "lark" }
@@ -25,10 +24,7 @@ func (*extensionLark) Manifest() connector.Manifest {
 func (c *extensionLark) Collect(context.Context) ([]connector.InboxThing, error) {
 	return c.things, nil
 }
-func (c *extensionLark) Reply(_ context.Context, r connector.InboxReply) error {
-	c.got = append(c.got, r)
-	return nil
-}
+func (*extensionLark) Reply(context.Context, connector.InboxReply) error { return nil }
 
 // admitHub is an assistant with an inbox, a store that records writes, an optional model, and the given connectors (a
 // plugin's each).

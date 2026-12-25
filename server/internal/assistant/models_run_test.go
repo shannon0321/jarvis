@@ -62,7 +62,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if p := purposeOf(t, s, "kb"); p.Status != modelUnverified {
 		t.Fatalf("status: %q", p.Status)
 	}
-	text, err := s.purposeModel("inbox.draft").Complete(context.Background(), "sys", "hi", 64)
+	text, err := s.purposeModel("conversation.handoff").Complete(context.Background(), "sys", "hi", 64)
 	if err != nil || text != "answer to hi" || len(devs.saw) != 1 {
 		t.Fatalf("complete: %q %v %d", text, err, len(devs.saw))
 	}
@@ -82,7 +82,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "kb", `{"revision":1,"effort":"off"}`); r.Code != 200 {
 		t.Fatalf("kb off: %d %s", r.Code, r.Body.String())
 	}
-	if _, err := s.purposeModel("inbox.draft").Complete(context.Background(), "", "x", 16); err != nil || devs.saw[2].Effort != "" {
+	if _, err := s.purposeModel("conversation.handoff").Complete(context.Background(), "", "x", 16); err != nil || devs.saw[2].Effort != "" {
 		t.Fatalf("off run: %v %+v", err, devs.saw[2])
 	}
 

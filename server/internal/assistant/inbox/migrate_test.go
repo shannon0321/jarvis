@@ -10,7 +10,7 @@ import (
 
 // The things of a plugin that took Feishu over keep the items the hub made itself: the same item goes on (its start
 // stays), new ones get the hub's own shape and id, read and replied end them as before, a re-read document's rows
-// update the item; replies and status moves go to the plugin with the hub's client id.
+// update the item.
 func TestMigratedInbox(t *testing.T) {
 	ctx := context.Background()
 	h := newInboxHub(t)
@@ -60,16 +60,7 @@ func TestMigratedInbox(t *testing.T) {
 		t.Fatalf("rows not updated: %+v", doc.Doc.Rows)
 	}
 
-	// A reply goes to the plugin with the client id the hub would have used itself.
-	if _, err := h.reply(ctx, "lark:10:3", "在的"); err != nil {
-		t.Fatal(err)
-	}
-	want := ClientID("lark:10:3" + "\n" + "在的")
-	if len(p.got) != 1 || p.got[0].Thread != "chat:10" || p.got[0].ClientID != want || p.got[0].Text != "在的" || old.DoneBy != "replied" {
-		t.Fatalf("reply: %+v, item done by %q", p.got, old.DoneBy)
-	}
-
-	// Read in Feishu: the doc (untriaged) is read; replied: the chat's next item ends.
+	// Read in Feishu: the doc (untriaged) is read.
 	p.things[1].Read = true
 	h.collectInbox(ctx, roundPoll)
 	if !doc.Read {

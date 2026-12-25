@@ -14,8 +14,7 @@ import (
 
 // inboxConnector is a connector with an inbox, on made-up data.
 type inboxConnector struct {
-	things  []connector.InboxThing
-	replies []string
+	things []connector.InboxThing
 }
 
 func (*inboxConnector) ID() string   { return "example" }
@@ -26,10 +25,7 @@ func (*inboxConnector) Manifest() connector.Manifest {
 func (c *inboxConnector) Collect(context.Context) ([]connector.InboxThing, error) {
 	return c.things, nil
 }
-func (c *inboxConnector) Reply(_ context.Context, r connector.InboxReply) error {
-	c.replies = append(c.replies, r.Thread+": "+r.Text)
-	return nil
-}
+func (*inboxConnector) Reply(context.Context, connector.InboxReply) error { return nil }
 
 func thing(last string, at time.Time) connector.InboxThing {
 	return connector.InboxThing{Thread: "example-org/example-repo#12", Kind: "review_requested", Label: "请你 review",
@@ -254,9 +250,8 @@ func TestConnectorNewMoveIsUnreadAfterReadElsewhere(t *testing.T) {
 	}
 }
 
-// Old apps never see a connector's items (they would draw a PR as a mail); new ones ask for them. Reply goes to the
-// connector once, and files the item as replied.
-func TestConnectorItemsListAndReply(t *testing.T) {
+// Old apps never see a connector's items (they would draw a PR as a mail); new ones ask for them.
+func TestConnectorItemsList(t *testing.T) {
 	h := newInboxHub(t)
 	c := &inboxConnector{things: []connector.InboxThing{thing("a", time.Now())}}
 	h.addConnector(c, false)
@@ -272,21 +267,6 @@ func TestConnectorItemsListAndReply(t *testing.T) {
 	all := h.List(true)
 	if len(old) != 1 || len(all) != 2 {
 		t.Fatalf("old %+v\nall %+v", old, all)
-	}
-	id := ""
-	for _, it := range openItems(h) { // a map's order: read it once
-		if it.Connector != nil {
-			id = it.ID
-		}
-	}
-	for range 2 { // pressed twice (phone and watch): sent once
-		out, err := h.reply(context.Background(), id, "看过了")
-		if err != nil || out.DoneBy != "replied" {
-			t.Fatalf("%v %+v", err, out)
-		}
-	}
-	if len(c.replies) != 1 || c.replies[0] != "example-org/example-repo#12: 看过了" {
-		t.Fatalf("replies %v", c.replies)
 	}
 }
 

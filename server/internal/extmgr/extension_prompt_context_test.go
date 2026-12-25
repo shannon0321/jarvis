@@ -2,7 +2,6 @@ package extmgr
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/extension"
@@ -26,8 +25,8 @@ func TestClipLines(t *testing.T) {
 	}
 }
 
-// What an extension wrote for the Inbox reaches the manager's prompts: cleaned, cut at a line end
-// past the limit, the never-quote sentences apart; the status says what is used; switched off, nothing.
+// The status of the Inbox context a plugin declares: its text as cleaned, the never-quote sentences counted;
+// switched off, nothing.
 func TestPromptContextContributions(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	mux := h.routes()
@@ -38,12 +37,6 @@ func TestPromptContextContributions(t *testing.T) {
 	data := h.extensions.reg.DataDir("notes")
 	mustWrite(t, filepath.Join(data, "inbox", "context.md"), "The user answers briefly.\n")
 	mustWrite(t, filepath.Join(data, "inbox", "never_quote.txt"), "Thinks the vendor is unreliable\n\n  Seems tired lately  \nThinks the vendor is unreliable\n")
-
-	inbox := h.extensions.inboxContext()
-	if len(inbox.Blocks) != 1 || inbox.Blocks[0].Text != "The user answers briefly." ||
-		strings.Join(inbox.NeverQuote, "|") != "Thinks the vendor is unreliable|Seems tired lately" {
-		t.Fatalf("%+v", inbox)
-	}
 
 	_, out := call(t, mux, "GET", "/api/v1/extensions/notes/-/assistant-data", master, "")
 	items := out["items"].([]any)
@@ -58,9 +51,6 @@ func TestPromptContextContributions(t *testing.T) {
 
 	if code, out := call(t, mux, "PUT", "/api/v1/extensions/notes/-/enabled", master, `{"enabled": false}`); code != 200 {
 		t.Fatalf("%d %v", code, out)
-	}
-	if len(h.extensions.inboxContext().NeverQuote) != 0 {
-		t.Fatal("switched off: nothing")
 	}
 	_, out = call(t, mux, "GET", "/api/v1/extensions/notes/-/assistant-data", master, "")
 	for _, it := range out["items"].([]any) {

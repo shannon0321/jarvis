@@ -1,18 +1,16 @@
 package extmgr
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 )
 
-// Extension context for the prompts the manager builds itself (docs/extensions/extensions.md "Assistant content from
-// the data directory"): the Inbox's triage and drafts (inbox_context). Read whenever the prompt is built, so it restarts nothing and reaches every runtime alike; cut at a
-// line end past its limit rather than refused, as there is no older version to keep.
+// The Inbox context a plugin declares (inbox_context; docs/extensions/extensions.md "Assistant content from the data
+// directory"), as its status reports it: cleaned, and cut at a line end past its limit rather than refused. No prompt
+// is built from it since the Inbox's drafts went.
 
 const (
 	// inboxContextMost is the most of the Inbox file that is used, per extension.
@@ -55,44 +53,6 @@ func readContextText(dir, rel string, most int) (string, bool, int, error) {
 	return text, cut, len(raw), nil
 }
 
-// inboxContext are the enabled extensions' texts for the Inbox, and the sentences a draft must not repeat (every
-// extension's together, without duplicates).
-func (ps *extensions) inboxContext() assistantwire.ExtensionContextResult {
-	out := assistantwire.ExtensionContextResult{Blocks: []assistantwire.ExtensionContextBlock{}}
-	if ps == nil {
-		return out
-	}
-	seen := map[string]bool{}
-	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" {
-			continue
-		}
-		dir := ps.reg.DataDir(p.Record.ID)
-		for _, it := range p.Manifest.DataPrompts(extension.PromptInboxContext) {
-			text, _, _, err := readContextText(dir, it.File, inboxContextMost)
-			if err != nil {
-				ps.dataLog(dataKey(p.Record.ID, it.ID), fmt.Sprintf("plugin %s: inbox context %s: not used, %v", p.Record.ID, it.File, err))
-			} else if text != "" {
-				out.Blocks = append(out.Blocks, assistantwire.ExtensionContextBlock{Extension: p.Record.ID, Name: p.Full.Name, Text: text})
-			}
-			if it.NeverQuote == "" {
-				continue
-			}
-			lines, _, _, err := readNeverQuote(dir, it.NeverQuote)
-			if err != nil {
-				ps.dataLog(dataKey(p.Record.ID, it.ID+"/never_quote"), fmt.Sprintf("plugin %s: never_quote %s: not used, %v", p.Record.ID, it.NeverQuote, err))
-			}
-			for _, l := range lines {
-				if !seen[l] {
-					seen[l] = true
-					out.NeverQuote = append(out.NeverQuote, l)
-				}
-			}
-		}
-	}
-	return out
-}
-
 // readNeverQuote are the sentences of a never_quote file, one a line, trimmed, without empty ones; whether the file
 // was cut at neverQuoteMost, and its size.
 func readNeverQuote(dir, rel string) ([]string, bool, int, error) {
@@ -109,7 +69,7 @@ func readNeverQuote(dir, rel string) ([]string, bool, int, error) {
 	return out, cut, size, nil
 }
 
-// contextViews are the status of p's Inbox context (it is on): what a prompt built now gets.
+// contextViews are the status of p's Inbox context (it is on): what its files hold now.
 func (ps *extensions) contextViews(p *extension.Extension) []AssistantDataView {
 	var out []AssistantDataView
 	dir := ps.reg.DataDir(p.Record.ID)

@@ -2,7 +2,6 @@ package inbox
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -12,8 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 )
 
-// FeishuConnectorID is the connector a migrated item's reply goes through: the plugin's that took Feishu over
-// (the hub answers that it cannot be replied to while none did).
+// FeishuConnectorID is the connector of the plugin that took Feishu over.
 const FeishuConnectorID = "lark"
 
 // migratedThread is the thread of a Feishu item by its block: "chat:<feed>" ("chat:<account>:<feed>" for an account
@@ -304,40 +302,3 @@ func sameList[T any](a, b []T, same func(a, b *T) bool) bool {
 	}
 	return true
 }
-
-// replyMigrated sends the reply (and a document's status moves) of a Feishu item through the plugin. The client id
-// is the one the hub would have used itself, so a retry across the move is still dropped by the Lark gateway.
-func (d *Domain) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, error) {
-	it := r.item
-	b := &d.inboxBook
-	clientID := ""
-	if it.Lark != nil {
-		clientID = r.clientID
-		if !validClientID(clientID) {
-			clientID = ClientID(r.id + "\n" + r.text)
-		}
-		b.mu.Lock()
-		sent := r.once.repeated(r.live, clientID)
-		b.mu.Unlock()
-		if sent {
-			return true, nil
-		}
-	}
-	var changes []connector.StatusChange
-	for _, ch := range r.changes {
-		changes = append(changes, connector.StatusChange{Ref: ch.Ref, Field: ch.Field, Value: ch.Value})
-	}
-	reply, err := inboxfeishu.MigratedReply(migratedThread(&it), it.ID, it.Last, r.text, clientID, it.Doc != nil, changes)
-	if err != nil {
-		return false, err
-	}
-	if err := d.deps.Sources.ReplyToSource(ctx, FeishuConnectorID, reply, r.sendID); err != nil {
-		return false, err
-	}
-	if clientID != "" {
-		r.once.clientID = clientID
-	}
-	return false, nil
-}
-
-func validClientID(id string) bool { return inboxfeishu.ValidClientID(id) }

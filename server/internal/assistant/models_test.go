@@ -199,7 +199,7 @@ func TestModelConfigurationPreservesLegacyBaselines(t *testing.T) {
 	f.hello.Assistant.Launcher = "conversation"
 	s := newTestService(t, f)
 	ctx := context.Background()
-	for id, want := range map[string]string{"kb": "knowledge", "inbox.draft": "knowledge"} {
+	for id, want := range map[string]string{"kb": "knowledge", "conversation.handoff": "knowledge"} {
 		b, err := s.resolveModel(ctx, id)
 		if err != nil || b.Model != want {
 			t.Errorf("%s: %+v %v", id, b, err)
@@ -300,10 +300,10 @@ func TestAPIModelPurposesFallBackToAKeyedConnection(t *testing.T) {
 	}
 
 	// Nothing to call: the status and the error say where to fix it, not only hub.json.
-	if p := purposeOf(t, s, "inbox.draft"); p.Status != mc(i18n.Default, modelNoAPIStatus) {
+	if p := purposeOf(t, s, "conversation.handoff"); p.Status != mc(i18n.Default, modelNoAPIStatus) {
 		t.Fatalf("unconfigured status: %+v", p)
 	}
-	if _, err := s.purposeModel("inbox.draft").Complete(ctx, "", "", 10); err == nil || !strings.Contains(err.Error(), "设置 › 模型配置") {
+	if _, err := s.purposeModel("conversation.handoff").Complete(ctx, "", "", 10); err == nil || !strings.Contains(err.Error(), "设置 › 模型配置") {
 		t.Fatalf("unconfigured error: %v", err)
 	}
 	if triageUsableOf(t, s) {
@@ -322,7 +322,7 @@ func TestAPIModelPurposesFallBackToAKeyedConnection(t *testing.T) {
 	if err := s.putSetting(ctx, launchersHiddenKey, []string{"hidden"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"kb", "inbox.draft"} {
+	for _, id := range []string{"kb", "conversation.handoff"} {
 		p := purposeOf(t, s, id)
 		if p.Effective.Provider != "launcher.claude-gw" || p.Effective.Model != "gateway-default" || p.Status != "未验证" {
 			t.Fatalf("%s did not fall back: %+v", id, p)
@@ -334,17 +334,17 @@ func TestAPIModelPurposesFallBackToAKeyedConnection(t *testing.T) {
 	if p := purposeOf(t, s, "kb"); p.InheritedFrom != "自动选择：claude-gw（hub 上能直接调用的接入）" {
 		t.Fatalf("fallback not labelled: %+v", p)
 	}
-	if p := purposeOf(t, s, "inbox.draft"); p.CategoryID != "kb" || p.Parent != "kb" || p.Kind != "api" || len(p.Fields) != 0 {
-		t.Fatalf("a reply draft should be a read-only use of kb: %+v", p)
+	if p := purposeOf(t, s, "conversation.handoff"); p.CategoryID != "kb" || p.Parent != "kb" || p.Kind != "api" || len(p.Fields) != 0 {
+		t.Fatalf("a handoff should be a read-only use of kb: %+v", p)
 	}
 
 	// A direct API provider comes before a launcher; nothing is written as an override.
 	launchers = append(launchers, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api", API: "responses", BaseURL: srv.URL, Model: "api-default"}, KeySealed: key})
 	putLaunchers(t, s, launchers...)
-	if b, _ := s.resolveModel(ctx, "inbox.draft"); b.Provider != "launcher.direct" {
+	if b, _ := s.resolveModel(ctx, "conversation.handoff"); b.Provider != "launcher.direct" {
 		t.Fatalf("API provider not preferred: %+v", b)
 	}
-	if r, _ := s.modelRecord(ctx, "inbox.draft"); r.Revision != 0 || r.Binding != (ModelBinding{}) {
+	if r, _ := s.modelRecord(ctx, "conversation.handoff"); r.Revision != 0 || r.Binding != (ModelBinding{}) {
 		t.Fatalf("fallback was stored: %+v", r)
 	}
 
@@ -352,7 +352,7 @@ func TestAPIModelPurposesFallBackToAKeyedConnection(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "kb", `{"revision":0,"provider":"launcher.claude-gw","model":"picked"}`); r.Code != 200 {
 		t.Fatalf("%d %s", r.Code, r.Body.String())
 	}
-	if b, _ := s.resolveModel(ctx, "inbox.draft"); b.Provider != "launcher.claude-gw" || b.Model != "picked" {
+	if b, _ := s.resolveModel(ctx, "conversation.handoff"); b.Provider != "launcher.claude-gw" || b.Model != "picked" {
 		t.Fatalf("explicit choice lost: %+v", b)
 	}
 	if r := modelRequest(s, "PUT", "kb", `{"revision":1,"provider":null,"model":null}`); r.Code != 200 {

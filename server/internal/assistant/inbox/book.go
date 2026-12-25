@@ -27,18 +27,16 @@ type inboxBook struct {
 	mark        map[string]uint64       // bumped on each user parent/done mutation of an id, under mu: a rollback's identity check
 	filing      map[string]*inboxFiling // pending filing ownership, independent of an unrelated parent change
 	triaging    sync.Mutex              // one rule-triage pass at a time (triage.go)
-	replies     sync.Map                // item id -> *inboxReply: replies to one item, one at a time (triage.go)
 	mutes       []InboxMute
 	mutesMu     sync.Mutex // one read-change-save of the kept mutes at a time
 	policies    []InboxPolicy
 
 	// What the rounds and the hub's settings said of the sources (under srcMu, which is taken after mu when both
 	// are): the plugins' connectors (their new items are triaged before they enter; InboxConfig.Extensions names them
-	// from the start), the built-in ones a round read, how they describe their kinds, every connector's name.
+	// from the start), the built-in ones a round read, every connector's name.
 	srcMu      sync.RWMutex
 	extensions map[string]bool
 	builtin    map[string]bool
-	kinds      map[string]string // "<connector>/<kind>" → words
 	names      map[string]string
 	vias       map[string]inboxVia // a subscription's, by its id (#6222)
 
@@ -66,7 +64,7 @@ type inboxVia struct {
 func (b *inboxBook) init() {
 	b.once.Do(func() {
 		b.items = map[string]*InboxItem{}
-		b.extensions, b.builtin, b.kinds, b.names = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]string{}
+		b.extensions, b.builtin, b.names = map[string]bool{}, map[string]bool{}, map[string]string{}
 		b.vias = map[string]inboxVia{}
 	})
 }
@@ -94,13 +92,6 @@ func (b *inboxBook) knowExtensions(ids []string) {
 	for _, id := range ids {
 		b.extensions[id] = true
 	}
-}
-
-// kindWords is how a plugin's connector describes one of its kinds of things ("" when it does not).
-func (b *inboxBook) kindWords(source, kind string) string {
-	b.srcMu.RLock()
-	defer b.srcMu.RUnlock()
-	return b.kinds[source+"/"+kind]
 }
 
 // userLang is the user's language for what b writes for people.
@@ -135,12 +126,10 @@ func (b *inboxBook) sourceName(source string) string {
 	return source
 }
 
-// drop forgets an item, under b.mu, with its reply and delivery locks: they would otherwise stay for the life of the
-// hub. A delivery holding or waiting for the lock finds the item gone and stops (deliverNotes).
+// drop forgets an item, under b.mu.
 func (b *inboxBook) drop(id string) {
 	delete(b.items, id)
 	delete(b.filing, id)
-	b.replies.Delete(id)
 }
 
 // touched stamps a new per-id parent/done mutation generation under b.mu: a rollback checks its stamp to tell its

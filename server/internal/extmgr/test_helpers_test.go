@@ -12,16 +12,15 @@ import (
 
 // Shortcuts the tests use into the manager's own code paths, with the defaults a test wants.
 
-// botStore keeps settings, sends and interactions in memory for manager tests.
+// botStore keeps settings and interactions in memory for manager tests.
 type botStore struct {
 	Store
-	mu    sync.Mutex
-	vals  map[string][]byte
-	sends map[string]string
+	mu   sync.Mutex
+	vals map[string][]byte
 }
 
 func newBotStore() *botStore {
-	return &botStore{vals: map[string][]byte{}, sends: map[string]string{}}
+	return &botStore{vals: map[string][]byte{}}
 }
 
 func (s *botStore) Setting(_ context.Context, key string, out any) (bool, error) {
@@ -42,27 +41,6 @@ func (s *botStore) PutSetting(_ context.Context, key string, v any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.vals[key] = b
-	return nil
-}
-
-func (s *botStore) ClaimSend(_ context.Context, id, _, _ string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if st, ok := s.sends[id]; ok {
-		return st, nil
-	}
-	s.sends[id] = sendSending
-	return "", nil
-}
-
-func (s *botStore) SettleSend(_ context.Context, id, state string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if state == "" {
-		delete(s.sends, id)
-	} else {
-		s.sends[id] = state
-	}
 	return nil
 }
 

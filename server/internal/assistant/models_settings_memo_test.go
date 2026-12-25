@@ -107,7 +107,7 @@ func TestModelConfigReadsEachSettingOnce(t *testing.T) {
 	for _, c := range []struct {
 		id   string
 		most int
-	}{{"kb", 3}, {"inbox.draft", 3}, {"extension.curator", 5}} {
+	}{{"kb", 3}, {"conversation.handoff", 3}, {"extension.curator", 5}} {
 		if r := modelRequest(s, "GET", c.id, ""); r.Code != 200 {
 			t.Fatalf("%s: %d %s", c.id, r.Code, r.Body.String())
 		}
@@ -146,7 +146,7 @@ func TestModelConfigMemoChangesNoAnswer(t *testing.T) {
 	if got, want := modelRequest(s, "GET", "", "").Body.String(), jsonBody(t, map[string]any{"purposes": purposes, "providers": providers}); got != want {
 		t.Fatalf("GET model-config changed with the memo:\n got %s\nwant %s", got, want)
 	}
-	for _, id := range append(ids, "inbox.draft") {
+	for _, id := range append(ids, "conversation.handoff") {
 		p, err := s.modelPurpose(ctx, id, providers)
 		if err != nil {
 			t.Fatal(err)

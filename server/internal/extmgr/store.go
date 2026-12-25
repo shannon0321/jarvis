@@ -18,9 +18,3 @@ type secretStore interface {
 	PutConnectorSecret(ctx context.Context, connector, sealed string) error
 	DeleteConnectorSecret(ctx context.Context, connector string) error
 }
-
-// sendStore is the once-only guard of sends (sent_messages).
-type sendStore interface {
-	ClaimSend(ctx context.Context, id, machine, session string) (string, error)
-	SettleSend(ctx context.Context, id, state string) error
-}

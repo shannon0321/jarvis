@@ -55,13 +55,6 @@ type DocReply struct {
 	Column int    `json:"column,omitempty"`
 }
 
-// DocChange moves one row's status in a cloud document.
-type DocChange struct {
-	Ref   string `json:"ref"`
-	Field string `json:"field"`
-	Value string `json:"value"`
-}
-
 // KindMoment is the kind of a company-feed item (someone commented on, replied to or @ed the user there).
 const KindMoment = "moment"
 

@@ -62,7 +62,7 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	f.hello.Models.AI = ai.Config{BaseURL: relay.URL, APIKey: "test-key", Model: "relay-model"}
 
 	ctx := context.Background()
-	for _, c := range []*ai.Client{s.purposeModel(purposeDraft), s.purposeModel(purposeConversationHandoff), s.purposeModel(purposeDraft)} {
+	for _, c := range []*ai.Client{s.purposeModel("kb"), s.purposeModel(purposeConversationHandoff), s.purposeModel("kb")} {
 		if _, err := c.Complete(ctx, "", "x", 16); err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +72,7 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	st.calls = append(st.calls,
 		db.ModelCall{Purpose: "agent.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 9999},
 		db.ModelCall{Purpose: "inbox.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 8888},
+		db.ModelCall{Purpose: "inbox.draft", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 5555},
 		db.ModelCall{Purpose: "info.tag", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 7777},
 		db.ModelCall{Purpose: "translate", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 6666},
 	)
@@ -79,10 +80,10 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	// a call its caller stopped is neither answered nor failed
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := s.purposeModel(purposeDraft).Complete(stopped, "", "x", 16); err == nil {
+	if _, err := s.purposeModel("kb").Complete(stopped, "", "x", 16); err == nil {
 		t.Fatal("a stopped call answered")
 	}
-	if len(st.calls) != 7 || st.calls[0] != (db.ModelCall{Purpose: "inbox.draft", Route: "api", Provider: "legacy.kb",
+	if len(st.calls) != 8 || st.calls[0] != (db.ModelCall{Purpose: "kb", Route: "api", Provider: "legacy.kb",
 		Model: "relay-model", InputTokens: 14, OutputTokens: 7, CacheReadInputTokens: 95, CacheCreationInputTokens: 83}) ||
 		st.calls[1].Purpose != "conversation.handoff" {
 		t.Fatalf("counted: %+v", st.calls)
@@ -100,7 +101,7 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 			if p.Usage == nil || *p.Usage != wantTotal {
 				t.Fatalf("kb usage = %+v, want %+v", p.Usage, wantTotal)
 			}
-			if len(p.UsageBreakdown) != 2 || p.UsageBreakdown[0].ID != "inbox.draft" || p.UsageBreakdown[0].Calls != 2 ||
+			if len(p.UsageBreakdown) != 2 || p.UsageBreakdown[0].ID != "kb" || p.UsageBreakdown[0].Calls != 2 ||
 				p.UsageBreakdown[1].ID != "conversation.handoff" || p.UsageBreakdown[1].Calls != 1 {
 				t.Fatalf("kb breakdown = %+v", p.UsageBreakdown)
 			}

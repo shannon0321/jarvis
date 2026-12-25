@@ -336,7 +336,7 @@ func TestModelUseSettingAPIKindGetSetRevertInheritTest(t *testing.T) {
 		`{"action":"set","key":"models.kb","value":{"revision":0,"model":"x"}}`:                      "changed after it was read",
 		`{"action":"set","key":"models.kb","value":{"provider":"launcher.incompatible"}}`:            "nothing was saved",
 		`{"action":"set","key":"models.kb","value":{"provider":"launcher.new-provider","temp":0.1}}`: "unknown field",
-		`{"action":"set","key":"models.inbox.draft","value":{"model":"x"}}`:                          "set that key instead",
+		`{"action":"set","key":"models.conversation.handoff","value":{"model":"x"}}`:                 "set that key instead",
 	} {
 		if text, failed := settingsCall(t, s, args); !failed || !strings.Contains(text, want) {
 			t.Errorf("%s: %s, want a refusal with %q", args, text, want)

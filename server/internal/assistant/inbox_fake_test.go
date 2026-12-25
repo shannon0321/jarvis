@@ -22,7 +22,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The inbox's tests (the manager's inbox*.go) run on fakeInbox: the hub's side of the inbox, its sources. Its
@@ -41,28 +40,21 @@ type fakeInbox struct {
 	off       map[string]bool   // read with nothing: "Send to inbox" off, not signed in, waiting for the triage model
 	failing   map[string]error  // Collect fails
 	cfg       assistantwire.InboxConfig
-	// model is every inbox purpose's model (nil: none set up), models by purpose over it: manager.json's "ai" and its
-	// triage / judge / kb connections in the hello (models_resolve.go's baselines; drafts are kb's).
+	// model is every inbox purpose's model (nil: none set up): manager.json's "ai" in the hello.
 	model   *ai.Client
-	models  map[string]*ai.Client
 	mail    *fakeMail
 	changed []assistantwire.InboxChanged
 	kicks   int
 	asked   []AppCall // the inbox methods asked, in order
-	// sent are the send ids of the replies that went out (inbox.reply, inbox.reply_mail): the same one again is
-	// answered already, as the hub does; inDoubt makes the next reply's answer cut off after it went out.
-	sent    map[string]bool
-	inDoubt bool
 }
 
-// fakeMail is the hub's mail: accounts with their latest messages, the full texts, the replies sent. fetched runs
+// fakeMail is the hub's mail: accounts with their latest messages and the full texts. fetched runs
 // when a text was read, before it is answered (a round's mail step has let the inbox go meanwhile).
 type fakeMail struct {
 	accounts []assistantwire.InboxMailAccount
 	bodies   map[uint32]assistantwire.InboxMailMessage
 	bodyAsks []assistantwire.InboxMailRef
 	reads    int
-	sent     []map[string]any
 	fetched  func(uid uint32)
 	// box is the mailbox the hub looks mail up in (inbox.mail_flags) by UID: seen or not; a UID not in it is gone.
 	// nil: the hub can't say (a hub from before #5993 answers an unknown method). flagAsks are the lookups asked.
@@ -71,29 +63,7 @@ type fakeMail struct {
 }
 
 func newFakeInbox() *fakeInbox {
-	return &fakeInbox{extension: map[string]bool{}, kinds: map[string]string{}, off: map[string]bool{}, failing: map[string]error{},
-		models: map[string]*ai.Client{}, sent: map[string]bool{}}
-}
-
-// sendOnce is the hub's send-once guard (hub/inbox.go sendInboxOnce): a send id that went out is already sent.
-func (in *fakeInbox) sendOnce(sendID string, send func() error) (assistantwire.InboxSent, error) {
-	in.mu.Lock()
-	already, cut := sendID != "" && in.sent[sendID], in.inDoubt
-	in.inDoubt = false
-	in.mu.Unlock()
-	if already {
-		return assistantwire.InboxSent{Already: true}, nil
-	}
-	if err := send(); err != nil {
-		return assistantwire.InboxSent{}, err
-	}
-	in.mu.Lock()
-	in.sent[sendID] = sendID != ""
-	in.mu.Unlock()
-	if cut {
-		return assistantwire.InboxSent{}, rpc.ErrDropped
-	}
-	return assistantwire.InboxSent{}, nil
+	return &fakeInbox{extension: map[string]bool{}, kinds: map[string]string{}, off: map[string]bool{}, failing: map[string]error{}}
 }
 
 // read is one round of the sources as the hub reads them.
@@ -183,8 +153,7 @@ func (in *fakeInbox) setModel(m *ai.Client) {
 	in.model = m
 }
 
-// hubModels are the hello's models: model as manager.json's "ai", models' as the connections the purposes' categories
-// fall back to (models.go legacyModelConfig).
+// hubModels are the hello's models: model as manager.json's "ai".
 func (in *fakeInbox) hubModels() HubModels {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -192,16 +161,6 @@ func (in *fakeInbox) hubModels() HubModels {
 	if in.model != nil {
 		out.AI = in.model.Config()
 	}
-	over := func(purposes ...string) *ai.Config {
-		for _, p := range purposes {
-			if m := in.models[p]; m != nil {
-				c := m.Config()
-				return &c
-			}
-		}
-		return nil
-	}
-	out.KBAI = over("kb", purposeDraft)
 	return out
 }
 
@@ -272,31 +231,6 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 			out = flags
 		}
 		in.mu.Unlock()
-	case assistantwire.InboxReplyMail:
-		var a map[string]any
-		_ = json.Unmarshal(p.Params, &a)
-		sendID, _ := a["send_id"].(string)
-		out, err = in.sendOnce(sendID, func() error {
-			in.mu.Lock()
-			defer in.mu.Unlock()
-			if in.mail == nil {
-				return errors.New("this item cannot be replied to")
-			}
-			in.mail.sent = append(in.mail.sent, a)
-			return nil
-		})
-	case assistantwire.InboxReply:
-		var a struct {
-			Source string               `json:"source"`
-			Reply  connector.InboxReply `json:"reply"`
-			SendID string               `json:"send_id"`
-		}
-		_ = json.Unmarshal(p.Params, &a)
-		inb, ok := connector.As[connector.Inbox](in.conn(a.Source))
-		if !ok {
-			return nil, true, errors.New("this item cannot be replied to")
-		}
-		out, err = in.sendOnce(a.SendID, func() error { return inb.Reply(ctx, a.Reply) })
 	case assistantwire.InboxSettle:
 		var a struct {
 			Source  string   `json:"source"`
@@ -611,14 +545,6 @@ func fakeModel(t *testing.T, reply string) *ai.Client {
 	}))
 	t.Cleanup(srv.Close)
 	return modelAt(t, srv.URL)
-}
-
-func onlyCall(t *testing.T, calls []capturedCall) capturedCall {
-	t.Helper()
-	if len(calls) != 1 {
-		t.Fatalf("%d model calls, want 1", len(calls))
-	}
-	return calls[0]
 }
 
 // pruneAvatars drops what the hub leaves out of a connector tool's answer for the model (its avatars).

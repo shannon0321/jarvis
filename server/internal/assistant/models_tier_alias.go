@@ -36,7 +36,7 @@ func modelRecordKeyID(key string) (string, bool) {
 // isRetiredModelPurpose reports built-in purpose IDs that were removed and may still exist in older persisted stores.
 func isRetiredModelPurpose(id string) bool {
 	switch id {
-	case "inbox.triage", "agent.delegate", "agent.triage", "inbox.judge", "info.tag",
+	case "inbox.triage", "inbox.draft", "agent.delegate", "agent.triage", "inbox.judge", "info.tag",
 		"capture.sort", "agent.title", "assistant.title", "assistant.route", "suggest.next",
 		"kb.compress", "kb.project", "kb.dedupe", "kb.items", "kb.moments":
 		return true

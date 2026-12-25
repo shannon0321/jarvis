@@ -51,7 +51,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 		var detail struct {
 			Purpose ModelPurpose `json:"purpose"`
 		}
-		if err := json.Unmarshal(get("/api/v1/model-config/purposes/inbox.draft", c.lang).Body, &detail); err != nil {
+		if err := json.Unmarshal(get("/api/v1/model-config/purposes/conversation.handoff", c.lang).Body, &detail); err != nil {
 			t.Fatal(err)
 		}
 		if detail.Purpose.InheritedFrom != c.child || detail.Purpose.CategoryID != "kb" {

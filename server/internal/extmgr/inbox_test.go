@@ -27,7 +27,6 @@ import (
 type inboxConnector struct {
 	mu      sync.Mutex
 	things  []connector.InboxThing
-	replies []connector.InboxReply
 	collect atomic.Int32
 	failing error
 }
@@ -43,12 +42,7 @@ func (c *inboxConnector) Collect(context.Context) ([]connector.InboxThing, error
 	defer c.mu.Unlock()
 	return slices.Clone(c.things), c.failing
 }
-func (c *inboxConnector) Reply(_ context.Context, r connector.InboxReply) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.replies = append(c.replies, r)
-	return nil
-}
+func (*inboxConnector) Reply(context.Context, connector.InboxReply) error { return nil }
 
 func thing(last string, at time.Time) connector.InboxThing {
 	return connector.InboxThing{Thread: "example-org/example-repo#12", Kind: "review_requested", Label: "请你 review",
@@ -405,9 +399,9 @@ func TestMergeRoundsBounds(t *testing.T) {
 	}
 }
 
-// What the manager asks of the sources: a reply through the item's connector, the threads a connector settles, its
-// group tools (an answer cut for the model, a refusal with its code), its fallback and an event's append (a new one's
-// meta null), and the hub's inbox settings.
+// What the manager asks of the sources: the threads a connector settles, its group tools (an answer cut for the
+// model, a refusal with its code), its fallback and an event's append (a new one's meta null), and the hub's inbox
+// settings.
 func TestInboxSourcesAnswerTheManager(t *testing.T) {
 	h := newTestManager(t)
 	ctx := context.Background()
@@ -428,14 +422,6 @@ func TestInboxSourcesAnswerTheManager(t *testing.T) {
 		return app(assistantwire.AppInbox, method, params)
 	}
 
-	if _, err := inbox(assistantwire.InboxReply, map[string]any{"source": "examplechat", "reply": connector.InboxReply{Thread: "chat:C1", Text: "好的"}}); err != nil ||
-		len(g.replies) != 1 || g.replies[0].Text != "好的" {
-		t.Fatalf("reply: %v %+v", err, g.replies)
-	}
-	if _, err := inbox(assistantwire.InboxReply, map[string]any{"source": "lark", "reply": connector.InboxReply{Thread: "chat:1"}}); !errors.As(err, new(*rpc.Error)) ||
-		err.(*rpc.Error).Code != assistantwire.CodeInboxSourceUnavailable {
-		t.Fatalf("a reply through a connector the hub has not: %v", err)
-	}
 	if out, err := inbox(assistantwire.InboxSettle, map[string]any{"source": "examplechat", "threads": []string{"old:1", "new:2"}}); err != nil ||
 		string(out) != `{"over":{"old:1":"示例：按新规则合并"}}` {
 		t.Fatalf("settle: %s %v", out, err)
@@ -465,28 +451,15 @@ func TestInboxSourcesAnswerTheManager(t *testing.T) {
 		t.Fatalf("the settings: %s %v", out, err)
 	}
 
-	// Asked again under the same send id (the answer was lost on the way), a reply is not sent again; one cut off
-	// before is in doubt and not sent either; an event's append asked again under its id is not written again.
-	sent := a2NewSentStore()
-	h.store = sent
+	// An event's append asked again under its id (the answer was lost on the way) is not written again.
 	for i := range 2 {
-		out, err := inbox(assistantwire.InboxReply, map[string]any{"source": "examplechat", "reply": connector.InboxReply{Thread: "chat:C1", Text: "再说一次"},
-			"send_id": "send-1"})
-		if err != nil || (i == 1) != strings.Contains(string(out), `"already":true`) {
-			t.Fatalf("reply %d under one send id: %s %v", i, out, err)
-		}
 		out, err = inbox(assistantwire.InboxGroupAppend, json.RawMessage(`{"source":"examplechat","append":{"thread":"chat:C1","event":"examplechat:e1","meta":{},"messages":["m2"]},"append_id":"append-1"}`))
 		if err != nil || !strings.Contains(string(out), `"id":"examplechat:e1"`) {
 			t.Fatalf("append %d under one id: %s %v", i, out, err)
 		}
 	}
-	if len(g.replies) != 2 || len(g.appends) != 2 {
-		t.Fatalf("sent again: %d replies, %d appends", len(g.replies), len(g.appends))
-	}
-	sent.rows["inbox:send-3"] = sendUnknown
-	if _, err := inbox(assistantwire.InboxReply, map[string]any{"source": "examplechat", "reply": connector.InboxReply{Thread: "chat:C1", Text: "又一次"},
-		"send_id": "send-3"}); !errors.As(err, &re) || re.Code != assistantwire.CodeAssistantInDoubt || len(g.replies) != 2 {
-		t.Fatalf("a send cut off before: %v, %d replies", err, len(g.replies))
+	if len(g.appends) != 2 {
+		t.Fatalf("written again: %d appends", len(g.appends))
 	}
 }
 

@@ -258,24 +258,3 @@ func containsItem(list []*InboxItem, it *InboxItem) bool {
 	}
 	return false
 }
-
-// replyConnectorItem sends the user's reply to a connector's item, to its thread through the connector (the hub's);
-// the same text on an item already replied to went out already.
-func (d *Domain) replyConnectorItem(ctx context.Context, r inboxReplyReq) (already bool, err error) {
-	c := r.item
-	b := &d.inboxBook
-	b.mu.Lock()
-	sent := r.once.repeated(r.live, r.text)
-	b.mu.Unlock()
-	if sent {
-		return true, nil
-	}
-	if !c.Connector.CanReply {
-		return false, ErrCannotReply
-	}
-	if err = d.deps.Sources.ReplyToSource(ctx, c.Source, connector.InboxReply{Thread: c.Connector.Thread, ItemID: c.ID, Last: c.Last, Text: r.text}, r.sendID); err != nil {
-		return false, err
-	}
-	r.once.clientID = r.text
-	return false, nil
-}

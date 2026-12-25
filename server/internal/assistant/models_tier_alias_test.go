@@ -201,6 +201,7 @@ func TestChatSaveMigratesBlankProviderRootsWithoutFixingTheirProvider(t *testing
 	setSettings(t, s, func(settings *Settings) { settings.Launcher = "chat" })
 	putAliasRecord(t, st, modelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
 	putAliasRecord(t, st, modelRecordKey("task.t1"), 1, ModelBinding{Model: "haiku"})
+	putAliasRecord(t, st, modelRecordKey("inbox.draft"), 1, ModelBinding{Model: "haiku"})
 	putAliasRecord(t, st, modelRecordKey("extension.disabled"), 1, ModelBinding{Model: "sonnet"})
 	putAliasRecord(t, st, modelRecordKey("plugin.voice"), 1, ModelBinding{Model: "sonnet"})
 	putAliasRecord(t, st, modelRecordKey("agent.new"), 1, ModelBinding{Model: "sonnet"})
@@ -209,6 +210,7 @@ func TestChatSaveMigratesBlankProviderRootsWithoutFixingTheirProvider(t *testing
 	}
 	for key, want := range map[string]string{
 		modelRecordKey("kb"): "gw/sonnet", modelRecordKey("task.t1"): "gw/fast", modelRecordKey("extension.disabled"): "gw/sonnet",
+		modelRecordKey("inbox.draft"): "gw/fast",
 	} {
 		if got := aliasRecord(t, st, key); got.Binding.Provider != "" || got.Binding.Model != want || got.Revision != 2 {
 			t.Fatalf("%s = %+v, want inherited model %s at revision 2", key, got, want)
