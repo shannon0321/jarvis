@@ -80,6 +80,8 @@ func TestAssistantViewCopiesOnlyItsConversations(t *testing.T) {
 	if !isolated(t) {
 		return
 	}
+	// Like testing.AllocsPerRun, use one processor so GC-driven sync.Pool refills do not scale with machine size.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	s := assistantInventory(t)
 	ctx := context.Background()
 	const runs = 50

@@ -344,7 +344,8 @@ func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
 // The flow counts what took something in lately: not Persona's own posts, not a merged row's hidden members.
 func TestRecentArrivals(t *testing.T) {
 	d, _ := consumedInbox(t, newInboxMemStore(), &planningConsumers{})
-	now := time.Now()
+	now := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	d.mu.Lock() // Ready starts TellNeedsYou, which reads the items under this lock.
 	for _, it := range []*InboxItem{
 		{ID: "new", Source: "example", Last: "l1", ArrivedAt: now.Add(-time.Hour)},
 		{ID: "old", Source: "example", Last: "l1", ArrivedAt: now.Add(-25 * time.Hour)},
@@ -353,6 +354,7 @@ func TestRecentArrivals(t *testing.T) {
 	} {
 		d.items[it.ID] = it
 	}
+	d.mu.Unlock()
 	got, err := d.RecentArrivals(context.Background(), now.Add(-24*time.Hour))
 	if err != nil || len(got) != 1 || got["new"] != assistantwire.InboxItemVersion("new", "l1") {
 		t.Fatalf("%v %v", got, err)
