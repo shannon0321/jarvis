@@ -1,6 +1,7 @@
 package mcpsources
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/readview"
 )
 
 const maxSources = 64
@@ -39,6 +41,9 @@ type settingsArgs struct {
 	ID     string          `json:"id"`
 	Value  json.RawMessage `json:"value"`
 	DryRun bool            `json:"dry_run"`
+	// The schema's paging arguments. This key does not page, but models send them empty, and decode refuses undeclared ones.
+	readview.Window
+	Prefix string `json:"prefix"`
 }
 
 type revert struct {
@@ -220,9 +225,11 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 				e.change.Catalog = b.ToolCatalog
 			}
 		}
-		e.rotateSecrets = target.rotateSecrets && e.change.Body == b.Body
+		// Saving what is in force again resumes a source the breaker paused. It keeps its secrets, so no card asks.
+		resuming := b.Approved() && b.Paused && b.PausedBy == "breaker" && e.change.Body == b.Body
+		e.rotateSecrets = target.rotateSecrets && e.change.Body == b.Body && !resuming
 		reasons := approvalReasons(e)
-		if e.change.Body == b.Body && len(reasons) == 0 && b.PendingCardID == "" {
+		if e.change.Body == b.Body && len(reasons) == 0 && b.PendingCardID == "" && !resuming {
 			continue
 		}
 		fx := effect{ID: target.ID, After: json.RawMessage(e.change.Body), Reasons: reasons}
@@ -321,7 +328,7 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick) ([]target, er
 		return nil, i18n.Err("assistant-mcp_sources.invalid")
 	}
 	raw := a.Value
-	if a.Action == "import" && len(raw) == 0 {
+	if a.Action == "import" && (len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))) {
 		f, err := os.Open(filepath.Join(d.deps.Home, "mcp.json"))
 		if err != nil {
 			return nil, err

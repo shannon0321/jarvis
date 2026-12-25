@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -538,6 +540,104 @@ func TestSourceDisconnectIsNeverReplayedAndBreakerKeepsCatalog(t *testing.T) {
 	}
 	if _, err := r.invoke(list[1], `{"item":"demo"}`, false); err != nil || healthy.calls.Load() != 1 {
 		t.Fatalf("healthy neighbor: %v, calls=%d", err, healthy.calls.Load())
+	}
+}
+
+func TestSourceBreakerPauseResumesOnUnchangedSet(t *testing.T) {
+	t.Parallel()
+	const key = "demo.header.Authorization"
+	for name, grant := range map[string]map[string]string{"secret-free": nil, "secret-bearing": {key: "demo-secret"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := &upstream{}
+			var sent atomic.Value
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Store(r.Header.Get("Authorization"))
+				u.serve(w, r)
+			}))
+			defer srv.Close()
+			r := newBroker(t)
+			def := definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL}
+			if grant != nil {
+				def.SecretHeaders = []string{"Authorization"}
+			}
+			r.add(def, grant)
+			tool := r.catalog()[0]
+			u.unavailable.Store(true)
+			for i := range failureLimit {
+				if _, err := r.invoke(tool, `{"item":"demo"}`, false); err == nil {
+					t.Fatal("unavailable source answered")
+				}
+				r.stamp.Add(int64(time.Second << i))
+			}
+			u.unavailable.Store(false)
+			row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			if err != nil || !row.Paused || row.PausedBy != "breaker" {
+				t.Fatalf("breaker: paused=%t by=%q err=%v", row.Paused, row.PausedBy, err)
+			}
+			res := r.settings("set", def, nil)
+			row, _, err = r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			if err != nil || res.IsError || len(r.cards) != 1 || row.Paused || row.PausedBy != "" {
+				t.Fatalf("unchanged set: result=%+v cards=%d paused=%t by=%q err=%v", res, len(r.cards), row.Paused, row.PausedBy, err)
+			}
+			if _, err := r.invoke(r.catalog()[0], `{"item":"demo"}`, false); err != nil || sent.Load() != grant[key] {
+				t.Fatalf("resumed source lost its grant or stayed down: %v", err)
+			}
+			if grant != nil {
+				if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 2 || len(r.cards[1].ix.Fields) != 1 {
+					t.Fatalf("a running source lost secret rotation: result=%+v cards=%d", res, len(r.cards))
+				}
+			}
+		})
+	}
+}
+
+func TestSourceSettingsToleratesEmptyPaginationStubsAndNullImport(t *testing.T) {
+	t.Parallel()
+	u := &upstream{}
+	srv := httptest.NewServer(http.HandlerFunc(u.serve))
+	defer srv.Close()
+	r := newBroker(t)
+	// Structured-output models send every optional persona_settings argument, empty.
+	stubs := func() map[string]any { return map[string]any{"prefix": "", "cursor": "", "view": "", "max_bytes": 0} }
+	null := json.RawMessage("null")
+	for _, action := range []string{"list", "describe", "get"} {
+		if res := r.settings(action, null, stubs()); res.IsError {
+			t.Fatalf("%s: %+v", action, res)
+		}
+	}
+	// add needs a definition, so its stubs come beside a real value.
+	def := definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL}
+	if res := r.settings("add", def, stubs()); res.IsError || len(r.cards) != 1 {
+		t.Fatalf("add: %+v", res)
+	}
+	file := jsonString(document{Version: 1, Sources: []definition{def}})
+	if err := os.WriteFile(filepath.Join(r.broker.deps.Home, "mcp.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := r.settings("import", null, stubs()); res.IsError || len(r.cards) != 2 {
+		t.Fatalf("import of mcp.json: %+v", res)
+	}
+	// The tolerance is for the call's arguments only: a source definition stays strict.
+	drifted := map[string]any{"id": "other", "transport": streamableHTTP, "url": srv.URL, "prefix": ""}
+	if res := r.settings("add", drifted, stubs()); !res.IsError || len(r.cards) != 2 {
+		t.Fatalf("definition with an unknown field: %+v", res)
+	}
+}
+
+func TestSourceSettingsRefusesUnknownArguments(t *testing.T) {
+	t.Parallel()
+	u := &upstream{}
+	srv := httptest.NewServer(http.HandlerFunc(u.serve))
+	defer srv.Close()
+	r := newBroker(t)
+	def := definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL, SecretHeaders: []string{"Authorization"}}
+	r.add(def, map[string]string{"demo.header.Authorization": "demo-secret"})
+	// A misspelled dry_run must not turn a preview into the removal of a source and its sealed secrets.
+	res := r.settings("remove", nil, map[string]any{"id": "demo", "dryrun": true})
+	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+	if err != nil || !res.IsError || !row.Approved() || row.SealedHeaders == "" {
+		t.Fatalf("unknown argument: result=%+v approved=%t sealed=%t err=%v", res, row.Approved(), row.SealedHeaders != "", err)
 	}
 }
 
