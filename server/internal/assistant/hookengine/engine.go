@@ -66,14 +66,14 @@ func New(d Dependencies) *Engine {
 		HTTP: d.HTTP, Extensions: d.Extensions, Logf: d.Logf, Rules: d.Rules, Emit: d.Emit})}
 }
 
-// Run applies a payload transformation through the caller's typed validation and returns the hook decision.
-func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) eval.Result {
+// Run applies a payload transformation through the caller's typed validation and returns the hook decision. With an
+// error the evaluation stopped part way, so the decision is not the hooks' answer.
+func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (eval.Result, error) {
 	if e == nil {
-		return eval.Result{Decision: hookwire.Decision{Action: hookwire.Pass}}
+		return eval.Result{Decision: hookwire.Decision{Action: hookwire.Pass}}, nil
 	}
 	in.Plane = hookwire.Manager
-	out, _ := e.evaluator.Run(ctx, in, valid)
-	return out
+	return e.evaluator.Run(ctx, in, valid)
 }
 
 // Result is the orchestration outcome after the hook's payload has been validated.
@@ -105,7 +105,16 @@ func (e *Engine) dispatch(ctx context.Context, event hookwire.Event, session hoo
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return Result{eval.Result{Decision: hookwire.Decision{Action: hookwire.Deny, Reason: err.Error()}}}
+		return failed(err)
 	}
-	return Result{e.Run(ctx, hookwire.Invocation{Event: event, Session: session, Payload: raw}, valid)}
+	result, err := e.Run(ctx, hookwire.Invocation{Event: event, Session: session, Payload: raw}, valid)
+	if err != nil {
+		return failed(err)
+	}
+	return Result{result}
+}
+
+// failed refuses what could not be put to the hooks.
+func failed(err error) Result {
+	return Result{eval.Result{Decision: hookwire.Decision{Action: hookwire.Deny, Reason: err.Error()}}}
 }

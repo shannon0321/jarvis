@@ -128,6 +128,16 @@ type Webhook struct {
 	Secrets SecretResolver
 }
 
+// canSign says whether w has the secrets a hook's request is signed with.
+func (w Webhook) canSign() bool { return w.Secrets != nil }
+
+// signs says whether run can sign a hook's request: a rule naming a secret is loaded only then. Sent unsigned it
+// could not be trusted, and failing every time, one that fails closed would refuse everything it matches.
+func signs(run HTTPRunner) bool {
+	s, ok := run.(interface{ canSign() bool })
+	return ok && s.canSign()
+}
+
 func (w Webhook) RunHTTP(ctx context.Context, h hookwire.HandlerConfig, in hookwire.Invocation) ([]byte, error) {
 	url, err := url.Parse(h.URL)
 	if err != nil || url.Host == "" || url.User != nil || (url.Scheme != "https" && url.Scheme != "http") {

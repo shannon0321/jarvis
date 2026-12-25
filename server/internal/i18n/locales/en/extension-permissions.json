@@ -123,5 +123,15 @@
   "repository_provider_more_title": "Look up repositories and links (new)",
   "repository_provider_detail": "When you add a repository on {hosts}, or you or your Agents add or mention an address there in a to-do's work, Persona asks it to read the address, check the repository and look up the link. It learns those addresses, not those on other hosts",
   "assistant_data_title": "Add what it writes to what your assistant reads",
-  "assistant_data_detail": "Text its program writes can go into the assistant's instructions and skills, an Agent's project background or Inbox triage and drafts, within size limits. You can switch each part off in its details"
+  "assistant_data_detail": "Text its program writes can go into the assistant's instructions and skills, an Agent's project background or Inbox triage and drafts, within size limits. You can switch each part off in its details",
+  "hooks_title": "Watch and steer your Agents",
+  "hooks_more_title": "Watch and steer more of your Agents' work",
+  "hooks_detail": "Its hooks can stop or change what your Agents do at these points: {names}.",
+  "roles_title": "Add session roles",
+  "roles_more_title": "Add or change session roles",
+  "roles_detail": "Roles that narrow or reshape a session's tools once you assign them: {names}.",
+  "mcp_servers_title": "Run tool servers for the assistant",
+  "mcp_servers_more_title": "Run new or changed tool servers for the assistant",
+  "mcp_servers_detail": "The assistant runs these programs as MCP servers: {names}.",
+  "mcp_servers_allowed": "{command} (runs without asking: {tools})"
 }

@@ -17,13 +17,22 @@ type promptInput struct {
 	Prompt string `json:"prompt"`
 }
 
+// ValidPromptTransform is the one rule for a rewritten prompt, typed or delivered: it still says something.
+func ValidPromptTransform(raw json.RawMessage) bool {
+	var update promptInput
+	return json.Unmarshal(raw, &update) == nil && strings.TrimSpace(update.Prompt) != ""
+}
+
+// KeepsPrompt says whether a transform leaves a prompt as it was typed, blanks around it aside.
+func KeepsPrompt(transform json.RawMessage, typed string) bool {
+	var update promptInput
+	return json.Unmarshal(transform, &update) == nil && strings.TrimSpace(update.Prompt) == strings.TrimSpace(typed)
+}
+
 func (e *Engine) Submit(ctx context.Context, session hookwire.SessionContext, text string) (string, error) {
 	in := promptInput{Prompt: text}
 	raw, _ := json.Marshal(in)
-	result, err := e.Run(ctx, hookwire.Invocation{Event: hookwire.UserInputSubmit, Session: session, Payload: raw}, func(raw json.RawMessage) bool {
-		var update promptInput
-		return json.Unmarshal(raw, &update) == nil && strings.TrimSpace(update.Prompt) != ""
-	})
+	result, err := e.Run(ctx, hookwire.Invocation{Event: hookwire.UserInputSubmit, Session: session, Payload: raw}, ValidPromptTransform)
 	if err != nil {
 		return "", err
 	}

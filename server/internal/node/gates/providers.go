@@ -25,6 +25,10 @@ type Dependencies struct {
 	}
 	// Sessions records which agent session owns each Cua Driver session label (cuadriver.Registry).
 	Sessions CUASessions
+	// Guarded are Persona's own files and folders that no file tool writes without the owner (config_gate.go); Home is
+	// the account's, for "~".
+	Guarded []string
+	Home    string
 }
 
 // CUASessions records one Cua Driver call an agent session is about to make and says why it is refused, "" to let it go.
@@ -44,6 +48,7 @@ func (g *Gate) Providers() []eval.Provider {
 		{ID: "cua-driver", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.cua},
 		{ID: "lark-cli", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.lark},
 		{ID: "effect-commands", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.effect},
+		{ID: "persona-config", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.config},
 	}
 }
 

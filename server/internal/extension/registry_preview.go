@@ -196,7 +196,8 @@ func MorePermissions(cur *Extension, m *Manifest) bool {
 		slices.ContainsFunc(m.Topics(), func(t string) bool { return !slices.Contains(was.Topics(), t) }) ||
 		slices.ContainsFunc(m.Surfaces(), func(t string) bool { return !slices.Contains(was.Surfaces(), t) }) ||
 		len(newChannels(was, m)) > 0 || len(newSendsAsUser(was, m)) > 0 || len(newRepositoryHosts(was, m)) > 0 ||
-		slices.ContainsFunc(m.ContributesTo(), func(t string) bool { return !slices.Contains(was.ContributesTo(), t) })
+		slices.ContainsFunc(m.ContributesTo(), func(t string) bool { return !slices.Contains(was.ContributesTo(), t) }) ||
+		slices.ContainsFunc(contributionPoints, func(point string) bool { return len(addedItems(was, m, point)) > 0 })
 }
 
 // Discard drops a preview that will not be installed.

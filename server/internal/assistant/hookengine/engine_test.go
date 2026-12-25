@@ -1,13 +1,28 @@
 package hookengine
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 )
+
+func TestAnEvaluationThatFailsIsNotAPass(t *testing.T) {
+	t.Parallel()
+	e := &Engine{evaluator: eval.New(eval.Dependencies{Providers: []eval.Provider{{ID: "gate", Event: hookwire.TaskReviewed,
+		Evaluate: func(context.Context, hookwire.Invocation) (hookwire.Decision, error) {
+			return hookwire.Decision{}, errors.New("gate could not answer")
+		}}}})}
+	err := e.Check(t.Context(), hookwire.TaskReviewed, hookwire.SessionContext{}, struct{}{}).Err()
+	if err == nil || err.Error() != "gate could not answer" {
+		t.Fatalf("check = %v", err)
+	}
+}
 
 func TestManagerRulesApplyAtOrchestrationBoundaries(t *testing.T) {
 	t.Parallel()

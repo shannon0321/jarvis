@@ -1,0 +1,14 @@
+package sessioncap
+
+import "slices"
+
+// floor is what a role keeps whatever role is layered over it: the tools it reports, escalates, answers and changes
+// settings with. A layer neither takes them away, on a work computer either, nor rewrites their arguments. The
+// built-in profile still decides whether the role has them at all.
+var floor = map[Role][]string{
+	Main:       {"persona_settings"},
+	Supervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer"},
+	Worker:     {"report_to_supervisor"},
+}
+
+func onFloor(role Role, name string) bool { return slices.Contains(floor[role], name) }

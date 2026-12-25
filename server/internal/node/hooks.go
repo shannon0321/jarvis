@@ -1098,11 +1098,20 @@ func (n *Node) runNativeLifecycle(ctx context.Context, req sockRequest, in hookI
 	var err error
 	if event != hookwire.UserInputSubmit || n.lifecycleHooks == nil || !n.lifecycleHooks.TakeOutbound(in.SessionID, in.Prompt) {
 		result, err = n.evaluateLifecycle(ctx, run, func(raw json.RawMessage) bool {
+			if event == hookwire.UserInputSubmit {
+				return hookengine.ValidPromptTransform(raw)
+			}
 			return event == hookwire.PreToolCall && hookengine.ValidToolTransform(tool, raw)
 		})
 	}
 	if err != nil {
 		return nil, true, err
+	}
+	if event == hookwire.UserInputSubmit && result.Action != hookwire.Deny && result.TransformPayload != nil &&
+		!hookengine.KeepsPrompt(result.TransformPayload, in.Prompt) {
+		// Claude Code cannot replace a typed prompt, and sent as typed, what a rewrite redacts would reach the model.
+		result.Action = hookwire.Deny
+		result.Reason = i18n.T(i18n.From(ctx), "node-hooks.typed_rewrite", i18n.Args{"rule": result.RuleID})
 	}
 	if result.Action == hookwire.AskOwner || result.Action == hookwire.AskSupervisor {
 		ix := n.nativeHookInteraction(req, in)

@@ -158,6 +158,10 @@ func (e *Engine) entries(ctx context.Context, in hookwire.Invocation, valid func
 			if rule.Event != in.Event {
 				continue
 			}
+			if rule.Handler.Type == hookwire.HTTP && rule.Handler.SecretRef != "" && !signs(e.deps.HTTP) {
+				e.deps.Logf("hooks: rejected %q: nothing here resolves its secret_ref", rule.ID)
+				continue
+			}
 			if !trusted && (rule.Handler.Type != hookwire.Declarative || len(rule.Handler.TransformPayload) != 0) {
 				e.deps.Logf("hooks: skipped executable workspace hook %q in an untrusted workspace", rule.ID)
 				continue

@@ -141,7 +141,7 @@ func (r *NodeRuntime) consent() *nodeConsent {
 // Digest is what the user agrees to when installing: the permissions and whether it runs code, as a sha256 of their
 // canonical JSON. Install and upgrade carry the digest of the preview the user saw, so what installs is what they saw.
 // A plugin without a node program digests as it did before there were any (what installed plugins were granted holds),
-// and so does one whose connectors do not send as the user.
+// and so does one whose connectors do not send as the user, or that adds no hooks, roles or MCP servers.
 func Digest(m *Manifest) string {
 	b, _ := json.Marshal(struct {
 		RunsCode    bool         `json:"runs_code"`
@@ -160,10 +160,76 @@ func Digest(m *Manifest) string {
 		// RepositoryHosts: being asked about the repositories and links on these hosts is agreed to like a permission
 		// (empty for any other extension, so their digests are what they were).
 		RepositoryHosts []string `json:"repository_hosts,omitempty"`
+		// Hooks, Roles and MCPServers: what can stop or rewrite an Agent's work, changes what a session may call, or
+		// runs on the assistant's computer with tools that need no asking.
+		Hooks      []string `json:"hooks,omitempty"`
+		Roles      []string `json:"roles,omitempty"`
+		MCPServers []string `json:"mcp_servers,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m),
-		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m)})
+		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m),
+		sortedItems(m, "hooks"), sortedItems(m, "roles"), sortedItems(m, "mcp_servers")})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// contributionPoints are what an extension adds to the Agents' work by declaring it: hooks that can stop or rewrite
+// it, session roles, and MCP servers it runs on the assistant's computer. All three are agreed to.
+var contributionPoints = []string{"hooks", "roles", "mcp_servers"}
+
+// sortedItems are m's items of a contribution point, each as canonical JSON, sorted: what the digest holds of them.
+func sortedItems(m *Manifest, point string) []string {
+	var items []any
+	_ = json.Unmarshal(m.Contributes[point], &items)
+	out := make([]string, len(items))
+	for i, item := range items {
+		b, _ := json.Marshal(item)
+		out[i] = string(b)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// addedItems are m's items of a contribution point that old does not have exactly so: new or changed.
+func addedItems(old, m *Manifest, point string) []string {
+	was := sortedItems(old, point)
+	return slices.DeleteFunc(sortedItems(m, point), func(item string) bool { return slices.Contains(was, item) })
+}
+
+// contributionLines are the lines for what m declares at the contribution points that old did not, under each point's
+// title (its "_title", or "_more_title" on an upgrade).
+func contributionLines(l i18n.Lang, old, m *Manifest, title string) []PermissionLine {
+	var out []PermissionLine
+	for _, point := range contributionPoints {
+		var names []string
+		for _, raw := range addedItems(old, m, point) {
+			var item struct {
+				ID      string   `json:"id"`
+				Event   string   `json:"event"`
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+				Allow   []string `json:"allow"`
+			}
+			_ = json.Unmarshal([]byte(raw), &item)
+			name := item.ID
+			switch point {
+			case "hooks":
+				name = item.Event
+			case "mcp_servers":
+				name = strings.Join(append([]string{item.Command}, item.Args...), " ")
+				if len(item.Allow) > 0 {
+					name = permissionText(l, "mcp_servers_allowed", i18n.Args{"command": name,
+						"tools": strings.Join(item.Allow, permissionText(l, "list_separator"))})
+				}
+			}
+			names = append(names, name)
+		}
+		if len(names) > 0 {
+			slices.Sort(names)
+			out = append(out, PermissionLine{Key: point, Title: permissionText(l, point+title), Detail: permissionText(l, point+"_detail",
+				i18n.Args{"names": strings.Join(slices.Compact(names), permissionText(l, "list_separator"))})})
+		}
+	}
+	return out
 }
 
 // hostIntegrationConsent identifies the integration without its version: a
@@ -432,6 +498,7 @@ func ExplainWith(l i18n.Lang, m *Manifest, config json.RawMessage) []PermissionL
 	if sends := m.SendsAsUser(); len(sends) > 0 {
 		out = append(out, sendsAsUserLine(l, permissionText(l, "sends_as_user_title"), sends))
 	}
+	out = append(out, contributionLines(l, &Manifest{}, m, "_title")...)
 	// What it can take back is shown, not agreed to: only here, never in the digest, in AddedIn or in MorePermissions, as a
 	// recall happens only once the user asked for it on their own device.
 	if recalls := m.Recalls(); len(recalls) > 0 {
@@ -595,6 +662,7 @@ func AddedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage) []Permissi
 	if sends := newSendsAsUser(old, m); len(sends) > 0 {
 		out = append(out, sendsAsUserLine(l, permissionText(l, "sends_as_user_more_title"), sends))
 	}
+	out = append(out, contributionLines(l, old, m, "_more_title")...)
 	var topics []string
 	for _, t := range m.Topics() {
 		if !slices.Contains(old.Topics(), t) {

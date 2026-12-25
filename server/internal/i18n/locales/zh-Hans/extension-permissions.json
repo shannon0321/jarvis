@@ -123,5 +123,15 @@
   "repository_provider_more_title": "查找仓库和链接（新增）",
   "repository_provider_detail": "你添加 {hosts} 上的仓库，或你和你的 Agent 在待办的工作中添加或提到那里的地址时，Persona 请它读取地址、检查仓库并查找链接。它会知道这些地址，不会知道其他网站上的",
   "assistant_data_title": "往助手读的内容里加它写的东西",
-  "assistant_data_detail": "它的程序写的文字可以进助手的说明和技能、Agent 的项目背景，或收件箱的分拣和起草，各有大小上限。每一项都能在它的详情里单独关掉"
+  "assistant_data_detail": "它的程序写的文字可以进助手的说明和技能、Agent 的项目背景，或收件箱的分拣和起草，各有大小上限。每一项都能在它的详情里单独关掉",
+  "hooks_title": "查看并干预 Agent 的工作",
+  "hooks_more_title": "干预 Agent 的更多工作",
+  "hooks_detail": "它的钩子可以在这些时机拦截或改写 Agent 的操作：{names}。",
+  "roles_title": "提供会话角色",
+  "roles_more_title": "新增或改动会话角色",
+  "roles_detail": "指派给会话后会收窄或改写其工具的角色：{names}。",
+  "mcp_servers_title": "为助手运行工具服务器",
+  "mcp_servers_more_title": "为助手运行新增或改动的工具服务器",
+  "mcp_servers_detail": "助手会把这些程序作为 MCP 服务器运行：{names}。",
+  "mcp_servers_allowed": "{command}（不经询问即可调用：{tools}）"
 }

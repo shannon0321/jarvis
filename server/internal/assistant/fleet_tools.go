@@ -92,6 +92,9 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	}
 	access, err := sessioncap.LoadToolAccess(identity.HomeDir(), sessioncap.Session{Machine: s.canonical(machine), ID: session},
 		role, allowed, assistant, work, contributions)
+	if skipped := access.Skipped(); skipped != nil {
+		s.logf("roles: left out: %v", skipped)
+	}
 	return toolreg.ModelSession{
 		Session: toolreg.Session{Policy: access.Policy, Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
 		Call:    toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},

@@ -125,10 +125,14 @@ func RoleEager(role Role) func(string) bool {
 // Policy layers explicitly selected custom profiles over the verified built-in role. The built-in
 // profile is the authority ceiling, and restrictions inherited from any parent still apply.
 type Policy struct {
-	base   RoleCapabilityProfile
-	layers []RoleCapabilityProfile
-	guest  []string
+	base    RoleCapabilityProfile
+	layers  []RoleCapabilityProfile
+	guest   []string
+	skipped error
 }
+
+// Skipped says which role profiles could not be applied and so were left out, nil when all were.
+func (p Policy) Skipped() error { return p.skipped }
 
 func Builtin(role Role, guest []string) Policy { return Policy{base: builtin(role), guest: guest} }
 
@@ -158,6 +162,9 @@ func (p Policy) Select(name string, tags []string, workNode bool) (template stri
 	}
 	if override := p.base.SchemaOverrides[name]; len(override) > 0 {
 		_ = json.Unmarshal(override, &template)
+	}
+	if onFloor(p.base.ID, name) {
+		return template, nil, true
 	}
 	for _, layer := range p.layers {
 		if !layer.selected(name, tags, workNode) {

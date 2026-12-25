@@ -1,0 +1,3 @@
+{
+  "typed_rewrite": "The hook “{rule}” rewrites this message, and Claude Code cannot replace a typed one, so it was not sent. Send it from Persona, where the rewrite applies, or have the hook add context instead."
+}

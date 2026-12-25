@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"runtime"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/applaunch"
 	"github.com/shannon0321/jarvis/server/internal/node/gates"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -32,8 +35,14 @@ func (n *Node) larkCheck(ctx context.Context, session, cwd, command string, ix p
 
 func (n *Node) toolGate() *gates.Gate {
 	n.gateOnce.Do(func() {
+		var guarded []string // what Persona reads again while it runs, with no approval card over it
+		if n.dir != "" {
+			for _, name := range []string{"hooks", "roles", applaunch.Filename, launchpolicy.Filename} {
+				guarded = append(guarded, filepath.Join(n.dir, name))
+			}
+		}
 		n.toolPolicy = gates.New(gates.Dependencies{
-			OS: runtime.GOOS, ReadCUA: n.readCUA, Lark: n.lifecycleLark, Sessions: n.cuaSessions,
+			OS: runtime.GOOS, Guarded: guarded, Home: n.home, ReadCUA: n.readCUA, Lark: n.lifecycleLark, Sessions: n.cuaSessions,
 			EffectCommands: n.effectCommands, EffectCheck: n.effectCheck, Broker: n.gates().broker(),
 			LarkPolicy: gates.LarkDependencies{
 				Config: n.assistantLark, Risk: n.larkCLIRisk, ReadCLI: readLarkCLI,

@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -100,6 +101,11 @@ func (e *Engine) readConfig(root *os.Root, name string) config {
 	if err != nil {
 		e.logConfig(name, err)
 		return config{}
+	}
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if unknown := strict.Decode(new(config)); unknown != nil {
+		e.logConfig(name, unknown) // most likely a misspelled key: the rest of the file still applies
 	}
 	return c
 }

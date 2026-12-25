@@ -12,6 +12,7 @@ import { CANONICAL_TOOL_KINDS } from "./tool-registry-wire";
 
 import type { ToolKind } from "./turn-model-wire";
 import { TOOL_KINDS } from "./turn-model-wire";
+import { PERSONA_SERVERS } from "./compatibility";
 
 /** Canonical display metadata for a tool, derived from its ToolKind and the raw name. */
 export interface ToolDescriptor {
@@ -240,11 +241,13 @@ const SKILL_TOOLS = new Set([
 /** MCP tool name pattern: mcp_[server_name]_[tool_name], optional underscore+digest suffix. */
 const MCP_RE = /^mcp_[a-z][a-z0-9_]*?(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$/;
 
-/** Normalise CLI MCP tool names to the double-underscore form. When the name is not an MCP tool
- *  or already has the canonical form, return it unchanged. */
+/** Antigravity's single-underscore spelling of Persona's own MCP tools (the manager's compat.CanonicalMCPToolName).
+ *  Another server's name cannot be split from its tool's, so it stays as written. */
+const PERSONA_MCP_RE = new RegExp(`^mcp_(?:${[...PERSONA_SERVERS].join("|")})(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$`);
+
+/** Normalise Persona's CLI MCP tool names to the double-underscore form; any other name is returned unchanged. */
 export function canonicalizeMcpToolName(name?: string): string | undefined {
-  if (!name || !name.startsWith("mcp_") || name.startsWith("mcp__")) return name;
-  const m = MCP_RE.exec(name);
+  const m = name ? PERSONA_MCP_RE.exec(name) : null;
   return m ? `mcp__persona__${m[1]}` : name;
 }
 

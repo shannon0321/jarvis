@@ -3,6 +3,7 @@ package sessioncap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,7 +28,9 @@ type roleFile struct {
 }
 
 // Load resolves the manager-owned assignment for a session. An absent roles directory leaves
-// the built-in policy in effect. Contributions and files share one namespace.
+// the built-in policy in effect. Contributions and files share one namespace. A profile that cannot be applied is
+// left out and told in Skipped: one broken file must not take every session's tools. What it narrowed is open until it
+// is fixed.
 func Load(home string, session Session, base Policy, contributions []json.RawMessage) (Policy, error) {
 	dir := filepath.Join(home, "roles")
 	files, err := os.ReadDir(dir)
@@ -64,9 +67,10 @@ func Load(home string, session Session, base Policy, contributions []json.RawMes
 		}
 		return nil
 	}
+	var skipped []error
 	for _, raw := range contributions {
 		if err := add(raw, false); err != nil {
-			return Policy{}, err
+			skipped = append(skipped, fmt.Errorf("extension role: %w", err))
 		}
 	}
 	for _, file := range files {
@@ -78,19 +82,22 @@ func Load(home string, session Session, base Policy, contributions []json.RawMes
 			err = add(raw, true)
 		}
 		if err != nil {
-			return Policy{}, fmt.Errorf("roles/%s: %w", file.Name(), err)
+			skipped = append(skipped, fmt.Errorf("roles/%s: %w", file.Name(), err))
 		}
 	}
 	seen := map[Role]bool{}
 	for assigned != "" && assigned != base.Role() {
 		p, ok := profiles[assigned]
 		if !ok || seen[assigned] {
-			return Policy{}, fmt.Errorf("role %q must inherit the session's %q role without a cycle", assigned, base.Role())
+			// The layers found so far only narrow the verified role, which stays the ceiling.
+			skipped = append(skipped, fmt.Errorf("role %q must inherit the session's %q role without a cycle", assigned, base.Role()))
+			break
 		}
 		seen[assigned] = true
 		base.layers = append(base.layers, p)
 		assigned = p.Extends
 	}
 	slices.Reverse(base.layers)
+	base.skipped = errors.Join(skipped...)
 	return base, nil
 }
