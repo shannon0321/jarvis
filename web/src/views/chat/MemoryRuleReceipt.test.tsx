@@ -82,6 +82,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
     await act(async () => root.render(<MemoryRuleReceipt item={line} />));
 
     const el = host.querySelector('[data-testid="rule-line"]')!;
+    expect(el.querySelector("svg")!.dataset.icon).toBe("bookmark"); // a rule is a marked page, never a shield
     expect(el.className).not.toContain("text-center");
     expect(el.className).not.toContain("border");
     expect(el.textContent).toContain(t("knowledge-settings.receipt_rule_updated"));
@@ -109,6 +110,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
     await act(async () => root.render(<MemoryRuleReceipt item={mem} />));
 
     const el = host.querySelector('[data-testid="memory-line"]')!;
+    expect(el.querySelector("svg")!.dataset.icon).toBe("book");
     expect(el.textContent).toContain(t("knowledge-settings.receipt_memory_added"));
     expect(el.textContent).toContain("工作偏好");
     expect(el.textContent).toContain("轻量模式");
@@ -167,6 +169,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
 
     const toggle = host.querySelector<HTMLButtonElement>("[data-receipt-group-toggle]")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.querySelector("svg")!.dataset.icon).toBe("bookmark");
     expect(toggle.textContent).toContain(t("knowledge-settings.receipt_rule_group_added", { count: 12 }));
     expect(toggle.textContent).toContain(`${t("knowledge-settings.receipt_scope_global")} 7`);
     expect(toggle.textContent).toContain("persona 5");

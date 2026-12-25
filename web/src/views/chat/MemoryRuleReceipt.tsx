@@ -189,7 +189,7 @@ function SingleRuleReceipt({ item, undone }: { item: FeedItem; undone?: boolean 
     >
       <div className="flex min-h-5 items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <Icon name="shieldCheck" size={13} className="shrink-0 text-ink-3" />
+          <Icon name="bookmark" size={13} className="shrink-0 text-ink-3" />
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 text-label font-medium text-ink-2">{ruleActionLabel(change.action)}</span>
             <span className="min-w-0 truncate text-label text-ink-3">· {scope}</span>
@@ -296,7 +296,7 @@ export function MemoryRuleGroup({ receiptKind, items }: { receiptKind: "rule" | 
         data-receipt-group-toggle
         className="group -mx-2 flex min-h-8 max-w-[calc(100%+16px)] cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-left select-none transition-colors duration-(--dur-touch) hover:bg-hover [@media(pointer:coarse)]:min-h-11"
       >
-        <Icon name={isMemory ? "book" : "shieldCheck"} size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink-2" />
+        <Icon name={isMemory ? "book" : "bookmark"} size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink-2" />
         <span className="shrink-0 text-meta font-medium text-ink-2 transition-colors duration-(--dur-touch) group-hover:text-ink">{heading}</span>
         {breakdown && <span className="min-w-0 truncate text-label text-ink-3">· {breakdown}</span>}
         <Chevron open={open} from="down" size={13} className="shrink-0 text-ink-3 transition-colors duration-(--dur-touch) group-hover:text-ink" />
