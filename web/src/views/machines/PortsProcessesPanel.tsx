@@ -5,6 +5,7 @@ import { api, enc, errorText, isAbort, nodeOutdated } from "../../lib/api";
 import type { Machine } from "../../lib/types";
 import { Button, cx, Dialog, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SegmentedTrack } from "../../ui/Segmented";
 import { formatDate, t } from "../../i18n";
 
 interface ListeningPort {
@@ -305,15 +306,16 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
 
       {/* Sub-tabs & summary */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-control bg-inset p-0.5 shadow-hairline" role="tablist">
+        <SegmentedTrack role="tablist" label={t("machines-procs.title")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
           <button
             type="button"
             role="tab"
             aria-selected={tab === "ports"}
+            data-selected={tab === "ports"}
             onClick={() => setTab("ports")}
             className={cx(
-              "h-7 rounded-[7px] px-3 text-xs transition-colors",
-              tab === "ports" ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+              "relative z-[1] h-7 whitespace-nowrap rounded-chip px-3 text-xs leading-tight transition-colors duration-150",
+              tab === "ports" ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
             )}
           >
             {t("machines-procs.tab_ports")}
@@ -323,16 +325,17 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
             type="button"
             role="tab"
             aria-selected={tab === "processes"}
+            data-selected={tab === "processes"}
             onClick={() => setTab("processes")}
             className={cx(
-              "h-7 rounded-[7px] px-3 text-xs transition-colors",
-              tab === "processes" ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+              "relative z-[1] h-7 whitespace-nowrap rounded-chip px-3 text-xs leading-tight transition-colors duration-150",
+              tab === "processes" ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
             )}
           >
             {t("machines-procs.tab_processes")}
             {procsData?.supported ? ` (${procsData.total_count})` : ""}
           </button>
-        </div>
+        </SegmentedTrack>
         <div className="flex items-center gap-3 text-xs text-ink-3">
           {tab === "processes" && procsData?.supported && (
             <span>{t("machines-procs.summary_processes", { total: procsData.total_count, orphans: procsData.orphan_count })}</span>
@@ -344,21 +347,25 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
       {/* Filter toolbar */}
       {tab === "ports" ? (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-control bg-inset p-0.5 shadow-hairline">
+          {/* keyed: the two tabs' filters are different controls, so a thumb never slides from one into the other */}
+          <SegmentedTrack key="protocol" role="radiogroup" label={t("machines-procs.col_proto")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
             {(["", "tcp", "udp"] as const).map((p) => (
               <button
                 key={p || "all"}
                 type="button"
+                role="radio"
+                aria-checked={protocol === p}
+                data-selected={protocol === p}
                 onClick={() => setProtocol(p)}
                 className={cx(
-                  "h-7 rounded-[7px] px-2.5 text-xs transition-colors",
-                  protocol === p ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+                  "relative z-[1] h-7 whitespace-nowrap rounded-chip px-2.5 text-xs leading-tight transition-colors duration-150",
+                  protocol === p ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
                 )}
               >
                 {p === "" ? t("machines-procs.protocol_all") : p === "tcp" ? t("machines-procs.protocol_tcp") : t("machines-procs.protocol_udp")}
               </button>
             ))}
-          </div>
+          </SegmentedTrack>
           <div className="relative min-w-[200px] flex-1">
             <Icon name="search" size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
             <input
@@ -373,21 +380,24 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-control bg-inset p-0.5 shadow-hairline" aria-label={t("machines-procs.sort_label")}>
+          <SegmentedTrack key="sort" role="radiogroup" label={t("machines-procs.sort_label")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
             {(["cpu", "memory", "uptime"] as const).map((s) => (
               <button
                 key={s}
                 type="button"
+                role="radio"
+                aria-checked={sort === s}
+                data-selected={sort === s}
                 onClick={() => setSort(s)}
                 className={cx(
-                  "h-7 rounded-[7px] px-2.5 text-xs transition-colors",
-                  sort === s ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+                  "relative z-[1] h-7 whitespace-nowrap rounded-chip px-2.5 text-xs leading-tight transition-colors duration-150",
+                  sort === s ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
                 )}
               >
                 {s === "cpu" ? t("machines-procs.sort_cpu") : s === "memory" ? t("machines-procs.sort_memory") : t("machines-procs.sort_uptime")}
               </button>
             ))}
-          </div>
+          </SegmentedTrack>
           <button
             type="button"
             aria-pressed={orphanOnly}

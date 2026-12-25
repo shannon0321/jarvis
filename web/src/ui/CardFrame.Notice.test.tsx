@@ -104,6 +104,15 @@ describe("Unified three-tone Notice (P1-6)", () => {
     }
   });
 
+  it("steps a Notice in a card or dialog down to the inset ground, and leaves a bare one bare", () => {
+    act(() => root.render(<Notice message="nested" />));
+    const el = host.querySelector<HTMLElement>("[data-notice]")!;
+    expect(el.classList.contains("bg-surface")).toBe(true);
+    expect(el.classList.contains("border-line")).toBe(true);
+    // the variant needs a bg-surface ancestor, and never repaints a notice that drew itself transparent
+    expect(el.classList.contains("[.bg-surface_&:not(.bg-transparent)]:bg-inset")).toBe(true);
+  });
+
   it("keeps ErrorNotice as danger default with toggleable details and dismiss", () => {
     const onDismiss = vi.fn();
     act(() => root.render(

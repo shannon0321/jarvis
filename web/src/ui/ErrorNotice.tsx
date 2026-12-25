@@ -1,6 +1,6 @@
 // Ported from cindy's components/ui/error-notice.tsx (Apache-2.0) and modified; see NOTICE.
 // Unified three-tone Notice surface (DESIGN_SYSTEM.md 3.2 & 3.8): info (neutral), attention (amber mark), danger (red mark).
-// Always uses a neutral card surface (border border-line bg-surface), never a full-card orange or red fill; pairs the message
+// Always uses a neutral ground (border-line, bg-surface; bg-inset in a card), never a full-card orange or red fill; pairs the message
 // with an explicit next-step action and optional collapsible details or dismiss control. ErrorNotice defaults to tone="danger".
 import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { Button, cx } from "./atoms";
@@ -103,7 +103,8 @@ export function Notice({
       data-notice
       data-notice-tone={tone}
       className={cx(
-        "flex gap-2 rounded-card border border-line bg-surface",
+        // In a card or dialog (bg-surface) a notice steps in to bg-inset, so that it has an edge in dark; a bare one (bg-transparent) stays bare.
+        "flex gap-2 rounded-card border border-line bg-surface [.bg-surface_&:not(.bg-transparent)]:bg-inset",
         compact ? "flex-wrap items-center gap-y-1.5 px-3 py-2 text-label" : "items-start p-3",
         className,
       )}

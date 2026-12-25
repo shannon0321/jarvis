@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { cx, EASE } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
+import { SegmentedTrack } from "../../../ui/Segmented";
 import { Switch } from "../../assistant/parts";
 import { CURSOR_STYLES } from "../../../lib/terminal-details";
 import { readTerminalRenderer, subscribeTerminalRenderer, writeTerminalRenderer, type TerminalRenderer } from "../../../lib/labs";
@@ -128,44 +129,46 @@ export function TerminalOptions({
             {v.mouse === "program" ? t("terminal-mouse.hint_program") : t("terminal-mouse.hint_local")}
           </div>
         </div>
-        <div role="radiogroup" aria-label={t("terminal-mouse.label")} className="flex h-7 shrink-0 items-center rounded-control bg-field p-0.5">
+        <SegmentedTrack role="radiogroup" label={t("terminal-mouse.label")} className="flex h-7 shrink-0 items-center rounded-control p-0.5" thumbClassName="rounded-chip">
           {MOUSE_MODES.map((m) => (
             <button
               key={m.mode}
               type="button"
               role="radio"
               aria-checked={v.mouse === m.mode}
+              data-selected={v.mouse === m.mode}
               onClick={() => feed.setMouse(m.mode)}
               className={cx(
-                "h-6 whitespace-nowrap rounded-chip px-2 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150",
-                v.mouse === m.mode ? "bg-surface text-ink shadow-btn" : "text-ink-3 hover:text-ink",
+                "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-[12px] leading-tight font-medium transition-colors duration-150",
+                v.mouse === m.mode ? "text-ink" : "text-ink-3 hover:text-ink",
               )}
             >
               {m.label}
             </button>
           ))}
-        </div>
+        </SegmentedTrack>
       </div>
       <div className={ROW}>
         <Icon name="square" size={15} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{t("session-terminal-terminaloptions.cursor_style")}</span>
-        <div role="radiogroup" aria-label={t("session-terminal-terminaloptions.cursor_style")} className="flex h-7 shrink-0 items-center rounded-control bg-field p-0.5">
+        <SegmentedTrack role="radiogroup" label={t("session-terminal-terminaloptions.cursor_style")} className="flex h-7 shrink-0 items-center rounded-control p-0.5" thumbClassName="rounded-chip">
           {CURSOR_STYLES.map((c) => (
             <button
               key={c.value}
               type="button"
               role="radio"
               aria-checked={v.cursorStyle === c.value}
+              data-selected={v.cursorStyle === c.value}
               onClick={() => feed.setCursorStyle(c.value)}
               className={cx(
-                "h-6 whitespace-nowrap rounded-chip px-2 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150",
-                v.cursorStyle === c.value ? "bg-surface text-ink shadow-btn" : "text-ink-3 hover:text-ink",
+                "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-[12px] leading-tight font-medium transition-colors duration-150",
+                v.cursorStyle === c.value ? "text-ink" : "text-ink-3 hover:text-ink",
               )}
             >
               {c.label}
             </button>
           ))}
-        </div>
+        </SegmentedTrack>
       </div>
       <div className={ROW}>
         <Icon name="spark" size={15} className="shrink-0 text-ink-3" />
@@ -246,25 +249,26 @@ export function AppearanceRow() {
           {APPEARANCE[appearance].hint}
         </div>
       </div>
-      <div role="radiogroup" aria-label={t("session-terminal-terminaloptions.appearance")} className="flex h-7 shrink-0 items-center rounded-control bg-field p-0.5">
+      <SegmentedTrack role="radiogroup" label={t("session-terminal-terminaloptions.appearance")} className="flex h-7 shrink-0 items-center rounded-control p-0.5" thumbClassName="rounded-chip">
         {APPEARANCES.map((a) => (
           <button
             key={a}
             type="button"
             role="radio"
             aria-checked={appearance === a}
+            data-selected={appearance === a}
             aria-label={APPEARANCE[a].label}
             title={APPEARANCE[a].label}
             onClick={() => setTerminalAppearance(a)}
             className={cx(
-              "flex h-6 items-center rounded-chip px-2 transition-[background-color,color,box-shadow] duration-150",
-              appearance === a ? "bg-surface text-ink shadow-btn" : "text-ink-3 hover:text-ink",
+              "relative z-[1] flex h-6 items-center rounded-chip px-2 transition-colors duration-150",
+              appearance === a ? "text-ink" : "text-ink-3 hover:text-ink",
             )}
           >
             <Icon name={APPEARANCE[a].icon} size={13} />
           </button>
         ))}
-      </div>
+      </SegmentedTrack>
     </div>
   );
 }

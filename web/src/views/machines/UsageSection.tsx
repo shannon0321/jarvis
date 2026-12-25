@@ -26,6 +26,7 @@ import {
 import { perMinute, stackLayers } from "../../lib/usage-rate";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SegmentedTrack } from "../../ui/Segmented";
 import { formatDate, t } from "../../i18n";
 import { useWidth } from "../../lib/use-width";
 import { namedLauncher, providerIdNote, providerLabel, providerTitle, useProviderNames } from "../../lib/provider-names";
@@ -128,23 +129,24 @@ function UsageReport({ mid, heading }: { mid: string; heading: (right: React.Rea
     });
 
   const rangeControl = (
-    <div className="flex items-center gap-0.5 rounded-control bg-inset p-0.5 shadow-hairline" role="radiogroup" aria-label={t("machines-usage.range")}>
+    <SegmentedTrack role="radiogroup" label={t("machines-usage.range")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
       {USAGE_RANGES.map((k) => (
         <button
           key={k}
           type="button"
           role="radio"
           aria-checked={range === k}
+          data-selected={range === k}
           onClick={() => (setRange(k), setHover(null))}
           className={cx(
-            "flex h-7 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[12px] transition-[background-color,color] duration-150",
-            range === k ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+            "relative z-[1] flex h-7 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150",
+            range === k ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
           )}
         >
           {t(`machines-usage.range_${k}`)}
         </button>
       ))}
-    </div>
+    </SegmentedTrack>
   );
 
   return (
@@ -170,20 +172,21 @@ function UsageReport({ mid, heading }: { mid: string; heading: (right: React.Rea
               disabled={catalog?.launchers_known === false}
             />
             <span className="flex-1" />
-            <div className="flex items-center gap-0.5 rounded-control bg-inset p-0.5 shadow-hairline" role="radiogroup" aria-label={t("machines-usage.chart")}>
+            <SegmentedTrack role="radiogroup" label={t("machines-usage.chart")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
               {[false, true].map((s) => (
                 <button
                   key={String(s)}
                   type="button"
                   role="radio"
                   aria-checked={stacked === s}
+                  data-selected={stacked === s}
                   onClick={() => setStacked(s)}
-                  className={cx("flex h-6 items-center whitespace-nowrap rounded-[6px] px-2 text-[11.5px]", stacked === s ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2")}
+                  className={cx("relative z-[1] flex h-6 items-center whitespace-nowrap rounded-chip px-2 text-[11.5px] leading-tight transition-colors duration-150", stacked === s ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}
                 >
                   {s ? t("machines-usage.by_kind") : t("machines-usage.total")}
                 </button>
               ))}
-            </div>
+            </SegmentedTrack>
           </div>
           {catalog?.launchers_known === false && <p className="mt-1.5 text-[11.5px] text-ink-3">{t("machines-usage.old_node")}</p>}
           {(current.failure || current.unsupported) && (

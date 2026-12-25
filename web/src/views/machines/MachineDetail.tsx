@@ -39,6 +39,7 @@ import { hubLabel, routeText } from "../../lib/mesh";
 import { machineDeployment } from "../../lib/machine-deploy";
 import { classifyConnection } from "../../lib/node-health";
 import { screenPath, showsScreen } from "../../lib/computer";
+import { computerIcon } from "../../lib/computer-icon";
 import { openPanel } from "../../lib/panel";
 import { href, onLinkClick } from "../../lib/router";
 import { getState, refresh, useStore } from "../../lib/store";
@@ -46,6 +47,7 @@ import { useFullAgentSessions } from "../../lib/sessions";
 import type { Launcher, MachineLinkSwitch } from "../../lib/types";
 import { Button, cx, EASE, IconButton, Loading, toast } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
+import { SegmentedTrack } from "../../ui/Segmented";
 import { Notice } from "../../ui/ErrorNotice";
 import { AgentRow } from "./AgentRow";
 import { Icon } from "../../ui/icons";
@@ -269,37 +271,42 @@ export function MachineDetail({ mid }: { mid: string }) {
     >
       {/* the computer */}
       <section className="overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} both` }}>
-        <div className="flex items-start gap-3 px-4 py-3.5">
-          <span className={cx("flex size-10 shrink-0 items-center justify-center rounded-[10px]", online ? "bg-field text-ink-2" : "bg-inset text-ink-3")}>
-            <Icon name="machine" size={18} />
-          </span>
-          <div className="min-w-0 flex-1">
-            {renaming && <RenameMachine key={m.id} m={m} onDone={() => setRenaming(false)} />}
-            <div className={cx("flex flex-wrap items-center gap-x-2 gap-y-1", renaming && "hidden")}>
-              <h2 className="truncate text-[15px] font-semibold text-ink">{m.name}</h2>
-              {canRename && <IconButton icon="pencil" label={t("machines-machinedetail.rename")} size={24} iconSize={12} onClick={() => setRenaming(true)} />}
-              <Presence there={online}>{t(online ? "machines-machinedetail.online" : "machines-machinedetail.offline")}</Presence>
-              {hub && (
-                <span className="inline-flex h-5.5 items-center gap-1.5 whitespace-nowrap rounded-chip bg-inset px-2 text-label leading-none font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>
-                  <Icon name="hub" size={11} />
-                  {hub}
-                </span>
-              )}
-              {/* botmux, one click away (#2842) */}
-              <BotmuxSwitch key={m.id} machineID={m.id} />
+        <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
+          {/* the words keep their room: where the buttons would crush them (a phone), the buttons go under them */}
+          <div className="flex min-w-0 flex-1 basis-52 items-start gap-3">
+            <span className={cx("flex size-10 shrink-0 items-center justify-center rounded-[10px]", online ? "bg-field text-ink-2" : "bg-inset text-ink-3")}>
+              <Icon name={computerIcon(m)} size={18} />
+            </span>
+            <div className="min-w-0 flex-1">
+              {renaming && <RenameMachine key={m.id} m={m} onDone={() => setRenaming(false)} />}
+              <div className={cx("flex flex-wrap items-center gap-x-2 gap-y-1", renaming && "hidden")}>
+                <h2 className="truncate text-[15px] font-semibold text-ink">{m.name}</h2>
+                {canRename && <IconButton icon="pencil" label={t("machines-machinedetail.rename")} size={24} iconSize={12} onClick={() => setRenaming(true)} />}
+                <Presence there={online}>{t(online ? "machines-machinedetail.online" : "machines-machinedetail.offline")}</Presence>
+                {hub && (
+                  <span className="inline-flex h-5.5 items-center gap-1.5 whitespace-nowrap rounded-chip bg-inset px-2 text-label leading-none font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>
+                    <Icon name="hub" size={11} />
+                    {hub}
+                  </span>
+                )}
+                {/* botmux, one click away (#2842) */}
+                <BotmuxSwitch key={m.id} machineID={m.id} />
+              </div>
+              <p className="mt-0.5 truncate text-[12px] text-ink-3" title={systemLine(system, m)}>
+                {systemLine(system, m)}
+              </p>
+              {route && <p className="mt-0.5 truncate text-[11.5px] text-ink-3" title={t("machines-machinedetail.route_hint")}>{t("machines-machinedetail.route", { route })}</p>}
             </div>
-            <p className="mt-0.5 truncate text-[12px] text-ink-3" title={systemLine(system, m)}>
-              {systemLine(system, m)}
-            </p>
-            {route && <p className="mt-0.5 truncate text-[11.5px] text-ink-3" title={t("machines-machinedetail.route_hint")}>{t("machines-machinedetail.route", { route })}</p>}
           </div>
-          {/* with several managers: give it to another one (a linked hub's computer is its own hub's) */}
-          <MoveToManager machineId={m.id} manager={m.manager} movable={m.kind !== "hub" && ownHub} />
-          {!online && !expectedDisconnect && !goneWith && (
-            <Button tone="secondary" icon="retry" busy={reconnecting} onClick={() => void reconnect()}>
-              {reconnecting ? t("machines-machinedetail.connecting") : t("machines.reconnect")}
-            </Button>
-          )}
+          <div className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden max-sm:ml-auto">
+            {/* with several managers: give it to another one (a linked hub's computer is its own hub's) */}
+            <MoveToManager machineId={m.id} manager={m.manager} movable={m.kind !== "hub" && ownHub} />
+            {!online && !expectedDisconnect && !goneWith && (
+              <Button tone="secondary" icon="retry" busy={reconnecting} onClick={() => void reconnect()}>
+                {reconnecting ? t("machines-machinedetail.connecting") : t("machines.reconnect")}
+              </Button>
+            )}
+          </div>
         </div>
         {!online && !expectedDisconnect && (
           <Notice
@@ -391,23 +398,24 @@ export function MachineDetail({ mid }: { mid: string }) {
         <Heading
           title={t("machines-machinedetail.monitoring")}
           right={
-            <div className="flex items-center gap-0.5 rounded-control bg-inset p-0.5 shadow-hairline" role="radiogroup" aria-label={t("machines-machinedetail.range")}>
+            <SegmentedTrack role="radiogroup" label={t("machines-machinedetail.range")} className="flex items-center gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
               {RANGE_KEYS.map((k) => (
                 <button
                   key={k}
                   type="button"
                   role="radio"
                   aria-checked={range === k}
+                  data-selected={range === k}
                   onClick={() => setRange(k)}
                   className={cx(
-                    "flex h-7 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[12px] transition-[background-color,color] duration-150",
-                    range === k ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-3 hover:text-ink-2",
+                    "relative z-[1] flex h-7 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150",
+                    range === k ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
                   )}
                 >
                   {RANGES[k].label}
                 </button>
               ))}
-            </div>
+            </SegmentedTrack>
           }
         />
         {!data ? (

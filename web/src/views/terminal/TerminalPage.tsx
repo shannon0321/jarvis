@@ -2,6 +2,7 @@
 // address. A running Agent's terminal is on the Agent's own page.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
+import { computerIcon } from "../../lib/computer-icon";
 import { useScopedMachines } from "../../lib/current-assistant";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import { openPanel } from "../../lib/panel";
@@ -106,7 +107,7 @@ export function TerminalPage({ route }: { route: Extract<Route, { name: "termina
         </a>
       )}
       <div className="relative flex min-h-0 flex-1">
-        <section aria-label={t("terminal-terminalpage.terminals")} data-terminals-list inert={(shown && narrow) || undefined} className={cx("min-h-0 w-full min-w-0 overflow-y-auto overscroll-contain px-2 pb-3 lg:w-[320px] lg:shrink-0 lg:border-r lg:border-line", shown && "max-lg:invisible max-lg:absolute max-lg:inset-0")}>
+        <section aria-label={t("terminal-terminalpage.terminals")} data-terminals-list inert={(shown && narrow) || undefined} className={cx("min-h-0 w-full min-w-0 scroll-p-ring overflow-y-auto overscroll-contain px-2 pb-3 lg:w-[320px] lg:shrink-0 lg:border-r lg:border-line", shown && "max-lg:invisible max-lg:absolute max-lg:inset-0")}>
           {!machines.some((m) => m.online) && <p className="px-2.5 py-2 text-[12px] text-ink-3">{t("terminal-terminalpage.none_online")}</p>}
           {machines.filter((m) => m.online).map((m) => (
             <MachineBlock
@@ -224,9 +225,9 @@ function MachineBlock({
   return (
     <div className="mt-2">
       {named && (
-        <div className="group/fold relative flex h-7 items-center" {...contextMenuProps((at) => open(node, at, name))}>
-          <button type="button" aria-expanded={!hide} onClick={toggle} className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2.5 text-left">
-            <Icon name="machine" size={12} className={machine.online ? "text-ink-2" : "text-ink-3"} />
+        <div className="group/fold relative flex h-7 items-center pointer-coarse:min-h-11" {...contextMenuProps((at) => open(node, at, name))}>
+          <button type="button" aria-expanded={!hide} onClick={toggle} className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2.5 text-left pointer-coarse:min-h-11">
+            <Icon name={computerIcon(machine)} size={12} className={machine.online ? "text-ink-2" : "text-ink-3"} />
             <span className={cx("min-w-0 flex-1 truncate text-[12.5px] font-semibold", machine.online ? "text-ink" : "text-ink-3")}>{machine.name}</span>
             {!machine.online && <span className="shrink-0 whitespace-nowrap text-[11px] text-ink-3">{t("terminal-terminalpage.offline")}</span>}
           </button>

@@ -1,6 +1,7 @@
 // New agent's first step: the computer the Agent runs on. One tile per computer, the ones online first; an offline one
 // is dimmed, cannot be picked and says since when it is away (the hub's reason on hover). Picking another computer
 // reads its folders and its launchers again (NewAgent.tsx).
+import { computerIcon } from "../lib/computer-icon";
 import { ago } from "../lib/format";
 import { machineErrorText, neverConnected } from "../lib/add-computer";
 import { hubLabel } from "../lib/mesh";
@@ -51,13 +52,13 @@ export function NewAgentComputers({ machines, picked, locked, onPick }: {
               onClick={() => { if (!on) onPick(m.id); }}
               className={cx(
                 "flex min-h-14 min-w-0 items-center gap-2 rounded-card px-3 py-2 text-left transition-[background-color,box-shadow,opacity] duration-150",
-                on ? "bg-accent-tint shadow-[0_0_0_1.5px_var(--accent)]" : "bg-surface shadow-btn enabled:hover:bg-hover",
+                on ? "bg-accent-tint shadow-btn" : "bg-surface shadow-btn enabled:hover:bg-hover",
                 !m.online && "opacity-55",
                 locked && on && "disabled:opacity-100",
               )}
             >
-              <span aria-hidden className={cx("flex size-7 shrink-0 items-center justify-center rounded-control", on ? "bg-surface text-accent-ink" : "bg-field text-ink-2", !m.online && "text-ink-3")}>
-                <Icon name="machine" size={14} />
+              <span aria-hidden className={cx("flex size-7 shrink-0 items-center justify-center rounded-control", on ? "bg-surface text-ink" : "bg-field text-ink-2", !m.online && "text-ink-3")}>
+                <Icon name={computerIcon(m)} size={14} />
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-meta font-medium text-ink">{m.name}</span>
@@ -66,7 +67,7 @@ export function NewAgentComputers({ machines, picked, locked, onPick }: {
                   <span className="truncate">{line}</span>
                 </span>}
               </span>
-              {on && <Icon name="check" size={14} className="shrink-0 text-accent-ink" />}
+              {on && <Icon name="check" size={14} className="shrink-0 text-ink" />}
             </button>
           );
         })}

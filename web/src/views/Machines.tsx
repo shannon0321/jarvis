@@ -22,7 +22,7 @@ import { useFullAgentSessions } from "../lib/sessions";
 import { useLauncherHealth } from "../lib/use-launcher-health";
 import { documentPage, visiblePoll } from "../lib/visible-poll";
 import type { Machine, MachineMetrics, Session } from "../lib/types";
-import { Button, cx, EASE, Loading, toast } from "../ui/atoms";
+import { Button, cx, Loading, toast } from "../ui/atoms";
 import { PageHead } from "../ui/PageHead";
 import { Notice } from "../ui/ErrorNotice";
 import { Icon } from "../ui/icons";
@@ -252,11 +252,10 @@ export function Machines() {
               </Suspense>
             </div>
           )}
-          {view === "cards" && ordered.map((m, index) => (
+          {view === "cards" && ordered.map((m) => (
               <MachineCard
                 key={m.id}
                 m={m}
-                index={index}
                 metrics={metrics?.find((x) => x.machine_id === m.id)}
                 hub={hubLabel(m, machines)}
                 route={routeText(m, machines)}
@@ -282,7 +281,6 @@ export function Machines() {
 
 type CardProps = {
   m: Machine;
-  index: number;
   metrics: MachineMetrics | undefined;
   hub: string;
   route: string;
@@ -307,7 +305,7 @@ type AgentsKnown = "yes" | "loading" | "failed";
 // One computer's card. It is memoized and gets its own computer's agents as numbers: a change to another computer's
 // agents leaves its props as they were, so it (and its Stat, Spark, MachineDeploy) does not render again. Nor does a
 // machines push that only moved last_seen on (sameCard).
-const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, route, answering, onReconnect, onAnswer, onAddAgain, managerOffline, agents, working, known, launcherIssues, onAlert }: CardProps) {
+const MachineCard = memo(function MachineCard({ m, metrics: mm, hub, route, answering, onReconnect, onAnswer, onAddAgain, managerOffline, agents, working, known, launcherIssues, onAlert }: CardProps) {
   const detail = { name: "machine" as const, mid: m.id };
   const { expectedDisconnect } = machineDeployment(m);
   const pending = isPending(m);
@@ -317,8 +315,9 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
   // what is wrong, as chips (#8037); the deployment strip below says the version's and a failed update's itself
   const alerts = machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues, managerOffline: !!managerOffline }).filter((a) => a.kind !== "mismatch" && a.kind !== "deploy_failed");
   const versions = [m.claude_version && `claude ${m.claude_version}`, m.herdr_version && `herdr ${m.herdr_version}`].filter(Boolean).join(" · ");
+  // relative: the card must hold its screen-reader words (absolute), or they stretch the whole page past the window
   return (
-    <section onClick={(e) => openFromCard(e, detail)} className="cursor-pointer overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} ${index * 60}ms both` }}>
+    <section onClick={(e) => openFromCard(e, detail)} className="relative flex cursor-pointer flex-col overflow-hidden rounded-card bg-surface shadow-card motion-arrive">
       <div className="flex items-start gap-3 px-4 pt-3.5">
         <span className={cx("flex size-9 shrink-0 items-center justify-center rounded-[9px]", m.online ? "bg-field text-ink-2" : "bg-inset text-ink-3")}>
           <Icon name={computerIcon(m)} size={16} />
@@ -399,13 +398,16 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
       <AlertChips alerts={alerts} onOpen={(kind) => onAlert(m.id, kind)} />
       <MachineDeploy machine={m} className="mt-2" onDetails={() => onAlert(m.id, m.deploy_error ? "deploy_failed" : "mismatch")} />
       <MachineMetricsSummary machine={m} metrics={mm} />
-      {/* an offline card has no metrics, so its footer keeps the room over it; the gap keeps the state and the versions apart when the versions have to shorten */}
-      <div className={cx("flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[11.5px] text-ink-3", !m.online && "mt-3")}>
-        <span className="whitespace-nowrap" data-agents={m.online && !pending ? known : undefined}>{pending && !m.online ? t("machines.never_connected") : !m.online ? expectedDisconnect ? t("machines.waiting_node") : t("machines.unreachable") : known === "loading" ? t("machines-machinedetail.agents_loading") : known === "failed" ? t("machines-machinedetail.agents_failed") : agents ? working ? t("machines.agents_working", { count: agents, working }) : t("machines.agents", { count: agents }) : t("machines.no_agents")}</span>
-        <span className="flex min-w-0 items-center gap-3">
-          <span className="truncate font-mono max-sm:hidden" title={versions || undefined}>{versions}</span>
-          <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="flex shrink-0 items-center gap-0.5 whitespace-nowrap text-ink-2 hover:text-ink">{t("machines.details")}<Icon name="chevronRight" size={12} /></a>
-        </span>
+      {/* the footer stays at the card's foot, however tall its row makes the card; an offline card has no metrics, so it also keeps room over it */}
+      <div className={cx("mt-auto", !m.online && "pt-3")}>
+        {/* the gap keeps the state and the versions apart when the versions have to shorten */}
+        <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[11.5px] text-ink-3">
+          <span className="whitespace-nowrap" data-agents={m.online && !pending ? known : undefined}>{pending && !m.online ? t("machines.never_connected") : !m.online ? expectedDisconnect ? t("machines.waiting_node") : t("machines.unreachable") : known === "loading" ? t("machines-machinedetail.agents_loading") : known === "failed" ? t("machines-machinedetail.agents_failed") : agents ? working ? t("machines.agents_working", { count: agents, working }) : t("machines.agents", { count: agents }) : t("machines.no_agents")}</span>
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="truncate font-mono max-sm:hidden" title={versions || undefined}>{versions}</span>
+            <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="touch-hit flex shrink-0 items-center gap-0.5 whitespace-nowrap text-ink-2 hover:text-ink">{t("machines.details")}<Icon name="chevronRight" size={12} /></a>
+          </span>
+        </div>
       </div>
     </section>
   );
