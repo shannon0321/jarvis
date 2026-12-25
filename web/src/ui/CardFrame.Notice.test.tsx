@@ -51,7 +51,12 @@ describe("CardFrame and StreamSettledBar (P1-1)", () => {
     expect(html).not.toContain("bg-danger-wash");
     expect(html).not.toContain("bg-orange-tint");
     expect(html).not.toContain("line-clamp-");
-    expect(html).not.toContain("truncate");
+    // nothing is cut: no element wears truncate (a Button's selector for a cut label only names it), nor under a variant
+    // such as sm:truncate, which the class selector does not see
+    const drawn = document.createElement("div");
+    drawn.innerHTML = html;
+    expect(drawn.querySelector(".truncate")).toBeNull();
+    expect(drawn.querySelector('[class*=":truncate"]')).toBeNull();
     expect(html).toContain('data-card-frame-title="true"');
     expect(html).toContain('data-card-frame-reason="true"');
     expect(html).toContain("whitespace-pre-wrap");

@@ -91,7 +91,11 @@ Roles (`:root` / `.dark` in `styles.css`; each is a Tailwind colour through `@th
 | `--surface` | `#ffffff` / `#30302e` | cards, dialogs, raised controls |
 | `--inset` | `#f0eee6` / `#232321` | wells, code blocks, settled bars, list columns |
 | `--hover`, `--hover-2` | `#ebe8df`, `#e3e0d6` / `#2d2c2a`, `#383734` | hover and pressed fills |
-| `--field` | `#efece4` / `#2c2c29` | secondary buttons, chips, input fills |
+| `--field` | `#efece4` / `#2c2c29` | chips, input fills |
+| `--btn-bg`, `--btn-bg-hover`, `--btn-bg-active` | `#f6f5f0`, `#ebe8df`, `#e3e0d6` / `#363532`, `#403f3b`, `#2b2a28` | a secondary button's face at rest, under the pointer and pressed. In dark it rests a step above `--surface`, so it never sinks into its card; in light it is not the field's colour |
+| `--btn-border`, `--btn-border-hover` | `#dcd8cd`, `#c9c4b8` / `#4a4944`, `#5a5852` | the 1 px line of a secondary button (and, at rest, of a segmented thumb) |
+| `--seg-thumb-bg` | `#ffffff` / `#393834` | the chosen segment's thumb: a step above the card it stands on |
+| `--ink-hover`, `--ink-active` | `#2b2a28`, `#3a3936` / `#e5e4dd`, `#d5d3ca` | the primary button under the pointer and pressed |
 | `--ink`, `--ink-2`, `--ink-3` | `#141413`, `#45443f`, `#63625c` / `#f5f4ee`, `#d0cec4`, `#a3a198` | primary, secondary, quiet text; `--ink-2` and `--ink-3` stay 1.5:1 apart |
 | `--line`, `--line-strong` | `#e5e2d9`, `#d4d0c5` / `#383733`, `#474641` | hairlines |
 | `--accent` | `#c96442` / `#d97757` | the brand's orange: Send, a switch that is on, the focus ring |
@@ -142,7 +146,7 @@ Other families:
 | Where an agent was opened | `--source-terminal`, `--source-desktop` |
 | Token usage | `--usage-input`, `--usage-output`, `--usage-cache-write`, `--usage-cache-read` (checked for colour-blind readers; the legend always writes the numbers) |
 | Switch | `--switch-on` `#c96442` / `#d97757`, `--switch-off` translucent stone, `--shadow-knob` |
-| Segmented control | `--seg-track` |
+| Segmented control | `--seg-track`, `--seg-thumb-bg` |
 | Image markup | `--mark-red|yellow|green|blue|white|black`, the same in both schemes |
 
 Agent states and their marks (`StatusMark`, `lib/state-labels.ts`, `AGENTS/protocol/agent-states.md`):
@@ -215,7 +219,9 @@ is also gated on `(hover: none)` and `(pointer: coarse)`.
 | `rounded-card` | 10 | cards, groups |
 | `--radius-nav-preview` | 16 | the navigator's preview |
 
-Notices, popovers and pills also use Tailwind's `rounded-xl` and `rounded-full`.
+A nested corner is concentric: its radius is the outer one less the room between them, so a thumb in an 8 px track with
+2 px of padding is 6 px (`rounded-chip`). The 28 px `Button` (`size="sm"`) is 7 px. Notices, popovers and pills also use
+Tailwind's `rounded-xl` and `rounded-full`.
 
 ### 2.5 Sizes
 
@@ -578,9 +584,12 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
 
 ### 3.5 Buttons and controls
 
-- `Button` tones: `primary` (`bg-ink text-surface`), `secondary` (`bg-field`), `quiet` (text, fill on hover), `danger`
-  (`--danger-fill`, white text), `accent`. Props include `icon`, `busy` (a spinner, `aria-busy`), `href` (opens a new
-  tab) and `size="sm"`.
+- `Button` tones: `primary` (`bg-ink text-page`), `secondary` (`--btn-bg` with a `--btn-border` line), `quiet` (text,
+  fill on hover), `danger` (`--danger-fill`, white text), `accent`. All are flat: no shadow, no lit edge and no filter;
+  hover and press are a step of the tone (of opacity on `accent` and `danger`). Words in a button or a segment are
+  `leading-tight`, a cut label `leading-snug`; the side with an icon has 2 px less padding. A row's end action is
+  `secondary`, not `quiet`, so that it reads as a button beside the row's plain words. Props include `icon`, `busy` (a
+  spinner, `aria-busy`), `href` (opens a new tab) and `size="sm"`.
 - A group of actions has at most one solid primary button. A recommended choice is outlined and tagged
   (`RecommendedTag`), not a second solid button. Red is for failure and destructive actions only.
 - `IconButton` frames a smaller glyph; icon-only controls always have a spoken label.

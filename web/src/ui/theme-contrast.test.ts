@@ -67,6 +67,12 @@ describe("default palette contrast", () => {
       const most = scheme === "light" ? 13 : 4;
       for (const bg of [...BACKGROUNDS, "accent-tint"]) { const [r, g, b] = channels(t[bg]); expect(Math.max(r, g, b) - Math.min(r, g, b), `--${bg} ${t[bg]}`).toBeLessThanOrEqual(most); }
     });
+    it(`${scheme}: a button's and a thumb's faces keep their words at 4.5:1, and in dark stand above their card`, () => {
+      for (const face of ["btn-bg", "btn-bg-hover", "btn-bg-active", "seg-thumb-bg"]) expect(contrast(t.ink, t[face]), `--ink on --${face}`).toBeGreaterThanOrEqual(4.5);
+      // the primary button writes in --page on --ink, and on the two steps it answers a press with
+      for (const face of ["ink", "ink-hover", "ink-active"]) expect(contrast(t.page, t[face]), `--page on --${face}`).toBeGreaterThanOrEqual(4.5);
+      if (scheme === "dark") for (const face of ["btn-bg", "seg-thumb-bg"]) expect(luminance(t[face]), `--${face} above --surface`).toBeGreaterThan(luminance(t.surface));
+    });
     it(`${scheme}: on the card and the plate, the ring is a line, the seal and a dock's number read`, () => {
       for (const bg of ["card", "plate"]) expect(contrast(t.accent, t[bg]), `ring on --${bg}`).toBeGreaterThanOrEqual(MIN_ROLE_CONTRAST);
       expect(contrast(t.seal, t.plate)).toBeGreaterThanOrEqual(4.5);

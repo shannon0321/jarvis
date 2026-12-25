@@ -555,7 +555,7 @@ function Segmented({ item, value, busy, pending, onChoose }: { item: UIItem; val
   const choices = item.choices ?? [];
   return (
     <div className="flex items-center gap-2 px-4 py-2.5">
-      <SegmentedTrack role="radiogroup" label={item.label || item.name || ""} className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-control p-0.5 focus-ring-inset" thumbClassName="rounded-[7px]">
+      <SegmentedTrack role="radiogroup" label={item.label || item.name || ""} className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-control p-0.5 focus-ring-inset" thumbClassName="rounded-chip">
         {choices.map((c) => {
           const on = c.value === value;
           return (
@@ -568,7 +568,7 @@ function Segmented({ item, value, busy, pending, onChoose }: { item: UIItem; val
               disabled={busy && !on}
               onClick={() => !on && onChoose(c.value)}
               className={cx(
-                "relative z-[1] flex h-7 shrink-0 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[12px] transition-colors duration-150 disabled:opacity-60",
+                "relative z-[1] flex h-7 shrink-0 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150 disabled:opacity-60",
                 on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
               )}
             >

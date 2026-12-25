@@ -85,7 +85,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
           data-selected={v === value}
           onClick={() => onChange(v)}
           className={cx(
-            "relative z-[1] h-6 whitespace-nowrap rounded-[6px] px-2 text-[12px] font-medium transition-colors duration-150",
+            "relative z-[1] h-6 whitespace-nowrap rounded-[6px] px-2 text-[12px] leading-tight font-medium transition-colors duration-150",
             v === value ? "text-ink" : "text-ink-3 hover:text-ink",
           )}
         >

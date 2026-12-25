@@ -79,6 +79,17 @@
   --line: #e5e2d9;
   --line-strong: #d4d0c5;
   --field: #efece4;
+  /* What has a face of its own to press: a secondary Button (ui/atoms/Button.tsx), its hairline, and the thumb of a segmented control,
+     each a flat step from the ground under it, so that a button never reads as a field and a thumb never melts into its card.
+     --ink-hover and --ink-active are the primary button's two answers to a press. */
+  --btn-bg: #f6f5f0;
+  --btn-bg-hover: #ebe8df;
+  --btn-bg-active: #e3e0d6;
+  --btn-border: #dcd8cd;
+  --btn-border-hover: #c9c4b8;
+  --seg-thumb-bg: #ffffff;
+  --ink-hover: #2b2a28;
+  --ink-active: #3a3936;
   /* A dropdown's arrow (#2314, the select rule below): ui/icons.tsx `chevron` stroked in --ink-3. A background image
      cannot read var(), so the color is written out here, equal to --ink-3. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2363625c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
@@ -171,6 +182,14 @@
   --line: #383733;
   --line-strong: #474641;
   --field: #2c2c29;
+  --btn-bg: #363532;
+  --btn-bg-hover: #403f3b;
+  --btn-bg-active: #2b2a28;
+  --btn-border: #4a4944;
+  --btn-border-hover: #5a5852;
+  --seg-thumb-bg: #393834;
+  --ink-hover: #e5e4dd;
+  --ink-active: #d5d3ca;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3a198' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
   --stripe-bg: #222220;
   --accent: #d97757;
@@ -769,7 +788,7 @@ select:not([multiple], [size], .appearance-none) {
 .state-tally { display: inline-flex; align-items: center; gap: 6px; }
 .state-tally > span { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
 /* The segmented control's thumb (ui/Segmented.tsx): one element that slides under the chosen segment. */
-.seg-thumb { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--surface); box-shadow: var(--shadow-btn); transition: transform var(--seg-dur) var(--ease-out-strong), width var(--seg-dur) var(--ease-out-strong), height var(--seg-dur) var(--ease-out-strong); }
+.seg-thumb { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--seg-thumb-bg); box-shadow: inset 0 0 0 1px var(--btn-border); transition: transform var(--seg-dur) var(--ease-out-strong), width var(--seg-dur) var(--ease-out-strong), height var(--seg-dur) var(--ease-out-strong); }
 .seg-thumb[data-ready="false"] { transition: none; }
 @media (prefers-reduced-motion: reduce) { .seg-thumb { transition: none !important; } }
 

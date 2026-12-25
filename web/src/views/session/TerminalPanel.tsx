@@ -656,7 +656,7 @@ function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) =
           title={title}
           onClick={() => onChange(value)}
           className={cx(
-            "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-[12px] font-medium transition-colors duration-150",
+            "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-[12px] leading-tight font-medium transition-colors duration-150",
             drive === value ? "text-ink" : "text-ink-3 hover:text-ink",
           )}
         >

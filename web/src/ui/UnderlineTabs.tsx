@@ -131,12 +131,12 @@ export function FloatingSegment<K extends string = string>({
 }) {
   const itemSize =
     size === "xs"
-      ? "px-2 py-1 text-submeta leading-none"
-      : "px-2.5 py-1.5 text-label leading-none";
+      ? "h-5 px-2 text-submeta leading-tight"
+      : "h-6 px-2.5 text-label leading-tight";
 
   const { onKeyDown, radio } = radios(items, value, onChange);
   return (
-    <SegmentedTrack role="radiogroup" label={ariaLabel} onKeyDown={onKeyDown} className={cx("inline-flex items-center gap-0.5 rounded-control p-0.5", className)} thumbClassName="rounded-[7px]">
+    <SegmentedTrack role="radiogroup" label={ariaLabel} onKeyDown={onKeyDown} className={cx("inline-flex items-center gap-0.5 rounded-control p-0.5", className)} thumbClassName="rounded-chip">
       {items.map((item, i) => {
         const selected = item.key === value;
         return (
@@ -144,7 +144,7 @@ export function FloatingSegment<K extends string = string>({
             key={item.key}
             {...radio(i)}
             className={cx(
-              "touch-hit relative z-[1] inline-flex shrink-0 items-center justify-center rounded-[7px] whitespace-nowrap transition-colors duration-150 outline-none focus-visible:text-ink",
+              "touch-hit relative z-[1] inline-flex shrink-0 items-center justify-center rounded-chip whitespace-nowrap transition-colors duration-150 outline-none focus-visible:text-ink",
               itemSize,
               selected ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
             )}

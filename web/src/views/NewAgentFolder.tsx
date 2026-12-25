@@ -239,7 +239,7 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
       </div>
       <div className="flex items-center gap-2 border-b border-line px-2 py-1.5">
         {recents.length > 0 && (
-          <SegmentedTrack role="radiogroup" label={t("newagent.folder_view")} className="flex shrink-0 gap-0.5 rounded-control p-0.5" thumbClassName="rounded-[7px]">
+          <SegmentedTrack role="radiogroup" label={t("newagent.folder_view")} className="flex shrink-0 gap-0.5 rounded-control p-0.5" thumbClassName="rounded-chip">
             {(["recent", "browse"] as const).map((v) => (
               <button
                 key={v}
@@ -250,7 +250,7 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
                 data-folder-view={v}
                 onClick={() => setTab(v)}
                 className={cx(
-                  "relative z-[1] h-7 rounded-[7px] px-2.5 text-label whitespace-nowrap transition-colors duration-150 pointer-coarse:h-9",
+                  "relative z-[1] h-7 rounded-chip px-2.5 text-label leading-tight whitespace-nowrap transition-colors duration-150 pointer-coarse:h-9",
                   shown === v ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
                 )}
               >

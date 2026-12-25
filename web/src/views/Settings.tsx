@@ -227,7 +227,7 @@ function General({ onOpenRules }: { onOpenRules: () => void }) {
                 data-selected={theme === th.k}
                 aria-pressed={theme === th.k}
                 className={cx(
-                  "relative z-[1] flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-2 text-meta transition-colors duration-150 pointer-coarse:min-h-11",
+                  "relative z-[1] flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-2 text-meta leading-tight transition-colors duration-150 pointer-coarse:min-h-11",
                   theme === th.k ? "font-medium text-ink" : "text-ink-2 hover:text-ink",
                 )}
               >

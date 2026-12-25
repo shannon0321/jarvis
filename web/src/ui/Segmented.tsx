@@ -62,7 +62,8 @@ export function SegmentedTrack({ role, label, className, thumbClassName, childre
     return () => cancelAnimationFrame(id);
   }, [box, ready]);
 
-  const thumbRadius = /\brounded(?:-|$)/.test(thumbClassName) ? undefined : "rounded-[7px]";
+  // concentric with the callers' tracks: rounded-control (8 px) less p-0.5 (2 px)
+  const thumbRadius = /\brounded(?:-|$)/.test(thumbClassName) ? undefined : "rounded-chip";
 
   return (
     <div ref={ref} role={role} aria-label={label} className={cx("relative bg-seg-track ring-1 ring-inset ring-line/60", className)} {...rest}>

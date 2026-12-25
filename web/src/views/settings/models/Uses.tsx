@@ -55,8 +55,8 @@ export function Runs({ setup, about, name, children, onChange, changeRef }: {
         {children && <div className="mt-1 pl-6 text-label leading-[1.5] empty:hidden">{children}</div>}
       </div>
       {onChange && (
-        <span className="-my-1 -mr-2 shrink-0">
-          <Button ref={button} tone="quiet" size="sm" aria-label={t("settings-models.change_label", { name })} onClick={() => own.current && onChange(own.current)}>{t("settings-models.change")}</Button>
+        <span className="-my-1 shrink-0">
+          <Button ref={button} size="sm" aria-label={t("settings-models.change_label", { name })} onClick={() => own.current && onChange(own.current)}>{t("settings-models.change")}</Button>
         </span>
       )}
     </div>
