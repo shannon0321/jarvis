@@ -7,11 +7,13 @@
 .dock-item:hover { background: var(--side-hover); color: var(--ink); }
 .dock-item:active { transform: scale(.94); }
 .dock-item[aria-current="page"] { background: var(--side-on); box-shadow: var(--side-on-edge); color: var(--ink); }
+/* its ring is drawn over the count of the icon under it */
+.dock-item:focus-visible { z-index: 1; }
 .dock-face { height: 36px; margin-bottom: 5px; border-radius: 50%; }
 /* the Agents, as many as there is room for; the rest are a turn of the wheel away */
 .dock-list { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 0; margin-top: 6px; padding-block: 8px; overflow: hidden auto; overscroll-behavior: contain; mask-image: linear-gradient(to bottom, transparent, black 8px calc(100% - 8px), transparent); }
 
-.dock-count { position: absolute; top: -3px; right: -4px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--badge); box-shadow: 0 0 0 2px var(--canvas); color: var(--canvas); font: 600 10.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.dock-count { position: absolute; top: -4px; right: -2px; display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--badge); box-shadow: 0 0 0 2px var(--canvas); color: var(--canvas); font: 600 10.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 
 /* An Agent: its letter, and round it a ring that is no spinner. At work the arc takes a quarter turn each time the Agent does
    something, and stands still while it does not; the four states differ in shape, not in colour alone. */
@@ -19,9 +21,9 @@
 .beat > svg { position: absolute; inset: 0; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .beat-track { opacity: .22; }
 .beat-arc { transform: rotate(-90deg); transform-origin: 15px 15px; }
-.beat > b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); font: 500 11.5px/1 var(--font-sans); }
+.beat > b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); font: 500 12px/1 var(--font-sans); }
 .beat[data-s="needs"] { color: var(--amber); }
-.beat[data-s="needs"]::after { content: ""; position: absolute; top: 1px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--canvas); }
+.beat[data-s="needs"]::after { content: ""; position: absolute; top: 0; right: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 1.5px var(--canvas); }
 .beat[data-s="quiet"] .beat-arc { opacity: .5; }
 .beat[data-s="away"] { color: var(--ink-3); }
 @media (prefers-reduced-motion: no-preference) {

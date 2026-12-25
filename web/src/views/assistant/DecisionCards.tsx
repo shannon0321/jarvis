@@ -176,7 +176,7 @@ export function DecisionQuestionView({ d, draft, busy, brief, mode = "own", onEd
                 aria-label={t("decisions.custom_placeholder")}
                 data-testid="decision-custom-input"
                 // it grows with the words, whole lines at a time: the room under them is outside what scrolls, so no line is cut at the frame
-                className="mb-2 block max-h-[6lh] min-h-[2lh] w-full min-w-0 resize-none bg-transparent pr-2.5 pl-8 text-base leading-snug text-ink outline-none field-sizing-content placeholder:text-ink-3 sm:text-meta"
+                className="mb-2 block max-h-[6lh] min-h-[2lh] w-full min-w-0 resize-none bg-transparent pr-2.5 pl-8.5 text-base leading-snug text-ink outline-none field-sizing-content placeholder:text-ink-3 sm:text-meta"
               />
             )}
           </div>

@@ -149,7 +149,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   useEffect(() => () => clearTimeout(next.current?.timer), []);
   // the card that just left, and whether the run goes back; what no card has taken over by now belongs to none (a fold)
   const gone = useRef<Gone>({ back: false });
-  const foot = many && chosen.length > 0;
+  const foot = many && chosen.length > 0, sendsAll = chosen.length === items.length;
   useLayoutEffect(() => {
     gone.current = { back: false };
     dock.current = box.current?.closest<HTMLElement>("[data-chat-dock]") ?? dock.current;
@@ -282,9 +282,11 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
           <TrayCard.Provider value={{ sends: !many ? "click" : card ? "foot" : "card", onChosen: many && card ? onChosen : undefined }}><NeedBody need={open} onTerminal={openTerminal} /></TrayCard.Provider>
         </DeckCard>
       </div>
-      {foot && <footer data-tray-foot className="ck-swap flex min-h-12 shrink-0 items-center justify-between gap-2 border-t border-line px-2 py-2">
-        <Button size="sm" tone="quiet" testId="tray-clear" onClick={() => chosen.forEach(clearChoice)}>{t("decisions.clear")}</Button>
-        <Button size="sm" testId="tray-send" onClick={send}>{t(chosen.length === items.length ? "decisions.send_all" : "decisions.send_chosen", { count: chosen.length })}</Button>
+      {/* on the card's own left edge: the clearing word, not its button's padding, stands under the title and the options' marks */}
+      {foot && <footer data-tray-foot className="ck-swap flex min-h-12 shrink-0 items-center justify-between gap-2 border-t border-line px-3.5 py-2">
+        <Button size="sm" tone="quiet" className="-ml-2.5" testId="tray-clear" onClick={() => chosen.forEach(clearChoice)}>{t("decisions.clear")}</Button>
+        {/* primary once it sends everything: while a card answered on its own waits too, as an approval, that card has the primary press */}
+        <Button size="sm" tone={sendsAll ? "primary" : "secondary"} testId="tray-send" onClick={send}>{t(sendsAll ? "decisions.send_all" : "decisions.send_chosen", { count: chosen.length })}</Button>
       </footer>}
     </section>
   );

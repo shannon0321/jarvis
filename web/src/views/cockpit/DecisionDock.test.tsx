@@ -502,12 +502,15 @@ describe("several, one at a time", () => {
     await goOn();
     expect([shown(), ...states()]).toEqual(["Pick a day for two", "chosen", "*waits", "waits"]);
     expect(send().textContent).toBe(t("decisions.send_chosen", { count: 1 }));
+    // the primary press once it sends everything, and not before
+    expect(send().className).not.toContain("bg-ink");
     // two digits in one go are for two questions
     await press("1", document.body);
     await press("2", document.body);
     expect(writes).toEqual([]);
     expect(states()).toEqual(["chosen", "chosen", "*chosen"]);
     expect([send().textContent, count()]).toEqual([t("decisions.send_all", { count: 3 }), t("decisions.chosen_of", { chosen: 3, total: 3 })]);
+    expect(send().className).toContain("bg-ink");
     // the button that sends has the keyboard: one Enter confirms, one held down since the last choice does not
     expect(document.activeElement).toBe(send());
     await press("Enter", send(), { repeat: true });
@@ -640,6 +643,8 @@ describe("several, one at a time", () => {
     await choose("Today");
     // it is not one of those the foot sends
     expect(send().textContent).toBe(t("decisions.send_chosen", { count: 1 }));
+    // and the approval's own button stays the one primary press
+    expect(send().className).not.toContain("bg-ink");
     await click(segments().find((seg) => !seg.title.startsWith("Pick a day")));
     await click([...card()!.querySelectorAll("button")].find((b) => b.textContent === t("chat-interactions.allow")));
     expect(sent()).toMatchObject([["/interactions/allow/resolve", { allow: true }]]);

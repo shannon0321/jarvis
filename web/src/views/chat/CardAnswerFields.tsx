@@ -42,7 +42,7 @@ export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled
   // laid out as the option rows over it (Choice): mark and words stand where theirs do, and the field fills the row, so the
   // whole row takes a finger. Off, it dims as they do, unless it holds the answer that is on its way.
   return (
-    <label data-written={written || undefined} className={cx("-mx-1.5 flex items-start gap-2 rounded-control px-1.5 py-1.5 max-sm:min-h-11 max-sm:py-3 transition-colors focus-within:bg-hover hover:bg-hover", !written && "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-40")}>
+    <label data-written={written || undefined} className={cx("-mx-2 flex items-start gap-2 rounded-control px-2 py-1.5 max-sm:min-h-11 max-sm:py-3 transition-colors focus-within:bg-hover hover:bg-hover", !written && "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-40")}>
       {hint !== undefined && numbered ? <KeyMark n={hint} on={written} tick /> : <>
         {hint !== undefined && <DigitHint n={hint} />}
         <span aria-hidden className="size-3.5 shrink-0" />

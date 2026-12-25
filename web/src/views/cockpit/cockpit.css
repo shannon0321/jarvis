@@ -99,7 +99,7 @@
 .ck-need [data-card-frame-title] { font-size: 15px; font-weight: 600; line-height: 22px; }
 /* the owner's own answer: the option opens into the field, in one frame that takes the accent while they write. There is one line at
    any time, so none can touch another: with the keyboard on the option itself, its ring stands alone */
-.ck-write { margin-inline: -6px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
+.ck-write { margin-inline: -8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
 .ck-write:has(> textarea:focus) { box-shadow: inset 0 0 0 1px var(--accent); }
 .ck-write:has(> button:focus-visible) { box-shadow: none; }
 .ck-write > button[aria-pressed="true"] { --focus-ring-offset: calc(var(--focus-ring-width) * -1); width: 100%; margin: 0; background: none; box-shadow: none; }

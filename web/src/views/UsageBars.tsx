@@ -21,6 +21,8 @@ const valueTone = (p: number) => (isCritical(p) ? "text-red" : isWarn(p) ? "text
 const VALUE = "shrink-0 text-submeta font-medium tabular-nums";
 const ITEM = "inline-flex shrink-0 flex-col gap-1 px-1";
 const WORDS = "inline-flex min-w-0 items-center gap-1.5";
+/** A meter and the gap over it, under the words: what has none stands as high as what has one, so all the words are on one line. */
+const NO_METER = "pb-[7px]";
 
 /** A bar: the track, the used part (caution colour from 80%, critical from 90%) and, with `expected`, a hairline tick where an even pace would be. */
 export function Meter({ used, expected, protect, label, tall, line }: { used: number; expected?: number; protect?: number; label: string; tall?: boolean; /** The line under an item of the strip. */ line?: boolean }) {
@@ -133,7 +135,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
           open && "bg-side-hover",
         )}
       >
-        <span className="shrink-0 text-submeta font-medium text-ink-3 @max-[17rem]/usage:sr-only">{tr("usage.short_title")}</span>
+        <span className={cx(NO_METER, "shrink-0 text-submeta font-medium text-ink-3 @max-[17rem]/usage:sr-only")}>{tr("usage.short_title")}</span>
         <span ref={rowRef} className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden py-1">
           {shownAccounts.map((a) => {
             if (isBalanceAccount(a)) return <BalanceSummary key={a.id} a={a} />;
@@ -153,20 +155,20 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
             );
           })}
           {shownUnconnected.map((p) => (
-            <span key={p.id} data-usage-unconnected={p.id} className={cx(WORDS, "shrink-0 px-1 pb-[7px] text-ink-3")} title={`${p.title} · ${tr("usage.not_connected")}`}>
+            <span key={p.id} data-usage-unconnected={p.id} className={cx(WORDS, NO_METER, "shrink-0 px-1 text-ink-3")} title={`${p.title} · ${tr("usage.not_connected")}`}>
               <AgentMark agent={p.agent} label={p.title} decorative size={13} />
               <span className="sr-only">{p.title} · {tr("usage.not_connected")}</span>
               <span aria-hidden className={VALUE}>—</span>
             </span>
           ))}
           {extra > 0 && (
-            <span data-usage-overflow className="ml-auto shrink-0 text-submeta font-medium tabular-nums text-ink-3">
+            <span data-usage-overflow className={cx(NO_METER, "ml-auto shrink-0 text-submeta font-medium tabular-nums text-ink-3")}>
               <span className="sr-only">{tr("usage.more", { count: extra })}</span>
               <span aria-hidden>+{extra}</span>
             </span>
           )}
         </span>
-        <Chevron open={!open} from="down" className="ml-auto text-ink-3/80" />
+        <Chevron open={!open} from="down" className="mb-[7px] ml-auto text-ink-3/80" />
       </button>
       {open && <UsagePopover id={panelId} accounts={live} unconnected={unconnected} now={now} onClose={() => setOpen(false)} />}
     </div>
@@ -177,7 +179,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
  *  caution-coloured, but only the first shows an amount. */
 function BalanceSummary({ a }: { a: UsageAccount }) {
   return (
-    <span data-usage-summary={a.id} className={cx("max-w-full px-1 pb-[7px]", WORDS, a.stale && "opacity-60")} title={a.balance ? `${a.name} · ${a.balance.currency} ${a.balance.amount}` : a.name}>
+    <span data-usage-summary={a.id} className={cx("max-w-full px-1", NO_METER, WORDS, a.stale && "opacity-60")} title={a.balance ? `${a.name} · ${a.balance.currency} ${a.balance.amount}` : a.name}>
       <AgentMark agent={usageProvider(a.provider)} label={a.name} decorative size={13} />
       <span className="sr-only">{a.name}</span>
       <span className={cx("truncate text-submeta font-medium tabular-nums", !a.balance || Number(a.balance.amount) === 0 ? "text-orange" : "text-ink")}>
