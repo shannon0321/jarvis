@@ -169,6 +169,12 @@ export function transcriptLive(
       : exchangeItems(input);
     if (!liveFloor) liveFloor = new Set(exchange.filter(reply).map((item) => item.id));
     else if (ended && phase !== "thinking" && exchange.some((item) => reply(item) && !liveFloor!.has(item.id))) return endLive();
+    // A message that came in mid-turn ends the exchange before the reply's row does: a new reply below this input that
+    // holds exactly the live words is their row all the same (a report while Main answers drew it twice for 45 s).
+    // A long one comes cut (full_size): then it holds them when they begin like it and are no longer than it.
+    const holds = (item: Item) => item.full_size ? !unlandedLive(raw, [item]) : item.text!.trim() === raw.trim();
+    if (anchor && input >= 0 && phase !== "thinking" &&
+        page.slice(input + 1).some((item) => reply(item) && !liveFloor!.has(item.id) && holds(item))) return endLive();
     const want = phase === "thinking"
       ? unlandedThinking(raw, exchange)
       : unlandedLive(raw, anchor ? exchange.filter((item) => !isTransparentAnswer(item)) : exchange);

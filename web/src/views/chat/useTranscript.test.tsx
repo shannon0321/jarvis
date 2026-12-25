@@ -742,6 +742,31 @@ describe("live", () => {
       expect(tr.items.map((item) => item.seq)).toEqual([5, 6, 7, 8]);
     });
 
+    it("retires the preview when its reply is saved under a message that came in while it was written", async () => {
+      const anchor = { turn: 5, inputSeq: 5, rev: 1 };
+      await delta("The sea is wide.", anchor);
+      // a report that steers the running turn lands between the live words and their row
+      const report = { id: "u6#0", seq: 6, role: "user", kind: "text", text: "A report came in.", ts: "2026-11-07T10:00:04Z" } as Item;
+      items([report], 5);
+      items([said(7, "The sea is wide. And deep, more than the folder.")], 6);
+      expect(previewText()).toBe("The sea is wide."); // another reply that only begins alike is not its row
+      items([said(8, "The sea is wide.")], 7);
+      expect(previewText()).toBe("");
+      expect(tr.preview).toBeNull();
+    });
+
+    it("retires it for a long reply too, whose row comes cut", async () => {
+      const words = `The sea is wide. ${"It is deep. ".repeat(40)}`.trim();
+      await delta(words, { turn: 5, inputSeq: 5, rev: 1 });
+      const report = { id: "u6#0", seq: 6, role: "user", kind: "text", text: "A report came in.", ts: "2026-11-07T10:00:04Z" } as Item;
+      items([report], 5);
+      items([{ ...said(7, `${words.slice(0, 60)}\n…`), full_size: new TextEncoder().encode(words).length - 20 }], 6);
+      expect(previewText()).toBe(words); // a shorter cut reply that begins alike is not its row
+      items([{ ...said(8, `${words.slice(0, 60)}\n…`), full_size: new TextEncoder().encode(words).length }], 7);
+      expect(previewText()).toBe("");
+      expect(tr.preview).toBeNull();
+    });
+
     it("commits the pending throttled text and ended state together", () => {
       act(() => listener!.delta!("Opening words."));
       const opening = tr.preview!;
