@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { conversationKey, usePickedLauncher } from "../../lib/assistant-chat";
 import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { agentCommands } from "../../lib/composer-commands";
+import { computerIcon } from "../../lib/computer-icon";
 import { stateOf } from "../../lib/format";
 import { maySteerSession, sessionOffersSlash } from "../../lib/harness-capabilities";
 import { mainCommands } from "../../lib/main-clear";
@@ -49,6 +50,7 @@ export function useChatComposer(mid: string, sid: string, options: {
   );
   // Plan mode is the + panel's check row too; the mode itself is picked in the row under the box
   const planMode = usePlanMode(session && (isMain || (hasModes(session) && stateOf(session) !== "offline")) ? session : undefined, isMain);
-  const bar = useMemo(() => <ConversationBar session={named} main={isMain} machineName={machineName} away={away} />, [named, isMain, machineName, away]);
+  const computerMark = useStore((s) => computerIcon(s.machines.find((m) => m.id === mid)));
+  const bar = useMemo(() => <ConversationBar session={named} main={isMain} machineName={machineName} computerMark={computerMark} away={away} />, [named, isMain, machineName, computerMark, away]);
   return { mention, steerWhileBusy, slashTarget, commands, bar, planMode };
 }

@@ -2,7 +2,7 @@ import { itemFacets } from "../../lib/turn-upcast";
 import { workDuration } from "../../lib/work-groups";
 import { t } from "../../i18n";
 // A thought in a work group, as cindy draws it (WorkGroupBlock.tsx ThinkingActivityRow / ExpandedThinkingRow, #5155):
-// one row in the tool rows' chrome, the sparkle in the status slot and its words in italic on one line, `**strong**`
+// one row in the tool rows' chrome, the three leaves of a thought in the status slot and its words in italic on one line, `**strong**`
 // and backtick code read as such (ThinkingText.tsx); it opens in place to the whole thought when they do not fit or
 // have a line break. A thought without words is no row at all (Claude Code mostly writes thoughts without words:
 // "Thought for 1s" rows say nothing; work-groups.ts leaves them out). Opened, its words can be selected and copied: the
@@ -82,7 +82,7 @@ export function ThinkingRow({ item, scope = "" }: { item: Item; scope?: string }
         )}
       >
         <span aria-hidden className={cx(STATUS_SLOT, open && "mt-[1px]", opens && "transition-colors duration-150 group-hover:text-ink motion-reduce:transition-none")}>
-          <Icon name="spark" size={13} />
+          <Icon name="think" size={13} />
         </span>
         <span
           ref={text}

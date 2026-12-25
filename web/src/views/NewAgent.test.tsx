@@ -124,6 +124,15 @@ describe("basics", () => {
     });
   });
 
+  describe("NewAgent's row under the box", () => {
+    it("draws the computer it would start on as that computer is drawn everywhere", async () => {
+      state.machines = [{ id: "first", name: "First computer", online: true, os: "linux" }];
+      act(() => root.render(<NewAgent open onClose={() => {}} key="linux" />));
+      await flush();
+      expect(document.body.querySelector("[data-composer-place] svg")?.getAttribute("data-icon")).toBe("server");
+    });
+  });
+
   describe("NewAgent with an Inbox item (#5933)", () => {
     it("shows the item's card, forwarded from where it came, over the first message, and the ask in the box", async () => {
       const forward = { id: "inbox:lark:f1:1", kind: "context" as const, title: "Lark · Example", url: "", text: "Example: is it merged?" };

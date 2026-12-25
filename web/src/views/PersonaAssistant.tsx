@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import type { MentionSource } from "./chat/ComposerPanel";
 import { startConversation } from "../lib/assistant-start";
 import { storePageDraft } from "../lib/drafts";
+import { computerIcon } from "../lib/computer-icon";
 import { mainConversation } from "../lib/conversation-role";
 import { feedCacheScope } from "../lib/feed-cache";
 import { startOfDay } from "../lib/feed";
@@ -221,13 +222,14 @@ function Starter({ cleared }: { cleared?: boolean }) {
   const setup = Boolean(gate.step);
   const mid = assistant?.machine_id ?? "";
   const machineName = useStore((s) => (mid ? machineWithHub(mid, s.machines) : ""));
+  const computerMark = useStore((s) => computerIcon(s.machines.find((m) => m.id === mid)));
   const bar = useMemo(
     () => (
-      <ComposerBar place={<BarPlace computer={machineName} />}>
+      <ComposerBar place={<BarPlace computer={machineName} computerMark={computerMark} />}>
         {assistant && !sending && <><AssistantModelPill mainStart />{!setup && <StarterPermissionChip value={starterMode} onChange={setStarterMode} />}</>}
       </ComposerBar>
     ),
-    [machineName, assistant, sending, setup, starterMode],
+    [machineName, computerMark, assistant, sending, setup, starterMode],
   );
   return (
     // data-new-conversation: the page the shared sync scenarios start a conversation from (spec/fixtures/sync, #1382)

@@ -115,15 +115,15 @@ function PlacePart({ mark, word, least = 7, className }: { mark: IconName; word:
   );
 }
 
-/** Where the words go, each part after its mark: on a computer, in a directory, and on a branch where that has room too. `onOpen`: a
- *  press shows the files there. */
-export function BarPlace({ computer, directory, branch, title, onOpen }: { computer: string; directory?: string; branch?: string; title?: string; onOpen?: () => void }) {
+/** Where the words go, each part after its mark: on a computer, in a directory, and on a branch where that has room too. `computerMark`:
+ *  what the computer is drawn as, as everywhere else (lib/computer-icon.ts). `onOpen`: a press shows the files there. */
+export function BarPlace({ computer, computerMark = "machine", directory, branch, title, onOpen }: { computer: string; computerMark?: IconName; directory?: string; branch?: string; title?: string; onOpen?: () => void }) {
   if (!computer && !directory) return null;
   const words = (
     // one line high and wrapping: a branch that does not fit is on a second line, out of sight
     <span className="flex h-7 flex-wrap items-center gap-x-3 overflow-hidden leading-7">
       <span className="flex max-w-full items-center gap-x-[calc(2*var(--pad))]">
-        {computer && <PlacePart mark="machine" word={computer} least={5} />}
+        {computer && <PlacePart mark={computerMark} word={computer} least={5} />}
         {directory && <PlacePart mark="folder" word={directory} className={YIELDS} />}
       </span>
       {branch && <PlacePart mark="branch" word={branch} className="max-w-40 @max-[520px]/composer:hidden" />}

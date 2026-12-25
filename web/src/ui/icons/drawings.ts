@@ -58,8 +58,8 @@ export const DRAWINGS = {
   review: { line: "M3.25 14.25h9.5", part: `${box(2.25, 8.5, 11.5, 2.75, 1.1)}M6.25 8.5v-.4c0-.75-.35-1.3-.8-1.95a3.1 3.1 0 1 1 5.1 0c-.45.65-.8 1.2-.8 1.95v.4`, move: "press" },
   ask: { line: BUBBLE, part: "M6.4 6.25a1.65 1.65 0 1 1 2.5 1.4c-.55.32-.9.6-.9 1.1", dot: o(8, 10.6, .85), move: "ring", origin: "8px 10.6px" },
   clock: { line: `${RING}M8 8l2.25 1.5`, part: "M8 8V4.5", move: "hand" },
-  // a clock that will ring: a check is set (without its bells a clock is a time, or how long)
-  alarm: `${o(8, 8.75, 4.75)}M8 6.25v2.5l1.75 1M4.25 2L1.75 4.5M11.75 2l2.5 2.5M4.5 12.25L3 13.75M11.5 12.25l1.5 1.5`,
+  // a clock that will ring: a check is set (without its bells a clock is a time, or how long). No feet: at 12 px they were fuzz
+  alarm: `${o(8, 8.75, 4.75)}M8 6.25v2.5l1.75 1M4.25 2L1.75 4.5M11.75 2l2.5 2.5`,
   workflow: { part: [box(1.75, 1.75, 5, 5, 1.5), "M4.25 6.75V9.5a2.25 2.25 0 0 0 2.25 2.25h2.75", box(9.25, 9.25, 5, 5, 1.5)], move: "flow" },
   activity: { part: ["M1.75 8h2.5L6.5 2.75", "M6.5 2.75l3 10.5", "M9.5 13.25L11.75 8h2.5"], move: "flow" },
   think: { part: TREFOIL, move: "flow" },
@@ -163,7 +163,7 @@ export const DRAWINGS = {
   // a standing rule, the page kept marked: it is read at every dispatch (`book` is what gets looked up)
   bookmark: "M5.25 2.25h5.5a1.5 1.5 0 0 1 1.5 1.5v10L8 11l-4.25 2.75v-10a1.5 1.5 0 0 1 1.5-1.5z",
   tag: { line: "M8.55 2.33A2 2 0 0 0 7.14 1.75H3.25a1.5 1.5 0 0 0-1.5 1.5v3.9c0 .53.2 1.04.58 1.41l5.2 5.2a1.75 1.75 0 0 0 2.47 0l3.75-3.75a1.75 1.75 0 0 0 0-2.48z", dot: o(5.1, 5.1, .95) },
-  spark: { dot: "M8 1.25c.7 4.2 2.55 6.05 6.75 6.75-4.2.7-6.05 2.55-6.75 6.75-.7-4.2-2.55-6.05-6.75-6.75C5.45 7.3 7.3 5.45 8 1.25z", move: "spark" },
+  spark: { part: "M8 2.25c.6 3.5 2.25 5.15 5.75 5.75-3.5.6-5.15 2.25-5.75 5.75-.6-3.5-2.25-5.15-5.75-5.75 3.5-.6 5.15-2.25 5.75-5.75z", move: "spark" },
   sparkles: "M6.5 3.25c.55 3.3 1.95 4.7 5.25 5.25-3.3.55-4.7 1.95-5.25 5.25C5.95 10.45 4.55 9.05 1.25 8.5 4.55 7.95 5.95 6.55 6.5 3.25zM12.5 1.75v3.5M10.75 3.5h3.5",
 
   // ── words and files ──
@@ -215,8 +215,8 @@ export const DRAWINGS = {
   key: `${o(5.25, 10.75, 3)}M7.4 8.6l6.1-6.1M11 5l2 2`,
   eye: `M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8z${o(8, 8, 1.75)}`,
   eyeOff: `${SLASH}M6.6 3.9A6 6 0 0 1 8 3.75C12 3.75 14.25 8 14.25 8a11.5 11.5 0 0 1-1.5 2M10.9 11.5a6 6 0 0 1-2.9.75C4 12.25 1.75 8 1.75 8a11 11 0 0 1 3-3.3`,
-  // a raised hand: ask first
-  palm: "M11.75 7V4a1.2 1.2 0 0 0-2.4 0V2.95a1.2 1.2 0 0 0-2.4 0V4a1.2 1.2 0 0 0-2.4 0v5.25L3.4 8.1a1.15 1.15 0 0 0-1.65 1.6l2.55 2.85a5 5 0 0 0 3.72 1.7h1.23a5 5 0 0 0 5-5V5.75a1.25 1.25 0 0 0-2.5 0zM9.35 4v3M6.95 4v3",
+  // a raised hand: ask first. Three fingers and the thumb: four of them filled in to a mitten at 14 px
+  palm: "M14 9.25v-4.5a1.625 1.625 0 0 0-3.25 0V3.5a1.625 1.625 0 0 0-3.25 0v1.25a1.625 1.625 0 0 0-3.25 0v4.5L3.4 8.1a1.15 1.15 0 0 0-1.65 1.6l2.55 2.85a5 5 0 0 0 3.72 1.7H9a5 5 0 0 0 5-5zM10.75 4.75v3.5M7.5 4.75v3.5",
   pointer: "M3.1 3a.6.6 0 0 1 .76-.76l9.5 3.3a.6.6 0 0 1 .03 1.12L9.4 8.45a1.8 1.8 0 0 0-.95.95l-1.79 3.99a.6.6 0 0 1-1.12-.03z",
   person: `${o(8, 4.75, 3)}M2.5 14.25a5.5 5.5 0 0 1 11 0`,
   users: `${o(6, 5, 2.75)}M1.5 13.75a4.5 4.5 0 0 1 9 0M10.5 2.45a2.75 2.75 0 0 1 0 5.1M12.1 9.75a4.5 4.5 0 0 1 2.4 4`,

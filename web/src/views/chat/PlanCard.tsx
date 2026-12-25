@@ -3,93 +3,26 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
-import { spinStyle } from "../../lib/busy-motion";
 import { planProgress, type Todo } from "../../lib/work-groups";
 import { Collapse, cx, EASE, EXIT_MS, useExit } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
+import { StateGlyph } from "../../ui/icons/StateGlyph";
 import { MOVE_MS } from "../../ui/motion";
 import { useEscapeClose, useYieldToModal } from "../../ui/overlay";
 
-// ── the marks (cindy's lucide Circle, CircleCheck and loader arc, in the 24-unit stroke grammar of ui/icons.tsx) ──
-
-const RING = { cx: 12, cy: 12, r: 10 };
-/** The marks' size and stroke (cindy's 18 at 1.5). */
-const MARK = 16;
-const MARK_STROKE = 1.5;
-
-function Svg({ className, children }: { className?: string; children: React.ReactNode }) {
-  return (
-    <svg width={MARK} height={MARK} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={MARK_STROKE} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" className={cx("shrink-0", className)}>
-      {children}
-    </svg>
-  );
-}
-
-/** One turn of the arc, while the turn runs (cindy's spinner cycle). */
-const ARC_TURN_MS = 1000;
-
-/** The step in progress: unified precision circular ring (faint 0.2 track + 30/100 rounded-cap arc). It turns only
- *  while the turn runs (an interrupted plan must not look busy), and never with reduced motion: unlike the spinners
- *  it does not carry BUSY_MOTION (lib/busy-motion.ts), as cindy's arc stands still there; its shape alone says "in progress". */
-function ActiveMark({ live }: { live?: boolean }) {
-  return (
-    <span
-      className={cx("inline-flex shrink-0 items-center justify-center", live ? "text-status-working" : "text-ink")}
-      data-plan-arc={live ? "turning" : "still"}
-      style={live ? spinStyle(ARC_TURN_MS) : undefined}
-    >
-      <svg width={MARK} height={MARK} viewBox="0 0 18 18" fill="none" shapeRendering="geometricPrecision" aria-hidden="true" focusable="false" className="block shrink-0">
-        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1.9" />
-        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" pathLength={100} strokeDasharray="30 70" />
-      </svg>
-    </span>
-  );
-}
-
+/** A step's mark: where any piece of work stands, drawn as everywhere else (StateGlyph). The one in progress turns only while the
+ *  turn runs (an interrupted plan must not look busy) and never with reduced motion: unlike the spinners it stands still there, and
+ *  its shape alone says "in progress". */
 function TodoMark({ status, live }: { status: Todo["status"]; live?: boolean }) {
-  if (status === "in_progress") return <ActiveMark live={live} />;
-  return (
-    <Svg className="text-tool-ink">
-      {status === "completed"
-        ? <path d="m5.5 12 4 4 9-9" />
-        : <circle {...RING} strokeDasharray="2.2 3.2" />}
-    </Svg>
-  );
+  if (status !== "in_progress") return <StateGlyph state={status === "completed" ? "done" : "next"} size={14} className="text-tool-ink" />;
+  return <StateGlyph state="live" size={14} turns={Boolean(live)} data-plan-arc={live ? "turning" : "still"} className={live ? "text-status-working motion-reduce:animate-none!" : "text-ink"} />;
 }
 
 /** A step's words, as a checklist reads: a done one struck through and quiet, the one in progress weighted (`active`:
  *  medium in the card, semibold in the flyout), one still to do in the line's own ink. */
 const todoText = (status: Todo["status"], active: string) =>
   status === "completed" ? "text-tool-ink line-through decoration-tool-ink/50" : status === "in_progress" ? cx("text-ink", active) : "text-ink-2";
-
-/** The pill's: how far along the current step is, a still ring (it says where the plan is, not that something runs). Its
- *  change moves (MOVE_MS); with reduced motion the stylesheet takes every transition to 1 ms, so it jumps. */
-function ProgressRing({ progress }: { progress: number }) {
-  const size = 16;
-  const stroke = 2;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const p = Math.min(1, Math.max(0, progress));
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" focusable="false" className="shrink-0" data-plan-ring>
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--tool-ink)" strokeWidth={stroke} opacity={0.45} />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="var(--ink)"
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={c * (1 - p)}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        style={{ transition: `stroke-dashoffset ${MOVE_MS}ms ${EASE}` }}
-      />
-    </svg>
-  );
-}
 
 // ── the card ──
 
@@ -107,14 +40,15 @@ export function PlanCard({ id, todos, live }: { id?: string; todos: Todo[]; live
   return (
     <div className="flex w-full justify-start py-1 pl-1.5" data-plan-card data-plan-id={id}>
       {/* a soft checklist card on the stretch's rail, as Codex draws its plan: what it is and how far, then the steps */}
-      <div className="w-full max-w-[560px] min-w-0 overflow-hidden rounded-card bg-inset/50 shadow-[inset_0_0_0_1px_var(--line-strong)]">
+      <div className="w-full max-w-[560px] min-w-0 overflow-hidden rounded-card bg-inset/50 shadow-hairline">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
           className="group/plan flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 px-3 text-left transition-colors duration-150 ease-(--ease-out-strong) select-none focus-ring-inset motion-reduce:transition-none [@media(pointer:coarse)]:min-h-10"
         >
-          <Icon name="todo" size={15} className="shrink-0 text-tool-ink transition-colors duration-150 ease-(--ease-out-strong) group-hover/plan:text-ink motion-reduce:transition-none" />
+          {/* at the marks' size: its column is theirs */}
+          <Icon name="todo" size={14} className="shrink-0 text-tool-ink transition-colors duration-150 ease-(--ease-out-strong) group-hover/plan:text-ink motion-reduce:transition-none" />
           <span className="shrink-0 text-label font-medium text-ink-2">{t("chat-plancard.title")}</span>
           <span className="shrink-0 font-mono text-label leading-none text-tool-ink tabular-nums" data-plan-count>
             {done}/{total}
@@ -273,7 +207,8 @@ export function PlanPill({ todos, live, onClose }: { todos: Todo[]; live?: boole
           className="touch-hit flex cursor-pointer items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 whitespace-nowrap transition-[border-color,color,transform] duration-150 ease-(--ease-out-strong) select-none hover:border-line-strong active:scale-[0.985] motion-reduce:transition-none"
           data-plan-pill
         >
-          <ProgressRing progress={p.total ? p.step / p.total : 0} />
+          {/* how far along, on a ring that stands. The dot is somebody at work: there only while the turn runs */}
+          <StateGlyph state={live ? "live" : "quiet"} size={15} share={p.total ? p.step / p.total : 0} plain data-plan-ring />
           <span className="text-[13px] leading-none text-ink tabular-nums">{t("chat-plancard.step_of", { step: p.step, total: p.total })}</span>
         </button>
         {exit.mounted &&
@@ -294,7 +229,7 @@ export function PlanPill({ todos, live, onClose }: { todos: Todo[]; live?: boole
                 <div
                   ref={card}
                   aria-hidden={!revealed}
-                  className="relative w-full overflow-hidden rounded-xl border border-line bg-surface"
+                  className="relative w-full overflow-hidden rounded-xl bg-surface shadow-overlay"
                   style={{ animation: `pop-in 160ms ${EASE} both`, transformOrigin: "bottom center" }}
                 >
                   {onClose && revealed && (

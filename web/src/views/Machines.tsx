@@ -4,6 +4,7 @@ import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { keepChoice, storedValue } from "../lib/compatibility";
 import { uiPrefChanged } from "../lib/ui-prefs";
 import { lazyPage } from "../lib/lazy-page";
+import { computerIcon } from "../lib/computer-icon";
 import { concernOf, launcherFailing, machineAlerts, orderMachines, type AlertKind, type LauncherHealthRecord } from "../lib/machine-alerts";
 import { t as tr } from "../i18n";
 import { isPending, machineErrorText, neverConnected } from "../lib/add-computer";
@@ -320,7 +321,7 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
     <section onClick={(e) => openFromCard(e, detail)} className="cursor-pointer overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} ${index * 60}ms both` }}>
       <div className="flex items-start gap-3 px-4 pt-3.5">
         <span className={cx("flex size-9 shrink-0 items-center justify-center rounded-[9px]", m.online ? "bg-field text-ink-2" : "bg-inset text-ink-3")}>
-          <Icon name="machine" size={16} />
+          <Icon name={computerIcon(m)} size={16} />
         </span>
         <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="group/title min-w-0 flex-1 rounded-[6px] focus-ring-inset">
           <div className="flex items-center gap-2">

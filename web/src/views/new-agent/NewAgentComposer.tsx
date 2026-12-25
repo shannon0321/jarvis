@@ -5,7 +5,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { browserStartKeys } from "../../lib/new-agent";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { cx } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Icon, type IconName } from "../../ui/icons";
 import { BarPlace, ComposerBar } from "../chat/ComposerBar";
 import { ForwardBar } from "../chat/ForwardBar";
 import { NewAgentSlashField } from "../chat/NewAgentSlashField";
@@ -20,12 +20,13 @@ type ComposerProps = {
   slashTarget?: SlashTarget;
   onStart: () => void;
   machineName: string;
+  computerMark: IconName;
   folderName: string;
   cwd: string;
   controls: ReactNode;
 };
 
-export function NewAgentComposer({ draft, input, slashTarget, onStart, machineName, folderName, cwd, controls }: ComposerProps) {
+export function NewAgentComposer({ draft, input, slashTarget, onStart, machineName, computerMark, folderName, cwd, controls }: ComposerProps) {
   const { prompt, setPrompt, attachments, removeAttachment, forwards, removeForwards, addFiles } = draft;
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -78,7 +79,7 @@ export function NewAgentComposer({ draft, input, slashTarget, onStart, machineNa
           </div>
         </div>
       </div>
-      <ComposerBar place={<BarPlace computer={machineName} directory={folderName} title={cwd.trim() || undefined} />}>{controls}</ComposerBar>
+      <ComposerBar place={<BarPlace computer={machineName} computerMark={computerMark} directory={folderName} title={cwd.trim() || undefined} />}>{controls}</ComposerBar>
     </div>
   );
 }

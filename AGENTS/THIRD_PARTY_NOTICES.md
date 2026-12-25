@@ -182,9 +182,8 @@ governing permissions and limitations under the License.
 
 ## Lucide
 
-The plan card's step marks (`web/src/views/chat/PlanCard.tsx`: circle, circle-check and the in-progress arc) and several
-web icons drawn in `web/src/ui/icons.tsx` (sparkles, corner-down-right, workflow and others its comments name) take their
-path data from Lucide, the icon set cindy uses.
+Several web icons drawn in `web/src/ui/icons.tsx` (sparkles, corner-down-right, workflow and others its comments name)
+take their path data from Lucide, the icon set cindy uses.
 
 https://github.com/lucide-icons/lucide
 
@@ -254,8 +253,8 @@ after `formatDuration`). Two files are ported from cindy's code with changes: `w
 `apps/desktop/src/renderer/components/chat/ThinkingText.tsx`), with tests from cindy's.
 
 The web chat's plan (`web/src/views/chat/PlanCard.tsx`, #5156) is ported from cindy's `TodoListCard.tsx` with changes:
-the inline card that opens in place (`InlinePlanCard`), the pill above the composer with its hover / pinned flyout and
-Close Plan (`TodoListCard`), the progress ring's arithmetic and the in-progress arc's path and sizes.
+the inline card that opens in place (`InlinePlanCard`) and the pill above the composer with its hover / pinned flyout and
+Close Plan (`TodoListCard`). Its step marks and the pill's ring are Persona's own (`StateGlyph`).
 
 The changed-files card (`web/src/views/chat/TurnChanges.tsx`, #5157) and the error notice (`web/src/ui/ErrorNotice.tsx`)
 are ported from cindy's `TurnChangesCard.tsx` and `components/ui/error-notice.tsx` with changes: their layout, sizes and

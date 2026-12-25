@@ -14,7 +14,7 @@ export function CriterionWho({ row }: { row: CriterionRow }) {
       {row.owners && <span data-testid="review-criterion-owners" className="text-ink-2">{t("todos.criterion_owners", { roles: formatList(row.owners) })}</span>}
       {row.check && (
         <span data-testid="review-check-kind" data-check={row.check} title={t("todos.check_declared")} className="inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5">
-          <Icon name="shield" size={10} />
+          <Icon name="review" size={12} />
           <span>{checkKindLabel(row.check)}</span>
         </span>
       )}

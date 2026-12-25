@@ -155,14 +155,15 @@ describe("interact", () => {
       await render(<PlanCard id="p" todos={updated} live />);
       expect(host.querySelector('[data-todo="in_progress"]')).toBe(row);
       expect(row.textContent).toBe("Update example");
-      const arc = row.querySelector<HTMLElement>("[data-plan-arc]")!;
+      const arc = row.querySelector<SVGSVGElement>("[data-plan-arc]")!;
       expect(arc.dataset.planArc).toBe("turning");
-      expect(arc.style.animation).toContain("spin-long");
-      expect(arc.className).not.toContain("busy-motion");
+      expect(arc.classList).toContain("state-turns");
+      // unlike the spinners it stands still with reduced motion, whatever busy-motion says
+      expect(arc.classList).toContain("motion-reduce:animate-none!");
       await render(<PlanCard id="p" todos={updated} />);
-      const still = host.querySelector<HTMLElement>("[data-plan-arc]")!;
+      const still = host.querySelector<SVGSVGElement>("[data-plan-arc]")!;
       expect(still.dataset.planArc).toBe("still");
-      expect(still.style.animation).toBe("");
+      expect(still.classList).not.toContain("state-turns");
     });
 
     it("closes in place (Collapse) to its head and a bar of how many are done, and opens again", async () => {
@@ -199,10 +200,9 @@ describe("interact", () => {
     it("shows the current step in the ring and all steps while hovering", async () => {
       await render(<PlanPill todos={todos} onClose={() => {}} />);
       expect(pill()!.textContent).toBe("第 3 / 5 步");
-      const ring = pill()!.querySelectorAll("[data-plan-ring] circle")[1];
-      const c = 2 * Math.PI * 7;
-      // step 3 of 5, not 2 done of 5
-      expect(Number(ring.getAttribute("stroke-dashoffset"))).toBeCloseTo(c * (1 - 3 / 5));
+      const ring = pill()!.querySelector("[data-plan-ring] .state-share")!;
+      // step 3 of 5, not 2 done of 5: three fifths of the ring's 100 are filled
+      expect(Number(ring.getAttribute("stroke-dashoffset"))).toBeCloseTo(40);
       expect(flyout()).toBeNull();
       expect(pill()!.getAttribute("aria-expanded")).toBe("false");
       await enter(pill()!);
@@ -216,6 +216,15 @@ describe("interact", () => {
       expect(rows[2].lastElementChild!.className).toContain("font-semibold");
       await leave(pill()!);
       expect(flyout()).toBeNull();
+    });
+
+    it("has a dot on its ring only while the turn runs, and its share either way", async () => {
+      // the ring's track and what is filled of it; a third circle is the dot, somebody at work
+      const ring = () => [pill()!.querySelectorAll("[data-plan-ring] circle").length, pill()!.querySelector("[data-plan-ring] .state-share")!.getAttribute("stroke-dashoffset")];
+      await render(<PlanPill todos={todos} />);
+      expect(ring()).toEqual([2, "40"]);
+      await render(<PlanPill todos={todos} live />);
+      expect(ring()).toEqual([3, "40"]);
     });
 
     it("stays open once clicked, until a second click", async () => {

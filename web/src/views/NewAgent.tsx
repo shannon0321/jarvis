@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { t } from "../i18n";
 import { launchSlashTarget } from "../lib/cli-slash-commands";
+import { computerIcon } from "../lib/computer-icon";
 import { shortPath } from "../lib/format";
 import type { NewAgentPreset } from "../lib/new-agent";
 import { useStore } from "../lib/store";
@@ -115,6 +116,7 @@ export function NewAgent({ open, onClose, preset }: NewAgentProps) {
               slashTarget={slashTarget}
               onStart={launch.start}
               machineName={machineName}
+              computerMark={computerIcon(machine)}
               folderName={folderName}
               cwd={cwd}
               controls={<NewAgentModelPicker open={open} mid={mid} manager={purposeManager} {...modelActions} />}
