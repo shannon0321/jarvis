@@ -240,8 +240,10 @@ type Service struct {
 	settingsTool *settings.Domain[Settings]
 	modelConfig  *modelconfig.Domain
 	// toolPolicy is persona_settings' tool_policy and policies the compiled policy in force (tool_loading.go).
-	toolPolicy   *bricks.Domain
-	mcpSources   *mcpsources.Domain
+	toolPolicy *bricks.Domain
+	mcpSources *mcpsources.Domain
+	// hookRules is persona_settings' hooks and the stored rules the lifecycle hooks run (extensions.go).
+	hookRules    *bricks.Hooks
 	policies     sessioncap.Compiled
 	guard        dispatchGuardBook // dispatch_guard.go
 	main         mainBook          // start.go
@@ -438,6 +440,7 @@ func New(o Options) *Service {
 	s.knowledge = knowledge.New(knowledge.Dependencies{Store: o.KnowledgeStore, HTTP: identity.Getenv("PERSONA_KNOWLEDGE_MCP") == "1",
 		Records: ownerRecords{s}, Lines: ruleLines{s}, Memory: knowledgeMemory{s}, Lang: s.lang, Logf: s.logf})
 	s.knowledge.Register(s.handle, userOnly)
+	s.hookRules = s.newHookRules()
 	s.wireLifecycleHooks(nil)
 	s.lifecycle = s.newLifecycleDomain()
 	s.lifecycle.Register(s.handle)

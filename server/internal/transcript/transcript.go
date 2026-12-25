@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/tokenuse"
@@ -692,6 +693,28 @@ func ClaudeTelemetry(kind string) bool {
 	}
 }
 
+// hookStopNotice is a hook_system_message line's text when it is the notice of a turn hooks kept going to their limit
+// (node/hooks.go), in any language Persona writes it, "" for another hook's message.
+func hookStopNotice(line []byte) string {
+	var message struct {
+		Attachment struct {
+			HookEvent string `json:"hookEvent"`
+			Content   string `json:"content"`
+		} `json:"attachment"`
+	}
+	if unmarshalLine(line, &message) != nil || message.Attachment.HookEvent != "Stop" {
+		return ""
+	}
+	text := message.Attachment.Content
+	if !slices.ContainsFunc(i18n.Langs, func(l i18n.Lang) bool {
+		lead, _, _ := strings.Cut(i18n.T(l, "node-hooks.continue_limit"), "{")
+		return strings.Contains(text, lead)
+	}) {
+		return ""
+	}
+	return text
+}
+
 // ClaudeSystemTelemetry reports internal system notifications that carry no chat or branch state.
 func ClaudeSystemTelemetry(subtype string) bool {
 	switch subtype {
@@ -822,6 +845,14 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		}
 		if a != nil && a.Type == "goal_status" && !e.IsSidechain {
 			return meta.claudeGoal(a.claudeGoalStatus, meta.Updated, func() proto.Item { return mk(0, "system", proto.KindNotice) })
+		}
+		if a != nil && a.Type == "hook_system_message" && !e.IsSidechain {
+			if text := hookStopNotice(line); text != "" {
+				it := mk(0, "system", proto.KindNotice)
+				it.Text = clip(text)
+				return []proto.Item{it}
+			}
+			return nil
 		}
 		if a == nil || a.Type != "queued_command" {
 			return nil

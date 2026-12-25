@@ -66,7 +66,7 @@ func TestWritingAGuardedFileWaitsForTheOwner(t *testing.T) {
 	} {
 		raw, _ := json.Marshal(map[string]string{tc.key: tc.path})
 		payload, _ := json.Marshal(hookwire.ToolPayload{ToolName: tc.name, ToolKind: tc.kind, ToolInput: raw})
-		got, err := g.config(context.Background(), hookwire.Invocation{Event: hookwire.PreToolCall,
+		got, err := g.Config(context.Background(), hookwire.Invocation{Event: hookwire.PreToolCall,
 			Session: hookwire.SessionContext{Cwd: filepath.Join(state, "assistant")}, Payload: payload})
 		if err != nil || (got.Action == hookwire.AskOwner) != tc.held || tc.held && got.Reason == "" {
 			t.Errorf("%s %s: %s %q, %v", tc.name, tc.path, got.Action, got.Reason, err)
@@ -77,7 +77,7 @@ func TestWritingAGuardedFileWaitsForTheOwner(t *testing.T) {
 		ToolInput: json.RawMessage(`{"file_path":"~/.persona/Hooks/x.json"}`)})
 	for _, system := range []string{"darwin", "windows"} {
 		folded := New(Dependencies{OS: system, Guarded: guarded, Home: home})
-		if got, _ := folded.config(context.Background(), hookwire.Invocation{Payload: payload}); got.Action != hookwire.AskOwner {
+		if got, _ := folded.Config(context.Background(), hookwire.Invocation{Payload: payload}); got.Action != hookwire.AskOwner {
 			t.Errorf("another case on %s: %s", system, got.Action)
 		}
 	}

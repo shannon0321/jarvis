@@ -97,6 +97,8 @@ type Node struct {
 	sourceSend      atomic.Bool
 	streamText      atomic.Bool
 	managerHooks    atomic.Bool
+	managerMCPHooks atomic.Bool          // the manager judges Persona's tool calls (hookwire.ManagerMCPHooksV1)
+	hookAnswers     hookengine.RuleCache // the manager's last hook rules, kept while it does not answer
 
 	// The assistant's one memory (memory_merge.go), both under memoryMu: per project key, the other profiles' notes
 	// already merged, and when a merge that failed is tried again.
@@ -1196,6 +1198,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				n.sourceSend.Store(slices.Contains(p.ManagerFeatures, nodeproto.SourcePermissions))
 				n.streamText.Store(slices.Contains(p.ManagerFeatures, proto.FeatureSessionStream))
 				n.managerHooks.Store(slices.Contains(p.ManagerFeatures, hookwire.NodeRelayV1))
+				n.managerMCPHooks.Store(slices.Contains(p.ManagerFeatures, hookwire.ManagerMCPHooksV1))
 			}
 		})
 		return n.info(ctx), nil

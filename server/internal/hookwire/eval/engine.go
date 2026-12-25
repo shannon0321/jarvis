@@ -1,4 +1,8 @@
 // Package eval evaluates lifecycle hooks using ports supplied by the host.
+//
+// Run is what a host calls at a dispatch site: the gate rules run one after another and decide, the observe rules run
+// beside them and decide nothing. A host with its own durable queue (the Inbox consumers) uses the parts: Refresh
+// outside its locks, then Gate, MatchObserve and Execute, which read no file.
 package eval
 
 import (
@@ -8,9 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -36,11 +41,26 @@ type ExtensionCaller interface {
 	CallExtension(context.Context, hookwire.HandlerConfig, hookwire.Invocation) ([]byte, error)
 }
 
+// Provider is a built-in gate of the host's: it is no user rule, so no user's pause, breaker or plane split reaches it.
 type Provider struct {
 	ID       string
 	Event    hookwire.Event
 	Priority int
 	Evaluate func(context.Context, hookwire.Invocation) (hookwire.Decision, error)
+}
+
+// Source holds the rules the store approved: they are compiled again when its revision moves.
+type Source interface {
+	Revision() uint64
+	Rules() ([]Stored, error)
+}
+
+// Stored is one approved rule in force: Revision is its definition's, Tripped why the breaker paused it, "" while it
+// runs.
+type Stored struct {
+	Rule     hookwire.RuleConfig
+	Revision int64
+	Tripped  string
 }
 
 type Dependencies struct {
@@ -53,16 +73,37 @@ type Dependencies struct {
 	Providers  []Provider
 	Rules      func(context.Context, hookwire.Invocation) []hookwire.RuleConfig
 	Emit       func(context.Context, hookwire.Invocation, []hookwire.Message)
+	Store      Source
+	// Tripped is told of a stored rule the breaker paused, to keep it paused; it says whether it did.
+	Tripped func(id string, revision int64, why string) bool
 }
 
 type Engine struct {
-	deps Dependencies
+	deps    Dependencies
+	refresh sync.Mutex
+	current atomic.Pointer[snapshot]
+	places  struct {
+		sync.Mutex
+		kept map[string]*workspace
+	}
+	breaker breaker
+	watch   pool
+	turns   turns
 }
 
 type Result struct {
 	hookwire.Decision
 	RuleID string
+	// Stopped names the rule that kept a turn going past hookwire.ContinueLimit times: the turn ends instead.
+	Stopped string
 }
+
+const (
+	defaultHandlerTimeout = 5 * time.Second
+	maxHandlerTimeout     = 120 * time.Second
+	// chainTimeout bounds a whole chain of gates, and leaves one handler its full timeout.
+	chainTimeout = 150 * time.Second
+)
 
 func New(deps Dependencies) *Engine {
 	if deps.Clock == nil {
@@ -79,22 +120,83 @@ type wallClock struct{}
 
 func (wallClock) Now() time.Time { return time.Now() }
 
-type entry struct {
-	Provider
-	source int
-	match  func(hookwire.Invocation) bool
+// selection is which of the gates and rules a dispatch puts an invocation to.
+type selection struct{ builtins, rules, observe, report bool }
+
+// Run refreshes the rules, puts in to the built-in gates and the gate rules that match it, in order, and hands it to
+// the observe rules.
+func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
+	if e == nil {
+		return passed(), nil
+	}
+	e.Refresh()
+	return e.dispatch(ctx, in, valid, selection{builtins: true, rules: true, observe: true})
 }
 
-func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
-	out := Result{Decision: hookwire.Decision{Action: hookwire.Pass}}
+// Report is Run for an event that has happened: what its rules decide about it is not acted on.
+func (e *Engine) Report(ctx context.Context, in hookwire.Invocation) {
 	if e == nil {
-		return out, nil
+		return
 	}
+	e.Refresh()
+	if _, err := e.dispatch(ctx, in, nil, selection{builtins: true, rules: true, observe: true, report: true}); err != nil {
+		e.deps.Logf("hooks: %s: %v", in.Event, err)
+	}
+}
+
+// Rules is Run for the user rules alone, for a call whose built-in gates the caller runs apart.
+func (e *Engine) Rules(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
+	if e == nil {
+		return passed(), nil
+	}
+	e.Refresh()
+	return e.dispatch(ctx, in, valid, selection{rules: true, observe: true})
+}
+
+// Gate puts in to the built-in gates and the gate rules as compiled: it reads no file and hands nothing to observe
+// rules.
+func (e *Engine) Gate(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
+	if e == nil {
+		return passed(), nil
+	}
+	return e.dispatch(ctx, in, valid, selection{builtins: true, rules: true})
+}
+
+// Builtins puts in to the host's built-in gates only, for a call whose user rules another part runs.
+func (e *Engine) Builtins(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
+	if e == nil {
+		return passed(), nil
+	}
+	return e.dispatch(ctx, in, valid, selection{builtins: true})
+}
+
+func passed() Result { return Result{Decision: hookwire.Decision{Action: hookwire.Pass}} }
+
+func (e *Engine) prepare(in *hookwire.Invocation) {
 	in.Timestamp = e.deps.Clock.Now().UTC()
 	in.SchemaVersion = hookwire.SchemaVersion
 	if in.InvocationID == "" {
 		in.InvocationID = "hk_" + rand.Text()
 	}
+}
+
+func (e *Engine) dispatch(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool, sel selection) (out Result, err error) {
+	out = passed()
+	e.prepare(&in)
+	e.turns.note(in)
+	var list []*rule
+	for _, p := range e.deps.Providers {
+		if sel.builtins && p.Event == in.Event {
+			list = append(list, &rule{cfg: hookwire.RuleConfig{ID: p.ID}, builtin: p.Evaluate, order: fromBuiltin, priority: p.Priority})
+		}
+	}
+	if sel.rules {
+		if err := e.Unread(); err != nil {
+			return out, err
+		}
+		list = append(list, e.userRules(ctx, e.snapshot(), in)...)
+	}
+	sortRules(list)
 	if e.deps.Emit != nil {
 		defer func() {
 			if len(out.EmitMessages) > 0 {
@@ -102,30 +204,391 @@ func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(jso
 			}
 		}()
 	}
-	entries := e.entries(ctx, in, valid)
-	for _, entry := range entries {
-		if entry.match != nil && !entry.match(in) {
+	out, err = e.gate(ctx, &in, list, valid, !sel.report)
+	if sel.observe {
+		e.observe(in, list)
+	}
+	return out, err
+}
+
+// userRules are the rules of in's event: the home's files, the host's, the store's and, on a node, the workspace's.
+func (e *Engine) userRules(ctx context.Context, s *snapshot, in hookwire.Invocation) []*rule {
+	var out []*rule
+	add := func(rules []*rule) {
+		for _, r := range rules {
+			if r.cfg.Event == in.Event {
+				out = append(out, r)
+			}
+		}
+	}
+	add(s.files.rules)
+	if e.deps.Rules != nil {
+		add(e.compileAll(e.deps.Rules(ctx, in), fromManager))
+	}
+	add(s.store.rules)
+	if in.Plane == hookwire.Node && in.Session.RepoRoot != "" {
+		root := in.Session.RepoRoot
+		trusted := slices.Contains(s.files.trusted, root)
+		for _, r := range e.workspaceRules(root) {
+			switch {
+			case r.cfg.Event != in.Event:
+			case !trusted && r.executes():
+				e.deps.Logf("hooks: skipped executable workspace hook %q in an untrusted workspace", r.cfg.ID)
+			default:
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+func sortRules(list []*rule) {
+	slices.SortStableFunc(list, func(a, b *rule) int {
+		if a.priority != b.priority {
+			if a.priority < b.priority {
+				return -1
+			}
+			return 1
+		}
+		return a.order - b.order
+	})
+}
+
+// gate runs the gates of list one after another; counted: a stop they keep going counts toward the turn's limit.
+func (e *Engine) gate(ctx context.Context, in *hookwire.Invocation, list []*rule, valid func(json.RawMessage) bool, counted bool) (Result, error) {
+	out := passed()
+	chain, cancel := context.WithTimeout(ctx, chainTimeout)
+	defer cancel()
+	var payload *matchPayload
+	for _, r := range list {
+		if r.observes() {
 			continue
 		}
-		d, err := entry.Evaluate(ctx, in)
-		if err != nil {
-			return out, err
+		if r.match != nil {
+			if payload == nil {
+				p := decodePayload(in.Payload)
+				payload = &p
+			}
+			if !r.match(in.Session, *payload) {
+				continue
+			}
+		}
+		var d hookwire.Decision
+		if r.builtin != nil {
+			var err error
+			if d, err = r.builtin(ctx, *in); err != nil {
+				return out, err
+			}
+		} else {
+			d = e.decide(chain, ctx, r, *in, valid)
 		}
 		out.EmitMessages = append(out.EmitMessages, d.EmitMessages...)
 		if d.Action == hookwire.Deny {
 			d.EmitMessages = out.EmitMessages
-			out = Result{Decision: d, RuleID: entry.ID}
+			out = Result{Decision: d, RuleID: r.cfg.ID}
 			break
 		}
 		if len(d.TransformPayload) != 0 {
-			in.Payload, out.TransformPayload = d.TransformPayload, d.TransformPayload
+			in.Payload, out.TransformPayload, payload = d.TransformPayload, d.TransformPayload, nil
 		}
 		out.InjectContext = append(out.InjectContext, d.InjectContext...)
 		if rank(d.Action) > rank(out.Action) {
-			out.Action, out.Reason, out.RuleID = d.Action, d.Reason, entry.ID
+			out.Action, out.Reason, out.RuleID = d.Action, d.Reason, r.cfg.ID
 		}
 	}
+	// A denied stop keeps the turn going as a continue_turn does, so both are counted.
+	if counted && in.Event == hookwire.TurnEnd && (out.Action == hookwire.ContinueTurn || out.Action == hookwire.Deny) &&
+		!e.turns.keep(in.Session.SessionID) {
+		out.Stopped, out.Action, out.Reason = out.RuleID, hookwire.Pass, ""
+	}
 	return out, nil
+}
+
+// decide runs a user rule's handler: its failure is weighed by its failure policy and counted by the breaker.
+func (e *Engine) decide(chain, caller context.Context, r *rule, in hookwire.Invocation, valid func(json.RawMessage) bool) hookwire.Decision {
+	if why := e.paused(r); why != "" {
+		return PausedDecision(in.Event, r.cfg, why)
+	}
+	if chain.Err() != nil && r.cfg.Handler.Type != hookwire.Declarative {
+		return failed(in.Event, r.cfg) // the rules before it took the chain's time: none of its own
+	}
+	d, err := e.invoke(chain, r.cfg.Handler, in)
+	if err == nil {
+		err = validateDecision(in.Event, d)
+	}
+	if err == nil && len(d.TransformPayload) != 0 && (valid == nil || !valid(d.TransformPayload)) {
+		err = errors.New("hook returned an invalid payload transformation")
+	}
+	if err == nil {
+		e.breaker.succeeded(r.key)
+		return d
+	}
+	e.deps.Logf("hooks: %s failed: %v", r.cfg.ID, err)
+	if caller.Err() == nil && chain.Err() == nil {
+		e.count(r, err)
+	}
+	return failed(in.Event, r.cfg)
+}
+
+func (e *Engine) paused(r *rule) string {
+	if r.tripped != "" {
+		return r.tripped
+	}
+	return e.breaker.why(r.key)
+}
+
+func (e *Engine) count(r *rule, err error) {
+	why := e.breaker.failed(r.key, r.cfg.ID, e.deps.Clock.Now(), err)
+	if why == "" {
+		return
+	}
+	e.deps.Logf("hooks: %s paused: %s", r.cfg.ID, why)
+	if r.revision > 0 && e.deps.Tripped != nil && e.deps.Tripped(r.cfg.ID, r.revision, why) {
+		e.breaker.keep(r.key)
+	}
+}
+
+// Unread is why the store's rules are not known: it could not be read once. Gates then refuse.
+func (e *Engine) Unread() error {
+	if e == nil || e.deps.Store == nil {
+		return nil
+	}
+	if s := e.snapshot(); !s.store.read && s.store.err != nil {
+		return fmt.Errorf("the stored hooks could not be read: %w", s.store.err)
+	}
+	return nil
+}
+
+// Tripped are the rules the breaker paused in this process.
+func (e *Engine) Tripped() []Trip {
+	if e == nil {
+		return nil
+	}
+	return e.breaker.trips()
+}
+
+func failurePolicy(event hookwire.Event, policy hookwire.FailurePolicy) hookwire.FailurePolicy {
+	if policy != "" {
+		return policy
+	}
+	switch event {
+	case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned, hookwire.TaskReviewed:
+		return hookwire.FailClosed
+	}
+	return hookwire.FailOpen
+}
+
+// failed is what a rule that could not decide decides.
+func failed(event hookwire.Event, cfg hookwire.RuleConfig) hookwire.Decision {
+	switch failurePolicy(event, cfg.Handler.FailurePolicy) {
+	case hookwire.FailOpen:
+		return hookwire.Decision{Action: hookwire.Pass}
+	case hookwire.FailAskOwner:
+		return hookwire.Decision{Action: hookwire.AskOwner, Reason: cfg.ID}
+	default:
+		return hookwire.Decision{Action: hookwire.Deny, Reason: cfg.ID}
+	}
+}
+
+// PausedDecision is what a paused rule decides: nothing when it fails open, and what it fails to closed otherwise. A
+// trip never turns a closed gate open.
+func PausedDecision(event hookwire.Event, cfg hookwire.RuleConfig, why string) hookwire.Decision {
+	reason := fmt.Sprintf("hook %s is paused: %s", cfg.ID, why)
+	switch failurePolicy(event, cfg.Handler.FailurePolicy) {
+	case hookwire.FailOpen:
+		return hookwire.Decision{Action: hookwire.Pass}
+	case hookwire.FailAskOwner:
+		return hookwire.Decision{Action: hookwire.AskOwner, Reason: reason}
+	default:
+		return hookwire.Decision{Action: hookwire.Deny, Reason: reason +
+			". It fails closed: what it matches is refused until the owner pauses it or it is fixed."}
+	}
+}
+
+// observe hands in to each observe rule that matches it, on the observe workers.
+func (e *Engine) observe(in hookwire.Invocation, list []*rule) {
+	var payload *matchPayload
+	for _, r := range list {
+		if !r.observes() {
+			continue
+		}
+		if r.match != nil {
+			if payload == nil {
+				p := decodePayload(in.Payload)
+				payload = &p
+			}
+			if !r.match(in.Session, *payload) {
+				continue
+			}
+		}
+		if e.paused(r) != "" {
+			continue
+		}
+		if ok, dropped := e.watch.put(func() { e.watched(r, in) }); !ok && (dropped == 1 || dropped%100 == 0) {
+			e.deps.Logf("hooks: the observe queue is full: %d runs dropped, the last %s for %s", dropped, in.Event, r.cfg.ID)
+		}
+	}
+}
+
+// watched runs one observe rule. It always fails open and only its messages reach anyone.
+func (e *Engine) watched(r *rule, in hookwire.Invocation) {
+	if e.paused(r) != "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), chainTimeout)
+	defer cancel()
+	d, err := e.invoke(ctx, r.cfg.Handler, in)
+	if err == nil {
+		err = validateDecision(in.Event, d)
+	}
+	if err != nil {
+		e.deps.Logf("hooks: %s failed: %v", r.cfg.ID, err)
+		e.count(r, err)
+		return
+	}
+	e.breaker.succeeded(r.key)
+	if len(d.EmitMessages) > 0 && e.deps.Emit != nil {
+		e.deps.Emit(ctx, in, d.EmitMessages)
+	}
+}
+
+// Watch hands in to the observe rules only, for a call no user gate may hold back.
+func (e *Engine) Watch(in hookwire.Invocation) {
+	if e == nil {
+		return
+	}
+	e.Refresh()
+	e.prepare(&in)
+	list := e.userRules(context.Background(), e.snapshot(), in)
+	sortRules(list)
+	e.observe(in, list)
+}
+
+// Snapshot is the file and store rules as compiled, for a view of them.
+func (e *Engine) Snapshot() []hookwire.RuleConfig {
+	s := e.snapshot()
+	var out []hookwire.RuleConfig
+	for _, r := range slices.Concat(s.files.rules, s.store.rules) {
+		out = append(out, r.cfg)
+	}
+	return out
+}
+
+// Match are the compiled rules and the host's that apply to in, in the order they run. It reads no file.
+func (e *Engine) Match(in hookwire.Invocation) []hookwire.RuleConfig {
+	return e.matched(in, func(*rule) bool { return true })
+}
+
+// MatchObserve are the observe rules among them that run now.
+func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
+	return e.matched(in, func(r *rule) bool { return r.observes() && e.paused(r) == "" })
+}
+
+func (e *Engine) matched(in hookwire.Invocation, keep func(*rule) bool) []hookwire.RuleConfig {
+	if e == nil {
+		return nil
+	}
+	list := e.userRules(context.Background(), e.snapshot(), in)
+	sortRules(list)
+	payload := decodePayload(in.Payload)
+	var out []hookwire.RuleConfig
+	for _, r := range list {
+		if keep(r) && (r.match == nil || r.match(in.Session, payload)) {
+			out = append(out, r.cfg)
+		}
+	}
+	return out
+}
+
+// Execute runs rule's handler once for in and returns its answer, or its error as it is: no failure policy and no
+// breaker, for a host that retries and counts its own.
+func (e *Engine) Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error) {
+	e.prepare(&in)
+	d, err := e.invoke(ctx, rule.Handler, in)
+	if err == nil {
+		err = validateDecision(in.Event, d)
+	}
+	return d, err
+}
+
+// Outcome is what a rule would do with an invocation, as a dry run says it: a declarative rule's decision, or the
+// handler that would run.
+type Outcome struct {
+	RuleID       string               `json:"rule_id"`
+	Mode         hookwire.Mode        `json:"mode"`
+	Action       hookwire.Action      `json:"action,omitempty"`
+	Reason       string               `json:"reason,omitempty"`
+	WouldExecute hookwire.HandlerType `json:"would_execute_handler,omitempty"`
+	Paused       string               `json:"paused,omitempty"`
+}
+
+// Preview is what in would meet with stored in place of the store's rules: matched in order, nothing run.
+func (e *Engine) Preview(in hookwire.Invocation, stored []Stored) []Outcome {
+	e.Refresh()
+	s := *e.snapshot()
+	s.store = storeSet{read: true, rules: e.compileStored(stored)}
+	list := e.userRules(context.Background(), &s, in)
+	sortRules(list)
+	payload := decodePayload(in.Payload)
+	var out []Outcome
+	denied := false
+	for _, r := range list {
+		if r.match != nil && !r.match(in.Session, payload) || denied && !r.observes() {
+			continue
+		}
+		o := Outcome{RuleID: r.cfg.ID, Mode: hookwire.ModeGate, Paused: e.paused(r)}
+		if r.observes() {
+			o.Mode = hookwire.ModeObserve
+		}
+		if h := r.cfg.Handler; h.Type != hookwire.Declarative {
+			o.WouldExecute = h.Type
+		} else if !r.observes() {
+			o.Action, o.Reason = h.Action, h.Reason
+			denied = h.Action == hookwire.Deny
+			if len(h.TransformPayload) != 0 {
+				in.Payload = h.TransformPayload
+				payload = decodePayload(in.Payload)
+			}
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// turns counts how often hooks kept each session's current turn going.
+type turns struct {
+	mu   sync.Mutex
+	kept map[string]int
+}
+
+// note starts a session's count again with a new turn: an input of its owner's, or a stop no hook asked for.
+func (t *turns) note(in hookwire.Invocation) {
+	switch in.Event {
+	case hookwire.UserInputSubmit, hookwire.SessionStart:
+	case hookwire.TurnEnd:
+		var p struct {
+			Active *bool `json:"stop_hook_active"`
+		}
+		if json.Unmarshal(in.Payload, &p) != nil || p.Active == nil || *p.Active {
+			return
+		}
+	default:
+		return
+	}
+	t.mu.Lock()
+	delete(t.kept, in.Session.SessionID)
+	t.mu.Unlock()
+}
+
+// keep counts one more continuation of the session's turn, false past the limit.
+func (t *turns) keep(session string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.kept == nil || len(t.kept) >= 4096 {
+		t.kept = map[string]int{}
+	}
+	t.kept[session]++
+	return t.kept[session] <= hookwire.ContinueLimit
 }
 
 func rank(action hookwire.Action) int {
@@ -145,104 +608,15 @@ func rank(action hookwire.Action) int {
 	}
 }
 
-func (e *Engine) entries(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) []entry {
-	var entries []entry
-	for _, provider := range e.deps.Providers {
-		if provider.Event == in.Event {
-			entries = append(entries, entry{Provider: provider})
-		}
-	}
-	global, trusted := e.globalRules()
-	add := func(rules []hookwire.RuleConfig, source int, trusted bool) {
-		for _, rule := range rules {
-			if rule.Event != in.Event {
-				continue
-			}
-			if rule.Handler.Type == hookwire.HTTP && rule.Handler.SecretRef != "" && !signs(e.deps.HTTP) {
-				e.deps.Logf("hooks: rejected %q: nothing here resolves its secret_ref", rule.ID)
-				continue
-			}
-			if !trusted && (rule.Handler.Type != hookwire.Declarative || len(rule.Handler.TransformPayload) != 0) {
-				e.deps.Logf("hooks: skipped executable workspace hook %q in an untrusted workspace", rule.ID)
-				continue
-			}
-			match, err := compileMatcher(rule.Match)
-			if err != nil {
-				e.deps.Logf("hooks: invalid matcher for %q: %v", rule.ID, err)
-				continue
-			}
-			// Reserve the final priority for built-in execution gates that must see the final input.
-			priority := min(rule.Priority, math.MaxInt-1)
-			order := source
-			if rule.Handler.Type == hookwire.Extension {
-				order = 1
-			}
-			entries = append(entries, entry{Provider: Provider{ID: rule.ID, Event: rule.Event, Priority: priority,
-				Evaluate: func(ctx context.Context, in hookwire.Invocation) (hookwire.Decision, error) {
-					return e.evaluate(ctx, rule, in, valid), nil
-				}}, source: order, match: match})
-		}
-	}
-	add(global, 2, true)
-	if e.deps.Rules != nil {
-		add(e.deps.Rules(ctx, in), 1, true)
-	}
-	if in.Plane == hookwire.Node && in.Session.RepoRoot != "" {
-		root := in.Session.RepoRoot
-		add(e.workspaceRules(root), 3, slices.Contains(trusted, root))
-	}
-	slices.SortStableFunc(entries, func(a, b entry) int {
-		if a.Priority < b.Priority {
-			return -1
-		}
-		if a.Priority > b.Priority {
-			return 1
-		}
-		return a.source - b.source
-	})
-	return entries
-}
-
-func (e *Engine) evaluate(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation, valid func(json.RawMessage) bool) hookwire.Decision {
-	h := rule.Handler
-	d, err := e.invoke(ctx, h, in)
-	if err == nil {
-		err = validateDecision(in.Event, d)
-	}
-	if err == nil && len(d.TransformPayload) != 0 && (valid == nil || !valid(d.TransformPayload)) {
-		err = errors.New("hook returned an invalid payload transformation")
-	}
-	if err == nil {
-		return d
-	}
-	e.deps.Logf("hooks: %s failed: %v", rule.ID, err)
-	policy := h.FailurePolicy
-	if policy == "" {
-		policy = hookwire.FailOpen
-		switch in.Event {
-		case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned, hookwire.TaskReviewed:
-			policy = hookwire.FailClosed
-		}
-	}
-	switch policy {
-	case hookwire.FailOpen:
-		return hookwire.Decision{Action: hookwire.Pass}
-	case hookwire.FailAskOwner:
-		return hookwire.Decision{Action: hookwire.AskOwner, Reason: rule.ID}
-	default:
-		return hookwire.Decision{Action: hookwire.Deny, Reason: rule.ID}
-	}
-}
-
 func (e *Engine) invoke(ctx context.Context, h hookwire.HandlerConfig, in hookwire.Invocation) (hookwire.Decision, error) {
 	if h.Type == hookwire.Declarative {
 		return h.Decision, nil
 	}
-	ms := h.TimeoutMS
-	if ms <= 0 {
-		ms = 5000
+	timeout := defaultHandlerTimeout
+	if h.TimeoutMS > 0 {
+		timeout = min(time.Duration(h.TimeoutMS)*time.Millisecond, maxHandlerTimeout)
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(min(ms, 120000))*time.Millisecond)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	switch h.Type {
 	case hookwire.Command:
@@ -264,7 +638,7 @@ func (e *Engine) invoke(ctx context.Context, h hookwire.HandlerConfig, in hookwi
 			d.Action, d.TransformPayload = hookwire.Deny, nil
 			if d.Reason == "" {
 				line, _, _ := strings.Cut(strings.TrimSpace(string(result.Stderr)), "\n")
-				d.Reason = strings.ToValidUTF8(line[:min(len(line), 2048)], "")
+				d.Reason = clip(line, 256)
 			}
 			return d, nil
 		default:
@@ -282,6 +656,18 @@ func (e *Engine) invoke(ctx context.Context, h hookwire.HandlerConfig, in hookwi
 		}
 	}
 	return hookwire.Decision{}, fmt.Errorf("handler %q is unavailable", h.Type)
+}
+
+// clip keeps at most n runes of s, valid UTF-8.
+func clip(s string, n int) string {
+	s = strings.ToValidUTF8(s, "")
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 func response(ctx context.Context, raw []byte, err error) (hookwire.Decision, error) {

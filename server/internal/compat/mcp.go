@@ -79,6 +79,22 @@ func MCPCallToolName(name string) string {
 	return name
 }
 
+// PersonaTool is name without Persona's MCP prefix, and whether it had one: a Persona tool spelled for any CLI
+// (mcp__persona__<tool>, a plugin's mcp__plugin_persona…__<tool>, Antigravity's mcp_persona_<tool>, or the legacy
+// server's).
+func PersonaTool(name string) (string, bool) {
+	canonical := CanonicalMCPToolName(name)
+	rest, ok := strings.CutPrefix(canonical, "mcp__")
+	if !ok {
+		return name, false
+	}
+	i := strings.LastIndex(rest, "__")
+	if i <= 0 || !IsMCPServer(strings.TrimPrefix(rest[:i], "plugin_")) || rest[i+2:] == "" {
+		return name, false
+	}
+	return rest[i+2:], true
+}
+
 func CodexMCPAliases(args []string) []string {
 	out := append([]string(nil), args...)
 	for i := 0; i+1 < len(args); i++ {

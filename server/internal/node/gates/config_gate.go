@@ -19,7 +19,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/pathutil"
 )
 
-func (g *Gate) config(ctx context.Context, in hookwire.Invocation) (hookwire.Decision, error) {
+// Config is the gate over writes to what Persona reads again while it runs.
+func (g *Gate) Config(ctx context.Context, in hookwire.Invocation) (hookwire.Decision, error) {
 	pass := hookwire.Decision{Action: hookwire.Pass}
 	var tool hookwire.ToolPayload
 	_ = json.Unmarshal(in.Payload, &tool)
@@ -27,22 +28,23 @@ func (g *Gate) config(ctx context.Context, in hookwire.Invocation) (hookwire.Dec
 		return pass, nil
 	}
 	var input struct {
-		FilePath     string `json:"file_path"`
-		NotebookPath string `json:"notebook_path"`
-		Path         string `json:"path"` // write_file's spelling
+		FilePath     string   `json:"file_path"`
+		NotebookPath string   `json:"notebook_path"`
+		Path         string   `json:"path"`  // write_file's spelling
+		Paths        []string `json:"paths"` // one patch's files
 	}
 	_ = json.Unmarshal(tool.ToolInput, &input)
-	path := pathutil.Resolve(cmp.Or(input.FilePath, input.NotebookPath, input.Path), in.Session.Cwd, g.deps.Home)
-	if path == "" {
-		return pass, nil
-	}
 	fold := func(p string) string {
 		if p = written(p); g.deps.OS == "darwin" || g.deps.OS == "windows" { // their volumes usually take Hooks/ for hooks/
 			p = strings.ToLower(p)
 		}
 		return p
 	}
-	if !slices.ContainsFunc(g.deps.Guarded, func(guarded string) bool { return pathutil.Within(fold(guarded), fold(path)) }) {
+	guarded := func(file string) bool {
+		path := pathutil.Resolve(file, in.Session.Cwd, g.deps.Home)
+		return path != "" && slices.ContainsFunc(g.deps.Guarded, func(guarded string) bool { return pathutil.Within(fold(guarded), fold(path)) })
+	}
+	if !slices.ContainsFunc(append([]string{cmp.Or(input.FilePath, input.NotebookPath, input.Path)}, input.Paths...), guarded) {
 		return pass, nil
 	}
 	return hookwire.Decision{Action: hookwire.AskOwner, Reason: i18n.T(i18n.From(ctx), "node-configgate.writes_config")}, nil

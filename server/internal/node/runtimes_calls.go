@@ -659,7 +659,7 @@ func (n *Node) runtimeToolLifecycle(ctx context.Context, session, name string, a
 	tool := hookengine.Tool(name, "", args, nil)
 	in := hookwire.Invocation{InvocationID: identity.NewUUID(), Event: hookwire.PreToolCall, Session: n.hookSession(session, row.Agent, row.Cwd)}
 	in.Payload, _ = json.Marshal(tool)
-	decision, err := n.evaluateLifecycle(ctx, in, func(raw json.RawMessage) bool { return hookengine.ValidToolTransform(tool, raw) })
+	decision, err := n.lifecycleHooks.Gateway(ctx, name, in, func(raw json.RawMessage) bool { return hookwire.ValidToolTransform(tool, raw) })
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
@@ -680,7 +680,7 @@ func (n *Node) runtimeToolLifecycle(ctx context.Context, session, name string, a
 	tool.ToolResult, _ = json.Marshal(result)
 	in.Event, in.InvocationID = hookwire.PostToolCall, in.InvocationID+"-result"
 	in.Payload, _ = json.Marshal(tool)
-	after, _ := n.evaluateLifecycle(ctx, in, nil)
+	after, _ := n.lifecycleHooks.Gateway(ctx, name, in, nil)
 	for _, hint := range append(decision.InjectContext, after.InjectContext...) {
 		result.Content = append(result.Content, proto.TextResult(hint.Text, false).Content...)
 	}

@@ -1,0 +1,804 @@
+package bricks
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/pasteparse"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+const (
+	// HooksKey is persona_settings' key of the owner's stored lifecycle hooks.
+	HooksKey = "hooks"
+	// HooksFile is where export writes the stored hooks and import reads them, in Persona's home on the manager. It is
+	// no hooks file: nothing runs it until import takes it.
+	HooksFile  = "hooks.json"
+	hookRevert = "hk1."
+	// storeWait bounds a read or a write of the stored hooks made for no caller's context.
+	storeWait = 5 * time.Second
+)
+
+// HookStore keeps the rules, one brick each (db.DB).
+type HookStore interface {
+	ExtensionBricks(ctx context.Context, kind string) ([]db.ExtensionBrick, error)
+	CommitExtensionBrick(ctx context.Context, kind, id, body string, revision int64) (db.ExtensionBrick, error)
+	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (db.ExtensionBrick, error)
+	PromoteExtensionBrick(ctx context.Context, kind, id, cardID, digest string, revision int64) (db.ExtensionBrick, error)
+	DiscardExtensionBrick(ctx context.Context, kind, id, cardID string) error
+	DeleteExtensionBrick(ctx context.Context, kind, id string, revision int64) error
+	PauseExtensionBrick(ctx context.Context, kind, id, by, reason string, revision int64) (bool, error)
+	ResumeExtensionBrick(ctx context.Context, kind, id, by string) (bool, error)
+}
+
+// HookDependencies are what the stored hooks need of the manager.
+type HookDependencies struct {
+	Store func() HookStore // nil: no database
+	// Main: the call is the main conversation's own.
+	Main    func(context.Context, assistantwire.ToolCall) bool
+	Approve func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
+	// Preview matches an invocation against the manager's rules with these in place of the stored ones; nothing runs.
+	Preview  func(hookwire.Invocation, []eval.Stored) []eval.Outcome
+	Language func(context.Context) i18n.Lang
+	Home     string
+	Now      func() time.Time
+	Random   func() string
+	Logf     func(string, ...any)
+}
+
+// Hooks is persona_settings' hooks key and the store's rules the hook engine runs.
+type Hooks struct {
+	deps     HookDependencies
+	revision atomic.Uint64
+	mu       sync.Mutex
+	kept     []eval.Stored
+	keptAt   uint64
+	read     bool
+	cards    map[string]bool // the cards this process raised and can still apply
+}
+
+func NewHooks(deps HookDependencies) *Hooks { return &Hooks{deps: deps, cards: map[string]bool{}} }
+
+// Revision moves with every change of the stored rules.
+func (h *Hooks) Revision() uint64 { return h.revision.Load() }
+
+func (h *Hooks) moved() { h.revision.Add(1) }
+
+// Rules are the stored rules in force: approved, and not paused by the owner. One the breaker paused stays, marked, so a
+// closed gate keeps refusing.
+func (h *Hooks) Rules() ([]eval.Stored, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	revision := h.revision.Load()
+	if h.read && h.keptAt == revision {
+		return h.kept, nil
+	}
+	st := h.deps.Store()
+	if st == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeWait)
+	defer cancel()
+	rows, err := st.ExtensionBricks(ctx, db.BrickHook)
+	if err != nil {
+		return nil, err
+	}
+	var rules []eval.Stored
+	for _, b := range rows {
+		if !b.Approved() || b.Paused && b.PausedBy != "breaker" {
+			continue
+		}
+		rule, _, err := eval.DecodeRule(json.RawMessage(b.Body))
+		if err != nil {
+			h.deps.Logf("hooks: stored rule %q is off: %v", b.ID, err)
+			continue
+		}
+		s := eval.Stored{Rule: rule, Revision: b.Revision}
+		if b.Paused {
+			s.Tripped = b.PausedReason
+			if s.Tripped == "" {
+				s.Tripped = "the breaker paused it"
+			}
+		}
+		rules = append(rules, s)
+	}
+	h.kept, h.keptAt, h.read = rules, revision, true
+	return rules, nil
+}
+
+// Trip keeps a stored rule the breaker paused paused, while its definition is the one that failed, and says whether it
+// did.
+func (h *Hooks) Trip(id string, revision int64, why string) bool {
+	st := h.deps.Store()
+	if st == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeWait)
+	defer cancel()
+	changed, err := st.PauseExtensionBrick(ctx, db.BrickHook, id, "breaker", why, revision)
+	if err != nil {
+		h.deps.Logf("hooks: keep %s paused: %v", id, err)
+		return false
+	}
+	if changed {
+		h.moved()
+	}
+	return changed
+}
+
+func (h *Hooks) Key() string { return HooksKey }
+
+func (h *Hooks) Setting() assistantwire.Setting {
+	return assistantwire.Setting{Key: HooksKey, Title: "Lifecycle hooks", Actions: []string{"get", "set", "add", "remove", "revert", "import", "export"},
+		About: "rules run at lifecycle events: deny or ask about a tool call, run a command, post to a webhook",
+		Value: "one rule, or a hooks.json document (describe it first)"}
+}
+
+// Owns says whether a revert_token is one of the hooks'.
+func (h *Hooks) Owns(value json.RawMessage) bool {
+	var token string
+	return json.Unmarshal(value, &token) == nil && strings.HasPrefix(token, hookRevert)
+}
+
+type hookArgs struct {
+	Action string          `json:"action"`
+	Key    string          `json:"key"`
+	Value  json.RawMessage `json:"value"`
+	ID     string          `json:"id"`
+	DryRun bool            `json:"dry_run"`
+}
+
+// Tool is persona_settings for the hooks key, every action.
+func (h *Hooks) Tool(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage) proto.ToolResult {
+	var a hookArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return proto.TextResult(fmt.Sprintf("invalid arguments: %v", err), true)
+	}
+	if a.Key != "" && a.Key != HooksKey {
+		return proto.TextResult("that revert_token is hooks'", true)
+	}
+	writes := slices.Contains([]string{"set", "add", "remove", "revert", "import"}, a.Action)
+	if (writes && !a.DryRun || a.Action == "export") && !h.deps.Main(ctx, call) {
+		return proto.TextResult("only the main conversation may change the hooks or export them", true)
+	}
+	var text string
+	var err error
+	switch a.Action {
+	case "", "list":
+		text, err = h.list(ctx)
+	case "describe":
+		text = prompts.SettingsHooks()
+	case "get":
+		text, err = h.get(ctx, idOf(a))
+	case "set", "add":
+		var doc hookDocument
+		if doc, err = readDocument(a.Value); err == nil {
+			text, err = h.change(ctx, call, doc.changes(), a.Action == "add", a.DryRun, doc.Invocation)
+		}
+	case "remove":
+		id := idOf(a)
+		if id == "" {
+			err = errors.New("remove takes the rule's id")
+			break
+		}
+		text, err = h.change(ctx, call, []hookChange{{id: id}}, false, a.DryRun, nil)
+	case "revert":
+		var changes []hookChange
+		if changes, err = revertedHooks(a.Value); err == nil {
+			text, err = h.change(ctx, call, changes, false, a.DryRun, nil)
+		}
+	case "import":
+		var doc hookDocument
+		if doc, err = h.readFile(); err == nil {
+			text, err = h.change(ctx, call, doc.changes(), false, a.DryRun, nil)
+		}
+	case "export":
+		text, err = h.export(ctx)
+	default:
+		err = errors.New("hooks takes list, describe, get, set, add, remove, revert, import and export")
+	}
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true)
+	}
+	return proto.TextResult(text, false)
+}
+
+func idOf(a hookArgs) string {
+	if a.ID != "" {
+		return a.ID
+	}
+	var id string
+	if json.Unmarshal(a.Value, &id) == nil {
+		return id
+	}
+	var object struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(a.Value, &object)
+	return object.ID
+}
+
+// hookDocument is a hooks.json document; Invocation is a dry run's synthetic one.
+type hookDocument struct {
+	Version    int               `json:"version"`
+	Hooks      []json.RawMessage `json:"hooks"`
+	Invocation *hookInvocation   `json:"invocation,omitempty"`
+}
+
+type hookInvocation struct {
+	Event   hookwire.Event          `json:"event"`
+	Session hookwire.SessionContext `json:"session"`
+	Payload json.RawMessage         `json:"payload"`
+}
+
+// readDocument takes one rule, or a document of rules.
+func readDocument(value json.RawMessage) (hookDocument, error) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(value, &keys); err != nil {
+		return hookDocument{}, errors.New("hooks take one rule or a document of rules: describe the key")
+	}
+	if _, document := keys["hooks"]; !document {
+		if _, invocation := keys["invocation"]; !invocation {
+			return hookDocument{Version: 1, Hooks: []json.RawMessage{value}}, nil
+		}
+	}
+	var doc hookDocument
+	d := json.NewDecoder(bytes.NewReader(value))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&doc); err != nil {
+		return doc, err
+	}
+	if doc.Version != 1 {
+		return doc, errors.New(`a document of rules has "version": 1`)
+	}
+	return doc, nil
+}
+
+// hookChange is what a write asks of one rule: rule nil removes id.
+type hookChange struct {
+	id   string
+	raw  json.RawMessage
+	rule *hookwire.RuleConfig
+}
+
+func (d hookDocument) changes() []hookChange {
+	out := make([]hookChange, len(d.Hooks))
+	for i, raw := range d.Hooks {
+		out[i] = hookChange{raw: raw}
+	}
+	return out
+}
+
+// check reads every rule of a change strictly, each once.
+func check(changes []hookChange) error {
+	seen := map[string]bool{}
+	for i, c := range changes {
+		if c.raw != nil {
+			rule, err := eval.CheckRule(c.raw)
+			if err != nil {
+				return err
+			}
+			if err := noSecrets(rule); err != nil {
+				return err
+			}
+			changes[i].id, changes[i].rule = rule.ID, &rule
+		}
+		if seen[changes[i].id] {
+			return fmt.Errorf("%s: a document holds each id once", changes[i].id)
+		}
+		seen[changes[i].id] = true
+	}
+	return nil
+}
+
+// noSecrets refuses a secret written into a rule: it would be kept and shown as written.
+func noSecrets(rule hookwire.RuleConfig) error {
+	refused := fmt.Errorf("%s: a secret does not belong in a rule: keep it where the command reads it", rule.ID)
+	args := rule.Handler.Command
+	for i, arg := range args {
+		if pasteparse.SecretValue(arg) {
+			return refused
+		}
+		name, value, joined := strings.Cut(arg, "=")
+		if !strings.HasPrefix(name, "-") || !slices.ContainsFunc(pasteparse.NameWords(strings.TrimLeft(name, "-")),
+			func(w string) bool { return slices.Contains(pasteparse.OptionWords, w) }) {
+			continue
+		}
+		if !joined && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if value != "" && !strings.HasPrefix(value, "$") && !strings.HasPrefix(value, "op://") && !strings.HasPrefix(value, "-") {
+			return refused
+		}
+	}
+	if at, err := url.Parse(rule.Handler.URL); err == nil {
+		for name, values := range at.Query() {
+			if pasteparse.HoldsSecretWord(name) || slices.ContainsFunc(values, pasteparse.SecretValue) {
+				return refused
+			}
+		}
+	}
+	return nil
+}
+
+// stored is the rules' bricks by id.
+func (h *Hooks) stored(ctx context.Context) (HookStore, map[string]db.ExtensionBrick, error) {
+	st := h.deps.Store()
+	if st == nil {
+		return nil, nil, errors.New("no database on this manager")
+	}
+	rows, err := st.ExtensionBricks(ctx, db.BrickHook)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make(map[string]db.ExtensionBrick, len(rows))
+	for _, b := range rows {
+		out[b.ID] = b
+	}
+	return st, out, nil
+}
+
+// approved is the rule a brick holds in force or paused, nil when it has none approved.
+func approved(b db.ExtensionBrick) *hookwire.RuleConfig {
+	if !b.Approved() {
+		return nil
+	}
+	rule, _, err := eval.DecodeRule(json.RawMessage(b.Body))
+	if err != nil {
+		return nil
+	}
+	return &rule
+}
+
+func body(rule *hookwire.RuleConfig) string {
+	b, _ := json.Marshal(rule)
+	return string(b)
+}
+
+// change applies changes, or with dryRun only says what applying them would do and, with an invocation, what would
+// match it. A change that only narrows is saved at once; what needs the owner waits together on one card.
+func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes []hookChange, adding, dryRun bool,
+	invocation *hookInvocation) (string, error) {
+	if len(changes) == 0 && invocation == nil {
+		return "", errors.New("there is no rule in that")
+	}
+	if err := check(changes); err != nil {
+		return "", err
+	}
+	st, bricks, err := h.stored(ctx)
+	if err != nil {
+		return "", err
+	}
+	r := hookReport{Key: HooksKey, DryRun: dryRun}
+	var narrowing, expanding []pendingRule
+	for _, c := range changes {
+		b, found := bricks[c.id]
+		prior := approved(b)
+		switch {
+		case adding && found && c.rule != nil:
+			return "", fmt.Errorf("%s is there already: set changes it", c.id)
+		case c.rule == nil && !found:
+			return "", fmt.Errorf("there is no stored rule %q", c.id)
+		case c.rule != nil && prior != nil && body(c.rule) == body(prior):
+			if b.Paused && b.PausedBy == "breaker" {
+				r.Resumed = append(r.Resumed, c.id)
+				narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, resume: true})
+			} else if b.PendingDigest != "" {
+				narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, withdraw: true})
+				r.Withdrawn = append(r.Withdrawn, c.id)
+			}
+			continue
+		}
+		p := pendingRule{hookChange: c, brick: b, prior: prior, why: whyExpands(prior, c.rule)}
+		if len(p.why) == 0 {
+			narrowing = append(narrowing, p)
+		} else {
+			expanding = append(expanding, p)
+			for _, why := range p.why {
+				r.Reasons = append(r.Reasons, hookReason{ID: c.id, Why: why})
+			}
+		}
+	}
+	if dryRun {
+		widens := len(expanding) > 0
+		r.RequiresApproval = &widens
+		if invocation != nil {
+			if h.deps.Preview == nil {
+				return "", errors.New("this manager cannot try the rules")
+			}
+			matches := h.deps.Preview(hookwire.Invocation{Event: invocation.Event, Session: invocation.Session, Payload: invocation.Payload},
+				h.after(bricks, changes))
+			r.Matches = &matches
+			r.Note = "matched against the manager's rules; a computer's own hooks files are not read, and nothing ran"
+		}
+		return receiptHooks(r), nil
+	}
+	if len(narrowing) == 0 && len(expanding) == 0 {
+		r.Unchanged = true
+		return receiptHooks(r), nil
+	}
+	back := revertHooks(append(slices.Clone(narrowing), expanding...))
+	for _, p := range narrowing {
+		if err := h.apply(ctx, st, p); err != nil {
+			return "", err
+		}
+		if p.rule == nil {
+			r.Removed = append(r.Removed, p.id)
+		} else if !p.resume && !p.withdraw {
+			r.Saved = append(r.Saved, p.id)
+		}
+	}
+	if len(narrowing) > 0 {
+		h.moved()
+		r.RevertToken, r.Applies = back, "at once"
+	}
+	if len(expanding) == 0 {
+		return receiptHooks(r), nil
+	}
+	text, err := h.ask(ctx, call, st, expanding, r, back)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+func (h *Hooks) apply(ctx context.Context, st HookStore, p pendingRule) error {
+	var err error
+	switch {
+	case p.resume:
+		_, err = st.ResumeExtensionBrick(ctx, db.BrickHook, p.id, "breaker")
+	case p.withdraw:
+		err = st.DiscardExtensionBrick(ctx, db.BrickHook, p.id, "")
+	case p.rule == nil:
+		err = st.DeleteExtensionBrick(ctx, db.BrickHook, p.id, p.brick.Revision)
+	default:
+		_, err = st.CommitExtensionBrick(ctx, db.BrickHook, p.id, body(p.rule), p.brick.Revision)
+	}
+	if errors.Is(err, db.ErrBrickChanged) {
+		return fmt.Errorf("%s changed meanwhile: get it and set it again", p.id)
+	}
+	return err
+}
+
+// after are the rules as they would be once changes applied, for a dry run's matching.
+func (h *Hooks) after(bricks map[string]db.ExtensionBrick, changes []hookChange) []eval.Stored {
+	rules := map[string]eval.Stored{}
+	for id, b := range bricks {
+		if rule := approved(b); rule != nil && (!b.Paused || b.PausedBy == "breaker") {
+			s := eval.Stored{Rule: *rule, Revision: b.Revision}
+			if b.Paused {
+				s.Tripped = b.PausedReason
+			}
+			rules[id] = s
+		}
+	}
+	for _, c := range changes {
+		if c.rule == nil {
+			delete(rules, c.id)
+		} else {
+			rules[c.id] = eval.Stored{Rule: *c.rule}
+		}
+	}
+	var out []eval.Stored
+	for _, id := range slices.Sorted(maps.Keys(rules)) {
+		out = append(out, rules[id])
+	}
+	return out
+}
+
+// ask keeps each widening change beside what is in force and raises one card for them all: each takes effect only when
+// the owner allows that very definition over the one it was compared with.
+func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookStore, expanding []pendingRule, r hookReport,
+	back string) (string, error) {
+	card := "ix_" + h.deps.Random()
+	var pins []string
+	for _, p := range expanding {
+		if p.rule == nil {
+			pins = append(pins, "remove "+p.id+" at "+p.brick.Digest)
+		} else {
+			pins = append(pins, p.id+" "+db.BrickDigest(body(p.rule)))
+		}
+	}
+	digest := db.BrickDigest(strings.Join(pins, "\n"))
+	h.hold(card)
+	discard := func(ctx context.Context) {
+		h.release(card)
+		for _, p := range expanding {
+			if p.rule != nil {
+				if err := st.DiscardExtensionBrick(ctx, db.BrickHook, p.id, card); err != nil {
+					h.deps.Logf("hooks: drop the change of card %s: %v", card, err)
+				}
+			}
+		}
+	}
+	for _, p := range expanding {
+		if p.rule == nil {
+			continue
+		}
+		if _, err := st.StageExtensionBrick(ctx, db.BrickHook, p.id, body(p.rule), card, p.brick.Revision); err != nil {
+			discard(context.WithoutCancel(ctx))
+			if errors.Is(err, db.ErrBrickChanged) {
+				return "", fmt.Errorf("%s changed meanwhile: get it and set it again", p.id)
+			}
+			return "", err
+		}
+	}
+	op := approvalops.Operation{NativeOnly: true, Replacement: HooksKey,
+		Denied:     "The owner declined: those hooks are unchanged.",
+		Unanswered: "The owner did not answer: those hooks are unchanged.",
+		Apply: func(ctx context.Context, answer proto.Resolution) (string, error) {
+			if !answer.UserAllowed() {
+				return "", approvalops.ErrStale
+			}
+			out := r
+			out.RevertToken, out.Applies = back, "at once"
+			for _, p := range expanding {
+				var err error
+				if p.rule == nil {
+					err = st.DeleteExtensionBrick(ctx, db.BrickHook, p.id, p.brick.Revision)
+					out.Removed = append(out.Removed, p.id)
+				} else {
+					_, err = st.PromoteExtensionBrick(ctx, db.BrickHook, p.id, card, db.BrickDigest(body(p.rule)), p.brick.Revision)
+					out.Saved = append(out.Saved, p.id)
+				}
+				if errors.Is(err, db.ErrBrickChanged) {
+					h.moved()
+					return "", fmt.Errorf("%w: %s changed after this card was made", approvalops.ErrStale, p.id)
+				}
+				if err != nil {
+					h.moved()
+					return "", err
+				}
+			}
+			h.moved()
+			h.release(card)
+			return "The owner allowed it.\n" + receiptHooks(out), nil
+		},
+		Discard: func(ctx context.Context, _ string) { discard(ctx) },
+	}
+	out, err := h.deps.Approve(ctx, h.card(ctx, call, card, digest, expanding), op)
+	if err != nil {
+		discard(context.WithoutCancel(ctx))
+		return "", fmt.Errorf("the change needs the owner's card, which was not raised: %w", err)
+	}
+	if len(r.Saved)+len(r.Removed)+len(r.Resumed) > 0 {
+		r.Reasons = nil
+		return receiptHooks(r) + "\n" + out.Text, nil
+	}
+	return out.Text, nil
+}
+
+func (h *Hooks) hold(card string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cards[card] = true
+}
+
+func (h *Hooks) release(card string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.cards, card)
+}
+
+func (h *Hooks) held(card string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cards[card]
+}
+
+type hookRow struct {
+	ID       string               `json:"id"`
+	Event    hookwire.Event       `json:"event,omitempty"`
+	State    string               `json:"activation_state"`
+	Paused   string               `json:"paused_by,omitempty"`
+	Reason   string               `json:"paused_reason,omitempty"`
+	Revision int64                `json:"revision,omitempty"`
+	Title    string               `json:"title,omitempty"`
+	Mode     hookwire.Mode        `json:"mode,omitempty"`
+	Handler  hookwire.HandlerType `json:"handler,omitempty"`
+	Off      bool                 `json:"disabled,omitempty"`
+	Rule     json.RawMessage      `json:"rule,omitempty"`
+	Pending  json.RawMessage      `json:"pending,omitempty"`
+}
+
+func (h *Hooks) row(b db.ExtensionBrick) hookRow {
+	row := hookRow{ID: b.ID, State: b.State(h.held(b.PendingCardID)), Revision: b.Revision}
+	if b.Paused {
+		row.Paused, row.Reason = b.PausedBy, b.PausedReason
+	}
+	text := b.Body
+	if text == "" {
+		text = b.PendingBody
+	}
+	if rule, _, err := eval.DecodeRule(json.RawMessage(text)); err == nil {
+		row.Event, row.Mode, row.Handler, row.Off = rule.Event, rule.Mode, rule.Handler.Type, rule.Off()
+		if rule.Meta != nil {
+			row.Title = rule.Meta.Title
+		}
+	}
+	return row
+}
+
+func (h *Hooks) list(ctx context.Context) (string, error) {
+	_, bricks, err := h.stored(ctx)
+	if err != nil {
+		return "", err
+	}
+	rows := []hookRow{}
+	for _, id := range slices.Sorted(maps.Keys(bricks)) {
+		rows = append(rows, h.row(bricks[id]))
+	}
+	return marshal(map[string]any{"hooks": rows}), nil
+}
+
+func (h *Hooks) get(ctx context.Context, id string) (string, error) {
+	_, bricks, err := h.stored(ctx)
+	if err != nil {
+		return "", err
+	}
+	full := func(b db.ExtensionBrick) hookRow {
+		row := h.row(b)
+		if b.Body != "" {
+			row.Rule = json.RawMessage(b.Body)
+		}
+		if b.PendingBody != "" {
+			row.Pending = json.RawMessage(b.PendingBody)
+		}
+		return row
+	}
+	if id != "" {
+		b, found := bricks[id]
+		if !found {
+			return "", fmt.Errorf("there is no stored rule %q", id)
+		}
+		return marshal(full(b)), nil
+	}
+	rows := []hookRow{}
+	for _, id := range slices.Sorted(maps.Keys(bricks)) {
+		rows = append(rows, full(bricks[id]))
+	}
+	return marshal(map[string]any{"version": 1, "hooks": rows}), nil
+}
+
+func (h *Hooks) path() (string, error) {
+	if h.deps.Home == "" {
+		return "", errors.New("no Persona home on this manager")
+	}
+	return filepath.Join(h.deps.Home, HooksFile), nil
+}
+
+func (h *Hooks) readFile() (hookDocument, error) {
+	path, err := h.path()
+	if err != nil {
+		return hookDocument{}, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return hookDocument{}, fmt.Errorf("import: %w", err)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 256<<10+1))
+	if err == nil && len(raw) > 256<<10 {
+		err = errors.New(HooksFile + " is too large")
+	}
+	if err != nil {
+		return hookDocument{}, fmt.Errorf("import: %w", err)
+	}
+	doc, err := readDocument(raw)
+	if err != nil {
+		return doc, fmt.Errorf("import: %w", err)
+	}
+	return doc, nil
+}
+
+// export writes the approved rules to the file import reads. A different file already there is left alone.
+func (h *Hooks) export(ctx context.Context) (string, error) {
+	path, err := h.path()
+	if err != nil {
+		return "", err
+	}
+	_, bricks, err := h.stored(ctx)
+	if err != nil {
+		return "", err
+	}
+	rules := []json.RawMessage{}
+	for _, id := range slices.Sorted(maps.Keys(bricks)) {
+		if b := bricks[id]; b.Approved() {
+			rules = append(rules, json.RawMessage(b.Body))
+		}
+	}
+	doc, err := json.MarshalIndent(hookDocument{Version: 1, Hooks: rules}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	doc = append(doc, '\n')
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil && !bytes.Equal(old, doc):
+		return "A different " + HooksFile + " is there and was left as it is.\n" + string(doc), nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, doc, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return "Wrote " + path + ".\n" + string(doc), nil
+}
+
+// revertHooks is the way back from changes: each rule as it was, or its removal, which revert applies again through the
+// same checks and cards.
+func revertHooks(changes []pendingRule) string {
+	var back struct {
+		Set    []json.RawMessage `json:"set,omitempty"`
+		Remove []string          `json:"remove,omitempty"`
+	}
+	for _, p := range changes {
+		switch {
+		case p.resume, p.withdraw:
+		case p.prior != nil:
+			back.Set = append(back.Set, json.RawMessage(body(p.prior)))
+		case p.rule != nil:
+			back.Remove = append(back.Remove, p.id)
+		}
+	}
+	raw, _ := json.Marshal(back)
+	return hookRevert + base64.RawURLEncoding.EncodeToString(packed(raw))
+}
+
+func revertedHooks(value json.RawMessage) ([]hookChange, error) {
+	bad := errors.New("revert takes a hooks revert_token as value")
+	var token string
+	if err := json.Unmarshal(value, &token); err != nil || !strings.HasPrefix(token, hookRevert) {
+		return nil, bad
+	}
+	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, hookRevert))
+	if err != nil {
+		return nil, bad
+	}
+	raw, err := unpacked(compressed, 256<<10)
+	if err != nil {
+		return nil, bad
+	}
+	var back struct {
+		Set    []json.RawMessage `json:"set"`
+		Remove []string          `json:"remove"`
+	}
+	if json.Unmarshal(raw, &back) != nil {
+		return nil, bad
+	}
+	var out []hookChange
+	for _, raw := range back.Set {
+		out = append(out, hookChange{raw: raw})
+	}
+	for _, id := range back.Remove {
+		out = append(out, hookChange{id: id})
+	}
+	return out, nil
+}
+
+func receiptHooks(r hookReport) string { return "receipt: " + marshal(r) }

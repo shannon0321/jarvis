@@ -12,3 +12,7 @@ var floor = map[Role][]string{
 }
 
 func onFloor(role Role, name string) bool { return slices.Contains(floor[role], name) }
+
+// Floor says whether name is a tool of the role's floor: no policy takes it away or asks about it, and no user hook
+// holds it back.
+func (p Policy) Floor(name string) bool { return onFloor(p.base.ID, name) }

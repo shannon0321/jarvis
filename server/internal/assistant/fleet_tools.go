@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
@@ -26,6 +28,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
@@ -324,14 +327,36 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	case role != sessioncap.Supervisor:
 		own = s.granted(registry, meta) // an assistant tool the owner's tool policy gave an Agent
 	}
-	// An assistant tool passes the owner's tool policy after the ceilings every assistant call passes (Service.Tool and
-	// granted), so that the owner is never asked about a call that is refused anyway.
-	if entry, _ := registry.Resolve(meta.Session, name); entry.Domain != "mcp" && (own == nil || !slices.Contains(entry.CapabilitiesTag, "assistant")) {
+	entry, _ := registry.Resolve(meta.Session, name)
+	// Service.Tool and granted run the assistant's tools: they weigh the assistant's ceilings and then the owner's tool
+	// policy, so that the owner is never asked about a call that is refused anyway.
+	weighed := own != nil && slices.Contains(entry.CapabilitiesTag, "assistant")
+	// The hooks judge a call that can run before any card asks about it, so a card shows what would run.
+	hooked, judged := s.judgedCall(ctx, registry, meta, name, args)
+	var verdict hookengine.Verdict
+	if judged {
+		if weighed {
+			if err := s.assistantCeilings(ctx, ToolCall{Name: hooked.Name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}); err != nil {
+				return proto.TextResult(i18n.English(err), true)
+			}
+		}
+		if verdict, err = s.lifecycleHooks.BeforeTool(ctx, hooked, s.askHook(meta, hooked.Name)); err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		if !bytes.Equal(verdict.Args, args) {
+			args = verdict.Args
+			ctx = devicewire.WithSourcePermission(ctx, proto.SourcePermission{}) // it vouched for other arguments
+		}
+	}
+	if !weighed && entry.Domain != "mcp" { // a source's own broker weighs the calls of its tools
 		if err := s.policyGate(ctx, registry, meta, name, args); err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
 	}
 	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
+	if judged {
+		return s.lifecycleHooks.AfterTool(ctx, hooked, verdict, toolreg.Result(result, err))
+	}
 	return toolreg.Result(result, err)
 }
 

@@ -1,3 +1,5 @@
 {
-  "typed_rewrite": "钩子“{rule}”要改写这条消息，而 Claude Code 无法替换已经输入的内容，所以没有发送。请从 Persona 里发送（改写会生效），或让钩子改为补充上下文。"
+  "typed_rewrite": "钩子“{rule}”要改写这条消息，而 Claude Code 无法替换已经输入的内容，所以没有发送。请从 Persona 里发送（改写会生效），或让钩子改为补充上下文。",
+  "continue_limit": "已停止：钩子让这一轮续跑达到上限（{limit} 次），规则 {rule}",
+  "unrewritable": "钩子“{rule}”要改写这次调用，而 Codex 无法运行改写后的内容，所以没有运行。去掉钩子要改的部分再运行。"
 }

@@ -28,7 +28,7 @@ func (h *Manager) RoleProfiles(_ context.Context) []json.RawMessage {
 
 func (h *Manager) HookRules(_ context.Context, in hookwire.Invocation) []hookwire.RuleConfig {
 	var out []hookwire.RuleConfig
-	if h.extensions == nil || in.Event.Plane() != in.Plane {
+	if h.extensions == nil || !servesHook(in) {
 		return out
 	}
 	for _, p := range h.extensions.reg.Snapshots() {
@@ -50,13 +50,20 @@ func extensionHooks(p *extension.Extension, in hookwire.Invocation) []hookwire.C
 		return nil
 	}
 	return slices.DeleteFunc(hooks, func(h hookwire.Contribution) bool {
-		return h.Event != in.Event || h.Plane != "" && h.Plane != in.Plane
+		return h.Event != in.Event || h.Plane != "" && h.Plane != in.Event.Plane()
 	})
+}
+
+// servesHook: a hook runs on its event's plane, and PreToolCall and PostToolCall also on the manager, which judges the
+// calls of Persona's tools (hookwire.ManagerMCPHooksV1).
+func servesHook(in hookwire.Invocation) bool {
+	return in.Event.Plane() == in.Plane ||
+		in.Plane == hookwire.Manager && (in.Event == hookwire.PreToolCall || in.Event == hookwire.PostToolCall)
 }
 
 func (h *Manager) CallExtension(ctx context.Context, rule hookwire.HandlerConfig, in hookwire.Invocation) ([]byte, error) {
 	method := "hook." + string(in.Event)
-	if h.extensions == nil || in.Event.Plane() != in.Plane || rule.Method != "" && rule.Method != method {
+	if h.extensions == nil || !servesHook(in) || rule.Method != "" && rule.Method != method {
 		return nil, errors.New("extension hook is unavailable")
 	}
 	hooks := extensionHooks(h.extensions.reg.Snapshot(rule.ExtensionID), in)

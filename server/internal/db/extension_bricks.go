@@ -79,6 +79,11 @@ func (b ExtensionBrick) State(cardLive bool) string {
 	return BrickInactive
 }
 
+// freshBreaker, in an update that makes a new definition active: the breaker's pause was of the old one.
+const freshBreaker = `paused = CASE paused_by WHEN 'breaker' THEN 0 ELSE paused END,
+	paused_reason = CASE paused_by WHEN 'breaker' THEN '' ELSE paused_reason END,
+	paused_by = CASE paused_by WHEN 'breaker' THEN '' ELSE paused_by END`
+
 const brickColumns = `kind, id, body, digest, approved_digest, revision, sealed_env, sealed_headers, pending_body,
 	pending_digest, pending_card_id, paused, paused_by, paused_reason, updated_at, tool_catalog`
 
@@ -105,8 +110,8 @@ func (d *DB) CommitExtensionBrick(ctx context.Context, kind, id, body string, re
 	return d.writeBrick(ctx, kind, id, body, revision, func(tx *Tx, _ ExtensionBrick) error {
 		digest := BrickDigest(body)
 		_, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $3, digest = $4, approved_digest = $4,
-			revision = revision + 1, pending_body = '', pending_digest = '', pending_card_id = '', updated_at = persona_now()
-			WHERE kind = $1 AND id = $2`, kind, id, body, digest)
+			revision = revision + 1, pending_body = '', pending_digest = '', pending_card_id = '', `+freshBreaker+`,
+			updated_at = persona_now() WHERE kind = $1 AND id = $2`, kind, id, body, digest)
 		return err
 	})
 }
@@ -140,7 +145,8 @@ func (d *DB) PromoteExtensionBrick(ctx context.Context, kind, id, cardID, digest
 		}
 		out, err = scanBrick(tx.QueryRow(ctx, `UPDATE extension_bricks SET body = pending_body, digest = pending_digest,
 			approved_digest = pending_digest, revision = revision + 1, pending_body = '', pending_digest = '',
-			pending_card_id = '', updated_at = persona_now() WHERE kind = $1 AND id = $2 RETURNING `+brickColumns, kind, id))
+			pending_card_id = '', `+freshBreaker+`, updated_at = persona_now() WHERE kind = $1 AND id = $2
+			RETURNING `+brickColumns, kind, id))
 		return err
 	})
 	return out, err
@@ -308,4 +314,21 @@ func (d *DB) DiscardExtensionSources(ctx context.Context, card string) error {
 			WHERE kind = 'source' AND pending_card_id = $1`, card)
 		return err
 	})
+}
+
+// ResumeExtensionBrick lifts the pause by put on the brick kind/id; false when it had none.
+func (d *DB) ResumeExtensionBrick(ctx context.Context, kind, id, by string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE extension_bricks SET paused = 0, paused_by = '', paused_reason = '',
+		updated_at = persona_now() WHERE kind = $1 AND id = $2 AND paused = 1 AND paused_by = $3`, kind, id, by)
+	return err == nil && tag.RowsAffected() != 0, err
+}
+
+// DeleteExtensionBrick removes the brick kind/id while its active revision is the one expected.
+func (d *DB) DeleteExtensionBrick(ctx context.Context, kind, id string, revision int64) error {
+	tag, err := d.pool.Exec(ctx, `DELETE FROM extension_bricks WHERE kind = $1 AND id = $2 AND revision = $3`,
+		kind, id, revision)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrBrickChanged
+	}
+	return err
 }

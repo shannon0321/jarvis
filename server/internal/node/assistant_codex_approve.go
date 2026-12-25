@@ -1,6 +1,8 @@
 package node
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,9 +12,12 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
+	"github.com/shannon0321/jarvis/server/internal/node/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -59,6 +64,11 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 	case "item/commandExecution/requestApproval":
 		command := r.Command
 		r.PopulateCard(method, &ix, nil)
+		hooked, why := c.toolHooks(ctx, ix, cwd, "Bash", "exec_command", map[string]any{"command": command})
+		if hooked == hookDenied {
+			c.tellModel(why)
+			return map[string]any{"decision": "decline"}, nil
+		}
 		gateCard := ix
 		gateCard.Kind = ""
 		decision, reason, err := n.larkCheck(ctx, p.id, cwd, command, gateCard)
@@ -73,7 +83,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 			return map[string]any{"decision": "decline"}, nil
 		}
 		command = unwrapShell(command) // display and ordinary permission keys only, after the shared gate
-		if mode == proto.ModeBypass || readsOnlyMemory(command, cwd, c.memDir) {
+		if hooked == hookAllowed || mode == proto.ModeBypass || readsOnlyMemory(command, cwd, c.memDir) {
 			return map[string]any{"decision": "accept"}, nil // Claude reads its auto-memory unasked too
 		}
 		ix.Summary = withReason(command, r.Reason)
@@ -85,8 +95,17 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		c.mu.Lock()
 		paths := c.files[r.ItemID]
 		c.mu.Unlock()
+		file := r.GrantRoot
+		if len(paths) > 0 {
+			file = paths[0]
+		}
+		hooked, why := c.toolHooks(ctx, ix, cwd, "Edit", "apply_patch", map[string]any{"file_path": file, "paths": paths})
+		if hooked == hookDenied {
+			c.tellModel(why)
+			return map[string]any{"decision": "decline"}, nil
+		}
 		// Writing its memory is unasked, like Claude's auto-memory (not in plan mode, which writes nothing).
-		if mode == proto.ModeBypass || mode == "acceptEdits" || (mode != "plan" && r.GrantRoot == "" && allUnder(paths, cwd, c.memDir)) {
+		if hooked == hookAllowed || mode == proto.ModeBypass || mode == "acceptEdits" || (mode != "plan" && r.GrantRoot == "" && allUnder(paths, cwd, c.memDir)) {
 			return map[string]any{"decision": "accept"}, nil
 		}
 		r.PopulateCard(method, &ix, paths)
@@ -107,21 +126,35 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 			if !r.ElicitationCard(&ix) {
 				return map[string]any{"action": "decline", "content": nil, "_meta": nil}, nil
 			}
-			res, _, err := n.ask(ctx, ix)
+			res, _, err := c.askCard(ctx, ix)
 			return codex.ElicitationReply(ix.Elicitation, res, err), nil
 		}
 		accept := map[string]any{"action": "accept", "content": map[string]any{}, "_meta": nil}
+		decline := map[string]any{"action": "decline", "content": nil, "_meta": nil}
+		// The server alone names a call Codex has not told of: of Persona's, the manager judges it (ManagerJudges).
+		tool, hooked, why := c.mcpCallTool(r), "", ""
+		name := "mcp__" + r.ServerName
+		if tool != "" {
+			name += "__" + tool
+		}
+		if tool != "" || !compat.IsMCPServer(r.ServerName) || !n.managerMCPHooks.Load() {
+			hooked, why = c.toolHooks(ctx, ix, cwd, name, name, r.Meta.ToolParams)
+		}
+		if hooked == hookDenied {
+			c.tellModel(why)
+			return decline, nil
+		}
 		// Persona's own tools run unasked; the hub asks before the ones that act for the user (phone writes).
-		if compat.IsMCPServer(r.ServerName) || mode == proto.ModeBypass {
+		if hooked == hookAllowed || compat.IsMCPServer(r.ServerName) || mode == proto.ModeBypass {
 			return accept, nil
 		}
 		r.PopulateCard(method, &ix, nil)
-		res, ok, err := n.ask(ctx, ix)
+		res, ok, err := c.askCard(ctx, ix)
 		if err != nil || !ok || res.Allow == nil || !*res.Allow {
 			if ok && res.Message != "" {
 				c.tellModel(res.Message)
 			}
-			return map[string]any{"action": "decline", "content": nil, "_meta": nil}, nil
+			return decline, nil
 		}
 		return accept, nil
 
@@ -133,7 +166,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 			b, _ := json.Marshal(granted)
 			ix.Summary = withReason("Codex 要更多权限："+string(b), r.Reason)
 			ix.AlwaysKeys = []string{"codex-permissions:" + string(b)}
-			res, ok, err := n.ask(ctx, ix)
+			res, ok, err := c.askCard(ctx, ix)
 			if err != nil || !ok || res.Allow == nil || !*res.Allow {
 				return deny, nil
 			}
@@ -147,7 +180,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		}
 		ix.Agent = "codex"
 		r.PopulateCard(method, &ix, nil)
-		answer, ok, err := n.ask(ctx, ix)
+		answer, ok, err := c.askCard(ctx, ix)
 		if err != nil || !ok {
 			return r.QuestionReply(proto.Resolution{}), nil
 		}
@@ -159,7 +192,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 
 // askPhone asks about a command / file change and maps the answer to Codex's decision names.
 func (c *codexConn) askPhone(ctx context.Context, ix proto.Interaction, accept, always, decline string) map[string]any {
-	res, ok, err := c.askResumable(ctx, ix)
+	res, ok, err := c.askCard(ctx, ix)
 	if err != nil || !ok || res.Allow == nil {
 		return map[string]any{"decision": "cancel"}
 	}
@@ -173,6 +206,82 @@ func (c *codexConn) askPhone(ctx context.Context, ix proto.Interaction, accept, 
 		return map[string]any{"decision": always}
 	}
 	return map[string]any{"decision": accept}
+}
+
+// What the PreToolCall hooks decided of an app-server approval; "" leaves it to the ordinary approval.
+const (
+	hookDenied  = "deny"
+	hookAllowed = "allow" // the owner or the supervisor allowed it on the hook's card
+)
+
+// toolHooks puts an app-server approval of a tool call to the user's PreToolCall rules and the config gate, whatever
+// the permission mode, as Claude Code's PreToolUse hook puts its calls. A command's own gate (larkCheck) stays apart.
+func (c *codexConn) toolHooks(ctx context.Context, ix proto.Interaction, cwd, name, raw string, input any) (decided, why string) {
+	n := c.p.ownerOr(c.n)
+	if n.lifecycleHooks == nil {
+		return "", ""
+	}
+	written, _ := json.Marshal(input)
+	tool := hookengine.Tool(name, ix.ToolUseID, written, nil)
+	tool.RawToolName = raw
+	in := hookwire.Invocation{InvocationID: ix.ID + "-tool", Event: hookwire.PreToolCall, Session: n.hookSession(ix.SessionID, "codex", cwd)}
+	in.Payload, _ = json.Marshal(tool)
+	result, err := n.lifecycleHooks.Approval(ctx, in, func(raw json.RawMessage) bool { return hookwire.ValidToolTransform(tool, raw) })
+	if err != nil {
+		return hookDenied, err.Error()
+	}
+	if result.Action != hookwire.Deny && result.Action != hookwire.AskOwner {
+		if config, _ := n.toolGate().Config(ctx, in); config.Action == hookwire.AskOwner {
+			result.Action, result.Reason, result.RuleID = config.Action, config.Reason, "persona-config"
+		}
+	}
+	switch updated := hookengine.UpdatedToolInput(result); {
+	case result.Action == hookwire.Deny:
+		return hookDenied, cmp.Or(result.Reason, result.RuleID)
+	case updated != nil && !bytes.Equal(updated, tool.ToolInput):
+		// Codex runs what it asked about or nothing: what a rewrite redacts would reach the call unrewritten.
+		return hookDenied, i18n.T(i18n.From(ctx), "node-hooks.unrewritable", i18n.Args{"rule": result.RuleID})
+	case result.Action == hookwire.AskOwner || result.Action == hookwire.AskSupervisor:
+		card := ix
+		card.ID, card.ToolName, card.ToolInput = in.InvocationID+"-hook", tool.ToolName, tool.ToolInput
+		if err := n.approveHook(ctx, card, result); err != nil {
+			return hookDenied, err.Error()
+		}
+		return hookAllowed, ""
+	}
+	return "", ""
+}
+
+// askCard raises an app-server request's card past the InteractionRequested rules; a rule's refusal answers it as a
+// denial that says why.
+func (c *codexConn) askCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
+	why, refused, err := c.p.ownerOr(c.n).interactionHooks(ctx, &ix, "codex")
+	switch {
+	case err != nil:
+		return proto.Resolution{}, false, err
+	case refused:
+		return proto.Resolution{Allow: new(false), Dismiss: true, Message: why}, true, nil
+	}
+	return c.askResumable(ctx, ix)
+}
+
+// mcpCallTool is the tool an MCP approval asks about, "" when Codex has not told which one call of the server's runs.
+func (c *codexConn) mcpCallTool(r codex.CardRequest) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if call, ok := c.mcpCalls[r.ItemID]; ok {
+		return call.tool
+	}
+	tool, running := "", 0
+	for _, call := range c.mcpCalls {
+		if call.server == r.ServerName {
+			tool, running = call.tool, running+1
+		}
+	}
+	if running != 1 {
+		return ""
+	}
+	return tool
 }
 
 // tellModel passes why something was refused (the user's words on the phone, the gate's reason) into the running

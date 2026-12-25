@@ -44,12 +44,7 @@ func (p Process) RunCommand(ctx context.Context, h hookwire.HandlerConfig, in ho
 	}
 	cmd := exec.CommandContext(ctx, bin, h.Command[1:]...)
 	cmd.Dir = in.Session.Cwd
-	cmd.Env = []string{"PATH=" + p.Path}
-	for _, name := range []string{"LANG", "LC_ALL", "SYSTEMROOT", "WINDIR"} {
-		if value, ok := os.LookupEnv(name); ok {
-			cmd.Env = append(cmd.Env, name+"="+value)
-		}
-	}
+	cmd.Env = p.env()
 	cmd.SysProcAttr = osproc.GroupAttr()
 	cmd.Cancel = func() error { return osproc.StopGroup(cmd.Process.Pid, true) }
 	cmd.WaitDelay = 250 * time.Millisecond
@@ -78,6 +73,18 @@ func (p Process) RunCommand(ctx context.Context, h hookwire.HandlerConfig, in ho
 	default:
 		return CommandResult{Stdout: out.Bytes(), Stderr: stderr.Bytes()}, nil
 	}
+}
+
+// env is all a hook command gets: no ticket and no credential of Persona's, and HookEnv, by which Persona's tool
+// clients refuse a call the hook makes.
+func (p Process) env() []string {
+	env := []string{"PATH=" + p.Path, hookwire.HookEnv + "=1"}
+	for _, name := range []string{"LANG", "LC_ALL", "SYSTEMROOT", "WINDIR"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
 }
 
 func hookExecutable(name, cwd, path string) (string, error) {
@@ -153,6 +160,7 @@ func (w Webhook) RunHTTP(ctx context.Context, h hookwire.HandlerConfig, in hookw
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Persona-Hook-Id", in.InvocationID)
+	req.Header.Set("X-Persona-Hook-Event", string(in.Event))
 	if h.SecretRef != "" {
 		if w.Secrets == nil {
 			return nil, errors.New("hook secret resolver unavailable")

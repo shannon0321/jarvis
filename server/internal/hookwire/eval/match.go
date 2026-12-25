@@ -28,20 +28,19 @@ type matchPayload struct {
 
 type predicate func(hookwire.SessionContext, matchPayload) bool
 
-func compileMatcher(m hookwire.Matcher) (func(hookwire.Invocation) bool, error) {
+// compileMatcher is m as it matches, nil when m says nothing and so matches everything.
+func compileMatcher(m hookwire.Matcher) (predicate, error) {
 	if m.Roles == nil && m.Harnesses == nil && m.ToolKinds == nil && m.ToolNames == nil && m.SignalKinds == nil &&
 		m.CommandRegex == "" && m.CwdGlobs == nil && m.PathGlobs == nil && m.Any == nil {
 		return nil, nil
 	}
-	pred, err := compilePredicate(m)
-	if err != nil {
-		return nil, err
-	}
-	return func(in hookwire.Invocation) bool {
-		var p matchPayload
-		_ = json.Unmarshal(in.Payload, &p)
-		return pred(in.Session, p)
-	}, nil
+	return compilePredicate(m)
+}
+
+func decodePayload(raw json.RawMessage) matchPayload {
+	var p matchPayload
+	_ = json.Unmarshal(raw, &p)
+	return p
 }
 
 func compilePredicate(m hookwire.Matcher) (predicate, error) {

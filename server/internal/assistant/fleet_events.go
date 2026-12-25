@@ -128,8 +128,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 	}
 	switch method {
 	case hookwire.MethodRules, hookwire.MethodCall:
-		ext, _ := s.ext.(hookengine.ExtensionSource)
-		return hookengine.FromNode(ctx, ext, machine, method, params)
+		return hookengine.FromNode(ctx, s.hookRelay(ctx, machine), machine, method, params)
 	case "computer.elicit": // LCU asked the person something; the card is the same one as app approval
 		if s.ext == nil {
 			return map[string]any{"action": "cancel"}, true, nil

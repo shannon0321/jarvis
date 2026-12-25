@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
@@ -20,6 +21,9 @@ type Dependencies struct {
 	Logf       func(string, ...any)
 	Rules      func(context.Context, hookwire.Invocation) []hookwire.RuleConfig
 	Emit       func(context.Context, hookwire.Invocation, []hookwire.Message)
+	// Store holds the rules the owner approved; Tripped is told of one the breaker paused, and says whether it kept it.
+	Store   eval.Source
+	Tripped func(id string, revision int64, why string) bool
 }
 
 type Engine struct{ evaluator *eval.Engine }
@@ -29,20 +33,33 @@ type ExtensionSource interface {
 	HookRules(context.Context, hookwire.Invocation) []hookwire.RuleConfig
 }
 
-func FromNode(ctx context.Context, ext ExtensionSource, machine, method string, raw json.RawMessage) (any, bool, error) {
+// Relay is what a manager answers a node's hook calls with.
+type Relay struct {
+	Extensions ExtensionSource
+	// Store holds the approved rules, sent beside the extensions' to the node that runs their events.
+	Store eval.Source
+	// Modern: the node knows a rule's mode (nodeproto.HooksV2). Another is sent only what it runs as a gate.
+	Modern bool
+	// Owned says which tool names are Persona's own, whose calls the manager runs: a node is sent no rule for them.
+	Owned func() func(string) bool
+}
+
+func FromNode(ctx context.Context, r Relay, machine, method string, raw json.RawMessage) (any, bool, error) {
 	if len(raw) > 256<<10 {
 		return nil, true, errors.New("node hook request is too large")
 	}
+	ext := r.Extensions
 	if method == hookwire.MethodRules {
 		var p hookwire.RulesRequest
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, true, err
 		}
-		if ext == nil || p.Event.Plane() != hookwire.Node {
+		if p.Event.Plane() != hookwire.Node {
 			return nil, true, nil
 		}
-		in := hookwire.Invocation{Plane: hookwire.Node, Event: p.Event, Session: hookwire.SessionContext{MachineID: machine, SessionID: p.SessionID}}
-		return ext.HookRules(ctx, in), true, nil
+		rules, err := r.rules(ctx, hookwire.Invocation{Plane: hookwire.Node, Event: p.Event,
+			Session: hookwire.SessionContext{MachineID: machine, SessionID: p.SessionID}})
+		return rules, true, err
 	}
 	var p hookwire.CallRequest
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -57,13 +74,87 @@ func FromNode(ctx context.Context, ext ExtensionSource, machine, method string, 
 	return json.RawMessage(out), true, err
 }
 
+// rules are what a node is sent of the manager's rules for one of its events. An error keeps the node's last answer.
+func (r Relay) rules(ctx context.Context, in hookwire.Invocation) ([]hookwire.RuleConfig, error) {
+	var out []hookwire.RuleConfig
+	if r.Extensions != nil {
+		out = r.Extensions.HookRules(ctx, in)
+	}
+	if r.Store != nil {
+		stored, err := r.Store.Rules()
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range stored {
+			if rule, ok := r.forNode(s, in.Event); ok {
+				out = append(out, rule)
+			}
+		}
+	}
+	if in.Event == hookwire.PreToolCall || in.Event == hookwire.PostToolCall {
+		out = r.withoutOwned(out)
+	}
+	return out, nil
+}
+
+// forNode is a stored rule as a node runs it. One the store keeps paused reaches the node as the refusal or question it
+// fails to, which any node runs, and as nothing when it fails open.
+func (r Relay) forNode(s eval.Stored, event hookwire.Event) (hookwire.RuleConfig, bool) {
+	rule := s.Rule
+	if rule.Event != event || rule.Off() || rule.Observes() && (!r.Modern || s.Tripped != "") {
+		return rule, false
+	}
+	if s.Tripped != "" {
+		d := eval.PausedDecision(event, rule, s.Tripped)
+		if d.Action == hookwire.Pass {
+			return rule, false
+		}
+		rule.Handler = hookwire.HandlerConfig{Type: hookwire.Declarative, Decision: d}
+	}
+	if !r.Modern {
+		rule.Mode, rule.Enabled = "", nil
+	}
+	rule.Meta = nil
+	return rule, true
+}
+
+// withoutOwned drops the names of Persona's tools from rules, and a rule left with none of the names it had.
+func (r Relay) withoutOwned(rules []hookwire.RuleConfig) []hookwire.RuleConfig {
+	var owned func(string) bool
+	out := rules[:0:0]
+	for _, rule := range rules {
+		if len(rule.Match.ToolNames) > 0 && r.Owned != nil {
+			if owned == nil {
+				owned = r.Owned()
+			}
+			names := slices.DeleteFunc(slices.Clone(rule.Match.ToolNames), owned)
+			if len(names) == 0 {
+				continue
+			}
+			rule.Match.ToolNames = names
+		}
+		out = append(out, rule)
+	}
+	return out
+}
+
 func New(d Dependencies) *Engine {
 	dir := ""
 	if d.Home != "" {
 		dir = filepath.Join(d.Home, "hooks")
 	}
 	return &Engine{evaluator: eval.New(eval.Dependencies{ConfigDir: dir, Clock: d.Clock, Commands: d.Commands,
-		HTTP: d.HTTP, Extensions: d.Extensions, Logf: d.Logf, Rules: d.Rules, Emit: d.Emit})}
+		HTTP: d.HTTP, Extensions: d.Extensions, Logf: d.Logf, Rules: d.Rules, Emit: d.Emit, Store: d.Store,
+		Tripped: d.Tripped})}
+}
+
+// Preview is what in would meet with stored in place of the store's rules: matched only, nothing run.
+func (e *Engine) Preview(in hookwire.Invocation, stored []eval.Stored) []eval.Outcome {
+	if e == nil {
+		return nil
+	}
+	in.Plane = hookwire.Manager
+	return e.evaluator.Preview(in, stored)
 }
 
 // Run applies a payload transformation through the caller's typed validation and returns the hook decision. With an

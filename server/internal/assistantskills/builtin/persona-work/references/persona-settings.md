@@ -47,6 +47,10 @@ Use `key: "launchers"` on a direct owner request. `list` or `get` returns the ma
 
 `tool_policy` says which Persona tools each kind of conversation may call, declares up front and asks the owner before running. `describe` it first; `set` takes the whole document. `dry_run: true` shows each kind's added and removed tools, its up-front bytes and whether the owner's card is needed. A change that only narrows saves at once with a `revert_token`; a wider one waits on the card while the policy in force stays.
 
+## Lifecycle hooks
+
+`hooks` are rules run at lifecycle events: they deny or ask about a tool call, run a command or post to a webhook. `describe` it first. `set` takes one rule or `{"version":1,"hooks":[…]}`; `remove` takes its `id`. `dry_run: true` with an `invocation` shows which rules would match it, and runs nothing. A change that only adds a refusal or a question saves at once; one that runs, sends, rewrites, adds model text or weakens a guard waits on the owner's card. A rule that keeps failing is paused (a closed one still refuses): set it again, fix it or remove it.
+
 ## Standing authorizations
 
 `assistant.standing_authorizations`: only the main conversation may replace the list, at its current revision; changes apply immediately and return before → after. Each grant names `machine_id`, an absolute `directory`, `actions` (merge, push, deploy-test, deploy-production, send, delete, spend), `conditions`, the owner's exact `quote`, `source` and `reversible`.

@@ -1,7 +1,7 @@
-// Package bricks is persona_settings' tool_policy: the owner's policy of which tools each kind of conversation gets,
-// kept as an extension brick. A change is weighed before it is saved: one that only narrows is saved at once with a way
-// back; one that gives a kind more, or asks less, waits on the owner's card, pinned to its digest, while the policy in
-// force stays. A call the policy holds waits on the owner's card too.
+// Package bricks is persona_settings' tool_policy and hooks: the owner's policy of which tools each kind of
+// conversation gets, and their lifecycle hooks, kept as extension bricks. A change is weighed before it is saved: one
+// that only narrows is saved at once with a way back; one that widens waits on the owner's card, pinned to its digest,
+// while what is in force stays. A call the policy holds waits on the owner's card too.
 package bricks
 
 import (
@@ -499,11 +499,29 @@ func (d *Domain) export(ctx context.Context) (string, error) {
 // revertToken is the way back to before: the document itself, compressed, which revert saves again through the same
 // checks and cards.
 func revertToken(before string) string {
+	return revertPrefix + base64.RawURLEncoding.EncodeToString(packed([]byte(before)))
+}
+
+// packed is what a revert_token carries.
+func packed(data []byte) []byte {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
-	_, _ = z.Write([]byte(before)) // to memory
+	_, _ = z.Write(data) // to memory
 	_ = z.Close()
-	return revertPrefix + base64.RawURLEncoding.EncodeToString(b.Bytes())
+	return b.Bytes()
+}
+
+// unpacked reads at most most bytes of what a revert_token carries.
+func unpacked(data []byte, most int64) ([]byte, error) {
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	out, err := io.ReadAll(io.LimitReader(z, most+1))
+	if err == nil && int64(len(out)) > most {
+		err = db.ErrBrickTooLarge
+	}
+	return out, err
 }
 
 func revertBody(value json.RawMessage) (json.RawMessage, error) {
@@ -512,16 +530,12 @@ func revertBody(value json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(value, &token); err != nil || !strings.HasPrefix(token, revertPrefix) {
 		return nil, bad
 	}
-	packed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, revertPrefix))
+	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, revertPrefix))
 	if err != nil {
 		return nil, bad
 	}
-	z, err := gzip.NewReader(bytes.NewReader(packed))
+	body, err := unpacked(compressed, db.MaxBrickBody)
 	if err != nil {
-		return nil, bad
-	}
-	body, err := io.ReadAll(io.LimitReader(z, db.MaxBrickBody+1))
-	if err != nil || len(body) > db.MaxBrickBody {
 		return nil, bad
 	}
 	return body, nil

@@ -974,7 +974,13 @@ func (n *Node) newLifecycleHooks(home string) *hookengine.Engine {
 	)
 	return hookengine.New(hookengine.Dependencies{Home: home, Providers: providers, Logf: n.logf,
 		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH"))}, HTTP: eval.Webhook{},
-		Extensions: nodeHookExtension{n}, Rules: n.hookRules, Emit: n.emitHooks})
+		Extensions: nodeHookExtension{n}, Rules: n.hookRules, Emit: n.emitHooks, ManagerJudges: n.managerJudges})
+}
+
+// managerJudges: the manager runs the hooks of a call of this Persona tool. A command gate's tool runs here, so its
+// hooks do too.
+func (n *Node) managerJudges(tool string) bool {
+	return n.managerMCPHooks.Load() && n.gateTool(tool) == nil
 }
 
 type nodeHookExtension struct{ n *Node }
@@ -989,13 +995,17 @@ func (p nodeHookExtension) CallExtension(ctx context.Context, rule hookwire.Hand
 }
 
 func (n *Node) hookRules(ctx context.Context, in hookwire.Invocation) []hookwire.RuleConfig {
+	if n.peer == nil || !n.managerHooks.Load() {
+		return nil
+	}
 	var out []hookwire.RuleConfig
-	if n.peer != nil && n.managerHooks.Load() && !n.peer.Lost() { // lost: nobody answers in time
+	err := rpc.ErrClosed // a lost peer: nobody answers in time
+	if !n.peer.Lost() {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		_ = n.peer.Call(ctx, hookwire.MethodRules, hookwire.RulesRequest{SessionID: in.Session.SessionID, Event: in.Event}, &out)
+		err = n.peer.Call(ctx, hookwire.MethodRules, hookwire.RulesRequest{SessionID: in.Session.SessionID, Event: in.Event}, &out)
 	}
-	return out
+	return n.hookAnswers.Keep(in.Event, out, err)
 }
 
 func (n *Node) emitHooks(_ context.Context, in hookwire.Invocation, messages []hookwire.Message) {
@@ -1101,7 +1111,7 @@ func (n *Node) runNativeLifecycle(ctx context.Context, req sockRequest, in hookI
 			if event == hookwire.UserInputSubmit {
 				return hookengine.ValidPromptTransform(raw)
 			}
-			return event == hookwire.PreToolCall && hookengine.ValidToolTransform(tool, raw)
+			return event == hookwire.PreToolCall && hookwire.ValidToolTransform(tool, raw)
 		})
 	}
 	if err != nil {
@@ -1133,6 +1143,10 @@ func (n *Node) runNativeLifecycle(ctx context.Context, req sockRequest, in hookI
 		if err != nil {
 			return nil, true, err
 		}
+	}
+	if result.Stopped != "" { // hooks kept the turn going to the limit: it ends, and says so
+		result.EmitMessages = append(result.EmitMessages, hookwire.Message{Kind: "hook_stopped",
+			Summary: i18n.T(i18n.From(ctx), "node-hooks.continue_limit", i18n.Args{"limit": hookwire.ContinueLimit, "rule": result.Stopped})})
 	}
 	out := hookengine.NativeOutput(in.HookEventName, result)
 	if event == hookwire.UserInputSubmit && result.Action != hookwire.Deny && !req.Resume && in.AgentID == "" {

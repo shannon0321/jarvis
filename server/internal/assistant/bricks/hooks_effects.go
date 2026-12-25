@@ -1,0 +1,222 @@
+package bricks
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
+
+// Why a change of a rule waits on the owner's card (hookReason.Why).
+const (
+	whyRunsCommand    = "runs_a_command"
+	whyPosts          = "posts_to_a_url"
+	whyCallsExtension = "calls_an_extension"
+	whyRewrites       = "rewrites_input"
+	whyAddsContext    = "adds_model_context"
+	whyContinues      = "keeps_turns_going"
+	whySuppresses     = "hides_reports"
+	whyWeakens        = "weakens_a_guard"
+)
+
+// pendingRule is one change of a stored rule, with what it is weighed against.
+type pendingRule struct {
+	hookChange
+	brick    db.ExtensionBrick
+	prior    *hookwire.RuleConfig
+	why      []string
+	resume   bool // lifts the breaker's pause of the very definition in force
+	withdraw bool // drops a waiting change, by setting what is in force
+}
+
+type hookReason struct {
+	ID  string `json:"id"`
+	Why string `json:"why"`
+}
+
+// hookReport is what a change, or its dry run, answers with.
+type hookReport struct {
+	Key              string          `json:"key"`
+	DryRun           bool            `json:"dry_run,omitempty"`
+	Saved            []string        `json:"saved,omitempty"`
+	Removed          []string        `json:"removed,omitempty"`
+	Resumed          []string        `json:"resumed,omitempty"`
+	Withdrawn        []string        `json:"withdrawn,omitempty"`
+	Unchanged        bool            `json:"unchanged,omitempty"`
+	RequiresApproval *bool           `json:"requires_approval,omitempty"`
+	Reasons          []hookReason    `json:"reasons,omitempty"`
+	Applies          string          `json:"applies,omitempty"`
+	RevertToken      string          `json:"revert_token,omitempty"`
+	Matches          *[]eval.Outcome `json:"matches,omitempty"`
+	Note             string          `json:"note,omitempty"`
+}
+
+// restricts: the rule may refuse, question or rewrite what it matches, so taking it away or changing it widens.
+func restricts(r hookwire.RuleConfig) bool {
+	if r.Off() || r.Observes() {
+		return false
+	}
+	return r.Handler.Type != hookwire.Declarative || slices.Contains(
+		[]hookwire.Action{hookwire.Deny, hookwire.AskOwner, hookwire.AskSupervisor, hookwire.TransformPayload}, r.Handler.Action)
+}
+
+// grants is what the rule does beyond refusing and asking: running, sending or saying something the owner has not let
+// run, be sent or be said.
+func grants(r hookwire.RuleConfig) []string {
+	if r.Off() {
+		return nil
+	}
+	h := r.Handler
+	switch h.Type {
+	case hookwire.Command:
+		return []string{whyRunsCommand}
+	case hookwire.HTTP:
+		return []string{whyPosts}
+	case hookwire.Extension:
+		return []string{whyCallsExtension}
+	}
+	var out []string
+	switch h.Action {
+	case hookwire.TransformPayload:
+		out = append(out, whyRewrites)
+	case hookwire.ContinueTurn:
+		out = append(out, whyContinues)
+	case hookwire.Suppress:
+		out = append(out, whySuppresses)
+	}
+	if len(h.InjectContext) > 0 || len(h.EmitMessages) > 0 || h.Action == hookwire.InjectContext || h.Action == hookwire.EmitMessages {
+		out = append(out, whyAddsContext)
+	}
+	return out
+}
+
+// whyExpands is why applying next over prior needs the owner, none when it only narrows. A nil next removes the rule, a
+// nil prior adds it; a change of its description alone changes nothing that runs.
+func whyExpands(prior, next *hookwire.RuleConfig) []string {
+	if prior != nil && next != nil {
+		was, is := *prior, *next
+		was.Meta, is.Meta = nil, nil
+		if body(&was) == body(&is) {
+			return nil
+		}
+	}
+	var why []string
+	if prior != nil && restricts(*prior) {
+		why = append(why, whyWeakens)
+	}
+	if next != nil {
+		why = append(why, grants(*next)...)
+	}
+	return why
+}
+
+// card is the change's approval card: what each rule would do, what it matches, and the digest it is pinned to.
+func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, digest string, changes []pendingRule) proto.Interaction {
+	l := h.deps.Language(ctx)
+	t := func(key string, args i18n.Args) string { return i18n.T(l, "assistant-hooks."+key, args) }
+	lines := []string{t("header", nil)}
+	var rules []any
+	onComputers := false
+	for _, p := range changes {
+		rule, verb := p.rule, "add"
+		switch {
+		case p.rule == nil:
+			rule, verb = p.prior, "remove"
+			rules = append(rules, map[string]string{"remove": p.id})
+		case p.prior != nil:
+			verb = "change"
+			rules = append(rules, p.rule)
+		default:
+			rules = append(rules, p.rule)
+		}
+		if rule == nil { // a removal of a rule never approved
+			lines = append(lines, t("remove_pending", i18n.Args{"name": p.id}))
+			continue
+		}
+		name := rule.ID
+		if rule.Meta != nil && rule.Meta.Title != "" {
+			name = rule.Meta.Title + " (" + rule.ID + ")"
+		}
+		line := t(verb, i18n.Args{"name": name, "event": string(rule.Event), "effects": effectsOf(l, *rule)})
+		if match, _ := json.Marshal(rule.Match); string(match) != "{}" {
+			line += " " + t("match", i18n.Args{"match": string(match)})
+		}
+		lines = append(lines, line)
+		onComputers = onComputers || rule.Handler.Type == hookwire.Command && rule.Event.Plane() == hookwire.Node
+	}
+	if onComputers {
+		lines = append(lines, t("computers", nil))
+	}
+	lines = append(lines, t("digest", i18n.Args{"digest": fmt.Sprintf("%.12s", digest)}))
+	input, _ := json.Marshal(map[string]any{"setting": HooksKey, "action": "set", "digest": digest, "rules": rules})
+	now := h.deps.Now().UTC()
+	return proto.Interaction{ID: id, MachineID: call.MachineID, SessionID: call.SessionID, Kind: proto.IxPermission,
+		ToolName: "persona_settings", ToolTitle: t("title", nil), ToolInput: input, Summary: strings.Join(lines, "\n"),
+		SessionTitle: "Persona", CreatedAt: now, ExpiresAt: now.Add(cardWait)}
+}
+
+// effectsOf says in the owner's words what a rule does.
+func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
+	t := func(key string, args i18n.Args) string { return i18n.T(l, "assistant-hooks."+key, args) }
+	h := rule.Handler
+	var parts []string
+	switch h.Type {
+	case hookwire.Command:
+		argv := make([]string, len(h.Command))
+		for i, arg := range h.Command {
+			if argv[i] = arg; arg == "" || strings.ContainsAny(arg, " \t\n\"'\\$;&|<>*?()") {
+				argv[i] = strconv.Quote(arg)
+			}
+		}
+		parts = append(parts, t("runs", i18n.Args{"command": strings.Join(argv, " ")}))
+	case hookwire.HTTP:
+		parts = append(parts, t("posts", i18n.Args{"url": h.URL}))
+	case hookwire.Extension:
+		parts = append(parts, t("calls", i18n.Args{"extension": h.ExtensionID}))
+	default:
+		switch h.Action {
+		case hookwire.Deny:
+			parts = append(parts, t("denies", nil))
+		case hookwire.AskOwner:
+			parts = append(parts, t("asks_owner", nil))
+		case hookwire.AskSupervisor:
+			parts = append(parts, t("asks_supervisor", nil))
+		case hookwire.TransformPayload:
+			parts = append(parts, t("rewrites", i18n.Args{"input": textfmt.Clip(string(h.TransformPayload), 400)}))
+		case hookwire.ContinueTurn:
+			parts = append(parts, t("continues", i18n.Args{"limit": hookwire.ContinueLimit}))
+		case hookwire.Suppress:
+			parts = append(parts, t("suppresses", nil))
+		case hookwire.Pass:
+			parts = append(parts, t("passes", nil))
+		}
+		var said []string
+		for _, c := range h.InjectContext {
+			said = append(said, c.Text)
+		}
+		for _, m := range h.EmitMessages {
+			said = append(said, m.Summary)
+		}
+		if len(said) > 0 {
+			parts = append(parts, t("adds", i18n.Args{"text": textfmt.Clip(textfmt.OneLine(strings.Join(said, " / ")), 400)}))
+		}
+	}
+	out := strings.Join(parts, t("and", nil))
+	switch {
+	case rule.Off():
+		return t("off", i18n.Args{"effects": out})
+	case rule.Observes():
+		return t("watches", i18n.Args{"effects": out})
+	}
+	return out
+}

@@ -1,0 +1,359 @@
+package bricks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+type hookRig struct {
+	t     *testing.T
+	h     *Hooks
+	store *db.DB
+	cards []card
+	main  bool
+	home  string
+	n     int
+}
+
+// nothingRuns fails the test if a hook's handler is ever run.
+type nothingRuns struct{ t *testing.T }
+
+func (r nothingRuns) RunCommand(context.Context, hookwire.HandlerConfig, hookwire.Invocation) (eval.CommandResult, error) {
+	r.t.Error("a command ran")
+	return eval.CommandResult{}, nil
+}
+
+func (r nothingRuns) RunHTTP(context.Context, hookwire.HandlerConfig, hookwire.Invocation) ([]byte, error) {
+	r.t.Error("a request was sent")
+	return nil, nil
+}
+
+func (r nothingRuns) CallExtension(context.Context, hookwire.HandlerConfig, hookwire.Invocation) ([]byte, error) {
+	r.t.Error("an extension was called")
+	return nil, nil
+}
+
+func newHookRig(t *testing.T) *hookRig {
+	t.Helper()
+	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	r := &hookRig{t: t, store: store, main: true, home: t.TempDir()}
+	engine := eval.New(eval.Dependencies{Commands: nothingRuns{t}, HTTP: nothingRuns{t}, Extensions: nothingRuns{t}})
+	r.h = NewHooks(HookDependencies{
+		Store: func() HookStore { return store },
+		Main:  func(context.Context, assistantwire.ToolCall) bool { return r.main },
+		Approve: func(_ context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
+			r.cards = append(r.cards, card{ix, op})
+			return approvalops.Outcome{Clarifying: true, Text: approvalops.WaitingText}, nil
+		},
+		Preview:  engine.Preview,
+		Language: func(context.Context) i18n.Lang { return i18n.En },
+		Home:     r.home,
+		Now:      func() time.Time { return time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC) },
+		Random:   func() string { r.n++; return "n" + strings.Repeat("x", r.n) },
+		Logf:     t.Logf,
+	})
+	return r
+}
+
+func (r *hookRig) call(args string) proto.ToolResult {
+	r.t.Helper()
+	return r.h.Tool(r.t.Context(), assistantwire.ToolCall{MachineID: "server", SessionID: "conv1"}, json.RawMessage(args))
+}
+
+func (r *hookRig) report(args string) hookReport {
+	r.t.Helper()
+	res := r.call(args)
+	text := res.Content[0].Text
+	var out hookReport
+	if at := strings.Index(text, "{"); res.IsError || at < 0 || json.Unmarshal([]byte(text[at:]), &out) != nil {
+		r.t.Fatalf("%s: %s", args, text)
+	}
+	return out
+}
+
+func (r *hookRig) set(rule string) hookReport {
+	r.t.Helper()
+	return r.report(`{"action":"set","key":"hooks","value":` + rule + `}`)
+}
+
+func (r *hookRig) rules() map[string]eval.Stored {
+	r.t.Helper()
+	list, err := r.h.Rules()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	out := map[string]eval.Stored{}
+	for _, s := range list {
+		out[s.Rule.ID] = s
+	}
+	return out
+}
+
+// answer resolves the last card as the owner and returns what its operation says.
+func (r *hookRig) answer(allow bool) (string, error) {
+	r.t.Helper()
+	c := r.cards[len(r.cards)-1]
+	res := proto.Resolution{Allow: &allow}
+	if !allow {
+		c.op.Discard(r.t.Context(), "denied")
+		return "", nil
+	}
+	return c.op.Apply(r.t.Context(), res)
+}
+
+const (
+	denyRule    = `{"id":"no-push","event":"PreToolCall","match":{"tool_names":["Bash"],"command_regex":"git push"},"handler":{"type":"declarative","action":"deny","reason":"no"}}`
+	commandRule = `{"id":"audit","event":"PreToolCall","meta":{"title":"Audit calls"},"handler":{"type":"command","command":["/usr/local/bin/audit","--all"]}}`
+	watchRule   = `{"id":"watch","event":"TurnEnd","mode":"observe","handler":{"type":"declarative","action":"pass"}}`
+)
+
+// A rule that only refuses is saved at once; one that runs something waits on the owner's card, and so does taking a
+// guard away or changing it.
+func TestHooksNarrowAtOnceAndWidenOnACard(t *testing.T) {
+	r := newHookRig(t)
+	if got := r.set(denyRule); !slices.Equal(got.Saved, []string{"no-push"}) || got.RevertToken == "" || len(r.cards) != 0 {
+		t.Fatalf("narrowing: %+v", got)
+	}
+	if got := r.set(watchRule); !slices.Equal(got.Saved, []string{"watch"}) {
+		t.Fatalf("%+v", got)
+	}
+	if got := r.set(denyRule); !got.Unchanged {
+		t.Fatalf("set what is in force: %+v", got)
+	}
+	if res := r.call(`{"action":"set","key":"hooks","value":` + commandRule + `}`); res.IsError || res.Content[0].Text != approvalops.WaitingText {
+		t.Fatalf("widening: %+v", res)
+	}
+	if _, in := r.rules()["audit"]; in || len(r.cards) != 1 {
+		t.Fatalf("ran before the answer: %v, %d cards", r.rules(), len(r.cards))
+	}
+	summary := r.cards[0].ix.Summary
+	for _, want := range []string{"Audit calls (audit)", "runs /usr/local/bin/audit --all", "PreToolCall", "Change "} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("card %q lacks %q", summary, want)
+		}
+	}
+	if !r.cards[0].op.NativeOnly || r.cards[0].ix.Kind != proto.IxPermission {
+		t.Fatal("the card must be the owner's own")
+	}
+	if out := r.call(`{"action":"get","key":"hooks","id":"audit"}`).Content[0].Text; !strings.Contains(out, `"awaiting_approval"`) {
+		t.Fatalf("while waiting: %s", out)
+	}
+	if out, err := r.answer(true); err != nil || !strings.Contains(out, "The owner allowed it.") {
+		t.Fatal(out, err)
+	}
+	if got := r.rules(); got["audit"].Revision != 1 || got["audit"].Rule.Handler.Type != hookwire.Command {
+		t.Fatalf("after the answer: %+v", got)
+	}
+
+	// Removing a guard, or changing it, waits; removing an observer does not.
+	if res := r.call(`{"action":"remove","key":"hooks","id":"no-push"}`); res.IsError {
+		t.Fatal(res.Content[0].Text)
+	}
+	if len(r.cards) != 2 || !strings.Contains(r.cards[1].ix.Summary, "Remove no-push") {
+		t.Fatalf("removing a guard: %d cards", len(r.cards))
+	}
+	r.answer(false)
+	if _, in := r.rules()["no-push"]; !in {
+		t.Fatal("a declined removal removed it")
+	}
+	r.call(`{"action":"set","key":"hooks","value":` + strings.Replace(denyRule, `"deny"`, `"ask_owner"`, 1) + `}`)
+	if len(r.cards) != 3 || r.rules()["no-push"].Rule.Handler.Action != hookwire.Deny {
+		t.Fatalf("a deny turned into a question without a card: %+v", r.rules()["no-push"])
+	}
+	r.answer(true)
+	if got := r.report(`{"action":"remove","key":"hooks","id":"watch"}`); !slices.Equal(got.Removed, []string{"watch"}) || len(r.cards) != 3 {
+		t.Fatalf("removing an observer: %+v", got)
+	}
+
+	// The way back goes through the same checks.
+	got := r.set(watchRule)
+	back := r.report(`{"action":"revert","value":"` + got.RevertToken + `"}`)
+	if _, in := r.rules()["watch"]; in || !slices.Equal(back.Removed, []string{"watch"}) {
+		t.Fatalf("revert: %+v", back)
+	}
+}
+
+// What a rule may not hold, and who may write.
+func TestHooksRefuseSecretsAndOtherConversations(t *testing.T) {
+	r := newHookRig(t)
+	for name, rule := range map[string]string{
+		"a key in an argument": `{"id":"a","event":"TurnEnd","handler":{"type":"command","command":["run","sk-abcdefgh"]}}`,
+		"a token option":       `{"id":"a","event":"TurnEnd","handler":{"type":"command","command":["run","--api-key","abc123"]}}`,
+		"a joined option":      `{"id":"a","event":"TurnEnd","handler":{"type":"command","command":["run","--token=abc123"]}}`,
+		"a query secret":       `{"id":"a","event":"TurnEnd","handler":{"type":"http","url":"https://example.com/h?access_token=abc"}}`,
+	} {
+		if res := r.call(`{"action":"set","key":"hooks","value":` + rule + `}`); !res.IsError || !strings.Contains(res.Content[0].Text, "secret") {
+			t.Errorf("%s: %s", name, res.Content[0].Text)
+		}
+	}
+	if res := r.call(`{"action":"set","key":"hooks","value":{"id":"a","event":"TurnEnd","handler":{"type":"command","command":["run","--token","$TOKEN"]}}}`); res.IsError {
+		t.Errorf("a variable's name is no secret: %s", res.Content[0].Text)
+	}
+	r.set(denyRule)
+	if res := r.call(`{"action":"add","key":"hooks","value":` + denyRule + `}`); !res.IsError {
+		t.Error("add replaced a rule")
+	}
+	if res := r.call(`{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + watchRule + `,` + watchRule + `]}}`); !res.IsError {
+		t.Error("an id twice")
+	}
+	r.main = false
+	for _, args := range []string{`{"action":"set","key":"hooks","value":` + watchRule + `}`, `{"action":"remove","key":"hooks","id":"no-push"}`,
+		`{"action":"export","key":"hooks"}`} {
+		if res := r.call(args); !res.IsError || !strings.Contains(res.Content[0].Text, "main conversation") {
+			t.Errorf("%s: %s", args, res.Content[0].Text)
+		}
+	}
+	if res := r.call(`{"action":"list","key":"hooks"}`); res.IsError || !strings.Contains(res.Content[0].Text, "no-push") {
+		t.Errorf("list: %s", res.Content[0].Text)
+	}
+}
+
+// A dry run says whether a change needs the card and what would match an invocation, and runs and saves nothing.
+func TestAHooksDryRunOnlyMatches(t *testing.T) {
+	r := newHookRig(t)
+	r.set(denyRule)
+	got := r.report(`{"action":"set","dry_run":true,"key":"hooks","value":{"version":1,"hooks":[` + commandRule + `,
+		{"id":"web","event":"PreToolCall","priority":-1,"handler":{"type":"http","url":"https://example.com/h"}},
+		{"id":"ext","event":"PreToolCall","mode":"observe","handler":{"type":"extension","extension_id":"demo"}}],
+		"invocation":{"event":"PreToolCall","session":{"role":"worker"},"payload":{"tool_name":"Bash","tool_input":{"command":"git push -f"}}}}}`)
+	if got.RequiresApproval == nil || !*got.RequiresApproval || got.Matches == nil {
+		t.Fatalf("%+v", got)
+	}
+	var order []string
+	for _, m := range *got.Matches {
+		order = append(order, m.RuleID+" "+string(m.WouldExecute)+string(m.Action))
+	}
+	// By priority, then by id among the stored rules.
+	if !slices.Equal(order, []string{"web http", "audit command", "ext extension", "no-push deny"}) {
+		t.Fatalf("matches %v", order)
+	}
+	if len(r.cards) != 0 || len(r.rules()) != 1 {
+		t.Fatalf("a dry run changed something: %d cards, %v", len(r.cards), r.rules())
+	}
+	r.main = false // a dry run is anyone's
+	if res := r.call(`{"action":"remove","dry_run":true,"key":"hooks","id":"no-push"}`); res.IsError || !strings.Contains(res.Content[0].Text, `"weakens_a_guard"`) {
+		t.Fatalf("%s", res.Content[0].Text)
+	}
+}
+
+// The breaker's pause is kept with its reason, a closed gate stays in the rules, and setting the rule again resumes it.
+func TestATrippedStoredHook(t *testing.T) {
+	r := newHookRig(t)
+	r.set(denyRule)
+	before := r.h.Revision()
+	r.h.Trip("no-push", 7, "it failed") // another definition
+	r.h.Trip("no-push", 1, "it failed")
+	if got := r.rules()["no-push"]; got.Tripped != "it failed" || r.h.Revision() == before {
+		t.Fatalf("%+v", got)
+	}
+	if out := r.call(`{"action":"list","key":"hooks"}`).Content[0].Text; !strings.Contains(out, `"paused_by":"breaker"`) ||
+		!strings.Contains(out, `"paused_reason":"it failed"`) {
+		t.Fatalf("list: %s", out)
+	}
+	if got := r.set(denyRule); !slices.Equal(got.Resumed, []string{"no-push"}) || r.rules()["no-push"].Tripped != "" {
+		t.Fatalf("set again: %+v %+v", got, r.rules()["no-push"])
+	}
+	// An owner's pause takes the rule out altogether.
+	if ok, err := r.store.PauseExtensionBrick(t.Context(), db.BrickHook, "no-push", "owner", "", 1); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	r.h.moved()
+	if len(r.rules()) != 0 {
+		t.Fatalf("%v", r.rules())
+	}
+}
+
+// export writes what import reads, and leaves a different file alone.
+func TestHooksExportAndImport(t *testing.T) {
+	r := newHookRig(t)
+	r.set(denyRule)
+	r.set(watchRule)
+	path := filepath.Join(r.home, HooksFile)
+	if res := r.call(`{"action":"export","key":"hooks"}`); res.IsError || !strings.HasPrefix(res.Content[0].Text, "Wrote ") {
+		t.Fatal(res.Content[0].Text)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newHookRig(t)
+	if err := os.WriteFile(filepath.Join(other.home, HooksFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := other.report(`{"action":"import","key":"hooks"}`); !slices.Equal(got.Saved, []string{"no-push", "watch"}) || len(other.cards) != 0 {
+		t.Fatalf("import: %+v", got)
+	}
+	r.report(`{"action":"remove","key":"hooks","id":"watch"}`)
+	if res := r.call(`{"action":"export","key":"hooks"}`); res.IsError || !strings.HasPrefix(res.Content[0].Text, "A different ") {
+		t.Fatal(res.Content[0].Text)
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(raw) {
+		t.Fatal("the other file was written over")
+	}
+	if _, err := os.Stat(filepath.Join(r.home, "hooks")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("export wrote into the live hooks folder: %v", err)
+	}
+}
+
+// What needs the owner, per change.
+func TestHookEffects(t *testing.T) {
+	rule := func(text string) *hookwire.RuleConfig {
+		if text == "" {
+			return nil
+		}
+		r, err := eval.CheckRule(json.RawMessage(`{"id":"a","event":"PreToolCall",` + text + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &r
+	}
+	deny, ask := `"handler":{"type":"declarative","action":"deny"}`, `"handler":{"type":"declarative","action":"ask_owner"}`
+	command := `"handler":{"type":"command","command":["x"]}`
+	for _, tc := range []struct {
+		name, prior, next string
+		want              []string
+	}{
+		{"add a deny", "", deny, nil},
+		{"add a question", "", ask, nil},
+		{"add a disabled command", "", `"enabled":false,` + command, nil},
+		{"add a command", "", command, []string{whyRunsCommand}},
+		{"add an observe command", "", `"mode":"observe",` + command, []string{whyRunsCommand}},
+		{"add a webhook", "", `"handler":{"type":"http","url":"https://example.com/"}`, []string{whyPosts}},
+		{"add an extension", "", `"handler":{"type":"extension","extension_id":"e"}`, []string{whyCallsExtension}},
+		{"add context", "", `"handler":{"type":"declarative","action":"inject_context","inject_context":[{"text":"x"}]}`, []string{whyAddsContext}},
+		{"add a rewrite", "", `"handler":{"type":"declarative","action":"transform_payload","transform_payload":{"x":1}}`, []string{whyRewrites}},
+		{"remove a deny", deny, "", []string{whyWeakens}},
+		{"remove a command gate", command, "", []string{whyWeakens}},
+		{"remove an observer", `"mode":"observe",` + command, "", nil},
+		{"disable a deny", deny, `"enabled":false,` + deny, []string{whyWeakens}},
+		{"disable an observer", `"mode":"observe",` + command, `"enabled":false,"mode":"observe",` + command, nil},
+		{"deny to a question", deny, ask, []string{whyWeakens}},
+		{"a narrower matcher", deny, `"match":{"tool_names":["Bash"]},` + deny, []string{whyWeakens}},
+		{"a new description", deny, `"meta":{"title":"T"},` + deny, nil},
+		{"enable a command", `"enabled":false,` + command, command, []string{whyRunsCommand}},
+	} {
+		if got := whyExpands(rule(tc.prior), rule(tc.next)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

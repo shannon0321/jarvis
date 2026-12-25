@@ -299,20 +299,10 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		timeout = time.Duration(p.TimeoutSeconds) * time.Second
 	}
 	ix.ExpiresAt = now.Add(timeout)
-	ix.HookRoute = ""
-	if n.lifecycleHooks != nil {
-		in := hookwire.Invocation{InvocationID: ix.ID, Event: hookwire.InteractionRequested, Session: n.hookSession(ix.SessionID, agent, ix.Cwd)}
-		in.Payload, _ = json.Marshal(hookengine.Tool(ix.ToolName, ix.ToolUseID, ix.ToolInput, nil))
-		result, err := n.evaluateLifecycle(ctx, in, nil)
-		if err != nil {
-			return nil, err
-		}
-		switch result.Action {
-		case hookwire.Deny:
-			return proto.Resolution{Dismiss: true, Message: cmp.Or(result.Reason, result.RuleID)}, nil
-		case hookwire.AskOwner, hookwire.AskSupervisor:
-			ix.HookRoute, ix.AlwaysLabel, ix.AlwaysKeys = string(result.Action), "", nil
-		}
+	if why, refused, err := n.interactionHooks(ctx, &ix, agent); err != nil {
+		return nil, err
+	} else if refused {
+		return proto.Resolution{Dismiss: true, Message: why}, nil
 	}
 	// Its id is the same when the runtime asks again through the next node: one the runtime chose, or one made from
 	// its tool call. The hub then keeps the card through a hub link drop, and the drop answers node_gone (askOnce), not
@@ -343,4 +333,26 @@ func runtimeInSpace(h *runtimeConn, ix proto.Interaction) bool {
 
 func runtimeOffline(status string) bool {
 	return status == proto.StatusOffline || status == proto.StatusInterrupted
+}
+
+// interactionHooks puts a card about to be raised to the InteractionRequested rules: refused with why, or sent where an
+// asking rule names.
+func (n *Node) interactionHooks(ctx context.Context, ix *proto.Interaction, agent string) (why string, refused bool, err error) {
+	ix.HookRoute = ""
+	if n.lifecycleHooks == nil {
+		return "", false, nil
+	}
+	in := hookwire.Invocation{InvocationID: ix.ID, Event: hookwire.InteractionRequested, Session: n.hookSession(ix.SessionID, agent, ix.Cwd)}
+	in.Payload, _ = json.Marshal(hookengine.Tool(ix.ToolName, ix.ToolUseID, ix.ToolInput, nil))
+	result, err := n.evaluateLifecycle(ctx, in, nil)
+	if err != nil {
+		return "", false, err
+	}
+	switch result.Action {
+	case hookwire.Deny:
+		return cmp.Or(result.Reason, result.RuleID), true, nil
+	case hookwire.AskOwner, hookwire.AskSupervisor:
+		ix.HookRoute, ix.AlwaysLabel, ix.AlwaysKeys = string(result.Action), "", nil
+	}
+	return "", false, nil
 }

@@ -1,7 +1,6 @@
 package hookengine
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -48,24 +47,6 @@ func Tool(name, id string, input, output json.RawMessage) hookwire.ToolPayload {
 		tool.ToolKind = "edit"
 	}
 	return tool
-}
-
-func ValidToolTransform(tool hookwire.ToolPayload, raw json.RawMessage) bool {
-	var updated hookwire.ToolPayload
-	if json.Unmarshal(raw, &updated) != nil || updated.ToolName != tool.ToolName || updated.RawToolName != tool.RawToolName ||
-		updated.ToolKind != tool.ToolKind || updated.ToolUseID != tool.ToolUseID || updated.TurnID != tool.TurnID ||
-		!bytes.Equal(updated.ToolResult, tool.ToolResult) {
-		return false
-	}
-	var input map[string]json.RawMessage
-	if json.Unmarshal(updated.ToolInput, &input) != nil || input == nil {
-		return false
-	}
-	if tool.ToolName == "Bash" {
-		var command string
-		return json.Unmarshal(input["command"], &command) == nil && command != ""
-	}
-	return true
 }
 
 func UpdatedToolInput(result eval.Result) json.RawMessage {

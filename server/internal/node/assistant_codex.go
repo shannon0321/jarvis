@@ -50,6 +50,7 @@ type codexConn struct {
 	asks                map[string]context.CancelFunc // server request id → the phone question waiting for it
 	turnID              string                        // the turn running, "" when idle
 	files               map[string][]string           // fileChange item id → paths, for the approval card
+	mcpCalls            map[string]codexMCPCall       // mcpToolCall item id → the call, for its approval's hooks
 	threadID            string
 	speedModel          string
 	serviceTier         string
@@ -57,6 +58,8 @@ type codexConn struct {
 	models              map[string]codex.ModelEfforts
 	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
 }
+
+type codexMCPCall struct{ server, tool string }
 
 func (c *codexConn) turn() string {
 	c.mu.Lock()

@@ -42,6 +42,11 @@ func SettingsToolPolicy() string {
 	return strings.TrimSpace(render("assistant/settings_tool_policy", nil))
 }
 
+// SettingsHooks is the describe of persona_settings' hooks key.
+func SettingsHooks() string {
+	return strings.TrimSpace(render("assistant/settings_hooks", nil))
+}
+
 // SettingsConnections is the describe of persona_settings' connections.a2a key.
 func SettingsConnections() string {
 	return strings.TrimSpace(render("assistant/settings_connections", nil))

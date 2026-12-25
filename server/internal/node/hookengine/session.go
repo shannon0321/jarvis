@@ -109,7 +109,7 @@ func (e *Engine) Observe(ctx context.Context, row proto.Session, session func() 
 			TurnID string `json:"turn_id,omitempty"`
 			Status string `json:"status"`
 		}{turnID, row.Status})
-		_, _ = e.Run(ctx, hookwire.Invocation{Event: event, Session: info, Payload: payload}, nil)
+		e.evaluator.Report(ctx, hookwire.Invocation{Plane: hookwire.Node, Event: event, Session: info, Payload: payload})
 	}
 	if before.open && (!next.open || turnChanged) {
 		notify(hookwire.TurnEnd, before.turn.ID)

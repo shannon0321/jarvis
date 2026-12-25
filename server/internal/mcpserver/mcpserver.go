@@ -20,6 +20,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/mcptrace"
@@ -357,6 +358,9 @@ func (c *progressiveCatalog) handle(ctx context.Context, version string, req req
 }
 
 func callTool(ctx context.Context, name string, args json.RawMessage) (result map[string]any) {
+	if os.Getenv(hookwire.HookEnv) == "1" {
+		return toolResult(proto.TextResult(hookwire.HookRefusal, true))
+	}
 	// A user may need time to reach the device for an approval.
 	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()

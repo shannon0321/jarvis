@@ -1,3 +1,5 @@
 {
-  "typed_rewrite": "The hook “{rule}” rewrites this message, and Claude Code cannot replace a typed one, so it was not sent. Send it from Persona, where the rewrite applies, or have the hook add context instead."
+  "typed_rewrite": "The hook “{rule}” rewrites this message, and Claude Code cannot replace a typed one, so it was not sent. Send it from Persona, where the rewrite applies, or have the hook add context instead.",
+  "continue_limit": "Stopped: hook continuation limit ({limit}) reached by rule {rule}",
+  "unrewritable": "The hook “{rule}” rewrites this call, and Codex cannot run a rewritten one, so it did not run. Run it without what the hook changes."
 }

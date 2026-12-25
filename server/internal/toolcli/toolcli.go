@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
@@ -113,6 +114,9 @@ var dial nodeclient.Dialer = nodeclient.DialInterruptible
 
 // call asks the node to authorize and run a tool (replaced by tests).
 var call = func(ctx context.Context, name string, args any) (proto.ToolResult, error) {
+	if os.Getenv(hookwire.HookEnv) == "1" {
+		return proto.TextResult(hookwire.HookRefusal, true), nil
+	}
 	req := map[string]any{"kind": "cli.call", "name": name, "args": args, "pane": nodeclient.HookPane(os.Getenv),
 		"codex_thread_id": os.Getenv("CODEX_THREAD_ID")}
 	// A scoped shell uses the same authenticated entry as MCP. Sending a

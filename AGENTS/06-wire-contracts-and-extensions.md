@@ -92,7 +92,9 @@ The adapter owns its native protocol, and it translates the actions it is asked 
 its events and catalogs on its Bridge Hooks at the Persona ↔ CLI boundary under `server/internal/node/harness/`:
 they operate on canonical turn, subagent, context and catalog values before publication. Keep provider aliases,
 native command translation and raw event filtering at this boundary. The lifecycle hooks in `hookwire` retain
-authority over permission decisions and managed task gates.
+authority over permission decisions and managed task gates. Each tool call is judged on one plane: the manager runs
+`PreToolCall` and `PostToolCall` for Persona's own and brokered tools (`manager_mcp_hooks_v1`), a node for its CLIs'
+native tools, keeping the manager's last rules while it does not answer. Built-in gates are no user rules.
 
 Managed supervisor starts use the adapter's declared role capability and a reserved session ID. The Manager
 saves the role and scope before native startup so the session's MCP ticket can discover the right catalog from

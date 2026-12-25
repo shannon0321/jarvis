@@ -71,6 +71,19 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			c.files[ev.Item.ID] = ev.Item.Paths()
 			c.mu.Unlock()
 		}
+		if ev.Item.Type == "mcpToolCall" {
+			var call struct {
+				Server string `json:"server"`
+				Tool   string `json:"tool"`
+			}
+			_ = json.Unmarshal(ev.Item.Raw, &call)
+			c.mu.Lock()
+			if c.mcpCalls == nil {
+				c.mcpCalls = map[string]codexMCPCall{}
+			}
+			c.mcpCalls[ev.Item.ID] = codexMCPCall{call.Server, call.Tool}
+			c.mu.Unlock()
+		}
 		if ev.Item.Type != "agentMessage" {
 			return
 		}
@@ -109,6 +122,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case appserver.ItemCompleted:
 		c.mu.Lock()
 		delete(c.files, ev.Item.ID)
+		delete(c.mcpCalls, ev.Item.ID)
 		c.mu.Unlock()
 		if ev.Item.Type == "contextCompaction" {
 			c.compacted()

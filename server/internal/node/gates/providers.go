@@ -48,7 +48,7 @@ func (g *Gate) Providers() []eval.Provider {
 		{ID: "cua-driver", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.cua},
 		{ID: "lark-cli", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.lark},
 		{ID: "effect-commands", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.effect},
-		{ID: "persona-config", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.config},
+		{ID: "persona-config", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.Config},
 	}
 }
 

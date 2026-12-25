@@ -1,18 +1,27 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -126,11 +135,93 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 
 func (s *Service) wireLifecycleHooks(ext hookengine.ExtensionSource) {
 	d := hookengine.Dependencies{Home: identity.HomeDir(), Logf: s.logf,
-		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH"))}, HTTP: eval.Webhook{}, Extensions: ext}
+		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH"))}, HTTP: eval.Webhook{}, Extensions: ext,
+		Store: s.hookRules, Tripped: s.hookRules.Trip}
 	if ext != nil {
 		d.Rules = ext.HookRules
 	}
 	s.lifecycleHooks = hookengine.New(d)
+}
+
+// newHookRules is persona_settings' hooks, the stored rules the lifecycle hooks run.
+func (s *Service) newHookRules() *bricks.Hooks {
+	return bricks.NewHooks(bricks.HookDependencies{Store: storeOf[bricks.HookStore](s), Main: s.fromMainConversation,
+		Approve: s.waitPreparedCard, Language: s.lang, Home: identity.HomeDir(), Now: time.Now,
+		Preview: func(in hookwire.Invocation, rules []eval.Stored) []eval.Outcome {
+			return s.lifecycleHooks.Preview(in, rules)
+		},
+		Random: func() string { return randomHex(12) }, Logf: func(format string, args ...any) { s.logf(format, args...) }})
+}
+
+// hookRelay answers a node's hook calls: the rules of its events as its build runs them, and extension hooks.
+func (s *Service) hookRelay(ctx context.Context, machine string) hookengine.Relay {
+	ext, _ := s.ext.(hookengine.ExtensionSource)
+	nodes, ok := s.physicalDevices().(nodeAnnouncer)
+	return hookengine.Relay{Extensions: ext, Store: s.hookRules, Modern: ok && nodes.NodeAnnounced(machine, nodeproto.HooksV2),
+		Owned: func() func(string) bool { return s.ownedToolNames(ctx) }}
+}
+
+// ownedToolNames says whether a rule's tool name is one of Persona's tools, whose calls the manager's hooks judge. A
+// command gate's tool runs on the node (node/assistant_runtime.go), so its hooks do too.
+func (s *Service) ownedToolNames(ctx context.Context) func(string) bool {
+	gates := map[string]bool{}
+	if s.ext != nil {
+		lark, err := s.ext.AssistantLark(ctx)
+		if err != nil {
+			s.logf("hooks: the command gates' tools: %v", err)
+		}
+		for _, g := range lark.Gates {
+			if g.Tool != nil {
+				gates[g.Tool.Name] = true
+			}
+		}
+	}
+	names := map[string]bool{prompts.PersonaCall: true}
+	for _, name := range s.toolRegistry(s.extensionCatalog(ctx, true)).Names() {
+		names[name] = true
+	}
+	return func(name string) bool {
+		bare, persona := compat.PersonaTool(name)
+		return !gates[bare] && (persona || names[bare])
+	}
+}
+
+// judgedCall is a tool call as its hooks see it, false when no rule does or it cannot run anyway.
+func (s *Service) judgedCall(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, name string,
+	args json.RawMessage) (hookengine.ToolCall, bool) {
+	machine, session := s.canonical(meta.Call.MachineID), meta.Call.SessionID
+	info := hookwire.SessionContext{MachineID: machine, SessionID: session, Role: meta.Call.Role,
+		TodoID: s.activeTodoOf(machine, session)}
+	if row, ok := s.nodeSession(machine, session); ok {
+		info.Harness, info.Cwd = row.Agent, row.Cwd
+	}
+	call := hookengine.ToolCall{Session: info, Name: compat.Tool(name), Args: args}
+	if !s.lifecycleHooks.Judges(call) {
+		return call, false
+	}
+	if _, ok := registry.Resolve(meta.Session, name); !ok {
+		if _, callable, _ := registry.Unlisted(meta.Session, name); !callable || s.ext == nil || !s.ext.ConnectorTool(name) {
+			return call, false
+		}
+	}
+	call.Floor = meta.Session.Policy.(sessioncap.Policy).Floor(call.Name)
+	return call, true
+}
+
+// askHook puts a hook's question about a call of name to whoever it names, as a card.
+func (s *Service) askHook(meta toolreg.ModelSession, name string) hookengine.Ask {
+	return func(ctx context.Context, action hookwire.Action, rule, reason string, input json.RawMessage) error {
+		r, err := s.askHub(ctx, proto.Interaction{MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID,
+			Kind: proto.IxPermission, ToolName: name, ToolInput: input, Summary: rule + ": " + reason, SessionTitle: "Persona",
+			HookRoute: string(action)})
+		switch {
+		case err != nil:
+			return fmt.Errorf("hook %s: nobody could be asked about %s, so it did not run: %w", rule, name, err)
+		case !r.Allowed() || action == hookwire.AskOwner && !r.UserAllowed():
+			return errors.New(cmp.Or(r.Message, reason, rule))
+		}
+		return nil
+	}
 }
 
 // AskCard is askHub for the extensions in this process: a card of theirs (a mail send, Cua's apps, persona_settings),

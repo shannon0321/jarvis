@@ -2,6 +2,7 @@
 package hookwire
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -14,9 +15,22 @@ const SchemaVersion = "persona.hook.v1"
 
 const (
 	NodeRelayV1 = "node_lifecycle_hooks_v1"
-	MethodRules = "hooks.rules_v1"
-	MethodCall  = "hooks.call_v1"
-	MethodEmit  = "hooks.emit_v1"
+	// ManagerMCPHooksV1, among the manager's node features: the manager runs PreToolCall and PostToolCall for calls of
+	// Persona's own tools, so a node runs only its built-in gates for them.
+	ManagerMCPHooksV1 = "manager_mcp_hooks_v1"
+	MethodRules       = "hooks.rules_v1"
+	MethodCall        = "hooks.call_v1"
+	MethodEmit        = "hooks.emit_v1"
+)
+
+// ContinueLimit is how many times hooks may keep one turn going before it ends, saying so.
+const ContinueLimit = 3
+
+// HookEnv is set on a hook's command: a call to Persona's tools from a process that carries it is refused with
+// HookRefusal, so a hook cannot start work that runs the hook again.
+const (
+	HookEnv     = "PERSONA_HOOK"
+	HookRefusal = "A hook command may not call Persona's tools (PERSONA_HOOK=1): nothing ran."
 )
 
 type Plane string
@@ -50,7 +64,25 @@ type Invocation struct {
 	Event         Event           `json:"event"`
 	Timestamp     time.Time       `json:"timestamp"`
 	Session       SessionContext  `json:"session"`
+	Causal        CausalContext   `json:"causal,omitzero"`
 	Payload       json.RawMessage `json:"payload"`
+}
+
+// Trust is where the work that raised an invocation comes from.
+type Trust string
+
+const (
+	TrustOwner             Trust = "owner"
+	TrustInternal          Trust = "internal"
+	TrustExternalUntrusted Trust = "external_untrusted"
+)
+
+// CausalContext ties an invocation to the work that raised it. DispatchGen is 0 for the owner's own work and 1 for work
+// that automation created from it.
+type CausalContext struct {
+	RootID      string `json:"root_id,omitempty"`
+	DispatchGen int    `json:"dispatch_gen"`
+	Trust       Trust  `json:"trust,omitempty"`
 }
 
 type SessionContext struct {
@@ -146,10 +178,35 @@ type Matcher = wire.LifecycleHookMatcher
 type RuleConfig struct {
 	ID       string        `json:"id"`
 	Event    Event         `json:"event"`
+	Mode     Mode          `json:"mode,omitempty"`
+	Enabled  *bool         `json:"enabled,omitempty"`
 	Priority int           `json:"priority,omitempty"`
 	Match    Matcher       `json:"match,omitempty"`
 	Handler  HandlerConfig `json:"handler"`
+	Meta     *Meta         `json:"meta,omitempty"`
 }
+
+// Mode says whether a rule decides what happens (gate, the default) or only watches (observe).
+type Mode string
+
+const (
+	ModeGate    Mode = "gate"
+	ModeObserve Mode = "observe"
+)
+
+// Meta describes a rule to its owner; nothing is decided by it.
+type Meta struct {
+	Title   string `json:"title,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Author  string `json:"author,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// Off says the rule is disabled.
+func (r RuleConfig) Off() bool { return r.Enabled != nil && !*r.Enabled }
+
+// Observes says the rule only watches.
+func (r RuleConfig) Observes() bool { return r.Mode == ModeObserve }
 
 type HandlerType string
 
@@ -190,4 +247,23 @@ type ToolPayload struct {
 	RawToolName string          `json:"raw_tool_name,omitempty"`
 	ToolInput   json.RawMessage `json:"tool_input"`
 	ToolResult  json.RawMessage `json:"tool_result,omitempty"`
+}
+
+// ValidToolTransform is the one rule for a rewritten tool call: the same call, with a new input object.
+func ValidToolTransform(tool ToolPayload, raw json.RawMessage) bool {
+	var updated ToolPayload
+	if json.Unmarshal(raw, &updated) != nil || updated.ToolName != tool.ToolName || updated.RawToolName != tool.RawToolName ||
+		updated.ToolKind != tool.ToolKind || updated.ToolUseID != tool.ToolUseID || updated.TurnID != tool.TurnID ||
+		!bytes.Equal(updated.ToolResult, tool.ToolResult) {
+		return false
+	}
+	var input map[string]json.RawMessage
+	if json.Unmarshal(updated.ToolInput, &input) != nil || input == nil {
+		return false
+	}
+	if tool.ToolName == "Bash" {
+		var command string
+		return json.Unmarshal(input["command"], &command) == nil && command != ""
+	}
+	return true
 }
