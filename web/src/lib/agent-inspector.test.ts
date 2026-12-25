@@ -42,6 +42,37 @@ describe("foregroundTools", () => {
     expect(tools[1]).toMatchObject({ id: "call_fg_read", isCommand: false });
     expect(tools[1].label).toContain("RailHost.tsx");
   });
+
+  it("never prints generic KIND_TITLES ('Execute') or raw cwd paths, and shows a second line only for real Claude/AGY descriptions", () => {
+    const s = baseSession();
+    const items: Item[] = [
+      { id: "u1", seq: 1, role: "user", kind: "text", text: "Check commands" },
+      // Legacy facet-less Bash (itemFacets synthesizes title: "Execute") — must omit detail!
+      { id: "t1", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "legacy_bash", tool_name: "Bash", tool_input: { command: "npm test" } },
+      // Real Claude Bash without description — must omit detail!
+      { id: "t2", seq: 3, role: "assistant", kind: "tool_use", tool_use_id: "claude_plain", tool_name: "Bash", tool_input: { command: "npm test" }, facets: { tool: { kind: "execute", name: "Bash", status: "running" } } },
+      // Real Claude Bash WITH its own description — shows description on second line!
+      { id: "t3", seq: 4, role: "assistant", kind: "tool_use", tool_use_id: "claude_desc", tool_name: "Bash", tool_input: { command: "npm test", description: "Run frontend unit tests" }, facets: { tool: { kind: "execute", name: "Bash", status: "running" } } },
+      // Real Claude Bash whose description repeats the command — must omit duplicate detail!
+      { id: "t4", seq: 5, role: "assistant", kind: "tool_use", tool_use_id: "claude_dup", tool_name: "Bash", tool_input: { command: "npm test", description: "npm test" }, facets: { tool: { kind: "execute", name: "Bash", status: "running" } } },
+      // Real AGY run_command WITH toolSummary — shows toolSummary on second line!
+      { id: "t5", seq: 6, role: "assistant", kind: "tool_use", tool_use_id: "agy_summary", tool_name: "Bash", tool_input: { command: "go test ./...", description: "Run Go suite" }, facets: { tool: { kind: "execute", name: "Bash", title: "Run Go suite" }, native: { agent: "agy", type: "tool_call", name: "run_command" } } },
+      // Real AGY run_command WITHOUT toolSummary (agy/tools.go falls back description to Cwd path) — must omit raw path!
+      { id: "t6", seq: 7, role: "assistant", kind: "tool_use", tool_use_id: "agy_cwd", tool_name: "Bash", tool_input: { command: "go test ./...", description: "/work/persona" }, facets: { tool: { kind: "execute", name: "Bash", title: "" }, native: { agent: "agy", type: "tool_call", name: "run_command" } } },
+      // Generic KIND_TITLES word passed explicitly in facet.title — must omit!
+      { id: "t7", seq: 8, role: "assistant", kind: "tool_use", tool_use_id: "explicit_exec", tool_name: "Bash", tool_input: { command: "npm test" }, facets: { tool: { kind: "execute", name: "Bash", title: "Execute" } } },
+    ];
+    const tools = foregroundTools(items, s);
+    expect(tools.map((tool) => [tool.id, tool.label, tool.detail])).toEqual([
+      ["legacy_bash", "npm test", undefined],
+      ["claude_plain", "npm test", undefined],
+      ["claude_desc", "npm test", "Run frontend unit tests"],
+      ["claude_dup", "npm test", undefined],
+      ["agy_summary", "go test ./...", "Run Go suite"],
+      ["agy_cwd", "go test ./...", undefined],
+      ["explicit_exec", "npm test", undefined],
+    ]);
+  });
 });
 
 describe("inspectorBackgroundItems", () => {

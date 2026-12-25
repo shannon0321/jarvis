@@ -302,6 +302,13 @@ const KIND_TITLES: Record<ToolKind, string> = {
   other: "Tool",
 };
 
+const GENERIC_KIND_TITLES = new Set(Object.values(KIND_TITLES).map((title) => title.toLowerCase()));
+
+/** Whether `text` is merely one of the generic English KIND_TITLES fallback labels (e.g. "Execute", "Read", "Tool"). */
+export function isKindTitle(text: string): boolean {
+  return GENERIC_KIND_TITLES.has(text.trim().toLowerCase());
+}
+
 const variantOf = (kind: ToolKind): ToolVariant =>
   TOOL_KINDS.find((candidate) => candidate === kind) ?? "other";
 

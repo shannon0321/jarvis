@@ -5,10 +5,10 @@ import { backgroundWork } from "./background-work";
 import { contextShare, sessionContextCompacting } from "./context-usage";
 import { baseName, stateOf } from "./format";
 import { overviewContextReading } from "./session-overview-data";
-import { describeTool } from "./tool-registry";
+import { describeTool, isKindTitle } from "./tool-registry";
 import { personaCall, pickSubject, toolWords } from "./turn-labels";
 import { exchangeSteps, segments } from "./turn-segments";
-import { itemFacets, sessionTimer } from "./turn-upcast";
+import { commandText, itemFacets, sessionTimer } from "./turn-upcast";
 import type { Item, Session } from "./types";
 import { waitLine, waitOf } from "./waits";
 import { commandCallName, isCommandCall, tsMs } from "./work-groups";
@@ -47,15 +47,37 @@ function isAsideTool(use: Item): boolean {
   return Boolean(own?.aside);
 }
 
+const normalizeLine = (text: string) => text.trim().replace(/\s+/g, " ");
+const looksLikeRawPath = (text: string) => !/\s/.test(text) && (/^[/~]/.test(text) || /^[A-Za-z]:[\\/]/.test(text));
+
+/** Returns a tool-provided description for a command only when the tool explicitly supplied one
+ *  (never synthesized KIND_TITLES like "Execute", never raw cwd paths, and never duplicating the command). */
+function commandDescription(use: Item, short: string, rawName: string): string | undefined {
+  const explicitTitle = typeof use.facets?.tool?.title === "string" ? normalizeLine(use.facets.tool.title) : "";
+  const rawDesc = typeof use.tool_input?.description === "string" ? normalizeLine(use.tool_input.description) : "";
+  const rawCmd = normalizeLine(commandText(use.tool_input ?? {}));
+  const shortNorm = normalizeLine(short);
+  for (const candidate of [explicitTitle, rawDesc]) {
+    if (!candidate) continue;
+    if (isKindTitle(candidate)) continue;
+    if (rawName && candidate.toLowerCase() === rawName.toLowerCase()) continue;
+    if (looksLikeRawPath(candidate)) continue;
+    if (shortNorm && candidate === shortNorm) continue;
+    if (rawCmd && candidate === rawCmd) continue;
+    return candidate;
+  }
+  return undefined;
+}
+
 function foregroundLabel(use: Item): { label: string; detail?: string; isCommand: boolean } {
   const facet = itemFacets(use).tool;
   const rawName = use.tool_name ?? "";
   const kind = facet?.kind ?? describeTool(rawName).kind;
   if (isCommandCall(use)) {
     const short = commandCallName(use);
-    if (short) return { label: short, detail: facet?.title && facet.title !== short ? facet.title : undefined, isCommand: true };
-    const fallback = facet?.title || toolWords(rawName, kind);
-    return { label: fallback, isCommand: true };
+    const desc = commandDescription(use, short, rawName);
+    if (short) return { label: short, detail: desc, isCommand: true };
+    return { label: desc || toolWords(rawName, kind), isCommand: true };
   }
   const verb = toolWords(rawName, kind);
   const loc = facet?.locations?.[0]?.path;
@@ -64,7 +86,9 @@ function foregroundLabel(use: Item): { label: string; detail?: string; isCommand
     const clean = subject.includes("/") && !subject.includes(" ") ? baseName(subject) : subject;
     return { label: `${verb} ${clean}`, isCommand: false };
   }
-  return { label: facet?.title || verb, isCommand: false };
+  const explicitTitle = typeof use.facets?.tool?.title === "string" ? normalizeLine(use.facets.tool.title) : "";
+  const label = explicitTitle && !isKindTitle(explicitTitle) ? explicitTitle : verb;
+  return { label, isCommand: false };
 }
 
 /** Unfinished foreground tool_use steps from the latest exchange of the live transcript, excluding internal

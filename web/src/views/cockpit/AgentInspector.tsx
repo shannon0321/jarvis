@@ -49,6 +49,7 @@ import { RollCount } from "./RollCount";
 /** Hold duration for a newly-finished row showing DrawnTick before gliding into the ended fold (motion physics §4). */
 const FINISHED_HOLD_MS = 700;
 const MAX_DIRECT_FOREGROUND = 3;
+const normalizeLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
 function loadedChanges(items: readonly Item[], cwd: string) {
   const steps = segments([...items]).flatMap(exchangeSteps);
@@ -615,6 +616,7 @@ function BackgroundSection({ mid, sid, bg, spins, onOpenTask, onOpenRun, onStopT
       ? () => onOpenRun(item.workflow!.task_id)
       : item.opensDetail ? () => onOpenTask(item.id) : undefined;
     const badge = !isRunning && !fresh && !isWaiting ? statusWord(item.status) : undefined;
+    const showCommand = Boolean(item.command && normalizeLine(item.command) !== normalizeLine(item.title));
     const content = (
       <>
         <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
@@ -625,12 +627,12 @@ function BackgroundSection({ mid, sid, bg, spins, onOpenTask, onOpenRun, onStopT
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="line-clamp-2 break-words text-meta text-ink" title={item.title}>{item.title}</span>
-          {item.command && (
+          {showCommand && (
             <code data-overview-command className="truncate font-mono text-submeta text-ink-3" title={item.command}>
               {`$ ${item.command}`}
             </code>
           )}
-          {item.meta && !item.command && (
+          {item.meta && !showCommand && (
             <span className="truncate text-submeta text-ink-3">{item.meta}</span>
           )}
         </span>

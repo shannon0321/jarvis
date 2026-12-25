@@ -270,6 +270,7 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
       // Foreground command clicks jumpToCall
       const fgBtn = host.querySelector<HTMLButtonElement>('[data-inspector-fg-tool="call_go_test"] button')!;
       expect(fgBtn.textContent).toContain("go test ./internal/hub");
+      expect(fgBtn.textContent).not.toContain("Execute");
       await act(async () => fgBtn.click());
       expect(jumpToCall).toHaveBeenCalledWith("call_go_test");
 
@@ -362,5 +363,49 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     await settle();
     expect(host.querySelector("[data-inspector-phone-task]")?.textContent).toContain("Release Sync");
     expect(host.querySelector("[data-overview-more]")?.textContent).toContain(t("chat-chatview.rename"));
+  });
+
+  it("omits the $ command line when a background task has no distinct description and omits generic 'Execute' under foreground commands", async () => {
+    upsertSession(baseSession({
+      status: "working",
+      state: "working",
+      background: [
+        // No description (or description equals command) -> command shown once, no $ line
+        { id: "bg-nodup", kind: "shell", description: "npm run e2e -- export", command: "npm run e2e -- export", started_at: "2026-12-25T10:00:00Z" },
+        // Distinct description -> shows title AND $ command line
+        { id: "bg-named", kind: "shell", description: "Tail integration log", command: "tail -f /tmp/hub.log", started_at: "2026-12-25T10:01:00Z" },
+      ],
+    }));
+    const release = provideInspectorChat("m1", "s1", {
+      items: [
+        { id: "u1", seq: 1, role: "user", kind: "text", text: "Test" },
+        // Facet-less legacy Bash (itemFacets synthesizes "Execute")
+        { id: "c1", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "fg-plain", tool_name: "Bash", tool_input: { command: "npm test" } },
+        // Claude Bash with its own description
+        { id: "c2", seq: 3, role: "assistant", kind: "tool_use", tool_use_id: "fg-desc", tool_name: "Bash", tool_input: { command: "go test ./...", description: "Run server checks" }, facets: { tool: { kind: "execute", name: "Bash", status: "running" } } },
+      ],
+      hasEarlier: false,
+      children: [],
+    });
+    try {
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+      const noDup = host.querySelector<HTMLElement>('[data-bg-task="bg-nodup"]')!;
+      expect(noDup.textContent).toContain("npm run e2e -- export");
+      expect(noDup.querySelector("[data-overview-command]")).toBeNull();
+
+      const named = host.querySelector<HTMLElement>('[data-bg-task="bg-named"]')!;
+      expect(named.textContent).toContain("Tail integration log");
+      expect(named.querySelector("[data-overview-command]")?.textContent).toBe("$ tail -f /tmp/hub.log");
+
+      const fgPlain = host.querySelector<HTMLElement>('[data-inspector-fg-tool="fg-plain"]')!;
+      expect(fgPlain.textContent).toContain("npm test");
+      expect(fgPlain.textContent).not.toContain("Execute");
+
+      const fgDesc = host.querySelector<HTMLElement>('[data-inspector-fg-tool="fg-desc"]')!;
+      expect(fgDesc.textContent).toContain("go test ./...");
+      expect(fgDesc.textContent).toContain("Run server checks");
+    } finally {
+      release();
+    }
   });
 });
