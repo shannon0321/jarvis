@@ -22,20 +22,38 @@ const mostMentioned = 3
 type Place struct {
 	Named  []string
 	Origin func(context.Context) string
+	Title  string
 	Texts  []string
 }
 
-// Handout are the owner's rules for a piece of work.
+// Handout are the owner's rules and L1 catalog pages for a piece of work.
 type Handout struct {
-	Repos  []string      // the repositories recognized, as repo:<id>
-	Rules  []engine.Rule // in force for them, within one hand-out's budget
-	Left   int           // how many did not fit
-	Unread bool          // the store could not be read
-	all    []engine.Rule // every rule in force for them
+	Repos   []string              // the repositories recognized, as repo:<id>
+	Rules   []engine.Rule         // in force for them, within one hand-out's budget
+	Left    int                   // how many did not fit
+	Catalog []prompts.CatalogPage // L1 top-8 pages for this dispatch, <=800 bytes
+	Unread  bool                  // the store could not be read
+	all     []engine.Rule         // every rule in force for them
 }
 
-// Handout is the rules for work at p; none without a mounted store.
+// Handout is the rules and L1 catalog for work at p; none without a mounted store.
 func (d *Domain) Handout(ctx context.Context, p Place) Handout {
+	if d == nil || !d.store.Mounted() {
+		return Handout{}
+	}
+	rules, repos, err := d.store.Standing(ctx)
+	if err != nil {
+		d.logf("knowledge: rules: %v", err)
+		return Handout{Unread: true}
+	}
+	matched := recognize(ctx, repos, p)
+	h := d.handout(rules, matched)
+	h.Catalog = d.catalog(ctx, matched, p.Title)
+	return h
+}
+
+// RulesOnly is the owner's standing rules for work at p without building an L1 catalog.
+func (d *Domain) RulesOnly(ctx context.Context, p Place) Handout {
 	if d == nil || !d.store.Mounted() {
 		return Handout{}
 	}
@@ -145,15 +163,34 @@ func (h Handout) Names() []string {
 	return names
 }
 
-// Receipt says which rules went along with a task, for task_plan's answer; "" when none apply.
+// CatalogIDs are the entity IDs of the L1 catalog pages in h.
+func (h Handout) CatalogIDs() []string {
+	if len(h.Catalog) == 0 {
+		return nil
+	}
+	ids := make([]string, len(h.Catalog))
+	for i, c := range h.Catalog {
+		ids[i] = c.ID
+	}
+	return ids
+}
+
+// Receipt says which rules and L1 catalog pages went along with a task, for task_plan's answer; "" when none apply.
 func (h Handout) Receipt() string {
 	if h.Unread {
 		return prompts.RenderRulesReceipt(prompts.RulesReceipt{Unread: true})
 	}
-	if len(h.Rules) == 0 {
+	if len(h.Rules) == 0 && len(h.Catalog) == 0 {
 		return ""
 	}
-	return prompts.RenderRulesReceipt(prompts.RulesReceipt{Count: len(h.Rules), Left: h.Left, Scope: h.scope(), Names: h.Names()})
+	return prompts.RenderRulesReceipt(prompts.RulesReceipt{
+		Count:        len(h.Rules),
+		Left:         h.Left,
+		Scope:        h.scope(),
+		Names:        h.Names(),
+		CatalogCount: len(h.Catalog),
+		Catalog:      h.CatalogIDs(),
+	})
 }
 
 // heard is what one conversation or Agent was told of the rules: the repositories of its work and each rule by page.
@@ -233,8 +270,8 @@ func listed(rules []engine.Rule) []prompts.StandingRule {
 	return out
 }
 
-// Brief is the owner's rules of work at p as a new conversation or Agent is told them in its first message, and told
-// records that the one under key got them.
+// Brief is the owner's rules and L1 catalog of work at p as a new conversation or Agent is told them in its first
+// message, and told records that the one under key got them.
 func (d *Domain) Brief(ctx context.Context, p Place) (block string, told func(key string)) {
 	if d == nil || !d.store.Mounted() {
 		return "", nil
@@ -243,8 +280,8 @@ func (d *Domain) Brief(ctx context.Context, p Place) (block string, told func(ke
 	if h.Unread {
 		return "", nil
 	}
-	if len(h.Rules) > 0 {
-		block = prompts.RenderStandingRules(listed(h.Rules), h.Left)
+	if len(h.Rules) > 0 || len(h.Catalog) > 0 {
+		block = prompts.RenderWorkingKnowledge(prompts.WorkingKnowledge{Rules: listed(h.Rules), Left: h.Left, Catalog: h.Catalog})
 	}
 	return block, func(key string) {
 		_, _, generation := d.recall(ctx, key)
@@ -281,8 +318,18 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 	h := d.handout(rules, repos)
 	now := heardOf(h)
 	if !known || before.Lost {
-		if len(h.Rules) > 0 {
-			block = prompts.RenderStandingRules(listed(h.Rules), h.Left)
+		wk := prompts.WorkingKnowledge{Rules: listed(h.Rules), Left: h.Left}
+		if !known {
+			title := ""
+			if work != nil {
+				title = work.Title
+			}
+			wk.Catalog = d.catalog(ctx, repos, title)
+		} else {
+			wk.ReadPages = d.sessionReadPagesByKey(ctx, key)
+		}
+		if len(wk.Rules) > 0 || len(wk.Catalog) > 0 || len(wk.ReadPages) > 0 {
+			block = prompts.RenderWorkingKnowledge(wk)
 		}
 	} else {
 		changes := prompts.StandingRuleChanges{Left: h.Left}
@@ -330,7 +377,7 @@ func (d *Domain) Repositories(ctx context.Context, key string) []string {
 
 // Show is what todo_get adds for the main conversation under key about work at p: its rules not shown in this context.
 func (d *Domain) Show(ctx context.Context, key string, p Place) string {
-	h := d.Handout(ctx, p)
+	h := d.RulesOnly(ctx, p)
 	if len(h.Rules) == 0 {
 		return ""
 	}

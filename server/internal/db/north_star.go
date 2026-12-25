@@ -29,8 +29,7 @@ type NorthStarCard struct {
 // so the readout can also look at a database another build owns without migrating it.
 func (d *DB) NorthStarCards(ctx context.Context, since, until time.Time) ([]NorthStarCard, error) {
 	var marked bool
-	if err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'interactions' AND column_name = 'user_notified_at')`).Scan(&marked); err != nil {
+	if err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('interactions') WHERE name = 'user_notified_at')`).Scan(&marked); err != nil {
 		return nil, err
 	}
 	q := `SELECT id, machine_id, session_id, '', kind, payload, created_at, NULL, NULL

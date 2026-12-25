@@ -92,3 +92,44 @@ func TestTheOwnersTypedWordsAreKeptForAWeek(t *testing.T) {
 		t.Fatalf("kept %d, %v", kept, err)
 	}
 }
+
+func TestKnowledgeReadsWithToldSinceAndBySession(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, dbtest.Path(t), ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	if err := store.PutKnowledgeTold(ctx, "box/w1", []byte(`{"repos":["repo:persona"]}`), now); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct {
+		machine, session, page string
+		at                     time.Time
+	}{
+		{"box", "old", "knowledge/old.md", now.Add(-40 * 24 * time.Hour)},
+		{"box", "w1", "knowledge/a.md", now.Add(-2 * time.Hour)},
+		{"box", "w1", "knowledge/b.md", now.Add(-time.Hour)},
+		{"server", "main", "knowledge/m.md", now.Add(-30 * time.Minute)},
+	} {
+		if err := store.PutKnowledgeRead(ctx, r.machine, r.session, r.page, r.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recent, err := store.KnowledgeReadsWithToldSince(ctx, now.Add(-30*24*time.Hour))
+	if err != nil || len(recent) != 3 {
+		t.Fatalf("recent = %+v, err=%v", recent, err)
+	}
+	byPage := map[string]KnowledgeReadWithTold{}
+	for _, r := range recent {
+		byPage[r.Page] = r
+	}
+	if string(byPage["knowledge/a.md"].Told) != `{"repos":["repo:persona"]}` || len(byPage["knowledge/m.md"].Told) != 0 {
+		t.Fatalf("joined told mismatch: %+v", byPage)
+	}
+	sessionPages, err := store.KnowledgeReadsBySession(ctx, "box", "w1")
+	if err != nil || !slices.Equal(sessionPages, []string{"knowledge/b.md", "knowledge/a.md"}) {
+		t.Fatalf("sessionPages = %v, err=%v", sessionPages, err)
+	}
+}

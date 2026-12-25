@@ -49,6 +49,7 @@ func (e *Engine) Mounted() bool {
 }
 
 func (e *Engine) Document(ctx context.Context, ref, section string) (Document, error) {
+	ref = strings.TrimSpace(ref)
 	name := ref
 	if i := strings.LastIndex(ref, "@"); i >= 0 && !pagePath(ref) {
 		name = ref[:i]

@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 )
 
@@ -33,11 +38,21 @@ type northStarRowOut struct {
 }
 
 func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz string, now time.Time) (weeklyNorthStar, error) {
+	store := engine.New(engine.Options{StateDir: filepath.Join(identity.HomeDir(), "knowledge"), Now: func() time.Time { return now }})
+	return northStarWeeklyCommandWithKnowledge(ctx, manager, hub, store, date, tz, now)
+}
+
+func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager, hub *db.DB, store *engine.Engine, date, tz string, now time.Time) (weeklyNorthStar, error) {
 	var stored struct {
-		Timezone string `json:"timezone"`
+		Timezone string  `json:"timezone"`
+		Notes    *string `json:"notes"`
 	}
 	if _, err := manager.Setting(ctx, settingsKey, &stored); err != nil {
 		return weeklyNorthStar{}, err
+	}
+	aboutMeBytes := 0
+	if stored.Notes != nil {
+		aboutMeBytes = len(*stored.Notes)
 	}
 	loc := zoneOf(stored.Timezone)
 	if tz != "" {
@@ -135,6 +150,19 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 	if _, err := manager.Setting(ctx, agentArchivesKey, &archives); err != nil {
 		return weeklyNorthStar{}, err
 	}
+	knowledgeReads := make([][]db.KnowledgeRead, len(out.Weeks))
+	knowledgeReadsReady := true
+	for i, week := range out.Weeks {
+		rows, ready, err := manager.NorthStarWeeklyKnowledgeReads(ctx, week.since, week.until)
+		if err != nil {
+			return weeklyNorthStar{}, err
+		}
+		if !ready {
+			knowledgeReadsReady = false
+			break
+		}
+		knowledgeReads[i] = rows
+	}
 	out.Rows = []northStarRowOut{
 		weeklyInterruptionsPerFinished(ctx, manager, out.Weeks, days, finished, finishedReady, now),
 		weeklyWorkspacesOfClosed(finished, plans, finishedReady && plansReady),
@@ -144,8 +172,136 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 		weeklyContinuations(out.Weeks, continuations, continuationsReady),
 		weeklySessionsThatMayBeGone(agents, archives, agentsReady, now),
 		weeklyWorkersAgentDifference(out.Weeks, agents, agentsReady),
+		weeklyKnowledge(ctx, store, knowledgeReads, knowledgeReadsReady, plans, plansReady, agents, agentsReady, aboutMeBytes, now),
 	}
 	return out, nil
+}
+
+const weeklyKnowledgeDoctorTimeout = 15 * time.Second
+
+// weeklyKnowledge reports the one-line knowledge KPI summary via doctor stats alongside weekly knowledge_reads and
+// L1 catalog hit metrics.
+func weeklyKnowledge(ctx context.Context, store *engine.Engine, reads [][]db.KnowledgeRead, readsReady bool,
+	rawPlans []db.TaskPlanRow, plansReady bool, agents []db.TodoAgentRow, agentsReady bool, aboutMeBytes int, now time.Time) northStarRowOut {
+	row := northStarRowOut{ID: "knowledge", Cells: make([]any, len(reads))}
+	var pageIDByPath map[string]string
+	if store != nil && store.Mounted() {
+		if pages, err := store.CurrentPages(ctx); err == nil {
+			pageIDByPath = make(map[string]string, len(pages))
+			for p, meta := range pages {
+				pageIDByPath[p] = meta.ID
+			}
+		}
+	}
+	sessionCatalog := map[string][]string{}
+	if plansReady && agentsReady {
+		catalogByTodo := map[string][]string{}
+		for _, raw := range rawPlans {
+			plan := planFromRow(raw)
+			for _, task := range plan.Tasks {
+				if task.TodoID != "" && len(task.Catalog) > 0 {
+					catalogByTodo[task.TodoID] = task.Catalog
+				}
+			}
+		}
+		for _, agent := range agents {
+			if cat := catalogByTodo[agent.TodoID]; len(cat) > 0 && agent.SessionID != "" {
+				sessionCatalog[agent.SessionID] = cat
+			}
+		}
+	}
+	latestReads, latestSessions, latestCatSessions, latestCatHits := 0, 0, 0, 0
+	for i, weekReads := range reads {
+		if !readsReady {
+			row.Cells[i] = "unknown"
+			continue
+		}
+		bySession := map[string][]string{}
+		for _, r := range weekReads {
+			sk := r.MachineID + "\x00" + r.SessionID
+			bySession[sk] = append(bySession[sk], r.Page)
+		}
+		catSessions, catHits := 0, 0
+		for sk, opened := range bySession {
+			_, sid, _ := strings.Cut(sk, "\x00")
+			cat := sessionCatalog[sid]
+			if len(cat) == 0 {
+				continue
+			}
+			catSessions++
+			for _, p := range opened {
+				if slices.Contains(cat, p) || (pageIDByPath != nil && slices.Contains(cat, pageIDByPath[p])) {
+					catHits++
+					break
+				}
+			}
+		}
+		cell := map[string]any{
+			"reads":         len(weekReads),
+			"sessions_read": len(bySession),
+		}
+		if catSessions > 0 {
+			cell["catalog_sessions"] = catSessions
+			cell["catalog_hits"] = catHits
+			cell["catalog_hit_rate"] = float64(catHits) / float64(catSessions)
+		}
+		row.Cells[i] = cell
+		if i == len(reads)-1 {
+			latestReads, latestSessions, latestCatSessions, latestCatHits = len(weekReads), len(bySession), catSessions, catHits
+		}
+	}
+	if store == nil || !store.Mounted() {
+		row.Snapshot = map[string]any{
+			"mounted":        false,
+			"about_me_bytes": aboutMeBytes,
+			"summary":        fmt.Sprintf("unmounted about_me=%dB", aboutMeBytes),
+		}
+		return row
+	}
+	doctorCtx, cancel := context.WithTimeout(ctx, weeklyKnowledgeDoctorTimeout)
+	defer cancel()
+	report, err := store.Doctor(doctorCtx, nil)
+	if err != nil {
+		row.Snapshot = "unknown"
+		return row
+	}
+	disputed, stale := 0, 0
+	for _, w := range report.Warnings {
+		switch w.Code {
+		case "disputed":
+			disputed++
+		case "stale":
+			stale++
+		}
+	}
+	missingNames := report.Summary["missing_names"]
+	activeRules := 0
+	if rules, err := store.Rules(doctorCtx); err == nil {
+		for _, r := range rules {
+			if r.InForce(now) {
+				activeRules++
+			}
+		}
+	}
+	catSuffix := ""
+	if latestCatSessions > 0 {
+		catSuffix = fmt.Sprintf(" catalog_hit=%d/%d", latestCatHits, latestCatSessions)
+	}
+	summary := fmt.Sprintf("docs=%d rules=%d missing_names=%d disputed=%d stale=%d errors=%d about_me=%dB reads_7d=%d sessions_7d=%d%s",
+		report.Documents, activeRules, missingNames, disputed, stale, len(report.Errors), aboutMeBytes, latestReads, latestSessions, catSuffix)
+	row.Snapshot = map[string]any{
+		"mounted":        true,
+		"documents":      report.Documents,
+		"rules_active":   activeRules,
+		"missing_names":  missingNames,
+		"disputed":       disputed,
+		"stale":          stale,
+		"errors":         len(report.Errors),
+		"warnings":       len(report.Warnings),
+		"about_me_bytes": aboutMeBytes,
+		"summary":        summary,
+	}
+	return row
 }
 
 func northStarWeeklyContains(week northStarWeek, at time.Time) bool {

@@ -351,9 +351,74 @@ func (r repo) page(ctx context.Context, name string) ([]byte, error) {
 	return data, err
 }
 
+// PageSummary is a current page's catalog metadata: its repo-relative path, logical entity ID, and title.
+type PageSummary struct {
+	Path  string
+	ID    string
+	Title string
+}
+
+// CurrentPages returns metadata for every current knowledge/ page in the store, keyed by path.
+func (e *Engine) CurrentPages(ctx context.Context) (map[string]PageSummary, error) {
+	out := map[string]PageSummary{}
+	err := e.view(ctx, func(r repo) error {
+		pages, err := e.corpus(ctx, r)
+		if err != nil {
+			return err
+		}
+		for _, p := range pages {
+			if !strings.HasPrefix(p.Path, "knowledge/") || p.Metadata.Status != "current" {
+				continue
+			}
+			out[p.Path] = PageSummary{
+				Path:  p.Path,
+				ID:    pageLogicalRef(p),
+				Title: strings.TrimSpace(redact(p.Metadata.Title, r.Path)),
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// isEntityRef reports whether ref is an entity ID shorthand (e.g. "runbook:persona_testing").
+func isEntityRef(ref string) bool {
+	kind, slug, ok := strings.Cut(ref, ":")
+	return ok && kind != "" && slug != "" && validLogicalRef(ref) && !strings.Contains(ref, "@")
+}
+
+func resolveEntityPath(pages []Page, ref string) (string, bool) {
+	fallback := ""
+	for _, p := range pages {
+		if !strings.HasPrefix(p.Path, "knowledge/") {
+			continue
+		}
+		if p.Metadata.EntityID == ref || pageLogicalRef(p) == ref {
+			if p.Metadata.Status == "current" {
+				return p.Path, true
+			}
+			if fallback == "" {
+				fallback = p.Path
+			}
+		}
+	}
+	return fallback, fallback != ""
+}
+
 func (e *Engine) readDocument(ctx context.Context, name, section string, raw, outline bool) (Document, error) {
 	var doc Document
 	err := e.view(ctx, func(r repo) error {
+		if !pagePath(name) && isEntityRef(name) {
+			pages, err := e.corpus(ctx, r)
+			if err != nil {
+				return err
+			}
+			resolved, ok := resolveEntityPath(pages, name)
+			if !ok {
+				return fmt.Errorf("%w: %s", ErrPageNotFound, name)
+			}
+			name = resolved
+		}
 		data, err := r.page(ctx, name)
 		if err != nil {
 			return err

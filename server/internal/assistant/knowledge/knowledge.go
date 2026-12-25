@@ -19,10 +19,21 @@ import (
 
 var errUnavailable = errors.New("engineering knowledge is unavailable")
 
+// ReadRecord is one knowledge_read row paired with the session's stored knowledge_told JSON (if any).
+type ReadRecord struct {
+	MachineID string
+	SessionID string
+	Page      string
+	ReadAt    time.Time
+	Told      []byte
+}
+
 // Memory is what the manager keeps for the knowledge store over restarts: which sessions opened which pages, what each
 // was told of the owner's rules, and what the owner typed to the main conversation lately.
 type Memory interface {
 	PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error
+	KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]ReadRecord, error)
+	KnowledgeReadsBySession(ctx context.Context, machine, session string) ([]string, error)
 	KnowledgeTold(ctx context.Context, session string) ([]byte, error)
 	PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error
 	PutOwnerWords(ctx context.Context, words string, at time.Time) error

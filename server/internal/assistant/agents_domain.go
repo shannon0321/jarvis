@@ -42,7 +42,7 @@ func (a agentStanding) Brief(ctx context.Context, machine, cwd, repo, title, pro
 	if repo != "" {
 		named = []string{repo}
 	}
-	rules, told := a.s.knowledge.Brief(ctx, knowledge.Place{Named: named, Origin: a.s.folderOrigin(machine, cwd), Texts: []string{title, prompt}})
+	rules, told := a.s.knowledge.Brief(ctx, knowledge.Place{Named: named, Origin: a.s.folderOrigin(machine, cwd), Title: title, Texts: []string{title, prompt}})
 	if told == nil {
 		return rules, nil
 	}

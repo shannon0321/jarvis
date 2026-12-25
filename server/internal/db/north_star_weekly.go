@@ -95,6 +95,37 @@ func (d *DB) NorthStarWeeklyTodoAgents(ctx context.Context) ([]TodoAgentRow, boo
 	return links, true, err
 }
 
+// KnowledgeRead is one row of knowledge_reads for weekly north-star reporting.
+type KnowledgeRead struct {
+	MachineID string
+	SessionID string
+	Page      string
+	ReadAt    time.Time
+}
+
+// NorthStarWeeklyKnowledgeReads returns knowledge_reads rows recorded in [since, until).
+func (d *DB) NorthStarWeeklyKnowledgeReads(ctx context.Context, since, until time.Time) ([]KnowledgeRead, bool, error) {
+	ready, err := northStarWeeklySchema(ctx, d, "knowledge_reads", "machine_id", "session_id", "page", "read_at")
+	if err != nil || !ready {
+		return nil, ready, err
+	}
+	rows, err := d.pool.Query(ctx, `SELECT machine_id, session_id, page, read_at FROM knowledge_reads
+		WHERE read_at >= $1 AND read_at < $2 ORDER BY read_at, machine_id, session_id, page`, since, until)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	out := []KnowledgeRead{}
+	for rows.Next() {
+		var r KnowledgeRead
+		if err := rows.Scan(&r.MachineID, &r.SessionID, &r.Page, &r.ReadAt); err != nil {
+			return nil, true, err
+		}
+		out = append(out, r)
+	}
+	return out, true, rows.Err()
+}
+
 // NorthStarWeeklyContinuations returns the times of explicit to-do continuation links.
 func (d *DB) NorthStarWeeklyContinuations(ctx context.Context) ([]time.Time, bool, error) {
 	ready, err := northStarWeeklySchema(ctx, d, "task_brief_todos", "todo_id", "brief_id", "continues", "linked_at")

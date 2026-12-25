@@ -59,6 +59,59 @@ func (d *DB) PutOwnerWords(ctx context.Context, words string, at time.Time) erro
 	})
 }
 
+// KnowledgeReadWithTold is one read from knowledge_reads paired with the session's stored knowledge_told JSON (if any).
+type KnowledgeReadWithTold struct {
+	MachineID string
+	SessionID string
+	Page      string
+	ReadAt    time.Time
+	Told      []byte
+}
+
+// KnowledgeReadsWithToldSince returns reads recorded at or after since paired with each session's knowledge_told record.
+func (d *DB) KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]KnowledgeReadWithTold, error) {
+	rows, err := d.Query(ctx, `SELECT r.machine_id, r.session_id, r.page, r.read_at, COALESCE(t.told, '')
+		FROM knowledge_reads r
+		LEFT JOIN knowledge_told t ON t.session = r.machine_id || '/' || r.session_id
+		WHERE r.read_at >= $1
+		ORDER BY r.read_at DESC, r.machine_id, r.session_id, r.page`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []KnowledgeReadWithTold
+	for rows.Next() {
+		var row KnowledgeReadWithTold
+		var told string
+		if err := rows.Scan(&row.MachineID, &row.SessionID, &row.Page, &row.ReadAt, &told); err != nil {
+			return nil, err
+		}
+		if told != "" {
+			row.Told = []byte(told)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// KnowledgeReadsBySession returns the knowledge page paths opened by session on machine, most recent first.
+func (d *DB) KnowledgeReadsBySession(ctx context.Context, machine, session string) ([]string, error) {
+	rows, err := d.Query(ctx, `SELECT page FROM knowledge_reads WHERE machine_id = $1 AND session_id = $2 ORDER BY read_at DESC, page ASC`, machine, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var page string
+		if err := rows.Scan(&page); err != nil {
+			return nil, err
+		}
+		out = append(out, page)
+	}
+	return out, rows.Err()
+}
+
 // OwnerWordsSince are the words the owner typed since, newest first.
 func (d *DB) OwnerWordsSince(ctx context.Context, since time.Time) ([]string, error) {
 	rows, err := d.Query(ctx, `SELECT words FROM knowledge_owner_words WHERE said_at >= $1 ORDER BY said_at DESC`, since)

@@ -698,15 +698,15 @@ func (s *Service) taskPlace(t PlanTask) knowledge.Place {
 	if len(named) == 0 && t.RepoHint != "" {
 		named = []string{t.RepoHint}
 	}
-	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.Cwd), Texts: append([]string{t.Title, t.Prompt}, t.DoneWhen...)}
+	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.Cwd), Title: t.Title, Texts: append([]string{t.Title, t.Prompt}, t.DoneWhen...)}
 }
 
-// planRules records on each task which of the owner's rules it is handed, for its plan and task_plan's answer.
+// planRules records on each task which of the owner's rules and L1 catalog pages it is handed, for its plan and task_plan's answer.
 func (s *Service) planRules(ctx context.Context, tasks []PlanTask) {
 	for i := range tasks {
 		if t := &tasks[i]; !s.isWorkMachine(t.Machine) {
 			h := s.knowledge.Handout(ctx, s.taskPlace(*t))
-			t.StandingRepos, t.Rules, t.rulesReceipt = h.Repos, h.Names(), h.Receipt()
+			t.StandingRepos, t.Rules, t.Catalog, t.rulesReceipt = h.Repos, h.Names(), h.CatalogIDs(), h.Receipt()
 		}
 	}
 }
@@ -746,6 +746,7 @@ func (s *Service) todoPlace(ctx context.Context, t Todo) knowledge.Place {
 			}
 		}
 	}
+	place.Title = t.Title
 	place.Texts = []string{t.Title}
 	if t.Supervision != nil {
 		place.Texts = append(place.Texts, t.Supervision.DoneWhen...)

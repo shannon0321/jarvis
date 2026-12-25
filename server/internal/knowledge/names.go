@@ -478,6 +478,67 @@ func (s *nameSession) prefilterByWorkingTree(candidates, paths []string) []strin
 	return kept
 }
 
+// MissingNames checks the given knowledge page paths for missing code names against local checkouts
+// within a single bounded timeout, returning path -> missing-name count (omitting 0 or unchecked).
+func (e *Engine) MissingNames(ctx context.Context, paths []string) map[string]int {
+	if len(paths) == 0 || len(e.loadRawCheckouts(false)) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		want[p] = true
+	}
+	var allPages []Page
+	if err := e.view(ctx, func(r repo) error {
+		pages, err := e.corpus(ctx, r)
+		if err != nil {
+			return err
+		}
+		allPages = pages
+		return nil
+	}); err != nil || len(allPages) == 0 {
+		return nil
+	}
+	ns := e.newNameSession(allPages, false, false)
+	if ns == nil {
+		return nil
+	}
+	var targets []Page
+	for _, p := range allPages {
+		if want[p.Path] && p.Metadata.Status == "current" && p.Metadata.EntityType != "incident" {
+			targets = append(targets, p)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	bounded, cancel := context.WithTimeout(ctx, ns.timeout)
+	defer cancel()
+	counts := make([]int, len(targets))
+	var wg sync.WaitGroup
+	for i, p := range targets {
+		wg.Add(1)
+		go func(idx int, page Page) {
+			defer wg.Done()
+			nc := ns.checkPage(bounded, page, pageBodyText(page))
+			if nc.Checked && len(nc.Missing) > 0 {
+				counts[idx] = len(nc.Missing)
+			}
+		}(i, p)
+	}
+	wg.Wait()
+	var out map[string]int
+	for i, n := range counts {
+		if n > 0 {
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[targets[i].Path] = n
+		}
+	}
+	return out
+}
+
 // checkPage verifies a page's cited code names within a strict timeout. Any timeout, missing
 // checkout or incomplete history returns an unchecked NameCheck with zero error.
 func (s *nameSession) checkPage(ctx context.Context, p Page, body string) NameCheck {

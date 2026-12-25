@@ -39,6 +39,7 @@ type Work interface {
 	State(context.Context) []prompts.RecoveryEntry
 	Rules(context.Context) []prompts.RecoveryEntry
 	Decisions(context.Context) (kept []prompts.RecoveryEntry, folded int)
+	Knowledge(context.Context) []prompts.RecoveryEntry
 }
 
 // Transcript is the latest turns of a conversation and the history they are from. Partial: some could not be read.
@@ -77,6 +78,7 @@ func (d *Domain) records(ctx context.Context, r Reader, role Role, t Transcript)
 		work := d.source.Work(ctx, r)
 		out.State, out.Rules = work.State(ctx), work.Rules(ctx)
 		out.Decisions, out.FoldedDecisions = work.Decisions(ctx)
+		out.Knowledge = work.Knowledge(ctx)
 		if role == Main {
 			out.State = append(out.State, d.source.Ledger(ctx, r).entries()...)
 		}

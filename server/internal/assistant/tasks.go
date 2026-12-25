@@ -160,11 +160,13 @@ type PlanTask struct {
 	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
 	Queue *TaskQueue `json:"queue,omitempty"`
 
-	// RepoHint is task_plan's repo. StandingRepos and Rules are the repositories recognized for the task and the names of
-	// the owner's rules it is handed (assistant/knowledge); rulesReceipt is what task_plan's answer says of them.
+	// RepoHint is task_plan's repo. StandingRepos, Rules and Catalog are the repositories recognized for the task, the
+	// names of the owner's rules and the L1 catalog entity IDs it is handed (assistant/knowledge); rulesReceipt is what
+	// task_plan's answer says of them.
 	RepoHint      string   `json:"repo_hint,omitempty"`
 	StandingRepos []string `json:"standing_repos,omitempty"`
 	Rules         []string `json:"rules,omitempty"`
+	Catalog       []string `json:"catalog,omitempty"`
 	rulesReceipt  string
 
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by

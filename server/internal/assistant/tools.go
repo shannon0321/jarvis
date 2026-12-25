@@ -525,8 +525,11 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		text = prompts.RenderTodoHandoff(prompts.TodoHandoff{Text: text, Head: handoff.Head, Until: handoff.until.Format(time.RFC3339)})
 	}
 	if a.Task != nil { // the work handed to it brings the rules of its repository along (tellRules)
-		work := knowledge.Place{Origin: s.folderOrigin(am.ID, c.Cwd), Texts: append([]string{a.Text, a.Task.Title}, a.Task.DoneWhen...)}
+		work := knowledge.Place{Origin: s.folderOrigin(am.ID, c.Cwd), Title: a.Task.Title, Texts: append([]string{a.Text, a.Task.Title}, a.Task.DoneWhen...)}
 		if t, ok := s.todoNow(a.Task.TodoID); ok {
+			if work.Title == "" {
+				work.Title = t.Title
+			}
 			work.Texts = append(work.Texts, t.Title)
 		}
 		ctx = knowledge.HandingOver(ctx, s.sessionKey(am.ID, c.SessionID), work)

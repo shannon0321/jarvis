@@ -787,3 +787,44 @@ func TestPatchSectionAppendDisputeAndHistoricalSections(t *testing.T) {
 		t.Fatalf("dispute not cleared after new evidence: %+v %v", docClean, err)
 	}
 }
+
+func TestKnowledgeReadAcceptsEntityIDShorthand(t *testing.T) {
+	t.Parallel()
+	s, _ := testServer(t)
+	ctx := t.Context()
+	a := article()
+	a.Markdown = strings.Replace(a.Markdown, "old valve", "old valve "+strings.Repeat("balloon ", 560), 1)
+	created, err := s.Call(ctx, "knowledge_create", payload(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRef := created.(knowledge.ChangeResult).Ref
+
+	// Reading by entity ID shorthand returns the canonical versioned ref and identical body.
+	v, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": "runbook:balloon-recovery"}))
+	if err != nil {
+		t.Fatalf("read by entity id: %v", err)
+	}
+	doc := v.(knowledge.Document)
+	if doc.Ref != wantRef || !strings.Contains(doc.Text, "Balloon recovery") || doc.Cursor == "" {
+		t.Fatalf("entity id read = %+v, want ref %q", doc, wantRef)
+	}
+
+	// Section reads and cursor continuations also work with entity IDs.
+	secV, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": "runbook:balloon-recovery", "section": "Evidence"}))
+	if err != nil || !strings.Contains(secV.(knowledge.Document).Text, "Checked the pressure") {
+		t.Fatalf("entity id section read = %+v, err=%v", secV, err)
+	}
+	contV, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": "runbook:balloon-recovery", "cursor": doc.Cursor}))
+	if err != nil || contV.(knowledge.Document).Ref != wantRef {
+		t.Fatalf("entity id cursor continuation = %+v, err=%v", contV, err)
+	}
+
+	// Unknown entity ID fails cleanly with not found; invalid paths still reject.
+	if _, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": "runbook:does-not-exist"})); !errors.Is(err, knowledge.ErrPageNotFound) {
+		t.Fatalf("missing entity id err = %v, want ErrPageNotFound", err)
+	}
+	if _, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": "../secret.md"})); err == nil || errors.Is(err, knowledge.ErrPageNotFound) {
+		t.Fatalf("traversal path err = %v", err)
+	}
+}

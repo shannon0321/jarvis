@@ -178,6 +178,7 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 		if err != nil {
 			return nil, err
 		}
+		// Ref accepts a repo-relative path, an entity ID shorthand (e.g. runbook:foo), or a versioned ref.
 		doc, err := s.engine.Document(ctx, a.Ref, a.Section)
 		if err != nil {
 			return nil, err

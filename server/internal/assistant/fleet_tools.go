@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/connector"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
@@ -387,36 +388,69 @@ func (l ruleLines) AddUndo(ctx context.Context, id string, change engine.RuleCha
 // knowledgeMemory keeps the knowledge store's reads, what sessions were told of the rules and the owner's typed words.
 type knowledgeMemory struct{ s *Service }
 
+type knowledgeMemoryStore interface {
+	PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error
+	KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]db.KnowledgeReadWithTold, error)
+	KnowledgeReadsBySession(ctx context.Context, machine, session string) ([]string, error)
+	KnowledgeTold(ctx context.Context, session string) ([]byte, error)
+	PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error
+	PutOwnerWords(ctx context.Context, words string, at time.Time) error
+	OwnerWordsSince(ctx context.Context, since time.Time) ([]string, error)
+}
+
 func (k knowledgeMemory) PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error {
-	if st, ok := k.s.store().(knowledge.Memory); ok {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
 		return st.PutKnowledgeRead(ctx, machine, session, page, at)
 	}
 	return nil
 }
 
+func (k knowledgeMemory) KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]knowledge.ReadRecord, error) {
+	st, ok := k.s.store().(knowledgeMemoryStore)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := st.KnowledgeReadsWithToldSince(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]knowledge.ReadRecord, len(rows))
+	for i, r := range rows {
+		out[i] = knowledge.ReadRecord{MachineID: r.MachineID, SessionID: r.SessionID, Page: r.Page, ReadAt: r.ReadAt, Told: r.Told}
+	}
+	return out, nil
+}
+
+func (k knowledgeMemory) KnowledgeReadsBySession(ctx context.Context, machine, session string) ([]string, error) {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
+		return st.KnowledgeReadsBySession(ctx, machine, session)
+	}
+	return nil, nil
+}
+
 func (k knowledgeMemory) KnowledgeTold(ctx context.Context, session string) ([]byte, error) {
-	if st, ok := k.s.store().(knowledge.Memory); ok {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
 		return st.KnowledgeTold(ctx, session)
 	}
 	return nil, nil
 }
 
 func (k knowledgeMemory) PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error {
-	if st, ok := k.s.store().(knowledge.Memory); ok {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
 		return st.PutKnowledgeTold(ctx, session, told, at)
 	}
 	return nil
 }
 
 func (k knowledgeMemory) PutOwnerWords(ctx context.Context, words string, at time.Time) error {
-	if st, ok := k.s.store().(knowledge.Memory); ok {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
 		return st.PutOwnerWords(ctx, words, at)
 	}
 	return nil
 }
 
 func (k knowledgeMemory) OwnerWordsSince(ctx context.Context, since time.Time) ([]string, error) {
-	if st, ok := k.s.store().(knowledge.Memory); ok {
+	if st, ok := k.s.store().(knowledgeMemoryStore); ok {
 		return st.OwnerWordsSince(ctx, since)
 	}
 	return nil, nil

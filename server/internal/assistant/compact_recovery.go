@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -109,10 +110,28 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 	return state
 }
 
-// recoveryRules: launch policy and standing authorizations are Main's rules; a worker's own assignment is in its prompt.
-func (s *Service) recoveryRules(ctx context.Context, isWorker bool) []prompts.RecoveryEntry {
+// recoveryRules returns launch policy and standing authorizations for Main, or the owner's standing knowledge rules
+// for a worker session so a compacted worker keeps its non-negotiable constraints.
+func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos []Todo, isWorker bool) []prompts.RecoveryEntry {
 	if isWorker {
-		return nil
+		if s.knowledge == nil || !s.knowledge.Mounted() {
+			return nil
+		}
+		var place knowledge.Place
+		if repos := s.knowledge.Repositories(ctx, s.sessionKey(r.Machine, r.Session)); len(repos) > 0 {
+			place.Named = repos
+		} else if len(todos) > 0 {
+			place = s.todoPlace(ctx, todos[0])
+		}
+		h := s.knowledge.RulesOnly(ctx, place)
+		if h.Unread || len(h.Rules) == 0 {
+			return nil
+		}
+		out := make([]prompts.RecoveryEntry, 0, len(h.Rules))
+		for _, rule := range h.Rules {
+			out = append(out, prompts.RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Text})
+		}
+		return out
 	}
 	homes := map[string]string{}
 	for _, d := range s.devices(ctx) {
@@ -125,6 +144,52 @@ func (s *Service) recoveryRules(ctx context.Context, isWorker bool) []prompts.Re
 		}
 	}
 	return todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes, grants)
+}
+
+// recoveryKnowledge returns the knowledge pages to carry across context loss: for Main, its top 5 most-opened pages
+// in the last 30 days; for a worker, the pages it read so far.
+func (s *Service) recoveryKnowledge(ctx context.Context, r continuity.Reader, isWorker bool) []prompts.RecoveryEntry {
+	if s.knowledge == nil || !s.knowledge.Mounted() {
+		return nil
+	}
+	var pages []prompts.CatalogPage
+	if isWorker {
+		pages = s.knowledge.SessionReadPages(ctx, s.canonical(r.Machine), r.Session)
+	} else {
+		cfg := s.settings(ctx)
+		sessions := make([]string, 0, 2+len(cfg.Former))
+		for _, sid := range append([]string{r.Session, cfg.Main}, formerSessionIDs(cfg.Former)...) {
+			if sid != "" && !slices.Contains(sessions, sid) {
+				sessions = append(sessions, sid)
+			}
+		}
+		pages = s.knowledge.TopMainPages(ctx, sessions, knowledge.MainRolloverPages)
+	}
+	if len(pages) == 0 {
+		return nil
+	}
+	out := make([]prompts.RecoveryEntry, 0, len(pages))
+	for _, p := range pages {
+		text := p.Title
+		switch {
+		case p.MissingNames == 1:
+			text += " · 1 name gone"
+		case p.MissingNames > 1:
+			text += fmt.Sprintf(" · %d names gone", p.MissingNames)
+		}
+		out = append(out, prompts.RecoveryEntry{Source: p.ID, Text: text})
+	}
+	return out
+}
+
+func formerSessionIDs(former []FormerMain) []string {
+	out := make([]string, 0, len(former))
+	for _, f := range former {
+		if f.SessionID != "" {
+			out = append(out, f.SessionID)
+		}
+	}
+	return out
 }
 
 func (s *Service) recoveryDecisions(ctx context.Context, todos []Todo, isWorker bool) ([]prompts.RecoveryEntry, int) {
@@ -202,6 +267,7 @@ func (h continuityHost) Role(ctx context.Context, r continuity.Reader) (continui
 
 type openWork struct {
 	s          *Service
+	reader     continuity.Reader
 	todos      []Todo
 	worker     bool
 	generation string
@@ -209,7 +275,7 @@ type openWork struct {
 
 func (h continuityHost) Work(ctx context.Context, r continuity.Reader) continuity.Work {
 	todos, worker, generation := h.s.recoveryTasks(ctx, ContextParams{MachineID: r.Machine, SessionID: r.Session})
-	return openWork{h.s, todos, worker, generation}
+	return openWork{h.s, r, todos, worker, generation}
 }
 
 func (w openWork) Generation() string { return w.generation }
@@ -217,10 +283,13 @@ func (w openWork) State(ctx context.Context) []prompts.RecoveryEntry {
 	return w.s.recoveryState(ctx, w.todos, w.worker)
 }
 func (w openWork) Rules(ctx context.Context) []prompts.RecoveryEntry {
-	return w.s.recoveryRules(ctx, w.worker)
+	return w.s.recoveryRules(ctx, w.reader, w.todos, w.worker)
 }
 func (w openWork) Decisions(ctx context.Context) ([]prompts.RecoveryEntry, int) {
 	return w.s.recoveryDecisions(ctx, w.todos, w.worker)
+}
+func (w openWork) Knowledge(ctx context.Context) []prompts.RecoveryEntry {
+	return w.s.recoveryKnowledge(ctx, w.reader, w.worker)
 }
 
 // Ledger reads the Agents from the session rows the fleet holds: no node is asked.

@@ -61,6 +61,9 @@ func (s *Service) hookRecovery(ctx context.Context, p ContextParams) ContextResu
 // supervisorCompactRecovery returns the current ledger standings for a task supervisor Agent after natural CLI
 // compaction, reusing RenderTaskSupervisorAttached. Non-supervisor sessions receive an empty settled answer.
 func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, session, recoveryID string) ContextResult {
+	if recoveryID != "" {
+		s.told.Lost(ctx, continuity.Reader{Machine: machine, Session: session})
+	}
 	_, lead, ok := s.leaderTask(ctx, machine, session)
 	if !ok {
 		return ContextResult{RecoveryID: recoveryID}

@@ -713,3 +713,111 @@ func TestCompletionDebtNudgeFiresOnceOnlyWhenStaleOrEmptySearch(t *testing.T) {
 		t.Fatalf("w4 clean worker got nudge: %q, err=%v", reply4, err)
 	}
 }
+
+func TestPhase3CatalogHandoutCompactionReadRecoveryAndMainRolloverPages(t *testing.T) {
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	today := time.Now().UTC().Format(time.DateOnly)
+	createPage := func(kind, title, body string) {
+		t.Helper()
+		if _, err := store.Create(t.Context(), engine.Article{
+			Domain:    "tooling",
+			Kind:      kind,
+			Markdown:  "# " + title + "\n\n手册 " + title + ".\n\n" + body + "\n\n## Evidence\n- " + today + " test Checked.\n",
+			Questions: []string{"手册 " + title, title},
+		}, "test/seed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createPage("runbook", "Persona testing fast", "Run scripts/test/check-fast.sh.")
+	createPage("runbook", "Deploy hot swap", "Use blue-green release.")
+	createPage("runbook", "Main ops guide", "Main reads this often.")
+
+	// Seed prior worker reads in repo:persona so L1 catalog picks Persona testing fast via knowledge_reads.
+	if err := database.PutKnowledgeTold(t.Context(), "box/prior-1", []byte(`{"repos":["repo:persona"]}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutKnowledgeRead(t.Context(), "box", "prior-1", "knowledge/entities/runbooks/persona-testing-fast.md", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	gitRemotes(f, map[string]string{"/work/persona": "github.com/example/desk"})
+
+	// 1. Dispatch a task whose title matches Deploy hot swap: L1 catalog includes both prior-read and title-search pages,
+	// recorded on the plan and in the receipt, and injected in the first message's conversation-role block.
+	raw := mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
+		{"title": "Deploy hot swap check", "prompt": "Check release flow.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Verified"}}}})
+	res, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txt := resultText(res); !strings.Contains(txt, "catalog page") || !strings.Contains(txt, "runbook:persona-testing-fast") || !strings.Contains(txt, "runbook:deploy-hot-swap") {
+		t.Fatalf("plan receipt missing L1 catalog:\n%s", txt)
+	}
+	waitFor(t, "worker start", func() bool {
+		td := onlyTodo(s)
+		return len(td.Agents) == 1 && td.Agents[0].SessionID != "" && len(f.started()) == 1
+	})
+	firstPrompt, _ := f.started()[0]["prompt"].(string)
+	if !strings.Contains(firstPrompt, "Pages that Agents working here opened most.") ||
+		!strings.Contains(firstPrompt, "- runbook:persona-testing-fast Persona testing fast") ||
+		!strings.Contains(firstPrompt, "- runbook:deploy-hot-swap Deploy hot swap") {
+		t.Fatalf("first prompt missing L1 catalog:\n%s", firstPrompt)
+	}
+	td := onlyTodo(s)
+	plan, err := s.loadPlan(t.Context(), td.PlanID)
+	if err != nil || len(plan.Tasks) != 1 || !slices.Contains(plan.Tasks[0].Catalog, "runbook:persona-testing-fast") {
+		t.Fatalf("plan did not persist Catalog: %+v err=%v", plan, err)
+	}
+
+	// 2. Worker reads a page via entity-id shorthand (recorded canonically in knowledge_reads).
+	workerID := td.Agents[0].SessionID
+	readRes := s.mcpCall(t.Context(), "box", workerID, "knowledge_read", mustMarshalJSON(t, map[string]any{"ref": "runbook:persona-testing-fast"}), false)
+	if readRes.IsError {
+		t.Fatalf("entity-id knowledge_read failed: %s", resultText(readRes))
+	}
+
+	// 3. Worker compacts -> next message re-injects standing rules + pages read so far (without refreshing L1 catalog).
+	began := time.Now().UTC()
+	s.SessionsChanged(t.Context(), DeviceSessions{MachineID: "box", Sessions: []proto.Session{{
+		SessionID: workerID, Status: proto.StatusWorking, Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: began},
+	}}})
+	beforeSends := len(sentToAgent(f))
+	if err := s.call(t.Context(), "box", DeviceSessionSend, map[string]any{"session_id": workerID, "text": "Continue verifying."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentToAgent(f)
+	if len(sent) != beforeSends+1 {
+		t.Fatalf("expected 1 send after compaction, got %d", len(sent)-beforeSends)
+	}
+	afterCompact := sent[len(sent)-1]
+	for _, want := range []string{standing, "Delete before you add.", "Knowledge pages you read before compaction", "- runbook:persona-testing-fast Persona testing fast"} {
+		if !strings.Contains(afterCompact, want) {
+			t.Errorf("post-compaction message lacks %q:\n%s", want, afterCompact)
+		}
+	}
+	if strings.Contains(afterCompact, "Pages that Agents working here opened most.") {
+		t.Errorf("post-compaction message must not refresh L1 catalog:\n%s", afterCompact)
+	}
+
+	// 4. Continuity worker recovery carries both standing rules and read pages within the 3KB worker budget.
+	workerRec, settled := s.continuity.Recover(t.Context(), continuity.Reader{Machine: "box", Session: workerID}, "wk-cp-1", 0)
+	if !settled || !strings.Contains(workerRec, "[rule | knowledge/simplicity-first] Delete before you add.") ||
+		!strings.Contains(workerRec, "[knowledge | runbook:persona-testing-fast] Persona testing fast") {
+		t.Fatalf("worker recovery missing rules or read pages (settled=%v):\n%s", settled, workerRec)
+	}
+
+	// 5. Main rollover handoff carries top-opened Main pages in recovery_records.md.
+	if err := database.PutKnowledgeRead(t.Context(), "server", "conv1", "knowledge/entities/runbooks/main-ops-guide.md", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := s.continuity.Handoff(t.Context(), continuity.Reader{Machine: "server", Session: "conv1"}, continuity.Handoff{ID: "rov_kb_1", Reason: "context aging"})
+	if err != nil {
+		t.Fatalf("Main handoff: %v", err)
+	}
+	if !strings.Contains(seed.Text, "Knowledge pages to re-read if needed") ||
+		!strings.Contains(seed.Text, "[knowledge | runbook:main-ops-guide] Main ops guide") {
+		t.Fatalf("Main rollover handoff missing top Main pages:\n%s", seed.Text)
+	}
+}

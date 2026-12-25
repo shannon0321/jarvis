@@ -6,7 +6,7 @@ Read a page or section. Use the returned revision-bound ref for edits and contin
   "properties": {
     "ref": {
       "type": "string",
-      "description": "Path from search or scan, or a versioned ref."
+      "description": "Path, entity ID, or versioned ref."
     },
     "section": {
       "type": "string",

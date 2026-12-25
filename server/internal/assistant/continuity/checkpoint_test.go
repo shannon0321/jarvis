@@ -23,6 +23,7 @@ type records struct {
 	todos     []prompts.RecoveryTodo
 	rules     []prompts.RecoveryEntry
 	decisions []prompts.RecoveryEntry
+	knowledge []prompts.RecoveryEntry
 	ledger    Ledger
 	said      Transcript
 	saidErr   error
@@ -52,6 +53,7 @@ func (w work) Rules(context.Context) []prompts.RecoveryEntry { return w.rules }
 func (w work) Decisions(context.Context) ([]prompts.RecoveryEntry, int) {
 	return w.decisions, 2
 }
+func (w work) Knowledge(context.Context) []prompts.RecoveryEntry { return w.knowledge }
 func (w work) State(context.Context) (out []prompts.RecoveryEntry) {
 	for _, t := range w.todos {
 		out = append(out, prompts.RecoveryTodoEntry(t))
