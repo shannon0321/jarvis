@@ -1,7 +1,7 @@
 // Settings URLs can be built without loading the category list.
-export const TABS = ["general", "notifications", "models", "connections", "devices"] as const;
+export const TABS = ["general", "notifications", "models", "devices", "rules", "connections"] as const;
 export type Tab = (typeof TABS)[number];
-export type SettingsSection = "providers" | "model-config" | "rules";
+export type SettingsSection = "providers" | "model-config";
 
 // The tab whose page opens one of its items, and the query parameter that names it.
 export const SUB: Partial<Record<Tab, string>> = { models: "purpose", connections: "connection" };

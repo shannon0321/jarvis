@@ -1,5 +1,6 @@
 // Settings: appearance and language, this browser, "Notifications" (this browser's), "Models" (settings/models: who works
-// with which model and what can be used) and the other devices. Everything else is changed by telling the main conversation.
+// with which model and what can be used), the other devices, the owner's rules and the external assistants. Everything else
+// is changed by telling the main conversation.
 import { BASE, stripBase } from "../lib/base";
 import { pushInner } from "../lib/entry";
 import { useScrollMemory } from "../lib/scroll-memory";
@@ -23,8 +24,8 @@ import { DesktopSettings } from "./settings/DesktopSettings";
 import { ConnectDevice } from "./settings/ConnectDevice";
 import { ScopedDeviceToken } from "./settings/ScopedDeviceToken";
 import { otherManager, pinManagerAt, useChosenManager } from "../lib/manager-choice";
-import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_INFO } from "./settings/nav";
-import { settingsHref, TABS, type Tab } from "../lib/settings-href";
+import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_GROUPS, TAB_INFO } from "./settings/nav";
+import { settingsHref, type Tab } from "../lib/settings-href";
 import { SHEET_QUERY, useMedia } from "../ui/overlay";
 import { usePageTurn } from "../ui/page-turn";
 import { PageBar, PageHead } from "../ui/PageHead";
@@ -48,6 +49,7 @@ interface DeviceToken {
  *  name it themselves): model providers and external connections. */
 const ASSISTANT_PREFIXES = ["/launchers", "/a2a"];
 const Connections = lazy(() => import("./settings/Connections").then((m) => ({ default: m.Connections })));
+const KnowledgeRules = lazy(() => import("./settings/KnowledgeRules").then((m) => ({ default: m.KnowledgeRules })));
 
 // ── page ────────────────────────────────────────────────
 
@@ -61,7 +63,8 @@ export function Settings() {
   const phone = useMedia(SHEET_QUERY);
   // The category (null: none named, the phone's list) and the purpose (model configuration) it has open.
   const [place, setAt] = useState(readSettingsLocation);
-  const { at, bar } = usePageTurn(phone, { at: place, bar: useContext(PageBar) }, ({ at: { tab: from } }, { at: { tab: to } }) => from === to ? undefined : to ? "on" : "back");
+  // Back from the list's categories, and from the Rules page a row of General opened, turns the other way.
+  const { at, bar } = usePageTurn(phone, { at: place, bar: useContext(PageBar) }, ({ at: { tab: from } }, { at: { tab: to } }) => from === to ? undefined : to && !(from === "rules" && to === "general") ? "on" : "back");
   // Back from a category opened from the list: the URL went back, the page follows it.
   useEffect(() => {
     const back = () => {
@@ -115,6 +118,12 @@ export function Settings() {
     if (listed) pushInner({}, BASE + to);
     else history.replaceState(history.state, "", BASE + to);
   };
+  // A row of General that opens another category: a phone goes down into it, so Back returns to General.
+  const drill = (k: Tab) => {
+    if (!phone) return pick(k);
+    setAt({ tab: k, sub: null, section: null });
+    pushInner({}, BASE + settingsHref(k, null, true));
+  };
   const title = phone && at.tab ? TAB_INFO[tab].label : t("settings.title"), page = useMemo(() => bar && { ...bar, name: title }, [bar, title]);
   return (
     <PageBar.Provider value={page}><div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -128,11 +137,12 @@ export function Settings() {
             </div>
           ) : (
             <div key={ASSISTANT_TABS.has(tab) ? `${tab}@${picked ?? ""}` : tab} className="mx-auto max-w-[760px] px-5 py-6 sm:px-8" style={phone ? undefined : { animation: `fade-up 320ms ${EASE} both` }}>
-              {tab === "general" && <General />}
+              {tab === "general" && <General onOpenRules={() => drill("rules")} />}
               {tab === "notifications" && <NotificationSettings />}
               {tab === "models" && <ModelsPage purpose={sub} onPurpose={(id) => pick("models", id)} />}
               {tab === "connections" && <Suspense fallback={<Loading />}><Connections focus={sub} /></Suspense>}
               {tab === "devices" && <Devices />}
+              {tab === "rules" && <Suspense fallback={<Loading />}><KnowledgeRules /></Suspense>}
             </div>
           )}
         </div>
@@ -146,7 +156,12 @@ function SettingsNav({ tab, onPick, contentId }: { tab: Tab; onPick: (k: Tab) =>
   return (
     <aside className="relative z-10 flex w-46 shrink-0 flex-col bg-inset">
       <nav aria-label={t("settings.categories")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-        {TABS.map((k) => <NavRow key={k} k={k} selected={tab === k} contentId={contentId} onPick={onPick} />)}
+        {TAB_GROUPS.map((group) => (
+          <div key={group.label} role="group" aria-label={group.label} className="pt-3 first:pt-1">
+            <p aria-hidden="true" className="px-2.5 pb-1 text-label text-ink-3">{group.label}</p>
+            {group.tabs.map((k) => <NavRow key={k} k={k} selected={tab === k} contentId={contentId} onPick={onPick} />)}
+          </div>
+        ))}
       </nav>
     </aside>
   );
@@ -175,11 +190,13 @@ function NavRow({ k, selected, contentId, onPick }: { k: Tab; selected: boolean;
 function SettingsList({ onPick }: { onPick: (k: Tab) => void }) {
   return (
     <nav aria-label={t("settings.categories")}>
-      <Group anchor="nav">
-        {TABS.map((k) => (
-          <Row key={k} icon={TAB_INFO[k].icon} label={TAB_INFO[k].label} hint={TAB_INFO[k].hint} onClick={() => onPick(k)} />
-        ))}
-      </Group>
+      {TAB_GROUPS.map((group) => (
+        <Group key={group.label} title={group.label} anchor="nav">
+          {group.tabs.map((k) => (
+            <Row key={k} icon={TAB_INFO[k].icon} label={TAB_INFO[k].label} hint={TAB_INFO[k].hint} onClick={() => onPick(k)} />
+          ))}
+        </Group>
+      ))}
     </nav>
   );
 }
@@ -189,7 +206,7 @@ function SettingsList({ onPick }: { onPick: (k: Tab) => void }) {
 
 const KnowledgeSettings = lazy(() => import("./settings/KnowledgeSettings").then((module) => ({ default: module.KnowledgeSettings })));
 
-function General() {
+function General({ onOpenRules }: { onOpenRules: () => void }) {
   const theme = useTheme();
   const themes: { k: Theme; label: string; icon: IconName }[] = [
     { k: "system", label: t("language.system"), icon: "monitor" },
@@ -225,7 +242,7 @@ function General() {
       </Group>
 
       <DesktopSettings />
-      <Suspense fallback={null}><KnowledgeSettings /></Suspense>
+      <Suspense fallback={null}><KnowledgeSettings onOpenRules={onOpenRules} /></Suspense>
       <About />
     </>
   );

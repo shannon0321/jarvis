@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
-import { readKnowledgeStore } from "../../lib/knowledge-store";
+import { readKnowledgeRules, readKnowledgeStore } from "../../lib/knowledge-store";
 import { prefillPersona } from "../../lib/outbox";
 import type { KnowledgeStoreStatus } from "../../lib/types";
-import { Button } from "../../ui/atoms";
-import { KnowledgeRules } from "./KnowledgeRules";
+import { Button, cx } from "../../ui/atoms";
 import { Group, Row } from "./SettingsParts";
 
 function syncLabel(status: string): string {
@@ -22,17 +21,38 @@ function syncLabel(status: string): string {
   }
 }
 
+/** The sync states somebody has to do something about. */
+const OFF_SYNC = new Set(["behind", "diverged", "dirty", "remote_mismatch"]);
+
+/** How many rules are in force, and how many of them somebody disputes. */
+type RuleCount = { active: number; disputed: number };
+
 // The knowledge store's state, read-only: the main conversation changes it (persona_settings knowledge.store), so its button
-// writes that request, with the store as it is now, into the main chat's box.
-export function KnowledgeSettings() {
+// writes that request, with the store as it is now, into the main chat's box. The owner's rules have a page of their own;
+// a row here says how many are in force and leads to it.
+export function KnowledgeSettings({ onOpenRules }: { onOpenRules: () => void }) {
   const [state, setState] = useState<KnowledgeStoreStatus | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
+  // null: not read, or not readable now; "none": this hub has no rules.
+  const [rules, setRules] = useState<RuleCount | "none" | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     readKnowledgeStore(controller.signal).then(
-      (status) => { if (!controller.signal.aborted) setState(status); },
+      (status) => {
+        if (controller.signal.aborted) return;
+        setState(status);
+        if (!status.mounted) return;
+        readKnowledgeRules(controller.signal).then(
+          ({ rules: active }) => {
+            if (!controller.signal.aborted) setRules({ active: active.length, disputed: active.filter((rule) => rule.disputed?.length).length });
+          },
+          (error: unknown) => {
+            if (!controller.signal.aborted && error instanceof ApiError && error.status === 404) setRules("none");
+          },
+        );
+      },
       (error: unknown) => {
         if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 404)) {
           setLoadError(errorText(error));
@@ -46,30 +66,26 @@ export function KnowledgeSettings() {
   const mode = state?.mode === "remote" ? t("knowledge-settings.remote") : state?.mounted ? t("knowledge-settings.local") : t("knowledge-settings.unmounted");
 
   return (
-    <>
-      <Group title={t("knowledge-settings.title")} anchor="knowledge-store">
-        {loadError && <Row label={loadError}>
-          <Button tone="quiet" onClick={() => { setLoadError(""); setRetry((n) => n + 1); }}>
-            {t("knowledge-settings.reload")}
-          </Button>
-        </Row>}
-        {state && <>
-          <Row label={t("knowledge-settings.mode")}>{mode}</Row>
-          {state.mounted && <>
-            <Row label={t("knowledge-settings.branch")} mono>{state.branch}</Row>
-            <Row label={t("knowledge-settings.sync")}>{syncLabel(state.sync)}</Row>
-            <Row label={t("knowledge-settings.documents")}>{state.documents}</Row>
-            <Row label={t("knowledge-settings.chunks")}>{state.chunks}</Row>
-          </>}
-          <div className="flex justify-end px-4 py-2.5">
-            <Button tone="quiet" icon="chat" onClick={() => void prefillPersona(t("knowledge-settings.ask_text", { state: [mode, state.mounted && state.branch].filter(Boolean).join(" · ") }))}>
-              {t("knowledge-settings.ask")}
-            </Button>
-          </div>
-        </>}
-      </Group>
-      {/* Below the store: it is read after the store's state, and nothing above it may move. */}
-      {state?.mounted && <KnowledgeRules />}
-    </>
+    <Group title={t("knowledge-settings.title")} anchor="knowledge-store">
+      {loadError && <Row label={loadError}>
+        <Button onClick={() => { setLoadError(""); setRetry((n) => n + 1); }}>
+          {t("knowledge-settings.reload")}
+        </Button>
+      </Row>}
+      {state && <Row anchor="knowledge-state" label={<>
+        {mode}
+        {state.mounted && state.sync !== "local" && <> · <span className={cx(OFF_SYNC.has(state.sync) && "text-attention")}>{syncLabel(state.sync)}</span></>}
+        {state.mounted && <> · {t("knowledge-settings.documents_count", { count: state.documents })}</>}
+      </>}>
+        <Button icon="chat" onClick={() => void prefillPersona(t("knowledge-settings.ask_text", { state: [mode, state.mounted && state.branch].filter(Boolean).join(" · ") }))}>
+          {t("knowledge-settings.ask")}
+        </Button>
+      </Row>}
+      {state?.mounted && rules !== "none" && <Row anchor="rules" label={t("knowledge-settings.rules")} onClick={onOpenRules}
+        hint={rules && <>
+          {t("knowledge-settings.active_count", { count: rules.active })}
+          {rules.disputed > 0 && <> · <span className="text-attention">{t("knowledge-settings.review_count", { count: rules.disputed })}</span></>}
+        </>} />}
+    </Group>
   );
 }

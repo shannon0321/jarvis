@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings category navigation: the four categories, their URLs, and the phone's list and history.
+// Settings category navigation: the categories in their two groups, their URLs, and the phone's list and history.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,10 @@ vi.mock("../lib/store", async (original) => ({
   useStore: (select: (state: { features: string[]; machines: unknown[]; conn: string; link: { networkUp: boolean; restarting: boolean }; hubName: string; mesh: unknown[] }) => unknown) => select({ features: [], machines: [], conn: "online", link: { networkUp: true, restarting: false }, hubName: "", mesh: [] }),
 }));
 vi.mock("./settings/NotificationSettings", () => ({ NotificationSettings: () => <div data-page="notifications" /> }));
+vi.mock("./settings/KnowledgeRules", () => ({ KnowledgeRules: () => <div data-page="rules" /> }));
+vi.mock("./settings/KnowledgeSettings", () => ({
+  KnowledgeSettings: ({ onOpenRules }: { onOpenRules: () => void }) => <button type="button" data-rules-row onClick={onOpenRules} />,
+}));
 vi.mock("./settings/ModelConfiguration", () => ({
   useModelConfiguration: () => ({ data: { purposes: [], providers: [] }, error: "", load: async () => {} }),
   ModelConfiguration: ({ open, onOpen }: { open: string | null; onOpen: (id: string | null) => void }) => (
@@ -56,7 +60,8 @@ describe("Settings category navigation", () => {
   it("lists the categories beside the page, General first", async () => {
     await mount("/settings");
     const labels = [...nav().querySelectorAll("button")].map((b) => b.textContent);
-    expect(labels).toEqual([t("settings-nav.tab_general"), t("settings-nav.tab_notifications"), t("settings-nav.tab_models"), t("settings-nav.tab_connections"), t("settings-nav.tab_devices")]);
+    expect(labels).toEqual([t("settings-nav.tab_general"), t("settings-nav.tab_notifications"), t("settings-nav.tab_models"), t("settings-nav.tab_devices"), t("settings-nav.tab_rules"), t("settings-nav.tab_connections")]);
+    expect([...nav().querySelectorAll('[role="group"]')].map((g) => g.getAttribute("aria-label"))).toEqual([t("settings-nav.group_basic"), t("settings-nav.group_yours")]);
     expect(host.querySelector('[data-settings-group="appearance"]')).toBeTruthy();
     expect(host.querySelector('[data-settings-group="this-browser"]')).toBeTruthy();
   });
@@ -89,14 +94,45 @@ describe("Settings category navigation", () => {
     viewport.phone = true;
     await mount("/settings");
     const rows = [...nav().querySelectorAll("button")].map((b) => b.textContent ?? "");
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows.some((row) => row.startsWith(t("settings-nav.tab_connections")))).toBe(true);
+    expect([...nav().querySelectorAll("h2")].map((h) => h.textContent)).toEqual([t("settings-nav.group_basic"), t("settings-nav.group_yours")]);
     const entries = history.length;
     await act(async () => [...nav().querySelectorAll("button")].find((b) => b.textContent?.startsWith(t("settings-nav.tab_devices")))!.click());
     expect([history.length, location.search, underEntry()?.path]).toEqual([entries + 1, "?tab=devices", "/settings"]);
     expect(host.querySelector("h1")?.textContent).toBe(t("settings-nav.tab_devices"));
     await act(async () => { const back = new Promise((r) => addEventListener("popstate", r, { once: true })); history.back(); await back; });
     expect(host.querySelector("h1")?.textContent).toBe(t("settings.title"));
-    expect(nav().querySelectorAll("button")).toHaveLength(5);
+    expect(nav().querySelectorAll("button")).toHaveLength(6);
+  });
+
+  it("opens the rules page for an old link to the rules on General", async () => {
+    await mount("/settings#settings-rules");
+    expect(location.search).toBe("?tab=rules");
+    expect(location.hash).toBe("");
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector('[data-page="rules"]')).toBeTruthy();
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_rules"));
+  });
+
+  it("goes from General's rules row down into the rules page on a phone, and Back is General", async () => {
+    viewport.phone = true;
+    await mount("/settings?tab=general");
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-rules-row]")!.click());
+    expect([location.search, underEntry()?.path]).toEqual(["?tab=rules", "/settings?tab=general"]);
+    expect(host.querySelector("h1")?.textContent).toBe(t("settings-nav.tab_rules"));
+    await act(async () => { const back = new Promise((r) => addEventListener("popstate", r, { once: true })); history.back(); await back; });
+    expect(location.search).toBe("?tab=general");
+    expect(host.querySelector("h1")?.textContent).toBe(t("settings-nav.tab_general"));
+  });
+
+  it("switches to the rules page from General's row beside the list on a wide screen", async () => {
+    await mount("/settings");
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const entries = history.length;
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-rules-row]")!.click());
+    expect([history.length, location.search]).toEqual([entries, "?tab=rules"]);
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_rules"));
   });
 });

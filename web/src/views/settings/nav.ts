@@ -17,9 +17,16 @@ export const TAB_INFO: Record<Tab, { label: string; icon: IconName; hint: string
   general: { label: t("settings-nav.tab_general"), icon: "gear", hint: t("settings-nav.hint_general") },
   notifications: { label: t("settings-nav.tab_notifications"), icon: "bell", hint: t("settings-nav.hint_notifications") },
   models: { label: t("settings-nav.tab_models"), icon: "layers", hint: t("settings-nav.hint_models") },
-  connections: { label: t("settings-nav.tab_connections"), icon: "link", hint: t("settings-nav.hint_connections") },
   devices: { label: t("settings-nav.tab_devices"), icon: "key", hint: t("settings-nav.hint_devices") },
+  rules: { label: t("settings-nav.tab_rules"), icon: "bookmark", hint: t("settings-nav.hint_rules") },
+  connections: { label: t("settings-nav.tab_connections"), icon: "link", hint: t("settings-nav.hint_connections") },
 };
+
+/** The categories in the two groups that the wide list and the phone's first page show them in. */
+export const TAB_GROUPS: { label: string; tabs: Tab[] }[] = [
+  { label: t("settings-nav.group_basic"), tabs: ["general", "notifications", "models", "devices"] },
+  { label: t("settings-nav.group_yours"), tabs: ["rules", "connections"] },
+];
 
 /** The current assistant's pages: they read and write that assistant only (its model providers and configuration), and
  *  an item opened in one goes back to its list when the pick changes. */
@@ -38,10 +45,15 @@ export function settingsAt(search: string, hash = ""): { tab: Tab | null; sub: s
   return { tab: t, sub, section };
 }
 
-/** Replace a legacy category URL in place, retaining provider parameters. */
+/** Replace a legacy Settings URL in place, retaining provider parameters: a category that was combined into another, and
+ *  the owner's rules, which were a section of General before they had a page. */
 export function redirectLegacySettings(search: string, hash: string): string | null {
   const q = new URLSearchParams(search);
   const old = q.get("tab");
+  if (hash === "#settings-rules" && (!old || old === "general")) {
+    q.set("tab", "rules");
+    return `/settings?${q.toString()}`;
+  }
   if (!old || !LEGACY_TABS[old]) return null;
   const at = settingsAt(q.toString(), hash);
   if (!at.tab) return null;
@@ -52,6 +64,5 @@ export function redirectLegacySettings(search: string, hash: string): string | n
 function sectionOfHash(hash: string, tab: Tab): SettingsSection | null {
   const section = hash.startsWith("#settings-") ? hash.slice("#settings-".length) : "";
   if (tab === "models" && (section === "providers" || section === "model-config")) return section;
-  if (tab === "general" && section === "rules") return "rules";
   return null;
 }

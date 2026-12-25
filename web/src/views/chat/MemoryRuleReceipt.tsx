@@ -122,7 +122,7 @@ function openKnowledgePage(ref: string, title?: string, category?: string) {
 }
 
 function openRulesSettings() {
-  navigate(settingsHref("general", null, mediaMatches(PHONE), null, "rules"));
+  navigate(settingsHref("rules", null, mediaMatches(PHONE)));
 }
 
 async function runUndoRule(lineId: string): Promise<void> {

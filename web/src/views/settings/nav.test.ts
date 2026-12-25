@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../../i18n";
-import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_INFO } from "./nav";
+import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_GROUPS, TAB_INFO } from "./nav";
 import { settingsHref, TABS } from "../../lib/settings-href";
 
 describe("settings location", () => {
@@ -33,6 +33,20 @@ describe("settings location", () => {
   it("redirects the old model configuration category to its section and preserves its destination", () => {
     expect(redirectLegacySettings("?tab=model-config&purpose=agent.triage&manager=work", "")).toBe("/settings?tab=models&purpose=agent.triage&manager=work#settings-model-config");
     expect(redirectLegacySettings("?tab=models&launcher=example&add=1", "")).toBeNull();
+  });
+  it("takes the old links to the rules on General to their own page, keeping the rest of the address", () => {
+    expect(redirectLegacySettings("", "#settings-rules")).toBe("/settings?tab=rules");
+    expect(redirectLegacySettings("?tab=general", "#settings-rules")).toBe("/settings?tab=rules");
+    expect(redirectLegacySettings("?manager=work&tab=general", "#settings-rules")).toBe("/settings?manager=work&tab=rules");
+    expect(redirectLegacySettings("?tab=rules", "#settings-rules")).toBeNull();
+    expect(redirectLegacySettings("?tab=models", "#settings-rules")).toBeNull();
+    expect(settingsAt("?tab=rules", "#settings-rules")).toEqual({ tab: "rules", sub: null, section: null });
+    expect(settingsHref("rules", null, false)).toBe("/settings?tab=rules");
+  });
+  it("shows every category once, in two groups", () => {
+    expect(TAB_GROUPS.flatMap((group) => group.tabs)).toEqual([...TABS]);
+    expect(TAB_GROUPS.map((group) => [group.label, group.tabs.length])).toEqual([[t("settings-nav.group_basic"), 4], [t("settings-nav.group_yours"), 2]]);
+    expect(TAB_INFO.rules.icon).toBe("bookmark");
   });
   it("scopes model and connection settings to the selected assistant", () => {
     expect([...ASSISTANT_TABS]).toEqual(["models", "connections"]);

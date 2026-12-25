@@ -234,7 +234,7 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
 
     const manage = rail.querySelector<HTMLButtonElement>("[data-manage-rules]")!;
     await act(async () => manage.click());
-    expect(navigate).toHaveBeenCalledWith("/settings#settings-rules");
+    expect(navigate).toHaveBeenCalledWith("/settings?tab=rules");
   });
 
   it("folds >=2 memories into one collapsed row and expands with View links only (zero Undo buttons)", async () => {
