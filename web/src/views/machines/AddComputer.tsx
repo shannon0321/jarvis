@@ -31,6 +31,7 @@ import { useStore } from "../../lib/store";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
 import type { Machine } from "../../lib/types";
 import { Button, copyText, Dialog, Spinner } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { Field, inputClass, Segmented } from "../assistant/parts";
 import { useShownOffline } from "../ManagerParts";
@@ -190,9 +191,14 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
   // add.manager), said on the screens that wait for it
   const under = code ? addedUnder(asked, code, listed.find((m) => m.id === code.machine)?.manager) : null;
   const underNote = under ? (
-    <p role="status" data-added-under={under} className="rounded-[8px] bg-orange-tint px-3 py-2 text-[12.5px] leading-relaxed text-ink">
-      {t("machines-addcomputer.added_under", { name: roster?.managers.find((m) => m.id === under)?.name ?? under })}
-    </p>
+    <Notice
+      tone="attention"
+      compact
+      role="status"
+      data-added-under={under}
+      className="w-full text-left"
+      message={t("machines-addcomputer.added_under", { name: roster?.managers.find((m) => m.id === under)?.name ?? under })}
+    />
   ) : null;
   // a new link for a computer that never came online (or for the one being confirmed, which is not online)
   const relink = again ?? (confirm && code ? confirm : null);
@@ -243,11 +249,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
         {tooMany && blocking.length > 0 ? (
           <TooMany machines={blocking} removing={removing} onRemove={(m) => void remove(m)} />
         ) : (
-          error && (
-            <p role="alert" className="rounded-[8px] bg-red-tint px-3 py-2 text-[12.5px] leading-relaxed text-red">
-              {error}
-            </p>
-          )
+          error && <Notice tone="danger" compact role="alert" message={error} />
         )}
       </form>
     );
@@ -442,25 +444,29 @@ function Command({ line, label }: { line: string; label: string }) {
 function TooMany({ machines, removing, onRemove }: { machines: Machine[]; removing: string; onRemove: (m: Machine) => void }) {
   const never = machines.every(neverConnected);
   return (
-    <div role="alert" className="flex flex-col gap-2 rounded-[8px] bg-orange-tint px-3 py-2.5" data-too-many>
-      <p className="text-[12.5px] leading-relaxed text-ink">
-        {t(never ? "machines-addcomputer.too_many_never" : "machines-addcomputer.too_many_waiting", { count: machines.length })}
-      </p>
-      <ul className="flex flex-col gap-1">
-        {machines.map((m) => (
-          <li key={m.id} className="flex min-h-8 items-center gap-2">
-            <Icon name="machine" size={13} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{m.name}</span>
-            <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">
-              {neverConnected(m) ? t("machines-addcomputer.never_connected") : m.online ? t("machines-addcomputer.waiting_confirm") : t("machines-addcomputer.offline_short")}
-            </span>
-            <Button tone="secondary" busy={removing === m.id} disabled={!!removing} onClick={() => onRemove(m)}>
-              {t("machines-addcomputer.remove")}
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <Notice
+      tone="attention"
+      compact
+      role="alert"
+      data-too-many
+      message={t(never ? "machines-addcomputer.too_many_never" : "machines-addcomputer.too_many_waiting", { count: machines.length })}
+      description={
+        <ul className="mt-2 flex flex-col gap-1">
+          {machines.map((m) => (
+            <li key={m.id} className="flex min-h-8 items-center gap-2">
+              <Icon name="machine" size={13} className="shrink-0 text-ink-3" />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{m.name}</span>
+              <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">
+                {neverConnected(m) ? t("machines-addcomputer.never_connected") : m.online ? t("machines-addcomputer.waiting_confirm") : t("machines-addcomputer.offline_short")}
+              </span>
+              <Button tone="secondary" busy={removing === m.id} disabled={!!removing} onClick={() => onRemove(m)}>
+                {t("machines-addcomputer.remove")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      }
+    />
   );
 }
 

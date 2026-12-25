@@ -160,7 +160,7 @@ describe("apiError", () => {
       expect(html).toContain("data-error-notice");
       expect(html).toContain("border border-line bg-surface");
       expect(html).not.toMatch(/bg-red-tint|var\(--red\)_22%/);
-      expect(html).toContain('class="mt-0.5 inline-flex shrink-0 text-red"');
+      expect(html).toContain('class="flex h-5 shrink-0 items-center text-red"');
       expect(html).toContain("推理服务暂时没有可用的 GPU");
       expect(html).toContain("临时故障，过一会儿多半会好");
       expect(html).toContain("重试");

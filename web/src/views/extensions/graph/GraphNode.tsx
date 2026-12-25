@@ -99,7 +99,8 @@ export const GraphNode = memo(function GraphNode({
           onFocus={() => onReveal(id)}
           onClick={activate}
           className={cx(
-            "group flex h-full w-full items-center overflow-hidden rounded-card border border-line bg-surface pl-2.5 pr-2 text-left shadow-card",
+            // nodes lie on the canvas's own surface, so their one ring is the strong line
+            "group flex h-full w-full items-center overflow-hidden rounded-card bg-surface pl-2.5 pr-2 text-left shadow-[0_0_0_1px_var(--line-strong)]",
             "transition-colors duration-300 enabled:hover:bg-hover focus-visible:z-10 disabled:opacity-60",
           )}
           style={anim}
@@ -112,7 +113,7 @@ export const GraphNode = memo(function GraphNode({
           role="group"
           tabIndex={still ? -1 : 0}
           onFocus={() => onReveal(id)}
-          className="flex h-full w-full items-center overflow-hidden rounded-card border border-line bg-surface pl-2.5 pr-2 shadow-card transition-colors duration-300 focus-ring"
+          className="flex h-full w-full items-center overflow-hidden rounded-card bg-surface pl-2.5 pr-2 shadow-[0_0_0_1px_var(--line-strong)] transition-colors duration-300 focus-ring"
           style={anim}
         >
           {body}
@@ -140,7 +141,7 @@ interface FoldProps {
  *  +123 grows past it), still centred on the gap. */
 const FoldControl = memo(function FoldControl({ id, gap, down, folded, hidden, onToggle }: FoldProps) {
   const label = folded ? t("extensions-viewbody.graph_show_hidden", { count: hidden }) : t("extensions-viewbody.graph_fold");
-  // +NNN at the submeta size with tabular numerals: about 7 px a digit plus the plus and the border's padding
+  // +NNN at the submeta size with tabular numerals: about 7 px a digit plus the plus and the padding
   const wide = folded && hidden >= 100;
   const size = wide ? Math.max(24, 14 + String(hidden).length * 7) : 24;
   return (
@@ -152,7 +153,7 @@ const FoldControl = memo(function FoldControl({ id, gap, down, folded, hidden, o
       title={label}
       onClick={() => onToggle(id)}
       className={cx(
-        "touch-hit absolute z-[3] flex items-center justify-center rounded-full border border-line bg-surface text-ink-3 shadow-hairline",
+        "touch-hit absolute z-[3] flex items-center justify-center rounded-full bg-surface text-ink-3 shadow-[0_0_0_1px_var(--line-strong)]",
         "transition-transform duration-150 hover:text-ink",
       )}
       style={{

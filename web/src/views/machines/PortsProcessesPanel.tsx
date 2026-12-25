@@ -527,13 +527,13 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
                         {proc.user && <span className="text-ink-3">{proc.user}</span>}
                         {proc.likely_orphan && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-orange-tint px-1.5 py-0.5 text-xs font-medium text-orange">
-                            <Icon name="warning" size={10} />
+                            <Icon name="warning" size={12} />
                             {t("machines-procs.badge_orphan")}
                           </span>
                         )}
                         {proc.protected && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-field px-1.5 py-0.5 text-xs font-medium text-ink-2">
-                            <Icon name="shield" size={10} />
+                            <Icon name="lock" size={12} />
                             {t("machines-procs.badge_protected")}
                           </span>
                         )}

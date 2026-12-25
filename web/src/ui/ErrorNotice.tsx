@@ -61,6 +61,32 @@ export function Notice({
   const [open, setOpen] = useState(false);
   const spec = TONE_STYLE[tone];
   const close = dismissLabel ?? t("ui-errornotice.dismiss");
+  // The mark is centred on the first line of the words (both sizes have 20 px lines), however many lines follow.
+  const mark = (
+    <span aria-hidden className={cx("flex h-5 shrink-0 items-center", spec.color)}>
+      {icon ?? <Icon name={spec.icon} size={compact ? 14 : 16} />}
+    </span>
+  );
+  const words = (
+    <div className="min-w-0 flex-1">
+      <div className={cx(compact ? "text-label" : "text-meta", "leading-5 [overflow-wrap:anywhere] text-ink")}>{message}</div>
+      {description && <div className={cx(compact ? "mt-0.5 leading-snug" : "mt-1 leading-5", "text-label text-ink-2")}>{description}</div>}
+      {!compact && (
+        <>
+          <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
+            {actions}
+            {details && (
+              <Button tone="quiet" size="sm" className="touch-hit" expanded={open} onClick={() => setOpen((o) => !o)}>
+                <Chevron open={open} />
+                {open ? (hideDetailsLabel ?? t("ui-errornotice.hide_details")) : (detailsLabel ?? t("ui-errornotice.details"))}
+              </Button>
+            )}
+          </div>
+          {details && open && <div className="mt-2" data-error-details>{details}</div>}
+        </>
+      )}
+    </div>
+  );
   return (
     <div
       {...rest}
@@ -72,27 +98,7 @@ export function Notice({
         className,
       )}
     >
-      <span aria-hidden className={cx("mt-0.5 inline-flex shrink-0", spec.color)}>
-        {icon ?? <Icon name={spec.icon} size={compact ? 14 : 16} />}
-      </span>
-      <div className={cx("min-w-0 flex-1", compact && "basis-40")}>
-        <div className={cx(compact ? "text-label" : "text-meta", "leading-5 [overflow-wrap:anywhere] text-ink")}>{message}</div>
-        {description && <div className={cx(compact ? "mt-0.5 leading-snug" : "mt-1 leading-5", "text-label text-ink-2")}>{description}</div>}
-        {!compact && (
-          <>
-            <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
-              {actions}
-              {details && (
-                <Button tone="quiet" size="sm" className="touch-hit" expanded={open} onClick={() => setOpen((o) => !o)}>
-                  <Chevron open={open} />
-                  {open ? (hideDetailsLabel ?? t("ui-errornotice.hide_details")) : (detailsLabel ?? t("ui-errornotice.details"))}
-                </Button>
-              )}
-            </div>
-            {details && open && <div className="mt-2" data-error-details>{details}</div>}
-          </>
-        )}
-      </div>
+      {compact ? <div className="flex min-w-0 flex-1 basis-46 items-start gap-2">{mark}{words}</div> : <>{mark}{words}</>}
       {compact && actions && <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div>}
       {onDismiss && (
         <button

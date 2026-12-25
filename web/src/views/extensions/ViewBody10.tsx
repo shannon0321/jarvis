@@ -198,16 +198,17 @@ export function GraphCanvas({ item, compact, busy, onPress, canPress }: {
               aria-label={t("extensions-viewbody.graph_outline")}
               title={t("extensions-viewbody.graph_outline")}
               onClick={() => setOutlineOpen(true)}
-              className="touch-hit absolute top-3 left-3 z-[2] hidden size-8 items-center justify-center rounded-full border border-line bg-surface/90 text-ink-3 shadow-card backdrop-blur transition-colors hover:text-ink md:flex"
+              className="touch-hit absolute top-3 left-3 z-[2] hidden size-8 items-center justify-center rounded-full bg-surface/90 text-ink-3 shadow-overlay backdrop-blur transition-colors hover:text-ink md:flex"
             >
               <Icon name="list" size={14} />
             </button>
           )}
-          <div className="absolute right-3 bottom-3 z-[2] flex items-center gap-0.5 rounded-full border border-line bg-surface/90 p-1 shadow-card backdrop-blur">
-            <IconButton icon="minus" label={t("extensions-viewbody.graph_zoom_out")} size={32} onClick={() => controls.current?.zoom(1 / ZOOM_STEP)} />
-            <IconButton icon="plus" label={t("extensions-viewbody.graph_zoom_in")} size={32} onClick={() => controls.current?.zoom(ZOOM_STEP)} />
-            <IconButton icon="fit" label={t("extensions-viewbody.graph_fit")} size={32} onClick={() => controls.current?.fit()} />
-            {!full && <IconButton icon="expand" label={t("extensions-viewbody.graph_full_screen")} size={32} buttonRef={opener} onClick={() => setFull(true)} />}
+          <div className="absolute right-3 bottom-3 z-[2] flex items-center gap-0.5 rounded-full bg-surface/90 p-1 shadow-overlay backdrop-blur">
+            {/* round, as the pill that holds them: its radius is theirs and its 4 px of padding */}
+            <IconButton icon="minus" label={t("extensions-viewbody.graph_zoom_out")} size={32} className="rounded-full!" onClick={() => controls.current?.zoom(1 / ZOOM_STEP)} />
+            <IconButton icon="plus" label={t("extensions-viewbody.graph_zoom_in")} size={32} className="rounded-full!" onClick={() => controls.current?.zoom(ZOOM_STEP)} />
+            <IconButton icon="fit" label={t("extensions-viewbody.graph_fit")} size={32} className="rounded-full!" onClick={() => controls.current?.fit()} />
+            {!full && <IconButton icon="expand" label={t("extensions-viewbody.graph_full_screen")} size={32} className="rounded-full!" buttonRef={opener} onClick={() => setFull(true)} />}
           </div>
         </div>
         {inspectorNode && <GraphInspector node={inspectorNode} panelRef={inspector} nowSec={nowSec} busy={busy} onClose={closeInspector} onOpenLink={openNodeLink} onPress={onPress} canPress={canPress} />}

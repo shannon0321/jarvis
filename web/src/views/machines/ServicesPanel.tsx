@@ -400,7 +400,7 @@ export function ServicesPanel({ machines }: { machines: Machine[] }) {
                           title={protectTitle}
                           className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-orange-tint px-2 text-submeta font-medium text-orange"
                         >
-                          <Icon name="shield" size={11} />
+                          <Icon name="lock" size={12} />
                           {t("machines-services.protected_badge")}
                         </span>
                       )}

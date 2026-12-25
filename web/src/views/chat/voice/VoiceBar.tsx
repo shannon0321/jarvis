@@ -80,7 +80,7 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
       data-testid="voice-bar"
       data-unsaved
       data-voice-phase={snap.phase.kind === "live" ? snap.phase.state : snap.phase.kind}
-      className="relative flex flex-col gap-1 rounded-[14px] border border-line bg-surface p-1.5 shadow-card"
+      className="relative flex flex-col gap-1 rounded-[14px] bg-surface p-1.5 shadow-card"
       style={{ animation: `pop-in 200ms ${EASE} both` }}
     >
       <div className="flex min-h-10 items-center gap-1.5">
@@ -108,7 +108,7 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
           aria-haspopup="menu"
           aria-expanded={Boolean(more.anchor)}
           onClick={more.open}
-          className="touch-hit flex size-8 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+          className="touch-hit flex size-8 shrink-0 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink"
         >
           <Icon name="more" size={16} />
         </button>

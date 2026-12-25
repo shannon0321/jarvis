@@ -256,15 +256,7 @@ function Starter({ cleared }: { cleared?: boolean }) {
             <div className="min-h-0 flex-1" data-main-cleared />
           ) : (
           <div className="mb-6 flex flex-col items-center text-center">
-            <PersonaAvatar
-              size={72}
-              className="mb-4"
-              fallback={
-                <span className="mb-4 flex size-11 items-center justify-center rounded-[12px] bg-ink text-surface shadow-raised">
-                  <Icon name="spark" size={20} />
-                </span>
-              }
-            />
+            <PersonaAvatar size={72} className="mb-4" />
             <h1 className="text-[22px] font-semibold tracking-tight text-ink">{t("personaassistant.empty_title")}</h1>
             <p className="mt-1.5 text-[13px] text-ink-2">
               {/* no computers named: the calendar under the questions took their place (#9506) */}

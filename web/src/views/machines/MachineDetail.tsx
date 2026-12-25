@@ -46,6 +46,7 @@ import { useFullAgentSessions } from "../../lib/sessions";
 import type { Launcher, MachineLinkSwitch } from "../../lib/types";
 import { Button, cx, EASE, IconButton, Loading, toast } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
+import { Notice } from "../../ui/ErrorNotice";
 import { AgentRow } from "./AgentRow";
 import { Icon } from "../../ui/icons";
 import { Presence } from "../../ui/StatusMark";
@@ -301,21 +302,31 @@ export function MachineDetail({ mid }: { mid: string }) {
           )}
         </div>
         {!online && !expectedDisconnect && (
-          <div className="mx-4 mb-3.5 rounded-[8px] bg-red-tint px-2.5 py-1.5 text-[12px] text-red" data-offline-box>
-            {/* The plain reason and next step lead when the error text says why; the raw error then goes last, small and
-                grey, for whoever debugs it. Without a known reason the raw text (or the generic line) stays first. */}
-            {goneWith ? (
-              <p className="break-words font-medium" data-error-code="manager_offline" title={m.error}>{t("settings-managers.machine_offline", { name: goneWith.name })}</p>
-            ) : connFailure ? (
-              <p className="break-words font-medium" data-failure={connFailure.kind}>{t("node-health.failure_line", { title: connFailure.title, next: connFailure.next })}</p>
-            ) : (
-              <p className="break-words">{m.error || t("machines-machinedetail.unreachable")}</p>
-            )}
-            <p className="mt-0.5 text-red/80">{[m.last_seen && ago(m.last_seen) && t("machines-machinedetail.last_seen", { when: ago(m.last_seen) }), connectionText(m)].filter(Boolean).join(" · ")}</p>
-            {connFailure && m.error && <p className="mt-1 break-words font-mono text-[11px] text-ink-3" data-raw-error>{m.error}</p>}
-          </div>
+          <Notice
+            tone="danger"
+            compact
+            className="mx-4 mb-3.5"
+            data-offline-box
+            // The plain reason and next step lead when the error text says why; the raw error then goes last, small and
+            // grey, for whoever debugs it. Without a known reason the raw text (or the generic line) stays first.
+            message={
+              goneWith ? (
+                <p className="font-medium" data-error-code="manager_offline" title={m.error}>{t("settings-managers.machine_offline", { name: goneWith.name })}</p>
+              ) : connFailure ? (
+                <p className="font-medium" data-failure={connFailure.kind}>{t("node-health.failure_line", { title: connFailure.title, next: connFailure.next })}</p>
+              ) : (
+                <p>{m.error || t("machines-machinedetail.unreachable")}</p>
+              )
+            }
+            description={
+              <>
+                <p>{[m.last_seen && ago(m.last_seen) && t("machines-machinedetail.last_seen", { when: ago(m.last_seen) }), connectionText(m)].filter(Boolean).join(" · ")}</p>
+                {connFailure && m.error && <p className="mt-1 font-mono text-[11px] text-ink-3 [overflow-wrap:anywhere]" data-raw-error>{m.error}</p>}
+              </>
+            }
+          />
         )}
-        {online && m.error && <p className="mx-4 mb-3.5 rounded-[8px] bg-red-tint px-2.5 py-1.5 text-[12px] text-red">{m.error}</p>}
+        {online && m.error && <Notice tone="danger" compact className="mx-4 mb-3.5" message={m.error} />}
         {/* switching it to Persona Link (#10662), on this hub's own computer (a linked hub's switches there); while one
             runs, its disconnect is expected (machineDeployment) */}
         <LinkSwitch

@@ -23,6 +23,7 @@ import { documentPage, visiblePoll } from "../lib/visible-poll";
 import type { Machine, MachineMetrics, Session } from "../lib/types";
 import { Button, cx, EASE, Loading, toast } from "../ui/atoms";
 import { PageHead } from "../ui/PageHead";
+import { Notice } from "../ui/ErrorNotice";
 import { Icon } from "../ui/icons";
 import { Presence } from "../ui/StatusMark";
 import { Empty } from "./assistant/parts";
@@ -193,14 +194,9 @@ export function Machines() {
         <div className="mx-auto grid max-w-[1560px] grid-cols-1 gap-3 px-5 py-6 sm:px-8 md:grid-cols-2 2xl:grid-cols-3">
           {view !== "resources" && <TodayTokens machines={machines} metrics={metrics} />}
           {view === "resources" && <div className="col-span-full"><Suspense fallback={<Loading />}><ResourcesPanel /></Suspense></div>}
-          {!metrics && !error && <Loading />}
+          {!metrics && !error && <div className="col-span-full flex justify-center"><Loading /></div>}
           {/* a failed refresh says so even with the last numbers on screen (iOS / Android keep their notice up) */}
-          {error && (
-            <p role="alert" className="flex items-start gap-2 rounded-[8px] bg-red-tint px-3 py-2 text-[12.5px] text-red col-span-full">
-              <Icon name="warning" size={14} className="mt-px shrink-0" />
-              <span className="min-w-0 break-words">{metrics ? t("machines.refresh_failed_stale", { error, seconds: 10 }) : t("machines.load_failed", { error })}</span>
-            </p>
-          )}
+          {error && <Notice tone="danger" compact role="alert" className="col-span-full" message={metrics ? t("machines.refresh_failed_stale", { error, seconds: 10 }) : t("machines.load_failed", { error })} />}
           {loaded && machines.length === 0 && (metrics || error) && (
             <div className="col-span-full">
               <Empty icon="machine" title={error && !metrics ? t("machines.empty_unavailable") : t("machines.empty_title")} action={add}>
@@ -346,11 +342,14 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
         )}
       </div>
       {pending && (
-        <div className="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-orange-tint px-2.5 py-2 text-[12px] text-ink" data-trust="pending">
-          <Icon name="shield" size={14} className="shrink-0 text-orange" />
-          <span className="min-w-0 flex-1 basis-48">{m.online ? t("machines.pending_joined", { name: m.name }) : t("machines.pending_waiting")}</span>
-          <span className="flex shrink-0 gap-1.5">
-            {m.online ? (
+        <Notice
+          tone="attention"
+          compact
+          className="mx-4 mt-2"
+          data-trust="pending"
+          message={m.online ? t("machines.pending_joined", { name: m.name }) : t("machines.pending_waiting")}
+          actions={
+            m.online ? (
               <>
                 <Button tone="secondary" disabled={answering} onClick={() => void onAnswer(m, "reject")}>
                   {t("machines.reject")}
@@ -364,17 +363,15 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
                 <Button tone="secondary" disabled={answering} onClick={() => void onAnswer(m, "reject")}>
                   {t("machines.remove")}
                 </Button>
-                {(
-                  <Button tone="primary" onClick={() => onAddAgain({ id: m.id, name: m.name })}>
-                    {t("machines.new_code")}
-                  </Button>
-                )}
+                <Button tone="primary" onClick={() => onAddAgain({ id: m.id, name: m.name })}>
+                  {t("machines.new_code")}
+                </Button>
               </>
-            )}
-          </span>
-        </div>
+            )
+          }
+        />
       )}
-      {m.online && !pending && (coded || m.error) && <p className="mx-4 mt-2 rounded-[8px] bg-red-tint px-2.5 py-1.5 text-[12px] text-red">{coded || m.error}</p>}
+      {m.online && !pending && (coded || m.error) && <Notice tone="danger" compact className="mx-4 mt-2" message={coded || m.error} />}
       {/* its manager is offline: say so, not the hub's words for an unreachable assistant */}
       {!m.online && managerOffline && (
         <p className="mx-4 mt-2 break-words rounded-[8px] bg-field px-2.5 py-1.5 text-[12px] text-ink-2" data-error-code="manager_offline" title={m.error}>
@@ -382,22 +379,27 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
         </p>
       )}
       {!m.online && coded && !expectedDisconnect && !managerOffline && (
-        <p className="mx-4 mt-2 break-words rounded-[8px] bg-red-tint px-2.5 py-1.5 text-[12px] text-red" data-error-code={m.error_code} title={m.error}>
-          {coded}
-        </p>
+        <Notice tone="danger" compact className="mx-4 mt-2" data-error-code={m.error_code} title={m.error} message={coded} />
       )}
       {connFailure && (
-        <p className="mx-4 mt-2 break-words rounded-[8px] bg-red-tint px-2.5 py-1.5 text-[12px] text-red" data-failure={connFailure.kind}>
-          <span className="font-medium">{tr("node-health.failure_title", { title: connFailure.title })}</span>
-          {connFailure.next}
-        </p>
+        <Notice
+          tone="danger"
+          compact
+          className="mx-4 mt-2"
+          data-failure={connFailure.kind}
+          message={
+            <>
+              <span className="font-medium">{tr("node-health.failure_title", { title: connFailure.title })}</span>
+              {connFailure.next}
+            </>
+          }
+        />
       )}
-      {/* an offline card has no metrics under them: the chips keep their own room above the footer */}
-      <AlertChips alerts={alerts} onOpen={(kind) => onAlert(m.id, kind)} className={m.online ? undefined : "mb-3"} />
+      <AlertChips alerts={alerts} onOpen={(kind) => onAlert(m.id, kind)} />
       <MachineDeploy machine={m} className="mt-2" onDetails={() => onAlert(m.id, m.deploy_error ? "deploy_failed" : "mismatch")} />
       <MachineMetricsSummary machine={m} metrics={mm} />
-      {/* the gap keeps the state and the versions apart when the versions have to shorten */}
-      <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[11.5px] text-ink-3">
+      {/* an offline card has no metrics, so its footer keeps the room over it; the gap keeps the state and the versions apart when the versions have to shorten */}
+      <div className={cx("flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[11.5px] text-ink-3", !m.online && "mt-3")}>
         <span className="whitespace-nowrap" data-agents={m.online && !pending ? known : undefined}>{pending && !m.online ? t("machines.never_connected") : !m.online ? expectedDisconnect ? t("machines.waiting_node") : t("machines.unreachable") : known === "loading" ? t("machines-machinedetail.agents_loading") : known === "failed" ? t("machines-machinedetail.agents_failed") : agents ? working ? t("machines.agents_working", { count: agents, working }) : t("machines.agents", { count: agents }) : t("machines.no_agents")}</span>
         <span className="flex min-w-0 items-center gap-3">
           <span className="truncate font-mono max-sm:hidden" title={versions || undefined}>{versions}</span>

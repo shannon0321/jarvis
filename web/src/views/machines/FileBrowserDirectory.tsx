@@ -113,7 +113,7 @@ export function FileBrowserDirectory({
                           className="inline-flex items-center gap-1 rounded bg-orange-tint px-1.5 py-0.5 text-xs font-medium text-orange"
                           title={sensitiveReasonLabel(entry.sensitive_reason)}
                         >
-                          <Icon name="shield" size={11} />
+                          <Icon name="lock" size={12} />
                           {t("machines-files.badge_sensitive")}
                         </span>
                       )}

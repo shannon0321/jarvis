@@ -140,7 +140,7 @@ describe("alert chips on the Machines page", () => {
     expect(memory.getAttribute("aria-label")).toBe("严重：内存紧张 · 95%");
     expect(card("Garage NAS")!.querySelector("[data-alert]")?.textContent).toBe("离线 · 排查");
     // the offline card keeps its one red notice
-    expect(card("Garage NAS")!.querySelectorAll(".bg-red-tint")).toHaveLength(1);
+    expect(card("Garage NAS")!.querySelectorAll('[data-notice-tone="danger"]')).toHaveLength(1);
   });
 
   it("opens the sheet on the chip's alert and stays on the page", async () => {
