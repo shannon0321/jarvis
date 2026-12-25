@@ -233,3 +233,73 @@ func TestAMacThatLosesAnAgentFolderStopsTheRollout(t *testing.T) {
 		}
 	})
 }
+
+// A release without node packages leaves the release before's in place, stamped with its version. Nothing is sent for
+// it, to the hub's own computer (on that build) or one behind it, and nothing stops or is told.
+func TestAReleaseWithoutNodePackagesSendsAndFlagsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, hub, _, log := rolloutFixture(t) // the hub is on new-build
+		stamp := filepath.Join(os.Getenv("PERSONA_NODE_BINARIES"), "personad-linux-amd64.version")
+		if err := os.WriteFile(stamp, []byte("prev-build\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hub.target = "prev-build" // a node confirms the build it runs
+		late := linkedNode(t, d, "late", hub.expected)
+		var lateAsked atomic.Int32
+		late.seen = func(method string) {
+			if strings.HasPrefix(method, "node.update.") {
+				lateAsked.Add(1)
+			}
+		}
+		for _, id := range []string{"example-node", "box"} {
+			m := d.machineByID(id)
+			m.mu.Lock()
+			m.info.Version = "prev-build"
+			m.mu.Unlock()
+		}
+		var told atomic.Int32
+		d.opts.UpdatesStopped = func(context.Context, string, string, string) error { told.Add(1); return nil }
+		soaked(t, d)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		for _, line := range log() {
+			if strings.Contains(line, " node.update.") {
+				t.Fatalf("an update was sent: %q", log())
+			}
+		}
+		if told.Load() != 0 || lateAsked.Load() != 0 || rolloutStep(t, d) != "" {
+			t.Fatalf("told %d, the lagging computer asked to update %d times, at %q", told.Load(), lateAsked.Load(), rolloutStep(t, d))
+		}
+	})
+}
+
+// A computer whose connection breaks during every transfer (a laptop that wakes for a moment) is sent the build a few
+// times and then left out of it: it stops nothing and is not told, however often the rollout looks.
+func TestAComputerThatNeverTakesTheBuildStopsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, hub, box, _ := rolloutFixture(t)
+		m := d.machinesNow()[0]
+		seen := hub.seen
+		hub.seen = func(method string) {
+			seen(method)
+			if method == "node.update.chunk" {
+				go m.peer.Close(rpc.ErrClosed)
+			}
+		}
+		var told atomic.Int32
+		d.opts.UpdatesStopped = func(context.Context, string, string, string) error { told.Add(1); return nil }
+		soaked(t, d)
+		for range 10 {
+			synctest.Wait()
+			d.rollout.Nudge() // as each reconnection does
+			time.Sleep(time.Minute)
+		}
+		synctest.Wait()
+		m.mu.Lock()
+		dropped := m.dropped
+		m.mu.Unlock()
+		if _, commits := box.counts(); commits != 1 || told.Load() != 0 || dropped != rolloutDrops || rolloutStep(t, d) != "" {
+			t.Fatalf("box commits %d, told %d, sent %d times, at %q", commits, told.Load(), dropped, rolloutStep(t, d))
+		}
+	})
+}

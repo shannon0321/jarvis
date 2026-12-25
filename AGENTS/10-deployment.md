@@ -35,8 +35,8 @@ the computers by itself, with a brake (`server/internal/devices/rollout`):
 
 | Rule | What it means |
 | --- | --- |
-| The build stands first | A computer is sent the hub's build once it has been live for 30 minutes. A newer release, or one taken back, starts the wait again: a run of releases is one update, and one rolled back within the 30 minutes reaches no computer |
-| One at a time, the hub's own first | The next starts only when this one runs the build and answers what it answered before the update: its Agents' list, each CLI's own settings, its launchers, and on a Mac each Agent's folder (macOS holds folders back from a node it has not met: `AGENTS/operations/mac-node-signing.md`). An offline computer is passed and gets the build when it is back |
+| The build stands first | A computer is sent the hub's build once it has been live for 30 minutes. A newer release, or one taken back, starts the wait again: a run of releases is one update, and one rolled back within the 30 minutes reaches no computer. Only a build of the hub's own version goes, so a release without node packages sends nothing |
+| One at a time, the hub's own first | The next starts only when this one runs the build and answers what it answered before the update: its Agents' list, each CLI's own settings, its launchers, and on a Mac each Agent's folder (macOS holds folders back from a node it has not met: `AGENTS/operations/mac-node-signing.md`). An offline computer is passed and gets the build when it is back; one whose connection breaks during three transfers of a build is left out of that build |
 | The first fault stops it | A refused update, a rollback, a computer that does not run the build within 20 minutes or does not answer within 2: nothing more is sent, one "Needs you" row in the Inbox says which computer and why, and it holds across releases and restarts |
 | Putting it right | Once that computer runs the build and answers again (a Redeploy, or by itself; looked at every 10 minutes), or is removed, the others follow |
 

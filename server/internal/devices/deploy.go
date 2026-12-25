@@ -55,9 +55,9 @@ func remoteTarget(cfg MachineConfig, info proto.NodeInfo, bin string) string {
 	return defaultRemoteBin
 }
 
-// errFallbackOnRedeploy: an update the manager makes by itself found a fallback build (the newest release, another
-// version than the hub's), which only an explicit Redeploy sends.
-var errFallbackOnRedeploy = errors.New("a fallback build is sent only on Redeploy")
+// errFallbackOnRedeploy: an update the manager makes by itself found a build of another version than the hub's (the
+// newest release, or the packages of the release before), which only an explicit Redeploy sends.
+var errFallbackOnRedeploy = errors.New("a build of another version than the hub's is sent only on Redeploy")
 
 var errAutoNodeUpdatesDisabled = errors.New("automatic node upgrades are disabled")
 
@@ -188,9 +188,10 @@ func (m *Machine) startDeploy() error {
 	return err
 }
 
-// startDeployOf starts a deployment, or joins the one under way. auto is the automatic update's (rollout.go): only a
-// build of the hub's own version goes, the hub's or its release's; a fallback build is left to Redeploy
-// (errFallbackOnRedeploy), as nobody chose to run another version than the hub's.
+// startDeployOf starts a deployment, or joins the one under way. auto is the automatic update's (devices/rollout):
+// only a build of the hub's own version goes, the hub's or its release's; any other is left to Redeploy
+// (errFallbackOnRedeploy), as nobody chose to run another version than the hub's. A release without node packages
+// leaves the ones before, which keep their own version.
 func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 	if auto && !m.d.config().AutoUpdateNodes {
 		return nil, errAutoNodeUpdatesDisabled
@@ -218,7 +219,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	if auto && pkg.Fallback {
+	if auto && (pkg.Fallback || pkg.Version != m.d.hubVersion()) {
 		return nil, errFallbackOnRedeploy
 	}
 	if linked {
@@ -423,6 +424,7 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 	for sent := 0; ; {
 		m.mu.Lock()
 		online, running, run, info := m.online, m.info.Version, m.deployRun, m.info
+		left := m.droppedBuild == version && m.dropped >= rolloutDrops
 		m.mu.Unlock()
 		if online && running == version {
 			return nil
@@ -450,7 +452,7 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 		}
 		// The hub's own machine takes a build only from a resident that stages it, activating it once its host's own
 		// work ends; an older one updates with the hub.
-		if !online || version != f.d.hubVersion() || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) {
+		if !online || left || version != f.d.hubVersion() || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) {
 			return rollout.ErrNotSent
 		}
 		if sent == 2 { // the build it had staged, then this one: it still runs another
@@ -469,8 +471,9 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 	}
 }
 
-// rolloutDrops is how often the connection may break before a computer has a build, which it is then sent again
-// when it is back, before that is a fault.
+// rolloutDrops is how often the connection may break before a computer has a build, which it is then sent again when
+// it is back; after that it is left out of that build (a laptop that wakes for a moment never takes it, and its partial
+// upload does not last until it wakes again), for the next one or a Redeploy. It is never a fault: it was away.
 const rolloutDrops = 3
 
 // rolloutWait is what run means for the rollout: a computer that went away before it had the build is passed,
@@ -493,9 +496,7 @@ func (m *Machine) rolloutWait(ctx context.Context, run *deployRun, version strin
 	if m.droppedBuild != version {
 		m.dropped, m.droppedBuild = 0, version
 	}
-	if m.dropped++; m.dropped > rolloutDrops {
-		return run.err
-	}
+	m.dropped++
 	return rollout.ErrNotSent
 }
 
