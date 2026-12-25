@@ -651,7 +651,7 @@ func TestCompletionDebtNudgeFiresOnceOnlyWhenStaleOrEmptySearch(t *testing.T) {
 		}
 		var sid string
 		waitFor(t, "start "+title, func() bool {
-			for _, td := range s.openTodos(t.Context(), nil) {
+			for _, td := range s.openTodos(t.Context(), func(*Todo) bool { return true }) {
 				if td.Title == title && len(td.Agents) > 0 && td.Agents[0].SessionID != "" {
 					sid = td.Agents[0].SessionID
 					return true
