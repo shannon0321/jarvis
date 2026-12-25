@@ -42,6 +42,7 @@ type session struct {
 type transport interface {
 	exchange(context.Context, session, request, func(Progress)) (response, error)
 	notify(context.Context, session, any) error
+	closed() bool
 	close(session) error
 }
 
@@ -129,6 +130,9 @@ func (c *Client) toolSession() (session, error) {
 	}
 	return s, nil
 }
+
+// Closed reports whether the transport can no longer accept requests.
+func (c *Client) Closed() bool { return c.transport.closed() }
 
 // Close releases the transport and its upstream session.
 func (c *Client) Close() error {

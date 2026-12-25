@@ -184,22 +184,28 @@ func writeBrickIn(ctx context.Context, tx *Tx, kind, id, body string, revision i
 	}
 	cur, err := scanBrick(tx.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,
 		kind, id))
-	if errors.Is(err, ErrNoRows) {
+	missing := errors.Is(err, ErrNoRows)
+	if err != nil && !missing {
+		return ExtensionBrick{}, err
+	}
+	if cur.Revision != revision {
+		return ExtensionBrick{}, ErrBrickChanged
+	}
+	if missing || (body != "" && cur.Body == "" && cur.PendingDigest == "") {
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM extension_bricks WHERE kind = $1`, kind).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM extension_bricks
+			WHERE kind = $1 AND (body <> '' OR pending_digest <> '')`, kind).Scan(&n); err != nil {
 			return ExtensionBrick{}, err
 		}
 		if n >= limit {
 			return ExtensionBrick{}, fmt.Errorf("%w (%d %s definitions)", ErrBrickLimit, limit, kind)
 		}
+	}
+	if missing {
 		cur = ExtensionBrick{Kind: kind, ID: id}
-		_, err = tx.Exec(ctx, `INSERT INTO extension_bricks (kind, id, updated_at) VALUES ($1, $2, persona_now())`, kind, id)
-	}
-	if err != nil {
-		return ExtensionBrick{}, err
-	}
-	if cur.Revision != revision {
-		return ExtensionBrick{}, ErrBrickChanged
+		if _, err := tx.Exec(ctx, `INSERT INTO extension_bricks (kind, id, updated_at) VALUES ($1, $2, persona_now())`, kind, id); err != nil {
+			return ExtensionBrick{}, err
+		}
 	}
 	if err := write(tx, cur); err != nil {
 		return ExtensionBrick{}, err
@@ -263,6 +269,9 @@ func (d *DB) SaveExtensionSources(ctx context.Context, changes []SourceChange, c
 			if _, err := writeBrickIn(ctx, tx, BrickSource, c.ID, c.Body, c.Revision, func(tx *Tx, cur ExtensionBrick) error {
 				digest := BrickDigest(c.Body)
 				if card != "" && (cur.PendingCardID != card || cur.PendingDigest != digest || cur.PendingBody != c.Body) {
+					return ErrBrickChanged
+				}
+				if card == "" && c.Body != "" && !cur.Approved() {
 					return ErrBrickChanged
 				}
 				_, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $2, digest = $3, approved_digest = $3,

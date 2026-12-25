@@ -164,7 +164,7 @@ func (p Policy) Asks(name string, tags []string) bool {
 	case ApprovalAllowExec:
 		return false
 	default:
-		return slices.Contains(tags, "mcp") && slices.Contains(tags, "tag:write")
+		return slices.Contains(tags, "mcp") && !slices.Contains(tags, "tag:read")
 	}
 }
 
@@ -194,7 +194,7 @@ func (p Policy) Select(name string, tags []string, workNode bool) (template stri
 	own := p.base.selected(name, tags, workNode)
 	verdict := p.owner.eligible(name, tags)
 	if slices.Contains(tags, "mcp") {
-		if p.owner == nil || !slices.ContainsFunc(tags, func(tag string) bool {
+		if p.owner == nil || !slices.Contains(p.owner.Allow, name) && !slices.ContainsFunc(tags, func(tag string) bool {
 			return strings.HasPrefix(tag, "source:") && slices.Contains(p.owner.Allow, tag)
 		}) {
 			return "", nil, false

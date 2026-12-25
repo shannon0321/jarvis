@@ -6,6 +6,6 @@ timeout_sec (default 30, max 300), idle_timeout_sec (default 300), meta (title, 
 
 Set replaces a document or updates a single source. Add creates one. Remove takes id. Import merges mcp.json or a supplied document.
 Export writes mcp.json without secret values. Revert takes a revert_token. Dry runs show the candidate, approval reasons,
-and changes to known declarations by role, with their eager byte counts. Sources in pending_discovery are listed only after approval.
-Declare only secret names. Enter values or op:// references on the Owner's masked card. Set an unchanged source to rotate its secrets.
-Grant source:<id> in tool_policy for each role that needs it. Discover the resulting tools through persona_call.
+and changes to known declarations by role, with their eager byte counts. Candidates in pending_discovery are discovered after approval.
+Declare only secret names. Enter values or op:// references on the Owner's masked card. Set one unchanged source to rotate its secrets.
+Grant an exact tool name or source:<id> in tool_policy for each role that needs it. Discover the resulting tools through persona_call.

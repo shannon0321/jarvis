@@ -257,6 +257,15 @@ func (s *stdioTransport) stop(err error) {
 	})
 }
 
+func (s *stdioTransport) closed() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *stdioTransport) close(session) error {
 	s.stop(ErrClosed)
 	s.workers.Wait()

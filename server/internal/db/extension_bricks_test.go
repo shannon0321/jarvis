@@ -146,6 +146,34 @@ func TestBrickCapsAndSizes(t *testing.T) {
 	}
 }
 
+func TestSourceBrickTombstonesDoNotConsumeQuota(t *testing.T) {
+	d, ctx := brickDB(t), t.Context()
+	const id = "demo"
+	if _, err := d.CommitExtensionBrick(ctx, BrickSource, id, `{}`, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveExtensionSources(ctx, []SourceChange{{ID: id, Revision: 1}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := range brickLimits[BrickSource] {
+		if _, err := d.StageExtensionBrick(ctx, BrickSource, fmt.Sprintf("pending%02d", i), `{}`, "ix_demo", 0); err != nil {
+			t.Fatalf("tombstone used a source slot: candidate %d: %v", i, err)
+		}
+	}
+	if _, err := d.StageExtensionBrick(ctx, BrickSource, id, `{}`, "ix_restore", 2); !errors.Is(err, ErrBrickLimit) {
+		t.Fatalf("restored source exceeded cap: %v", err)
+	}
+	if err := d.DiscardExtensionBrick(ctx, BrickSource, "pending00", "ix_demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.StageExtensionBrick(ctx, BrickSource, id, `{}`, "ix_restore", 1); !errors.Is(err, ErrBrickChanged) {
+		t.Fatalf("tombstone revision no longer fenced stale edits: %v", err)
+	}
+	if got, err := d.StageExtensionBrick(ctx, BrickSource, id, `{}`, "ix_restore", 2); err != nil || got.Revision != 2 || got.PendingCardID != "ix_restore" {
+		t.Fatalf("restored source could not reuse freed slot: %+v, %v", got, err)
+	}
+}
+
 // The key rotation re-seals a brick's sealed environment and headers.
 func TestResealExtensionBricks(t *testing.T) {
 	d, ctx := brickDB(t), context.Background()

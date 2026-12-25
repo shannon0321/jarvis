@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -185,6 +186,56 @@ func reply(w io.Writer, id json.RawMessage, result string) {
 
 func (r *brokerRig) invoke(tool Tool, args string, ask bool) (proto.ToolResult, error) {
 	return r.broker.Invoke(r.t.Context(), tool, Call{Arguments: json.RawMessage(args)}, ask)
+}
+
+func TestSourceEditRequiresApprovalAfterStoredDefinitionDrifts(t *testing.T) {
+	t.Parallel()
+	u := &upstream{}
+	srv := httptest.NewServer(http.HandlerFunc(u.serve))
+	defer srv.Close()
+	r := newBroker(t)
+	def := definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL}
+	r.add(def, nil)
+	def.URL += "/drifted"
+	if _, err := r.db.Exec(t.Context(), `UPDATE extension_bricks SET body = $1 WHERE kind = 'source' AND id = 'demo'`, jsonString(def)); err != nil {
+		t.Fatal(err)
+	}
+	def.Meta.Title = "Demo tracker"
+	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 2 || len(r.catalog()) != 0 || u.starts.Load() != 1 {
+		t.Fatalf("drifted source must wait for a fresh card: result=%+v cards=%d starts=%d", res, len(r.cards), u.starts.Load())
+	}
+	if _, err := r.allow(nil); err != nil || len(r.catalog()) != 1 || u.starts.Load() != 2 {
+		t.Fatalf("approved replacement: starts=%d, err=%v", u.starts.Load(), err)
+	}
+}
+
+func TestSourceDocumentSetKeepsUnchangedSecretGrants(t *testing.T) {
+	t.Parallel()
+	u := &upstream{}
+	srv := httptest.NewServer(http.HandlerFunc(u.serve))
+	defer srv.Close()
+	r := newBroker(t)
+	demo := definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL, SecretHeaders: []string{"Authorization"}}
+	r.add(demo, map[string]string{"demo.header.Authorization": "demo-secret"})
+	other := definition{ID: "other", Transport: streamableHTTP, URL: srv.URL}
+	r.add(other, nil)
+	other.URL += "/new"
+	if res := r.settings("set", document{Version: 1, Sources: []definition{demo, other}}, nil); res.IsError {
+		t.Fatal(res)
+	}
+	if len(r.cards) != 3 || len(r.cards[2].ix.Fields) != 0 {
+		t.Fatalf("document edit prompted for an unchanged source grant: %+v", r.cards)
+	}
+	if _, err := r.allow(nil); err != nil {
+		t.Fatal(err)
+	}
+	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, demo.ID)
+	if err != nil || row.Revision != 1 || row.SealedHeaders == "" || u.starts.Load() != 3 {
+		t.Fatalf("unchanged source was replaced: revision=%d starts=%d err=%v", row.Revision, u.starts.Load(), err)
+	}
+	if res := r.settings("set", demo, nil); res.IsError || len(r.cards) != 4 || len(r.cards[3].ix.Fields) != 1 {
+		t.Fatalf("single-source set lost secret rotation: %+v cards=%d", res, len(r.cards))
+	}
 }
 
 func TestSourceNamesAreBoundedAndCannotCollide(t *testing.T) {
@@ -407,6 +458,92 @@ func TestSourceConcurrencySharesOneHandshake(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+type manualDeadline struct {
+	context.Context
+	expired <-chan struct{}
+}
+
+func (d manualDeadline) Done() <-chan struct{} { return d.expired }
+
+func (d manualDeadline) Err() error {
+	select {
+	case <-d.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestSourceCallFailureKeepsConcurrentPeer(t *testing.T) {
+	for _, failure := range []string{"deadline", "limit"} {
+		t.Run(failure, func(t *testing.T) {
+			healthy := make(chan struct{})
+			faulty := make(chan struct{})
+			release := make(chan struct{})
+			expire := make(chan struct{})
+			var calls atomic.Int32
+			u := &upstream{handle: func(w http.ResponseWriter, r *http.Request, id json.RawMessage) {
+				switch calls.Add(1) {
+				case 1:
+					close(healthy)
+					<-release
+					reply(w, id, `{"content":[]}`)
+				case 2:
+					close(faulty)
+					if failure == "deadline" {
+						<-r.Context().Done()
+					} else {
+						reply(w, id, `{"content":[{"type":"text","text":"`+strings.Repeat("a", 1<<20+1)+`"}]}`)
+					}
+				default:
+					reply(w, id, `{"content":[]}`)
+				}
+			}}
+			srv := httptest.NewServer(http.HandlerFunc(u.serve))
+			defer srv.Close()
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			r := newBroker(t)
+			r.add(definition{ID: "demo", Transport: streamableHTTP, URL: srv.URL}, nil)
+			tool := r.catalog()[0]
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.invoke(tool, `{"item":"demo"}`, false)
+				done <- err
+			}()
+			select {
+			case <-healthy:
+			case err := <-done:
+				t.Fatalf("first call did not reach the upstream: %v", err)
+			}
+			failed := make(chan error, 1)
+			go func() {
+				ctx := manualDeadline{t.Context(), expire}
+				_, err := r.broker.Invoke(ctx, tool, Call{Arguments: json.RawMessage(`{"item":"demo"}`)}, false)
+				failed <- err
+			}()
+			if failure == "deadline" {
+				select {
+				case <-faulty:
+				case err := <-failed:
+					t.Fatalf("second call did not reach the upstream: %v", err)
+				}
+				close(expire)
+			}
+			if err := <-failed; err == nil {
+				t.Fatal("failed call reported success")
+			}
+			finish()
+			if err := <-done; err != nil {
+				t.Fatalf("healthy peer failed: %v", err)
+			}
+			if _, err := r.invoke(tool, `{"item":"demo"}`, false); err != nil || u.starts.Load() != 2 {
+				t.Fatalf("source did not reuse its live session: starts=%d err=%v", u.starts.Load(), err)
+			}
+		})
 	}
 }
 

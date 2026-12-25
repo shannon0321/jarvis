@@ -334,9 +334,25 @@ func TestBrokeredToolsRequireSourceGrantAndDefaultToLazyAsk(t *testing.T) {
 		if p.Asks(tool, []string{"mcp", "source:demo", "tag:read"}) {
 			t.Errorf("%s asked for an owner-approved read-only tool", kind)
 		}
+		if !p.Asks(tool, []string{"mcp", "source:demo"}) {
+			t.Errorf("%s skipped approval for an unclassified brokered tool", kind)
+		}
 		p = p.Under(&KindPolicy{Allow: []string{"source:demo"}, AllowExec: []string{"source:demo"}, Eager: []string{tool}})
 		if r, c := p.Ranks(kind, []string{tool}, labels); p.Asks(tool, tags) || r[tool] == 0 || !c[tool] {
 			t.Errorf("%s lost the explicit owner override: %v %v", kind, r, c)
 		}
+	}
+}
+
+func TestBrokeredToolExactGrantKeepsItsSourceSiblingsHidden(t *testing.T) {
+	t.Parallel()
+	const granted, sibling = "demo_get", "demo_delete"
+	tags := []string{"mcp", "source:demo", "tag:mcp", "tag:write"}
+	p := Builtin(Worker, nil).Under(&KindPolicy{Allow: []string{granted, "tag:mcp"}})
+	if _, _, ok := p.Select(granted, tags, false); !ok || !p.Asks(granted, tags) {
+		t.Fatal("exact grant did not disclose the named tool with approval")
+	}
+	if _, _, ok := p.Select(sibling, tags, false); ok {
+		t.Fatal("broad tag grant disclosed another tool from the source")
 	}
 }

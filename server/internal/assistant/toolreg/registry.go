@@ -292,8 +292,9 @@ func (r Registry) Refusal(session Session, name string) error {
 // live is the manifest Invoke hands the extensions' live dispatch name with: the list's when it carries it, else the
 // session's extension tags. ok says session may call it there; some names never go.
 func (r Registry) live(session Session, name string) (m ToolManifest, ok bool) {
-	entry, listed := r.byName[name]
-	if listed && entry.Domain != "extension" || len(session.ExtensionTags) == 0 {
+	entry := r.byName[name]
+	if entry.Domain == "mcp" || entry.Domain == "knowledge" || name == "persona_settings" || entry.Domain == "a2a" ||
+		entry.Domain == "secrets" || len(session.ExtensionTags) == 0 {
 		return ToolManifest{}, false
 	}
 	m = extensionManifest(name)
@@ -319,10 +320,12 @@ func (r Registry) Unlisted(session Session, name string) (tags []string, callabl
 // a call against their live tool registry, without first fetching their declarations.
 func (r Registry) Invoke(ctx context.Context, session Session, call CallContext, name string, args json.RawMessage, extension, assistant Handler) (proto.ToolResult, error) {
 	entry, allowed := r.Resolve(session, name)
-	if _, ok := r.live(session, name); ok && extension != nil {
-		result, err := extension(ctx, call, name, args)
-		if !errors.Is(err, ErrNotOffered) {
-			return result, err
+	if extension != nil && (!allowed || entry.Domain == "extension") {
+		if _, ok := r.live(session, name); ok {
+			result, err := extension(ctx, call, name, args)
+			if !errors.Is(err, ErrNotOffered) {
+				return result, err
+			}
 		}
 	}
 	if !allowed {

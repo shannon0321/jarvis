@@ -233,6 +233,8 @@ func (h *httpTransport) send(ctx context.Context, s session, method string, fram
 	return res, nil
 }
 
+func (h *httpTransport) closed() bool { return h.lifetime.Err() != nil }
+
 func (h *httpTransport) close(s session) error {
 	h.closeOnce.Do(func() {
 		h.controlMu.Lock()

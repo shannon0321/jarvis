@@ -314,7 +314,7 @@ func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto
 		}
 		return proto.ToolResult{}, i18n.Err("assistant-mcp_sources.upstream_error")
 	}
-	if ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if c.client.Closed() || (ctx.Err() == nil && !errors.Is(err, mcpclient.ErrLimit)) {
 		s.mu.Lock()
 		broken := false
 		if s.conn == c {

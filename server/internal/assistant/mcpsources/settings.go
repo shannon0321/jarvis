@@ -28,7 +28,7 @@ func (d *Domain) Key() string { return Key }
 func (d *Domain) Setting() assistantwire.Setting {
 	return assistantwire.Setting{Key: Key, Title: "Custom MCP sources",
 		Actions: []string{"list", "describe", "get", "set", "add", "remove", "revert", "import", "export"},
-		About:   "Owner-approved MCP sources. Grant source:<id> in tool_policy to disclose their tools.",
+		About:   "Owner-approved MCP sources. Grant source:<id> or an exact tool name in tool_policy.",
 		Value:   "A source definition or a version:1 document; describe shows the fields and the approval rules."}
 }
 
@@ -45,9 +45,10 @@ type revert struct {
 	Restore []target `json:"restore"`
 }
 type target struct {
-	ID       string      `json:"id"`
-	Revision int64       `json:"revision,omitempty"`
-	Source   *definition `json:"source,omitempty"`
+	ID            string      `json:"id"`
+	Revision      int64       `json:"revision,omitempty"`
+	Source        *definition `json:"source,omitempty"`
+	rotateSecrets bool
 }
 
 func (d *Domain) Owns(raw json.RawMessage) bool {
@@ -169,15 +170,18 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	var edits []edit
 	for _, target := range desired {
 		b := current[target.ID]
-		old, err := sourceFrom(b)
-		if err != nil {
-			return "", err
+		var old definition
+		if b.Approved() {
+			old, err = sourceFrom(b)
+			if err != nil {
+				return "", err
+			}
 		}
 		if a.Action == "revert" && b.Revision != target.Revision ||
 			a.Action == "add" && b.Body != "" {
 			return "", db.ErrBrickChanged
 		}
-		e := edit{old: old, brick: b, change: db.SourceChange{ID: target.ID, Revision: b.Revision, Catalog: b.ToolCatalog}}
+		e := edit{old: old, brick: b, change: db.SourceChange{ID: target.ID, Revision: b.Revision}}
 		if target.Source != nil {
 			e.next = *target.Source
 			if e.next.ID != target.ID {
@@ -190,15 +194,19 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			if len(e.change.Body) > db.MaxBrickBody {
 				return "", db.ErrBrickTooLarge
 			}
-		} else {
-			e.change.Catalog = ""
+			if old.ID != "" {
+				e.change.Catalog = b.ToolCatalog
+			}
 		}
-		reasons := approvalReasons(e, a.Action == "set")
+		reasons := approvalReasons(e, target.rotateSecrets)
 		if e.change.Body == b.Body && len(reasons) == 0 && b.PendingCardID == "" {
 			continue
 		}
-		fx := effect{ID: target.ID, Before: json.RawMessage(b.Body), After: json.RawMessage(e.change.Body), Reasons: reasons}
-		if target.Source == nil {
+		fx := effect{ID: target.ID, After: json.RawMessage(e.change.Body), Reasons: reasons}
+		if old.ID != "" {
+			fx.Before = json.RawMessage(b.Body)
+		}
+		if target.Source == nil && old.ID != "" {
 			var tools []declaredTool
 			if json.Unmarshal([]byte(b.ToolCatalog), &tools) == nil {
 				for _, tool := range tools {
@@ -322,7 +330,7 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick) ([]target, er
 	if a.Action == "import" || decode(raw, &src) != nil {
 		return nil, i18n.Err("assistant-mcp_sources.invalid")
 	}
-	return checkTargets([]target{targetFor(src.ID, 0, src)})
+	return checkTargets([]target{{ID: src.ID, Source: &src, rotateSecrets: a.Action == "set"}})
 }
 
 func checkTargets(targets []target) ([]target, error) {
@@ -443,6 +451,9 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 		change := e.change
 		if e.next.ID != "" {
 			b := byID[change.ID]
+			if !b.Approved() {
+				b.ToolCatalog, b.SealedEnv, b.SealedHeaders = "", "", ""
+			}
 			change.Catalog = b.ToolCatalog
 			var err error
 			change.SealedEnv, err = d.seal(e.next.SecretEnv, e.next.ID, "env", b.SealedEnv, answers)
