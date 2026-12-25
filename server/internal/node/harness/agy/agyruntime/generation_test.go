@@ -77,6 +77,41 @@ func TestGenerationHandoverMovesAQuietSession(t *testing.T) {
 	}
 }
 
+func TestExpiredTimerAndLateToolOutputDoNotPinHandover(t *testing.T) {
+	t.Parallel()
+	old := newTestRuntime(t, RuntimeConfig{State: filepath.Join(t.TempDir(), "old.json")})
+	const id = "agy-session"
+	now := time.Unix(100, 0)
+	old.mu.Lock()
+	s := row{sessionRow: sessionRow{SessionID: id, Status: proto.StatusIdle}}
+	work := old.liveLocked(id)
+	work.tool(acp.SessionUpdate{ToolCallID: "timer", Name: "schedule", Status: acp.ToolInProgress,
+		RawInput: json.RawMessage(`{"DurationSeconds":60}`)}, now)
+	work.calls["late-output"] = &liveCall{status: acp.ToolCompleted}
+	work.calls["finished-prompt"] = &liveCall{name: "read_file", status: acp.ToolInProgress}
+	work.settle(now, false)
+	old.applyWorkLocked(&s, work)
+	old.sessions[id] = s
+	old.mu.Unlock()
+	old.Drain(true)
+	if _, err := old.Release(id); !errors.Is(err, harness.ErrBusy) {
+		t.Fatalf("released a scheduled timer: %v", err)
+	}
+	old.expireTimers(now.Add(time.Minute))
+
+	record, err := old.Release(id)
+	if err != nil {
+		t.Fatalf("expired timer or late output held the runner: %v", err)
+	}
+	next := newTestRuntime(t, RuntimeConfig{State: filepath.Join(t.TempDir(), "next.json")})
+	if err := next.Adopt(id, record); err != nil {
+		t.Fatalf("adopted record: %v", err)
+	}
+	if held, draining := old.Held(); held != 0 || !draining {
+		t.Fatalf("drained runner holds %d sessions", held)
+	}
+}
+
 func TestGenerationRepairsOnlyQuietOrphanedCursors(t *testing.T) {
 	t.Parallel()
 	id := "agy-main"

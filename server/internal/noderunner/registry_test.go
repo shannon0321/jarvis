@@ -42,6 +42,37 @@ func TestRegistryListsFindsAndClearsRunners(t *testing.T) {
 	}
 }
 
+func TestRetiredKindCanRejoinWithItsOriginalLease(t *testing.T) {
+	root := t.TempDir()
+	dir := Dir(root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec := Record{Kind: "retired", Gen: "v1", Instance: "fixture", PID: os.Getpid(), Start: osproc.Identify(os.Getpid()).Start}
+	if Valid(rec.Kind, rec.Gen) {
+		t.Fatal("the current build must not start a retired kind")
+	}
+	path := filepath.Join(dir, rec.Kind+"-"+rec.Gen)
+	lease, err := link.LockFileHandle(path+".lock", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lease.Close() })
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".json", raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Verify(root, rec.Kind, rec.Instance, rec.PID); got == nil || got.Gen != rec.Gen {
+		t.Fatalf("verified %+v", got)
+	}
+	if Verify(root, rec.Kind, "another instance", rec.PID) != nil || Verify(root, rec.Kind, rec.Instance, rec.PID+1) != nil {
+		t.Fatal("a connection without the original instance and PID claimed the runner")
+	}
+}
+
 // Reap stops a live runner the host does not keep (its process group), never a pid another process reused.
 func TestReapStopsUnwantedRunnersByIdentity(t *testing.T) {
 	if runtime.GOOS == "windows" {

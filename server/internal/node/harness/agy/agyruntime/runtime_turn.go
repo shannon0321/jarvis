@@ -161,7 +161,7 @@ func (r *Runtime) closeTurn(ctx context.Context, id string) error {
 	}
 	defer r.finishTurnRPC(id, flight)
 	r.mu.Lock()
-	if !r.quietExceptLocked(id, r.sessions[id], flight) {
+	if r.quietBlockerLocked(id, r.sessions[id], flight) != "" {
 		r.mu.Unlock()
 		return &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "Wait for Antigravity to finish"}
 	}

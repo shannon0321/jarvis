@@ -287,11 +287,16 @@ func TestTheRunnerAtWorkOnASessionAnswersForIt(t *testing.T) {
 		"a background command runs":  {Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "b1"}}},
 		"a subagent runs":            {Status: proto.StatusIdle, Subagents: []proto.Subagent{{Running: true}}},
 		"a session is being started": {Status: proto.StatusIdle, Starting: true},
+		"a timer is scheduled":       {Status: proto.StatusIdle, Facets: &proto.SessionFacets{Timers: []proto.TaskFacet{{Status: proto.TaskStatusScheduled}}}},
+		"compaction is running":      {Status: proto.StatusIdle, Compaction: &proto.Compaction{State: proto.CompactionRunning}},
 	} {
 		for copied, newer := range map[string]proto.Session{"offline": offline, "idle with an error": lost} {
 			reg, old, _ := two(older, newer)
 			if row, owner, ok := reg.rowOf("s"); !ok || owner != old || row.TurnError != "" {
 				t.Errorf("%s on the older runner, %s on the new one: the older one answers %v, error %q", name, copied, owner == old, row.TurnError)
+			}
+			if ids := reg.quiet(old); len(ids) != 0 {
+				t.Errorf("%s: handoff selected busy sessions %v", name, ids)
 			}
 		}
 	}

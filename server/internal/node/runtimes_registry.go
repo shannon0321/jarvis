@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -519,7 +520,7 @@ func (b *runtimeRegistry) recomputeOwners() {
 		for i := range h.sessions { // by index: a range value copies every (large) session it passes
 			s, c := &h.sessions[i], claim{h: h, draining: h.draining}
 			switch {
-			case s.AtWork() || s.Status == proto.StatusBlocked:
+			case runtimeSessionAtWork(s):
 				c.has = 2
 			case s.Status != proto.StatusOffline:
 				c.has = 1
@@ -535,6 +536,13 @@ func (b *runtimeRegistry) recomputeOwners() {
 	for id, c := range best {
 		b.owner[id] = c.h
 	}
+}
+
+// Runtime work keeps ownership while a timer is scheduled or a compaction is running between turns.
+func runtimeSessionAtWork(s *proto.Session) bool {
+	return s.AtWork() || s.Status == proto.StatusBlocked ||
+		s.Facets != nil && len(s.Facets.Timers) != 0 ||
+		s.Compaction != nil && s.Compaction.State == proto.CompactionRunning
 }
 
 // runtimeWatchAttempt is one registered session.watch RPC. The token changes for every explicit or automatic attempt;
@@ -687,7 +695,7 @@ func (b *runtimeRegistry) launcherOwners() map[string]*runtimeConn {
 	ownerIDs := map[string]string{}
 	for _, h := range conns {
 		h.mu.Lock()
-		rt, ok := h.hello.Runtime, h.ready && h.hello.Caps.Start
+		rt, ok := h.hello.Runtime, h.ready && h.hello.Caps.Start && (h.runner == nil || noderunner.Supports(h.runner.Kind))
 		h.mu.Unlock()
 		if !ok || b.hostOff != nil && b.hostOff(rt) {
 			continue
@@ -903,8 +911,9 @@ func (b *runtimeRegistry) heard(instance string) bool {
 func (b *runtimeRegistry) quiet(h *runtimeConn) (ids []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, s := range h.sessions {
-		if !s.IsSubagent && !s.AtWork() {
+	for i := range h.sessions {
+		s := &h.sessions[i]
+		if !s.IsSubagent && !runtimeSessionAtWork(s) {
 			ids = append(ids, s.SessionID)
 		}
 	}
@@ -920,7 +929,7 @@ func (b *runtimeRegistry) allOffline(h *runtimeConn) bool {
 		return false
 	}
 	for i := range h.sessions {
-		if h.sessions[i].Status != proto.StatusOffline || h.sessions[i].Starting || h.sessions[i].AtWork() {
+		if s := &h.sessions[i]; s.Status != proto.StatusOffline || runtimeSessionAtWork(s) {
 			return false
 		}
 	}

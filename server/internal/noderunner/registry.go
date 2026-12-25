@@ -30,6 +30,9 @@ var Kinds = []string{"claude", "codex", "agy", "assistant"}
 // conversations stay in the host (they hold it back from a reload until their turns end, reload.HostWork).
 var Externalized = []string{"codex", "claude", "agy"}
 
+// Supports reports whether this build can start a runner of kind.
+func Supports(kind string) bool { return slices.Contains(Externalized, kind) }
+
 var genRe = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // Record is a runner as its registry file says.
@@ -128,7 +131,8 @@ func List(dir string) ([]Entry, error) {
 			continue
 		}
 		var rec Record
-		if json.Unmarshal(raw, &rec) != nil || !Valid(rec.Kind, rec.Gen) ||
+		// An installed build can drop a kind whose older runner still holds its lease.
+		if json.Unmarshal(raw, &rec) != nil || !genRe.MatchString(rec.Kind) || !genRe.MatchString(rec.Gen) ||
 			filepath.Base(f) != rec.Kind+"-"+rec.Gen+".json" {
 			continue
 		}
@@ -210,10 +214,9 @@ func Reap(dir string, keep func(Record) bool) []Record {
 	return stopped
 }
 
-// Verify is the record of the runner a runtime dialing runtime.sock proves to be: its kind runs in a runner here, its
-// hello's instance is a live record's, and the connection's peer process is that record's. nil for any other runtime.
+// Verify matches a runtime to its runner lease, including kinds absent from this build that still need to drain.
 func Verify(socketDir, kind, instance string, pid int) *Record {
-	if !Runs(kind) || pid <= 0 {
+	if pid <= 0 || !Rejoins(kind) {
 		return nil
 	}
 	if rec := Find(Dir(socketDir), kind, instance); rec != nil && rec.PID == pid {

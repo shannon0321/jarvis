@@ -575,6 +575,12 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 		clear(w.calls)
 	} else {
 		w.background(now, "")
+		for id, call := range w.calls {
+			// A finished prompt has no foreground work. Keep terminal calls for late receipts.
+			if !call.background && call.name != "schedule" && call.status != acp.ToolCompleted {
+				delete(w.calls, id)
+			}
+		}
 	}
 	for _, child := range slices.Sorted(func(yield func(string) bool) {
 		for id := range w.children {

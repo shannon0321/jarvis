@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -79,34 +80,51 @@ func (r *Runtime) reapableLocked(id string, n *native, now time.Time, ttl time.D
 // quietLocked: nothing of session s runs or waits: no turn, input, start, background work, card or live call. r.mu is
 // held.
 func (r *Runtime) quietLocked(id string, s row) bool {
-	return r.quietExceptLocked(id, s, nil)
+	return r.quietBlockerLocked(id, s, nil) == ""
 }
 
-func (r *Runtime) quietExceptLocked(id string, s row, own *turnRPC) bool {
+func (r *Runtime) quietBlockerLocked(id string, s row, own *turnRPC) string {
 	switch {
-	case s.Starting || s.StartPhase() != "" || running(s) && !s.hasInput():
-		return false
-	case s.BackgroundWorking || hasRuntimeWork(s) || s.Compaction != nil && s.Compaction.State == proto.CompactionRunning:
-		// Background commands, subagents and timers run in the server's process group and end with it.
-		return false
-	case r.pending[id] != own || len(r.turns[id]) != 0 || r.wakes[id] != nil:
-		return false
+	case s.Starting || s.StartPhase() != "":
+		return "start"
+	case running(s) && !s.hasInput(), len(r.turns[id]) != 0, r.wakes[id] != nil:
+		return "turn"
+	case r.pending[id] != own:
+		return "pending input"
+	case s.BackgroundWorking || len(s.Background) != 0:
+		return "background command"
+	case s.Facets != nil && len(s.Facets.Timers) != 0:
+		return "scheduled timer"
+	case hasRuntimeWork(s):
+		return "subagent"
+	case s.Compaction != nil && s.Compaction.State == proto.CompactionRunning:
+		return "compaction"
 	}
-	if work := r.live[id]; work != nil && (len(work.calls) != 0 || len(work.children) != 0) {
-		return false
+	if work := r.live[id]; work != nil {
+		if len(work.children) != 0 {
+			return "subagent"
+		}
+		for _, call := range work.calls {
+			// The row owns armed timers. Terminal calls can remain for their late output.
+			if call.timer == "" && call.status != acp.ToolCompleted && call.status != acp.ToolFailed {
+				return "tool call"
+			}
+		}
 	}
 	for _, open := range r.cards {
 		if open.card.SessionID == id {
-			return false // a question or approval waits for the owner
+			return "open question or approval"
 		}
 	}
 	if n := r.natives[id]; n != nil {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		// Only an orphaned cursor needs extra evidence of native silence.
-		return n.forking == 0 && (!s.hasInput() || n.used.Idle(time.Now(), wakeQuiet))
+		if n.forking != 0 || s.hasInput() && !n.used.Idle(time.Now(), wakeQuiet) {
+			return "native fork or unresolved input"
+		}
 	}
-	return true
+	return ""
 }
 
 // A cursor left by an earlier completion can block automatic input even

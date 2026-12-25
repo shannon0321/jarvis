@@ -55,9 +55,9 @@ func Lineup(entries []noderunner.Entry, installed string, now time.Time) []Gener
 		for i, g := range kind {
 			conns[i] = Conn{Serial: i, Born: g.At, Kind: g.Kind, Outdated: !g.Installed}
 		}
-		current, _ := Current(conns)
+		current, found := Current(conns)
 		for i := range kind {
-			if kind[i].Current = i == current.Serial; kind[i].Current {
+			if kind[i].Current = found && i == current.Serial; kind[i].Current {
 				continue
 			}
 			kind[i].DrainingSince = kind[i].At

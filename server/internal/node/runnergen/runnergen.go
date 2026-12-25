@@ -18,6 +18,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
 )
 
 // Conn is a runner's connection as the host sees it.
@@ -37,12 +39,9 @@ func Plan(conns []Conn) (drain, undrain []int) {
 	}
 	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
 		current, found := Current(kinds[kind])
-		if !found {
-			continue
-		}
 		for _, c := range newestFirst(kinds[kind]) {
 			switch {
-			case c.Serial == current.Serial:
+			case found && c.Serial == current.Serial:
 				if c.Draining {
 					undrain = append(undrain, c.Serial)
 				}
@@ -56,7 +55,7 @@ func Plan(conns []Conn) (drain, undrain []int) {
 
 // Current is the runner of conns (one kind's) that takes its new sessions.
 func Current(conns []Conn) (Conn, bool) {
-	if len(conns) == 0 {
+	if len(conns) == 0 || !noderunner.Supports(conns[0].Kind) {
 		return Conn{}, false
 	}
 	newest := newestFirst(conns)

@@ -167,9 +167,10 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 	}
 	node.SetResident(b.Program, b.Version)
 	logger := log.New(os.Stderr, "", log.LstdFlags)
-	// Runners of kinds no longer run outside the host are stopped; those of the kinds that are, of any generation, are
-	// adopted: their runtimes dial this host on their own (noderunner).
-	for _, r := range noderunner.Reap(noderunner.Dir(filepath.Dir(node.RuntimeSocketPath())), func(r noderunner.Record) bool { return noderunner.Runs(r.Kind) }) {
+	// Kinds configured to run in this host are stopped. A retired kind has no driver here and drains on its own connection.
+	for _, r := range noderunner.Reap(noderunner.Dir(filepath.Dir(node.RuntimeSocketPath())), func(r noderunner.Record) bool {
+		return noderunner.Rejoins(r.Kind)
+	}) {
 		logger.Printf("runner %s %s (pid %d) stopped: its kind runs in the host now", r.Kind, r.Gen, r.PID)
 	}
 	serveProfiles(ctx, logger.Printf)   // only the resident that serves: closed when it stops or hands over

@@ -114,8 +114,11 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 		r.mu.Unlock()
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
 	}
-	if !r.quietLocked(id, s) {
+	if blocker := r.quietBlockerLocked(id, s, nil); blocker != "" {
 		r.mu.Unlock()
+		if r.cfg.Logf != nil {
+			r.cfg.Logf("agy: handoff %s held by %s", id, blocker)
+		}
 		return nil, harness.ErrBusy
 	}
 	if s.hasInput() {

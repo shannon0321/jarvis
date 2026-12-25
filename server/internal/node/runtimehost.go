@@ -757,8 +757,9 @@ func (rh *RuntimeHost) sessionsWork(h *runtimeConn, list []proto.Session) {
 	if rec == nil {
 		return
 	}
-	for _, s := range list {
-		if s.AtWork() {
+	for i := range list {
+		s := &list[i]
+		if runtimeSessionAtWork(s) {
 			rh.coordinator().Active(rec.At, s.SessionID)
 		}
 	}

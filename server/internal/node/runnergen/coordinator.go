@@ -101,29 +101,15 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	seenDraining := map[int64]bool{}
 	for _, r := range runners {
 		from := r.Conn()
-		cur, found := Current(kinds[from.Kind])
-		if !from.Draining || !found || cur.Serial == from.Serial || cur.Draining {
+		if !from.Draining {
 			continue
 		}
-		target := bySerial[cur.Serial]
-		pair := handoff{Kind: from.Kind, From: registration(from), To: registration(cur)}
 		moved := false
-		for _, id := range r.Quiet() {
-			if c.leaving() {
-				return
-			}
-			if c.Moves.confirmed(id, pair) && target.Owns(id) {
+		if cur, found := Current(kinds[from.Kind]); found {
+			if cur.Serial == from.Serial || cur.Draining {
 				continue
 			}
-			if c.deferred(id, pair, previous, r, target) {
-				continue
-			}
-			if err := c.move(ctx, r, target, id); err != nil {
-				c.failed(id, pair, previous)
-				c.logf("move %s from runner %d to %d: %v", id, from.Serial, cur.Serial, err)
-			} else {
-				moved = true
-			}
+			moved = c.moveQuiet(ctx, r, bySerial[cur.Serial], previous)
 		}
 		if c.leaving() {
 			return
@@ -156,6 +142,26 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 			delete(c.wedged, reg)
 		}
 	}
+}
+
+func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, previous map[string]retry) (moved bool) {
+	from, to := source.Conn(), target.Conn()
+	pair := handoff{Kind: from.Kind, From: registration(from), To: registration(to)}
+	for _, id := range source.Quiet() {
+		if c.leaving() {
+			break
+		}
+		if c.Moves.confirmed(id, pair) && target.Owns(id) || c.deferred(id, pair, previous, source, target) {
+			continue
+		}
+		if err := c.move(ctx, source, target, id); err != nil {
+			c.logf("move %s from runner %d to %d: %v", id, from.Serial, to.Serial, err)
+			c.failed(id, pair, previous)
+		} else {
+			moved = true
+		}
+	}
+	return moved
 }
 
 // Move moves session id from one runner to another: released by from at its epoch, adopted by to at the next. A
@@ -320,7 +326,7 @@ func (c *Coordinator) logf(f string, a ...any) {
 type retry struct {
 	pair  handoff
 	epoch int64
-	delay time.Duration
+	tries int
 	until time.Time
 }
 
@@ -354,17 +360,24 @@ func (c *Coordinator) deferred(id string, pair handoff, previous map[string]retr
 		return true
 	}
 	r, ok := previous[id]
-	if !ok || r.pair != pair || r.epoch != c.Moves.Epoch(id) || !time.Now().Before(r.until) {
+	if !ok || r.pair != pair || r.epoch != c.Moves.Epoch(id) || r.tries < moveAttempts && !time.Now().Before(r.until) {
 		return false
 	}
 	c.keepRetry(id, r)
 	return true
 }
+
+const moveAttempts = 8
+
 func (c *Coordinator) failed(id string, pair handoff, previous map[string]retry) {
 	e := c.Moves.Epoch(id)
-	delay := 2 * time.Second
+	tries := 1
 	if r := previous[id]; r.pair == pair && r.epoch == e {
-		delay = min(30*time.Second, max(delay, r.delay*2))
+		tries = r.tries + 1
 	}
-	c.keepRetry(id, retry{pair, e, delay, time.Now().Add(delay)})
+	if tries == moveAttempts {
+		c.logf("session %s: automatic handoff paused after %d attempts; waiting for a new quiet boundary or runner generation", id, tries)
+	}
+	delay := min(30*time.Second, time.Second<<tries)
+	c.keepRetry(id, retry{pair, e, tries, time.Now().Add(delay)})
 }

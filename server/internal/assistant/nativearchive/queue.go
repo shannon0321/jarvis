@@ -17,9 +17,7 @@ const (
 	Unsupported = "unsupported"
 	perMachine  = 4
 
-	// codeFailed is the node's word that the tool itself refused or failed (a broken session). After failedMost tries
-	// that end so, or with a folder that is gone (proto.CodeNoFolder), the wish waits until its owner changes, as an
-	// invalid one does.
+	// A repeatedly failing tool waits for an ownership change.
 	codeFailed = "native_archive_failed"
 	failedMost = 8
 )
@@ -78,28 +76,38 @@ type Answer struct {
 func (r Record) Result(now time.Time, owner Owner, method string, answer Answer, err error) Record {
 	r.At, r.Blocked, r.legacy = now.UTC(), nil, false
 	r.Error, r.Via = "", ""
+	var refusal *rpc.Error
+	errors.As(err, &refusal)
 	switch {
 	case err == nil && answer.Native == Done:
 		r.State, r.Tries, r.Via = Done, 0, answer.Via
 	case err == nil && answer.Native == Unsupported:
 		r.State, r.Tries, r.Error, r.Blocked = Unsupported, 0, answer.Reason, &owner
+	case refusal != nil && terminalRefusal(refusal.Code):
+		r.State, r.Tries, r.Error = Unsupported, 0, refusal.Error()
 	default:
 		r.State = Pending
 		r.Tries++
 		if err != nil {
 			r.Error = err.Error()
 		}
-		var re *rpc.Error
-		if errors.As(err, &re) {
-			hopeless := re.Code == codeFailed || re.Code == proto.CodeNoFolder
-			if re.Code == "invalid_session_id" || hopeless && r.Tries >= failedMost {
+		if refusal != nil {
+			if refusal.Code == codeFailed && r.Tries >= failedMost {
 				r.Blocked = &owner
 			}
 			// Old peers have no method code. Preserve their presentation only.
-			r.legacy = re.Code == "" && re.Message == "unknown method "+method
+			r.legacy = refusal.Code == "" && refusal.Message == "unknown method "+method
 		}
 	}
 	return r
+}
+
+func terminalRefusal(code string) bool {
+	switch code {
+	case "invalid_session_id", proto.CodeNoFolder:
+		return true
+	}
+	return false
 }
 
 func (r Record) View() *proto.NativeArchive {

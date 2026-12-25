@@ -477,3 +477,54 @@ func TestWedgedOfflineDrainingRunnerIsRetiredWithoutTouchingLiveRunners(t *testi
 		t.Fatalf("retired = %v, want [1] only (never live runner 2)", retired)
 	}
 }
+
+func TestRetiredKindDrainsWithoutASuccessor(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100, 0)
+	old := &offlineFakeRunner{fakeRunner: &fakeRunner{
+		conn: Conn{Serial: 1, Born: now, Kind: "retired", Outdated: true}, sessions: map[string]bool{"s": true},
+	}}
+	var retired int
+	c := &Coordinator{Moves: Open(""), Clock: func() time.Time { return now }, RetireEmpty: func(Runner) { retired++ }}
+	pass := func() { c.Pass(t.Context(), []Runner{old}) }
+	pass()
+	now = now.Add(WedgedOfflineAfter)
+	pass()
+	if !old.Conn().Draining || retired != 0 || len(old.calls) != 1 {
+		t.Fatalf("live retired kind: calls %v, retirements %d", old.calls, retired)
+	}
+	old.offline = true
+	pass()
+	now = now.Add(WedgedOfflineAfter)
+	pass()
+	if retired != 1 || len(old.calls) != 1 {
+		t.Fatalf("offline retired kind: calls %v, retirements %d", old.calls, retired)
+	}
+}
+
+func TestBusyReleaseStopsRetryingUntilTheNextQuietBoundary(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old := &offlineFakeRunner{fakeRunner: &fakeRunner{
+			conn: Conn{Serial: 1, Born: time.Now(), Kind: "agy", Draining: true}, sessions: map[string]bool{"s": false},
+		}, releaseBusy: true}
+		cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Now().Add(time.Hour), Kind: "agy"}, sessions: map[string]bool{}}
+		var logs []string
+		c := &Coordinator{Moves: Open(""), Logf: func(f string, args ...any) { logs = append(logs, fmt.Sprintf(f, args...)) }}
+		pass := func() { c.Pass(t.Context(), []Runner{old, cur}) }
+		for range moveAttempts + 3 {
+			pass()
+			time.Sleep(time.Minute)
+		}
+		if len(logs) != moveAttempts+1 || len(cur.sessions) != 0 {
+			t.Fatalf("after repeated busy releases: calls %v, logs %v, new sessions %v", old.calls, logs, cur.sessions)
+		}
+		old.sessions["s"] = true
+		pass()
+		old.sessions["s"], old.releaseBusy = false, false
+		pass()
+		if !cur.Owns("s") || old.Owns("s") {
+			t.Fatalf("new quiet boundary: old %v, current %v", old.sessions, cur.sessions)
+		}
+	})
+}

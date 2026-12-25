@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -57,7 +56,7 @@ func runNodeRunner(ctx context.Context, args []string, b Build) error {
 	if fs.NArg() > 0 || !noderunner.Valid(*kind, gen) {
 		return UsageError("usage: " + CommandName() + " node runner --kind <kind>")
 	}
-	if !slices.Contains(noderunner.Externalized, *kind) {
+	if !noderunner.Supports(*kind) {
 		return fmt.Errorf("the %s driver still runs in the node's host", *kind)
 	}
 	osproc.SealInherited()

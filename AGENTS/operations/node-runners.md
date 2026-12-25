@@ -66,9 +66,10 @@ comma-separated list keeps the others there. Windows keeps them in the host what
 no service (`node --attach` or `--stdio` on its own): nothing would start its runners. A kind left in the host holds
 the host's reload back while it works.
 
-- The service starts a runner per kind with `personad node runner --kind <kind>`, from the installed build, which names
-  its own generation (its version), in a session of its own, so neither the host's exec nor the service's stop
-  reaches it.
+- The installed service build starts its own runners with `personad node runner --kind <kind>`. Each runner names
+  its generation (its version) and runs in a session of its own, so neither the host's exec nor the service's stop
+  reaches it. When the executable changes, the service checks it before starting runners. A verified resident service
+  switches first and starts its own runners.
 - A runner registers in `<data dir>/run/runners`: `<kind>-<gen>.json` (its instance secret, pid, process identity, and
   the fingerprint of the build it runs) and `<kind>-<gen>.lock`, which it holds while it runs.
   `<kind>-<gen>.epochs.json` keeps its managed sessions' tool catalog epochs, which the next host restores (never
@@ -109,7 +110,9 @@ older generation serves. The host (`node/runnergen`) then:
 - keeps each session's epoch (`run/runners/session-epochs.json`, the host its only writer) and a released record until
   its adoption. The next host resumes an interrupted move. Transient failures back off. A record the runner cannot
   list waits for rediscovery, a different generation or explicit recovery. An invalid record waits for explicit
-  recovery. These waits survive reconnects and do not count as moves in progress.
+  recovery. These waits survive reconnects and do not count as moves in progress. Eight consecutive failures of an
+  automatic move pause it for the same generation pair and session epoch. A later quiet boundary or explicit input
+  can try again.
 
 Every row of a draining runner is one the host can move, one at work, or not the runner's to hold (a subagent goes with
 its conversation, and a row the host was never told of stays in the CLI's own files). A session whose process went has
@@ -121,8 +124,9 @@ runner ends once nothing of it works. A draining runner that keeps no session st
 Claude Code by its session, Codex by its thread, Antigravity on its conversation; a stored Claude session's items are
 read from its transcript until then.
 
-- A host that starts stops the runners of kinds no longer listed; it never stops a listed kind's runner, of any
-  generation.
+- A kind absent from the installed build still rejoins under its original runner lease and drains without a
+  successor. Once its inventory shows zero live sessions, it can retire. Selecting a built-in kind to run in the host
+  stops its separate runner at startup.
 - The `claude` and `agy` runners ask the host what only it knows (launchers, transcripts, session tool tickets,
   Antigravity's windows and database) over the same connection (`runner.*`), and while no host listens they use the
   last answer they had.

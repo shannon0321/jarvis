@@ -42,23 +42,20 @@ func TestOnlyStructuredArchiveRefusalsWaitForOwnershipChange(t *testing.T) {
 	row := proto.Session{SessionID: "session", Agent: "agent"}
 	stamp := Observe(now, "one", []proto.Session{row}).Owner(row.SessionID)
 	r := Record{SessionID: row.SessionID, Archived: true, Wish: 3}
-	for _, held := range []Record{
-		r.Result(now, stamp, "archive", Answer{}, &rpc.Error{Code: "invalid_session_id"}),
-		r.Result(now, stamp, "archive", Answer{Native: Unsupported}, nil),
-	} {
-		if held.Due(now.Add(time.Hour), stamp, time.Minute, 30*time.Minute) {
-			t.Fatal("same inventory retried")
-		}
-		changed := row
-		changed.SourceInstanceID = "driver"
-		for _, newOwner := range []Owner{Observe(now, "two", []proto.Session{row}).Owner(row.SessionID), Observe(now, "one", []proto.Session{changed}).Owner(row.SessionID), Observe(now.Add(time.Second), "one", nil).Owner(row.SessionID)} {
-			if !held.Due(now, newOwner, time.Minute, 30*time.Minute) {
-				t.Fatal("changed owner ignored")
-			}
+	held := r.Result(now, stamp, "archive", Answer{Native: Unsupported}, nil)
+	if held.Due(now.Add(time.Hour), stamp, time.Minute, 30*time.Minute) {
+		t.Fatal("same inventory retried")
+	}
+	changed := row
+	changed.SourceInstanceID = "driver"
+	for _, newOwner := range []Owner{Observe(now, "two", []proto.Session{row}).Owner(row.SessionID), Observe(now, "one", []proto.Session{changed}).Owner(row.SessionID), Observe(now.Add(time.Second), "one", nil).Owner(row.SessionID)} {
+		if !held.Due(now, newOwner, time.Minute, 30*time.Minute) {
+			t.Fatal("changed owner ignored")
 		}
 	}
-	for _, message := range []string{"invalid session id", "unknown method archive", "offline"} {
-		transient := r.Result(now, stamp, "archive", Answer{}, &rpc.Error{Message: message})
+	for _, refusal := range []*rpc.Error{{Message: "invalid session id"}, {Message: "unknown method archive"},
+		{Message: "offline"}, {Code: proto.CodeNotFound, Message: "the runtime does not hold the session"}} {
+		transient := r.Result(now, stamp, "archive", Answer{}, refusal)
 		if transient.State != Pending || transient.Blocked != nil || transient.Tries != 1 || !transient.Due(now.Add(2*time.Minute), stamp, time.Minute, 30*time.Minute) {
 			t.Fatal(transient)
 		}
@@ -95,31 +92,29 @@ func TestPendingArchiveRetriesSpreadAcrossInventories(t *testing.T) {
 }
 
 func TestAToolThatKeepsFailingIsAskedAgainOnlyWhenItsOwnerChanges(t *testing.T) {
-	for _, code := range []string{codeFailed, proto.CodeNoFolder} {
-		now := time.Unix(1000, 0)
-		owner := Owner{Agent: "codex", Version: "one", Present: true}
-		fail := func(r Record, code string) Record {
-			now = now.Add(24 * time.Hour)
-			return r.Result(now, owner, "session.archive", Answer{}, &rpc.Error{Code: code, Message: "no such folder"})
+	now := time.Unix(1000, 0)
+	owner := Owner{Agent: "codex", Version: "one", Present: true}
+	fail := func(r Record, code string) Record {
+		now = now.Add(24 * time.Hour)
+		return r.Result(now, owner, "session.archive", Answer{}, &rpc.Error{Code: code, Message: "tool failed"})
+	}
+	due := func(r Record, o Owner) bool { return r.Due(now.Add(24*time.Hour), o, time.Second, time.Hour) }
+	r, busy := Record{Archived: true, State: Pending}, Record{Archived: true, State: Pending}
+	for n := 1; n <= failedMost; n++ {
+		if n > 1 && !due(r, owner) {
+			t.Fatalf("given up after %d tries, want %d", n-1, failedMost)
 		}
-		due := func(r Record, o Owner) bool { return r.Due(now.Add(24*time.Hour), o, time.Second, time.Hour) }
-		r, busy := Record{Archived: true, State: Pending}, Record{Archived: true, State: Pending}
-		for n := 1; n <= failedMost; n++ {
-			if n > 1 && !due(r, owner) {
-				t.Fatalf("%s: given up after %d tries, want %d", code, n-1, failedMost)
-			}
-			r, busy = fail(r, code), fail(busy, "native_archive_busy")
-		}
-		if due(r, owner) || r.View().State != Pending || r.View().Error == "" {
-			t.Fatalf("%s: after %d failures: due %v, shown as %+v", code, failedMost, due(r, owner), r.View())
-		}
-		if !due(busy, owner) {
-			t.Fatal("a session that was only busy is not archived once it stops")
-		}
-		updated := owner
-		updated.Version = "two"
-		if !due(r, updated) {
-			t.Fatalf("%s: an updated computer is not asked again", code)
-		}
+		r, busy = fail(r, codeFailed), fail(busy, "native_archive_busy")
+	}
+	if due(r, owner) || r.View().State != Pending || r.View().Error == "" {
+		t.Fatalf("after %d failures: due %v, shown as %+v", failedMost, due(r, owner), r.View())
+	}
+	if !due(busy, owner) {
+		t.Fatal("a session that was only busy is not archived once it stops")
+	}
+	updated := owner
+	updated.Version = "two"
+	if !due(r, updated) {
+		t.Fatal("an updated computer is not asked again")
 	}
 }

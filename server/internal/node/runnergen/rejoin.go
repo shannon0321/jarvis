@@ -47,7 +47,7 @@ func Rejoin(ctx context.Context, dir string, heard func(instance string) bool, l
 func unheard(dir string, heard func(instance string) bool) (names []string) {
 	entries, _ := noderunner.List(dir)
 	for _, e := range entries {
-		if e.Alive && noderunner.Runs(e.Kind) && !heard(e.Instance) {
+		if e.Alive && noderunner.Rejoins(e.Kind) && !heard(e.Instance) {
 			names = append(names, e.Kind+" "+e.Gen)
 		}
 	}

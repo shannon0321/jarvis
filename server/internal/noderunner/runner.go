@@ -41,7 +41,7 @@ func Enabled() []string {
 		return slices.Clone(Externalized)
 	}
 	for _, k := range strings.Split(os.Getenv(Env), ",") {
-		if k = strings.TrimSpace(k); slices.Contains(Externalized, k) && !slices.Contains(out, k) {
+		if k = strings.TrimSpace(k); Supports(k) && !slices.Contains(out, k) {
 			out = append(out, k)
 		}
 	}
@@ -50,6 +50,10 @@ func Enabled() []string {
 
 // Runs reports whether kind runs in a runner here.
 func Runs(kind string) bool { return slices.Contains(Enabled(), kind) }
+
+// Rejoins reports whether a registered runner is expected at the next host.
+// Kinds absent from the build reconnect to drain, even with no successor.
+func Rejoins(kind string) bool { return !Supports(kind) || Runs(kind) }
 
 // Gen is a build's generation as a registry name (proto.RunnerGen): its version, lower-cased, with anything else made
 // a hyphen.

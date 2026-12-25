@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -247,29 +248,51 @@ func TestNativeArchiveBatchIsBoundedAndQueuedWishWins(t *testing.T) {
 	}
 }
 
-func TestNativeArchiveInvalidIDWaitsForInventoryOrNewWish(t *testing.T) {
-	ft, _ := archiveTestService(t)
-	nn := playNativeNode(ft, "mac")
-	nn.set(func(string) (any, error) { return nil, &rpc.Error{Code: "invalid_session_id", Message: "unrecognized"} })
-	row := proto.Session{MachineID: "mac", SessionID: "invalid/id"}
-	d := DeviceSessions{MachineID: "mac", Sessions: []proto.Session{row}}
-	ft.s.nativeArchivesListed(d)
-	ft.s.nativeArchiveWanted(row, true)
-	await := func() { ft.s.nativeArchiveAwaited(t.Context(), "mac", row.SessionID) }
-	await()
-	for range 5 {
-		ft.s.nativeArchivesListed(d)
-		await()
-	}
-	if len(nn.calls()) != 1 {
-		t.Fatal(nn.calls())
-	}
-	d.Sessions[0].SourceInstanceID = "new"
-	ft.s.nativeArchivesListed(d)
-	await()
-	ft.s.nativeArchiveWanted(row, false)
-	await()
-	if len(nn.calls()) != 3 {
-		t.Fatal(nn.calls())
+func TestTerminalNativeArchiveRefusalsSurviveManagerReload(t *testing.T) {
+	for _, code := range []string{"invalid_session_id", proto.CodeNoFolder} {
+		t.Run(code, func(t *testing.T) {
+			ft, _ := archiveTestService(t)
+			nn := playNativeNode(ft, "mac")
+			nn.set(func(string) (any, error) { return nil, &rpc.Error{Code: code, Message: "archive refused"} })
+			row := proto.Session{MachineID: "mac", SessionID: "codex-session"}
+			d := DeviceSessions{MachineID: "mac", Connected: time.Unix(100, 0), Sessions: []proto.Session{row}}
+			key := runtimeListID(d.MachineID, row.SessionID)
+			if err := ft.st.PutSetting(t.Context(), agentNativeArchivesKey, map[string]agentNativeArchive{
+				key: {MachineID: d.MachineID, SessionID: row.SessionID, Archived: true, State: nativeArchivePending,
+					Tries: 1, Blocked: &nativearchive.Owner{Connected: time.Unix(1, 0)}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ft.s.loadNativeArchives(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ft.s.nativeArchivesListed(d)
+			if got := ft.s.nativeArchiveAwaited(t.Context(), "mac", row.SessionID); len(nn.calls()) != 1 || got == nil || got.State != nativeArchiveUnsupported {
+				t.Fatalf("terminal refusal: %+v, calls %v", got, nn.calls())
+			}
+
+			restarted, _ := archiveTestService(t)
+			restarted.s.store = func() Store { return ft.st }
+			fresh := playNativeNode(restarted, "mac")
+			if err := restarted.s.loadNativeArchives(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			d.Connected = d.Connected.Add(time.Hour)
+			d.Sessions = nil
+			restarted.s.nativeArchivesListed(d)
+			row.SourceInstanceID = "new"
+			d.Sessions = []proto.Session{row}
+			restarted.s.nativeArchivesListed(d)
+			restarted.s.nativeArchiveAwaited(t.Context(), "mac", row.SessionID)
+			if got := fresh.calls(); len(got) != 0 {
+				t.Fatalf("replayed a settled wish: %v", got)
+			}
+
+			restarted.s.nativeArchiveWanted(row, false)
+			got := restarted.s.nativeArchiveAwaited(t.Context(), "mac", row.SessionID)
+			if calls := fresh.calls(); len(calls) != 1 || calls[0] != "session.unarchive "+row.SessionID || got == nil || got.State != nativeArchiveDone {
+				t.Fatalf("new wish: %+v, calls %v", got, calls)
+			}
+		})
 	}
 }

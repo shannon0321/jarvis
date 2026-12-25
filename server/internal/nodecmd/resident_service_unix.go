@@ -65,7 +65,7 @@ func runResidentService(ctx context.Context, build Build) error {
 	if err != nil {
 		return err
 	}
-	installed, err := os.Stat(exe)
+	serving, err := os.Stat(exe)
 	if err != nil {
 		return err
 	}
@@ -76,6 +76,7 @@ func runResidentService(ctx context.Context, build Build) error {
 	runners := noderunner.Dir(dir)
 	logPath := filepath.Join(dir, "node-attach.log")
 	var nextLogCheck time.Time
+	checked := serving
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -86,7 +87,21 @@ func runResidentService(ctx context.Context, build Build) error {
 				log.Printf("node attach log rotation: %v", err)
 			}
 		}
-		ensureRunners(exe, runners)
+		current, err := os.Stat(exe)
+		if err == nil && !os.SameFile(current, checked) {
+			if !os.SameFile(current, serving) {
+				// A verified successor selects the kinds its own executable can start.
+				info, err := residentReplacementInfo(ctx, exe, build.Program)
+				if err == nil && info.ResidentService {
+					if verified, err := os.Stat(exe); err == nil && os.SameFile(current, verified) {
+						lock.Close()
+						return osproc.Exec(exe, []string{os.Args[0], "node", "--service"}, os.Environ())
+					}
+				}
+			}
+			checked = current
+		}
+		ensureRunners(exe, runners, checked)
 		if child == nil {
 			owned, err := residentlock.Held(socket)
 			if err != nil {
@@ -102,19 +117,6 @@ func runResidentService(ctx context.Context, build Build) error {
 					return err
 				}
 			}
-		}
-		current, err := os.Stat(exe)
-		if err == nil && !os.SameFile(current, installed) {
-			// The host owns the drain, watchdog, and serving version. The
-			// service process can adopt a compatible image while it drains.
-			checked, err := residentReplacementInfo(ctx, exe, build.Program)
-			if err == nil && checked.ResidentService {
-				if verified, err := os.Stat(exe); err == nil && os.SameFile(current, verified) {
-					lock.Close()
-					return osproc.Exec(exe, []string{os.Args[0], "node", "--service"}, os.Environ()) // whatever its definition says (legacyService)
-				}
-			}
-			installed = current
 		}
 		select {
 		case <-ctx.Done():
@@ -167,8 +169,11 @@ func rotateNodeAttachLog(path string, limit int64) error {
 // start back (the current and one draining), except one that has drained past runnergen.DrainBound, and at most
 // runnergen.MaxLive run at once (runnergen.Admit). A runner that never registers, or ends soon after it did, is started
 // again at a growing pace (runnerStart) while the older generation keeps serving; another build starts at once. The
-// runner names its own generation: this service may be of an older one.
-func ensureRunners(exe, dir string) {
+// runner names its own generation. Leave an unchecked replacement for the next service pass.
+func ensureRunners(exe, dir string, checked os.FileInfo) {
+	if current, err := os.Stat(exe); err != nil || !os.SameFile(current, checked) {
+		return
+	}
 	fp := noderunner.Fingerprint(exe)
 	if fp == "" {
 		return

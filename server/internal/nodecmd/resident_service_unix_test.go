@@ -7,7 +7,48 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
 )
+
+func TestSupervisorStartsRunnersOnlyAfterReplacementCheck(t *testing.T) {
+	t.Setenv(noderunner.Env, "codex")
+	starts := runnerStarts
+	runnerStarts = make(map[string]*runnerStart)
+	t.Cleanup(func() { runnerStarts = starts })
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "personad")
+	if err := os.WriteFile(exe, []byte("serving"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serving, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := exe + ".next"
+	if err := os.WriteFile(next, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, exe); err != nil {
+		t.Fatal(err)
+	}
+	runners := noderunner.Dir(dir)
+	ensureRunners(exe, runners, serving)
+	if len(runnerStarts) != 0 {
+		t.Fatal("the supervisor tried to start a runner from an unchecked image")
+	}
+	checked, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := residentReplacementInfo(t.Context(), exe, "personad"); err == nil {
+		t.Fatal("the non-executable replacement passed its check")
+	}
+	ensureRunners(exe, runners, checked)
+	if start := runnerStarts["codex"]; start == nil || start.tries != 1 {
+		t.Fatal("the supervisor did not try to start its runner after the failed check")
+	}
+}
 
 func TestNodeAttachLogRotationKeepsAppendDescriptors(t *testing.T) {
 	t.Parallel()
