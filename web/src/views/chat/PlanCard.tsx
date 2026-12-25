@@ -155,7 +155,7 @@ export function PlanPill({ todos, live, onClose }: { todos: Todo[]; live?: boole
   const [mode, setMode] = useState<Reveal>("closed");
   const revealed = mode !== "closed";
   const pinned = mode === "pinned";
-  const exit = useExit(revealed, EXIT_MS.card, () => [card.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: "ease-in", fill: "forwards" })]);
+  const exit = useExit(revealed, EXIT_MS.card, () => [card.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: EASE, fill: "forwards" })]);
   const place = useFlyoutPlace(exit.mounted, pill);
   // Pinned, Esc closes it, and only when it is the topmost overlay (a menu or dialog opened over it closes first). It is
   // a dialog then, so the chat's own Esc, which stops a running turn, leaves it be (ChatView looks for one).

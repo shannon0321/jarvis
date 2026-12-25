@@ -53,7 +53,7 @@ export function Button({
   // 2 px less padding: a glyph already has air of its own
   const lead = Boolean(icon || busy);
   const base = cx(
-    "touch-hit inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap text-meta leading-tight font-medium transition-[background-color,color,box-shadow,scale,transform,opacity] duration-(--dur-touch) ease-out-strong [&_.truncate]:leading-snug",
+    "touch-hit inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap text-meta leading-tight font-medium transition-[background-color,color,box-shadow,scale,opacity] duration-(--dur-touch) ease-out-strong [&_.truncate]:leading-snug",
     size === "sm" ? "h-7 rounded-[7px]" : "h-8 rounded-control",
     size === "sm" ? (lead ? "pl-2 pr-2.5" : "px-2.5") : lead ? "pl-2.5 pr-3" : "px-3",
   );

@@ -54,6 +54,11 @@ describe("an icon that becomes another", () => {
     }
   });
 
+  // page-turn.ts puts data-turn on <html>: an icon rule without its svg would restyle the whole page while it turns
+  it("takes only a drawing for an icon, whatever else carries data-turn", () => {
+    expect(css).not.toMatch(/\[data-turn\](?!\)|:where\(svg\))/);
+  });
+
   it("moves for nobody who asked for less motion, by nothing that lays the page out, and never in a loop but for what loads", () => {
     // outside the two blocks for those who did not, only the round of what loads, which slows down for the others (lib/busy-motion.ts)
     const [before, ...blocks] = css.split("@media (prefers-reduced-motion: no-preference) {"), rest = before + blocks.map((block) => block.slice(block.indexOf("\n}"))).join("");

@@ -351,7 +351,7 @@
   --sidebar-fold-open: 220ms;
   --sidebar-fold-close: 170ms;
   --sidebar-fold-open-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --sidebar-fold-close-ease: cubic-bezier(0.4, 0, 1, 1);
+  --sidebar-fold-close-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   --font-sans: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Anthropic Serif", "Iowan Old Style", "New York", Charter, "Source Serif 4", Georgia, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-serif, serif;
@@ -383,6 +383,8 @@ body {
 
 /* ── Motion (DESIGN_SYSTEM.md 2.7): a touch, a change of state, a move of the layout, all on --ease-out-strong. ── */
 :root { --dur-touch: 120ms; --dur-state: 200ms; --dur-layout: 280ms; }
+/* A utility that names no time or curve takes a touch's (Tailwind's own is another curve, 150 ms). */
+@theme { --default-transition-duration: var(--dur-touch); --default-transition-timing-function: var(--ease-out-strong); }
 /* Three springs, for what has weight: a press, a change of the layout, something small that lands (the only one that
    overshoots, by 1.5%). views/cockpit/motion.ts has the same curves for what script moves; motion.test.ts holds them together. */
 :root {
@@ -414,6 +416,11 @@ body {
 /* What scrolls under the column's head fades there: no name is cut in half by an edge that is not drawn. At rest the fade lies in the
    room over the first heading. */
 .sidebar-scroll { scroll-padding-block: 12px 8px; mask-image: linear-gradient(to bottom, transparent, black 10px); }
+/* A list's arrow and folder lid move on the list's own clock, not on 280 ms beside a 170 ms fold. */
+.sidebar-row[aria-expanded] .i-chevron { transition-duration: var(--sidebar-fold-close), var(--dur-touch), var(--dur-touch); }
+.sidebar-row[aria-expanded] [data-folder] > :is(.i-part, .i-ghost) { transition-duration: var(--sidebar-fold-close); }
+.sidebar-row[aria-expanded="true"] .i-chevron { transition-duration: var(--sidebar-fold-open), var(--dur-touch), var(--dur-touch); }
+.sidebar-row[aria-expanded="true"] [data-folder] > :is(.i-part, .i-ghost) { transition-duration: var(--sidebar-fold-open); }
 /* A place of the app (ui/icons.tsx NavIcon): its closed shapes take a tone under the pointer, and keep it while the place is open. */
 .nav-icon { flex: none; }
 .nav-icon > path:not([fill]) { fill: currentColor; fill-opacity: 0; transition: fill-opacity var(--dur-state) var(--ease-out-strong); }
@@ -521,7 +528,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: var(--fo
 @layer base { :is(button, a, summary):focus-visible { border-radius: 6px; } }
 /* A link, whatever it leads to: a page, a file, a task, an Agent. The brand's orange and a hairline, which the pointer makes whole; inside
    code font it is the same. */
-@utility text-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color .15s; &:hover { text-decoration-color: currentColor; } }
+@utility text-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color var(--dur-touch); &:hover { text-decoration-color: currentColor; } }
 /* Any other focusable (a field's frame, a row with a tabindex): the same ring. */
 @utility focus-ring { &:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color, var(--accent)); outline-offset: var(--focus-ring-offset); } }
 /* A control flush with an edge that clips it or is painted over it (a full-width row in a scroller or in a card that
@@ -602,7 +609,7 @@ button:disabled { cursor: default; }
 .prose-j code[data-gap*=e], .prose-j .entity-ref[data-gap*=e] { margin-right: .12em; }
 .prose-j td .entity-ref { white-space: nowrap; }
 .prose-j code[data-copy-code] { cursor: pointer; }
-.prose-j code[data-copy-code]:hover { background: var(--hover-2); }
+@media (hover: hover) { .prose-j code[data-copy-code]:hover { background: var(--hover-2); } }
 .prose-j table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0; margin: .85em 0; font-size: 13px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; }
 /* The copy button's wrap is what the edge rule above sees, so pass that rule through to the table. The wrap
    adds no margin, padding or border; the table keeps its own box, scroll and margin collapse. */
@@ -798,7 +805,7 @@ select:not([multiple], [size], .appearance-none) {
 .range::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--hover-2) var(--fill, 0%)); }
 .range::-moz-range-track { height: 4px; border-radius: 999px; background: var(--hover-2); }
 .range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--accent); }
-.range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-btn); transition: transform 150ms var(--ease-out-strong); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-btn); transition: transform var(--dur-touch) var(--ease-out-strong); }
 .range::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; box-shadow: var(--shadow-btn); }
 .range:active::-webkit-slider-thumb { transform: scale(1.1); }
 .range:focus-visible { outline: none; }

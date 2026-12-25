@@ -2,12 +2,14 @@
    drawn once, the sheet that is copied. They take the settling spring: on the page's ease-out the way is over in five frames, and nobody
    sees that it is the same line. Pressed again on the way, they turn round where they are. With reduced motion the other drawing is
    simply there. */
-[data-turn], [data-icon] { overflow: visible; }
-[data-turn] * { transform-origin: 8px 8px; }
+/* `:where(svg)`: a phone's page turn (page-turn.ts) puts `data-turn` on <html>, and without it the whole page is taken for an icon. It adds
+   no weight, so the rules for one drawing below still win. */
+[data-turn]:where(svg), [data-icon] { overflow: visible; }
+[data-turn]:where(svg) * { transform-origin: 8px 8px; }
 /* by `transform`: the compositor takes no `rotate` from an SVG, and the arrow would stand still while a long list is made under it */
 .i-chevron { transform: rotate(var(--turn, 0deg)); }
 @media (prefers-reduced-motion: no-preference) {
-  [data-turn] * { transition: var(--dur-settle) var(--spring-settle); transition-property: transform, opacity, stroke-dasharray, stroke-dashoffset; }
+  [data-turn]:where(svg) * { transition: var(--dur-settle) var(--spring-settle); transition-property: transform, opacity, stroke-dasharray, stroke-dashoffset; }
   /* the way back from the press is a whole round, to where it stood */
   .i-refresh > * { transition: transform 640ms var(--spring-settle); }
   :active > .i-refresh:not(.i-round) > * { transform: rotate(-360deg); transition: none; }
@@ -47,7 +49,7 @@
    something; the keyboard's focus changes the colour alone. */
 @media (prefers-reduced-motion: no-preference) {
   @layer components {
-    [data-icon], [data-icon] > .i-part, [data-turn] { transition: transform var(--dur-state) var(--ease-out-strong); }
+    [data-icon], [data-icon] > .i-part, [data-turn]:where(svg) { transition: transform var(--dur-state) var(--ease-out-strong); }
     [data-icon="gear"] > .i-part, [data-icon="plus"] { transition: transform var(--dur-settle) var(--spring-settle); }
   }
   /* beside the tone of its lines (styles.css `.nav-icon`) */

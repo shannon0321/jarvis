@@ -126,7 +126,7 @@ export function QuestionCard({ ix }: { ix: Interaction }) {
                       type="button"
                       aria-label={t("chat-interactions.question_n", { n: i + 1 })}
                       onClick={() => setQi(i)}
-                      className="rounded-full transition-all duration-300"
+                      className="rounded-full transition-[width,height,border-width,border-color,background-color] duration-(--dur-state)"
                       style={i === qi ? { width: 9, height: 9, border: "2.5px solid var(--ink)" } : answered(i) ? { width: 7, height: 7, background: "var(--ink-3)" } : { width: 7, height: 7, border: "1.5px solid var(--ink-3)" }}
                     />
                   ))}

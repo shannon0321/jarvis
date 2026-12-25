@@ -226,7 +226,7 @@ function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, 
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
-  const exit = useExit(open, EXIT_MS.card, () => [ref.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: "ease-in", fill: "forwards" })]);
+  const exit = useExit(open, EXIT_MS.card, () => [ref.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: EASE, fill: "forwards" })]);
   const text = lines.join("\n");
   const place = usePlace(exit.mounted, anchor, ref, tip, text);
   if (!exit.mounted) return null;

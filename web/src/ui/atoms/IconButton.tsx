@@ -47,7 +47,7 @@ export function IconButton({
       onClick={onClick}
       onKeyDown={onKeyDown}
       className={cx(
-        "touch-hit flex shrink-0 items-center justify-center rounded-control transition-[background-color,color,scale,transform] duration-(--dur-touch) ease-out-strong motion-safe:enabled:active:scale-[0.94] disabled:opacity-40",
+        "touch-hit flex shrink-0 items-center justify-center rounded-control transition-[background-color,color,scale] duration-(--dur-touch) ease-out-strong motion-safe:enabled:active:scale-[0.94] disabled:opacity-40",
         active || pressed ? "bg-hover text-ink" : "text-ink-3 enabled:hover:bg-hover enabled:hover:text-ink",
         className,
       )}

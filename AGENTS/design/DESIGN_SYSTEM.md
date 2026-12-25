@@ -269,9 +269,10 @@ One event is one movement:
 | Where | Value |
 | --- | --- |
 | Button and icon-button state | `--dur-touch` |
-| `Switch` knob, `Segmented` thumb (`--seg-dur`) | 200 ms |
+| `Switch` knob | `--dur-press` on `--spring-press` |
+| `Segmented` thumb (`--seg-dur`) | 200 ms |
 | `Collapse` | `--dur-layout` |
-| A line of a list that opens | `--sidebar-fold-open` 220 ms ease-out, `--sidebar-fold-close` 170 ms ease-in |
+| A line of a list that opens | `--sidebar-fold-open` 220 ms ease-out, `--sidebar-fold-close` 170 ms, same curve |
 | Exits (`EXIT_MS` in `ui/atoms/overlay-exit.ts`) | card 150, sheet 210, toast 150, glide 200 ms |
 | Reply bar after the pointer leaves | stays 250 ms, fades over 250 ms (`REPLY_BAR_LINGER_MS`, `REPLY_BAR_FADE_MS` in `ui/motion.ts`) |
 
