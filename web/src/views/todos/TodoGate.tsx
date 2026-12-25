@@ -23,7 +23,7 @@ export function GateCard({ place }: { place: TodoPlace }) {
   const next = until ? formatDate(until, { dateStyle: "medium", timeStyle: "short" }) : "";
   return (
     <div data-testid="todo-gate-card" data-nudge={place.nudge || undefined}
-      className={cx("mt-4 rounded-card border p-3", place.nudge ? "border-attention/40 bg-field" : "border-line bg-surface")}>
+      className="mt-4 rounded-card border border-line bg-surface p-3">
       <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
         <Icon name="clock" size={14} className={cx("shrink-0", place.nudge ? "text-attention" : "text-status-waiting")} />
         <span className="font-semibold text-ink">{t("todos.gate_heading")}</span>

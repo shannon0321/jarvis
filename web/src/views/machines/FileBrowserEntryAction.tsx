@@ -1,5 +1,6 @@
 import { t } from "../../i18n";
 import { Button } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { sensitiveReasonLabel } from "./file-browser-labels";
 import type { useMachineFileEntryAction } from "./use-machine-file-entry-action";
@@ -37,16 +38,23 @@ export function FileBrowserEntryAction({
           />
         )}
         {sensitive.sensitive && (
-          <label className="flex items-start gap-2 rounded-control bg-orange-tint px-3 py-2 text-xs text-ink">
-            <input
-              type="checkbox"
-              disabled={busy}
-              checked={form.acknowledged}
-              onChange={(e) => setForm({ ...form, acknowledged: e.target.checked })}
-              data-testid="create-sensitive-checkbox"
-            />
-            <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(sensitive.reason) })}</span>
-          </label>
+          <Notice
+            tone="attention"
+            compact
+            icon={<Icon name="lock" size={12} />}
+            message={
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={form.acknowledged}
+                  onChange={(e) => setForm({ ...form, acknowledged: e.target.checked })}
+                  data-testid="create-sensitive-checkbox"
+                />
+                <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(sensitive.reason) })}</span>
+              </label>
+            }
+          />
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -82,16 +90,23 @@ export function FileBrowserEntryAction({
           className="h-8 rounded-control bg-inset px-2.5 font-mono text-xs text-ink shadow-hairline outline-none placeholder:text-ink-3"
         />
         {sensitive.sensitive && (
-          <label className="flex items-start gap-2 rounded-control bg-orange-tint px-3 py-2 text-xs text-ink">
-            <input
-              type="checkbox"
-              disabled={busy}
-              checked={form.acknowledged}
-              onChange={(e) => setForm({ ...form, acknowledged: e.target.checked })}
-              data-testid="rename-sensitive-checkbox"
-            />
-            <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(sensitive.reason) })}</span>
-          </label>
+          <Notice
+            tone="attention"
+            compact
+            icon={<Icon name="lock" size={12} />}
+            message={
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={form.acknowledged}
+                  onChange={(e) => setForm({ ...form, acknowledged: e.target.checked })}
+                  data-testid="rename-sensitive-checkbox"
+                />
+                <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(sensitive.reason) })}</span>
+              </label>
+            }
+          />
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -110,7 +125,7 @@ export function FileBrowserEntryAction({
   }
 
   return (
-      <div className="mt-3 flex flex-col gap-2 rounded-control bg-red-tint p-3 text-xs text-ink" data-testid="delete-entry-panel">
+      <div className="mt-3 flex flex-col gap-2 rounded-control bg-field p-3 text-xs text-ink" data-testid="delete-entry-panel">
         <div className="flex items-center gap-2 font-semibold text-red">
           <Icon name="warning" size={14} className="shrink-0" />
           <span>{t("machines-files.delete_title", { name: form.target.name })}</span>
@@ -120,10 +135,13 @@ export function FileBrowserEntryAction({
         {form.target.symlink && <p className="text-ink-2">{t("machines-files.delete_symlink_note")}</p>}
         {form.target.sensitive && (
           <>
-            <div className="flex items-center gap-2 rounded-control bg-orange-tint px-3 py-2 font-medium text-ink" data-testid="delete-sensitive-warning">
-              <Icon name="shield" size={14} className="shrink-0 text-orange" />
-              <span>{t("machines-files.delete_sensitive_warning", { reason: sensitiveReasonLabel(form.target.sensitive_reason) })}</span>
-            </div>
+            <Notice
+              tone="attention"
+              compact
+              icon={<Icon name="lock" size={12} />}
+              data-testid="delete-sensitive-warning"
+              message={<span className="font-medium">{t("machines-files.delete_sensitive_warning", { reason: sensitiveReasonLabel(form.target.sensitive_reason) })}</span>}
+            />
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"

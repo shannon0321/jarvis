@@ -1,6 +1,7 @@
 import { t } from "../../i18n";
 import type { MachineFilePreviewResponse } from "../../lib/machine-files-api";
 import { Button, cx } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { formatSize, sensitiveReasonLabel } from "./file-browser-labels";
 import type { useMachineFilePreview } from "./use-machine-file-preview";
@@ -53,21 +54,24 @@ export function FileBrowserEditor({
       )}
 
       {preview?.sensitive && (
-        <div className="flex flex-col gap-2 rounded-control bg-orange-tint p-3 text-xs text-ink" data-testid="sensitive-write-warning">
-          <div className="flex items-center gap-2 font-semibold">
-            <Icon name="shield" size={14} className="shrink-0 text-orange" />
-            <span>{t("machines-files.sensitive_write_warning", { reason: sensitiveReasonLabel(preview.sensitive_reason) })}</span>
-          </div>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={draft.acknowledged}
-              onChange={(e) => setDraft({ ...draft, acknowledged: e.target.checked })}
-              data-testid="sensitive-confirm-checkbox"
-            />
-            <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(preview.sensitive_reason) })}</span>
-          </label>
-        </div>
+        <Notice
+          tone="attention"
+          compact
+          icon={<Icon name="lock" size={12} />}
+          data-testid="sensitive-write-warning"
+          message={<span className="font-semibold">{t("machines-files.sensitive_write_warning", { reason: sensitiveReasonLabel(preview.sensitive_reason) })}</span>}
+          description={
+            <label className="flex items-start gap-2 text-ink">
+              <input
+                type="checkbox"
+                checked={draft.acknowledged}
+                onChange={(e) => setDraft({ ...draft, acknowledged: e.target.checked })}
+                data-testid="sensitive-confirm-checkbox"
+              />
+              <span>{t("machines-files.sensitive_confirm_checkbox", { reason: sensitiveReasonLabel(preview.sensitive_reason) })}</span>
+            </label>
+          }
+        />
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -94,9 +98,7 @@ export function FileBrowserEditor({
         style={{ minHeight: "22rem", maxHeight: "34rem" }}
       />
       {draftOversized && (
-        <p role="alert" className="rounded-control bg-red-tint px-3 py-1.5 text-xs text-red">
-          {t("machines-files.edit_oversized", { max: formatSize(editMaxBytes) })}
-        </p>
+        <Notice tone="danger" compact role="alert" message={t("machines-files.edit_oversized", { max: formatSize(editMaxBytes) })} />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-mono text-ink-3 tabular-nums">

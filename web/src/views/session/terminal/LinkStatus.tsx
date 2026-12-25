@@ -10,23 +10,21 @@ export function LinkStatus({ feed }: { feed: TerminalFeed }) {
   const now = useNow(1000);
   const { lastOK, failure, nextTry } = feed.link();
   return (
-    // a solid surface under the tint: the terminal must not show through
-    <div role="status" className="pointer-events-auto overflow-hidden rounded-control bg-surface shadow-raised" style={{ animation: "fade-in 160ms ease-out both" }}>
-      <div className={cx("flex items-center gap-2 py-1.5 pr-1.5 pl-2.5", failure ? "bg-red-tint text-red" : "bg-orange-tint text-orange")}>
-        <Icon name={failure ? "info" : "clock"} size={13} className="shrink-0" />
-        <div className="min-w-0 flex-1 truncate text-[12px]">
-          <span className="font-semibold">{linkHeadline(lastOK, now)}</span>
-          {/* with no terminal to read into, nothing is tried until the button is pressed */}
-          <span className="opacity-80"> · {feed.snapshot().ready ? linkDetail(failure, nextTry, now) : failure}</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => feed.retry()}
-          className="h-6 shrink-0 whitespace-nowrap rounded-chip bg-surface px-2.5 text-[12px] font-medium text-ink shadow-btn transition-transform duration-150 active:scale-[0.96]"
-        >
-          {t("session-terminal-linkstatus.retry")}
-        </button>
+    // a solid surface: the terminal must not show through; the mark alone says whether it failed or waits
+    <div role="status" className="pointer-events-auto flex items-center gap-2 rounded-control bg-surface py-1.5 pr-1.5 pl-2.5 text-ink-2 shadow-overlay" style={{ animation: "fade-in 160ms ease-out both" }}>
+      <Icon name={failure ? "info" : "clock"} size={13} className={cx("shrink-0", failure ? "text-red" : "text-attention")} />
+      <div className="min-w-0 flex-1 truncate text-[12px]">
+        <span className="font-semibold">{linkHeadline(lastOK, now)}</span>
+        {/* with no terminal to read into, nothing is tried until the button is pressed */}
+        <span className="opacity-80"> · {feed.snapshot().ready ? linkDetail(failure, nextTry, now) : failure}</span>
       </div>
+      <button
+        type="button"
+        onClick={() => feed.retry()}
+        className="h-6 shrink-0 whitespace-nowrap rounded-chip bg-surface px-2.5 text-[12px] font-medium text-ink shadow-btn transition-transform duration-150 active:scale-[0.96]"
+      >
+        {t("session-terminal-linkstatus.retry")}
+      </button>
     </div>
   );
 }

@@ -601,7 +601,12 @@ function RunMark({ outcome }: { outcome: RunOutcome }) {
         <Icon name="check" size={11} />
       </span>
     );
-  if (outcome === "skipped") return <span aria-label={t("assistant-taskeditor.status_skipped")} role="img" className="size-[18px] shrink-0 rounded-full border-[1.5px] border-line-strong" />;
+  if (outcome === "skipped")
+    return (
+      <span aria-label={t("assistant-taskeditor.status_skipped")} role="img" className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-field text-ink-3">
+        <Icon name="minus" size={11} />
+      </span>
+    );
   return (
     <span aria-label={t("assistant-taskeditor.status_failed")} role="img" className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-field text-red">
       <Icon name="x" size={11} />

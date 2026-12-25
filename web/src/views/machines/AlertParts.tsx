@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import { diagnosisFailure, fetchDiagnosis, retryable, type Diagnosis, type DiagnosisFailure, type DiagnosisSection } from "../../lib/machine-diagnosis";
 import { isAbort } from "../../lib/api";
 import { Button, cx, Spinner } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Notice } from "../../ui/ErrorNotice";
 
 export type Part = "what" | "why" | "do";
 
@@ -90,16 +90,20 @@ export function DiagnosisLoading({ label }: { label: string }) {
  *  hub, or use a fully trusted device. Everything else in the sheet still works. */
 export function DiagnosisNote({ failure, onRetry, redeploy }: { failure: DiagnosisFailure; onRetry: () => void; redeploy?: ReactNode }) {
   const upgrade = failure.kind === "node_outdated" || failure.kind === "hub_outdated" || failure.kind === "forbidden";
+  const retry = retryable(failure) && (
+    <Button size="sm" icon="retry" onClick={onRetry}>
+      {t("machines-alerts.retry")}
+    </Button>
+  );
+  const update = failure.kind === "node_outdated" && redeploy;
   return (
-    <div className={cx("flex flex-wrap items-center gap-2 rounded-control px-3 py-2 text-meta", upgrade ? "bg-field text-ink-2" : "bg-red-tint text-red")} data-diagnosis={failure.kind} role={upgrade ? "note" : "alert"}>
-      <Icon name={upgrade ? "info" : "warning"} size={14} className="shrink-0" />
-      <span className="min-w-0 flex-1 basis-48 break-words">{failure.text}</span>
-      {retryable(failure) && (
-        <Button size="sm" icon="retry" onClick={onRetry}>
-          {t("machines-alerts.retry")}
-        </Button>
-      )}
-      {failure.kind === "node_outdated" && redeploy}
-    </div>
+    <Notice
+      tone={upgrade ? "info" : "danger"}
+      compact
+      data-diagnosis={failure.kind}
+      role={upgrade ? "note" : "alert"}
+      message={failure.text}
+      actions={retry || update ? <>{retry}{update}</> : undefined}
+    />
   );
 }

@@ -10,6 +10,7 @@ import {
 import { href, navigate } from "../../lib/router";
 import type { A2ACallbackRef, A2ATask } from "../../lib/types";
 import { Button, Collapse, cx, IconButton, Loading, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { PageHead } from "../../ui/PageHead";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { A2AChip, A2AStateBadge, A2AV1StateBadge } from "../../ui/A2ABadges";
@@ -167,10 +168,16 @@ function TaskRow({ task, peerName, focused, busy, onCancel }: {
         <span className="ml-auto shrink-0 text-label text-ink-3">{ago(task.updated_at)}</span>
       </div>
       <p className="whitespace-pre-wrap break-words text-meta text-ink line-clamp-4">{task.instruction}</p>
-      {task.state === "blocked_dlp" && <p className="text-meta text-red">{t("outbox.a2a_blocked_hint")}</p>}
+      {task.state === "blocked_dlp" && (
+        <p className="flex items-start gap-1.5 text-meta text-red">
+          <Icon name="alertCircle" size={12} className="mt-1 shrink-0" />
+          <span className="min-w-0 break-words">{t("outbox.a2a_blocked_hint")}</span>
+        </p>
+      )}
       {task.summary && (
-        <div className={cx("rounded-control px-2.5 py-1.5 text-meta", task.state === "completed" ? "bg-green-tint text-ink" : "bg-inset text-ink-2")}>
-          <span className="font-medium">{t("outbox.a2a_summary")}</span> {task.summary}
+        <div className="flex items-start gap-1.5 rounded-control bg-inset px-2.5 py-1.5 text-meta text-ink-2" data-a2a-summary="">
+          {task.state === "completed" && <Icon name="check" size={12} className="mt-1 shrink-0 text-green" />}
+          <span className="min-w-0 break-words"><span className="font-medium">{t("outbox.a2a_summary")}</span> {task.summary}</span>
         </div>
       )}
       {task.error && task.state !== "blocked_dlp" && <p className="text-meta text-ink-2">{t("outbox.last_error", { error: task.error })}</p>}

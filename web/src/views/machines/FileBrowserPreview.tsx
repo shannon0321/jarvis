@@ -1,6 +1,7 @@
 import { t } from "../../i18n";
 import { machineFileDownloadURL } from "../../lib/machine-files-api";
 import { Button, cx, Loading } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { FileBrowserEditor } from "./FileBrowserEditor";
 import { formatSize, sensitiveReasonLabel } from "./file-browser-labels";
@@ -134,34 +135,32 @@ export function FileBrowserPreview({ mid, view }: { mid: string; view: ReturnTyp
             </div>
           </div>
 
-          {activeSensitive && (
-            <div className="flex items-center gap-2 border-b border-line bg-orange-tint px-4 py-2 text-xs text-ink" data-testid="sensitive-banner">
-              <Icon name="shield" size={14} className="shrink-0 text-orange" />
-              <span>{t("machines-files.sensitive_banner", { reason: sensitiveReasonLabel(activeSensitiveReason) })}</span>
-            </div>
-          )}
-
-          {editor.saveState === "saved" && (
-            <div className="border-b border-line bg-green-tint px-4 py-1.5 text-xs text-green" data-testid="saved-notice">
-              {t("machines-files.saved_notice")}
-            </div>
-          )}
-
-          {editor.saveState === "conflict" && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-red-tint px-4 py-2 text-xs text-ink" role="alert" data-testid="cas-conflict-banner">
-              <div>
-                <div className="font-semibold text-red">{t("machines-files.cas_conflict_title")}</div>
-                <p className="text-ink-2">{t("machines-files.cas_conflict_body")}</p>
-              </div>
-              <Button
-                tone="secondary"
-                icon="retry"
-                onClick={() => switchMode("preview")}
-              >
-                {t("machines-files.reload_latest")}
-              </Button>
-            </div>
-          )}
+          {/* what to know before the content, each said by its mark: no washed bands */}
+          <div className="flex flex-col gap-2 border-b border-line p-3 empty:hidden">
+            {activeSensitive && (
+              <Notice
+                tone="attention"
+                compact
+                icon={<Icon name="lock" size={12} />}
+                data-testid="sensitive-banner"
+                message={t("machines-files.sensitive_banner", { reason: sensitiveReasonLabel(activeSensitiveReason) })}
+              />
+            )}
+            {editor.saveState === "saved" && (
+              <Notice compact icon={<Icon name="check" size={14} className="text-green" />} data-testid="saved-notice" message={t("machines-files.saved_notice")} />
+            )}
+            {editor.saveState === "conflict" && (
+              <Notice
+                tone="danger"
+                compact
+                role="alert"
+                data-testid="cas-conflict-banner"
+                message={<span className="font-semibold">{t("machines-files.cas_conflict_title")}</span>}
+                description={t("machines-files.cas_conflict_body")}
+                actions={<Button size="sm" icon="retry" onClick={() => switchMode("preview")}>{t("machines-files.reload_latest")}</Button>}
+              />
+            )}
+          </div>
 
           {mode === "preview" && preview?.editable && !preview.binary && !preview.truncated && previewMixedEol && (
             <div className="border-b border-line bg-field px-4 py-2 text-xs text-ink-2" data-testid="mixed-eol-notice">
@@ -194,11 +193,7 @@ export function FileBrowserPreview({ mid, view }: { mid: string; view: ReturnTyp
             </div>
           )}
 
-          {fileError && (
-            <p role="alert" className="m-4 rounded-control bg-red-tint px-3 py-2 text-xs text-red">
-              {fileError}
-            </p>
-          )}
+          {fileError && <Notice tone="danger" compact role="alert" className="m-4" message={fileError} />}
 
           {loadingFile ? (
             <div className="flex h-56 items-center justify-center">

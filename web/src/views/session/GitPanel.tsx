@@ -173,7 +173,7 @@ export function GitPanel({ mid, sid, cwd, at }: { mid: string; sid: string; cwd:
                   <CommitRow key={c.hash} c={c} onOpen={() => push({ kind: "commit", commit: c })} />
                 ))}
                 {!noMore && status.commits.length >= 30 && (
-                  <button type="button" onClick={loadMore} disabled={loadingMore} className="flex h-10 w-full items-center justify-center gap-2 text-[12.5px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover disabled:text-ink-3">
+                  <button type="button" onClick={loadMore} disabled={loadingMore} className="flex h-10 w-full items-center justify-center gap-2 text-[12.5px] font-medium whitespace-nowrap text-accent-ink focus-ring-inset transition-colors hover:bg-hover disabled:text-ink-3">
                     {loadingMore && <Spinner />}
                     {t("session-gitpanel.load_older_commits")}
                   </button>
@@ -248,8 +248,8 @@ function Summary({ s, writer, onBranches, onStashes }: { s: GitStatus; writer: G
   return (
     <div className="rounded-card bg-surface px-4 py-3 shadow-card">
       <div className="flex items-center gap-2">
-        <Icon name="git" size={15} className="shrink-0 text-accent" />
-        <button type="button" onClick={onBranches} title={t("session-gitwrite.branch_hint")} className="-mx-1 flex min-w-0 flex-1 items-center gap-1 rounded-[6px] px-1 text-left hover:bg-hover">
+        <Icon name="git" size={15} className="shrink-0 text-ink-2" />
+        <button type="button" onClick={onBranches} title={t("session-gitwrite.branch_hint")} className="touch-hit -mx-1 flex min-w-0 flex-1 items-center gap-1 rounded-[6px] px-1 text-left hover:bg-hover">
           <span className="min-w-0 truncate text-[14px] font-semibold text-ink">{branch}</span>
           <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
         </button>
@@ -263,9 +263,12 @@ function Summary({ s, writer, onBranches, onStashes }: { s: GitStatus; writer: G
         {!s.upstream ? <span>{t("session-gitpanel.no_upstream")}</span> : s.upstream.slice(s.upstream.indexOf("/") + 1) !== s.branch && <span className="truncate">{s.upstream}</span>}
         {s.upstream && s.gone && <span title={t("session-gitpanel.upstream_gone_hint")}>{t("session-gitpanel.upstream_gone")}</span>}
         {s.upstream && !s.gone && !ahead && !behind && <span>{t("session-gitpanel.in_sync")}</span>}
-        <button type="button" onClick={onStashes} className="whitespace-nowrap hover:text-ink hover:underline" title={t("session-gitpanel.stashes_hint")}>
-          {(s.stashes ?? 0) > 0 ? t("session-gitpanel.stashes", { count: s.stashes ?? 0 }) : t("session-gitwrite.stashes")}
-        </button>
+        {/* wrapped: the row's "·" is a ::before, and so is the button's touch area */}
+        <span>
+          <button type="button" onClick={onStashes} className="touch-hit whitespace-nowrap hover:text-ink hover:underline" title={t("session-gitpanel.stashes_hint")}>
+            {(s.stashes ?? 0) > 0 ? t("session-gitpanel.stashes", { count: s.stashes ?? 0 }) : t("session-gitwrite.stashes")}
+          </button>
+        </span>
       </div>
     </div>
   );
@@ -280,7 +283,7 @@ function Changes({ s, writer, onOpen, onReview }: { s: GitStatus; writer: GitWri
         s.files.length > 0 && (
           <>
             {onReview && (
-              <button type="button" onClick={onReview} data-git-review="" className="-my-1 flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
+              <button type="button" onClick={onReview} data-git-review="" className="touch-hit -my-1 flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
                 <Icon name="pullRequest" size={12} />
                 {t("session-gitpanel.review")}
               </button>
@@ -310,7 +313,7 @@ function FileRow({ f, stage, check, onOpen }: { f: GitFile; stage?: boolean; che
   const folder = dirName(f.path);
   const staged = stage && isStaged(f);
   const row = (
-    <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-3 py-2 text-left transition-colors hover:bg-hover", check ? "pr-4 pl-2" : "px-4")} title={f.path}>
+    <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-3 py-2 text-left focus-ring-inset transition-colors hover:bg-hover", check ? "pr-4 pl-2" : "px-4")} title={f.path}>
       <GitBadge letter={gitLetter(f)} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium text-ink">{fileName(f.path)}</span>
@@ -344,7 +347,7 @@ function FileRow({ f, stage, check, onOpen }: { f: GitFile; stage?: boolean; che
 function CommitRow({ c, onOpen }: { c: GitCommit; onOpen: () => void }) {
   const refs = refNames(c.refs);
   return (
-    <button type="button" onClick={onOpen} className="flex w-full flex-col gap-1 px-4 py-2.5 text-left transition-colors hover:bg-hover">
+    <button type="button" onClick={onOpen} className="flex w-full flex-col gap-1 px-4 py-2.5 text-left focus-ring-inset transition-colors hover:bg-hover">
       <span className="line-clamp-2 text-[13px] font-medium text-ink">{c.subject}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-ink-3">
         <span className="font-mono text-accent-ink">{c.short}</span>

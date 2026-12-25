@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { providerTitle } from "../../lib/provider-names";
 import { encodeImportData, importLinkHref, linkKey, linkPayload, type LinkSource } from "../../lib/provider-link";
 import { Button, copyText, Dialog, Switch } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Notice } from "../../ui/ErrorNotice";
 import { SecretField } from "./ProviderFields";
 import { t } from "../../i18n";
 
@@ -65,10 +65,7 @@ export function ProviderLinkCopy({ provider, onClose }: { provider: LinkSource |
               <SecretField label="API Key" value={key} onChange={setKey} placeholder={t("settings-providerwizard.key_paste")} />
               {keyBad && <p role="alert" className="mt-1 text-[11px] leading-relaxed text-red">{t("settings-providerlink.key_invalid")}</p>}
             </div>
-            <p role="note" className="flex items-start gap-2 rounded-card bg-orange-tint px-3 py-2.5 text-[12px] leading-relaxed text-ink">
-              <Icon name="warning" size={13} className="mt-0.5 shrink-0 text-orange" />
-              <span className="min-w-0 flex-1">{t("settings-providerlink.key_warning")}</span>
-            </p>
+            <Notice tone="attention" compact role="note" message={t("settings-providerlink.key_warning")} />
           </>
         )}
       </div>

@@ -3,10 +3,11 @@ import { assignSummary, regionBlocked, BUILTIN_PLUGIN, displayNameProblem, launc
 import { providerTitle } from "../../lib/provider-names";
 import type { FoundAlias } from "../../lib/provider-paste";
 import { hostOf } from "../../lib/providers";
-import { cx, Loading, Spinner } from "../../ui/atoms";
+import { Button, cx, Loading, Spinner } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon, type IconName } from "../../ui/icons";
 import { Pill, Switch } from "./SettingsParts";
-import { BusyLine, Disclosure, INPUT, KeyField, Labelled, LineAction, TextField } from "./ProviderFields";
+import { BusyLine, Disclosure, INPUT, KeyField, Labelled, TextField } from "./ProviderFields";
 import type { KeyTest } from "./use-provider-wizard-probes";
 import type { AddedProvider } from "./use-provider-wizard-save";
 import { t } from "../../i18n";
@@ -210,18 +211,19 @@ function KeyTestStatus({ keyTest, hasKey, onRetest, onOther }: { keyTest: KeyTes
   if (keyTest.running) return <BusyLine>{t("settings-providerwizard.key_testing")}</BusyLine>;
   const r = keyTest.result;
   return (
-    <div role="status" className={cx("flex items-start gap-2 rounded-card p-3 text-[12px]", r.ok ? "bg-green-tint text-green" : "bg-red-tint text-red")}>
-      <Icon name={r.ok ? "check" : "warning"} size={13} className="mt-0.5 shrink-0" />
-      <span className="min-w-0 flex-1 break-words">
-        {r.ok ? t("settings-providerwizard.key_test_ok", { model: r.model ?? "", ms: r.ms }) : r.error || t("settings-providerwizard.key_test_failed")}
-      </span>
-      {!r.ok && (
+    <Notice
+      role="status"
+      compact
+      tone={r.ok ? "info" : "danger"}
+      icon={r.ok ? <Icon name="check" size={14} className="text-green" /> : undefined}
+      message={r.ok ? t("settings-providerwizard.key_test_ok", { model: r.model ?? "", ms: r.ms }) : r.error || t("settings-providerwizard.key_test_failed")}
+      actions={!r.ok && (
         // the region, not the key: testing again or another key will not help, another provider will (#4526)
-        <LineAction onClick={regionBlocked(r) ? onOther : onRetest}>
+        <Button size="sm" onClick={regionBlocked(r) ? onOther : onRetest}>
           {regionBlocked(r) ? t("settings-providerwizard.other_provider") : t("settings-providerwizard.retest")}
-        </LineAction>
+        </Button>
       )}
-    </div>
+    />
   );
 }
 

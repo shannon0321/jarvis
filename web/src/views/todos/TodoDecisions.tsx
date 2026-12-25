@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { DECISIONS_FIRST, decisionActor, fetchTodoDecisions, isLegacySpacesRouteError, shownDecisions, type DecisionsView, type Todo, type TodoDecision } from "../../lib/todos";
 import { Button, cx } from "../../ui/atoms";
+import { ErrorNotice } from "../../ui/ErrorNotice";
 import { FoldAllButton } from "../../ui/FoldAllButton";
 import { SESSION_LIST_STYLE } from "../../ui/list-metrics";
 import { DetailSection } from "./TodoDetailSections";
@@ -85,12 +86,8 @@ export function TodoDecisions({ all, decisions, failed, load, any }: ReturnType<
       </div>
     </>}>
       {failed && all === null ? (
-        <div className="mt-2 flex items-center justify-between gap-3 rounded-control border border-dashed border-line p-4 text-[12.5px] text-ink-3">
-          <span className="min-w-0 truncate">{t("todos.decisions_failed", { error: failed })}</span>
-          <Button tone="quiet" className="shrink-0 whitespace-nowrap px-2 py-1 text-[12px]" onClick={() => void load()}>
-            {t("todos.retry")}
-          </Button>
-        </div>
+        <ErrorNotice compact role="alert" className="mt-2" message={t("todos.decisions_failed", { error: failed })}
+          actions={<Button size="sm" onClick={() => void load()}>{t("todos.retry")}</Button>} />
       ) : folded || !shown.length ? null : (
         <div className="mt-1 grid gap-2">
           {(["owner", "supervisor"] as const).map((actor) => {

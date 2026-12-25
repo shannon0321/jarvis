@@ -140,7 +140,7 @@ export function PRCard({ s, pr, onOpen, onCreate }: { s: GitStatus; pr: GitPRSta
 }
 
 function stateTone(p: GitPR): string {
-  return p.state === "MERGED" ? "text-accent" : p.state === "CLOSED" ? "text-red" : p.draft ? "text-ink-3" : "text-green";
+  return p.state === "MERGED" ? "text-ai" : p.state === "CLOSED" ? "text-red" : p.draft ? "text-ink-3" : "text-green";
 }
 
 /** gh's review decision in words (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED); one it adds later as it is. */
@@ -152,7 +152,7 @@ function reviewText(review: string): string {
 
 function StateChip({ pr }: { pr: GitPR }) {
   const key = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.draft ? "draft" : "open";
-  const tone = { merged: "bg-accent-tint text-accent-ink", closed: "bg-red-tint text-red", draft: "bg-field text-ink-2", open: "bg-green-tint text-green" }[key];
+  const tone = { merged: "bg-ai-tint text-ai", closed: "bg-red-tint text-red", draft: "bg-field text-ink-2", open: "bg-green-tint text-green" }[key];
   return <span className={cx("inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[11px] font-medium whitespace-nowrap", tone)}>{t(`session-gitpr.state_${key}`)}</span>;
 }
 
@@ -223,7 +223,7 @@ export function PRView({ s, pr, mid, sid, onBack }: { s: GitStatus; pr: GitPRSta
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3">
                 <StateChip pr={p} />
                 {p.review && <span className="whitespace-nowrap">· {reviewText(p.review)}</span>}
-                {p.auto_merge && p.state === "OPEN" && <span className="whitespace-nowrap text-accent-ink">· {t("session-gitpr.auto_on")}</span>}
+                {p.auto_merge && p.state === "OPEN" && <span className="whitespace-nowrap">· {t("session-gitpr.auto_on")}</span>}
               </div>
             </div>
             {p.checks.length > 0 && (

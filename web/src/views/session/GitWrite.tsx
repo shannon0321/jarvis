@@ -113,7 +113,7 @@ export function StageBox({ f, writer }: { f: GitFile; writer: GitWriter }) {
         void writer.run(`stage:${f.path}`, "stage", { paths: [f.path], unstage: state === "all" });
       }}
       className={cx(
-        "flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors disabled:opacity-50",
+        "touch-hit flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors disabled:opacity-50",
         state === "none" ? "border-ink-3 bg-surface hover:border-accent" : "border-accent bg-accent text-white",
       )}
     >
@@ -130,7 +130,7 @@ export function StageAll({ s, writer }: { s: GitStatus; writer: GitWriter }) {
       type="button"
       disabled={writer.busy !== null}
       onClick={() => void writer.run("stage:all", "stage", { paths: s.files.map((f) => f.path), unstage: all })}
-      className="text-[12px] font-medium whitespace-nowrap text-accent-ink hover:underline disabled:text-ink-3"
+      className="touch-hit text-[12px] font-medium whitespace-nowrap text-accent-ink hover:underline disabled:text-ink-3"
     >
       {all ? t("session-gitwrite.unstage_all") : t("session-gitwrite.stage_all")}
     </button>
@@ -280,9 +280,9 @@ export function BranchesView({ base, cwd, s, writer, onBack }: { base: string; c
                 onClick={() => pick(b.remote ? b.name.slice(b.name.indexOf("/") + 1) : b.name, false)}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-ring-inset transition-colors enabled:hover:bg-hover"
               >
-                <Icon name="branch" size={14} className={cx("shrink-0", b.current ? "text-accent" : "text-ink-3")} />
+                <Icon name="branch" size={14} className={cx("shrink-0", b.current ? "text-ink" : "text-ink-3")} />
                 <span className="min-w-0 flex-1">
-                  <span className={cx("block truncate text-[13px] font-medium", b.current ? "text-accent-ink" : "text-ink")}>{b.name}</span>
+                  <span className="block truncate text-[13px] font-medium text-ink">{b.name}</span>
                   <span className="block truncate text-[11.5px] text-ink-3">
                     {b.subject} · {ago(b.date)}
                   </span>
@@ -352,7 +352,7 @@ export function StashesView({ s, writer, onBack }: { s: GitStatus; writer: GitWr
             className="block h-9 w-full rounded-control bg-field px-3 text-[13px] text-ink placeholder:text-ink-3 focus-ring"
           />
           <div className="mt-2 flex items-center gap-2">
-            <label className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-ink-2">
+            <label className="touch-hit flex min-w-0 flex-1 items-center gap-2 text-[12px] text-ink-2">
               <input type="checkbox" checked={untracked} onChange={(e) => setUntracked(e.target.checked)} className="accent-(--color-accent)" />
               <span className="truncate">{t("session-gitwrite.stash_untracked")}</span>
             </label>

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { t } from "../../i18n";
 import type { MachineFileEntry } from "../../lib/machine-files-api";
 import { cx, IconButton, Loading } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { entryKindLabel, formatMtime, formatSize, sensitiveReasonLabel } from "./file-browser-labels";
 import { isNavigableDir } from "./file-browser-model";
@@ -43,16 +44,10 @@ export function FileBrowserDirectory({
       </div>
 
       {dir?.truncated && (
-        <p className="border-b border-line bg-orange-tint px-3 py-1.5 text-xs text-ink">
-          {t("machines-files.entries_truncated", { shown: dir.entries.length, total: dir.total })}
-        </p>
+        <Notice tone="attention" compact className="mx-3 my-2" message={t("machines-files.entries_truncated", { shown: dir.entries.length, total: dir.total })} />
       )}
 
-      {dirError && (
-        <p role="alert" className="m-3 rounded-control bg-red-tint px-3 py-2 text-xs text-red" data-testid="dir-error">
-          {dirError}
-        </p>
-      )}
+      {dirError && <Notice tone="danger" compact role="alert" className="m-3" data-testid="dir-error" message={dirError} />}
 
       {loadingDir && !dir ? (
         <div className="flex h-48 items-center justify-center">
@@ -90,7 +85,7 @@ export function FileBrowserDirectory({
                   <Icon
                     name={entry.symlink ? "link" : dirLike ? "folder" : "file"}
                     size={14}
-                    className={cx("shrink-0", dirLike ? "text-accent-ink" : "text-ink-3")}
+                    className={cx("shrink-0", dirLike ? "text-ink-2" : "text-ink-3")}
                   />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">

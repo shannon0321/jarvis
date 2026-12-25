@@ -112,9 +112,9 @@ export function Empty({ icon, title, detail, action }: { icon: IconName; title: 
 
 const KIND_ICON: Record<ReturnType<typeof glyphOf>, IconName> = { image: "image", doc: "read", pdf: "read", data: "braces", sheet: "sheet", code: "code", file: "file" };
 
-/** The icon of a name in a listing: folders filled in the accent, files by their kind. */
+/** The icon of a name in a listing: a folder as in the sidebar, an outline, files by their kind. */
 export function FileGlyph({ name, dir, size = 16 }: { name: string; dir?: boolean; size?: number }) {
-  if (dir) return <Icon name="folder" size={size} className="shrink-0 text-accent" style={{ fill: "color-mix(in srgb, currentColor 18%, transparent)" }} />;
+  if (dir) return <Icon name="folder" size={size} className="shrink-0 text-ink-2" />;
   return <Icon name={KIND_ICON[glyphOf(name)]} size={size} className="shrink-0 text-ink-3" />;
 }
 

@@ -438,7 +438,7 @@ function PathBar({ shown, home, session, writable, history, onBack, onForward, g
                 )}
               >
                 {s.home ? <Icon name="home" size={13} /> : s.title}
-                {session === s.path && <span className="rounded-full bg-accent-tint px-1.5 text-xs font-medium text-accent-ink">{t("files-nav.session")}</span>}
+                {session === s.path && <span className="rounded-full bg-field px-1.5 text-xs font-medium text-ink-2">{t("files-nav.session")}</span>}
               </button>
             </span>
           );

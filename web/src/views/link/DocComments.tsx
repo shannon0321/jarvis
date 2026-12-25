@@ -206,7 +206,7 @@ function ThreadCard({ thread, writes, replying, resolving, onReply, onResolve }:
   return (
     <article
       aria-label={thread.whole ? t("link-doccomments.whole") : t("link-doccomments.thread_label", { quote: thread.quote })}
-      className={cx("rounded-card bg-surface p-3 shadow-raised transition-shadow duration-200", replying && "ring-2 ring-accent")}
+      className={cx("rounded-card bg-surface p-3 shadow-card transition-shadow duration-200", replying && "ring-2 ring-accent")}
     >
       {thread.whole || !thread.quote ? (
         <div className="mb-2 inline-flex items-center gap-1 rounded-chip bg-field px-1.5 py-0.5 text-[11px] font-medium text-ink-3">
