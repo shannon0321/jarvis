@@ -121,6 +121,8 @@ func (e edit) change() (knowledge.BodyEdit, error) {
 	switch {
 	case e.Old != nil && *e.Old != "" && e.New != nil && e.Section == nil && e.Append == nil && e.Text == nil:
 		return knowledge.BodyEdit{Replace: *e.Old, With: *e.New}, nil
+	case e.Old == nil && e.New == nil && e.Section != nil && *e.Section != "" && e.Append != nil && e.Text == nil && strings.TrimSpace(*e.Append) != "":
+		return knowledge.BodyEdit{AddSection: *e.Section, Body: *e.Append}, nil
 	case e.Old == nil && e.New == nil && e.Text != nil:
 		if e.Section != nil && *e.Section != "" && e.Append == nil {
 			if strings.TrimSpace(*e.Text) == "" {
@@ -132,7 +134,7 @@ func (e edit) change() (knowledge.BodyEdit, error) {
 			return knowledge.BodyEdit{AddSection: *e.Append, Body: *e.Text}, nil
 		}
 	}
-	return knowledge.BodyEdit{}, errors.New("use exactly one edit pair: old/new, section/text or append/text")
+	return knowledge.BodyEdit{}, errors.New("use exactly one edit pair: old/new, section/text, section/append or append/text")
 }
 
 // Call runs one knowledge tool and records its lock timings and outcome.
@@ -195,7 +197,7 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 			doc.Cursor = cursor(key, strconv.Itoa(end))
 		}
 		if start > 0 {
-			doc.Outline, doc.Summary = "", ""
+			doc.Check, doc.Outline, doc.Summary = "", "", ""
 		}
 		return doc, nil
 	case "knowledge_scan":
@@ -226,16 +228,16 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 	// no longer offer one; a session that was given the older declaration may still ask for it.
 	case "knowledge_patch":
 		a, err := decode[struct {
-			Ref, Summary   string
-			Edits          []edit
-			Verify, Topics []string
-			Preview        bool
+			Ref, Summary, Dispute string
+			Edits                 []edit
+			Verify, Topics        []string
+			Preview               bool
 			ruleArgs
 		}](args)
 		if err != nil {
 			return nil, err
 		}
-		patch := knowledge.PagePatch{Summary: a.Summary, Topics: a.Topics, Verify: a.Verify, Preview: a.Preview}
+		patch := knowledge.PagePatch{Summary: a.Summary, Topics: a.Topics, Verify: a.Verify, Dispute: a.Dispute, Preview: a.Preview}
 		for _, entry := range a.Edits {
 			change, err := entry.change()
 			if err != nil {
@@ -334,6 +336,11 @@ func modelView(result any) any {
 // Text includes the retained commit when publication fails.
 func (s *Server) Text(ctx context.Context, name string, args json.RawMessage) (string, bool) {
 	v, err := s.Call(ctx, name, args)
+	return FormatResult(v, err)
+}
+
+// FormatResult formats a Call return value for a model caller, keeping a retained commit on publish error.
+func FormatResult(v any, err error) (string, bool) {
 	return resultText(v, err)
 }
 

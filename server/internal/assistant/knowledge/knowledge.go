@@ -5,7 +5,6 @@ package knowledge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -57,6 +56,7 @@ type Domain struct {
 	heard map[string]*heard            // what each conversation and Agent was told of the rules, as sessions keeps it
 	lost  map[string]int               // how often each one's context was lost since the manager started
 	shown map[string]map[string]string // the rules listed to each main conversation in its context: page → sentence
+	debt  map[string]*sessionDebt      // per-session knowledge debt for one-line completion nudges
 }
 
 func New(d Dependencies) *Domain {
@@ -73,7 +73,7 @@ func New(d Dependencies) *Domain {
 		d.Logf = func(string, ...any) {}
 	}
 	return &Domain{store: d.Store, httpEnabled: d.HTTP, records: d.Records, lines: d.Lines, memory: d.Memory, lang: d.Lang, now: d.Now, logf: d.Logf,
-		heard: map[string]*heard{}, lost: map[string]int{}, shown: map[string]map[string]string{}}
+		heard: map[string]*heard{}, lost: map[string]int{}, shown: map[string]map[string]string{}, debt: map[string]*sessionDebt{}}
 }
 
 func (d *Domain) HTTPEnabled() bool { return d != nil && d.httpEnabled }
@@ -91,18 +91,6 @@ func (d *Domain) Owner(identity string) *knowledgemcp.Server {
 		s.Owned(proof{d})
 	}
 	return s
-}
-
-// Opened records that a session's knowledge_read with args opened a page.
-func (d *Domain) Opened(ctx context.Context, machine, session string, args json.RawMessage) {
-	var a struct{ Ref string }
-	if d.memory == nil || session == "" || json.Unmarshal(args, &a) != nil {
-		return
-	}
-	page, _, _ := strings.Cut(a.Ref, "@")
-	if err := d.memory.PutKnowledgeRead(context.WithoutCancel(ctx), machine, session, page, d.now()); err != nil {
-		d.logf("knowledge: record a read: %v", err)
-	}
 }
 
 // OwnerTyped keeps what the owner typed to the main conversation from the app, which a rule's quote is looked for in.

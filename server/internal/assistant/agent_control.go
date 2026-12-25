@@ -832,6 +832,15 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			text += "\n\n" + prompts.RenderReportDecisions(recorded)
 		}
 	}
+	if a.Kind == upReportDone {
+		defer func() {
+			if err == nil {
+				if nudge := s.knowledge.DebtNudge(s.canonical(machine), session); nudge != "" {
+					res += "\n" + nudge
+				}
+			}
+		}()
+	}
 	if a.Kind == upReportDone || a.Kind == upReportBlocked {
 		origin, h, waiting, herr := s.handoffAnswered(ctx, machine, session, a.Text, a.Evidence)
 		if herr != nil {

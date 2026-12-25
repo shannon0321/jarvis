@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
 
 type Finding struct {
-	Code string `json:"code"`
-	Path string `json:"path,omitempty"`
+	Code   string `json:"code"`
+	Path   string `json:"path,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type Completion struct {
@@ -62,6 +65,7 @@ func (e *Engine) Doctor(ctx context.Context, scopes []string) (DoctorReport, err
 		ids := map[string]bool{}
 		aliases := map[string]string{}
 		seen := map[string]bool{}
+		bodies := map[string]string{}
 		now := e.now()
 		if changes, err := rebuildPlan(root, pages); err != nil {
 			report.Errors = append(report.Errors, Finding{Code: "registry_invalid"})
@@ -102,7 +106,47 @@ func (e *Engine) Doctor(ctx context.Context, scopes []string) (DoctorReport, err
 			if len(raw) > pageLimit {
 				report.Errors = append(report.Errors, Finding{Code: "document_too_large", Path: p.Path})
 			}
+			if m.Status == "current" {
+				_, body, _, _ := splitFrontmatter(string(raw))
+				bodies[p.Path] = body
+			}
 			report.Warnings = append(report.Warnings, pageWarnings(p, now)...)
+			if m.Status == "current" && len(m.Disputed) > 0 {
+				report.Warnings = append(report.Warnings, Finding{Code: "disputed", Path: p.Path, Detail: strings.Join(m.Disputed, "; ")})
+			}
+		}
+		if ns := e.newNameSession(pages, true, true); ns != nil {
+			var candidates []Page
+			for _, p := range pages {
+				if strings.HasPrefix(p.Path, "knowledge/") && p.Metadata.Status == "current" && p.Metadata.EntityType != "incident" {
+					candidates = append(candidates, p)
+				}
+			}
+			results := make([]NameCheck, len(candidates))
+			sem := make(chan struct{}, min(8, max(1, runtime.NumCPU())))
+			var wg sync.WaitGroup
+			for i, p := range candidates {
+				if ctx.Err() != nil {
+					break
+				}
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(idx int, page Page) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					results[idx] = ns.checkPage(ctx, page, bodies[page.Path])
+				}(i, p)
+			}
+			wg.Wait()
+			for i, nc := range results {
+				if nc.Checked && len(nc.Missing) > 0 {
+					report.Warnings = append(report.Warnings, Finding{
+						Code:   "missing_names",
+						Path:   candidates[i].Path,
+						Detail: fmt.Sprintf("%s: %s", nc.Repo, strings.Join(nc.Missing, ", ")),
+					})
+				}
+			}
 		}
 		for _, p := range pages {
 			if !strings.HasPrefix(p.Path, "knowledge/") {
@@ -146,7 +190,13 @@ func (e *Engine) Doctor(ctx context.Context, scopes []string) (DoctorReport, err
 		report.Completion.Complete = len(report.Errors) == 0 && len(report.Completion.ScopedWarnings) == 0
 		return nil
 	})
-	report.Summary = map[string]int{"errors": len(report.Errors), "warnings": len(report.Warnings)}
+	missingNames := 0
+	for _, issue := range report.Warnings {
+		if issue.Code == "missing_names" {
+			missingNames++
+		}
+	}
+	report.Summary = map[string]int{"errors": len(report.Errors), "warnings": len(report.Warnings), "missing_names": missingNames}
 	return report, err
 }
 
@@ -179,7 +229,7 @@ func pageWarnings(p Page, now time.Time) []Finding {
 		if m.EntityType != "index" && !hasEvidence(p.Sections) {
 			warnings = append(warnings, Finding{Code: "missing_evidence", Path: p.Path})
 		}
-		if freshness(m, now) {
+		if freshness(p, now) {
 			warnings = append(warnings, Finding{Code: "stale", Path: p.Path})
 		}
 	}

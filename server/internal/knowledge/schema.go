@@ -13,6 +13,18 @@ const (
 	pageLimit            = 60000
 	aliasLimit           = 40
 	defaultFreshnessDays = 90
+	liveVerifyDays       = 7
+)
+
+// FreshnessTier classifies how a page is kept fresh from its existing metadata and body.
+type FreshnessTier string
+
+const (
+	TierOwner    FreshnessTier = "owner"    // rule or user_confirmed-only: never time-based
+	TierIncident FreshnessTier = "incident" // past incident record: never expires
+	TierCode     FreshnessTier = "code"     // cites file paths and code names: verified by name presence
+	TierLive     FreshnessTier = "live"     // live_test or command evidence: verify live when >7d
+	TierDate     FreshnessTier = "date"     // docs, people, or code pages without names: date window
 )
 
 type EntityKind struct {
@@ -123,10 +135,54 @@ func Schema() map[string]any {
 	}
 }
 
-func freshness(m Metadata, now time.Time) bool {
+func onlySource(sources []string, want string) bool {
+	if len(sources) == 0 {
+		return false
+	}
+	for _, s := range sources {
+		if s != want {
+			return false
+		}
+	}
+	return true
+}
+
+func freshnessTier(p Page) FreshnessTier {
+	m := p.Metadata
+	if m.Rule != "" || onlySource(m.Source, ownerKind) {
+		return TierOwner
+	}
+	if m.EntityType == "incident" {
+		return TierIncident
+	}
+	if hasCodeReferences(p) {
+		return TierCode
+	}
+	if slices.Contains(m.Source, "live_test") || slices.Contains(m.Source, "command") {
+		return TierLive
+	}
+	return TierDate
+}
+
+// liveNeedsVerify reports whether a live_test/command page is older than liveVerifyDays and should
+// carry a verify-live reminder on read.
+func liveNeedsVerify(m Metadata, now time.Time) bool {
+	if m.Status != "current" || m.EntityType == "incident" || m.Rule != "" || m.LastConfirmed == "" {
+		return false
+	}
+	if !slices.Contains(m.Source, "live_test") && !slices.Contains(m.Source, "command") {
+		return false
+	}
+	confirmed, err := time.Parse(time.DateOnly, m.LastConfirmed)
+	return err == nil && now.UTC().Truncate(24*time.Hour).After(confirmed.AddDate(0, 0, liveVerifyDays))
+}
+
+func freshness(p Page, now time.Time) bool {
+	m := p.Metadata
 	limit := freshnessDays(m.EntityType)
-	// The owner's rules have no clock: they hold until the owner says otherwise (rules.go).
-	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 || m.Rule != "" {
+	// Only TierDate pages use the date clock: owner words/rules never time-expire, incidents never
+	// expire, code pages use identifier presence, and live_test/command pages warn on read (>7d).
+	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 || freshnessTier(p) != TierDate {
 		return false
 	}
 	confirmed, err := time.Parse(time.DateOnly, m.LastConfirmed)

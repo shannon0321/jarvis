@@ -71,7 +71,7 @@ func TestKnowledgeHTTPExposureAndCatalog(t *testing.T) {
 		t.Fatal("incomplete catalog")
 	}
 	for i, tool := range got.Result.Tools {
-		if tool.Name != prompts.KnowledgeTools[i] || len(tool.InputSchema.Properties) > 5 || len(tool.InputSchema.Required) < 1 || len(tool.InputSchema.Required) > 2 {
+		if tool.Name != prompts.KnowledgeTools[i] || len(tool.InputSchema.Properties) > 6 || len(tool.InputSchema.Required) < 1 || len(tool.InputSchema.Required) > 2 {
 			t.Fatalf("invalid schema for %s", tool.Name)
 		}
 	}

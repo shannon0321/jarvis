@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/knowledgemcp"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
@@ -273,19 +275,63 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 	}
 }
 
-// knowledgeTool answers a session's knowledge tools: only the main conversation writes the owner's rules, and the
-// pages a session opens are recorded.
+// knowledgeTool answers a session's knowledge tools: only the main conversation writes the owner's rules,
+// reads and knowledge debt are tracked per session, and disputes on standing rule pages route up via supervision.
 func (s *Service) knowledgeTool(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
 	identity := call.MachineID + "\x00" + call.SessionID
 	server := s.knowledge.Session(identity)
 	if call.Role == string(sessioncap.Main) {
 		server = s.knowledge.Owner(identity)
 	}
-	text, failed := server.Text(ctx, name, args)
-	if name == "knowledge_read" && !failed {
-		s.knowledge.Opened(ctx, s.canonical(call.MachineID), call.SessionID, args)
+	v, callErr := server.Call(ctx, name, args)
+	text, failed := knowledgemcp.FormatResult(v, callErr)
+	canonMachine := s.canonical(call.MachineID)
+	switch name {
+	case "knowledge_read":
+		if doc, ok := v.(engine.Document); ok && !failed {
+			s.knowledge.NoteRead(ctx, canonMachine, call.SessionID, doc.Ref, doc.NeedsUpdate)
+		}
+	case "knowledge_search":
+		if res, ok := v.(engine.Results); ok && !failed && res.TopHit == nil {
+			s.knowledge.NoteEmptySearch(canonMachine, call.SessionID)
+		}
+	case "knowledge_patch":
+		if change, ok := v.(engine.ChangeResult); ok && change.Commit != "" {
+			s.knowledge.NoteFixed(canonMachine, call.SessionID, change.Ref)
+			if change.DisputedRule != nil && call.Role != string(sessioncap.Main) {
+				s.reportRuleDispute(ctx, call, *change.DisputedRule)
+			}
+		}
+	case "knowledge_create":
+		if change, ok := v.(engine.ChangeResult); ok && change.Commit != "" {
+			s.knowledge.NoteCreated(canonMachine, call.SessionID)
+		}
 	}
 	return proto.TextResult(text, failed), nil
+}
+
+// reportRuleDispute escalates a dispute recorded on a standing rule page through supervision -> Main.
+func (s *Service) reportRuleDispute(ctx context.Context, call toolreg.CallContext, d engine.RuleDispute) {
+	if call.SessionID == "" {
+		return
+	}
+	payload := map[string]any{
+		"kind":     upReportQuestion,
+		"text":     fmt.Sprintf("Rule disputed (%s): %q — %s. Only the owner may change a standing rule; escalate to Main for the owner's decision.", d.Page, d.Rule, d.Note),
+		"evidence": []string{d.Page},
+	}
+	if s.isLeaderSession(call.MachineID, call.SessionID) {
+		if seat, _, ok := s.leaderTask(ctx, call.MachineID, call.SessionID); ok {
+			payload["todo_id"] = seat.ID
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	if _, err := s.reportToSupervisor(ctx, call.MachineID, call.SessionID, raw, time.Now()); err != nil && !errors.Is(err, errNoSupervisor) {
+		s.logf("knowledge: route rule dispute on %s: %v", d.Page, err)
+	}
 }
 
 // ownerRecords are the owner's answers to cards, which a rule's quote may name, and their About me.

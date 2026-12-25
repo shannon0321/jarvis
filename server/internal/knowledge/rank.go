@@ -434,7 +434,7 @@ func (p preparedSearch) chunkScore(c searchChunk, q rankQuery, kind string, doma
 		Hit: Hit{Path: c.page.Path, Title: m.Title, Heading: section.Heading, LineStart: section.Start, LineEnd: section.End,
 			Domain: m.Domain, Summary: m.Summary, Snippet: snippet(text, offset, 520), Confidence: confidence, MatchType: match,
 			EntityType: m.EntityType, Role: m.Role, LastConfirmed: m.LastConfirmed, Source: m.Source,
-			Status: status, SupersededBy: m.SupersededBy, Stale: freshness(m, now), Reasons: reasons}}
+			Status: status, SupersededBy: m.SupersededBy, Stale: freshness(c.page, now), Disputed: len(m.Disputed), Reasons: reasons}}
 }
 
 func (p preparedSearch) selectHits(q rankQuery, opts SearchOptions, domains []string, tier string, exact map[string]string, boost map[string]float64, now time.Time) []ScoredHit {

@@ -562,3 +562,154 @@ func TestMainNonRuleWritesEmitMemoryFeedAndServePage(t *testing.T) {
 		t.Errorf("missing ref: status %d, want 404", mw.Code)
 	}
 }
+
+func TestRuleDisputePreservesRuleTextAndSurfacesToSupervisor(t *testing.T) {
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	gitRemotes(f, nil)
+	raw := mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
+		{"title": "Review rule", "prompt": "Check simplicity rule.", "machine": "box", "cwd": "/work", "done_when": []string{"Checked"}}}})
+	if _, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", raw); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the start", func() bool {
+		td := onlyTodo(s)
+		return len(td.Agents) == 1 && td.Agents[0].SessionID != ""
+	})
+	workerID := onlyTodo(s).Agents[0].SessionID
+
+	const rulePath = "knowledge/entities/decisions/simplicity-first.md"
+	read := s.mcpCall(t.Context(), "box", workerID, "knowledge_read", mustMarshalJSON(t, map[string]any{"ref": rulePath}), false)
+	if read.IsError {
+		t.Fatalf("read rule: %s", resultText(read))
+	}
+	var doc engine.Document
+	if err := json.Unmarshal([]byte(resultText(read)), &doc); err != nil || !strings.Contains(doc.Check, "The owner's rule, in force") {
+		t.Fatalf("rule check = %+v, err=%v", doc, err)
+	}
+
+	// Worker disputes the rule without mutating its text; dispute routes up to supervisor (Main).
+	disputed := s.mcpCall(t.Context(), "box", workerID, "knowledge_patch", mustMarshalJSON(t, map[string]any{
+		"ref":     doc.Ref,
+		"dispute": "Conflicts with legacy migration constraint",
+	}), false)
+	if disputed.IsError {
+		t.Fatalf("dispute rule: %s", resultText(disputed))
+	}
+	rules, err := store.Rules(t.Context())
+	if err != nil || len(rules) != 1 || rules[0].Text != "Delete before you add." || len(rules[0].Disputed) != 1 ||
+		!strings.Contains(rules[0].Disputed[0], "Conflicts with legacy migration constraint") {
+		t.Fatalf("rules after dispute = %+v, err=%v", rules, err)
+	}
+	items, _, err := s.feed(t.Context(), "conv1", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundReport := false
+	for _, it := range items {
+		if it.Kind == feedReport && strings.Contains(string(it.Body), "Rule disputed") && strings.Contains(string(it.Body), "Conflicts with legacy migration constraint") {
+			foundReport = true
+			break
+		}
+	}
+	if !foundReport {
+		t.Fatalf("expected rule dispute surfaced to supervisor feed, got %+v", items)
+	}
+}
+
+func TestCompletionDebtNudgeFiresOnceOnlyWhenStaleOrEmptySearch(t *testing.T) {
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
+	store := rulesKnowledge(t, s)
+	today := time.Now().UTC().Format(time.DateOnly)
+	if _, err := store.Create(t.Context(), engine.Article{
+		Domain:    "tooling",
+		Kind:      "runbook",
+		Markdown:  "# Pump guide\n\n\u6cf5\u6307\u5357 Pump guide.\n\n## Valve\nCheck it.\n\n## Evidence\n- " + today + " test Checked.\n",
+		Questions: []string{"\u6cf5\u6307\u5357", "Pump guide"},
+	}, "test/seed"); err != nil {
+		t.Fatal(err)
+	}
+	const guidePath = "knowledge/entities/runbooks/pump-guide.md"
+	doc, err := store.Document(t.Context(), guidePath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Patch(t.Context(), doc.Ref, engine.PagePatch{Dispute: "Valve size changed"}, "test/seed"); err != nil {
+		t.Fatal(err)
+	}
+
+	gitRemotes(f, nil)
+	startWorker := func(title string) string {
+		t.Helper()
+		raw := mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
+			{"title": title, "prompt": title, "machine": "box", "cwd": "/work", "done_when": []string{"Done"}}}})
+		if _, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", raw); err != nil {
+			t.Fatal(err)
+		}
+		var sid string
+		waitFor(t, "start "+title, func() bool {
+			for _, td := range s.openTodos(t.Context(), nil) {
+				if td.Title == title && len(td.Agents) > 0 && td.Agents[0].SessionID != "" {
+					sid = td.Agents[0].SessionID
+					return true
+				}
+			}
+			return false
+		})
+		return sid
+	}
+
+	doneReport := mustMarshalJSON(t, map[string]any{"kind": "done", "text": "Finished work."})
+
+	// 1. Worker reads disputed page without fixing it -> nudged once on done.
+	w1 := startWorker("Worker stale")
+	if res := s.mcpCall(t.Context(), "box", w1, "knowledge_read", mustMarshalJSON(t, map[string]any{"ref": guidePath}), false); res.IsError {
+		t.Fatalf("w1 read: %s", resultText(res))
+	}
+	reply1, err := s.reportToSupervisor(t.Context(), "box", w1, doneReport, time.Now())
+	if err != nil || !strings.Contains(reply1, "Knowledge note: you read a stale or disputed page without updating it") {
+		t.Fatalf("w1 first done = %q, err=%v", reply1, err)
+	}
+	reply1b, err := s.reportToSupervisor(t.Context(), "box", w1, doneReport, time.Now())
+	if err != nil || strings.Contains(reply1b, "Knowledge note:") {
+		t.Fatalf("w1 second done repeated nudge: %q, err=%v", reply1b, err)
+	}
+
+	// 2. Worker hits empty search -> nudged once on done.
+	w2 := startWorker("Worker empty search")
+	if res := s.mcpCall(t.Context(), "box", w2, "knowledge_search", mustMarshalJSON(t, map[string]any{"query": "zzzzunfindableidentifier"}), false); res.IsError {
+		t.Fatalf("w2 search: %s", resultText(res))
+	}
+	reply2, err := s.reportToSupervisor(t.Context(), "box", w2, doneReport, time.Now())
+	if err != nil || !strings.Contains(reply2, "Knowledge note: an earlier knowledge_search found nothing") {
+		t.Fatalf("w2 done = %q, err=%v", reply2, err)
+	}
+
+	// 3. Worker reads disputed page and patches it with new evidence -> zero nudge.
+	w3 := startWorker("Worker fixes page")
+	r3 := s.mcpCall(t.Context(), "box", w3, "knowledge_read", mustMarshalJSON(t, map[string]any{"ref": guidePath}), false)
+	var d3 engine.Document
+	if r3.IsError || json.Unmarshal([]byte(resultText(r3)), &d3) != nil {
+		t.Fatalf("w3 read: %s", resultText(r3))
+	}
+	if p3 := s.mcpCall(t.Context(), "box", w3, "knowledge_patch", mustMarshalJSON(t, map[string]any{
+		"ref":   d3.Ref,
+		"edits": []map[string]string{{"section": "Evidence", "append": "- " + today + " code Verified new valve size."}},
+	}), false); p3.IsError {
+		t.Fatalf("w3 patch: %s", resultText(p3))
+	}
+	reply3, err := s.reportToSupervisor(t.Context(), "box", w3, doneReport, time.Now())
+	if err != nil || strings.Contains(reply3, "Knowledge note:") {
+		t.Fatalf("w3 fixed page still got nudge: %q, err=%v", reply3, err)
+	}
+
+	// 4. Worker with no debt -> zero tokens.
+	w4 := startWorker("Worker clean")
+	reply4, err := s.reportToSupervisor(t.Context(), "box", w4, doneReport, time.Now())
+	if err != nil || strings.Contains(reply4, "Knowledge note:") {
+		t.Fatalf("w4 clean worker got nudge: %q, err=%v", reply4, err)
+	}
+}

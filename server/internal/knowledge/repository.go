@@ -44,6 +44,8 @@ type Status struct {
 
 type Git func(ctx context.Context, dir string, args ...string) (string, error)
 
+type gitWithInput func(ctx context.Context, dir, stdin string, args ...string) (string, error)
+
 type Options struct {
 	StateDir string
 	Now      func() time.Time
@@ -54,12 +56,16 @@ type Engine struct {
 	cacheMu sync.Mutex
 	cached  searchSnapshot
 	// access admits one writer at a time in this process. Readers never take it.
-	access *semaphore.Weighted
-	state  string
-	now    func() time.Time
-	run    Git
+	access   *semaphore.Weighted
+	state    string
+	now      func() time.Time
+	run      Git
+	runInput gitWithInput
 	// budget bounds one write, and patience the part of it spent waiting for other writers.
 	budget, patience time.Duration
+	nameTimeout      time.Duration
+	checkoutMu       sync.Mutex
+	checkouts        checkoutCache
 	observe          func(event, detail string) // set by tests
 }
 
@@ -67,10 +73,12 @@ func New(opts Options) *Engine {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	var runInput gitWithInput
 	if opts.Git == nil {
 		opts.Git = runGit
+		runInput = runGitInput
 	}
-	return &Engine{access: semaphore.NewWeighted(1), state: opts.StateDir, now: opts.Now, run: opts.Git,
+	return &Engine{access: semaphore.NewWeighted(1), state: opts.StateDir, now: opts.Now, run: opts.Git, runInput: runInput,
 		budget: writeBudget, patience: lockBudget}
 }
 

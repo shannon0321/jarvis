@@ -472,7 +472,11 @@ func (a application) doctor(ctx context.Context, args []string) error {
 			warnings = report.Warnings
 		}
 		for _, issue := range warnings {
-			fmt.Fprintln(a.out, "warning", issue.Code, issue.Path)
+			if issue.Detail != "" {
+				fmt.Fprintln(a.out, "warning", issue.Code, issue.Path, "-", issue.Detail)
+			} else {
+				fmt.Fprintln(a.out, "warning", issue.Code, issue.Path)
+			}
 		}
 		if len(scopes) > 0 && report.Completion.Complete {
 			fmt.Fprintln(a.out, "maintenance: complete")

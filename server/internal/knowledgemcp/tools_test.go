@@ -679,3 +679,111 @@ func TestRefusedWritesSayWhatToChange(t *testing.T) {
 		t.Fatalf("a refused write committed: %v", *commits)
 	}
 }
+
+func TestPatchSectionAppendDisputeAndHistoricalSections(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	s, _ := serverWithClock(t, func() time.Time { return now })
+
+	a := article()
+	a.Markdown = strings.Replace(a.Markdown, "## Valve\nInspect the old valve.", "## Valve\nInspect the old valve.\n\n## Historical notes\nOld procedure.\n\n## \u5df2\u53d6\u4ee3\u65b9\u6848\nLegacy flow.", 1)
+	res, err := s.Call(ctx, "knowledge_create", payload(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := res.(knowledge.ChangeResult).Ref
+
+	// Natural section + append syntax succeeds and flags historical/superseded sections in receipt hint.
+	patched, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{
+		"ref": ref,
+		"edits": []map[string]string{
+			{"section": "Valve", "append": "Check seals too."},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("section+append failed: %v", err)
+	}
+	ch := patched.(knowledge.ChangeResult)
+	if !strings.Contains(ch.Hint, "Historical notes") || !strings.Contains(ch.Hint, "\u5df2\u53d6\u4ee3\u65b9\u6848") {
+		t.Fatalf("expected historical section hint, got %q", ch.Hint)
+	}
+	ref = ch.Ref
+
+	// Trimming historical sections clears the hint.
+	trimmed, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{
+		"ref": ref,
+		"edits": []map[string]string{
+			{"section": "Historical notes", "text": ""},
+			{"section": "\u5df2\u53d6\u4ee3\u65b9\u6848", "text": ""},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("trim historical sections: %v", err)
+	}
+	if hint := trimmed.(knowledge.ChangeResult).Hint; hint != "" {
+		t.Fatalf("unexpected hint after trimming historical sections: %q", hint)
+	}
+	ref = trimmed.(knowledge.ChangeResult).Ref
+
+	// Dispute combined with edits is refused.
+	if _, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{
+		"ref":     ref,
+		"dispute": "Valve pressure changed",
+		"edits":   []map[string]string{{"old": "old valve", "new": "new valve"}},
+	})); err == nil {
+		t.Fatal("accepted dispute combined with edits")
+	}
+
+	// Standalone disputes keep at most 3 entries (rotating oldest), show count in search and check line before text on read.
+	for _, note := range []string{"first claim wrong", "second claim wrong", "third claim wrong", "fourth claim wrong"} {
+		v, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{"ref": ref, "dispute": note}))
+		if err != nil {
+			t.Fatalf("dispute %q: %v", note, err)
+		}
+		ref = v.(knowledge.ChangeResult).Ref
+	}
+	searchRes, err := s.Call(ctx, "knowledge_search", payload(map[string]string{"query": "Balloon recovery"}))
+	if err != nil || searchRes.(knowledge.Results).TopHit == nil || searchRes.(knowledge.Results).TopHit.Disputed != 3 {
+		t.Fatalf("search disputed count = %+v, err=%v", searchRes, err)
+	}
+	readJSON, failed := s.Text(ctx, "knowledge_read", payload(map[string]string{"ref": ref}))
+	if failed {
+		t.Fatalf("read disputed page: %s", readJSON)
+	}
+	if strings.Index(readJSON, `"check":`) < 0 || strings.Index(readJSON, `"check":`) > strings.Index(readJSON, `"text":`) {
+		t.Fatalf("check line must precede text in knowledge_read: %s", readJSON)
+	}
+	if strings.Contains(readJSON, "first claim wrong") || !strings.Contains(readJSON, "Disputed 2026-01-02: fourth claim wrong") {
+		t.Fatalf("disputed cap/format wrong: %s", readJSON)
+	}
+
+	// Edit without new evidence preserves disputes; edit with new valid evidence auto-clears them.
+	noEv, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{
+		"ref":   ref,
+		"edits": []map[string]string{{"old": "old valve", "new": "brass valve"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = noEv.(knowledge.ChangeResult).Ref
+	docStill, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": ref}))
+	if err != nil || !strings.Contains(docStill.(knowledge.Document).Check, "Disputed 2026-01-02: fourth claim wrong") {
+		t.Fatalf("dispute cleared without new evidence: %+v %v", docStill, err)
+	}
+
+	withEv, err := s.Call(ctx, "knowledge_patch", payload(map[string]any{
+		"ref": ref,
+		"edits": []map[string]string{
+			{"section": "Evidence", "append": "- 2026-01-02 code Verified valve replacement in code."},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = withEv.(knowledge.ChangeResult).Ref
+	docClean, err := s.Call(ctx, "knowledge_read", payload(map[string]string{"ref": ref}))
+	if err != nil || strings.Contains(docClean.(knowledge.Document).Check, "Disputed") {
+		t.Fatalf("dispute not cleared after new evidence: %+v %v", docClean, err)
+	}
+}

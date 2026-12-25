@@ -1,4 +1,4 @@
-Update an existing page atomically. Each edit replaces unique old text with new, sets a section to text (empty removes it), or appends text under a heading, new or not. Replace what stopped being true instead of adding to it. Refresh the ref after a conflict. Never store credentials or task logs. If the outcome is unclear, read the page before retrying.
+Update a page atomically. Edits replace unique old text with new, set a section (empty removes it), or append under a heading (section+append or append+text). Replace what stopped being true. Use dispute alone to flag a wrong claim without editing. Refresh ref on conflict; never store credentials or task logs.
 
 ```json
 {
@@ -49,6 +49,10 @@ Update an existing page atomically. Each edit replaces unique old text with new,
         "type": "string"
       },
       "description": "Additional search terms."
+    },
+    "dispute": {
+      "type": "string",
+      "description": "Flag a wrong claim without editing."
     }
   },
   "required": [

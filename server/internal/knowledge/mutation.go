@@ -39,10 +39,18 @@ type Change struct {
 	AllowSectionDrop bool
 	Clear            []string
 	Edits            []BodyEdit
+	Dispute          string
 	NoPublish        bool
 	DryRun           bool
 	rule             *RuleWrite // the owner's rule this change writes
 	owner            bool       // may change a rule
+}
+
+// RuleDispute is a dispute raised against a standing rule page, surfaced through supervision -> Main.
+type RuleDispute struct {
+	Page string
+	Rule string
+	Note string
 }
 
 type ChangeResult struct {
@@ -64,8 +72,10 @@ type ChangeResult struct {
 	// Rule is what a rule write did, for the owner to be told of.
 	Rule *RuleChange `json:"-"`
 	// Memory is what a non-rule create or patch wrote, for the main conversation feed.
-	Memory  *MemoryChange `json:"-"`
-	message string        // the commit's message, when planning found one that says better what the write is
+	Memory *MemoryChange `json:"-"`
+	// DisputedRule is set when a dispute was recorded on a standing rule page.
+	DisputedRule *RuleDispute `json:"-"`
+	message      string       // the commit's message, when planning found one that says better what the write is
 }
 
 type RecallResult struct {
@@ -210,12 +220,34 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 		if err := planRegistry(root, changes); err != nil {
 			return nil, err
 		}
-		if c.rule == nil && !c.DryRun {
+		if c.rule == nil && c.Dispute == "" && !c.DryRun {
 			result.Memory = describeMemory(root, r.Path, c, changes)
 		}
 		if c.source != "" && !c.DryRun {
 			name := c.Paths[0]
 			result.Ref = revision(r.Store, name, changes[name].after)
+		}
+		if c.Operation == "patch" && len(c.Paths) == 1 {
+			name := c.Paths[0]
+			if ch, ok := changes[name]; ok {
+				if c.Dispute != "" {
+					if before, parseErr := parsePage(name, string(ch.before)); parseErr == nil && before.Metadata.Rule != "" {
+						result.DisputedRule = &RuleDispute{Page: name, Rule: before.Metadata.Rule, Note: c.Dispute}
+						result.Hint = "Dispute recorded on the rule page and reported up for the owner. Only the owner changes a rule."
+					} else {
+						result.Hint = "Dispute recorded; it clears when the page is patched with new evidence."
+					}
+				} else if after, parseErr := parsePage(name, string(ch.after)); parseErr == nil && after.Metadata.EntityType != "incident" {
+					if dead := historicalSections(after.Sections); len(dead) > 0 {
+						note := "Trim historical/superseded sections (Git keeps history): " + strings.Join(dead, ", ")
+						if result.Hint == "" {
+							result.Hint = note
+						} else {
+							result.Hint += " " + note
+						}
+					}
+				}
+			}
 		}
 		return changes, nil
 	})
@@ -317,16 +349,43 @@ func editPage(p sourcePage, c Change, now time.Time) ([]byte, error) {
 			return nil, errors.New("upsert would drop an existing section")
 		}
 	case "patch":
+		if c.Dispute != "" {
+			if p.Metadata.Status != "current" {
+				return nil, errors.New("only a current page can be disputed")
+			}
+			entry := now.UTC().Format(time.DateOnly) + ": " + c.Dispute
+			if slices.Contains(p.Metadata.Disputed, entry) {
+				return nil, errors.New("mutation does not change the knowledge page")
+			}
+			c.Add = maps.Clone(c.Add)
+			if c.Add == nil {
+				c.Add = map[string][]string{}
+			}
+			c.Add["disputed"] = []string{entry}
+			if drop := len(p.Metadata.Disputed) - maxDisputes + 1; drop > 0 {
+				c.Remove = maps.Clone(c.Remove)
+				if c.Remove == nil {
+					c.Remove = map[string][]string{}
+				}
+				c.Remove["disputed"] = append(c.Remove["disputed"], p.Metadata.Disputed[:drop]...)
+			}
+			break
+		}
 		var err error
 		body, err = applyBodyEdits(body, c.Edits)
 		if err != nil {
 			return nil, err
 		}
+		afterSections := splitSections(body, 0)
 		// The evidence dates the page, as it did when the page was made.
-		if date := confirmed(splitSections(body, 0), now); header != "" && c.Set["last_confirmed"] == "" && date > p.Metadata.LastConfirmed {
+		if date := confirmed(afterSections, now); header != "" && c.Set["last_confirmed"] == "" && date > p.Metadata.LastConfirmed {
 			set := map[string]string{"last_confirmed": date}
 			maps.Copy(set, c.Set)
 			c.Set = set
+		}
+		// New verified evidence resolves open disputes automatically.
+		if len(p.Metadata.Disputed) > 0 && addedValidEvidence(p.Sections, afterSections, now) {
+			c.Clear = append(slices.Clone(c.Clear), "disputed")
 		}
 	case "retire":
 		if p.Metadata.Status != "current" || strings.TrimSpace(c.Reason) == "" {

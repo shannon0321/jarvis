@@ -377,10 +377,31 @@ func (e *Engine) readDocument(ctx context.Context, name, section string, raw, ou
 			doc.Summary = redact(p.Metadata.Summary, r.Path)
 			doc.Text = strings.TrimSpace(p.body) + "\n"
 		}
+		if err == nil && !outline {
+			nc := e.checkDocumentNames(ctx, r, p)
+			check, needsUpdate := formatCheck(p, nc, e.now())
+			doc.Check = redact(check, r.Path)
+			doc.NeedsUpdate = needsUpdate
+		}
 		doc.Text = redact(doc.Text, r.Path)
 		return err
 	})
 	return doc, err
+}
+
+func (e *Engine) checkDocumentNames(ctx context.Context, r repo, p sourcePage) NameCheck {
+	if p.Metadata.Status != "current" || p.Metadata.EntityType == "incident" {
+		return NameCheck{}
+	}
+	if len(e.loadRawCheckouts(false)) == 0 {
+		return NameCheck{}
+	}
+	pages, err := e.corpus(ctx, r)
+	if err != nil {
+		return NameCheck{}
+	}
+	ns := e.newNameSession(pages, false, false)
+	return ns.checkPage(ctx, p.Page, p.body)
 }
 
 // findSection is the section under heading, with the ones below it.
@@ -421,9 +442,10 @@ func readSection(sections []Section, heading string) (string, error) {
 	return strings.TrimSpace(strings.Join(text, "\n")) + "\n", nil
 }
 
-func flags(m Metadata, now time.Time) []string {
+func flags(p Page, now time.Time) []string {
+	m := p.Metadata
 	out := []string{}
-	if freshness(m, now) {
+	if freshness(p, now) {
 		out = append(out, "STALE")
 	}
 	if m.Status == "deprecated" || m.Status == "superseded" {

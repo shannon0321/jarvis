@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
 var (
@@ -19,14 +22,17 @@ var (
 	ErrAlreadyExists = errors.New("already_exists: read the page and patch it instead")
 )
 
-// Document.Ref binds edits and continuations to the exact bytes read. Summary is what a search shows
-// of the page; its writers have to see it to keep it true.
+// Document.Ref binds edits and continuations to the exact bytes read. Check comes first so a reader
+// sees freshness and dispute state before the content. Summary is what a search shows of the page;
+// its writers have to see it to keep it true.
 type Document struct {
-	Ref     string `json:"ref"`
-	Summary string `json:"summary,omitempty"`
-	Text    string `json:"text"`
-	Outline string `json:"outline,omitempty"`
-	Cursor  string `json:"cursor,omitempty"`
+	Ref         string `json:"ref"`
+	Check       string `json:"check,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	Text        string `json:"text"`
+	Outline     string `json:"outline,omitempty"`
+	Cursor      string `json:"cursor,omitempty"`
+	NeedsUpdate bool   `json:"-"` // true when read exposed missing code names, date-staleness, or disputes
 }
 
 func revision(store Store, name string, data []byte) string {
@@ -223,15 +229,85 @@ func unmarkEvidenceField(field string) string {
 	return field
 }
 
+// validEvidenceSet returns normalized lines in ## Evidence that carry a valid non-future date,
+// verified non-migrated source kind, and supporting facts.
+func validEvidenceSet(sections []Section, now time.Time) map[string]bool {
+	kinds := evidenceKinds()
+	out := map[string]bool{}
+	lines, _ := evidenceLines(sections)
+	for _, line := range lines {
+		fields := evidenceFields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		date := unmarkEvidenceField(fields[0])
+		verified, err := time.Parse(time.DateOnly, date)
+		if err != nil || !passed(verified, now) {
+			continue
+		}
+		kind := unmarkEvidenceField(fields[1])
+		if kinds[kind] == "" || kind == "migrated" {
+			continue
+		}
+		out[strings.Join(fields, " ")] = true
+	}
+	return out
+}
+
+// addedValidEvidence reports whether after adds newer or newly dated valid evidence compared to before.
+func addedValidEvidence(before, after []Section, now time.Time) bool {
+	if confirmed(after, now) > confirmed(before, now) {
+		return true
+	}
+	prev := validEvidenceSet(before, now)
+	for line := range validEvidenceSet(after, now) {
+		if !prev[line] {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	historicalSectionWords = lazyre.New(`(?i)(?:^|[^a-z])(historical|superseded|deprecated|obsolete)(?:$|[^a-z])`)
+	historicalSectionCJK   = []string{"历史", "已取代", "已废弃", "已作废", "已过时", "旧版", "旧方案"} // i18n-ignore: Markdown heading markers
+)
+
+// historicalSections lists level>=2 non-evidence headings that describe themselves as historical or superseded.
+func historicalSections(sections []Section) []string {
+	var out []string
+	for _, s := range sections {
+		if s.Level < 2 || isEvidence(s) {
+			continue
+		}
+		matched := historicalSectionWords.MatchString(s.Heading)
+		if !matched {
+			for _, kw := range historicalSectionCJK {
+				if strings.Contains(s.Heading, kw) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched && !slices.Contains(out, s.Heading) {
+			out = append(out, s.Heading)
+		}
+	}
+	return out
+}
+
 // PagePatch is what Patch changes on a page. An empty Summary leaves the page's own.
 type PagePatch struct {
 	Edits   []BodyEdit
 	Summary string
 	Topics  []string
 	Verify  []string
+	Dispute string
 	Preview bool
 	Rule    *RuleWrite // the owner's rule the page states, proved by the caller
 }
+
+const maxDisputeRunes = 200
 
 func (e *Engine) Patch(ctx context.Context, ref string, p PagePatch, source string) (ChangeResult, error) {
 	i := strings.LastIndex(ref, "@")
@@ -239,8 +315,20 @@ func (e *Engine) Patch(ctx context.Context, ref string, p PagePatch, source stri
 		return ChangeResult{}, errors.New("an edit needs the ref a read returned, with its revision")
 	}
 	summary := strings.Join(strings.Fields(p.Summary), " ")
+	dispute := strings.Join(strings.Fields(p.Dispute), " ")
+	if dispute != "" {
+		if utf8.RuneCountInString(dispute) > maxDisputeRunes {
+			return ChangeResult{}, fmt.Errorf("dispute is one short note of at most %d characters", maxDisputeRunes)
+		}
+		if len(p.Edits) > 0 || summary != "" || len(p.Topics) > 0 || p.Rule != nil {
+			return ChangeResult{}, errors.New("dispute records a note without editing the page; leave edits, summary, topics and rule out")
+		}
+		change := Change{Operation: "patch", Paths: []string{ref[:i]}, Dispute: dispute, DryRun: p.Preview,
+			Message: "knowledge: note a dispute", source: source, expected: ref}
+		return e.Change(ctx, change)
+	}
 	if len(p.Edits) == 0 && summary == "" && len(p.Topics) == 0 && p.Rule == nil {
-		return ChangeResult{}, errors.New("give at least one edit, a summary or topics")
+		return ChangeResult{}, errors.New("give at least one edit, a summary or topics, or a dispute")
 	}
 	change := Change{Operation: "patch", Paths: []string{ref[:i]}, Edits: p.Edits, Verify: p.Verify, DryRun: p.Preview,
 		Message: "knowledge: update verified article", source: source, expected: ref, Set: map[string]string{}}

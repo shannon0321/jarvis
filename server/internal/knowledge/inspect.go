@@ -67,11 +67,11 @@ func (e *Engine) List(ctx context.Context, filter Filter) ([]Row, error) {
 				!(isCache(p.Path) && slices.Contains(filter.EntityTypes, "feishu_doc")) {
 				continue
 			}
-			if !filter.accepts(p) || filter.Stale && !freshness(m, now) {
+			if !filter.accepts(p) || filter.Stale && !freshness(p, now) {
 				continue
 			}
 			rows = append(rows, Row{Path: p.Path, Title: m.Title, Domain: m.Domain, Project: m.Project,
-				EntityType: m.EntityType, Status: m.Status, LastConfirmed: m.LastConfirmed, Summary: m.Summary, Flags: flags(m, now)})
+				EntityType: m.EntityType, Status: m.Status, LastConfirmed: m.LastConfirmed, Summary: m.Summary, Flags: flags(p, now)})
 		}
 		return nil
 	})

@@ -37,6 +37,7 @@ type Hit struct {
 	Status        string   `json:"status,omitempty"`
 	SupersededBy  string   `json:"superseded_by,omitempty"`
 	Stale         bool     `json:"stale,omitempty"`
+	Disputed      int      `json:"disputed,omitempty"`
 	Reasons       []string `json:"reasons,omitempty"`
 }
 
