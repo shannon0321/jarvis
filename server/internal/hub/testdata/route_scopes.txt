@@ -342,9 +342,11 @@ decisions.write      POST /api/v1/decisions/{source}/{dedupe_key}/withdraw
 -                    POST /api/v1/extensions/{id}/-/upgrade
 -                    POST /api/v1/hub/update
 -                    POST /api/v1/hub/update/check
+-                    POST /api/v1/inbox/items/{id}/deliver
 -                    POST /api/v1/inbox/items/{id}/mark
 -                    POST /api/v1/inbox/items/{id}/state
 inbox.ingest         POST /api/v1/inbox/messages
+-                    POST /api/v1/inbox/runs/{run_id}/retry
 agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/later/{id}/handled
 -                    POST /api/v1/launchers

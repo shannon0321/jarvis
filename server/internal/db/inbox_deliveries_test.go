@@ -3,9 +3,13 @@ package db
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 )
 
 func delivery(rule, item, state string, at time.Time) InboxDelivery {
@@ -137,13 +141,243 @@ func TestPurgeInboxDeliveries(t *testing.T) {
 	}
 }
 
-// The flow's reads and the purge find their rows by index, never by scanning the ledger.
+// The claim takes the oldest due row of the rules asked for, at most perRule of a rule running, under a run_id the
+// row keeps; a row past its lease is uncertain, and only the owner's retry puts a failed or uncertain run back.
+func TestInboxDeliveryClaimLeaseAndRetry(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	now := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
+	var rows []InboxDelivery
+	for i, item := range []string{"c", "a", "b"} {
+		rows = append(rows, delivery("r", item, "pending", now.Add(time.Duration(i-3)*time.Second)))
+	}
+	later, other := delivery("r", "later", "pending", now.Add(time.Hour)), delivery("x", "x", "pending", now.Add(-time.Hour))
+	if err := d.PutInboxItems(ctx, []InboxRow{{ID: "a", Data: []byte(`{}`), UpdatedAt: now, Deliveries: append(rows, later, other)}}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(at time.Time, runID string) (InboxDelivery, bool) {
+		t.Helper()
+		r, ok, err := d.ClaimInboxDelivery(ctx, []string{"r"}, 2, at, at.Add(time.Minute), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, ok
+	}
+	first, ok := claim(now, "run-1")
+	if !ok || first.ItemID != "c" || first.State != "running" || first.RunID != "run-1" || first.Attempts != 1 ||
+		first.LeaseUntil == nil || !first.LeaseUntil.Equal(now.Add(time.Minute)) || first.StartedAt == nil {
+		t.Fatalf("first claim: %+v %v", first, ok)
+	}
+	if second, ok := claim(now, "run-2"); !ok || second.ItemID != "a" {
+		t.Fatalf("second claim: %+v %v", second, ok)
+	}
+	if third, ok := claim(now, "run-3"); ok {
+		t.Fatalf("a third of the rule ran: %+v", third)
+	}
+	if n, ok, err := d.NextInboxDelivery(ctx); err != nil || !ok || !n.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("next: %v %v %v", n, ok, err)
+	}
+
+	// A settle lands on its own attempt only; a row put back to pending meanwhile keeps what it says.
+	done := first
+	finished := now.Add(time.Second)
+	done.State, done.Error, done.FinishedAt = "failed", "offline", &finished
+	stale := done
+	stale.Attempts, stale.State = 7, "delivered"
+	for _, r := range []InboxDelivery{stale, done} {
+		if err := d.SettleInboxDelivery(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if third, ok := claim(now, "run-3"); !ok || third.ItemID != "b" {
+		t.Fatalf("room after a settle: %+v %v", third, ok)
+	}
+	retried, err := d.RetryInboxRun(ctx, "run-1", now.Add(2*time.Second))
+	if err != nil || len(retried) != 1 || retried[0].State != "pending" || retried[0].RunID != "run-1" || retried[0].Error != "" ||
+		retried[0].FinishedAt != nil || retried[0].Attempts != 1 || !retried[0].NotBefore.Equal(now.Add(2*time.Second)) {
+		t.Fatalf("retry: %+v %v", retried, err)
+	}
+	late := first
+	late.State, late.FinishedAt = "delivered", &finished
+	if err := d.SettleInboxDelivery(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.RetryInboxRun(ctx, "run-1", now); err != nil || got[0].State != "pending" {
+		t.Fatalf("a late settle overwrote a retry: %+v %v", got, err)
+	}
+	if got, err := d.RetryInboxRun(ctx, "run-2", now); err != nil || len(got) != 1 || got[0].State != "running" {
+		t.Fatalf("a running run is left as it is: %+v %v", got, err)
+	}
+	for _, id := range []string{"", "nothing"} {
+		if got, err := d.RetryInboxRun(ctx, id, now); err != nil || len(got) != 0 {
+			t.Fatalf("retry %q: %+v %v", id, got, err)
+		}
+	}
+
+	// A running row past its lease is uncertain, and no claim takes it.
+	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute)); err != nil || n != 0 {
+		t.Fatalf("within the lease: %d %v", n, err)
+	}
+	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute+time.Nanosecond)); err != nil || n != 2 {
+		t.Fatalf("past the lease: %d %v", n, err)
+	}
+	got, err := d.InboxRuleDeliveries(ctx, "r", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range got {
+		if r.RunID == "run-2" && (r.State != "uncertain" || r.LeaseUntil != nil || r.FinishedAt == nil) {
+			t.Fatalf("expired: %+v", r)
+		}
+	}
+	// A late answer settles an uncertain attempt as what it was.
+	answered := got[0]
+	for _, r := range got {
+		if r.RunID == "run-2" {
+			answered = r
+		}
+	}
+	answered.State, answered.FinishedAt = "delivered", &finished
+	if err := d.SettleInboxDelivery(ctx, answered); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := d.RetryInboxRun(ctx, "run-2", now); err != nil || after[0].State != "delivered" {
+		t.Fatalf("a delivered run is not retried: %+v %v", after, err)
+	}
+	if n, err := d.InboxPausedRules(ctx); err != nil || n != 0 {
+		t.Fatalf("paused: %d %v", n, err)
+	}
+}
+
+// Two managers on one database never claim one row twice.
+func TestInboxDeliveryClaimAcrossHandles(t *testing.T) {
+	path := dbtest.Path(t)
+	ctx, now := context.Background(), time.Now()
+	handles := make([]*DB, 2)
+	for i := range handles {
+		h, err := Open(ctx, path, ManagerSet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(h.Close)
+		handles[i] = h
+	}
+	var rows []InboxDelivery
+	for i := range 40 {
+		rows = append(rows, delivery("r", "i"+strconv.Itoa(i), "pending", now.Add(-time.Second)))
+	}
+	if err := handles[0].PutInboxItems(ctx, []InboxRow{{ID: "a", Data: []byte(`{}`), UpdatedAt: now, Deliveries: rows}}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	claimed := map[string]int{}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				r, ok, err := handles[i%2].ClaimInboxDelivery(ctx, []string{"r"}, 100, now, now.Add(time.Minute), "run")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if !ok {
+					return
+				}
+				mu.Lock()
+				claimed[r.ItemID]++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(claimed) != len(rows) {
+		t.Fatalf("claimed %d of %d", len(claimed), len(rows))
+	}
+	for id, n := range claimed {
+		if n != 1 {
+			t.Fatalf("%s claimed %d times", id, n)
+		}
+	}
+}
+
+// A forgotten source's ledger rows go with its items: those of the items deleted, and those under its name whose item
+// the history no longer holds. Others stay.
+func TestDeleteInboxSourceDeletesItsDeliveries(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	now := time.Now()
+	row := func(id, source string) InboxRow {
+		r := delivery("r", id, "failed", now)
+		r.Source = source
+		return InboxRow{ID: id, Data: []byte(`{"id":"` + id + `","source":"` + source + `"}`), UpdatedAt: now, Deliveries: []InboxDelivery{r}}
+	}
+	if err := d.PutInboxItems(ctx, []InboxRow{row("a", "gone"), row("b", "stays"), row("held", "gone")}); err != nil {
+		t.Fatal(err)
+	}
+	purged := delivery("r", "purged", "delivered", now)
+	purged.Source = "gone"
+	own := delivery("o", "held", "pending", now)
+	own.Source = "other-name"
+	for _, r := range []InboxDelivery{purged, own} {
+		if _, err := d.AddInboxDelivery(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted, err := d.DeleteInboxSource(ctx, "gone", []string{"held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(deleted)
+	if !slices.Equal(deleted, []string{"a", "held"}) {
+		t.Fatalf("deleted %v", deleted)
+	}
+	left, err := d.InboxDeliveriesOf(ctx, []string{"a", "b", "held", "purged"})
+	if err != nil || len(left) != 1 || left[0].ItemID != "b" {
+		t.Fatalf("left %+v %v", left, err)
+	}
+	if again, err := d.DeleteInboxSource(ctx, "gone", nil); err != nil || len(again) != 0 {
+		t.Fatalf("a repeat: %v %v", again, err)
+	}
+	// Pushes' items are of source "http", their rows name the push's own source, also once the item is purged.
+	push := delivery("r", "pushed", "uncertain", now)
+	push.Source = "http:ci"
+	if _, err := d.AddInboxDelivery(ctx, push); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DeleteInboxSource(ctx, "http", nil); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := d.InboxDeliveriesOf(ctx, []string{"b", "pushed"}); err != nil || len(left) != 1 || left[0].ItemID != "b" {
+		t.Fatalf("after forgetting pushes: %+v %v", left, err)
+	}
+}
+
+// A row the version already has is answered as it is.
+func TestAddInboxDeliveryKeepsTheRowThere(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	now := time.Now()
+	first, err := d.AddInboxDelivery(ctx, delivery("r", "a", "pending", now))
+	if err != nil || first.State != "pending" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	again := delivery("r", "a", "failed", now.Add(time.Hour))
+	got, err := d.AddInboxDelivery(ctx, again)
+	if err != nil || got.State != "pending" || !got.NotBefore.Equal(first.NotBefore) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// The flow's reads, the runner's and the purge find their rows by index, never by scanning the ledger.
 func TestInboxDeliveryQueriesUseIndexes(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	for _, q := range []string{
 		`SELECT rule_id FROM inbox_deliveries WHERE item_id IN (SELECT value FROM json_each('["a"]'))`,
 		`SELECT rule_id FROM inbox_deliveries WHERE rule_id = 'r' ORDER BY created_at DESC LIMIT 5`,
 		`DELETE FROM inbox_deliveries WHERE created_at < '2026' AND (state IN ('delivered', 'skipped') OR state IN ('failed', 'uncertain') AND created_at < '2025')`,
+		`UPDATE inbox_deliveries SET state = 'uncertain' WHERE state = 'running' AND lease_until < '2026'`,
+		`SELECT min(not_before) FROM inbox_deliveries WHERE state = 'pending'`,
+		`SELECT rule_id FROM inbox_deliveries WHERE run_id = 'x' AND run_id <> ''`,
+		strings.NewReplacer("$1", "'2026'", "$2", "'2027'", "$3", "'run'", "$4", `'["r"]'`, "$5", "2").Replace(claimInboxDeliverySQL),
 	} {
 		rows, err := d.pool.Query(ctx, `EXPLAIN QUERY PLAN `+q)
 		if err != nil {

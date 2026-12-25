@@ -1,41 +1,92 @@
 // Package inboxconsumers is what handles an Inbox item's new version: it plans the version's declarative filing and
-// deliveries, which the Inbox writes in the item's own transaction, and reads their ledger back as the owner's flow.
+// deliveries, which the Inbox writes in the item's own transaction, runs the deliveries that wait, sends the items the
+// owner sends to the main conversation, and reads the ledger back as the owner's flow.
 package inboxconsumers
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
-// Store reads the delivery ledger.
+// Store is the delivery ledger (satisfied by *db.DB).
 type Store interface {
 	InboxDeliveriesOf(ctx context.Context, itemIDs []string) ([]db.InboxDelivery, error)
 	InboxRuleDeliveries(ctx context.Context, ruleID string, limit int) ([]db.InboxDelivery, error)
+	AddInboxDelivery(ctx context.Context, r db.InboxDelivery) (db.InboxDelivery, error)
+	ClaimInboxDelivery(ctx context.Context, rules []string, perRule int, now, lease time.Time, runID string) (db.InboxDelivery, bool, error)
+	SettleInboxDelivery(ctx context.Context, r db.InboxDelivery) error
+	ExpireInboxDeliveries(ctx context.Context, now time.Time) (int64, error)
+	RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]db.InboxDelivery, error)
+	NextInboxDelivery(ctx context.Context) (time.Time, bool, error)
+	InboxPausedRules(ctx context.Context) (int, error)
 }
 
 var _ Store = (*db.DB)(nil)
 
-// Book is what the flow reads of the Inbox.
+// Book is what the consumers read of the Inbox.
 type Book interface {
 	// RecentArrivals is the version of each item that took something in since.
 	RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error)
+	// Event is the item as the consumers see the version it holds now; ok is false when there is no such item.
+	Event(ctx context.Context, id string) (ev assistantwire.InboxEvent, ok bool, err error)
 }
 
-type Clock interface{ Now() time.Time }
+// Agents sends items to conversations.
+type Agents interface {
+	// Deliver sends req's item to to, once under req.RunID (the node keeps one run_id from going twice), and says
+	// where it went. uncertain: it may have arrived although err; a Refused err: nothing went and no retry would.
+	Deliver(ctx context.Context, to AgentTarget, req AgentDeliveryRequest) (ref string, uncertain bool, err error)
+}
+
+// TargetMain is the main conversation, the only target yet.
+const TargetMain = "main"
+
+// AgentTarget is where a delivery goes.
+type AgentTarget struct{ Kind string }
+
+// AgentDeliveryRequest is what a delivery takes: the run it is, and the item.
+type AgentDeliveryRequest struct {
+	RunID string
+	Event assistantwire.InboxEvent
+}
+
+// Refused is a delivery that did not go and would not go again.
+type Refused struct{ Err error }
+
+func (r Refused) Error() string { return r.Err.Error() }
+func (r Refused) Unwrap() error { return r.Err }
+
+type Clock interface {
+	Now() time.Time
+	After(time.Duration) <-chan time.Time
+}
 
 type Dependencies struct {
-	Store func() Store // nil without a database: nothing is in the ledger
-	Book  Book
-	Clock Clock
+	Store  func() Store // nil without a database: nothing is in the ledger
+	Book   Book
+	Agents Agents
+	Clock  Clock
+	Logf   func(string, ...any)
 }
 
-type Domain struct{ deps Dependencies }
+type Domain struct {
+	deps    Dependencies
+	kick    chan struct{}
+	sends   sync.WaitGroup
+	running atomic.Int32
+}
 
 func New(deps Dependencies) *Domain {
 	if deps.Store == nil {
 		deps.Store = func() Store { return nil }
 	}
-	return &Domain{deps: deps}
+	if deps.Logf == nil {
+		deps.Logf = func(string, ...any) {}
+	}
+	return &Domain{deps: deps, kick: make(chan struct{}, 1)}
 }

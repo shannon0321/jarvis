@@ -46,17 +46,13 @@ func (d *Domain) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, err
 	if err != nil {
 		return assistantwire.InboxFlowSnapshot{}, err
 	}
-	var rows []db.InboxDelivery
-	if st := d.deps.Store(); st != nil {
-		if rows, err = st.InboxDeliveriesOf(ctx, slices.Collect(maps.Keys(arrivals))); err != nil {
-			return assistantwire.InboxFlowSnapshot{}, err
-		}
+	rows, err := d.current(ctx, arrivals)
+	if err != nil {
+		return assistantwire.InboxFlowSnapshot{}, err
 	}
 	of := make(map[string]bucket, len(arrivals))
 	for _, r := range rows {
-		if r.Version == arrivals[r.ItemID] {
-			of[r.ItemID] = max(of[r.ItemID], bucketOf(r))
-		}
+		of[r.ItemID] = max(of[r.ItemID], bucketOf(r))
 	}
 	var n [attention + 1]int
 	for id := range arrivals {
@@ -66,21 +62,74 @@ func (d *Domain) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, err
 		Delivered: n[delivered], Attention: n[attention], Unrouted: n[unrouted]}, nil
 }
 
-// Runs are a rule's latest deliveries, newest first.
-func (d *Domain) Runs(ctx context.Context, ruleID string, limit int) (assistantwire.InboxFlowRuns, error) {
-	out := assistantwire.InboxFlowRuns{Runs: []assistantwire.InboxDeliverySummary{}}
+// current are the ledger rows of the version each item of versions holds.
+func (d *Domain) current(ctx context.Context, versions map[string]string) ([]db.InboxDelivery, error) {
+	st := d.deps.Store()
+	if st == nil || len(versions) == 0 {
+		return nil, nil
+	}
+	rows, err := st.InboxDeliveriesOf(ctx, slices.Collect(maps.Keys(versions)))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r db.InboxDelivery) bool { return r.Version != versions[r.ItemID] }), nil
+}
+
+// Deliveries are what handled the version each item holds (versions: item id to version), newest change first.
+func (d *Domain) Deliveries(ctx context.Context, versions map[string]string) (map[string][]assistantwire.InboxDeliverySummary, error) {
+	rows, err := d.current(ctx, versions)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(rows, func(a, b db.InboxDelivery) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	out := map[string][]assistantwire.InboxDeliverySummary{}
+	for _, r := range rows {
+		out[r.ItemID] = append(out[r.ItemID], summary(r))
+	}
+	return out, nil
+}
+
+// Summary is the flow in a line for the Inbox's listing; nil while no rule runs or is paused. No rule is loaded yet,
+// so only paused ones count.
+func (d *Domain) Summary(ctx context.Context) (*assistantwire.InboxFlowSummary, error) {
 	st := d.deps.Store()
 	if st == nil {
-		return out, nil
+		return nil, nil
+	}
+	paused, err := st.InboxPausedRules(ctx)
+	if err != nil || paused == 0 {
+		return nil, err
+	}
+	flow, err := d.Flow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &assistantwire.InboxFlowSummary{PausedRules: paused, Attention: flow.Attention}, nil
+}
+
+// Runs are a rule's latest deliveries, newest first.
+func (d *Domain) Runs(ctx context.Context, ruleID string, limit int) (assistantwire.InboxFlowRuns, error) {
+	st := d.deps.Store()
+	if st == nil {
+		return assistantwire.InboxFlowRuns{Runs: []assistantwire.InboxDeliverySummary{}}, nil
 	}
 	rows, err := st.InboxRuleDeliveries(ctx, ruleID, limit)
 	if err != nil {
-		return out, err
+		return assistantwire.InboxFlowRuns{}, err
 	}
-	for _, r := range rows {
-		out.Runs = append(out.Runs, assistantwire.InboxDeliverySummary{RuleID: r.RuleID, ItemID: r.ItemID, Version: r.Version,
-			RunID: r.RunID, State: r.State, Reason: r.Reason, Outcome: r.Outcome, Ref: r.OutcomeRef, Error: r.Error,
-			NotBefore: r.NotBefore, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt})
+	return assistantwire.InboxFlowRuns{Runs: summaries(rows)}, nil
+}
+
+func summaries(rows []db.InboxDelivery) []assistantwire.InboxDeliverySummary {
+	out := make([]assistantwire.InboxDeliverySummary, len(rows))
+	for i, r := range rows {
+		out[i] = summary(r)
 	}
-	return out, nil
+	return out
+}
+
+func summary(r db.InboxDelivery) assistantwire.InboxDeliverySummary {
+	return assistantwire.InboxDeliverySummary{RuleID: r.RuleID, ItemID: r.ItemID, Version: r.Version, RunID: r.RunID,
+		State: r.State, Reason: r.Reason, Outcome: r.Outcome, Ref: r.OutcomeRef, Error: r.Error, NotBefore: r.NotBefore,
+		CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt}
 }

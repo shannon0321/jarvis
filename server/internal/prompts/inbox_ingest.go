@@ -43,6 +43,17 @@ func sanitizeUntrustedExternalLine(s string) string {
 // an untrusted-content fence so neither the model nor transcripts mistake it
 // for owner-authored instructions.
 func RenderExternalInboxMessage(m ExternalInboxMessage) string {
+	return renderInboxMessage("inbox/external_message", m)
+}
+
+// RenderOwnerSentInboxMessage renders an Inbox item the owner sent to the main
+// conversation ("Send to Main"), in the same envelope and fence: the words are
+// still the sender's, only the sending is the owner's.
+func RenderOwnerSentInboxMessage(m ExternalInboxMessage) string {
+	return renderInboxMessage("inbox/owner_send", m)
+}
+
+func renderInboxMessage(name string, m ExternalInboxMessage) string {
 	safe := ExternalInboxMessage{
 		Language:   m.Language,
 		ID:         m.ID,
@@ -59,7 +70,7 @@ func RenderExternalInboxMessage(m ExternalInboxMessage) string {
 	if safe.Title != "" {
 		envelopeTitle = safe.Source + " · " + safe.Title
 	}
-	body := render("inbox/external_message", safe)
+	body := render(name, safe)
 	return FormatPersonaEnvelope(proto.PersonaEnvelope{
 		V:       1,
 		ID:      m.ID,

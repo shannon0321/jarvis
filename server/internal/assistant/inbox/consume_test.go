@@ -2,6 +2,8 @@ package inbox
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -204,7 +206,9 @@ func TestGroupedEventsArePlanned(t *testing.T) {
 	now := time.Now()
 	old := &InboxItem{ID: "example:th#m1", Source: "example", Kind: KindGroup, Tier: TierFYI, Last: "m0",
 		TriagedAt: "m0", UpdatedAt: now, Context: "(m1)", Group: &InboxGroup{Connector: "example", Thread: "th"}}
+	d.mu.Lock() // the load started TellNeedsYou's goroutine, which reads the items
 	d.items[old.ID] = old
+	d.mu.Unlock()
 	d.WriteGrouping(ctx, assistantwire.InboxSource{ID: "example", Name: "Example"},
 		connector.InboxThing{Kind: KindGroup, Thread: "th", At: now, Last: "batch",
 			Group: &connector.ThingGroup{New: []string{"m1", "m2"}}, Context: "(m1)\n(m2)"},
@@ -271,6 +275,69 @@ func TestPushedItemsAreAttested(t *testing.T) {
 	var it InboxItem
 	if err := decodeInboxRow(raw, &it); err != nil || it.open() || it.Tier != TierNoise || it.TriagedAt != "l1" {
 		t.Fatalf("filed row: %v %s", err, raw)
+	}
+}
+
+// What the consumers see of an item later is what they saw as it came in: a push's channel fields are read back from
+// its metadata, and a done item the memory no longer holds is read from the database.
+func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	consumers := &planningConsumers{}
+	d, in := consumedInbox(t, database, consumers)
+	at := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
+	spec := assistantwire.InboxHTTPItem{ID: "http:abc", Last: "l1", Source: "team-bot", SenderDisplay: "Eve",
+		Title: "Review requested", Preview: "look at this", Body: "look at this", Context: "Source: team-bot\n\nlook at this",
+		AdapterID: "team-bot", ChannelKind: "im_group", Conversation: &assistantwire.ChannelConversation{ID: "general", ThreadID: "t1"},
+		AddressedTo: "owner", Metadata: json.RawMessage(`{"channel":{"adapter_id":"team-bot","channel_kind":"im_group","addressed_to":"owner","conversation":{"id":"general","thread_id":"t1"}}}`),
+		Timestamp: at, ArrivedAt: at, URL: "https://example.com/1"}
+	raw, _, _, _, err := d.EncodeExternal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PublishExternal(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+	came := consumers.seen()[0]
+	got, ok, err := d.Event(ctx, "http:abc")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	came.Text, came.ClaimedTrust = spec.Context, "" // the item holds the whole record; the claim is not kept
+	if !reflect.DeepEqual(got, came) {
+		t.Fatalf("push read back:\n%+v\n%+v", got, came)
+	}
+
+	in.conns = []connector.Connector{&inboxConnector{things: []connector.InboxThing{thing("a", time.Now())}}}
+	if err := in.collect(ctx, assistantwire.RoundPoll); err != nil {
+		t.Fatal(err)
+	}
+	collected := consumers.seen()[1]
+	got, ok, err = d.Event(ctx, collected.ItemID)
+	if err != nil || !ok || got.ArrivedAt.IsZero() {
+		t.Fatal(got, ok, err)
+	}
+	got.ArrivedAt, collected.ArrivedAt = time.Time{}, time.Time{}
+	if !reflect.DeepEqual(got, collected) {
+		t.Fatalf("connector read back:\n%+v\n%+v", got, collected)
+	}
+
+	if _, err := d.SetDone(ctx, "http:abc", true, false); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.drop("http:abc")
+	d.mu.Unlock()
+	got, ok, err = d.Event(ctx, "http:abc")
+	if err != nil || !ok || got.Source != "http:team-bot" || got.ThreadKey != "adapter:team-bot:general/t1" {
+		t.Fatal("a done item past memory: ", got, ok, err)
+	}
+	if _, ok, err := d.Event(ctx, "nothing"); ok || err != nil {
+		t.Fatal(ok, err)
 	}
 }
 

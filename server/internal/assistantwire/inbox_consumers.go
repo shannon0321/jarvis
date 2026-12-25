@@ -11,10 +11,14 @@ import (
 const (
 	InboxFlowRoute     = "GET /api/v1/inbox/flow"
 	InboxFlowRunsRoute = "GET /api/v1/inbox/flow/runs"
+	// InboxItemDeliverRoute is the owner's "Send to Main": the item's current version goes once.
+	InboxItemDeliverRoute = "POST /api/v1/inbox/items/{id}/deliver"
+	// InboxRunRetryRoute sends a failed or uncertain run again, under the same run_id.
+	InboxRunRetryRoute = "POST /api/v1/inbox/runs/{run_id}/retry"
 )
 
 func init() {
-	InboxRoutes = append(InboxRoutes, InboxFlowRoute, InboxFlowRunsRoute)
+	InboxRoutes = append(InboxRoutes, InboxFlowRoute, InboxFlowRunsRoute, InboxItemDeliverRoute, InboxRunRetryRoute)
 }
 
 // Where an item came in (InboxEvent.IngestOrigin), as the manager attests it: never from a caller's JSON.
@@ -27,8 +31,11 @@ const (
 // InboxPushSource prefixes a push's source in events and the ledger, so it never reads as a connector's id.
 const InboxPushSource = "http:"
 
-// InboxRuleDeliverToMain is the built-in consumer of a push's deliver_to_main.
-const InboxRuleDeliverToMain = "builtin/deliver-to-main"
+// The built-in consumers: a push's deliver_to_main, and the owner's "Send to Main".
+const (
+	InboxRuleDeliverToMain = "builtin/deliver-to-main"
+	InboxRuleOwnerSend     = "builtin/owner-send"
+)
 
 // The states of a delivery (InboxDeliverySummary.State).
 const (
@@ -40,10 +47,11 @@ const (
 	InboxDeliverySkipped   = "skipped"
 )
 
-// The reasons of a delivery that a declarative rule made (InboxDeliverySummary.Reason).
+// The reasons of a delivery that a declarative rule made, or that was not made (InboxDeliverySummary.Reason).
 const (
 	InboxReasonGateArchived = "gate_archived"
 	InboxReasonGateRetiered = "gate_retiered"
+	InboxReasonFiled        = "filed" // the item was gone when its delivery came up
 )
 
 // InboxItemVersion names what an item holds: it changes when something new comes into it (last).
@@ -104,7 +112,14 @@ type InboxDeliverySummary struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
-// InboxFlowRuns (GET /api/v1/inbox/flow/runs) are a rule's latest handlings, newest first.
+// InboxFlowRuns (GET /api/v1/inbox/flow/runs) are a rule's latest handlings, newest first; also a retried run's rows.
 type InboxFlowRuns struct {
 	Runs []InboxDeliverySummary `json:"runs"`
+}
+
+// InboxFlowSummary is the consumers in a line, on the Inbox's listing while a rule runs or is paused.
+type InboxFlowSummary struct {
+	ActiveRules int `json:"active_rules"`
+	PausedRules int `json:"paused_rules"`
+	Attention   int `json:"attention"` // items whose delivery failed or may not have arrived (InboxFlowSnapshot)
 }

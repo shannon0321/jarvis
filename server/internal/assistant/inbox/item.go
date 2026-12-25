@@ -276,6 +276,14 @@ func (it *InboxItem) listed() InboxItem {
 	return c
 }
 
+// viewed is the item as the Inbox view reads it: as listed, with the text, last version and metadata the list leaves
+// out, from which the view tells that an item holds more than its preview and which channel it came in.
+func (it *InboxItem) viewed() InboxItem {
+	c := it.listed()
+	c.Context, c.Last, c.Meta = it.Context, it.Last, slices.Clone(it.Meta)
+	return c
+}
+
 // Listed is the item as GET /api/v1/inbox lists it (the hub's wire fixtures are made from it).
 func (it InboxItem) Listed() InboxItem { return it.listed() }
 

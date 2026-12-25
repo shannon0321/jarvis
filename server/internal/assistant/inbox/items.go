@@ -16,13 +16,15 @@ var ErrNoItem = i18n.ErrEnglish("inbox-errors.no_item")
 // rolled back, so the request can be retried.
 var ErrNotPersisted = i18n.ErrEnglish("inbox-errors.save_failed")
 
-// InboxItemsJSON are the open items and the recently done ones as stored: the owner's Inbox view (assistant/inboxview).
+// InboxItemsJSON are the open items and the recently done ones for the owner's Inbox view (assistant/inboxview), each
+// as the list shows it with the text and metadata the view reads besides.
 func (d *Domain) InboxItemsJSON(ctx context.Context) ([]json.RawMessage, error) {
 	if err := d.Ready(ctx); err != nil {
 		return nil, err
 	}
 	var out []json.RawMessage
-	for _, it := range d.List(true) {
+	items, _ := d.listAs(true, (*InboxItem).viewed)
+	for _, it := range items {
 		raw, _ := json.Marshal(it)
 		out = append(out, raw)
 	}
@@ -47,6 +49,11 @@ func (d *Domain) List(all bool) []InboxItem {
 
 // ListAt is List and the moment it was read (as_of): everything listed arrived by then.
 func (d *Domain) listAt(all bool) ([]InboxItem, time.Time) {
+	return d.listAs(all, (*InboxItem).listed)
+}
+
+// listAs is listAt with each item as of makes it, which runs under b.mu.
+func (d *Domain) listAs(all bool, of func(*InboxItem) InboxItem) ([]InboxItem, time.Time) {
 	b := &d.inboxBook
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -59,7 +66,7 @@ func (d *Domain) listAt(all bool) ([]InboxItem, time.Time) {
 			continue
 		}
 		it.arrived(now)
-		out = append(out, it.listed())
+		out = append(out, of(it))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if c := out[j].UpdatedAt.Compare(out[i].UpdatedAt); c != 0 {

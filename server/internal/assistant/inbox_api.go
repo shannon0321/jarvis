@@ -10,30 +10,62 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func (s *Service) inboxRoutes() {
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
-	s.inboxConsumers().RegisterRoutes(s.handle)
+	s.consumers.RegisterRoutes(s.handle)
 }
 
-// inboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers); it keeps no state of its own.
-func (s *Service) inboxConsumers() *inboxconsumers.Domain {
-	return inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](s), Book: inboxArrivals{s}, Clock: inboxClock{}})
+// newInboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers).
+func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
+	return inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](s), Book: inboxReader{s},
+		Agents: inboxAgents{s}, Clock: inboxClock{}, Logf: s.logf})
 }
 
-// inboxArrivals reads the Inbox, which is built after its consumers.
-type inboxArrivals struct{ s *Service }
+// inboxReader reads the Inbox, which is built after its consumers.
+type inboxReader struct{ s *Service }
 
-func (a inboxArrivals) RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error) {
+func (a inboxReader) RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error) {
 	return a.s.inbox.RecentArrivals(ctx, since)
+}
+
+func (a inboxReader) Event(ctx context.Context, id string) (assistantwire.InboxEvent, bool, error) {
+	return a.s.inbox.Event(ctx, id)
+}
+
+// inboxAgents sends Inbox items to conversations for their consumers.
+type inboxAgents struct{ s *Service }
+
+// Deliver sends an item the owner asked the main conversation to take, by "Send to Main" or a retry: fenced as outside
+// content, once under the run's id, the way a push's own delivery goes.
+func (a inboxAgents) Deliver(ctx context.Context, _ inboxconsumers.AgentTarget, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
+	ev := req.Event
+	text := prompts.RenderOwnerSentInboxMessage(prompts.ExternalInboxMessage{Language: answerLanguage(a.s.hello(ctx).Locale),
+		ID: req.RunID, ItemID: ev.ItemID, Source: ev.Source, Sender: ev.Sender, Title: ev.Title,
+		Timestamp: ev.ArrivedAt.UTC().Format(time.RFC3339), Content: ev.Text})
+	target, code, err := inboxIngestAdapter{a.s}.DeliverMain(ctx, inboxingest.MainMessage{ItemID: ev.ItemID, OnceID: req.RunID,
+		Source: ev.Source, Title: ev.Title, Text: text})
+	var lost inboxingest.UnknownDelivery
+	switch {
+	case err == nil:
+		a.s.inbox.RecordMainForward(ctx, ev.ItemID, target.MachineID, target.SessionID)
+		return "session:" + target.MachineID + "/" + target.SessionID, false, nil
+	case code == inboxingest.CodeNoMainConversation:
+		return "", false, inboxconsumers.Refused{Err: errors.New(i18n.T(a.s.lang(ctx), "assistant-inboxview.err_no_main"))}
+	case code == inboxingest.CodeWorkAssistant:
+		return "", false, inboxconsumers.Refused{Err: errors.New(i18n.Localize(err, a.s.lang(ctx)))}
+	}
+	return "", errors.As(err, &lost), err
 }
 
 // inboxView is the owner's Inbox view (assistant/inboxview), with its triage records; it keeps no state of its own.
 func (s *Service) inboxView() *inboxview.Domain {
-	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Store: storeOf[inboxview.Store](s)})
+	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Store: storeOf[inboxview.Store](s), Flow: s.consumers})
 }
 
 func (s *Service) newInboxIngestDomain() *inboxingest.Domain {
@@ -91,7 +123,7 @@ func (a inboxIngestAdapter) DeliverMain(ctx context.Context, msg inboxingest.Mai
 		return inboxingest.MainTarget{}, "", err
 	}
 	if err := a.s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {
-		if sendUnknown(err) {
+		if scheduledUnknown(err) { // the Inbox's runner sends again by itself what did not go
 			err = inboxingest.UnknownDelivery{Err: err}
 		}
 		return inboxingest.MainTarget{}, "", err

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
@@ -202,5 +204,72 @@ func TestOnlyTheOwnerUsesTheView(t *testing.T) {
 	if rec := do(mux, "GET", "/api/v1/inbox/items", "full", ""); rec.Code != http.StatusServiceUnavailable ||
 		!strings.Contains(rec.Body.String(), "inbox_unavailable") {
 		t.Fatalf("an unavailable inbox: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// fakeFlow has one delivery for each item it is asked about at the version the test names, and a flow line.
+type fakeFlow struct {
+	asked   []map[string]string
+	summary *assistantwire.InboxFlowSummary
+}
+
+func (f *fakeFlow) Deliveries(_ context.Context, versions map[string]string) (map[string][]assistantwire.InboxDeliverySummary, error) {
+	f.asked = append(f.asked, versions)
+	out := map[string][]assistantwire.InboxDeliverySummary{}
+	if v, ok := versions["http:a"]; ok {
+		out["http:a"] = []assistantwire.InboxDeliverySummary{{RuleID: assistantwire.InboxRuleOwnerSend, ItemID: "http:a", Version: v, State: "delivered"}}
+	}
+	return out, nil
+}
+
+func (f *fakeFlow) Summary(context.Context) (*assistantwire.InboxFlowSummary, error) {
+	return f.summary, nil
+}
+
+// A listed or opened item carries what handled the version it holds now; only the page's items are asked about, and the
+// listing carries the flow line while there is one.
+func TestTheViewShowsDeliveriesOfTheCurrentVersion(t *testing.T) {
+	t.Parallel()
+	d, book, mux := newView(t)
+	flow := &fakeFlow{summary: &assistantwire.InboxFlowSummary{PausedRules: 2, Attention: 1}}
+	d.d.Flow = flow
+	book.items["http:a"]["version"] = assistantwire.InboxItemVersion("http:a", "l1") // as listed
+	var page Page
+	rec := do(mux, "GET", "/api/v1/inbox/items?limit=2&source=chat-bridge", "", "")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(page.Items) != 2 || page.FlowSummary == nil || *page.FlowSummary != *flow.summary {
+		t.Fatalf("%+v", page)
+	}
+	want := map[string]string{"http:a": assistantwire.InboxItemVersion("http:a", "l1"), "http:c": assistantwire.InboxItemVersion("http:c", "")}
+	if len(flow.asked) != 1 || !reflect.DeepEqual(flow.asked[0], want) {
+		t.Fatalf("asked %v", flow.asked)
+	}
+	a := page.Items[1]
+	if a.ID != "http:a" || len(a.Deliveries) != 1 || a.Deliveries[0].Version != want["http:a"] || page.Items[0].Deliveries != nil {
+		t.Fatalf("%+v", page.Items)
+	}
+	var one Detail
+	_ = json.Unmarshal(do(mux, "GET", "/api/v1/inbox/items/http:a", "", "").Body.Bytes(), &one)
+	if len(one.Deliveries) != 1 {
+		t.Fatalf("opened: %+v", one)
+	}
+}
+
+// More says an item holds more than its preview: a push cut there, or a connector's conversation behind its latest line.
+func TestMoreSaysWhenThePreviewIsNotEverything(t *testing.T) {
+	t.Parallel()
+	push := stored{Source: "http", Preview: "OK", Context: "Source: x\n\nOK"}
+	cut := stored{Source: "http", Preview: "a long line…", Context: "Source: x\n\na long line and more"}
+	latest := stored{Source: "github", Preview: "LGTM", Context: "alice: please look\nbob: LGTM"}
+	same := stored{Source: "github", Preview: "LGTM", Context: "LGTM\n"}
+	for _, c := range []struct {
+		s    stored
+		want bool
+	}{{push, false}, {cut, true}, {latest, true}, {same, false}, {stored{Source: "github", Preview: "p"}, false}} {
+		if more(c.s) != c.want {
+			t.Errorf("%+v: %v", c.s, !c.want)
+		}
 	}
 }

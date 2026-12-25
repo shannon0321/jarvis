@@ -29,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
+	"github.com/shannon0321/jarvis/server/internal/assistant/inboxconsumers"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/lifecycle"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
@@ -317,8 +318,9 @@ type Service struct {
 	tview            todoViewBook      // todo_view_push.go: what the apps were told each to-do is filed under
 	fleetUp          atomic.Bool       // briefing.go: FleetUp has read the pending cards
 	inbox            *inbox.Domain
-	workspaces       workspaceBook // workspaces.go: workspace discovery
-	viewMemo         viewMemo      // views.go: encoded cards for the feed snapshot, checked against the database
+	consumers        *inboxconsumers.Domain // what handles the Inbox's new items (inbox_api.go)
+	workspaces       workspaceBook          // workspaces.go: workspace discovery
+	viewMemo         viewMemo               // views.go: encoded cards for the feed snapshot, checked against the database
 
 	devs          Devices // the computers (devices.go); nil: no fleet
 	mcpWaitMu     sync.Mutex
@@ -386,6 +388,7 @@ func New(o Options) *Service {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
+	s.consumers = s.newInboxConsumers() // the Inbox takes them
 	s.inbox = s.newInboxDomain(inboxClock{})
 	s.chans.domain = s.newChannelDomain()
 	credentials, _ := o.Hub.(peera2a.Credentials)

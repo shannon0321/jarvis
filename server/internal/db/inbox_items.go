@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
@@ -94,15 +95,28 @@ func (d *DB) PutConversationInboxItems(ctx context.Context, machine, session str
 // so the delete reads no document. data->>'source' read every row's JSON (the done ones kept as history included).
 const deleteInboxSourceSQL = `DELETE FROM inbox_items WHERE id  IN (SELECT value FROM json_each($1)) OR source = $2 RETURNING id`
 
+// The ledger rows of a forgotten source: those of its items, and those of items the history no longer holds. Every
+// push's item is of source "http", while its rows name "http:<source>".
+const deleteInboxSourceDeliveriesSQL = `DELETE FROM inbox_deliveries
+	WHERE item_id IN (SELECT value FROM json_each($1)) OR source = $2 OR $2 = 'http' AND substr(source, 1, 5) = 'http:'`
+
 // DeleteInboxSource removes a source's inbox items for good (the user deleted its data): ids (the items the manager
-// holds) and every other row whose item has that source, the done ones kept as history included. It returns the ids
-// of the rows it deleted.
+// holds) and every other row whose item has that source, the done ones kept as history included, with their ledger
+// rows in the same transaction. It returns the ids of the items it deleted.
 func (d *DB) DeleteInboxSource(ctx context.Context, source string, ids []string) ([]string, error) {
-	rows, err := d.pool.writeRows(ctx, deleteInboxSourceSQL, ids, source)
-	if err != nil {
-		return nil, err
-	}
-	return CollectRows(rows, RowTo[string])
+	var deleted []string
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		rows, err := tx.Query(ctx, deleteInboxSourceSQL, ids, source)
+		if err != nil {
+			return err
+		}
+		if deleted, err = CollectRows(rows, RowTo[string]); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, deleteInboxSourceDeliveriesSQL, slices.Concat(ids, deleted), source)
+		return err
+	})
+	return deleted, err
 }
 
 // PurgeInboxItems deletes the items done before doneBefore (the history kept is over) and says how many went.

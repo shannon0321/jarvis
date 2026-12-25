@@ -8,6 +8,20 @@ import (
 // StoredItem is a done item memory no longer holds, read from its row; false when there is none (or no database).
 // It is not taken back into memory.
 func (d *Domain) storedItem(ctx context.Context, id string) (InboxItem, bool, error) {
+	it, ok, err := d.readStored(ctx, id)
+	if !ok || err != nil {
+		return InboxItem{}, false, err
+	}
+	b := &d.inboxBook
+	b.mu.Lock()
+	c := it.listed()
+	b.mu.Unlock()
+	c.Context = it.Context
+	return c, true, nil
+}
+
+// readStored is the done item id as the database keeps it, past what memory holds.
+func (d *Domain) readStored(ctx context.Context, id string) (InboxItem, bool, error) {
 	st := d.deps.Store()
 	if st == nil {
 		return InboxItem{}, false, nil
@@ -23,10 +37,8 @@ func (d *Domain) storedItem(ctx context.Context, id string) (InboxItem, bool, er
 	b := &d.inboxBook
 	b.mu.Lock()
 	b.stored(&it)
-	c := it.listed()
 	b.mu.Unlock()
-	c.Context = it.Context
-	return c, true, nil
+	return it, true, nil
 }
 
 // restoreInbox takes the done items of ids that only the database holds (the history past inboxForget) back into

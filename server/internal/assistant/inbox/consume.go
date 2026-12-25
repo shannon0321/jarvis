@@ -3,6 +3,7 @@ package inbox
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -120,6 +121,56 @@ func pushEvent(it *InboxItem, spec assistantwire.InboxHTTPItem) assistantwire.In
 		Kind: it.Kind, ChannelKind: spec.ChannelKind, Conversation: spec.Conversation, Sender: spec.SenderDisplay,
 		AddressedTo: spec.AddressedTo, Title: spec.Title, Text: spec.Body, URL: spec.URL, ArrivedAt: spec.ArrivedAt,
 	}
+}
+
+// itemEvent is what the consumers see of an item as it is kept.
+func itemEvent(it *InboxItem) assistantwire.InboxEvent {
+	if it.Source != "http" {
+		return connectorEvent(it, it.ArrivedAt)
+	}
+	// A push's channel fields are in its metadata, where the ingest put them.
+	var meta struct {
+		Channel *struct {
+			AdapterID    string                             `json:"adapter_id"`
+			ChannelKind  string                             `json:"channel_kind"`
+			AddressedTo  string                             `json:"addressed_to"`
+			Conversation *assistantwire.ChannelConversation `json:"conversation"`
+		} `json:"channel"`
+	}
+	if len(it.Meta) > 0 {
+		_ = json.Unmarshal(it.Meta, &meta)
+	}
+	spec := assistantwire.InboxHTTPItem{Source: it.AccountName, SenderDisplay: it.Sender, Title: it.Title, Body: it.Context,
+		URL: sourceLink(it).URL, ArrivedAt: it.ArrivedAt}
+	if c := meta.Channel; c != nil {
+		spec.AdapterID, spec.ChannelKind, spec.Conversation, spec.AddressedTo = c.AdapterID, c.ChannelKind, c.Conversation, c.AddressedTo
+	}
+	return pushEvent(it, spec)
+}
+
+// Event is item id as the consumers see the version it holds now, a done item only the database holds too; ok is false
+// when there is none. A merged row is the one it was merged into.
+func (d *Domain) Event(ctx context.Context, id string) (assistantwire.InboxEvent, bool, error) {
+	if err := d.Ready(ctx); err != nil {
+		return assistantwire.InboxEvent{}, false, err
+	}
+	b := &d.inboxBook
+	b.mu.Lock()
+	it := b.items[id]
+	if it != nil && it.MergedInto != "" && b.items[it.MergedInto] != nil {
+		it = b.items[it.MergedInto]
+	}
+	if it != nil {
+		ev := itemEvent(it)
+		b.mu.Unlock()
+		return ev, true, nil
+	}
+	b.mu.Unlock()
+	stored, ok, err := d.readStored(ctx, id)
+	if !ok || err != nil {
+		return assistantwire.InboxEvent{}, false, err
+	}
+	return itemEvent(&stored), true, nil
 }
 
 // RecentArrivals is the version of each item that took something in since: the flow's received items. Persona's own

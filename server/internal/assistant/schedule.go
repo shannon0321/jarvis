@@ -56,6 +56,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.agents.RunDelivery(ctx)
 	go s.conditions.Run(ctx)
 	go s.decisions.Run(ctx)
+	go s.consumers.Run(ctx) // the Inbox's deliveries (assistant/inboxconsumers)
 	go s.rows.Run(ctx)
 	go s.peerA2A.Run(ctx)
 	if s.lifecycle != nil {

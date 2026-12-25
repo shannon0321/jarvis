@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -40,19 +41,108 @@ const insertInboxDeliverySQL = `INSERT INTO inbox_deliveries (` + inboxDeliveryC
 
 func queueInboxDeliveries(b *batch, rows []InboxDelivery) {
 	for _, r := range rows {
-		b.Queue(insertInboxDeliverySQL, r.RuleID, r.ItemID, r.Version, r.Source, r.AdapterID, r.BatchKey, r.Trust,
-			r.State, r.RunID, r.NotBefore, r.LeaseUntil, r.Attempts, r.Reason, r.Outcome, r.OutcomeRef, r.Error,
-			r.StartedAt, r.FinishedAt, r.CreatedAt, r.UpdatedAt)
+		b.Queue(insertInboxDeliverySQL, r.values()...)
 	}
 }
 
-// SettleInboxDelivery records how the row r names ended (its finished_at is r's).
+// values are r's columns in inboxDeliveryColumns' order.
+func (r InboxDelivery) values() []any {
+	return []any{r.RuleID, r.ItemID, r.Version, r.Source, r.AdapterID, r.BatchKey, r.Trust, r.State, r.RunID,
+		r.NotBefore, r.LeaseUntil, r.Attempts, r.Reason, r.Outcome, r.OutcomeRef, r.Error, r.StartedAt, r.FinishedAt,
+		r.CreatedAt, r.UpdatedAt}
+}
+
+// AddInboxDelivery adds r unless its rule already has a row for that version, and returns the row it has.
+func (d *DB) AddInboxDelivery(ctx context.Context, r InboxDelivery) (InboxDelivery, error) {
+	var out InboxDelivery
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, insertInboxDeliverySQL, r.values()...); err != nil {
+			return err
+		}
+		var err error
+		out, err = scanInboxDelivery(tx.QueryRow(ctx, `SELECT `+inboxDeliveryColumns+` FROM inbox_deliveries
+			WHERE rule_id = $1 AND item_id = $2 AND version = $3`, r.RuleID, r.ItemID, r.Version))
+		return err
+	})
+	return out, err
+}
+
+// The pending row due longest among the rules asked for, unless its rule has as many running as it may.
+const claimInboxDeliverySQL = `UPDATE inbox_deliveries SET state = 'running',
+	run_id = CASE run_id WHEN '' THEN $3 ELSE run_id END, attempts = attempts + 1, lease_until = $2, started_at = $1,
+	updated_at = $1
+	WHERE rowid = (SELECT p.rowid FROM inbox_deliveries p WHERE p.state = 'pending' AND p.not_before <= $1
+		AND p.rule_id IN (SELECT value FROM json_each($4))
+		AND (SELECT count(*) FROM inbox_deliveries r WHERE r.state = 'running' AND r.rule_id = p.rule_id) < $5
+		ORDER BY p.not_before LIMIT 1)
+	RETURNING ` + inboxDeliveryColumns
+
+// ClaimInboxDelivery starts the next attempt of the pending row of rules that is due longest, unless perRule of its
+// rule are running, and returns it running under lease. runID names a row's first attempt and stays with it. It is one
+// statement, so two managers never claim one row. ok is false when none is due.
+func (d *DB) ClaimInboxDelivery(ctx context.Context, rules []string, perRule int, now, lease time.Time, runID string) (InboxDelivery, bool, error) {
+	r, err := scanInboxDelivery(d.pool.writeRow(ctx, claimInboxDeliverySQL, now, lease, runID, rules, perRule))
+	if errors.Is(err, ErrNoRows) {
+		return InboxDelivery{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// SettleInboxDelivery records how the attempt r names (its attempts) ended: delivered, failed, uncertain, skipped, or
+// pending again from r.NotBefore. A row put back to pending or on a later attempt meanwhile keeps what it says.
 func (d *DB) SettleInboxDelivery(ctx context.Context, r InboxDelivery) error {
-	_, err := d.pool.Exec(ctx, `UPDATE inbox_deliveries SET state = $4, reason = $5, outcome = $6, outcome_ref = $7,
-		error = $8, lease_until = NULL, finished_at = $9, updated_at = $9
-		WHERE rule_id = $1 AND item_id = $2 AND version = $3`,
-		r.RuleID, r.ItemID, r.Version, r.State, r.Reason, r.Outcome, r.OutcomeRef, r.Error, r.FinishedAt)
+	_, err := d.pool.Exec(ctx, `UPDATE inbox_deliveries SET state = $5, reason = $6, outcome = $7, outcome_ref = $8,
+		error = $9, not_before = $10, lease_until = NULL, finished_at = $11, updated_at = coalesce($11, $12)
+		WHERE rule_id = $1 AND item_id = $2 AND version = $3 AND attempts = $4 AND state IN ('running', 'uncertain')`,
+		r.RuleID, r.ItemID, r.Version, r.Attempts, r.State, r.Reason, r.Outcome, r.OutcomeRef, r.Error, r.NotBefore,
+		r.FinishedAt, r.UpdatedAt)
 	return err
+}
+
+// ExpireInboxDeliveries: a row still running past its lease lost its sender and may or may not have gone out, so it is
+// uncertain. It says how many.
+func (d *DB) ExpireInboxDeliveries(ctx context.Context, now time.Time) (int64, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE inbox_deliveries SET state = 'uncertain', lease_until = NULL,
+		finished_at = $1, updated_at = $1 WHERE state = 'running' AND lease_until < $1`, now)
+	return tag.RowsAffected(), err
+}
+
+// RetryInboxRun puts the failed and uncertain rows of run runID back to pending, due now, under the same run_id, and
+// returns the run's rows as they are then: none when there is no such run.
+func (d *DB) RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]InboxDelivery, error) {
+	var out []InboxDelivery
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE inbox_deliveries SET state = 'pending', not_before = $2, error = '',
+			outcome = '', reason = '', finished_at = NULL, updated_at = $2
+			WHERE run_id = $1 AND run_id <> '' AND state IN ('failed', 'uncertain')`, runID, now); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT `+inboxDeliveryColumns+` FROM inbox_deliveries
+			WHERE run_id = $1 AND run_id <> ''`, runID)
+		if err != nil {
+			return err
+		}
+		out, err = CollectRows(rows, scanInboxDelivery)
+		return err
+	})
+	return out, err
+}
+
+// NextInboxDelivery is when the first pending row is due; ok is false when none waits.
+func (d *DB) NextInboxDelivery(ctx context.Context) (time.Time, bool, error) {
+	var at *time.Time
+	err := d.pool.QueryRow(ctx, `SELECT min(not_before) FROM inbox_deliveries WHERE state = 'pending'`).Scan(&at)
+	if err != nil || at == nil {
+		return time.Time{}, false, err
+	}
+	return *at, true, nil
+}
+
+// InboxPausedRules is how many rules are paused.
+func (d *DB) InboxPausedRules(ctx context.Context) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM inbox_rule_state WHERE paused_at IS NOT NULL`).Scan(&n)
+	return n, err
 }
 
 // InboxDeliveriesOf are the rows of the items ids, every version of them.
@@ -72,13 +162,15 @@ func (d *DB) inboxDeliveries(ctx context.Context, query string, args ...any) ([]
 	if err != nil {
 		return nil, err
 	}
-	return CollectRows(rows, func(row CollectableRow) (InboxDelivery, error) {
-		var r InboxDelivery
-		err := row.Scan(&r.RuleID, &r.ItemID, &r.Version, &r.Source, &r.AdapterID, &r.BatchKey, &r.Trust, &r.State,
-			&r.RunID, &r.NotBefore, &r.LeaseUntil, &r.Attempts, &r.Reason, &r.Outcome, &r.OutcomeRef, &r.Error,
-			&r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.UpdatedAt)
-		return r, err
-	})
+	return CollectRows(rows, scanInboxDelivery)
+}
+
+func scanInboxDelivery(row CollectableRow) (InboxDelivery, error) {
+	var r InboxDelivery
+	err := row.Scan(&r.RuleID, &r.ItemID, &r.Version, &r.Source, &r.AdapterID, &r.BatchKey, &r.Trust, &r.State,
+		&r.RunID, &r.NotBefore, &r.LeaseUntil, &r.Attempts, &r.Reason, &r.Outcome, &r.OutcomeRef, &r.Error,
+		&r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.UpdatedAt)
+	return r, err
 }
 
 // PurgeInboxDeliveries deletes the delivered and skipped rows made before settledBefore and the failed and uncertain

@@ -16,7 +16,8 @@ import (
 
 type fixedClock struct{ at time.Time }
 
-func (c fixedClock) Now() time.Time { return c.at }
+func (c fixedClock) Now() time.Time                       { return c.at }
+func (c fixedClock) After(time.Duration) <-chan time.Time { return nil }
 
 type fakeBook struct {
 	arrivals map[string]string
@@ -29,7 +30,15 @@ func (b *fakeBook) RecentArrivals(_ context.Context, since time.Time) (map[strin
 	return b.arrivals, b.err
 }
 
-type fakeLedger struct{ rows []db.InboxDelivery }
+func (b *fakeBook) Event(context.Context, string) (assistantwire.InboxEvent, bool, error) {
+	return assistantwire.InboxEvent{}, false, b.err
+}
+
+// fakeLedger serves the flow's two reads; the runner's tests use a database.
+type fakeLedger struct {
+	Store
+	rows []db.InboxDelivery
+}
 
 func (s fakeLedger) InboxDeliveriesOf(_ context.Context, ids []string) ([]db.InboxDelivery, error) {
 	var out []db.InboxDelivery

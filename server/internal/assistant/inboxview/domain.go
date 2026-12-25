@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
@@ -34,12 +35,22 @@ type Store interface {
 	PutInboxTriage(ctx context.Context, t db.InboxTriage) error
 }
 
+// Flow is what handled the items (assistant/inboxconsumers).
+type Flow interface {
+	// Deliveries are what handled the version each item holds (item id to version), newest change first.
+	Deliveries(ctx context.Context, versions map[string]string) (map[string][]assistantwire.InboxDeliverySummary, error)
+	// Summary is the flow in a line; nil while no rule runs or is paused.
+	Summary(ctx context.Context) (*assistantwire.InboxFlowSummary, error)
+}
+
 // Dependencies are the view's collaborators.
 type Dependencies struct {
 	Book Book
 	// Store: nil keeps no triage records (every filed item is archived).
 	Store func() Store
-	Now   func() time.Time
+	// Flow: nil shows no deliveries.
+	Flow Flow
+	Now  func() time.Time
 }
 
 // Domain is the owner's Inbox view.
@@ -92,6 +103,11 @@ type Item struct {
 	HandledAt       *time.Time `json:"handled_at,omitempty"`
 	LinkedA2ATaskID string     `json:"linked_a2a_task_id,omitempty"`
 	LinkedTodoID    string     `json:"linked_todo_id,omitempty"`
+	// More says the item holds more than its preview shows.
+	More bool `json:"more,omitempty"`
+	// Deliveries are what handled the version the item holds now, newest change first.
+	Deliveries []assistantwire.InboxDeliverySummary `json:"deliveries,omitempty"`
+	version    string
 }
 
 // Detail is one item opened: its whole text and the channel it came from.
@@ -107,6 +123,8 @@ type Page struct {
 	Items      []Item         `json:"items"`
 	NextBefore string         `json:"next_before,omitempty"`
 	Counts     map[string]int `json:"counts"`
+	// FlowSummary is the consumers in a line, while a rule runs or is paused.
+	FlowSummary *assistantwire.InboxFlowSummary `json:"flow_summary,omitempty"`
 }
 
 // Query is what a listing asks for.
@@ -131,8 +149,11 @@ type stored struct {
 	StartedAt   time.Time  `json:"started_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	TodoID      string     `json:"todo_id"`
-	MergedInto  string     `json:"merged_into"`
-	Connector   *struct {
+	// A listed item carries its version and no last; one item as stored carries last.
+	Version    string `json:"version"`
+	Last       string `json:"last"`
+	MergedInto string `json:"merged_into"`
+	Connector  *struct {
 		URL string `json:"url"`
 	} `json:"connector"`
 	Meta json.RawMessage `json:"meta"`
@@ -160,7 +181,8 @@ func decode(raw json.RawMessage) (Detail, bool) {
 		return Detail{}, false
 	}
 	d := Detail{Item: Item{ID: s.ID, Source: s.Source, Sender: s.Sender, Title: s.Title, Preview: s.Preview,
-		TodoID: s.TodoID, DoneAt: s.DoneAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt}, Content: cmp.Or(s.Context, s.Preview)}
+		TodoID: s.TodoID, DoneAt: s.DoneAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt, More: more(s),
+		version: cmp.Or(s.Version, assistantwire.InboxItemVersion(s.ID, s.Last))}, Content: cmp.Or(s.Context, s.Preview)}
 	if s.Source == httpSource && s.AccountName != "" {
 		d.Source = s.AccountName
 	}
@@ -185,6 +207,15 @@ func decode(raw json.RawMessage) (Detail, bool) {
 		}
 	}
 	return d, true
+}
+
+// more says whether an item holds more than its preview: the ingest cuts a long push's preview with "…", and a
+// connector's item may hold the conversation before its latest message.
+func more(s stored) bool {
+	if s.Source == httpSource {
+		return strings.HasSuffix(s.Preview, "…")
+	}
+	return s.Context != "" && strings.Join(strings.Fields(s.Context), " ") != strings.Join(strings.Fields(s.Preview), " ")
 }
 
 func (i Item) matches(q Query) bool {
@@ -272,7 +303,34 @@ func (d *Domain) List(ctx context.Context, q Query) (Page, error) {
 		page.Items = items[:q.Limit]
 		page.NextBefore = cursor(page.Items[q.Limit-1])
 	}
+	if d.d.Flow != nil {
+		if err := d.deliveries(ctx, page.Items); err != nil {
+			return Page{}, err
+		}
+		if page.FlowSummary, err = d.d.Flow.Summary(ctx); err != nil {
+			return Page{}, err
+		}
+	}
 	return page, nil
+}
+
+// deliveries fills each item's deliveries of the version it holds.
+func (d *Domain) deliveries(ctx context.Context, items []Item) error {
+	if d.d.Flow == nil || len(items) == 0 {
+		return nil
+	}
+	versions := make(map[string]string, len(items))
+	for _, it := range items {
+		versions[it.ID] = it.version
+	}
+	of, err := d.d.Flow.Deliveries(ctx, versions)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].Deliveries = of[items[i].ID]
+	}
+	return nil
 }
 
 // Get opens one item.
@@ -287,6 +345,9 @@ func (d *Domain) Get(ctx context.Context, id string) (Detail, bool) {
 	}
 	one := []Item{v.Item}
 	if err := d.triage(ctx, one); err != nil {
+		return Detail{}, false
+	}
+	if err := d.deliveries(ctx, one); err != nil {
 		return Detail{}, false
 	}
 	v.Item = one[0]

@@ -12,16 +12,18 @@ import (
 
 const (
 	defaultRuns, maxRuns = 5, 50
-	// The Inbox view's code for a request it cannot read.
+	// The Inbox view's codes for a request it cannot read and an item it does not have.
 	codeInvalid = "inbox_invalid"
+	codeNoItem  = "inbox_item_not_found"
+	codeNoRun   = "inbox_run_not_found"
 )
 
-// RegisterRoutes mounts the flow routes (assistantwire inbox_consumers.go) onto handle. Each is the owner's own.
+// RegisterRoutes mounts the consumers' routes (assistantwire inbox_consumers.go) onto handle. Each is the owner's own.
 func (d *Domain) RegisterRoutes(handle func(string, http.HandlerFunc)) {
 	owner := func(fn http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !assistantwire.FullRole(r) {
-				apierr.WriteCode(w, http.StatusForbidden, "forbidden", errors.New("this credential cannot read the inbox"))
+				apierr.WriteCode(w, http.StatusForbidden, "forbidden", errors.New("this credential cannot use the inbox"))
 				return
 			}
 			fn(w, r)
@@ -36,6 +38,22 @@ func (d *Domain) RegisterRoutes(handle func(string, http.HandlerFunc)) {
 		apierr.WriteJSON(w, v)
 	}))
 	handle(assistantwire.InboxFlowRunsRoute, owner(d.handleRuns))
+	handle(assistantwire.InboxItemDeliverRoute, owner(func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Send(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, v)
+	}))
+	handle(assistantwire.InboxRunRetryRoute, owner(func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Retry(r.Context(), r.PathValue("run_id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, v)
+	}))
 }
 
 func (d *Domain) handleRuns(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +76,17 @@ func (d *Domain) handleRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apierr.WriteJSON(w, v)
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNoItem):
+		apierr.WriteCode(w, http.StatusNotFound, codeNoItem, i18n.Err("assistant-inboxview.err_not_found", nil))
+	case errors.Is(err, errNoRun):
+		apierr.WriteCode(w, http.StatusNotFound, codeNoRun, i18n.Err("assistant-inboxview.err_no_run", nil))
+	default:
+		writeUnavailable(w)
+	}
 }
 
 func writeInvalid(w http.ResponseWriter, detail string) {

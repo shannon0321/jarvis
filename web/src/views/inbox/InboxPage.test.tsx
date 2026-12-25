@@ -3,15 +3,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import type { InboxViewItem } from "../../lib/types";
+import type { InboxDeliverySummary, InboxViewItem } from "../../lib/types";
 
-const lib = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), mark: vi.fn(), task: vi.fn() }));
+const lib = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), mark: vi.fn(), task: vi.fn(), deliver: vi.fn(), retry: vi.fn(), link: vi.fn(), toast: vi.fn() }));
 vi.mock("../../lib/inbox-view", async (importActual) => ({
   ...(await importActual<typeof import("../../lib/inbox-view")>()),
-  listInbox: lib.list, openInboxItem: lib.open, markInboxItem: lib.mark,
+  listInbox: lib.list, openInboxItem: lib.open, markInboxItem: lib.mark, deliverInboxItem: lib.deliver, retryInboxRun: lib.retry,
 }));
 vi.mock("../../lib/peer-a2a", async (importActual) => ({ ...(await importActual<typeof import("../../lib/peer-a2a")>()), getA2ATask: lib.task }));
-vi.mock("../../ui/atoms", async (importActual) => ({ ...(await importActual<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
+vi.mock("../../lib/links", async (importActual) => ({ ...(await importActual<typeof import("../../lib/links")>()), openLink: lib.link }));
+vi.mock("../../ui/atoms", async (importActual) => ({ ...(await importActual<typeof import("../../ui/atoms")>()), toast: lib.toast }));
 
 import { InboxPage } from "./InboxPage";
 
@@ -21,6 +22,11 @@ function item(over: Partial<InboxViewItem>): InboxViewItem {
   return { id: "http:a", source: "chat-bridge", adapter_id: "chat-bridge", conversation: "发布群", sender: "Alice",
     title: "请看一下发布单", preview: "prod 发布单等你确认", trust_level: "external_untrusted",
     started_at: "2026-12-10T04:00:00Z", updated_at: "2026-12-10T04:00:00Z", ...over };
+}
+
+function delivery(over: Partial<InboxDeliverySummary>): InboxDeliverySummary {
+  return { rule_id: "builtin/owner-send", item_id: "http:a", version: "v1", state: "delivered", run_id: "inbox-run-1",
+    not_before: "2026-12-10T04:00:00Z", created_at: "2026-12-10T04:00:00Z", ...over };
 }
 
 let host: HTMLDivElement;
@@ -44,6 +50,16 @@ async function render() {
 
 const click = async (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
 const byText = (scope: ParentNode, text: string) => [...scope.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
+const row = (id: string) => host.querySelector<HTMLElement>(`[data-inbox-id="${id}"]`)!;
+const strip = (id: string) => row(id).querySelector<HTMLElement>("[data-inbox-strip]");
+const menuLabels = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((el) => el.textContent);
+async function openMenu(id: string) {
+  await click(row(id).querySelector("[data-row-menu]"));
+}
+async function choose(id: string, label: string) {
+  await openMenu(id);
+  await click([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((el) => el.textContent === label));
+}
 
 describe("the Inbox page", () => {
   it("lists what channels sent, with its source, conversation and sender, and marks outside text as such", async () => {
@@ -51,34 +67,86 @@ describe("the Inbox page", () => {
     await render();
     expect(host.querySelector("h1")?.textContent).toBe("收件箱");
     expect(lib.list).toHaveBeenCalledWith("open", undefined);
-    const a = host.querySelector('[data-inbox-id="http:a"]')!;
-    expect(a.textContent).toContain("chat-bridge · 在「发布群」 · Alice");
-    expect(a.textContent).toContain("外部");
-    expect(host.querySelector('[data-inbox-id="http:b"]')?.textContent).not.toContain("外部");
+    expect(row("http:a").textContent).toContain("chat-bridge · 在「发布群」 · Alice");
+    expect(row("http:a").textContent).toContain("外部");
+    expect(row("http:b").textContent).not.toContain("外部");
     expect(host.querySelector('select[aria-label="来源"]')).not.toBeNull();
   });
 
-  it("marks an item handled or archived", async () => {
-    lib.list.mockResolvedValue({ items: [item({ state: "open" })] });
+  it("files an item from its menu, with Undo, and keeps no button row under it", async () => {
+    lib.list.mockResolvedValue({ items: [item({ state: "open", deep_link: "https://example.com/m/1" })] });
     lib.mark.mockResolvedValue(item({ state: "handled" }));
     await render();
-    const row = () => host.querySelector('[data-inbox-id="http:a"]')!;
-    await click(byText(row(), "标记已处理"));
+    expect(byText(row("http:a"), "归档")).toBeUndefined();
+    await openMenu("http:a");
+    expect(menuLabels()).toEqual(["交给主对话", "标记已处理", "归档", "打开原消息"]);
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "打开原消息"));
+    expect(lib.link).toHaveBeenLastCalledWith("https://example.com/m/1", "请看一下发布单");
+    await choose("http:a", "标记已处理");
     expect(lib.mark).toHaveBeenLastCalledWith("http:a", "handled");
-    await click(byText(row(), "归档"));
+    await choose("http:a", "归档");
     expect(lib.mark).toHaveBeenLastCalledWith("http:a", "archived");
+    const [text, tone, undo] = lib.toast.mock.calls.at(-1)!;
+    expect([text, tone, undo.label]).toEqual(["已归档", "ok", "撤销"]);
+    await act(async () => undo.run());
+    expect(lib.mark).toHaveBeenLastCalledWith("http:a", "open");
   });
 
-  it("switches between the open, handled, archived and all tabs, each with its count", async () => {
+  it("switches between the four tabs, each with its count, by click and by arrow keys", async () => {
     lib.list.mockResolvedValue({ items: [], counts: { open: 0, handled: 2, archived: 1, all: 3 } });
     await render();
     expect(host.textContent).toContain("收件箱里没有待处理的消息");
-    const tab = (id: string) => host.querySelector(`[data-inbox-tab="${id}"]`)!;
+    const tab = (id: string) => host.querySelector<HTMLElement>(`[data-inbox-tab="${id}"]`)!;
     expect([tab("open"), tab("handled"), tab("archived"), tab("all")].map((t) => t.textContent)).toEqual(["待处理0", "已处理2", "已归档1", "全部3"]);
     await click(tab("handled"));
     expect(lib.list).toHaveBeenLastCalledWith("handled", undefined);
-    await click(tab("archived"));
+    await act(async () => { tab("handled").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
     expect(lib.list).toHaveBeenLastCalledWith("archived", undefined);
+    expect(tab("archived").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("archived"));
+    await act(async () => { tab("archived").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    expect(lib.list).toHaveBeenLastCalledWith("handled", undefined);
+  });
+
+  it("never shows one tab's messages under another that did not load", async () => {
+    lib.list.mockResolvedValueOnce({ items: [item({})], counts: { open: 1, handled: 1, archived: 0, all: 2 } });
+    await render();
+    expect(row("http:a")).not.toBeNull();
+    lib.list.mockRejectedValue(new Error("503"));
+    await click(host.querySelector('[data-inbox-tab="handled"]'));
+    expect(host.querySelector("[data-inbox-id]")).toBeNull();
+    expect(host.textContent).toContain("收件箱没能打开");
+    // a refresh of the same tab that fails keeps what it showed
+    lib.list.mockResolvedValueOnce({ items: [item({ id: "http:h", state: "handled" })] });
+    await click(byText(host, t("inbox.try_again")));
+    expect(row("http:h")).not.toBeNull();
+    lib.list.mockRejectedValueOnce(new Error("503"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(row("http:h")).not.toBeNull();
+    expect(host.textContent).toContain("收件箱没能打开");
+  });
+
+  it("opens a message in place only when there is more to read, one request at a time", async () => {
+    let answer!: (value: unknown) => void;
+    lib.open.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    lib.list.mockResolvedValue({ items: [item({ title: "OK", preview: "OK" }), item({ id: "http:b", title: "Weekly report", preview: "Weekly report: all green, see the details…", more: true })] });
+    await render();
+    // the preview that only repeats the title is not said twice, and there is nothing to open
+    expect(row("http:a").querySelector("[data-inbox-body]")?.textContent).toBe("OK");
+    expect(row("http:a").querySelector("[aria-expanded]:not([data-row-menu])")).toBeNull();
+    const body = () => row("http:b").querySelector("[data-inbox-body]")!;
+    const toggle = () => body().querySelector("button[aria-expanded]")!;
+    expect(body().querySelector("p")?.textContent).toBe(": all green, see the details…");
+    await click(body().querySelector("p"));
+    await click(toggle());
+    expect(lib.open).toHaveBeenCalledTimes(1);
+    expect(toggle().getAttribute("aria-busy")).toBe("true");
+    await act(async () => answer({ content: "Weekly report: all green.\nNothing to do." }));
+    expect(body().querySelector("p")?.textContent).toBe("Weekly report: all green.\nNothing to do.");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    await click(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(lib.open).toHaveBeenCalledTimes(1);
   });
 
   it("shows whom an item addresses, how it was handled and what it led to", async () => {
@@ -92,7 +160,6 @@ describe("the Inbox page", () => {
     lib.task.mockResolvedValue({ task_id: "xa2a_1", peer_id: "helper", state: "completed", summary: "已在群里回复", events: [] });
     lib.mark.mockResolvedValue(item({ state: "open" }));
     await render();
-    const row = (id: string) => host.querySelector(`[data-inbox-id="${id}"]`)!;
     expect(row("http:h").querySelector("[data-addressed-to]")?.textContent).toBe("@我 · @分身");
     // under a tab for one state no item repeats it
     expect(row("http:h").querySelector("[data-state]")).toBeNull();
@@ -103,7 +170,7 @@ describe("the Inbox page", () => {
     expect(row("http:p").querySelector("[data-addressed-to]")?.textContent).toBe("@分身");
     expect(row("http:c").querySelector("[data-addressed-to]")?.textContent).toBe("抄送");
     expect(row("http:o").querySelector("[data-addressed-to]")?.textContent).toBe("@我");
-    expect(row("http:o").querySelector("[data-triage-note]")).toBeNull();
+    expect(strip("http:o")).toBeNull();
     expect(row("http:h").querySelector('[data-linked-todo="todo_7"]')?.getAttribute("href")).toBe("/todos?id=todo_7");
     await click(row("http:h").querySelector('[data-linked-task="xa2a_1"]'));
     expect(lib.task).toHaveBeenCalledWith("xa2a_1");
@@ -111,15 +178,106 @@ describe("the Inbox page", () => {
     expect(detail.textContent).toContain("已完成");
     expect(detail.querySelector("a")?.getAttribute("href")).toBe("/todos?view=external&task=xa2a_1");
     expect(detail.textContent).toContain("已在群里回复");
-    expect(byText(row("http:h"), "标记已处理")).toBeUndefined();
-    await click(byText(row("http:h"), "移回待处理"));
+    await openMenu("http:h");
+    expect(menuLabels()).not.toContain("标记已处理");
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "移回待处理"));
     expect(lib.mark).toHaveBeenLastCalledWith("http:h", "open");
   });
 
   it("reads an item of a manager before triage by whether it was filed", async () => {
     lib.list.mockResolvedValue({ items: [item({ done_at: "2026-12-10T05:00:00Z" })] });
     await render();
-    expect(host.querySelector('[data-inbox-id="http:a"]')?.getAttribute("data-inbox-state")).toBe("archived");
+    expect(row("http:a").getAttribute("data-inbox-state")).toBe("archived");
+  });
+});
+
+describe("what became of a message", () => {
+  const soon = new Date(Date.now() + 5 * 60_000 - 1000).toISOString();
+  const states: [string, Partial<InboxViewItem>, string | null, string?][] = [
+    ["refused", { deliveries: [delivery({ state: "failed", error: "还没有可以接收的主对话。", outcome: "还没有可以接收的主对话。" })] }, "failed", "没送到主对话 · 还没有可以接收的主对话。重试"],
+    ["failed", { deliveries: [delivery({ state: "failed", error: "rpc: connection closed" })] }, "failed", "没送到主对话重试"],
+    ["uncertain", { deliveries: [delivery({ state: "uncertain" })] }, "uncertain", "不确定是否送达重试"],
+    ["running", { deliveries: [delivery({ state: "running" })] }, "running", "正在交给主对话…"],
+    ["queued", { deliveries: [delivery({ state: "pending" })] }, "running", "正在交给主对话…"],
+    ["retrying", { deliveries: [delivery({ state: "pending", error: "offline", not_before: soon })] }, "waiting", "暂时没送到，5分钟后再试"],
+    ["scheduled", { deliveries: [delivery({ rule_id: "digest", state: "pending", not_before: soon })] }, "waiting", "计划投递：5分钟后"],
+    ["delivered", { deliveries: [delivery({ ref: "session:m1/s1" })] }, "delivered", "已交给主对话查看"],
+    ["rule", { deliveries: [delivery({ rule_id: "alerts", outcome: "Saved to the log", ref: "https://example.com/run/1" })] }, "delivered", "Saved to the log查看"],
+    ["gate", { state: "archived", deliveries: [delivery({ rule_id: "fold", reason: "gate_archived" })] }, "filed", "已按规则归档"],
+    ["quota", { deliveries: [delivery({ rule_id: "builtin/deliver-to-main", state: "skipped", reason: "quota", run_id: undefined })] }, null],
+    ["triaged and delivered", { state: "handled", handled_by: "assistant", triage_note: "已处理好", deliveries: [delivery({ ref: "session:m1/s1" })] }, "triage", "秘书已处理 · 已处理好查看"],
+    ["failed after triage", { state: "handled", handled_by: "owner", triage_note: "稍后", deliveries: [delivery({ state: "failed" })] }, "failed", "没送到主对话重试"],
+  ];
+
+  it.each(states)("says one line for %s", async (_name, over, kind, text) => {
+    lib.list.mockResolvedValue({ items: [item(over)] });
+    await render();
+    expect(row("http:a").querySelectorAll("[data-inbox-strip]")).toHaveLength(kind ? 1 : 0);
+    if (!kind) return;
+    expect(strip("http:a")?.dataset.inboxStrip).toBe(kind);
+    expect(strip("http:a")?.textContent).toBe(text);
+  });
+
+  it("keeps the raw error out of the line, under details on the opened row", async () => {
+    lib.list.mockResolvedValue({ items: [item({ state: "open", deliveries: [delivery({ state: "uncertain", error: "rpc: connection closed" })] })] });
+    lib.open.mockResolvedValue({ content: "全文" });
+    await render();
+    expect(row("http:a").textContent).not.toContain("rpc:");
+    await click(row("http:a").querySelector("[data-inbox-body] button"));
+    expect(row("http:a").querySelector("[data-error-detail]")?.textContent).toBe("错误详情：rpc: connection closed");
+  });
+
+  it("links to where a delivery went", async () => {
+    lib.list.mockResolvedValue({ items: [item({ deliveries: [delivery({ ref: "session:m1/s1" })] })] });
+    await render();
+    expect(strip("http:a")?.querySelector("a[data-delivery-ref]")?.getAttribute("href")).toBe("/s/m1/s1");
+  });
+
+  it("sends an item to the main conversation and offers it no second time", async () => {
+    lib.list.mockResolvedValueOnce({ items: [item({ state: "open" })] });
+    lib.list.mockResolvedValue({ items: [item({ state: "open", deliveries: [delivery({ state: "running" })] })] });
+    lib.deliver.mockResolvedValue(delivery({ state: "pending" }));
+    await render();
+    await choose("http:a", "交给主对话");
+    expect(lib.deliver).toHaveBeenCalledWith("http:a");
+    expect(lib.toast).toHaveBeenLastCalledWith("正在交给主对话", "info");
+    expect(strip("http:a")?.textContent).toBe("正在交给主对话…");
+    await openMenu("http:a");
+    expect(menuLabels()).not.toContain("交给主对话");
+  });
+
+  it("sends a failed run again, from the line or from the menu", async () => {
+    lib.list.mockResolvedValue({ items: [item({ state: "open", deliveries: [delivery({ state: "uncertain", run_id: "inbox-run-9" })] })] });
+    lib.retry.mockResolvedValue({ runs: [delivery({ state: "pending", run_id: "inbox-run-9" })] });
+    await render();
+    await click(byText(strip("http:a")!, "重试"));
+    expect(lib.retry).toHaveBeenLastCalledWith("inbox-run-9");
+    await openMenu("http:a");
+    expect(menuLabels()).not.toContain("交给主对话");
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "重试"));
+    expect(lib.retry).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Send to Main for a push that was only over quota", async () => {
+    lib.list.mockResolvedValue({ items: [item({ state: "open", deliveries: [delivery({ rule_id: "builtin/deliver-to-main", state: "skipped", reason: "quota" })] })] });
+    await render();
+    await openMenu("http:a");
+    expect(menuLabels()).toContain("交给主对话");
+  });
+
+  it("reads the list again soon while a delivery is under way", async () => {
+    vi.useFakeTimers();
+    try {
+      lib.list.mockResolvedValueOnce({ items: [item({ deliveries: [delivery({ state: "running" })] })] });
+      lib.list.mockResolvedValue({ items: [item({ deliveries: [delivery({})] })] });
+      await render();
+      expect(lib.list).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(lib.list).toHaveBeenCalledTimes(2);
+      expect(strip("http:a")?.textContent).toContain("已交给主对话");
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(lib.list).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -143,6 +301,25 @@ describe("rows past the first page", () => {
       await click(host.querySelector('[data-inbox-tab="handled"]'));
       await act(async () => late(page(5)));
       expect(ids()).toEqual(["http:done"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("are read one by one while a delivery of theirs is under way", async () => {
+    vi.useFakeTimers();
+    try {
+      lib.list.mockImplementation(async (_filter: string, _source: string | undefined, before?: string) => before ? page(3) : page(1));
+      lib.deliver.mockResolvedValue(delivery({ item_id: "http:3", state: "pending" }));
+      lib.open.mockResolvedValue({ ...item({ id: "http:3", deliveries: [delivery({ item_id: "http:3" })] }), content: "" });
+      await render();
+      await click(byText(host, t("inbox.more")));
+      await choose("http:3", "交给主对话");
+      expect(strip("http:3")?.textContent).toContain("正在交给主对话…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(lib.open).toHaveBeenCalledWith("http:3");
+      expect(strip("http:3")?.textContent).toContain("已交给主对话");
+      expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect([lib.open.mock.calls.length, lib.list.mock.calls.length]).toEqual([1, 2]);
     } finally { vi.useRealTimers(); }
   });
 });

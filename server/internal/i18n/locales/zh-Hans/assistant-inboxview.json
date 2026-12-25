@@ -1,5 +1,7 @@
 {
   "err_invalid": "请求不完整或有误：{detail}",
+  "err_no_main": "还没有可以接收的主对话。",
+  "err_no_run": "这次投递已经没有记录了。",
   "err_not_found": "这条消息已经不在收件箱里了。",
   "err_unavailable": "收件箱暂时不可用，请稍后再试。"
 }

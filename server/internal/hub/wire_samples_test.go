@@ -25,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
+	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/terminalwait"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -152,6 +153,8 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.InboxFlowSnapshot{}
 	case "inbox_flow_runs":
 		target = &assistantwire.InboxFlowRuns{}
+	case "inbox_view":
+		target = &inboxview.Page{}
 	case "assistant_recovery":
 		target = &assistantwire.Recovery{}
 	case "assistant_recovery_revert":
@@ -378,6 +381,16 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		}}),
 		map[string]any{"/runs/0/state": "delivered", "/runs/0/ref": "session:m_example/s_example", "/runs/1/state": "failed"},
 		"server/internal/assistant/inboxconsumers/view.go")
+	add("inbox_flow", "inbox_view_deliveries", "A listed item carries what handled the version it holds, and the flow line while a rule runs or is paused.", "inbox_view",
+		httpJSON(inboxview.Page{Items: []inboxview.Item{{ID: "http:00112233445566778899aabbccddeeff", Source: "ci-alerts", Sender: "CI Bot",
+			Title: "Build failed", Preview: "Step test exited with code 1.…", More: true, State: inboxview.StateOpen, StartedAt: now, UpdatedAt: now,
+			Deliveries: []assistantwire.InboxDeliverySummary{{RuleID: assistantwire.InboxRuleOwnerSend, ItemID: "http:00112233445566778899aabbccddeeff",
+				Version: "0011223344556677", RunID: "inbox-run-00112233445566778899aabbccddeeff", State: assistantwire.InboxDeliveryPending,
+				Error: "the computer is offline", NotBefore: now.Add(time.Minute), CreatedAt: now}}}},
+			Counts:      map[string]int{"open": 1, "handled": 0, "archived": 0, "all": 1},
+			FlowSummary: &assistantwire.InboxFlowSummary{ActiveRules: 2, PausedRules: 1, Attention: 1}}),
+		map[string]any{"/items/0/more": true, "/items/0/deliveries/0/state": "pending", "/flow_summary/paused_rules": 1},
+		"server/internal/assistant/inboxview/domain.go")
 	stamp := now.Format(time.RFC3339)
 	handoff := &proto.SessionHandoff{Checkpoint: "rov_abc", At: stamp, Reason: "context", ContextPercent: 94, FromSegment: "source", ToSegment: "rov_abc", Watermark: 42, Sections: []proto.HandoffSection{{Key: "notes", Text: "12% remains"}}}
 	add("item_events", "session_rollover", "A logical handoff preserves the public address.", "event", ws(proto.SessionRolloverWire{Type: assistantwire.SessionRolloverEvent, MachineID: "m1", Conversation: "s1", FromSessionID: "s1", ToSessionID: "s1", Auto: true, At: stamp, SegmentPending: true, RolloverID: handoff.Checkpoint, Handoff: handoff}), map[string]any{"/handoff/context_percent": 94, "/type": "session_rollover"}, "server/internal/assistant/rollover/domain.go: executeCutover")

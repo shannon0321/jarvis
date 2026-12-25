@@ -52,6 +52,9 @@ func (s *Service) idle(ctx context.Context, resident func(string) bool) (bool, s
 	if s.sched.Sending() {
 		return false, "a scheduled task's message is going out"
 	}
+	if s.consumers.Delivering() {
+		return false, "an inbox message is going to the main conversation"
+	}
 	s.chans.mu.Lock()
 	answering := len(s.chans.answering)
 	s.chans.mu.Unlock()

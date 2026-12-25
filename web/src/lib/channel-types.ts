@@ -25,6 +25,10 @@ export interface InboxViewItem {
   handled_at?: string;
   linked_a2a_task_id?: string;
   linked_todo_id?: string;
+  /** The item holds more than its preview shows. */
+  more?: boolean;
+  /** What handled the version the item holds now, newest change first. */
+  deliveries?: InboxDeliverySummary[];
 }
 
 export type InboxViewState = "open" | "handled" | "archived";
@@ -40,6 +44,8 @@ export interface InboxViewPage {
   next_before?: string;
   /** Items per state under the listing's source and addressee; absent from a manager before triage. */
   counts?: Partial<Record<InboxViewState | "all", number>>;
+  /** The consumers in a line, while a rule runs or is paused. */
+  flow_summary?: InboxFlowSummary;
 }
 
 // ---- the Inbox consumers' flow (server/internal/assistantwire inbox_consumers.go) ----
@@ -74,7 +80,15 @@ export interface InboxDeliverySummary {
   finished_at?: string;
 }
 
-/** GET /inbox/flow/runs?rule_id=…: a rule's latest handlings, newest first. */
+/** The consumers in a line (InboxViewPage.flow_summary). */
+export interface InboxFlowSummary {
+  active_rules: number;
+  paused_rules: number;
+  /** Items whose delivery failed or may not have arrived. */
+  attention: number;
+}
+
+/** GET /inbox/flow/runs?rule_id=…: a rule's latest handlings, newest first; also a retried run's rows. */
 export interface InboxFlowRuns {
   runs: InboxDeliverySummary[];
 }

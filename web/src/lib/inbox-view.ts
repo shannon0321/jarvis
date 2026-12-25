@@ -1,7 +1,7 @@
 // The owner's Inbox view (server/internal/assistant/inboxview): the messages external channels ingested, listed by
 // state, opened, and marked handled or archived (or opened again).
 import { api, enc } from "./api";
-import type { InboxViewDetail, InboxViewItem, InboxViewPage, InboxViewState } from "./types";
+import type { InboxDeliverySummary, InboxFlowRuns, InboxViewDetail, InboxViewItem, InboxViewPage, InboxViewState } from "./types";
 
 export type InboxFilter = InboxViewState | "all";
 
@@ -21,6 +21,16 @@ export function openInboxItem(id: string): Promise<InboxViewDetail> {
 /** Records how an item was dealt with: handled and archived file it, open brings it back. */
 export function markInboxItem(id: string, state: InboxViewState, triageNote?: string): Promise<InboxViewDetail> {
   return api(`/inbox/items/${enc(id)}/mark`, { method: "POST", json: triageNote === undefined ? { state } : { state, triage_note: triageNote } });
+}
+
+/** "Send to Main": what the item holds goes to the main conversation once; asked again, the same delivery. */
+export function deliverInboxItem(id: string): Promise<InboxDeliverySummary> {
+  return api(`/inbox/items/${enc(id)}/deliver`, { method: "POST" });
+}
+
+/** Sends a failed or uncertain run again, under the same run_id. */
+export function retryInboxRun(runId: string): Promise<InboxFlowRuns> {
+  return api(`/inbox/runs/${enc(runId)}/retry`, { method: "POST" });
 }
 
 /** An item's state; a manager before triage only says whether it was filed. */

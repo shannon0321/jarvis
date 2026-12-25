@@ -67,5 +67,60 @@
         "/runs/1/state": "failed"
       }
     }
+  },
+  {
+    "name": "inbox_view_deliveries",
+    "description": "A listed item carries what handled the version it holds, and the flow line while a rule runs or is paused.",
+    "source": [
+      "server/internal/assistant/inboxview/domain.go"
+    ],
+    "derived": true,
+    "decoder": "inbox_view",
+    "input": {
+      "items": [
+        {
+          "id": "http:00112233445566778899aabbccddeeff",
+          "source": "ci-alerts",
+          "sender": "CI Bot",
+          "title": "Build failed",
+          "preview": "Step test exited with code 1.…",
+          "started_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "state": "open",
+          "more": true,
+          "deliveries": [
+            {
+              "rule_id": "builtin/owner-send",
+              "item_id": "http:00112233445566778899aabbccddeeff",
+              "version": "0011223344556677",
+              "run_id": "inbox-run-00112233445566778899aabbccddeeff",
+              "state": "pending",
+              "error": "the computer is offline",
+              "not_before": "2026-01-02T03:05:05Z",
+              "created_at": "2026-01-02T03:04:05Z"
+            }
+          ]
+        }
+      ],
+      "counts": {
+        "all": 1,
+        "archived": 0,
+        "handled": 0,
+        "open": 1
+      },
+      "flow_summary": {
+        "active_rules": 2,
+        "paused_rules": 1,
+        "attention": 1
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/flow_summary/paused_rules": 1,
+        "/items/0/deliveries/0/state": "pending",
+        "/items/0/more": true
+      }
+    }
   }
 ]

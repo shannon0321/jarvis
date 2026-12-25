@@ -44,7 +44,7 @@ func (s *Service) newInboxDomain(clock inbox.Clock) *inbox.Domain {
 	return inbox.New(inbox.Dependencies{
 		Forwarding: host, TaskLinks: host, ForwardStore: host, GroupSource: host, Clock: clock, Logf: s.logf,
 		Store: storeOf[inbox.Store](s), Settings: storeOf[inbox.RuleSettings](s),
-		Sources: host, Publisher: inboxPublisher{s.hub}, Consumers: s.inboxConsumers(),
+		Sources: host, Publisher: inboxPublisher{s.hub}, Consumers: s.consumers,
 		Language:      func() i18n.Lang { return s.lang(context.Background()) },
 		ObserveSource: s.tellChatWriters,
 	})
