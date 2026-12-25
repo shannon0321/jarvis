@@ -54,7 +54,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     const headers = launch.todoId ? itemHeaders(launch.todoManager) : undefined;
     const target = {
       todo_id: launch.todoId, todo_action_revision: launch.todoRevision,
-      machine_id: launch.machineId, cwd: launch.cwd, workspace_id: launch.workspaceId || undefined,
+      machine_id: launch.machineId, cwd: launch.cwd, create_dir: launch.createDir || undefined, workspace_id: launch.workspaceId || undefined,
       desktop_project_id: launch.desktopProjectId || undefined,
       launcher: launch.launcher || undefined, agent_type: launch.agentType,
       model: launch.model || undefined,

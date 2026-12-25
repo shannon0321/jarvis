@@ -23,6 +23,7 @@ type Task struct {
 	Machine       string                          `json:"machine"`
 	MachinePolicy string                          `json:"machine_policy"`
 	Cwd           string                          `json:"cwd"`
+	CreateDir     bool                            `json:"create_dir"`
 	Repo          string                          `json:"repo"`       // the repository it works on, for the owner's rules
 	Supervisor    bool                            `json:"supervisor"` // true: a Supervisor Agent reviews it; else the planning conversation does
 	DoneWhen      []string                        `json:"done_when"`  // checkable results
@@ -46,12 +47,13 @@ type Task struct {
 // Worker is one Agent of a task that several Agents work on together: a role, the part of the work it does and the
 // criteria of the task it answers for (by number or text). Machine, Cwd and Tier default to the task's.
 type Worker struct {
-	Title    string   `json:"title"`
-	Prompt   string   `json:"prompt"`
-	Machine  string   `json:"machine,omitempty"`
-	Cwd      string   `json:"cwd,omitempty"`
-	Tier     string   `json:"tier,omitempty"`
-	DoneWhen []string `json:"done_when,omitempty"`
+	Title     string   `json:"title"`
+	Prompt    string   `json:"prompt"`
+	Machine   string   `json:"machine,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
+	CreateDir bool     `json:"create_dir,omitempty"`
+	Tier      string   `json:"tier,omitempty"`
+	DoneWhen  []string `json:"done_when,omitempty"`
 }
 
 // Rejected formats validation problems from a rejected task_plan call.

@@ -313,7 +313,8 @@ func (m *Machine) snapshot() proto.Machine {
 		NodeProtocol: m.info.Protocol, NodeIncompatible: incompatible,
 		Deploying: m.deploying, DeployError: deployErr,
 		CanDeploy: &canDeploy, DeployReason: deployReason, DeployNoPackage: onlyPackage, DeployPhase: m.deployPhase, DeployActiveAgents: deployActiveAgents,
-		Transport: m.via, TailcatPath: m.path, Tailcat: m.cfg.TailcatAddr != "",
+		CanCreateDir: m.online && nodeHas(m.info, nodeproto.SessionCreateDir),
+		Transport:    m.via, TailcatPath: m.path, Tailcat: m.cfg.TailcatAddr != "",
 		Engines: engines, Link: link, System: d.metrics.system(m.cfg.ID),
 		Clipboard:    m.clipboardStateLocked(clipboardOn),
 		ClaudePlugin: m.info.ClaudePlugin,
@@ -637,6 +638,16 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 		_ = json.Unmarshal(raw, &fields)
 		if strings.TrimSpace(fields.Goal) != "" { // its own code: the caller starts again without the goal
 			return &rpc.Error{Code: proto.CodeStartGoalUnsupported, Message: i18n.T(i18n.From(ctx), "hub-machine.node_no_start_goal")}
+		}
+	}
+	if devicewire.IsSessionStart(method) && !nodeHas(info, nodeproto.SessionCreateDir) {
+		raw, _ := json.Marshal(params)
+		var fields struct {
+			CreateDir bool `json:"create_dir"`
+		}
+		_ = json.Unmarshal(raw, &fields)
+		if fields.CreateDir {
+			return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "hub-machine.node_no_create_dir")}
 		}
 	}
 	if method == "assistant.prepare" && !nodeHas(info, nodeproto.TrackSpaces) {

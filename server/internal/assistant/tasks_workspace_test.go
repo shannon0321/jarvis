@@ -720,3 +720,132 @@ func TestTaskWorkspaceInferredGitFailureIsNotNoCommits(t *testing.T) {
 		t.Fatalf("a git failure fell back instead of failing: err=%v workspace=%+v", err, task.Workspace)
 	}
 }
+
+func TestTaskPlanRejectsMissingDirectoryBeforeCreatingTodo(t *testing.T) {
+	t.Run("new node worktree.status returns no_folder", func(t *testing.T) {
+		s, f := dispatchTestService(t)
+		f.nodes = map[string]nodeAnswer{
+			"worktree.status": func(_ string, raw json.RawMessage) (any, error) {
+				var in struct{ Cwd string }
+				_ = json.Unmarshal(raw, &in)
+				return nil, &rpc.Error{Code: proto.CodeNoFolder, Message: "missing " + in.Cwd}
+			},
+		}
+		args := `{"tasks":[{"title":"Check","prompt":"Inspect repo","machine":"box","cwd":"/srv/other-device/missing","done_when":["verified"]}]}`
+		_, err := s.toolTaskPlanFrom(context.Background(), "box", "conv1", json.RawMessage(args))
+		if err == nil || !strings.Contains(err.Error(), "written=false") || !strings.Contains(err.Error(), "/srv/other-device/missing") {
+			t.Fatalf("expected fail-fast rejection, got %v", err)
+		}
+		if todos := s.todosOf(context.Background(), "*"); len(todos) != 0 {
+			t.Fatalf("rejected task_plan created todos: %+v", todos)
+		}
+		if len(f.started()) != 0 {
+			t.Fatalf("rejected task_plan started agents: %+v", f.started())
+		}
+	})
+
+	t.Run("older node empty worktree.status dispatches as before", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, f := dispatchTestService(t)
+			f.nodes = map[string]nodeAnswer{
+				"worktree.status": func(string, json.RawMessage) (any, error) {
+					return proto.WorktreeStatus{}, nil
+				},
+			}
+			args := `{"tasks":[{"title":"Check","prompt":"Inspect repo","machine":"box","cwd":"/code/non-git","done_when":["verified"]}]}`
+			if _, err := s.toolTaskPlanFrom(context.Background(), "box", "conv1", json.RawMessage(args)); err != nil {
+				t.Fatalf("older node empty worktree.status should dispatch as before, got %v", err)
+			}
+			synctest.Wait()
+		})
+	})
+
+	t.Run("workerPlacementProblems rejects missing worker directory and tolerates uncheckable errors", func(t *testing.T) {
+		s, f := dispatchTestService(t)
+		f.nodes = map[string]nodeAnswer{
+			"worktree.status": func(_ string, raw json.RawMessage) (any, error) {
+				var in struct{ Cwd string }
+				_ = json.Unmarshal(raw, &in)
+				switch in.Cwd {
+				case "/code/worker-missing":
+					return nil, &rpc.Error{Code: proto.CodeNoFolder, Message: "missing"}
+				case "/code/worker-uncheckable":
+					return nil, errors.New("unknown method worktree.status")
+				default:
+					return proto.WorktreeStatus{}, nil
+				}
+			},
+		}
+		problems := s.workerPlacementProblems(context.Background(), 0, PlanTask{
+			Title: "Team", Prompt: "Build", Machine: "box", Cwd: "/code/ok",
+			Workers: []planwire.Worker{
+				{Title: "Primary", Prompt: "Main", Machine: "box", Cwd: "/code/ok"},
+				{Title: "Helper", Prompt: "Help", Machine: "box", Cwd: "/code/worker-missing"},
+			},
+		})
+		if len(problems) == 0 || !strings.Contains(problems[0].Error(), "/code/worker-missing") {
+			t.Fatalf("expected worker placement missing-dir problem, got %v", problems)
+		}
+		if problems := s.workerPlacementProblems(context.Background(), 0, PlanTask{
+			Title: "Team", Prompt: "Build", Machine: "box", Cwd: "/code/ok",
+			Workers: []planwire.Worker{
+				{Title: "Primary", Prompt: "Main", Machine: "box", Cwd: "/code/ok"},
+				{Title: "Helper", Prompt: "Help", Machine: "box", Cwd: "/code/worker-uncheckable"},
+			},
+		}); len(problems) != 0 {
+			t.Fatalf("uncheckable worker status should not refuse dispatch, got %v", problems)
+		}
+	})
+}
+
+func TestTaskPlanCreateDirGuardrails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dispatchTestService(t)
+		existing := map[string]bool{"/code": true}
+		f.nodes = map[string]nodeAnswer{
+			"worktree.status": func(_ string, raw json.RawMessage) (any, error) {
+				var in struct{ Cwd string }
+				_ = json.Unmarshal(raw, &in)
+				if existing[in.Cwd] {
+					return proto.WorktreeStatus{}, nil
+				}
+				return nil, &rpc.Error{Code: proto.CodeNoFolder, Message: "missing " + in.Cwd}
+			},
+			"workspace.resolve": func(_ string, raw json.RawMessage) (any, error) {
+				var in struct{ Path string }
+				_ = json.Unmarshal(raw, &in)
+				if existing[in.Path] {
+					return proto.Workspace{ID: in.Path, Cwd: in.Path, Available: true}, nil
+				}
+				return nil, &rpc.Error{Code: proto.CodeNoFolder, Message: "missing " + in.Path}
+			},
+		}
+
+		// 1. Missing parent is rejected even with create_dir=true.
+		badParent := `{"tasks":[{"title":"New","prompt":"Init","machine":"box","cwd":"/no-parent/sub/app","create_dir":true,"done_when":["done"]}]}`
+		if _, err := s.toolTaskPlanFrom(context.Background(), "box", "conv1", json.RawMessage(badParent)); err == nil || !strings.Contains(err.Error(), "written=false") {
+			t.Fatalf("missing parent should be rejected, got %v", err)
+		}
+
+		// 2. Managed/worktree path is rejected even if its parent exists and create_dir=true.
+		existing["/home/me/.herdr/worktrees/repo"] = true
+		badWT := `{"tasks":[{"title":"WT","prompt":"Init","machine":"box","cwd":"/home/me/.herdr/worktrees/repo/deleted-wt","create_dir":true,"done_when":["done"]}]}`
+		if _, err := s.toolTaskPlanFrom(context.Background(), "box", "conv1", json.RawMessage(badWT)); err == nil || !strings.Contains(err.Error(), "written=false") {
+			t.Fatalf("worktree path should be rejected, got %v", err)
+		}
+		if todos := s.todosOf(context.Background(), "*"); len(todos) != 0 {
+			t.Fatalf("rejected plans created todos: %+v", todos)
+		}
+
+		// 3. Single-level under existing parent succeeds and forwards create_dir=true to session.start.
+		okPlan := `{"tasks":[{"title":"Init","prompt":"Bootstrap project","machine":"box","cwd":"/code/new-app","create_dir":true,"done_when":["done"]}]}`
+		if _, err := s.toolTaskPlanFrom(context.Background(), "box", "conv1", json.RawMessage(okPlan)); err != nil {
+			t.Fatalf("valid create_dir task_plan failed: %v", err)
+		}
+		synctest.Wait()
+		starts := f.started()
+		if len(starts) != 1 || starts[0]["cwd"] != "/code/new-app" || starts[0]["create_dir"] != true {
+			t.Fatalf("session.start params = %+v, want cwd=/code/new-app create_dir=true", starts)
+		}
+	})
+}

@@ -167,7 +167,8 @@ describe("New agent in the Codex App (#5726)", () => {
     expect(folderInput().value).toBe("/Users/me/code/site");
     type("textarea", "Check the project");
     act(() => button(t("newagent.start"))!.click());
-    expect(launched).toEqual([expect.objectContaining({ launcher: "codex-app", cwd: "/Users/me/code/site" })]);
+    // Older node (can_create_dir absent): codex-app still creates its folder natively without sending create_dir
+    expect(launched).toEqual([expect.objectContaining({ launcher: "codex-app", cwd: "/Users/me/code/site", createDir: undefined })]);
   });
 
   // A preset is a configuration only: a tap puts the App back as the launcher and leaves the folder step as it was. With
@@ -207,19 +208,72 @@ describe("New agent in the Codex App (#5726)", () => {
 });
 
 describe("New agent with any other launcher", () => {
-  it("needs a folder, and offers no new folder", async () => {
+  it("hides New folder… on an older node that lacks session_create_dir_v1", async () => {
+    localStorage.setItem("new.launcher.mac", "claude");
+    localStorage.removeItem("new.cwd.mac");
+    await open("old-node");
+    expect(temporary()).toBeNull();
+    expect(q('[data-testid="new-agent-desktop-hint"]')).toBeNull();
+    expect(listed).toEqual(["/Users/me"]);
+    await act(async () => folderView("browse").click());
+    await flush();
+    expect(q(`[data-testid="new-agent-folder"] nav[aria-label="${t("newagent.folder_trail")}"]`)).not.toBeNull();
+    expect(q('[data-testid="new-agent-new-folder"]')).toBeNull();
+    expect(button("启动")!.disabled).toBe(true);
+  });
+
+  it("offers New folder… with explicit createDir when the node announces session_create_dir_v1", async () => {
+    state.machines = [{ id: "mac", name: "MacBook", online: true, can_create_dir: true } as Machine];
     localStorage.setItem("new.launcher.mac", "claude");
     localStorage.removeItem("new.cwd.mac");
     await open();
     expect(temporary()).toBeNull();
     expect(q('[data-testid="new-agent-desktop-hint"]')).toBeNull();
     expect(listed).toEqual(["/Users/me"]);
-    // Browse, where a start in a desktop app offers New folder…, offers none
+    expect(button("启动")!.disabled).toBe(true);
+    // Browse offers New folder… for non-desktop launchers when the node supports create_dir
     await act(async () => folderView("browse").click());
+    await act(async () => vi.dynamicImportSettled());
     await flush();
     expect(q(`[data-testid="new-agent-folder"] nav[aria-label="${t("newagent.folder_trail")}"]`)).not.toBeNull();
-    expect(q('[data-testid="new-agent-new-folder"]')).toBeNull();
-    expect(button("启动")!.disabled).toBe(true);
+    const newFolder = q<HTMLButtonElement>('[data-testid="new-agent-new-folder"]')!;
+    expect(newFolder).not.toBeNull();
+    await act(async () => newFolder.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    const name = q<HTMLInputElement>('[data-testid="new-agent-naming"] input')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "fresh-repo"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => button(t("newagent-desktop.new_folder_use"))!.click());
+    await flush();
+    expect(folderInput().value).toBe("/Users/me/fresh-repo");
+    expect(q('[data-testid="new-agent-new-folder-pending"]')?.textContent).toContain(t("newagent-desktop.new_folder_pending", { name: "fresh-repo" }));
+    expect(button("启动")!.disabled).toBe(false);
+    act(() => button("启动")!.click());
+    expect(launched).toEqual([expect.objectContaining({ launcher: "claude", cwd: "/Users/me/fresh-repo", createDir: true })]);
+  });
+
+  it("clears createDir when the user edits or picks another folder", async () => {
+    state.machines = [{ id: "mac", name: "MacBook", online: true, can_create_dir: true } as Machine];
+    localStorage.setItem("new.launcher.mac", "claude");
+    localStorage.removeItem("new.cwd.mac");
+    await open("clear-create-dir");
+    await act(async () => folderView("browse").click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    await act(async () => q<HTMLButtonElement>('[data-testid="new-agent-new-folder"]')!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    const name = q<HTMLInputElement>('[data-testid="new-agent-naming"] input')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "temp-proj"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => button(t("newagent-desktop.new_folder_use"))!.click());
+    await flush();
+    expect(q('[data-testid="new-agent-new-folder-pending"]')).not.toBeNull();
+    // Typing a different path clears createDir so arbitrary typed paths stay fail-fast
+    type(FOLDER_PATH, "/Users/me/other");
+    await flush();
+    expect(q('[data-testid="new-agent-new-folder-pending"]')).toBeNull();
+    act(() => button("启动")!.click());
+    expect(launched).toEqual([expect.objectContaining({ launcher: "claude", cwd: "/Users/me/other", createDir: undefined })]);
   });
 });
 

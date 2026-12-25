@@ -50,7 +50,7 @@
                 "fixed",
                 "flexible"
               ],
-              "description": "fixed (default) or flexible (reroute if unhealthy)."
+              "description": "fixed (default) or flexible."
             },
             "repo": {
               "type": "string"
@@ -59,9 +59,13 @@
               "type": "string",
               "description": "Outside Assistant workspace; omit for inferred containers."
             },
+            "create_dir": {
+              "type": "boolean",
+              "description": "Create cwd (1 level)."
+            },
             "supervisor": {
               "type": "boolean",
-              "description": "true: Supervisor Agent for the whole request, else as it is."
+              "description": "true: attach Supervisor Agent."
             },
             "done_when": {
               "type": "array",
@@ -70,7 +74,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "1–6 checkable results, at least one nonblank. Put details in prompt."
+              "description": "1–6 checkable results. Put details in prompt."
             },
             "tier": {
               "type": "string",
@@ -89,7 +93,7 @@
             "todo_id": {
               "type": "string",
               "pattern": "^\\s*(todo_\\S+)?\\s*$",
-              "description": "Unique reusable todo_ ID from this chat or hand-off."
+              "description": "Reusable todo_ ID."
             },
             "related_to": {
               "type": "array",
@@ -98,12 +102,12 @@
                 "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"
               },
               "maxItems": 32,
-              "description": "Main only: up to 32 todo_ IDs or #1–#8 slots. No self."
+              "description": "Main only: ≤32 todo_ IDs or #1–#8. No self."
             },
             "supersedes": {
               "type": "string",
               "pattern": "^\\s*(todo_\\S+)?\\s*$",
-              "description": "Open to-do of yours this task replaces: closed as superseded when it starts."
+              "description": "Open to-do this task replaces."
             },
             "after": {
               "type": "array",
@@ -111,7 +115,7 @@
                 "type": "string",
                 "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"
               },
-              "description": "Wait for todo_ IDs or #1–#8 slots to succeed. A parent counts when all subtasks are done."
+              "description": "Wait for todo_ IDs or #1–#8 to succeed."
             },
             "phase": {
               "type": "string",

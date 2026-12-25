@@ -220,6 +220,9 @@ func a2aRetryKeys(to Ref, text string, start *Start, now time.Time) []string {
 	if start != nil && start.Repo != "" {
 		fields = append(fields, "repo", start.Repo)
 	}
+	if start != nil && start.CreateDir {
+		fields = append(fields, "create_dir", "true")
+	}
 	if start != nil && start.SpawnContract != (SpawnContract{}) {
 		contract, _ := json.Marshal(start.SpawnContract)
 		fields = append(fields, "spawn-contract", string(contract))

@@ -9,6 +9,9 @@ package machine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // agentBranchPrefix is the branch prefix of a new agent's worktree.
@@ -113,12 +117,25 @@ func pathTaken(p string) bool {
 
 // WorktreeStatus says what cwd is: a linked worktree or not, Persona's or not, and what removing it would lose; and,
 // for any folder in a repository, where worktree.add would put a new agent's worktree. A folder outside any repository
-// is simply not a worktree.
+// is simply not a worktree. A missing or non-directory path returns CodeNoFolder rather than being swallowed.
 func (n *Service) WorktreeStatus(ctx context.Context, kind, cwd string) (proto.WorktreeStatus, error) {
 	var st proto.WorktreeStatus
 	dir := proto.ExpandHome(strings.TrimSpace(cwd), n.home)
-	if dir == "" || !filepath.IsAbs(dir) {
+	if dir == "" {
 		return st, nil
+	}
+	if !filepath.IsAbs(dir) {
+		return st, missingFolderError(ctx, dir)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return st, missingFolderError(ctx, dir)
+		}
+		return st, err
+	}
+	if !fi.IsDir() {
+		return st, missingFolderError(ctx, dir)
 	}
 	top, err := n.git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil || strings.TrimSpace(top) == "" {
@@ -154,6 +171,19 @@ func (n *Service) WorktreeStatus(ctx context.Context, kind, cwd string) (proto.W
 		st.Unmerged = gitworktree.ParseRevListCount(out, err)
 	}
 	return st, nil
+}
+
+func missingFolderError(ctx context.Context, dir string) error {
+	lang := i18n.From(ctx)
+	if lang == "" {
+		lang = i18n.Default
+	}
+	data, _ := json.Marshal(map[string]string{"delivered": "none", "path": dir})
+	return &rpc.Error{
+		Code:    proto.CodeNoFolder,
+		Message: i18n.T(lang, "apierr-apierr.no_folder_here", i18n.Args{"path": dir}),
+		Data:    data,
+	}
 }
 
 // absGit is a rev-parse path option's answer as an absolute, clean path (git before 2.31 has no --path-format).

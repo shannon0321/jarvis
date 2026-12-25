@@ -240,6 +240,7 @@ func (m *Machine) snapshot() proto.Machine {
 		s.NodeMismatch = m.online && nodeMismatch(m.hub.version, m.info.Version)
 		can, why := m.canDeployLocked()
 		s.CanDeploy, s.DeployReason = &can, why
+		s.CanCreateDir = m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.SessionCreateDir)
 	}
 	s.Online, s.Error = m.online || warm, m.err
 	if m.lastSeen.After(s.LastSeen) { // the session lists the hub got since the manager's last report

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/host"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -158,6 +159,9 @@ func (n *Node) resolveWorkspace(asked string, terminal bool) (proto.Workspace, e
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return proto.Workspace{}, harness.MissingDirectoryError(i18n.Default, path, false)
+		}
 		return proto.Workspace{}, fmt.Errorf("resolve workspace directory: %w", err)
 	}
 	if inICloud(real) {
@@ -165,10 +169,13 @@ func (n *Node) resolveWorkspace(asked string, terminal bool) (proto.Workspace, e
 	}
 	st, err := os.Stat(real)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return proto.Workspace{}, harness.MissingDirectoryError(i18n.Default, path, false)
+		}
 		return proto.Workspace{}, fmt.Errorf("stat workspace directory: %w", err)
 	}
 	if !st.IsDir() {
-		return proto.Workspace{}, fmt.Errorf("workspace path is not a directory")
+		return proto.Workspace{}, harness.MissingDirectoryError(i18n.Default, path, false)
 	}
 	cwd := real
 	if terminal {

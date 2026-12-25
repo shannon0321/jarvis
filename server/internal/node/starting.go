@@ -291,7 +291,7 @@ func (n *Node) startAsyncIn(kind, id, cwd, launcher, prompt, workspaceID, mode, 
 	if n.starts.get(id) != nil {
 		return nil, fmt.Errorf("session %s is already starting", id)
 	}
-	cwd, launcher, err := n.checkStart(cwd, launcher, "", mode, effort, "")
+	cwd, launcher, err := n.checkStartWith(context.Background(), cwd, launcher, "", mode, effort, "", execution.CreateDir, false)
 	if err != nil {
 		return nil, err
 	}

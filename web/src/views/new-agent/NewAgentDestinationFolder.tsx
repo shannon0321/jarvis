@@ -17,7 +17,7 @@ export function NewAgentDestinationFolder({ open, destination, desktop, desktopS
   onStart: () => void;
 }) {
   const { workspace, workspaceCurrent, targetOnline, mid, machine, credential, manager, cwd } = destination;
-  const { desktopScratch, browseStart, naming, setNaming, placeable } = desktop;
+  const { desktopScratch, browseStart, canCreateDir, createDir, naming, setNaming, placeable } = desktop;
   if (workspace) {
     return (
       <div data-testid="new-agent-workspace" className="flex min-w-0 flex-col items-start gap-1.5 rounded-card bg-surface px-3.5 py-3 text-meta text-ink shadow-card">
@@ -46,15 +46,18 @@ export function NewAgentDestinationFolder({ open, destination, desktop, desktopS
           onType={destination.pickCwd}
           onPick={destination.pickCwd}
           onSubmit={onStart}
-          newFolder={desktopStart ? {
+          newFolder={desktopStart || canCreateDir ? {
             naming,
             onName: () => setNaming(true),
             onCancel: () => setNaming(false),
-            onUse: (made) => { destination.pickCwd(made); setNaming(false); },
+            onUse: (made) => { destination.pickNewFolder(made); setNaming(false); },
           } : undefined}
         />
       ) : (
         <p data-testid="new-agent-folder-waits" className="rounded-card bg-inset px-3.5 py-3 text-label text-ink-3 shadow-hairline">{t("newagent.folder_needs_computer")}</p>
+      )}
+      {targetOnline && createDir && !desktopStart && (
+        <p data-testid="new-agent-new-folder-pending" className="mt-1.5 text-label text-ink-3">{t("newagent-desktop.new_folder_pending", { name: baseName(cwd.trim()) })}</p>
       )}
       {targetOnline && !placeable && cwd.trim() && <p data-testid="new-agent-folder-hint" className="mt-1.5 text-label text-ink-3">{t("newagent.folder_needs_full_path")}</p>}
       {desktopStart && (

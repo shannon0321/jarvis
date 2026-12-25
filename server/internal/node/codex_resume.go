@@ -271,8 +271,8 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessions.Recor
 	if err != nil {
 		return err
 	}
-	if fi, err := os.Stat(st.Cwd); err != nil || !fi.IsDir() {
-		return fmt.Errorf("directory %s does not exist", st.Cwd)
+	if _, err := n.resolveStartDir(ctx, st.Cwd, false, true); err != nil {
+		return err
 	}
 	argv, ok := n.codexLauncher(ctx, st.Launcher)
 	if !ok {

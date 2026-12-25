@@ -10,6 +10,7 @@ Start a peer Agent. Reuse a warm session via a2a_send to retain cached context. 
     "title": {"type": "string", "maxLength": 60},
     "machine_id": {"type": "string"},
     "cwd": {"type": "string"},
+    "create_dir": {"type": "boolean", "description": "Create cwd if missing (single-level only when parent exists; excludes worktrees and reserved paths). Default false."},
     "repo": {"type": "string", "description": "The repository it works on, when cwd is not one."},
     "launcher": {"type": "string"},
     "tier": {"type": "string"},

@@ -144,6 +144,112 @@ func IsAssistantDirOf(path, id string) bool {
 	return isStateDir(path, AssistantDirName(id)) || isTrackDirOf(path, id)
 }
 
+func isWindowsLikePath(p string) bool {
+	if len(p) >= 2 && p[1] == ':' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z') {
+		return true
+	}
+	return strings.HasPrefix(p, "//") || strings.HasPrefix(p, `\\`)
+}
+
+func normalizeManagedPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(NodePath(p), `\`, "/")
+	if strings.HasPrefix(p, "//") {
+		rest := strings.TrimRight(filepath.ToSlash(filepath.Clean("/"+strings.TrimLeft(p, "/"))), "/")
+		if rest == "" {
+			return ""
+		}
+		return "/" + rest
+	}
+	clean := filepath.ToSlash(filepath.Clean(p))
+	if len(clean) > 1 {
+		clean = strings.TrimRight(clean, "/")
+	}
+	return clean
+}
+
+// IsManagedOrReservedStartDir reports whether target is, or lies inside, a Persona-managed
+// or worktree directory that must never be auto-created by session start (for example
+// .herdr/worktrees, .persona/assistant, .persona/tracks, .persona/worktrees, .worktrees, or .git).
+func IsManagedOrReservedStartDir(target, home, stateDir string, extraWorktreeRoots ...string) bool {
+	p := normalizeManagedPath(target)
+	if p == "" {
+		return false
+	}
+	if IsAssistantDir(target) || InSpace(target) {
+		return true
+	}
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	for i, seg := range parts {
+		lower := strings.ToLower(seg)
+		if lower == ".git" || lower == ".worktrees" {
+			return true
+		}
+		if lower == ".herdr" && i+1 < len(parts) && strings.ToLower(parts[i+1]) == "worktrees" {
+			return true
+		}
+		if compat.IsStateDir(lower) && i+1 < len(parts) {
+			next := strings.ToLower(parts[i+1])
+			if IsManagerDirName(next, "assistant") || IsManagerDirName(next, "tracks") || next == "worktrees" {
+				return true
+			}
+		}
+	}
+	checkWithin := func(root string) bool {
+		r := normalizeManagedPath(root)
+		if r == "" {
+			return false
+		}
+		if isWindowsLikePath(p) || isWindowsLikePath(r) {
+			return strings.EqualFold(p, r) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(r)+"/")
+		}
+		return p == r || strings.HasPrefix(p, r+"/")
+	}
+	for _, root := range extraWorktreeRoots {
+		if checkWithin(root) {
+			return true
+		}
+	}
+	if home != "" {
+		if checkWithin(filepath.Join(home, ".herdr", "worktrees")) {
+			return true
+		}
+	}
+	stateDirs := []string{stateDir}
+	if home != "" {
+		stateDirs = append(stateDirs, DataDir(home))
+	}
+	for _, sd := range stateDirs {
+		sdNorm := normalizeManagedPath(sd)
+		if sdNorm == "" {
+			continue
+		}
+		if checkWithin(sdNorm + "/worktrees") {
+			return true
+		}
+		prefix := sdNorm + "/"
+		var rest string
+		if isWindowsLikePath(p) || isWindowsLikePath(sdNorm) {
+			if strings.HasPrefix(strings.ToLower(p), strings.ToLower(prefix)) {
+				rest = p[len(prefix):]
+			}
+		} else if strings.HasPrefix(p, prefix) {
+			rest = p[len(prefix):]
+		}
+		if rest != "" {
+			first, _, _ := strings.Cut(rest, "/")
+			lower := strings.ToLower(first)
+			if IsManagerDirName(lower, "assistant") || IsManagerDirName(lower, "tracks") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // isTrackDir: path is a track's directory in a tracks directory of any manager (tracks/<slug>, tracks-<id>/<slug>):
 // where every track whose template is space keeps its directory (#13472).
 func isTrackDir(path string) bool {

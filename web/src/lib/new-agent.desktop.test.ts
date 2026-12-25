@@ -48,6 +48,20 @@ describe("Codex App creation and recovery", () => {
     expect(fetcher.mock.calls[1][0]).toBe("/api/v1/sessions/desktop/native-session/messages");
   });
 
+  it("forwards create_dir only when explicitly requested on launch", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ session: { ...session, machine_id: "desktop" } }))
+      .mockResolvedValueOnce(response({ session: { ...session, machine_id: "desktop" } }));
+    vi.stubGlobal("fetch", fetcher);
+    launchAgent({ machineId: "desktop", cwd: "/Users/me/code/new-app", createDir: true, launcher: "claude", text: "", attachments: [] });
+    await advanceDelivery(0);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ cwd: "/Users/me/code/new-app", create_dir: true });
+
+    launchAgent({ machineId: "desktop", cwd: "/Users/me/code/existing", launcher: "claude", text: "", attachments: [] });
+    await advanceDelivery(0);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).not.toHaveProperty("create_dir");
+  });
+
   it("preserves an explicit native project on Codex's prompt creation", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ session: { ...session, machine_id: "desktop" } }));
     vi.stubGlobal("fetch", fetcher);

@@ -882,6 +882,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		Incarnation             string        `json:"incarnation"`
 		TaskTerminalToken       string        `json:"task_terminal_token"`
 		Cwd                     string        `json:"cwd"`
+		CreateDir               bool          `json:"create_dir"`
 		Launcher                string        `json:"launcher"`
 		RequireLauncher         bool          `json:"require_launcher"`
 		AgentType               string        `json:"agent_type"`
@@ -1578,7 +1579,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if p.TabName != nil {
 			tab = *p.TabName
 		}
-		rp := runtimeStartParams{Async: p.Async, Cwd: p.Cwd, Prompt: p.Prompt, Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode, ManagedRole: p.ManagedRole, TaskWorker: p.ModelSource.TaskWorker(),
+		rp := runtimeStartParams{Async: p.Async, CreateDir: p.CreateDir && p.ResumeSessionID == "", Cwd: p.Cwd, Prompt: p.Prompt, Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode, ManagedRole: p.ManagedRole, TaskWorker: p.ModelSource.TaskWorker(),
 			Effort: p.Effort, WorkspaceID: p.WorkspaceID, DesktopProjectID: p.DesktopProjectID, Resume: p.ResumeSessionID, AgentType: p.AgentType, ClientMsgID: p.ClientMsgID, Images: runtimeImages, RequireLauncher: p.RequireLauncher, FirstInputDeferred: p.FirstInputDeferred}
 		if p.ResumeSessionID == "" && runtimeIDRe.MatchString(p.SessionID) {
 			// The id the hub named for a new session goes to a runtime too (#8130), so a start whose answer never comes
@@ -1605,12 +1606,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		asyncAgent := n.agentKindOf(p.Launcher, p.AgentType)
 		if p.Async && p.ResumeSessionID == "" && (p.AgentType == "" || p.AgentType == "claude") &&
 			asyncAgent != agyAgent {
-			s, err := n.startAsyncIn(p.Host, p.SessionID, p.Cwd, p.Launcher, p.Prompt, p.WorkspaceID, p.PermissionMode, p.Effort, tab, modelExecution{Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, Goal: goal, Speed: p.Speed, taskSpace: taskSpace})
+			s, err := n.startAsyncIn(p.Host, p.SessionID, p.Cwd, p.Launcher, p.Prompt, p.WorkspaceID, p.PermissionMode, p.Effort, tab, modelExecution{Source: p.ModelSource, CreateDir: p.CreateDir, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, Goal: goal, Speed: p.Speed, taskSpace: taskSpace})
 			return n.creationResult(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 		}
 		r := resumed{cwd: p.Cwd, launcher: p.Launcher, mode: p.PermissionMode, effort: p.Effort, tab: tab,
 			taskID: p.TaskID, workspaceID: p.WorkspaceID, workspaceLabel: p.WorkspaceLabel,
-			execution: modelExecution{Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, Goal: goal, Speed: p.Speed, taskSpace: taskSpace}}
+			execution: modelExecution{Source: p.ModelSource, CreateDir: p.CreateDir && p.ResumeSessionID == "", InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, Goal: goal, Speed: p.Speed, taskSpace: taskSpace}}
 		r.execution.FirstInputDeferred = p.FirstInputDeferred
 		if p.AgentSendSettings {
 			r.execution.ResumeChoice = true

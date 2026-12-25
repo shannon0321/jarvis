@@ -139,6 +139,8 @@
   "agent_assistant_workspace": "不能在助手工作区派出 Agent。请选择项目目录或独立的 worktree；尚未启动 Agent。",
   "codex_writable_symlink": "无法以 workspace-write 模式启动 Codex：可写根目录下的 {name} 是符号链接，沙箱无法保护该只读路径。请改用项目目录作为 cwd，或选择只读模式。尚未启动，也未修改符号链接。",
   "workdir_gone": "这台电脑上已经没有 {path} 这个文件夹了，Agent 无法在那里启动或恢复。请把文件夹放回来，或在现有的文件夹里新开一个 Agent。消息没有发出。",
+  "create_dir_reserved": "不能自动创建受管或保留目录 {path}（例如 worktrees、assistant 或 tracks 目录）。请选择普通项目目录。",
+  "create_dir_parent_missing": "父目录 {parent} 不存在，无法自动创建 {path}。请确认路径属于这台电脑且父目录已存在。",
   "folder_unreadable": "这台电脑没有让 Persona 读取 {path}，这次操作没有执行。Mac 上更新节点后常见：请在这台 Mac 的弹窗里点「允许」，或到「系统设置 › 隐私与安全性 › 文件与文件夹」打开 {program} 的权限，然后重试。",
   "agy_start_timeout": "Antigravity 在 {seconds} 秒内没有打开对话，这次启动已结束。消息没有发出，请重试。"
 }

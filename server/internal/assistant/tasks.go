@@ -43,6 +43,7 @@ type PlanTask struct {
 	// MachinePolicy defaults to fixed; only explicit flexible tasks may move to another machine.
 	MachinePolicy string `json:"machine_policy,omitempty"`
 	Cwd           string `json:"cwd"`
+	CreateDir     bool   `json:"create_dir,omitempty"`
 	// Repo: the Git repository the task runs in on Machine (taskRunDir: the workspace it resolved to, which can be
 	// another repository than Cwd's), named by its main checkout, so that every worktree of one repository is one kind
 	// the user can let start without asking (trustKey, #8259). "" when that folder is in no repository or the machine

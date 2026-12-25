@@ -300,7 +300,16 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
       {naming && current && newFolder && (
         <Suspense fallback={null}>
           <div className="border-b border-line pt-1.5">
-            <NewFolderNaming key={current.dirs.path} folder={current.dirs.path} onCancel={newFolder.onCancel} onUse={newFolder.onUse} />
+            <NewFolderNaming
+              key={current.dirs.path}
+              folder={current.dirs.path}
+              onCancel={newFolder.onCancel}
+              onUse={(made) => {
+                typed.current = null;
+                wentFrom.current = { path: made, parent: current.dirs.path };
+                newFolder.onUse(made);
+              }}
+            />
           </div>
         </Suspense>
       )}

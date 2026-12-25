@@ -21,6 +21,8 @@ export interface AgentLaunch {
   id: string;
   machineId: string;
   cwd: string;
+  /** Explicitly create cwd (single level, when parent exists) on start. */
+  createDir?: boolean;
   launcher: string;
   agentType?: string;
   /** Display-only effective target resolved at launch time (never sent to POST /sessions): keeps the sidebar Starting
@@ -73,7 +75,7 @@ export interface AgentLaunch {
 }
 
 /** Starts an agent and opens its conversation at once; `replace` takes the current page's place in the history. */
-export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
+export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "createDir" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
   const launch: AgentLaunch = { ...input, id: `local-${uuid()}`, phase: "creating", uploaded: {}, ...launchOpIds() };
   putLaunch(launch);
   const route = { name: "session" as const, mid: launch.machineId, sid: launch.id };

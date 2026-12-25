@@ -123,7 +123,7 @@ func TestACodexAppStartRefusesWhatTheAppCannotRun(t *testing.T) {
 		{map[string]any{"cwd": dir, "launcher": "codex-app", "prompt": "  "}, "", "第一条消息"},
 
 		{map[string]any{"cwd": dir, "launcher": "codex-app", "prompt": "look", "permission_mode": "plan"}, "readonly_unsupported", ""},
-		{map[string]any{"cwd": filepath.Join(dir, "a", "b"), "launcher": "codex-app", "prompt": "hi"}, "", "does not exist"},
+		{map[string]any{"cwd": filepath.Join(dir, "a", "b"), "launcher": "codex-app", "prompt": "hi"}, proto.CodeNoFolder, ""},
 	} {
 		_, err := startCodexApp(t, n, c.params)
 		var re *rpc.Error

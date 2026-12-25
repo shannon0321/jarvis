@@ -5,10 +5,10 @@
 // Needs you row reads its plan task's code first (lib/start-retry.ts startFailureCodeLine, #10365).
 import { t } from "../i18n";
 
-export type StartFailureCause = "connection_lost" | "offline" | "timed_out" | "not_allowed" | "needs_update";
+export type StartFailureCause = "connection_lost" | "offline" | "timed_out" | "not_allowed" | "needs_update" | "no_folder" | "workdir_gone";
 
 /** The cause the start's coded refusal names (its plan task's `error_code`): the hub's codes for a dropped link, a
- *  timeout and a node that predates the start. They decide before any text. */
+ *  timeout, a node that predates the start, and missing/removed working directories. They decide before any text. */
 function codedCause(code: string | undefined): StartFailureCause | undefined {
   switch (code) {
     case "node_unreachable":
@@ -17,6 +17,10 @@ function codedCause(code: string | undefined): StartFailureCause | undefined {
       return "timed_out";
     case "node_outdated":
       return "needs_update";
+    case "no_folder":
+      return "no_folder";
+    case "workdir_gone":
+      return "workdir_gone";
   }
 }
 
@@ -29,6 +33,8 @@ export function startFailureCause(raw: string): StartFailureCause | undefined {
   if (/permission denied|unauthori[sz]ed|forbidden|access denied|publickey|authentication failed/.test(text)) return "not_allowed";
   if (/unknown method|version mismatch|protocol version|incompatible/.test(text)) return "needs_update";
   if (/offline|not connected|no route|unreachable|connection refused|no such host|could not resolve|its computer is unavailable|离线|不在线/.test(text)) return "offline"; // i18n-ignore: matches the hub's text
+  if (/(?:original working directory|原工作(?:树)?目录).*(?:removed|gone|清理|移除)|is no longer on this computer|已经没有.+这个文件夹/.test(text)) return "workdir_gone"; // i18n-ignore: matches the hub's text
+  if (/\bdirectory\b.*\bdoes not exist\b|no such file or directory|不存在目录|目录不存在|folder .* doesn['’]t exist|\bis not a directory\b|不是(?:一个)?目录/.test(text)) return "no_folder"; // i18n-ignore: matches the hub's text
   return undefined;
 }
 
@@ -43,8 +49,10 @@ function readsAsSentence(text: string): boolean {
 export function startFailurePlain(raw: string, code?: string): string | undefined {
   const coded = codedCause(code);
   if (coded) return t(`assistant-tasks.start_cause_${coded}`);
-  // Remove only the hub's stop/confirmation wrappers. Unknown formats may also contain internal IDs.
-  const text = raw.trim().replace(/^continues: cannot (?:stop agent [^/\s]+\/\S+ on to-do \S+|confirm agent [^/\s]+\/\S+ stopped):(?:\s+|$)/, "");
+  // Remove only the hub's stop/confirmation wrappers and bare RPC method prefixes (e.g. "session.start: ").
+  const text = raw.trim()
+    .replace(/^continues: cannot (?:stop agent [^/\s]+\/\S+ on to-do \S+|confirm agent [^/\s]+\/\S+ stopped):(?:\s+|$)/, "")
+    .replace(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*:\s+/, "");
   if (!text || text.startsWith("continues:")) return undefined;
   const sentence = readsAsSentence(text);
   // Quoted file paths in an actionable error can contain words like "timeout".

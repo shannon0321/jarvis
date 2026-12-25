@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/herdr"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -76,7 +77,7 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 			return nil, refusal("runtime_session", "This launcher opens a managed conversation outside the terminal.", nil)
 		}
 		s, err, _ := n.runtimeStart(ctx, runtimeStartParams{
-			Cwd: cwd, Launcher: launcher, AgentType: kind, Prompt: prompt, SessionID: newID, WorkspaceID: workspaceID,
+			Cwd: cwd, CreateDir: execution.CreateDir, Launcher: launcher, AgentType: kind, Prompt: prompt, SessionID: newID, WorkspaceID: workspaceID,
 			Model: execution.Model, PermissionMode: mode, Effort: effort, FirstInputDeferred: execution.FirstInputDeferred, TaskWorker: execution.Source.TaskWorker(),
 		})
 		return s, err
@@ -117,7 +118,7 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	if resume != "" && n.externalCodex(resume) {
 		return nil, refusal("codex_read_only", "不能用启动器恢复外部 Codex 会话", nil)
 	}
-	cwd, launcher, err := n.checkStart(cwd, launcher, resume, mode, effort, kind)
+	cwd, launcher, err := n.checkStartWith(ctx, cwd, launcher, resume, mode, effort, kind, execution.CreateDir && resume == "", resume != "")
 	if err != nil {
 		return nil, err
 	}
@@ -489,11 +490,49 @@ func (n *Node) startTabFailed(ctx context.Context, launch host.Launcher, created
 	return fmt.Errorf("%w\n%s", err, tail)
 }
 
+// worktreeRoots lists the configured worktree checkout roots on this machine that must never be auto-created by start.
+func (n *Node) worktreeRoots() []string {
+	var roots []string
+	if n.home != "" {
+		if dir := herdr.WorktreesDir(n.home); dir != "" {
+			roots = append(roots, dir)
+		}
+	}
+	if n.hosts != nil {
+		for _, h := range n.hosts.All() {
+			if w, ok := h.(host.Worktreer); ok && n.home != "" {
+				if dir := w.WorktreesDir(n.home); dir != "" {
+					roots = append(roots, dir)
+				}
+			}
+		}
+	}
+	return roots
+}
+
+func (n *Node) resolveStartDir(ctx context.Context, cwd string, createDir, resuming bool) (string, error) {
+	return harness.ResolveStartDirectory(cwd, harness.StartDirectoryOptions{
+		Home:          n.home,
+		StateDir:      n.dir,
+		WorktreeRoots: n.worktreeRoots(),
+		CreateDir:     createDir && !resuming,
+		Resuming:      resuming,
+		Lang:          i18n.From(ctx),
+		CheckParentReadable: func(parent string) error {
+			return n.folderReadable(ctx, parent)
+		},
+	})
+}
+
 // checkStart validates a start's arguments and returns the directory (~ expanded, home when empty) and launcher.
 // agentType is the agent the start dispatches (start's kind: an explicit agent_type wins); empty: the launcher's own.
 func (n *Node) checkStart(cwd, launcher, resume, mode, effort, agentType string) (string, string, error) {
+	return n.checkStartWith(context.Background(), cwd, launcher, resume, mode, effort, agentType, false, resume != "")
+}
+
+func (n *Node) checkStartWith(ctx context.Context, cwd, launcher, resume, mode, effort, agentType string, createDir, resuming bool) (string, string, error) {
 	if proto.IsExternalLauncher(launcher) {
-		return "", "", externalRefusal(context.Background(), "adapter_purpose_unsupported")
+		return "", "", externalRefusal(ctx, "adapter_purpose_unsupported")
 	}
 	if launcher == "" {
 		launcher = "claude"
@@ -504,15 +543,12 @@ func (n *Node) checkStart(cwd, launcher, resume, mode, effort, agentType string)
 	if resume != "" && !validID(resume) && n.agyResumeIdentity(resume) == "" {
 		return "", "", fmt.Errorf("invalid session id %q", resume)
 	}
-	if err := n.validLauncherModes(context.Background(), launcher, n.agentKindOf(launcher, agentType), mode, effort); err != nil {
+	if err := n.validLauncherModes(ctx, launcher, n.agentKindOf(launcher, agentType), mode, effort); err != nil {
 		return "", "", err
 	}
-	cwd = proto.ExpandHome(cwd, n.home)
-	if cwd == "" {
-		cwd = n.home
-	}
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
-		return "", "", fmt.Errorf("directory %s does not exist", cwd)
+	cwd, err := n.resolveStartDir(ctx, cwd, createDir, resuming)
+	if err != nil {
+		return "", "", err
 	}
 	return cwd, launcher, nil
 }

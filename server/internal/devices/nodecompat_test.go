@@ -235,6 +235,59 @@ func TestMachineCallGatesStartGoal(t *testing.T) {
 	}
 }
 
+func TestMachineCallGatesCreateDir(t *testing.T) {
+	d := newTestDevices(t)
+	m := newMachine(d, MachineConfig{ID: "box", Name: "Box", Kind: "ssh", SSHHost: "box.invalid"})
+	set := func(info proto.NodeInfo) {
+		m.mu.Lock()
+		m.info, m.online = info, true
+		m.mu.Unlock()
+	}
+	code := func(method string, params any) (string, string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var re *rpc.Error
+		if err := m.call(ctx, method, params, nil); errors.As(err, &re) {
+			return re.Code, re.Message
+		}
+		return "", ""
+	}
+	create := map[string]any{"cwd": "/x/new-app", "create_dir": true}
+
+	set(current("b1"))
+	if !m.snapshot().CanCreateDir {
+		t.Fatal("snapshot did not advertise can_create_dir for a node announcing session_create_dir_v1")
+	}
+	if c, _ := code("session.start", create); c == proto.CodeNodeOutdated {
+		t.Fatal("a node announcing session_create_dir_v1 was refused")
+	}
+
+	without := current("b1")
+	without.Capabilities = slices.DeleteFunc(slices.Clone(without.Capabilities), func(c string) bool { return c == nodeproto.SessionCreateDir })
+	set(without)
+	if m.snapshot().CanCreateDir {
+		t.Fatal("snapshot advertised can_create_dir for an older node")
+	}
+	if c, msg := code("session.start", create); c != proto.CodeNodeOutdated || msg == "" {
+		t.Fatalf("create_dir on an older node: code=%q msg=%q, want %q", c, msg, proto.CodeNodeOutdated)
+	}
+	for _, p := range []map[string]any{{"cwd": "/x", "create_dir": false}, {"cwd": "/x"}} {
+		if c, _ := code("session.start", p); c == proto.CodeNodeOutdated {
+			t.Fatalf("%v refused on an older node", p)
+		}
+	}
+	if c, _ := code("session.send", create); c == proto.CodeNodeOutdated {
+		t.Fatal("only session.start carries create_dir")
+	}
+	set(proto.NodeInfo{Version: "b1", ModelConfiguration: true}) // from before the handshake
+	if m.snapshot().CanCreateDir {
+		t.Fatal("snapshot advertised can_create_dir for a pre-handshake node")
+	}
+	if c, _ := code("session.start", create); c != proto.CodeNodeOutdated {
+		t.Fatalf("create_dir on a pre-handshake node: code %q", c)
+	}
+}
+
 // An extension's resume of a conversation the hub does not list (resume_outside_health, #10941) goes only to a node
 // that announces the check: an older one would resume it unchecked, or start a new conversation under an id it has
 // nothing of. The hub asks only a node it saw announce it; this holds when the node changed since. A test's node

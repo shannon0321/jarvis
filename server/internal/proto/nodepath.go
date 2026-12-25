@@ -76,3 +76,45 @@ func NodeKey(p string) string {
 	}
 	return clean
 }
+
+// NodeParent is the parent directory of an absolute node path in the node's own syntax, or "" for a root or non-absolute path.
+func NodeParent(p string) string {
+	if !NodeAbs(p) {
+		return ""
+	}
+	clean := NodeClean(p)
+	if root, rest, ok := windowsRoot(clean); ok {
+		if rest == "" {
+			return ""
+		}
+		if i := strings.LastIndexByte(rest, '\\'); i >= 0 {
+			return strings.TrimSuffix(root, `\`) + `\` + rest[:i]
+		}
+		return root
+	}
+	if clean == "/" {
+		return ""
+	}
+	return path.Dir(clean)
+}
+
+// NodeBase is the final path element of an absolute node path, or "" for a root or non-absolute path.
+func NodeBase(p string) string {
+	if !NodeAbs(p) {
+		return ""
+	}
+	clean := NodeClean(p)
+	if _, rest, ok := windowsRoot(clean); ok {
+		if rest == "" {
+			return ""
+		}
+		if i := strings.LastIndexByte(rest, '\\'); i >= 0 {
+			return rest[i+1:]
+		}
+		return rest
+	}
+	if clean == "/" {
+		return ""
+	}
+	return path.Base(clean)
+}

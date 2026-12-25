@@ -155,7 +155,7 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 	}
 	cli, _ := codexAppCLI() // Fallback for a desktop installation outside the interactive shell.
 	title := harness.DesktopLaunchTitle(cmp.Or(prompt, nameHint), "")
-	dir, err := n.codexAppStartDir(p.Cwd, cmp.Or(prompt, nameHint))
+	dir, err := n.codexAppStartDir(ctx, p.Cwd, cmp.Or(prompt, nameHint))
 	if err != nil {
 		return nil, err
 	}
@@ -258,9 +258,9 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 // codexAppStartDir is where a new chat of the App runs: dir (~ expanded), made when it is not there yet but the folder
 // it goes in is (New Agent's new folder); with none, a folder of its own where the App keeps a chat in no project,
 // ~/Documents/Codex/<date>/<slug of its first message's first line>, made now.
-func (n *Node) codexAppStartDir(dir, first string) (string, error) {
+func (n *Node) codexAppStartDir(ctx context.Context, dir, first string) (string, error) {
 	if strings.TrimSpace(dir) != "" {
-		path, err := harness.DesktopStartDirectory(n.home, dir)
+		path, err := n.resolveStartDir(ctx, dir, true, false)
 		var mkdir *os.PathError
 		if errors.As(err, &mkdir) {
 			return "", fmt.Errorf("建不了文件夹 %s：%v", mkdir.Path, err)

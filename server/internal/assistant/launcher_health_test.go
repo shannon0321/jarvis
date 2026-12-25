@@ -390,6 +390,8 @@ func TestLauncherHealthIgnoresRefusedStarts(t *testing.T) {
 		&rpc.Error{Code: proto.CodeNodeOutdated, Message: "node too old"},
 		&rpc.Error{Code: "ultracode_unsupported", Message: "Claude Code 版本太旧"},
 		&rpc.Error{Code: "readonly_unsupported", Message: "This launcher cannot enforce read-only mode"},
+		&rpc.Error{Code: proto.CodeNoFolder, Message: "The folder /home/me/nope doesn't exist"},
+		&rpc.Error{Code: proto.CodeWorkdirGone, Message: "The original working directory was removed"},
 		&rpc.Error{Code: proto.CodeDirectoryUntypable, Message: "a directory name with a tab"},
 	} {
 		s.recordStartFailure(ctx, "l4", "work", err)

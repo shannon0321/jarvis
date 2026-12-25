@@ -85,6 +85,7 @@ type a2aTestHub struct {
 	items            []proto.Item
 	calls            []assistantwire.DeviceCall
 	sendOutcome      func(context.Context, json.RawMessage, any) error
+	resolveDir       func(machine, path string) (proto.Workspace, error)
 	sendErr          error // the node's answer to session.send
 	resumeErr        error // and to a resume
 	startErr         error // and to an Agent's start
@@ -162,6 +163,17 @@ func (h *a2aTestHub) Call(ctx context.Context, machine, method string, params, r
 		return fakeResult(result, proto.SessionEchoStatus{State: state, Input: h.inputReceipt})
 	case assistantwire.DeviceSessionItems:
 		return fakeResult(result, map[string]any{"items": h.items})
+	case "workspace.resolve":
+		if h.resolveDir != nil {
+			var p struct{ Path string }
+			_ = json.Unmarshal(data, &p)
+			ws, rerr := h.resolveDir(machine, p.Path)
+			if rerr != nil {
+				return rerr
+			}
+			return fakeResult(result, ws)
+		}
+		return nil
 	case assistantwire.DeviceSessionStart:
 		p := params.(map[string]any)
 		h.starts = append(h.starts, p)

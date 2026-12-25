@@ -488,6 +488,10 @@
         "cwd": {
           "type": "string"
         },
+        "create_dir": {
+          "type": "boolean",
+          "description": "Create cwd if missing (single-level only when parent exists; excludes worktrees and reserved paths). Default false."
+        },
         "repo": {
           "type": "string",
           "description": "The repository it works on, when cwd is not one."

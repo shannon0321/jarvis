@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -180,6 +181,7 @@ func (w *TaskWorkspace) IsBackend() bool {
 // WorkspaceRequest contains the task data that a workspace resolution or admission may use and update.
 type WorkspaceRequest struct {
 	Machine, MachinePolicy, Cwd, Repo        string
+	CreateDir                                bool
 	Title, Role, Parent, PartOf, RequestGate string
 	TodoID, ReuseTodo, ReservedTodoID        string
 	PlanID                                   string
@@ -240,6 +242,18 @@ func (d *Domain) ResolveWorkspace(ctx context.Context, t *WorkspaceRequest) erro
 		}
 		st, err := d.workspaces.WorktreeStatus(ctx, t.Machine, t.Cwd)
 		if err != nil {
+			if isMissingDirErr(err) {
+				if t.CreateDir {
+					if cerr := d.validateCreateDir(ctx, t.Machine, t.Cwd); cerr != nil {
+						return cerr
+					}
+					t.Workspace = &TaskWorkspace{Mode: WorkspaceNone}
+					t.WorkspaceInferred = true
+					t.WorkspaceResolved = &TaskWorkspaceResolved{Machine: t.Machine, Path: proto.NodeClean(t.Cwd)}
+					return nil
+				}
+				return d.missingDirError(ctx, t.Machine, t.Cwd)
+			}
 			return fmt.Errorf("%s: %w", i18n.T(d.workspaces.Language(ctx), "assistant-tasks_workspace.infer", i18n.Args{"machine": t.Machine}), err)
 		}
 		// What the machine says of t.Cwd, for resolveTaskRepo: used only while t runs in that folder (or its checkout).
@@ -271,6 +285,11 @@ func (d *Domain) ResolveWorkspace(ctx context.Context, t *WorkspaceRequest) erro
 	res := &TaskWorkspaceResolved{Machine: t.Machine, Path: proto.NodeClean(t.Cwd)}
 	switch t.Workspace.Mode {
 	case WorkspaceNone:
+		if !t.WorkspaceInferred {
+			if err := d.ValidateDirectory(ctx, t.Machine, t.Cwd, t.CreateDir); err != nil {
+				return err
+			}
+		}
 	case WorkspaceExisting:
 		selected := t.Workspace.Existing
 		if selected == "" {
@@ -349,6 +368,80 @@ func (d *Domain) ResolveWorkspace(ctx context.Context, t *WorkspaceRequest) erro
 	}
 	t.WorkspaceResolved = res
 	return nil
+}
+
+// ValidateDirectory refuses dispatch only when the computer positively answers that cwd is missing
+// (or, when createDir is true, that its parent is missing or cwd is a managed/worktree path).
+// An offline or older computer, or a check that cannot run, dispatches as before.
+func (d *Domain) ValidateDirectory(ctx context.Context, machine, cwd string, createDir bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	_, err := d.workspaces.WorktreeStatus(ctx, machine, cwd)
+	if err == nil || !isMissingDirErr(err) {
+		return nil
+	}
+	if createDir {
+		return d.validateCreateDir(ctx, machine, cwd)
+	}
+	return d.missingDirError(ctx, machine, cwd)
+}
+
+func (d *Domain) missingDirError(ctx context.Context, machine, cwd string) error {
+	label := machine
+	if m, ok := d.machines.Lookup(ctx, machine); ok && m.Name != "" {
+		label = m.Name
+	}
+	return proto.RefuseWork(proto.WorkErrorInvalidArguments,
+		i18n.ErrEnglish("apierr-apierr.no_folder", i18n.Args{"machine": label, "path": cwd}))
+}
+
+func (d *Domain) validateCreateDir(ctx context.Context, machine, cwd string) error {
+	var home string
+	if m, ok := d.machines.Lookup(ctx, machine); ok {
+		home = m.Home
+	}
+	if identity.IsManagedOrReservedStartDir(cwd, home, "") {
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments,
+			i18n.ErrEnglish("rpc-errors.create_dir_reserved", i18n.Args{"path": cwd}))
+	}
+	parent := proto.NodeParent(cwd)
+	if parent == "" {
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments,
+			i18n.ErrEnglish("rpc-errors.create_dir_parent_missing", i18n.Args{"path": cwd, "parent": parent}))
+	}
+	resolved, err := d.workspaces.ResolveDirectory(ctx, machine, parent)
+	if err != nil {
+		if isMissingDirErr(err) {
+			return proto.RefuseWork(proto.WorkErrorInvalidArguments,
+				i18n.ErrEnglish("rpc-errors.create_dir_parent_missing", i18n.Args{"path": cwd, "parent": parent}))
+		}
+		return nil
+	}
+	base := proto.NodeBase(cwd)
+	for _, root := range []string{resolved.ID, resolved.Cwd} {
+		if root != "" && base != "" && identity.IsManagedOrReservedStartDir(proto.NodeJoin(root, base), home, "") {
+			return proto.RefuseWork(proto.WorkErrorInvalidArguments,
+				i18n.ErrEnglish("rpc-errors.create_dir_reserved", i18n.Args{"path": cwd}))
+		}
+	}
+	return nil
+}
+
+func isMissingDirErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) && (re.Code == proto.CodeNoFolder || re.Code == proto.CodeWorkdirGone) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such file or directory") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "is not a directory") ||
+		strings.Contains(msg, "not a directory") ||
+		strings.Contains(msg, "cannot find the path") ||
+		strings.Contains(msg, "cannot find the file")
 }
 
 // engineCannotPrepare: the machine's engine has no checkouts to prepare (a runtime such as Paseo or Cindy, or a host

@@ -71,7 +71,7 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 			return nil, errRuntimeAway(id), true
 		}
 		var err error
-		p.Cwd, p.Launcher, err = n.checkStart(p.Cwd, p.Launcher, "", p.PermissionMode, p.Effort, id)
+		p.Cwd, p.Launcher, err = n.checkStartWith(ctx, p.Cwd, p.Launcher, "", p.PermissionMode, p.Effort, id, p.CreateDir && p.Resume == "", p.Resume != "")
 		if err != nil {
 			return nil, err, true
 		}
@@ -83,6 +83,13 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 	}
 	if h == nil {
 		return nil, nil, false
+	}
+	if p.CreateDir && p.Resume == "" {
+		resolved, err := n.resolveStartDir(ctx, p.Cwd, true, false)
+		if err != nil {
+			return nil, err, true
+		}
+		p.Cwd = resolved
 	}
 	if p.Model == "" {
 		p.Model = model
@@ -286,7 +293,7 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 			return nil, refusal(proto.CodeSwitchOtherAgent, "The launcher runs a different agent.", nil), true
 		}
 		var err error
-		p.Cwd, p.Launcher, err = n.checkStart(p.Cwd, p.Launcher, "", p.PermissionMode, p.Effort, h.builtin)
+		p.Cwd, p.Launcher, err = n.checkStartWith(ctx, p.Cwd, p.Launcher, "", p.PermissionMode, p.Effort, h.builtin, false, true)
 		if err != nil {
 			return nil, err, true
 		}

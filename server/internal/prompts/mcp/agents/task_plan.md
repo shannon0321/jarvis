@@ -20,19 +20,20 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
           "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank assignment."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID; check machine_policy."},
-          "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "fixed (default) or flexible (reroute if unhealthy)."},
+          "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "fixed (default) or flexible."},
           "repo": {"type": "string"},
           "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
+          "create_dir": {"type": "boolean", "description": "Create cwd (1 level)."},
           "supervisor": {
             "type": "boolean",
-            "description": "true: Supervisor Agent for the whole request, else as it is."
+            "description": "true: attach Supervisor Agent."
           },
           "done_when": {
             "type": "array",
             "minItems": 1,
             "maxItems": 6,
             "items": {"type": "string"},
-            "description": "1–6 checkable results, at least one nonblank. Put details in prompt."
+            "description": "1–6 checkable results. Put details in prompt."
           },
           "tier": {"type": "string", "description": "machines_list preset."},
           "model": {
@@ -42,22 +43,22 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
           "effort": {"type": "string", "description": "Owner override."},
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Unique reusable todo_ ID from this chat or hand-off."
+            "description": "Reusable todo_ ID."
           },
           "related_to": {
             "type": "array",
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "maxItems": 32,
-            "description": "Main only: up to 32 todo_ IDs or #1–#8 slots. No self."
+            "description": "Main only: ≤32 todo_ IDs or #1–#8. No self."
           },
           "supersedes": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Open to-do of yours this task replaces: closed as superseded when it starts."
+            "description": "Open to-do this task replaces."
           },
           "after": {
             "type": "array",
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
-            "description": "Wait for todo_ IDs or #1–#8 slots to succeed. A parent counts when all subtasks are done."
+            "description": "Wait for todo_ IDs or #1–#8 to succeed."
           },
           "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify: test and report, no effects unless standing-authorized. effect: its effects after an accepted verify task."},
           "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions it may take."},

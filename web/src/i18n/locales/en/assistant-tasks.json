@@ -69,6 +69,8 @@
   "start_cause_timed_out": "It took too long to start",
   "start_cause_not_allowed": "This computer didn't allow it",
   "start_cause_needs_update": "Persona on this computer needs an update",
+  "start_cause_no_folder": "The target folder doesn't exist",
+  "start_cause_workdir_gone": "The original working directory was removed",
   "start_failed_short": "Didn't start.",
   "start_failed_details": "Didn't start. Open it for details.",
   "review_claimed": "Reported by its Agent, not checked",

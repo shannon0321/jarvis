@@ -12,10 +12,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -48,6 +51,7 @@ type Start struct {
 	ParentTask  string `json:"parent_task,omitempty"`
 	FanoutLimit int    `json:"fanout_limit,omitempty"`
 	CWD         string `json:"cwd"`
+	CreateDir   bool   `json:"create_dir,omitempty"`
 	Repo        string `json:"repo,omitempty"` // the repository it works on, for the owner's rules
 	Launcher    string `json:"launcher,omitempty"`
 	ByMain      bool   `json:"by_main,omitempty"` // Main makes the start, for the owner (a handover can give Main another session before it goes)
@@ -105,6 +109,7 @@ type a2aCreateArgs struct {
 	Title       string `json:"title"`
 	Machine     string `json:"machine_id"`
 	CWD         string `json:"cwd"`
+	CreateDir   bool   `json:"create_dir"`
 	Repo        string `json:"repo"`
 	Launcher    string `json:"launcher"`
 	Tier        string `json:"tier"`
@@ -173,7 +178,10 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if !dev.Online && !dev.Reachable {
 		return nil, fmt.Errorf("%w: %s is offline", errA2AUnavailable, machine)
 	}
-	start := &Start{SpawnContract: contract, CWD: cwd, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
+	if err := s.validateLaunchDirectory(ctx, dev, cwd, a.CreateDir); err != nil {
+		return nil, err
+	}
+	start := &Start{SpawnContract: contract, CWD: cwd, CreateDir: a.CreateDir, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
 		Model: strings.TrimSpace(a.Model), Effort: a.Effort, Label: label, Pending: true, ByMain: s.visibility.Main(ctx, c.Ref)}
 	if a.FanoutLimit != nil {
 		start.FanoutLimit = limit
@@ -203,6 +211,65 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 		return nil, errA2AUnavailable
 	}
 	return s.a2aStore(ctx, st, c, to, a.Prompt, start, keys[0])
+}
+
+func (s *Domain) validateLaunchDirectory(ctx context.Context, dev assistantwire.Device, cwd string, createDir bool) error {
+	if !proto.NodeAbs(cwd) {
+		return fmt.Errorf("%w: cwd %q must be an absolute path on %s", errA2AInvalid, cwd, dev.ID)
+	}
+	if identity.IsAssistantDir(cwd) {
+		return fmt.Errorf("%w: cannot start a peer Agent in the assistant workspace %q", errA2AInvalid, cwd)
+	}
+	vctx, cancel := s.clock.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var resolved proto.Workspace
+	err := s.nodes.Call(vctx, dev.ID, "workspace.resolve", map[string]any{"path": cwd, "terminal": true}, &resolved)
+	if err == nil || !isA2AMissingDirErr(err) {
+		// Refuse only when the computer positively reports the folder is missing; an offline/older node or
+		// a check that cannot run dispatches as before.
+		return nil
+	}
+	if !createDir {
+		return fmt.Errorf("%w: %s", errA2AInvalid, apierr.English(err))
+	}
+	if identity.IsManagedOrReservedStartDir(cwd, dev.Home, "") {
+		return fmt.Errorf("%w: cannot auto-create managed or reserved directory %s (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
+	}
+	parent := proto.NodeParent(cwd)
+	if parent == "" {
+		return fmt.Errorf("%w: parent directory of %s does not exist on %s", errA2AInvalid, cwd, dev.ID)
+	}
+	var parentResolved proto.Workspace
+	if perr := s.nodes.Call(vctx, dev.ID, "workspace.resolve", map[string]any{"path": parent, "terminal": true}, &parentResolved); perr != nil {
+		if isA2AMissingDirErr(perr) {
+			return fmt.Errorf("%w: parent directory %s does not exist on %s; create_dir only creates a single level when the parent already exists", errA2AInvalid, parent, dev.ID)
+		}
+		return nil
+	}
+	base := proto.NodeBase(cwd)
+	for _, root := range []string{parentResolved.ID, parentResolved.Cwd} {
+		if root != "" && base != "" && identity.IsManagedOrReservedStartDir(proto.NodeJoin(root, base), dev.Home, "") {
+			return fmt.Errorf("%w: cannot auto-create managed or reserved directory %s (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
+		}
+	}
+	return nil
+}
+
+func isA2AMissingDirErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) && (re.Code == proto.CodeNoFolder || re.Code == proto.CodeWorkdirGone) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such file or directory") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "is not a directory") ||
+		strings.Contains(msg, "not a directory") ||
+		strings.Contains(msg, "cannot find the path") ||
+		strings.Contains(msg, "cannot find the file")
 }
 
 func (s *Domain) resolveRun(ctx context.Context, start *Start, caller proto.Session) (Run, error) {
@@ -316,6 +383,9 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 	}
 	id := a2aDeliveryID(m.ID)
 	request := map[string]any{"cwd": m.Start.CWD, "client_msg_id": id}
+	if m.Start.CreateDir {
+		request["create_dir"] = true
+	}
 	run := m.Start.Run
 	if run.Launcher == "" || m.Start.Tier != "" {
 		caller, _ := s.a2aListed(ctx, m.source())

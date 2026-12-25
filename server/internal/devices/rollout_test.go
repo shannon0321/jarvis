@@ -303,3 +303,24 @@ func TestAComputerThatNeverTakesTheBuildStopsNothing(t *testing.T) {
 		}
 	})
 }
+
+func TestAMacRemovedSessionFolderDoesNotStopRollout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, _, box, _ := rolloutFixture(t)
+		m := d.machineByID("box")
+		const gone = "/Users/someone/Desktop/removed-wt"
+		m.mu.Lock()
+		m.info.OS = "darwin"
+		m.sessions = []proto.Session{{SessionID: "a", Cwd: gone}}
+		m.mu.Unlock()
+		box.answer = func(method string) error {
+			if method == "worktree.status" {
+				return &rpc.Error{Code: proto.CodeNoFolder, Message: "missing"}
+			}
+			return nil
+		}
+		if err := (nodeFleet{d}).Ask(t.Context(), "box", folderQuestion+gone); err != nil {
+			t.Fatalf("removed folder returning CodeNoFolder stopped rollout: %v", err)
+		}
+	})
+}

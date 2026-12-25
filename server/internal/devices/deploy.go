@@ -583,6 +583,11 @@ func (f nodeFleet) Ask(ctx context.Context, id, question string) error {
 	if err == nil {
 		return nil
 	}
+	var re *rpc.Error
+	if isFolder && errors.As(err, &re) && re.Code == proto.CodeNoFolder {
+		// The node stat'd the folder and found it gone; macOS TCC did not block it.
+		return nil
+	}
 	args := i18n.Args{"err": err.Error()}
 	switch {
 	case isFolder:

@@ -364,6 +364,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 	}
 	params["cwd"], params["prompt"] = t.Cwd, prompt
+	if t.CreateDir && (t.Workspace == nil || t.Workspace.Mode == workspaceNone) {
+		params["create_dir"] = true
+	}
 	if t.Role == roleLeader {
 		title := t.Title
 		if root, ok := s.todoNow(t.TodoID); ok {

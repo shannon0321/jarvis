@@ -112,6 +112,79 @@ func TestPlainStartRefusalLocalization(t *testing.T) {
 	}
 }
 
+func TestDirectoryStartRefusalLocalization(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code string
+		data map[string]any
+		want func(i18n.Lang) string
+	}{
+		{
+			name: "missing dir on named computer",
+			code: proto.CodeNoFolder,
+			data: map[string]any{"path": "/work/missing", "machine_name": "MacBook"},
+			want: func(l i18n.Lang) string {
+				return i18n.T(l, "apierr-apierr.no_folder", i18n.Args{"machine": "MacBook", "path": "/work/missing"})
+			},
+		},
+		{
+			name: "missing dir here",
+			code: proto.CodeNoFolder,
+			data: map[string]any{"path": "/work/missing"},
+			want: func(l i18n.Lang) string {
+				return i18n.T(l, "apierr-apierr.no_folder_here", i18n.Args{"path": "/work/missing"})
+			},
+		},
+		{
+			name: "reserved create_dir refusal",
+			code: proto.CodeNoFolder,
+			data: map[string]any{"path": "/home/me/.herdr/worktrees/repo/wt", "reason": "reserved"},
+			want: func(l i18n.Lang) string {
+				return i18n.T(l, "rpc-errors.create_dir_reserved", i18n.Args{"path": "/home/me/.herdr/worktrees/repo/wt"})
+			},
+		},
+		{
+			name: "parent missing create_dir refusal",
+			code: proto.CodeNoFolder,
+			data: map[string]any{"path": "/nope/a/b", "parent": "/nope/a", "reason": "parent_missing"},
+			want: func(l i18n.Lang) string {
+				return i18n.T(l, "rpc-errors.create_dir_parent_missing", i18n.Args{"path": "/nope/a/b", "parent": "/nope/a"})
+			},
+		},
+		{
+			name: "workdir gone on resume",
+			code: proto.CodeWorkdirGone,
+			data: map[string]any{"path": "/home/me/.herdr/worktrees/repo/wt", "machine_name": "MacBook"},
+			want: func(l i18n.Lang) string {
+				return i18n.T(l, "apierr-apierr.workdir_gone", i18n.Args{"machine": "MacBook", "path": "/home/me/.herdr/worktrees/repo/wt"})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(tc.data)
+			rpcErr := &rpc.Error{Code: tc.code, Message: tc.want(i18n.ZhHans), Data: raw}
+			for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En} {
+				if got := Sentence(lang, tc.code, tc.data); got != tc.want(lang) {
+					t.Errorf("%s Sentence = %q, want %q", lang, got, tc.want(lang))
+				}
+				body := LocalizedBody(http.StatusConflict, tc.code, rpcErr, lang)
+				if body["error"] != tc.want(lang) {
+					t.Errorf("%s LocalizedBody = %v, want %q", lang, body["error"], tc.want(lang))
+				}
+			}
+			if got := English(rpcErr); got != tc.want(i18n.En) {
+				t.Errorf("English = %q, want %q", got, tc.want(i18n.En))
+			}
+		})
+	}
+	base := &rpc.Error{Code: proto.CodeNoFolder, Message: "missing", Data: json.RawMessage(`{"path":"/x"}`)}
+	onMac := OnMachine(base, "MacBook")
+	var re *rpc.Error
+	if !errors.As(onMac, &re) || !strings.Contains(string(re.Data), `"machine_name":"MacBook"`) {
+		t.Fatalf("OnMachine(CodeNoFolder) = %v", onMac)
+	}
+}
+
 // A Stop that found the turn already over (#10828) is said in the request's language, not the node's.
 func TestTurnOverBackgroundLocalization(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans} {

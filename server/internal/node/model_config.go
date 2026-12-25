@@ -29,6 +29,7 @@ type modelExecution struct {
 	UseEffort          bool
 	Fingerprint        string
 	ResumeChoice       bool  `json:"-"` // An explicit Agent send selection, unlike an ordinary resume's inherited settings.
+	CreateDir          bool  `json:"-"` // Explicit single-level directory creation for a new session; never persisted.
 	FirstInputDeferred bool  `json:"-"`
 	Ultracode          *bool `json:"-"` // explicit TUI start request; never a default or execution fingerprint
 	// PlanThen: the permission mode a start in plan mode goes on in once its plan is approved (planthen.go); never

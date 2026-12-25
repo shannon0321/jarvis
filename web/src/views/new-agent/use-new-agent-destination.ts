@@ -20,6 +20,7 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
   const [mid, setMid] = useState(() => storedValue("new.machine") ?? "");
   const [cwd, setCwd] = useState("");
   const [cwdPicked, setCwdPicked] = useState(false);
+  const [newFolderTarget, setNewFolderTarget] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceTarget | null>(null);
   const presetCwd = useRef<PresetFolder | null>(null);
   const credential = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
@@ -34,6 +35,14 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
   const pickCwd = (directory: string) => {
     setCwd(directory);
     setCwdPicked(true);
+    setNewFolderTarget(null);
+  };
+
+  const pickNewFolder = (directory: string) => {
+    const trimmed = directory.trim();
+    setCwd(trimmed);
+    setCwdPicked(true);
+    setNewFolderTarget(trimmed || null);
   };
 
   const applyPreset = useEffectEvent((initial: NewAgentPreset | null | undefined) => {
@@ -73,6 +82,7 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
     } else {
       setCwd(storedValue(`new.cwd.${mid}`) ?? "");
       setCwdPicked(false);
+      setNewFolderTarget(null);
     }
   }, [open, mid, purposeManager]);
 
@@ -81,11 +91,15 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
 
   return {
     mid, setMid, machines, machine, targetOnline, manager, purposeManager, credential,
-    cwd, cwdPicked, pickCwd, sessionRecents, workspace, workspaceCurrent,
-    useTemporary: () => setCwdPicked(false),
+    cwd, cwdPicked, newFolderTarget, pickCwd, pickNewFolder, sessionRecents, workspace, workspaceCurrent,
+    useTemporary: () => {
+      setCwdPicked(false);
+      setNewFolderTarget(null);
+    },
     clearWorkspace: () => {
       presetCwd.current = null;
       setWorkspace(null);
+      setNewFolderTarget(null);
     },
   };
 }
@@ -94,8 +108,8 @@ type Destination = ReturnType<typeof useNewAgentDestination>;
 
 export function useDesktopDestination(
   open: boolean,
-  { mid, manager, purposeManager, credential, cwd, cwdPicked, workspace }: Pick<Destination,
-    "mid" | "manager" | "purposeManager" | "credential" | "cwd" | "cwdPicked" | "workspace">,
+  { mid, machine, manager, purposeManager, credential, cwd, cwdPicked, newFolderTarget, workspace }: Pick<Destination,
+    "mid" | "machine" | "manager" | "purposeManager" | "credential" | "cwd" | "cwdPicked" | "newFolderTarget" | "workspace">,
   { desktopStart, launcher, source, agent }: { desktopStart: boolean; launcher: string; source?: string; agent: string },
   preset?: NewAgentPreset | null,
 ) {
@@ -125,8 +139,10 @@ export function useDesktopDestination(
   );
   useEffect(() => { setNaming(false); }, [open, mid, desktopStart, purposeManager]);
 
+  const canCreateDir = Boolean(machine?.can_create_dir);
+  const createDir = Boolean(canCreateDir && newFolderTarget && !workspace && !desktopScratch && directory === newFolderTarget);
   return {
-    browseStart, desktopProjectId, desktopScratch, directory, naming, setNaming,
+    browseStart, canCreateDir, createDir, desktopProjectId, desktopScratch, directory, naming, setNaming,
     detached: Boolean(presetProject && !desktopProjectId),
     placeable: Boolean(workspace) || desktopScratch || fullPath(cwd),
   };

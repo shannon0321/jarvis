@@ -139,6 +139,8 @@
   "agent_assistant_workspace": "Cannot start an agent in the assistant workspace. Choose the project folder or a separate worktree; no agent was started.",
   "codex_writable_symlink": "Cannot start Codex in workspace-write mode: {name} is a symlink under a writable root, so its sandbox cannot enforce the read-only path. Choose a project folder as cwd or use read-only mode. Nothing was started; the symlink was not changed.",
   "workdir_gone": "The folder {path} is no longer on this computer, so the agent cannot start or resume there. Put the folder back, or start a new agent in one that exists. Nothing was sent.",
+  "create_dir_reserved": "Cannot auto-create managed or reserved directory {path} (such as worktrees, assistant, or tracks). Choose a normal project folder.",
+  "create_dir_parent_missing": "Parent directory {parent} doesn't exist, so {path} couldn't be created. Check that this path belongs on this computer and its parent already exists.",
   "folder_unreadable": "This computer is not letting Persona read {path}, so nothing was done. On a Mac this is common after a node update: answer the dialog on that Mac with Allow, or turn {program} on in System Settings › Privacy & Security › Files and Folders, then try again.",
   "agy_start_timeout": "Antigravity did not open the conversation within {seconds} seconds, so this start was ended. Nothing was sent; try again."
 }

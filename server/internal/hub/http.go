@@ -998,6 +998,7 @@ func writeSessionLists(w http.ResponseWriter, lists []stampedList, canonical boo
 type sessionStartRequest struct {
 	MachineID        string        `json:"machine_id"`
 	Cwd              string        `json:"cwd"`
+	CreateDir        bool          `json:"create_dir,omitempty"`
 	Launcher         string        `json:"launcher"`
 	AgentType        string        `json:"agent_type,omitempty"`
 	Model            string        `json:"model,omitempty"` // picked in "New agent" for this start; empty: applyModel's
@@ -1153,6 +1154,13 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	var res struct {
 		Session      proto.Session `json:"session"`
 		LauncherNote string        `json:"launcher_note,omitempty"` // a default it lacks gave way to another (#4661)
+	}
+	if p.ResumeSessionID != "" {
+		p.CreateDir = false
+	}
+	if p.CreateDir && m.nodeReported() && !m.announces(nodeproto.SessionCreateDir) {
+		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("hub-machine.node_no_create_dir"))
+		return
 	}
 	raw, _ := json.Marshal(p)
 	params := map[string]any{}

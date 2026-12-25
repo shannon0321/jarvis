@@ -31,7 +31,7 @@ import (
 // planTaskOf is a task as task_plan's arguments have it (planwire), as the plan keeps it. Its todo_id is the todo to
 // run on (PlanTask.ReuseTodo); the plan's own todo_id, the todo a started task became, is the hub's to set.
 func planTaskOf(w planwire.Task) PlanTask {
-	t := PlanTask{Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, DoneWhen: w.DoneWhen,
+	t := PlanTask{Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
 		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
@@ -39,6 +39,7 @@ func planTaskOf(w planwire.Task) PlanTask {
 	if len(t.Workers) > 0 { // the first worker is the task's own Agent: where it runs is where the task runs
 		first := t.Workers[0]
 		t.Machine, t.Cwd, t.Tier = cmp.Or(strings.TrimSpace(first.Machine), t.Machine), cmp.Or(strings.TrimSpace(first.Cwd), t.Cwd), cmp.Or(strings.TrimSpace(first.Tier), t.Tier)
+		t.CreateDir = first.CreateDir || t.CreateDir
 	}
 	return t
 }
@@ -328,6 +329,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	d, own := t, t.storedLaunch() // as the plan keeps it: what its own Agent's start filled in from a tier or a policy is that one's
 	d.Launcher, d.Model, d.Effort, d.Speed, d.Permission, d.Ultracode = own.launcher, own.model, own.effort, own.speed, own.permission, own.ultracode
 	d.Machine, d.Cwd, d.Tier = cmp.Or(w.Machine, t.Machine), cmp.Or(w.Cwd, t.Cwd), cmp.Or(w.Tier, own.tier)
+	d.CreateDir = w.CreateDir || (t.CreateDir && d.Machine == t.Machine && d.Cwd == t.Cwd)
 	if d.Machine != t.Machine || d.Tier != own.tier { // a launcher and mode fitted to the task's computer are its own
 		d.Permission, d.defaulted = "", false
 		if d.Launcher != "" && (d.Tier != own.tier || d.Launcher != t.NamedLauncher) {
@@ -363,6 +365,9 @@ func (s *Service) workerPlacementProblems(ctx context.Context, i int, t PlanTask
 			own := d.launchPick()
 			if err = s.applyTaskTier(ctx, &d); err == nil {
 				err = s.taskModelRefusal(ctx, m.ID, s.startLauncher(ctx, d.Launcher), own.model, own.launcher != "")
+			}
+			if err == nil {
+				err = s.taskWorkflow.ValidateDirectory(ctx, d.Machine, d.Cwd, d.CreateDir)
 			}
 		}
 		if err != nil {

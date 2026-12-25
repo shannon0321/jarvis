@@ -122,7 +122,7 @@ type taskWorkspacePolicy struct{ s *Service }
 
 func (t PlanTask) workspaceRequest() tasks.WorkspaceRequest {
 	return tasks.WorkspaceRequest{
-		Machine: t.Machine, MachinePolicy: t.MachinePolicy, Cwd: t.Cwd, Repo: t.Repo,
+		Machine: t.Machine, MachinePolicy: t.MachinePolicy, Cwd: t.Cwd, CreateDir: t.CreateDir, Repo: t.Repo,
 		Title: t.Title, Role: t.Role, Parent: t.Parent, PartOf: t.PartOf, RequestGate: t.RequestGate,
 		TodoID: t.TodoID, ReuseTodo: t.ReuseTodo, ReservedTodoID: t.ReservedTodoID, PlanID: t.planID, PlanIndex: t.planIndex,
 		After: t.After, WorkspaceInferred: t.WorkspaceInferred,
@@ -130,7 +130,7 @@ func (t PlanTask) workspaceRequest() tasks.WorkspaceRequest {
 	}
 }
 func (t *PlanTask) applyWorkspace(w tasks.WorkspaceRequest) {
-	t.Cwd, t.Repo, t.MachinePolicy = w.Cwd, w.Repo, w.MachinePolicy
+	t.Cwd, t.CreateDir, t.Repo, t.MachinePolicy = w.Cwd, w.CreateDir, w.Repo, w.MachinePolicy
 	t.Workspace, t.WorkspaceResolved, t.WorkspaceInferred = w.Workspace, w.WorkspaceResolved, w.WorkspaceInferred
 	t.ReservedTodoID, t.workspaceRepo = w.ReservedTodoID, w.Repository
 }

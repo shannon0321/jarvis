@@ -22,5 +22,11 @@
   "start_line_rejected_here": "The new terminal tab on this computer didn't take the start command, twice (it printed “{line}”). Nothing ran; check what that shell does when it starts, then try again.",
   "session_no_transcript": "This computer has a record of this conversation, but Persona can't find its history there.",
   "session_unknown": "Persona can't find this conversation on this computer.",
-  "space_start_forbidden": "This credential can't start sessions in a private space."
+  "space_start_forbidden": "This credential can't start sessions in a private space.",
+  "no_folder": "The folder {path} doesn't exist on {machine}, so the agent couldn't start. Check the path or create the folder first.",
+  "no_folder_here": "The folder {path} doesn't exist on this computer, so the agent couldn't start. Check the path or create the folder first.",
+  "no_folder_plain": "The target folder doesn't exist, so the agent couldn't start.",
+  "workdir_gone": "The original working directory {path} on {machine} has been removed, so this session can't be resumed. Start a new agent in an existing folder.",
+  "workdir_gone_here": "The original working directory {path} on this computer has been removed, so this session can't be resumed. Start a new agent in an existing folder.",
+  "workdir_gone_plain": "The original working directory has been removed, so this session can't be resumed."
 }

@@ -69,6 +69,8 @@
   "start_cause_timed_out": "启动太久，超时了",
   "start_cause_not_allowed": "这台电脑没有允许",
   "start_cause_needs_update": "这台电脑上的 Persona 需要更新",
+  "start_cause_no_folder": "目标目录不存在",
+  "start_cause_workdir_gone": "原工作目录已被清理，无法恢复",
   "start_failed_short": "没开起来",
   "start_failed_details": "没开起来，点开看详情",
   "review_claimed": "Agent 自报，还没核对",

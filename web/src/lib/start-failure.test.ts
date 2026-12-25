@@ -13,6 +13,11 @@ describe("a failed start's reason", () => {
     expect(startFailureCause("dial tcp: connect: connection refused")).toBe("offline");
     expect(startFailureCause("ssh: handshake failed: permission denied (publickey)")).toBe("not_allowed");
     expect(startFailureCause("rpc: unknown method agent.start")).toBe("needs_update");
+    expect(startFailureCause("directory /Users/me/missing does not exist")).toBe("no_folder");
+    expect(startFailureCause("session.start: directory /Users/me/missing does not exist")).toBe("no_folder");
+    expect(startFailureCause("这台电脑上不存在目录 /Users/me/missing，无法启动 Agent。")).toBe("no_folder"); // i18n-ignore
+    expect(startFailureCause("这台电脑上的原工作目录 /Users/me/.herdr/worktrees/app/wt 已被清理或移除，无法恢复该会话。")).toBe("workdir_gone"); // i18n-ignore
+    expect(startFailureCause("The original working directory /wt on box has been removed, so this session can't be resumed.")).toBe("workdir_gone");
     expect(startFailureCause("exit status 1")).toBeUndefined();
     expect(startFailureCause("the geoff error")).toBeUndefined(); // "eof" inside a word is no end of file
   });
@@ -22,6 +27,11 @@ describe("a failed start's reason", () => {
     const sentence = "The connection to this computer dropped. Reconnect it, then try again.";
     expect(startFailurePlain(sentence, "node_unreachable")).toBe(t("assistant-tasks.start_cause_connection_lost"));
     expect(startFailureCardLine("exit status 1", true, "timeout")).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_timed_out") }));
+    expect(startFailureCardLine("raw error", true, "no_folder")).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_no_folder") }));
+    expect(startFailureCardLine("raw error", true, "workdir_gone")).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_workdir_gone") }));
+    // raw missing-directory errors from older nodes still display a clear localized cause instead of "see details"
+    expect(startFailureCardLine("directory /Users/me/missing does not exist", true)).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_no_folder") }));
+    expect(startFailureCardLine("session.start: directory /Users/me/missing does not exist", true)).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_no_folder") }));
     // a code with no cause of its own leaves it to the words
     expect(startFailurePlain("rpc: connection closed", "launcher_missing")).toBe(t("assistant-tasks.start_cause_connection_lost"));
   });

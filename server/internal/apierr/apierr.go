@@ -483,6 +483,25 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 	if status == http.StatusBadRequest && (errors.As(err, &syntax) || errors.As(err, &wrongType) || errors.Is(err, io.EOF)) {
 		key = "http-status.bad_request"
 	}
+	if code == proto.CodeNoFolder || code == proto.CodeWorkdirGone {
+		data := map[string]any{}
+		var re *rpc.Error
+		if errors.As(err, &re) && len(re.Data) > 0 {
+			_ = json.Unmarshal(re.Data, &data)
+		}
+		for _, k := range []string{"machine_name", "path", "parent", "reason"} {
+			if v, ok := body[k]; ok {
+				data[k] = v
+			}
+		}
+		if text := Sentence(l, code, data); text != "" {
+			body["error"] = text
+			if _, hasDetail := body["detail"]; !hasDetail && original != text {
+				body["detail"] = original
+			}
+			return
+		}
+	}
 	if key == "" {
 		return
 	}
@@ -535,7 +554,7 @@ func OnMachine(err error, name string) error {
 	if name == "" || !errors.As(err, &re) {
 		return err
 	}
-	if _, ok := codeActions[re.Code]; !ok {
+	if _, ok := codeActions[re.Code]; !ok && re.Code != proto.CodeNoFolder && re.Code != proto.CodeWorkdirGone {
 		return err
 	}
 	data := map[string]any{}
@@ -615,6 +634,36 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 	switch code {
 	case "readonly_unsupported", proto.CodeDirectoryUntypable, "omp_options", proto.CodeAgyCompanionOffline: // refusal needs no request parameters
 		return i18n.T(l, rpcFailureKeys[code])
+	case proto.CodeNoFolder:
+		arg := func(k string) string { s, _ := data[k].(string); return s }
+		path := arg("path")
+		switch arg("reason") {
+		case "reserved":
+			if path != "" {
+				return i18n.T(l, "rpc-errors.create_dir_reserved", i18n.Args{"path": path})
+			}
+		case "parent_missing":
+			if path != "" {
+				return i18n.T(l, "rpc-errors.create_dir_parent_missing", i18n.Args{"path": path, "parent": arg("parent")})
+			}
+		}
+		if path == "" {
+			return i18n.T(l, "apierr-apierr.no_folder_plain")
+		}
+		if machine := arg("machine_name"); machine != "" {
+			return i18n.T(l, "apierr-apierr.no_folder", i18n.Args{"machine": machine, "path": path})
+		}
+		return i18n.T(l, "apierr-apierr.no_folder_here", i18n.Args{"path": path})
+	case proto.CodeWorkdirGone:
+		arg := func(k string) string { s, _ := data[k].(string); return s }
+		path := arg("path")
+		if path == "" {
+			return i18n.T(l, "apierr-apierr.workdir_gone_plain")
+		}
+		if machine := arg("machine_name"); machine != "" {
+			return i18n.T(l, "apierr-apierr.workdir_gone", i18n.Args{"machine": machine, "path": path})
+		}
+		return i18n.T(l, "apierr-apierr.workdir_gone_here", i18n.Args{"path": path})
 	}
 	if code == proto.CodeShellWaiting || code == proto.CodeStartLineRejected { // a start's new tab (node/shellsettle.go, #2570)
 		machine, _ := data["machine_name"].(string)

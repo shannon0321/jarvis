@@ -53,6 +53,7 @@ export interface Machine {
   node_mismatch?: boolean;
   deploying?: boolean;
   can_deploy?: boolean;
+  can_create_dir?: boolean;
   deploy_reason?: string;
   deploy_phase?: "waiting_idle" | "transferring" | "pending_reload" | "restarting" | "confirming";
   deploy_active_agents?: number;

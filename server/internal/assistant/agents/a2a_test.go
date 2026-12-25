@@ -1132,3 +1132,76 @@ func TestA2AHeldReceiptExpiresUnderTheSameInputAndPreservesProof(t *testing.T) {
 		t.Fatalf("expired receipt: %+v, %d writes", row, len(h.sends()))
 	}
 }
+
+func TestA2ACreateDirectoryValidationAndCreateDirGuardrails(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, _ := a2aFixture(t)
+	existing := map[string]bool{
+		"box:/code":                         true,
+		"box:/home/me/.herdr/worktrees/app": true,
+	}
+	h.resolveDir = func(machine, path string) (proto.Workspace, error) {
+		if existing[machine+":"+path] {
+			return proto.Workspace{ID: path, Cwd: path, Available: true}, nil
+		}
+		return proto.Workspace{}, &rpc.Error{Code: proto.CodeNoFolder, Message: "directory " + path + " does not exist"}
+	}
+
+	// 1. Missing cwd without create_dir is rejected immediately before storing any A2A row or starting a session.
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{
+		"machine_id": "box", "cwd": "/srv/other/missing", "prompt": "Inspect",
+	}); !failed || !strings.Contains(text, "does not exist") {
+		t.Fatalf("missing cwd: failed=%v text=%q", failed, text)
+	}
+	if len(h.started()) != 0 {
+		t.Fatalf("refused a2a_create launched a session: %+v", h.started())
+	}
+
+	// 2. create_dir=true with missing parent is rejected immediately.
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{
+		"machine_id": "box", "cwd": "/no-parent/sub/app", "create_dir": true, "prompt": "Inspect",
+	}); !failed || !strings.Contains(text, "parent directory") {
+		t.Fatalf("missing parent: failed=%v text=%q", failed, text)
+	}
+
+	// 3. create_dir=true on a managed/worktree path is rejected immediately.
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{
+		"machine_id": "box", "cwd": "/home/me/.herdr/worktrees/app/removed-wt", "create_dir": true, "prompt": "Inspect",
+	}); !failed || !strings.Contains(text, "managed or reserved") {
+		t.Fatalf("worktree path: failed=%v text=%q", failed, text)
+	}
+	if rows, err := st.A2AStarts(t.Context(), from.Owner, time.Time{}); err != nil || len(rows) != 0 {
+		t.Fatalf("refused a2a_create calls stored rows: %+v, %v", rows, err)
+	}
+
+	// 4. create_dir=true with existing parent passes and forwards create_dir=true to session.start.
+	done := make(chan struct{})
+	var replyText string
+	var replyFailed bool
+	go func() {
+		defer close(done)
+		replyText, replyFailed = a2aTool(t, s, from.Ref, "a2a_create", map[string]any{
+			"machine_id": "box", "cwd": "/code/new-app", "create_dir": true, "prompt": "Bootstrap",
+		})
+	}()
+	st.waitForUpdate(t, "stored launch", func() bool {
+		rows, _ := st.A2AStarts(t.Context(), from.Owner, time.Time{})
+		return len(rows) == 1
+	})
+	rows, _ := st.A2AStarts(t.Context(), from.Owner, time.Time{})
+	if err := s.ProcessMessage(t.Context(), rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	st.waitForUpdate(t, "settled launch", func() bool {
+		return a2aReload(t, st, rows[0].ID).State == a2aDelivered
+	})
+	h.clock.ticks <- h.clock.Now()
+	<-done
+	if replyFailed {
+		t.Fatalf("valid create_dir a2a_create failed: %q", replyText)
+	}
+	starts := h.started()
+	if len(starts) != 1 || starts[0]["cwd"] != "/code/new-app" || starts[0]["create_dir"] != true {
+		t.Fatalf("session.start = %+v, want cwd=/code/new-app create_dir=true", starts)
+	}
+}

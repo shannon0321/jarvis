@@ -17,7 +17,7 @@ import type { useNewAgentModel } from "./use-new-agent-model";
 
 type StartForm = {
   destination: Pick<ReturnType<typeof useNewAgentDestination>, "mid" | "manager" | "credential" | "targetOnline" | "workspace" | "workspaceCurrent">;
-  desktop: Pick<ReturnType<typeof useDesktopDestination>, "directory" | "desktopProjectId" | "placeable">;
+  desktop: Pick<ReturnType<typeof useDesktopDestination>, "createDir" | "directory" | "desktopProjectId" | "placeable">;
   model: Pick<ReturnType<typeof useNewAgentModel>,
     "choice" | "mode" | "catalog" | "entry" | "launcher" | "agent" | "desktopStart" | "startOptions" | "behavior"
     | "presetUnavailable" | "permissionMode" | "ultracode" | "ultracodeShown" | "ultracodeBlocked">;
@@ -48,7 +48,7 @@ function submitLaunch({ destination, desktop, model, draft, preset }: StartForm)
   const ultracode = model.ultracodeShown && !model.ultracodeBlocked && model.ultracode ? true : undefined;
   const defaultEffort = Boolean(startOptions.list?.supports_start_effort) && Boolean(choice.launcher) && !picks.effort;
   const id = launchAgent({
-    machineId: mid, cwd: workspace?.cwd ?? desktop.directory, workspaceId: desktopStart ? undefined : workspace?.workspaceId,
+    machineId: mid, cwd: workspace?.cwd ?? desktop.directory, createDir: !workspace && desktop.createDir ? true : undefined, workspaceId: desktopStart ? undefined : workspace?.workspaceId,
     desktopProjectId: desktop.desktopProjectId, launcher: draft.projectDocument || desktopStart ? launcher : choice.launcher, ...picks,
     launcherDefaultEffort: defaultEffort || undefined, permissionMode: permissionMode || undefined, ultracode,
     ...(behavior.inline ? { launcher, agentType: agent, inlinePrompt: true } : undefined), // the launcher shown, whose CLI it names
