@@ -111,15 +111,18 @@ func (e *boardEnv) card(id, machine, session, question string, age time.Duration
 type briefEnv struct{ *boardEnv }
 
 func newBriefEnv(t *testing.T) *briefEnv {
-	e := &briefEnv{newBoardEnv(t)}
-	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
-	return e
+	return &briefEnv{newBoardEnv(t)}
 }
 
 func (e *briefEnv) verify(id, title string, age time.Duration) {
 	putTestTodo(e.s, &Todo{ID: id, Title: title, Origin: "conv1"})
-	e.s.accept.asks[id] = &acceptAsk{NoCard: true, AskedAt: e.clk.Now().Add(-age),
+	a := &acceptAsk{NoCard: true, AskedAt: e.clk.Now().Add(-age),
 		MachineID: "box", SessionID: "ag1", Changed: title + " changed", Link: testWeb + "/todos?id=" + id}
+	e.s.accept.mu.Lock()
+	defer e.s.accept.mu.Unlock()
+	if err := e.s.saveAcceptErrLocked(e.t.Context(), id, a); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *briefEnv) closed(id, title string, age time.Duration, startError string) {

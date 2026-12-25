@@ -439,12 +439,13 @@ type awaitingAccept struct {
 func (s *Service) awaitingAcceptance(ctx context.Context) []awaitingAccept {
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	active, err := s.activeAcceptLocked(ctx)
+	if err != nil {
 		b.mu.Unlock()
 		return nil
 	}
 	asks := map[string]acceptAsk{}
-	for id, a := range b.asks {
+	for id, a := range active {
 		if !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() {
 			asks[id] = *a
 		}

@@ -747,6 +747,7 @@ func TestScheduleAcrossHubRestart(t *testing.T) {
 
 // flakyScheduleStore keeps settings in memory; reads fail while failRead is set.
 type flakyScheduleStore struct {
+	memStore
 	noPlans
 	mu       sync.Mutex
 	failRead bool
@@ -767,15 +768,25 @@ func (s *flakyScheduleStore) Setting(_ context.Context, key string, out any) (bo
 	return true, json.Unmarshal(b, out)
 }
 
-func (s *flakyScheduleStore) PutSetting(_ context.Context, key string, v any) error {
+func (s *flakyScheduleStore) PutSetting(ctx context.Context, key string, v any) error {
+	return s.PutSettings(ctx, map[string]any{key: v})
+}
+
+func (s *flakyScheduleStore) PutSettings(_ context.Context, values map[string]any) error {
+	encoded := make(map[string][]byte, len(values))
+	for key, v := range values {
+		b, err := pgjson.Marshal(v)
+		if err != nil {
+			return err
+		}
+		encoded[key] = b
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := pgjson.Marshal(v)
-	if err != nil {
-		return err
+	for key, b := range encoded {
+		s.data[key] = b
 	}
-	s.data[key] = b
-	s.puts++
+	s.puts += len(encoded)
 	return nil
 }
 

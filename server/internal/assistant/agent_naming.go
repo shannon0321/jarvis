@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/pgjson"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -23,9 +24,8 @@ type agentNameRecord = agentnaming.Record
 
 type agentNamingBook struct {
 	mu        sync.Mutex
-	loaded    bool
-	records   map[string]agentNameRecord
-	display   map[[2]string]agentNameRecord
+	writeMu   sync.Mutex // serializes naming record read-modify-write, including the rollback mirror
+	records   map[[2]string]agentNameRecord
 	pending   map[string][]proto.Session
 	running   bool
 	scanAfter time.Time
@@ -35,49 +35,108 @@ type agentNamingBook struct {
 	runs      sync.WaitGroup // active repair passes; database-backed test fixtures wait before closing their store
 }
 
-// errAgentNameLedger: the names could not be read, and a write over an unread ledger would drop every other name.
 var errAgentNameLedger = i18n.Err("assistant-profile.agent_names_unavailable")
 
 func agentNameKey(machine, session string) string { return agentnaming.Key(machine, session) }
 func badAgentSessionName(c proto.Session) bool    { return agentnaming.BadSessionName(c) }
-func (s *Service) agentNamesLocked(ctx context.Context) bool {
-	b := &s.agentNames
-	if b.loaded {
-		return true
-	}
-	m := map[string]agentNameRecord{}
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, agentNamingKey, &m); err != nil {
-			s.logf("agent naming: read ledger: %v", err)
-			return false
-		}
-	}
-	if m == nil {
-		m = map[string]agentNameRecord{}
-	}
-	b.records, b.loaded = m, true
-	b.display = make(map[[2]string]agentNameRecord, len(m))
-	for _, rec := range m {
-		b.display[[2]string{rec.Machine, rec.Session}] = rec
-	}
-	return true
+
+type agentNameStore interface {
+	AgentName(context.Context, string, string) (json.RawMessage, error)
+	AgentNames(context.Context, string, []string) (map[string]json.RawMessage, error)
+	PutAgentName(context.Context, string, string, string, json.RawMessage) error
 }
 
-// Publish memory only after durable storage accepts the new ledger.
-func (s *Service) putAgentNameLocked(ctx context.Context, key string, rec agentNameRecord) error {
-	b := &s.agentNames
-	next := make(map[string]agentNameRecord, len(b.records)+1)
-	for k, v := range b.records {
-		next[k] = v
+func (s *Service) namesForInventory(ctx context.Context, machine string, list []proto.Session) map[string]agentNameRecord {
+	if len(list) == 0 {
+		return nil
 	}
-	next[key] = rec
 	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, agentNamingKey, next); err != nil {
-			return err
+		var ids []string
+		for i := range list {
+			if list[i].Assistant {
+				continue
+			}
+			if ids == nil {
+				ids = make([]string, 0, len(list))
+			}
+			ids = append(ids, list[i].SessionID)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		rows, err := st.AgentNames(ctx, machine, ids)
+		if err != nil {
+			s.logf("agent naming: read inventory titles: %v", err)
+			return nil
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		names := make(map[string]agentNameRecord, len(rows))
+		for id, raw := range rows {
+			var r agentNameRecord
+			if err := json.Unmarshal(raw, &r); err != nil {
+				s.logf("agent naming: read inventory title: %v", err)
+				continue
+			}
+			names[id] = r
+		}
+		return names
+	}
+	b := &s.agentNames
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.records) == 0 {
+		return nil
+	}
+	var names map[string]agentNameRecord
+	for i := range list {
+		id := list[i].SessionID
+		if record, ok := b.records[[2]string{machine, id}]; ok {
+			if names == nil {
+				names = make(map[string]agentNameRecord)
+			}
+			names[id] = record
 		}
 	}
-	b.records = next
-	b.display[[2]string{rec.Machine, rec.Session}] = rec
+	return names
+}
+
+func (s *Service) agentName(ctx context.Context, machine, session string) (agentNameRecord, error) {
+	var r agentNameRecord
+	if st := s.store(); st != nil {
+		raw, err := st.AgentName(ctx, machine, session)
+		if err == nil && raw != nil {
+			err = json.Unmarshal(raw, &r)
+		}
+		if err != nil {
+			s.logf("agent naming: read ledger: %v", err)
+			return r, errAgentNameLedger
+		}
+		return r, nil
+	}
+	b := &s.agentNames
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.records[[2]string{machine, session}], nil
+}
+
+// putAgentNameLocked persists the record with writeMu held.
+func (s *Service) putAgentNameLocked(ctx context.Context, rec agentNameRecord) error {
+	if st := s.store(); st != nil {
+		raw, err := pgjson.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		return st.PutAgentName(ctx, rec.Machine, rec.Session, agentNameKey(rec.Machine, rec.Session), raw)
+	}
+	b := &s.agentNames
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.records == nil {
+		b.records = map[[2]string]agentNameRecord{}
+	}
+	b.records[[2]string{rec.Machine, rec.Session}] = rec
 	return nil
 }
 
@@ -164,13 +223,10 @@ func (s *Service) agentDisplay(machine string, c proto.Session) (title string, r
 	if c.Assistant {
 		return "", false
 	}
-	b := &s.agentNames
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.agentNamesLocked(context.Background()) {
+	r, err := s.agentName(context.Background(), machine, c.SessionID)
+	if err != nil {
 		return "", false
 	}
-	r := b.display[[2]string{machine, c.SessionID}]
 	return agentnaming.Display(r, c)
 }
 
@@ -178,20 +234,19 @@ func (s *Service) agentDisplay(machine string, c proto.Session) (title string, r
 // given to do, which stands until its CLI has a title.
 func (s *Service) putInitialAgentTitle(ctx context.Context, machine, id, title string, given bool) error {
 	b := &s.agentNames
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.agentNamesLocked(ctx) {
-		return errAgentNameLedger
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	r, err := s.agentName(ctx, machine, id)
+	if err != nil {
+		return err
 	}
-	key := agentNameKey(machine, id)
-	r := b.records[key]
 	r.Machine, r.Session = machine, id
 	if given {
 		r.InitialTitle = title
 	} else {
 		r.DerivedTitle = title
 	}
-	return s.putAgentNameLocked(ctx, key, r)
+	return s.putAgentNameLocked(ctx, r)
 }
 
 // nameStartedPeer records what the Agent that started a peer called it, as a dispatch records a worker's title
@@ -229,6 +284,10 @@ func memberTitle(t Todo, session string) string {
 // untouched unless overridden by a manual rename, supervisor title, or dispatched task collaboration title.
 func (s *Service) nameAgentRow(lang i18n.Lang, machine string, c *proto.Session) {
 	title, requested := s.agentDisplay(machine, *c)
+	s.applyAgentName(lang, machine, c, title, requested)
+}
+
+func (s *Service) applyAgentName(lang i18n.Lang, machine string, c *proto.Session, title string, requested bool) {
 	if !c.Assistant && !c.TitleManual && c.TitleSource != proto.TitleSourceManual && !requested {
 		todoRead := s.todos.Read()
 		if todo := todoRead.AssignedItem([2]string{machine, c.SessionID}); todo != nil {
@@ -267,25 +326,24 @@ func (s *Service) renameAgent(ctx context.Context, p RenameParams, c proto.Sessi
 	tab, _ := p.Params["tab_name"].(string)
 	manualTitle := strings.TrimSpace(title) != ""
 	manualTab := strings.TrimSpace(tab) != "" && c.HerdrTabName() != ""
-	key := agentNameKey(p.MachineID, p.SessionID)
 	b := &s.agentNames
 	if manualTitle || manualTab {
-		b.mu.Lock()
-		if !s.agentNamesLocked(ctx) {
-			b.mu.Unlock()
-			return nil, i18n.Err("assistant-profile.agent_names_unavailable")
+		b.writeMu.Lock()
+		r, err := s.agentName(ctx, p.MachineID, p.SessionID)
+		if err != nil {
+			b.writeMu.Unlock()
+			return nil, err
 		}
-		r := b.records[key]
 		r.Machine, r.Session = p.MachineID, p.SessionID
 		if manualTitle {
 			r.Manual, r.Requested = true, false
 		}
 		r.ManualTab = r.ManualTab || manualTab
-		if err := s.putAgentNameLocked(ctx, key, r); err != nil {
-			b.mu.Unlock()
+		if err := s.putAgentNameLocked(ctx, r); err != nil {
+			b.writeMu.Unlock()
 			return nil, err
 		}
-		b.mu.Unlock()
+		b.writeMu.Unlock()
 	}
 	params := p.Params
 	params["session_id"] = p.SessionID
@@ -296,13 +354,17 @@ func (s *Service) renameAgent(ctx context.Context, p RenameParams, c proto.Sessi
 		}
 	}
 	if manualTitle {
-		b.mu.Lock()
-		r := b.records[key]
+		b.writeMu.Lock()
+		r, err := s.agentName(ctx, p.MachineID, p.SessionID)
+		if err != nil {
+			b.writeMu.Unlock()
+			return nil, err
+		}
 		r.Title = title
 		r.RawTitle = c.Title
 		r.Manual, r.Requested = true, false
-		err := s.putAgentNameLocked(ctx, key, r)
-		b.mu.Unlock()
+		err = s.putAgentNameLocked(ctx, r)
+		b.writeMu.Unlock()
 		if err != nil {
 			return nil, err
 		}
@@ -317,27 +379,22 @@ func (s *Service) supervisorSessionTitle(ctx context.Context, title string) stri
 
 func (s *Service) putSupervisorTitle(ctx context.Context, machine, session, title string) error {
 	b := &s.agentNames
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.agentNamesLocked(ctx) {
-		return errAgentNameLedger
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	r, err := s.agentName(ctx, machine, session)
+	if err != nil {
+		return err
 	}
-	key := agentNameKey(machine, session)
-	r := b.records[key]
 	if r.Manual || r.ManualTab {
 		return nil
 	}
 	r.Machine, r.Session, r.SupervisorTitle = machine, session, title
-	return s.putAgentNameLocked(ctx, key, r)
+	return s.putAgentNameLocked(ctx, r)
 }
 
 func (s *Service) repairSupervisorTitle(ctx context.Context, machine string, row proto.Session) bool {
-	b := &s.agentNames
-	key := agentNameKey(machine, row.SessionID)
-	b.mu.Lock()
-	eligible := s.agentNamesLocked(ctx) && agentnaming.EligibleSupervisorRepair(row, b.records[key])
-	b.mu.Unlock()
-	if !eligible {
+	r, err := s.agentName(ctx, machine, row.SessionID)
+	if err != nil || !agentnaming.EligibleSupervisorRepair(row, r) {
 		return false
 	}
 	root, lead, active := s.leaderTask(ctx, machine, row.SessionID)
@@ -347,14 +404,15 @@ func (s *Service) repairSupervisorTitle(ctx context.Context, machine string, row
 		return false
 	}
 	title := s.supervisorSessionTitle(ctx, root.Title)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	r := b.records[key]
-	if !agentnaming.EligibleSupervisorRepair(row, r) {
+	b := &s.agentNames
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	r, err = s.agentName(ctx, machine, row.SessionID)
+	if err != nil || !agentnaming.EligibleSupervisorRepair(row, r) {
 		return false
 	}
 	r.Title, r.SupervisorTitle = title, title
-	if err := s.putAgentNameLocked(ctx, key, r); err != nil {
+	if err := s.putAgentNameLocked(ctx, r); err != nil {
 		s.logf("agent naming: supervisor title repair: %v", err)
 		return false
 	}

@@ -203,11 +203,10 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 	if len(ownerChecks) > 0 {
 		s.accept.mu.Lock()
 		defer s.accept.mu.Unlock()
-		loaded := s.loadAcceptLocked(ctx)
 		for _, check := range ownerChecks {
 			dep := check.dep
-			ask := s.accept.asks[dep.ID]
-			if !loaded || ask == nil || ask.Conclusion || decideAsk(ask) || ask.ByAssistant || ask.BySupervisor || ask.ByDefault ||
+			ask, err := s.readAcceptLocked(ctx, dep.ID)
+			if err != nil || ask == nil || ask.Conclusion || decideAsk(ask) || ask.ByAssistant || ask.BySupervisor || ask.ByDefault ||
 				ask.AskedAt.IsZero() || acceptAskStale(ask, dep) || ask.AcceptedAt.Before(*dep.DoneAt) || ask.AcceptedAt.Before(ask.AskedAt) {
 				blockers = append(blockers, check.blocker)
 			}

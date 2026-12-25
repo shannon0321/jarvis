@@ -468,17 +468,13 @@ func TestSupervisorTitleRepairRequiresOpenAutomaticOwnershipAndNamingProvenance(
 	s, f := newQuietService(t)
 	root := startTaskLeader(t, s, f)
 	ctx := t.Context()
-	key := agentNameKey("box", "s1")
 	legacy := "Persona 工作报告格式规范"
 	rec := agentNameRecord{Machine: "box", Session: "s1", Title: legacy, NamedAt: time.Now().UTC()}
 	setRecord := func(value agentNameRecord) {
 		t.Helper()
-		s.agentNames.mu.Lock()
-		defer s.agentNames.mu.Unlock()
-		if !s.agentNamesLocked(ctx) {
-			t.Fatal("could not load the naming ledger")
-		}
-		if err := s.putAgentNameLocked(ctx, key, value); err != nil {
+		s.agentNames.writeMu.Lock()
+		defer s.agentNames.writeMu.Unlock()
+		if err := s.putAgentNameLocked(ctx, value); err != nil {
 			t.Fatal(err)
 		}
 	}

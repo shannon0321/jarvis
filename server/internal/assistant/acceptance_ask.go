@@ -22,12 +22,13 @@ func (s *Service) askAcceptanceRound(t Todo, machine, session, reply string, aga
 	defer cancel()
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	old, err := s.readAcceptLocked(ctx, t.ID)
+	if err != nil {
 		b.mu.Unlock()
 		return
 	}
 	var earlier []string
-	if old := b.asks[t.ID]; old != nil && (old.AskedAt.IsZero() || !old.Conclusion) && !acceptAskStale(old, t) &&
+	if old != nil && (old.AskedAt.IsZero() || !old.Conclusion) && !acceptAskStale(old, t) &&
 		!(again && !old.AskedAt.IsZero() && !old.AcceptedAt.IsZero()) {
 		b.mu.Unlock()
 		return
@@ -36,7 +37,6 @@ func (s *Service) askAcceptanceRound(t Todo, machine, session, reply string, aga
 		return
 	} else if old != nil {
 		earlier = lastOf(slices.Concat(old.Earlier, old.Messages), acceptEarlierMost)
-		delete(b.asks, t.ID)
 	}
 	b.asks[t.ID] = &acceptAsk{Earlier: earlier}
 	b.mu.Unlock()
@@ -57,16 +57,20 @@ func (s *Service) assistantAccepts(ctx context.Context, t Todo, a acceptAsk) {
 	a.NoCard, a.ByAssistant = true, true
 	b := &s.accept
 	b.mu.Lock()
-	if c := b.asks[t.ID]; c != nil && c.AskedAt.IsZero() {
+	c, err := s.readAcceptLocked(ctx, t.ID)
+	if err != nil {
+		b.mu.Unlock()
+		return
+	}
+	if c != nil && c.AskedAt.IsZero() {
 		a.Earlier = c.Earlier
 	} else if c != nil && outsideDecisionOpen(c, t) {
 		b.mu.Unlock()
 		return
 	}
 	a.AcceptedAt = time.Now().UTC()
-	b.asks[t.ID] = &a
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		a.AcceptedAt = time.Time{}
+	if err := s.saveAcceptErrLocked(ctx, t.ID, &a); err != nil {
+		delete(b.asks, t.ID)
 		b.mu.Unlock()
 		s.logf("task %s: accepted by the assistant: %v", t.ID, err)
 		s.askChanged(ctx)
@@ -87,15 +91,20 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptAsk) (posted, pre
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	b.mu.Lock()
-	if c := b.asks[t.ID]; c != nil && c.AskedAt.IsZero() {
+	c, err := s.readAcceptLocked(sctx, t.ID)
+	if err != nil {
+		b.mu.Unlock()
+		return false, false
+	}
+	if c != nil && c.AskedAt.IsZero() {
 		a.Earlier = c.Earlier
 	} else if c != nil && !a.Conclusion && outsideDecisionOpen(c, t) {
 		b.mu.Unlock()
 		return false, false
 	}
-	b.asks[t.ID] = &a
-	saveErr := s.saveAcceptErrLocked(sctx)
+	saveErr := s.saveAcceptErrLocked(sctx, t.ID, &a)
 	if saveErr != nil {
+		delete(b.asks, t.ID)
 		s.logf("acceptance: save: %v", saveErr)
 	}
 	b.mu.Unlock()

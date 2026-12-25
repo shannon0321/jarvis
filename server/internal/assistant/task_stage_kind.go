@@ -20,13 +20,11 @@ func (s *Service) restage(ctx context.Context, id string, mark func(*todoStage))
 	b := &s.reports
 	b.stageWriting.Lock()
 	defer b.stageWriting.Unlock()
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		s.logf("task %s: stage kind not kept: the stages could not be read", id)
+	was, err := s.readTodoStage(ctx, id)
+	if err != nil {
+		s.logf("task %s: read stage kind: %v", id, err)
 		return
 	}
-	was := b.stages[id]
 	cur := was
 	if mark != nil {
 		mark(&cur)
@@ -36,16 +34,12 @@ func (s *Service) restage(ctx context.Context, id string, mark func(*todoStage))
 		cur.Kind = "code"
 	}
 	if cur.Kind == was.Kind && cur.Change == was.Change {
-		b.mu.Unlock()
 		return
 	}
-	b.stages[id] = cur
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, reportStagesKey, b.stages); err != nil {
-			s.logf("task %s: stage kind: %v", id, err)
-		}
+	if err := s.putTodoStage(ctx, id, cur); err != nil {
+		s.logf("task %s: stage kind: %v", id, err)
+		return
 	}
-	b.mu.Unlock()
 	if cur.Kind == was.Kind {
 		return
 	}

@@ -1006,3 +1006,31 @@ func TestBackgroundProcessingHonoursMessagesEffort(t *testing.T) {
 		t.Fatalf("explicit Messages effort was not preserved: %+v, %v", b, err)
 	}
 }
+
+func (s *downStore) TodoStage(ctx context.Context, id string) (json.RawMessage, error) {
+	if s.down() {
+		return nil, errors.New("database unavailable")
+	}
+	return s.memStore.TodoStage(ctx, id)
+}
+
+func (s *downStore) InventoryTodoStages(ctx context.Context) (map[string]json.RawMessage, error) {
+	if s.down() {
+		return nil, errors.New("database unavailable")
+	}
+	return s.memStore.InventoryTodoStages(ctx)
+}
+
+func (s *downStore) PutTodoStage(ctx context.Context, id string, record json.RawMessage) error {
+	if s.down() {
+		return errors.New("database unavailable")
+	}
+	return s.memStore.PutTodoStage(ctx, id, record)
+}
+
+func (s *downStore) TodoAcceptance(ctx context.Context, id string) (json.RawMessage, error) {
+	if s.down() {
+		return nil, errors.New("database unavailable")
+	}
+	return s.memStore.TodoAcceptance(ctx, id)
+}

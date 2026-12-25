@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/pgjson"
 )
 
 // "Please verify" (#2768): once a task's work is deployed, the hub keeps an ask for the user to try it —
@@ -33,9 +36,6 @@ type decisionAgentReply struct {
 }
 
 type acceptAsk struct {
-	// prepared is the complete conclusion behind an in-flight claim. Saves keep it instead of the empty claim,
-	// while this process still excludes the claim from retries and duplicate initial posts.
-	prepared  *acceptAsk
 	MessageID string   `json:"message_id"`         // the first card ("" while none went out, see NoCard)
 	Messages  []string `json:"messages,omitempty"` // every card asking it (the first and the reminders)
 	// Earlier are the cards of the task's rounds before this one (#4853): dead, so a press or a reply on one is answered
@@ -148,111 +148,150 @@ type acceptBook struct {
 	mu      sync.Mutex
 	writing sync.Mutex // serializes outside raises and their caller refs
 	loaded  bool
-	asks    map[string]*acceptAsk       // by todo id
+	asks    map[string]*acceptAsk       // in-flight claims, or all asks when there is no store
 	outside map[string]*outsideDecision // by outside decision id
 }
 
-// loadAcceptLocked reads the asks once and reports whether they are in memory; s.accept.mu is held. A failed read
-// leaves them unloaded (the next look tries again): writing the book after it would put an empty or partial map over
-// the stored cards, whose replies, reminders and briefing lines would then be lost.
+type todoAcceptanceStore interface {
+	TodoAcceptance(context.Context, string) (json.RawMessage, error)
+	ActiveTodoAcceptance(context.Context) (map[string]json.RawMessage, error)
+	PutTodoAcceptance(context.Context, string, json.RawMessage, json.RawMessage) error
+}
+
+// loadAcceptLocked loads the external caller ledger. Acceptance records are
+// read separately by todo ID or as an active work set.
 func (s *Service) loadAcceptLocked(ctx context.Context) bool {
 	b := &s.accept
 	if b.loaded {
 		return true
 	}
-	asks := map[string]*acceptAsk{}
-	outside := map[string]*outsideDecision{}
 	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, acceptanceKey, &asks); err != nil {
-			s.logf("acceptance: load: %v", err)
-			return false
-		}
-		if _, err := st.Setting(ctx, outsideDecisionsKey, &outside); err != nil {
+		if _, err := st.Setting(ctx, outsideDecisionsKey, &b.outside); err != nil {
 			s.logf("acceptance: load outside decisions: %v", err)
 			return false
 		}
-		if asks == nil {
-			asks = map[string]*acceptAsk{}
-		}
-		if outside == nil {
-			outside = map[string]*outsideDecision{}
-		}
 	}
-	// What is read was written before this process asked anything. An entry with no time is a claim whose card was
-	// going out when another save wrote the book: nothing will finish it, and left in place it would keep its task from
-	// ever being asked again (a claim is never stale). A null entry is nothing.
-	for id, a := range asks {
-		if a == nil || a.AskedAt.IsZero() {
-			s.logf("acceptance: load: task %s: dropped a claim left in flight", id)
-			delete(asks, id)
-		}
+	if b.asks == nil {
+		b.asks = map[string]*acceptAsk{}
 	}
-	b.asks, b.outside, b.loaded = asks, outside, true
+	if b.outside == nil {
+		b.outside = map[string]*outsideDecision{}
+	}
+	b.loaded = true
 	return true
 }
 
-// errAcceptStore: the asks could not be read, or an acceptance could not be saved. Nothing was accepted and the ask still
-// waits; the owner is told the service is unavailable (try again), never "already handled" or "verified".
 var errAcceptStore = errors.New("acceptance: the asks could not be read or saved")
 
-// saveAcceptLocked writes the asks, once they were read (see loadAcceptLocked); a failed write is logged.
-func (s *Service) saveAcceptLocked(ctx context.Context) {
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
+func decodeAcceptAsk(raw json.RawMessage) (*acceptAsk, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var a acceptAsk
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.AskedAt.IsZero() {
+		return nil, nil // A historical in-flight claim has no work left to complete it.
+	}
+	return &a, nil
+}
+
+func (s *Service) readAcceptLocked(ctx context.Context, id string) (*acceptAsk, error) {
+	if !s.loadAcceptLocked(ctx) {
+		return nil, errAcceptStore
+	}
+	if a := s.accept.asks[id]; a != nil {
+		return a, nil
+	}
+	if st := s.store(); st != nil {
+		raw, err := st.TodoAcceptance(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return decodeAcceptAsk(raw)
+	}
+	return nil, nil
+}
+
+func (s *Service) activeAcceptLocked(ctx context.Context) (map[string]*acceptAsk, error) {
+	if !s.loadAcceptLocked(ctx) {
+		return nil, errAcceptStore
+	}
+	st := s.store()
+	if st == nil {
+		return s.accept.asks, nil
+	}
+	rows, err := st.ActiveTodoAcceptance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	asks := make(map[string]*acceptAsk, len(rows))
+	for id, raw := range rows {
+		if _, claimed := s.accept.asks[id]; claimed {
+			continue
+		}
+		a, err := decodeAcceptAsk(raw)
+		if err != nil {
+			return nil, err
+		}
+		if a != nil {
+			asks[id] = a
+		}
+	}
+	return asks, nil
+}
+
+func (s *Service) saveAcceptLocked(ctx context.Context, id string, a *acceptAsk) {
+	if err := s.saveAcceptErrLocked(ctx, id, a); err != nil {
 		s.logf("acceptance: save: %v", err)
 	}
 }
 
-// saveAcceptErrLocked is saveAcceptLocked returning the failed write instead of logging it.
-func (s *Service) saveAcceptErrLocked(ctx context.Context) error {
-	if !s.accept.loaded {
-		return nil
-	}
-	asks := s.acceptSnapshotLocked()
-	st := s.store()
-	if len(s.accept.outside) == 0 {
-		if st != nil {
-			return st.PutSetting(ctx, acceptanceKey, asks)
-		}
-		return nil
-	}
-	// The caller's history and the owner-facing card move together. Work on a
-	// copy: a failed transaction must not publish an answer only in memory.
-	outside := cloneOutsideDecisions(s.accept.outside)
-	for id, rec := range outside {
-		if a := asks[rec.AskTodoID]; a != nil && a.OutsideID == id && a.AskedAt.Equal(rec.Ask.AskedAt) {
-			rec.Ask = copyAcceptAsk(a)
+// The caller's history and the owner-facing card move together. Publish the
+// caller's copy only after the transaction succeeds.
+func (s *Service) saveAcceptErrLocked(ctx context.Context, id string, a *acceptAsk) error {
+	b := &s.accept
+	outside := b.outside
+	var next *outsideDecision
+	if a != nil {
+		if rec := outside[a.OutsideID]; rec != nil && rec.AskTodoID == id && a.AskedAt.Equal(rec.Ask.AskedAt) {
+			v := *rec
+			v.Ask = copyAcceptAsk(a)
+			next = &v
 		}
 	}
-	if st == nil {
-		s.accept.outside = outside
-		return nil
+	if st := s.store(); st != nil {
+		var raw, callers json.RawMessage
+		if a != nil {
+			var err error
+			raw, err = pgjson.Marshal(a)
+			if err != nil {
+				return err
+			}
+		}
+		if next != nil {
+			records := maps.Clone(outside)
+			records[next.ID] = next
+			var err error
+			callers, err = pgjson.Marshal(records)
+			if err != nil {
+				return err
+			}
+		}
+		if err := st.PutTodoAcceptance(ctx, id, raw, callers); err != nil {
+			return err
+		}
+		delete(b.asks, id)
+	} else if a != nil {
+		b.asks[id] = a
+	} else {
+		delete(b.asks, id)
 	}
-	batch, ok := st.(interface {
-		PutSettings(context.Context, map[string]any) error
-	})
-	if !ok {
-		return errors.New("outside decisions need atomic settings storage")
+	if next != nil {
+		b.outside[next.ID] = next
 	}
-	if err := batch.PutSettings(ctx, map[string]any{acceptanceKey: asks, outsideDecisionsKey: outside}); err != nil {
-		return err
-	}
-	s.accept.outside = outside
 	return nil
-}
-
-// acceptSnapshotLocked preserves prepared cards while another answer is committed.
-func (s *Service) acceptSnapshotLocked() map[string]*acceptAsk {
-	asks := make(map[string]*acceptAsk, len(s.accept.asks))
-	for id, a := range s.accept.asks {
-		if a != nil && a.prepared != nil {
-			prepared := *a.prepared
-			prepared.Earlier = a.Earlier // an earlier round's in-flight retry may have added its card meanwhile
-			asks[id] = &prepared
-		} else {
-			asks[id] = a
-		}
-	}
-	return asks
 }
 
 var urlRe = lazyre.New(`https?://[^\s<>()\[\]"'，。；、）]+`)
@@ -274,10 +313,12 @@ func (s *Service) acceptAskLocked(id string) (*acceptAsk, error) {
 	b := &s.accept
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(context.Background()) { // after a restart nothing may have read them yet (a button of an old briefing)
+	a, err := s.readAcceptLocked(context.Background(), id)
+	if err != nil {
+		s.logf("acceptance: read ask: %v", err)
 		return nil, errAcceptStore
 	}
-	return b.asks[id], nil
+	return a, nil
 }
 
 // acceptAskEnded says the todo a "Please verify" card waits on has ended without the hub's auto-judge: the owner closed it in

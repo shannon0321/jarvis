@@ -73,12 +73,13 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 func (s *Service) askConclusionOutcome(ctx context.Context, t Todo, in conclusionInput) (bool, bool) {
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	old, err := s.readAcceptLocked(ctx, t.ID)
+	if err != nil {
 		b.mu.Unlock()
 		return false, false
 	}
 	var earlier []string
-	if old := b.asks[t.ID]; old != nil {
+	if old != nil {
 		if old.AskedAt.IsZero() || !old.Conclusion && !acceptAskStale(old, t) {
 			b.mu.Unlock()
 			return false, false
@@ -281,8 +282,8 @@ func (s *Service) conclusionLink(ctx context.Context, t Todo, in conclusionInput
 	if u := strings.TrimSpace(in.Link); u != "" && urlRe.FindString(u) == u {
 		return u
 	}
-	if pr := s.todoStages(ctx)[t.ID].PR; pr != "" {
-		return pr
+	if stage, err := s.readTodoStage(ctx, t.ID); err == nil && stage.PR != "" {
+		return stage.PR
 	}
 	texts := []string{in.Note}
 	for _, c := range in.Checks {
@@ -302,11 +303,8 @@ func (s *Service) askCopy(id string) (acceptAsk, bool) {
 	b := &s.accept
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(context.Background()) {
-		return acceptAsk{}, false
-	}
-	a := b.asks[id]
-	if a == nil || a.AskedAt.IsZero() {
+	a, err := s.readAcceptLocked(context.Background(), id)
+	if err != nil || a == nil || a.AskedAt.IsZero() {
 		return acceptAsk{}, false
 	}
 	return *a, true

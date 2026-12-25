@@ -93,9 +93,20 @@ type entry struct {
 // member is one live conversation of a directory. It holds what it was Told last, else what the files said when its
 // context began: Loaded, once they were rewritten since, or what Kept says.
 type member struct {
-	Loaded    *Values `json:"loaded,omitempty"`
-	Told      *Values `json:"told,omitempty"`
-	Compacted bool    `json:"compacted,omitempty"`
+	Loaded        *Values        `json:"loaded,omitempty"`
+	LoadedDigests *loadedDigests `json:"loaded_digests,omitempty"`
+	Told          *Values        `json:"told,omitempty"`
+	Compacted     bool           `json:"compacted,omitempty"`
+}
+
+type loadedDigests struct {
+	NotesSHA string `json:"notes_sha"`
+	Language string `json:"language"`
+	Fixed    bool   `json:"fixed"`
+}
+
+func (v Values) loadedDigests() loadedDigests {
+	return loadedDigests{NotesSHA: assistantwire.InstructionSHA(v.Notes), Language: v.Language, Fixed: v.Fixed}
 }
 
 // Book is the bookkeeping of every prepared directory, keyed by machine and directory.
@@ -241,8 +252,10 @@ func (b *Book) Render(ctx context.Context, machine, dir string, current Values) 
 			delete(e.Sessions, id)
 		}
 		if len(gone) > 0 {
-			if e.allCompacted() {
-				b.release(ctx, e) // the last conversation that held the old files has ended
+			if len(e.Sessions) == 0 {
+				delete(b.dirs, key)
+			} else if e.allCompacted() {
+				e.release()
 			}
 			b.save(ctx)
 		}
@@ -264,7 +277,11 @@ func (b *Book) Wrote(ctx context.Context, machine, dir string) {
 	if e := b.entry(key); ok && (e.Kept == nil || *e.Kept != v) {
 		// Preserve what already-running conversations read before changing the baseline for new ones.
 		for _, m := range e.Sessions {
-			m.Loaded, m.Compacted = cmp.Or(m.Loaded, e.Kept), false
+			if m.Loaded == nil && m.LoadedDigests == nil && e.Kept != nil {
+				digests := e.Kept.loadedDigests()
+				m.LoadedDigests = &digests
+			}
+			m.Compacted = false
 		}
 		e.Kept = &v
 		b.save(ctx)
@@ -284,12 +301,11 @@ func (e *entry) allCompacted() bool {
 
 // release ends the hold on e: the next write takes the settings as they are, and no conversation is owed a block about
 // what its files said before; b.mu is held.
-func (b *Book) release(ctx context.Context, e *entry) {
+func (e *entry) release() {
 	e.Kept = nil
 	for _, m := range e.Sessions {
 		*m = member{}
 	}
-	b.save(ctx)
 }
 
 // Notice is the one-off block conversation session of dir owes for current, when its files say something else (what
@@ -313,22 +329,27 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 	if compacted && !m.Compacted {
 		m.Compacted, dirty = true, true
 	}
+	told := m.LoadedDigests
+	values := cmp.Or(m.Told, m.Loaded, e.Kept)
+	if b.deps.Fresh != nil && b.deps.Fresh(machine, session) {
+		told, values = nil, cmp.Or(m.Told, e.Kept)
+	}
+	if values != nil && (told == nil || m.Told != nil) {
+		digests := values.loadedDigests()
+		told = &digests
+	}
+	if compacted && e.allCompacted() { // each conversation's summary reads the files again: they take the settings
+		e.release()
+		dirty = true
+	}
 	if dirty {
 		b.save(ctx)
-	}
-	loaded := cmp.Or(m.Loaded, e.Kept)
-	if b.deps.Fresh != nil && b.deps.Fresh(machine, session) {
-		loaded = e.Kept
-	}
-	told := cmp.Or(m.Told, loaded)
-	if compacted && e.allCompacted() { // each conversation's summary reads the files again: they take the settings
-		defer b.release(ctx, e)
 	}
 	// Only Wrote knows what the files say. Without it the hold ended and they could not be written since (a local change
 	// in the way): the conversation gets the settings as they are.
 	notes, language := true, current.Language != ""
 	if told != nil {
-		notes, language = current.Notes != told.Notes, current.Language != told.Language || current.Fixed != told.Fixed
+		notes, language = assistantwire.InstructionSHA(current.Notes) != told.NotesSHA, current.Language != told.Language || current.Fixed != told.Fixed
 	}
 	if !notes && !language {
 		return "", assistantwire.ViewErrorReceipt{}, false
@@ -342,23 +363,31 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 // Reloaded: conversation session has gone on in a new native segment, which read the files as it started. Not before that
 // segment took its first turn (Fresh): until then the one before it can go on instead, and it holds what it loaded.
 func (b *Book) Reloaded(ctx context.Context, session string) {
-	b.forget(ctx, session, func(m *member) **Values { return &m.Loaded })
+	b.forget(ctx, session, func(m *member) bool {
+		hadLoaded := m.Loaded != nil || m.LoadedDigests != nil
+		m.Loaded, m.LoadedDigests = nil, nil
+		return hadLoaded
+	})
 }
 
 // ContextLost: conversation session no longer holds a block it was told, only what its rule files said when its context
 // began. It is owed the block again while they say something else than the settings.
 func (b *Book) ContextLost(ctx context.Context, session string) {
-	b.forget(ctx, session, func(m *member) **Values { return &m.Told })
+	b.forget(ctx, session, func(m *member) bool {
+		hadTold := m.Told != nil
+		m.Told = nil
+		return hadTold
+	})
 }
 
-func (b *Book) forget(ctx context.Context, session string, field func(*member) **Values) {
+func (b *Book) forget(ctx context.Context, session string, clear func(*member) bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load(ctx)
 	held := false
 	for _, e := range b.dirs {
-		if m := e.Sessions[session]; m != nil && *field(m) != nil {
-			*field(m), held = nil, true
+		if m := e.Sessions[session]; m != nil && clear(m) {
+			held = true
 		}
 	}
 	if held {

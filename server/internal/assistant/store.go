@@ -18,6 +18,10 @@ type settingsPrefixStore interface {
 // (assistant.titles, assistant.archived, assistant.relay, assistant.tasks, assistant.runs) and the same
 // tables (task_plans, assistant_feed), so nothing is migrated. Only the assistant reads and writes them.
 type Store interface {
+	agentNameStore
+	todoStageStore
+	todoAcceptanceStore
+
 	// Setting reads key into out; false when it was never written.
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error

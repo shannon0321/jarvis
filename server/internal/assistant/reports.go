@@ -2,11 +2,14 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
+	"github.com/shannon0321/jarvis/server/internal/pgjson"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -106,11 +109,10 @@ type reportBook struct {
 	sending      sync.Mutex             // serializes sendReports: a later timer must not take a batch while a post is still in flight
 	pending      map[string]*reportItem // by todo id: the latest change of each
 	timer        *time.Timer
-	stages       map[string]todoStage // by todo id (reportStagesKey)
-	loaded       bool
-	delay        time.Duration  // 0: reportDelay (the tests' is shorter)
-	retry        time.Duration  // 0: reportRetryDelay (the tests' is shorter)
-	cuts         map[string]int // by todo id: interrupted turns in a row (a finished or closed one resets it)
+	stages       map[string]todoStage // only when the service has no store
+	delay        time.Duration        // 0: reportDelay (the tests' is shorter)
+	retry        time.Duration        // 0: reportRetryDelay (the tests' is shorter)
+	cuts         map[string]int       // by todo id: interrupted turns in a row (a finished or closed one resets it)
 }
 
 type todoStage struct {
@@ -217,15 +219,12 @@ func (s *Service) setTaskStageOn(ctx context.Context, id, stage, pr, kind string
 			return
 		}
 	}
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		s.logf("task %s: stage %s not kept: the stages could not be read", id, stage)
+	cur, err := s.readTodoStage(ctx, id)
+	if err != nil {
+		s.logf("task %s: read stage: %v", id, err)
 		return
 	}
-	cur := b.stages[id]
 	if onPR != "" && cur.PR != onPR {
-		b.mu.Unlock()
 		return
 	}
 	changed := false
@@ -284,16 +283,11 @@ func (s *Service) setTaskStageOn(ctx context.Context, id, stage, pr, kind string
 		}
 		cur.PR, changed = pr, true
 	}
-	if changed {
-		b.stages[id] = cur
-		if st := s.store(); st != nil {
-			if err := st.PutSetting(ctx, reportStagesKey, b.stages); err != nil {
-				s.logf("task %s: stage: %v", id, err)
-			}
-		}
-	}
-	b.mu.Unlock()
 	if !changed {
+		return
+	}
+	if err := s.putTodoStage(ctx, id, cur); err != nil {
+		s.logf("task %s: stage: %v", id, err)
 		return
 	}
 	todoEdit := s.todos.Edit()
@@ -305,41 +299,77 @@ func (s *Service) setTaskStageOn(ctx context.Context, id, stage, pr, kind string
 	s.todosChanged(ctx)
 }
 
-// loadStagesLocked reads the stages once and reports whether they are in memory; s.reports.mu is held. A failed read
-// leaves them unloaded (the next look tries again): writing the book after it would put one task's stage over every
-// other task's stage, PR and delivery.
-func (s *Service) loadStagesLocked(ctx context.Context) bool {
-	b := &s.reports
-	if b.loaded {
-		return true
-	}
-	stages := map[string]todoStage{}
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, reportStagesKey, &stages); err != nil {
-			s.logf("todo stages: %v", err)
-			return false
-		}
-		if stages == nil {
-			stages = map[string]todoStage{}
-		}
-	}
-	b.stages, b.loaded = stages, true
-	return true
+type todoStageStore interface {
+	TodoStage(context.Context, string) (json.RawMessage, error)
+	InventoryTodoStages(context.Context) (map[string]json.RawMessage, error)
+	PutTodoStage(context.Context, string, json.RawMessage) error
 }
 
-// todoStages are the kept stages, for the todos as they are read.
-func (s *Service) todoStages(ctx context.Context) map[string]todoStage {
+// Stage mutations and their publication are serialized by stageWriting.
+func (s *Service) readTodoStage(ctx context.Context, id string) (todoStage, error) {
+	if st := s.store(); st != nil {
+		var stage todoStage
+		raw, err := st.TodoStage(ctx, id)
+		if err == nil && raw != nil {
+			err = json.Unmarshal(raw, &stage)
+		}
+		return stage, err
+	}
 	b := &s.reports
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.loadStagesLocked(ctx) {
-		return map[string]todoStage{}
+	return b.stages[id], nil
+}
+
+func (s *Service) putTodoStage(ctx context.Context, id string, stage todoStage) error {
+	if st := s.store(); st != nil {
+		if stage.empty() {
+			return st.PutTodoStage(ctx, id, nil)
+		}
+		raw, err := pgjson.Marshal(stage)
+		if err != nil {
+			return err
+		}
+		return st.PutTodoStage(ctx, id, raw)
 	}
-	out := make(map[string]todoStage, len(b.stages))
-	for k, v := range b.stages {
-		out[k] = v
+	b := &s.reports
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if stage.empty() {
+		delete(b.stages, id)
+		return nil
 	}
-	return out
+	if b.stages == nil {
+		b.stages = map[string]todoStage{}
+	}
+	b.stages[id] = stage
+	return nil
+}
+
+// todoStages is the stage projection of the restored inventory, including closed
+// todos whose stage is displayed in history.
+func (s *Service) todoStages(ctx context.Context) map[string]todoStage {
+	if st := s.store(); st != nil {
+		rows, err := st.InventoryTodoStages(ctx)
+		if err != nil {
+			s.logf("todo stages: %v", err)
+			return nil
+		}
+		stages := make(map[string]todoStage, len(rows))
+		for id, raw := range rows {
+			var stage todoStage
+			if err := json.Unmarshal(raw, &stage); err != nil {
+				s.logf("task %s: read stage: %v", id, err)
+				continue
+			}
+			stages[id] = stage
+		}
+		return stages
+	}
+	b := &s.reports
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.stages)
 }
 
 // sendReports drains pending report items when the batch timer fires (built-in chat report cards are retired).

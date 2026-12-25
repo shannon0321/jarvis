@@ -131,6 +131,7 @@ func TestAStoredChannelSendGrantIsDropped(t *testing.T) {
 // standingTestStore has the same revision-checked replacement semantics as
 // db.CompareSetting.
 type standingTestStore struct {
+	memStore
 	noPlans
 	mu     sync.Mutex
 	values map[string][]byte

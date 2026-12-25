@@ -394,9 +394,7 @@ func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
 	if g.DoneBy != db.DoneByAuto || r.DoneBy != db.DoneByAuto || g.DoneAt.After(*r.DoneAt) {
 		t.Fatalf("closeout order: group %v (%s), root %v (%s)", g.DoneAt, g.DoneBy, r.DoneAt, r.DoneBy)
 	}
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	if s.accept.asks[group.ID] != nil || s.accept.asks[sibling.ID] != nil || s.accept.asks[root.ID] == nil {
+	if askOf(s, group.ID) != nil || askOf(s, sibling.ID) != nil || askOf(s, root.ID) == nil {
 		t.Fatal("expected one owner conclusion for the root")
 	}
 }

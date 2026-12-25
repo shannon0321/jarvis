@@ -40,13 +40,14 @@ func (s *Service) retryAcceptance(_ time.Time) {
 	defer cancel()
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	active, err := s.activeAcceptLocked(ctx)
+	if err != nil {
 		b.mu.Unlock()
 		return
 	}
 	var ids []string
 	seen := map[string]time.Time{}
-	for id, a := range b.asks {
+	for id, a := range active {
 		due := acceptCardDue(a)
 		if due || !retiredDecision(a) && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() {
 			ids = append(ids, id)
@@ -61,21 +62,20 @@ func (s *Service) retryAcceptance(_ time.Time) {
 			f(id)
 		}
 		b.mu.Lock()
-		a := b.asks[id]
+		a, err := s.readAcceptLocked(ctx, id)
 		due := acceptCardDue(a)
-		if a == nil || !a.AskedAt.Equal(seen[id]) || (!due && (!a.AcceptedAt.IsZero() || retiredDecision(a))) {
+		if err != nil || a == nil || !a.AskedAt.Equal(seen[id]) || (!due && (!a.AcceptedAt.IsZero() || retiredDecision(a))) {
 			b.mu.Unlock()
 			continue
 		}
 		if (!ok && due) || (ok && (acceptAskEnded(a, t) || acceptAskStale(a, t))) {
-			delete(b.asks, id)
-			s.saveAcceptLocked(ctx)
+			s.saveAcceptLocked(ctx, id, nil)
 			b.mu.Unlock()
 			continue
 		}
 		if due {
 			a.NoCard = true
-			s.saveAcceptLocked(ctx)
+			s.saveAcceptLocked(ctx, id, a)
 		}
 		b.mu.Unlock()
 	}
@@ -93,13 +93,14 @@ func (s *Service) remindAcceptance(now time.Time) {
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	active, err := s.activeAcceptLocked(ctx)
+	if err != nil {
 		b.mu.Unlock()
 		return
 	}
 	var due []string
 	seen := map[string]time.Time{}
-	for id, a := range b.asks {
+	for id, a := range active {
 		if a.MessageID != "" && !a.Conclusion && a.AcceptedAt.IsZero() && a.AskedAt.Before(today) && a.RemindedAt.Before(today) {
 			due = append(due, id)
 			seen[id] = a.AskedAt
@@ -113,14 +114,13 @@ func (s *Service) remindAcceptance(now time.Time) {
 			f(id)
 		}
 		b.mu.Lock()
-		a := b.asks[id]
-		if a == nil || !a.AskedAt.Equal(seen[id]) {
+		a, err := s.readAcceptLocked(ctx, id)
+		if err != nil || a == nil || !a.AskedAt.Equal(seen[id]) {
 			b.mu.Unlock()
 			continue
 		}
 		if !ok || acceptAskEnded(a, t) || acceptAskStale(a, t) {
-			delete(b.asks, id)
-			s.saveAcceptLocked(ctx)
+			s.saveAcceptLocked(ctx, id, nil)
 		}
 		b.mu.Unlock()
 	}

@@ -68,12 +68,13 @@ func (s *Service) sweepOutsideDeadlines(now time.Time) {
 	defer cancel()
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	active, err := s.activeAcceptLocked(ctx)
+	if err != nil {
 		b.mu.Unlock()
 		return
 	}
 	var due []string
-	for id, a := range b.asks {
+	for id, a := range active {
 		if a.OutsideID != "" && a.DefaultAllowed && a.AcceptedAt.IsZero() &&
 			a.DueAt.IsZero() && !a.Deadline.IsZero() && !now.Before(a.Deadline) {
 			due = append(due, id)

@@ -14,23 +14,17 @@ func TestAgentNameLedgerPersists(t *testing.T) {
 	database := todoTestDB(t)
 	f := newFakeHub().withMachine()
 	s := newServiceOn(t, f, database)
-	key := agentNameKey("server", "s1")
 	rec := agentNameRecord{Machine: "server", Session: "s1", Title: "Fix export", RawTitle: "Claude Code", Changes: 1, NamedAt: time.Now(), NamedOutput: 100}
-	s.agentNames.mu.Lock()
-	if !s.agentNamesLocked(context.Background()) {
-		t.Fatal("ledger failed to read")
-	}
-	if err := s.putAgentNameLocked(context.Background(), key, rec); err != nil {
+	s.agentNames.writeMu.Lock()
+	if err := s.putAgentNameLocked(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	s.agentNames.mu.Unlock()
+	s.agentNames.writeMu.Unlock()
 	restarted := newServiceOn(t, f, database)
-	restarted.agentNames.mu.Lock()
-	if !restarted.agentNamesLocked(context.Background()) {
-		t.Fatal("restarted ledger failed to read")
+	got, err := restarted.agentName(context.Background(), "server", "s1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := restarted.agentNames.records[key]
-	restarted.agentNames.mu.Unlock()
 	if got.Title != rec.Title || got.Changes != 1 || got.NamedOutput != 100 {
 		t.Fatalf("lost durable state: %+v", got)
 	}
@@ -72,10 +66,8 @@ func (s *Service) agentDisplayName(machine string, c proto.Session) string {
 }
 
 func agentNameRecordOf(s *Service, machine, session string) agentNameRecord {
-	s.agentNames.mu.Lock()
-	defer s.agentNames.mu.Unlock()
-	_ = s.agentNamesLocked(context.Background())
-	return s.agentNames.records[agentNameKey(machine, session)]
+	r, _ := s.agentName(context.Background(), machine, session)
+	return r
 }
 
 // A name an Agent was given reaches the to-do's own copy of it, and outlives the prompt its CLI calls it by; a row that kept

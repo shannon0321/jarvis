@@ -26,7 +26,7 @@ func TestAcceptanceFailedReadIsRetriedNotSavedOver(t *testing.T) {
 
 	st.failing(true)
 	s.accept.mu.Lock()
-	if s.loadAcceptLocked(ctx) {
+	if _, err := s.readAcceptLocked(ctx, "a"); err == nil {
 		t.Error("a failed read reported the asks as loaded")
 	}
 	if s.accept.loaded {
@@ -43,23 +43,9 @@ func TestAcceptanceFailedReadIsRetriedNotSavedOver(t *testing.T) {
 		t.Errorf("awaitingAcceptance while unreadable = %v", list)
 	}
 
-	// The store answers again, but memory still holds nothing: a save now must not write it over the cards.
 	st.failing(false)
-	s.accept.mu.Lock()
-	s.saveAcceptLocked(ctx)
-	s.accept.mu.Unlock()
 	if got := storedAsks(); got["a"] == nil || got["a"].MessageID != "m1" {
-		t.Fatalf("stored asks after a save while unloaded = %v, want a: m1", got)
-	}
-
-	s.accept.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		t.Error("the read after recovery failed")
-	}
-	n := len(s.accept.asks)
-	s.accept.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("asks in memory after recovery = %d, want 1", n)
+		t.Fatalf("stored asks after a failed read = %v, want a: m1", got)
 	}
 	if id, _ := s.acceptFor("m1"); id != "a" {
 		t.Errorf("acceptFor after recovery = %q, want a", id)

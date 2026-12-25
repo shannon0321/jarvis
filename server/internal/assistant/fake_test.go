@@ -1732,3 +1732,74 @@ func replaceTestTodoItems(edit todo.Edit, items map[string]*Todo) {
 		edit.Put(id, item)
 	}
 }
+
+func (m *memStore) AgentName(ctx context.Context, machine, session string) (json.RawMessage, error) {
+	return m.assistantRecord(ctx, agentNamingKey, agentNameKey(machine, session))
+}
+
+func (m *memStore) PutAgentName(ctx context.Context, _, _, key string, record json.RawMessage) error {
+	return m.putAssistantRecord(ctx, agentNamingKey, key, record, nil)
+}
+
+func (m *memStore) TodoStage(ctx context.Context, id string) (json.RawMessage, error) {
+	return m.assistantRecord(ctx, reportStagesKey, id)
+}
+
+func (m *memStore) InventoryTodoStages(ctx context.Context) (map[string]json.RawMessage, error) {
+	var records map[string]json.RawMessage
+	_, err := m.Setting(ctx, reportStagesKey, &records)
+	return records, err
+}
+
+func (m *memStore) PutTodoStage(ctx context.Context, id string, record json.RawMessage) error {
+	return m.putAssistantRecord(ctx, reportStagesKey, id, record, nil)
+}
+
+func (m *memStore) TodoAcceptance(ctx context.Context, id string) (json.RawMessage, error) {
+	return m.assistantRecord(ctx, acceptanceKey, id)
+}
+
+func (m *memStore) ActiveTodoAcceptance(ctx context.Context) (map[string]json.RawMessage, error) {
+	var records map[string]json.RawMessage
+	_, err := m.Setting(ctx, acceptanceKey, &records)
+	return records, err
+}
+
+func (m *memStore) PutTodoAcceptance(ctx context.Context, id string, record, outside json.RawMessage) error {
+	return m.putAssistantRecord(ctx, acceptanceKey, id, record, outside)
+}
+
+func (m *memStore) assistantRecord(ctx context.Context, key, id string) (json.RawMessage, error) {
+	var records map[string]json.RawMessage
+	_, err := m.Setting(ctx, key, &records)
+	return records[id], err
+}
+
+func (m *memStore) putAssistantRecord(ctx context.Context, key, id string, record, outside json.RawMessage) error {
+	records := map[string]json.RawMessage{}
+	if _, err := m.Setting(ctx, key, &records); err != nil {
+		return err
+	}
+	if record == nil {
+		delete(records, id)
+	} else {
+		records[id] = record
+	}
+	values := map[string]any{key: records}
+	if outside != nil {
+		values[outsideDecisionsKey] = outside
+	}
+	return m.PutSettings(ctx, values)
+}
+
+func (m *memStore) AgentNames(ctx context.Context, machine string, ids []string) (map[string]json.RawMessage, error) {
+	var records map[string]json.RawMessage
+	_, err := m.Setting(ctx, agentNamingKey, &records)
+	out := make(map[string]json.RawMessage)
+	for _, id := range ids {
+		if record := records[agentNameKey(machine, id)]; record != nil {
+			out[id] = record
+		}
+	}
+	return out, err
+}

@@ -13,7 +13,7 @@ import (
 // The completion check on a task (#3180): every automatic judgment of a
 // task's work (autoFinishTask, done.go) is kept on the todo as its check, the verdict with its reason in the user's
 // language, so an open task whose agents stopped can say why it is not done ("Stopped, not done yet · waiting for CI").
-// It is kept with the task's stage and delivery (reportStagesKey: no migration), and only while the judgment is still
+// It is kept with the task's stage and delivery (todo_stages), and only while the judgment is still
 // current. A new turn of one of its agents (taskWorking) or a reopen (setTodoRow) clears it: it judged earlier work.
 
 type TodoCheck = todo.TodoCheck
@@ -60,33 +60,25 @@ func (s *Service) clearTaskCheck(ctx context.Context, id string) {
 	}
 }
 
-// storeTaskCheck keeps check as task id's check, with its stages (the same setting), and on the todo; nil takes it
+// storeTaskCheck keeps check as task id's check, with its stage, and on the todo; nil takes it
 // off. changed: there was something to write (the apps are not told here).
 func (s *Service) storeTaskCheck(ctx context.Context, id string, check *TodoCheck) (changed bool) {
 	b := &s.reports
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		s.logf("task %s: check not kept: the stages could not be read", id)
+	b.stageWriting.Lock()
+	defer b.stageWriting.Unlock()
+	cur, err := s.readTodoStage(ctx, id)
+	if err != nil {
+		s.logf("task %s: read check: %v", id, err)
 		return false
 	}
-	cur := b.stages[id]
 	if check == nil && cur.Check == nil {
-		b.mu.Unlock()
 		return false
 	}
 	cur.Check = check
-	if cur.empty() {
-		delete(b.stages, id)
-	} else {
-		b.stages[id] = cur
+	if err := s.putTodoStage(ctx, id, cur); err != nil {
+		s.logf("task %s: check: %v", id, err)
+		return false
 	}
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, reportStagesKey, b.stages); err != nil {
-			s.logf("task %s: check: %v", id, err)
-		}
-	}
-	b.mu.Unlock()
 	todoEdit := s.todos.Edit()
 	if t := todoEdit.Item(id); t != nil {
 		t.Check = check

@@ -510,3 +510,86 @@ func TestAFailedRewriteAfterCompactionStillTellsTheConversation(t *testing.T) {
 		t.Fatal("told twice")
 	}
 }
+
+func TestLegacyLoadedNotesPruneOnlyConfirmedEndedSessions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, gone := &memStore{}, &ended{quiet: map[string]bool{"demo-live": true}}
+	const endedCount = 33
+	entry := entry{Kept: &before, Sessions: map[string]*member{
+		"demo-live": {Loaded: &before},
+	}}
+	for i := range endedCount {
+		id := fmt.Sprintf("demo-ended-%d", i)
+		entry.Sessions[id] = &member{Loaded: &Values{Notes: strings.Repeat("n", 12_000)}}
+		gone.end(id)
+	}
+	if err := st.PutSetting(ctx, settingKey, []record{{Machine: machine, Dir: dir, entry: entry}}); err != nil {
+		t.Fatal(err)
+	}
+	bytesBefore := len(st.data[settingKey])
+	b := newBook(st, gone)
+	b.load(ctx)
+	if len(st.data[settingKey]) != bytesBefore {
+		t.Fatal("first load wrote the rule book")
+	}
+	write(b, after)
+	bytesAfter := len(st.data[settingKey])
+	if bytesBefore < 390_000 || bytesAfter >= 4_000 {
+		t.Fatalf("rule book bytes: %d before, %d after", bytesBefore, bytesAfter)
+	}
+
+	// Model the previous binary's decoder, including its type for loaded.
+	var rollback []struct {
+		Sessions map[string]struct {
+			Loaded *Values `json:"loaded"`
+		} `json:"sessions"`
+	}
+	if _, err := st.Setting(ctx, settingKey, &rollback); err != nil {
+		t.Fatal(err)
+	}
+	if len(rollback) != 1 || len(rollback[0].Sessions) != 1 ||
+		rollback[0].Sessions["demo-live"].Loaded == nil || *rollback[0].Sessions["demo-live"].Loaded != before {
+		t.Fatal("rollback lost the live session's legacy loaded rules")
+	}
+	var rows []record
+	if _, err := st.Setting(ctx, settingKey, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Sessions["demo-live"].LoadedDigests != nil {
+		t.Fatal("an unchanged legacy baseline was stored twice")
+	}
+}
+
+func TestLoadedDigestsKeepNotesAndLanguageIndependent(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := &memStore{}
+	gone := &ended{quiet: map[string]bool{"demo": true}}
+	b := newBook(st, gone)
+	write(b, before)
+	b.Notice(ctx, machine, dir, "demo", before, false)
+	newRules := Values{Notes: after.Notes, Language: "Simplified Chinese", Fixed: true}
+	write(b, newRules)
+	var rows []record
+	if _, err := st.Setting(ctx, settingKey, &rows); err != nil {
+		t.Fatal(err)
+	}
+	m := rows[0].Sessions["demo"]
+	if m.Loaded != nil || m.LoadedDigests == nil || *m.LoadedDigests != before.loadedDigests() {
+		t.Fatalf("stored loaded rules: %+v", m)
+	}
+	b = newBook(st, gone)
+	notesOnly := before
+	notesOnly.Notes = after.Notes
+	text, _, ok := b.Notice(ctx, machine, dir, "demo", notesOnly, false)
+	if !ok || !strings.Contains(text, after.Notes) || strings.Contains(text, "Answer in English.") {
+		t.Fatalf("notes delta: %q", text)
+	}
+	languageOnly := before
+	languageOnly.Language = newRules.Language
+	text, _, ok = b.Notice(ctx, machine, dir, "demo", languageOnly, false)
+	if !ok || strings.Contains(text, before.Notes) || !strings.Contains(text, "Answer in Simplified Chinese.") {
+		t.Fatalf("language delta: %q", text)
+	}
+}

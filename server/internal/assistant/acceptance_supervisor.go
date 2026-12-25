@@ -39,18 +39,18 @@ func (s *Service) verifyBySupervisor(ctx context.Context, id string) (bool, erro
 	}
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	a, err := s.readAcceptLocked(ctx, id)
+	if err != nil {
 		b.mu.Unlock()
 		return false, errAcceptStore
 	}
-	a, ok := b.asks[id]
-	if !ok || decideAsk(a) || a.AskedAt.IsZero() || !a.AcceptedAt.IsZero() || todoOK && acceptAskStale(a, t) ||
+	if a == nil || decideAsk(a) || a.AskedAt.IsZero() || !a.AcceptedAt.IsZero() || todoOK && acceptAskStale(a, t) ||
 		!a.Conclusion && t.Priority == "high" && !supervisorVerified(t) {
 		b.mu.Unlock()
 		return false, nil
 	}
 	a.AcceptedAt, a.BySupervisor = time.Now().UTC(), true
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
+	if err := s.saveAcceptErrLocked(ctx, id, a); err != nil {
 		a.AcceptedAt, a.BySupervisor = time.Time{}, false
 		b.mu.Unlock()
 		return false, fmt.Errorf("%w: %w", errAcceptStore, err)
@@ -73,13 +73,14 @@ func (s *Service) verifySupervisedAsks(ctx context.Context) {
 	}
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	asks, err := s.activeAcceptLocked(ctx)
+	if err != nil {
 		b.mu.Unlock()
 		return
 	}
 	ids := make(map[string]struct{})
-	for id, a := range b.asks {
-		if !decideAsk(a) && !a.AskedAt.IsZero() {
+	for id, a := range asks {
+		if !decideAsk(a) && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() {
 			ids[id] = struct{}{}
 		}
 	}
@@ -112,15 +113,15 @@ func (s *Service) withdrawVerify(ctx context.Context, id string) error {
 	b := &s.accept
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
+	a, err := s.readAcceptLocked(ctx, id)
+	if err != nil {
 		return errAcceptStore
 	}
-	a := b.asks[id]
 	if a == nil || decideAsk(a) || a.Conclusion || a.AskedAt.IsZero() || !a.AcceptedAt.IsZero() {
 		return nil
 	}
 	a.AcceptedAt, a.Superseded = time.Now().UTC(), true
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
+	if err := s.saveAcceptErrLocked(ctx, id, a); err != nil {
 		a.AcceptedAt, a.Superseded = time.Time{}, false
 		return fmt.Errorf("%w: %w", errAcceptStore, err)
 	}

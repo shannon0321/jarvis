@@ -84,9 +84,6 @@ func TestStagesReadFailureNeverOverwrites(t *testing.T) {
 	}
 
 	st.failing(true)
-	s.reports.mu.Lock()
-	s.reports.loaded, s.reports.stages = false, nil
-	s.reports.mu.Unlock()
 	s.setTaskStage(ctx, "d", "review", "")
 	s.setTaskDelivery(ctx, "e", TodoDelivery{State: deliveryPR})
 	st.failing(false)

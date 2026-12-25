@@ -53,6 +53,9 @@ versions and sequence cursors imported during the switch are retained in `legacy
 The configuration and key files stay under their owning component's state directory. Keep the sealing keys with
 the deployment when migrating or backing up either store.
 
+`settings` stores bounded configuration. Store collections that grow with tasks or sessions in their own
+tables.
+
 ## Tests
 
 Use `dbtest` for temporary SQLite files and `scripts/test/server_test_env.py` for home and environment isolation.

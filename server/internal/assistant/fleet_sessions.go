@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
+	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
@@ -528,10 +529,20 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		list = s.addHeldRows(machine, list, held)
 	}
 	s.sessionReads.Decorate(machine, list)
+	dir := m.assistantCwd()
+	for i := range list {
+		isSupervisor := supervisors[[2]string{machine, list[i].SessionID}]
+		list[i].Assistant = !isSupervisor && isAssistantSession(&list[i], dir, m.manager)
+		if isSupervisor {
+			list[i].SetTodoRole(proto.TodoRoleLeader)
+		} else {
+			list[i].SetTodoRole("")
+		}
+	}
+	names := s.namesForInventory(context.Background(), machine, list)
 	now := time.Now()
 	// A done turn nobody has seen is Just finished when it ended after this (#9751).
 	finishedSince := now.Add(-justFinishedFor(s.triageCfg(context.Background())))
-	dir := m.assistantCwd()              // once, not a path.Join for each row
 	quiet := s.quietMarks(machine)       // turns of task Agents that had no output (silent_turns.go)
 	upstream := s.upstreamMarks(machine) // consecutive no-work upstream 5xx turns (fleet_upstream.go)
 	var cfg Settings                     // names the main conversation; read with the first of the assistant's that has a reading
@@ -542,8 +553,6 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].IsSubagent = true
 		}
 		list[i].PendingInteractions = counts[list[i].SessionID]
-		isSupervisor := supervisors[[2]string{machine, list[i].SessionID}]
-		list[i].Assistant = !isSupervisor && isAssistantSession(&list[i], dir, m.manager)
 		if list[i].Assistant && list[i].Space == "" {
 			list[i].Space = identity.SpaceOf(list[i].Cwd)
 		}
@@ -556,7 +565,10 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if t := shown[list[i].SessionID].Title; t != "" && list[i].Assistant {
 			list[i].Title = t // "MMDD | type | topic", the user's own, "Persona" for the main one (titles.go)
 		}
-		s.nameAgentRow(lang, machine, &list[i])
+		if !list[i].Assistant {
+			title, requested := agentnaming.Display(names[list[i].SessionID], list[i])
+			s.applyAgentName(lang, machine, &list[i], title, requested)
+		}
 		if ch := via[[2]string{machine, list[i].SessionID}]; len(ch) > 0 {
 			list[i].Channels = ch // where its messages came from
 		}
@@ -578,11 +590,6 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		}
 		if len(kept) > 0 {
 			list[i].Undelivered = &kept
-		}
-		if isSupervisor {
-			list[i].SetTodoRole(proto.TodoRoleLeader)
-		} else {
-			list[i].SetTodoRole("")
 		}
 		fleettext.LocalizeSession(lang, &list[i]) // the node's Chinese activity line… (fleettext)
 		if list[i].StartErrorCode != "" {

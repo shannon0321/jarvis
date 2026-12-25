@@ -78,7 +78,6 @@ func copyAcceptAsk(a *acceptAsk) acceptAsk {
 		return acceptAsk{}
 	}
 	cp := *a
-	cp.prepared = nil
 	cp.Messages = append([]string(nil), a.Messages...)
 	cp.Earlier = append([]string(nil), a.Earlier...)
 	cp.Options = append([]DecisionOption(nil), a.Options...)
@@ -91,19 +90,6 @@ func copyAcceptAsk(a *acceptAsk) acceptAsk {
 		cp.OutsideAnswer = &answer
 	}
 	return cp
-}
-
-func cloneOutsideDecisions(in map[string]*outsideDecision) map[string]*outsideDecision {
-	out := make(map[string]*outsideDecision, len(in))
-	for id, rec := range in {
-		if rec == nil {
-			continue
-		}
-		cp := *rec
-		cp.Ask = copyAcceptAsk(&rec.Ask)
-		out[id] = &cp
-	}
-	return out
 }
 
 func outsideView(rec *outsideDecision) assistantwire.OutsideDecision {
@@ -305,9 +291,8 @@ func (s *Service) raiseOutsideDecision(ctx context.Context, caller *outsideCalle
 		TodoID: todoID, AskTodoID: askTodoID, SourceKind: caller.kind, SourceName: caller.name, Ask: copyAcceptAsk(&a)}
 
 	b.mu.Lock()
-	b.asks[askTodoID], b.outside[id] = &a, rec
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		delete(b.asks, askTodoID)
+	b.outside[id] = rec
+	if err := s.saveAcceptErrLocked(ctx, askTodoID, &a); err != nil {
 		delete(b.outside, id)
 		b.mu.Unlock()
 		if cleanupErr := s.removeTodo(ctx, askTodoID); cleanupErr != nil {
@@ -377,23 +362,29 @@ func (s *Service) withdrawOutsideDecision(ctx context.Context, caller *outsideCa
 		return nil, outsideErr(http.StatusConflict, "decision_closed", errOutsideClosed)
 	}
 	now := time.Now().UTC()
-	a := b.asks[cur.AskTodoID]
-	var previous acceptAsk
-	if a != nil && a.OutsideID == id && a.AskedAt.Equal(cur.Ask.AskedAt) {
-		previous = copyAcceptAsk(a)
-		a.AcceptedAt, a.WithdrawnAt = now, now
-	} else {
-		previous = copyAcceptAsk(&cur.Ask)
-		cur.Ask.AcceptedAt, cur.Ask.WithdrawnAt = now, now
-	}
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		if a != nil && a.OutsideID == id {
-			*a = previous
-		} else {
-			cur.Ask = previous
-		}
+	a, err := s.readAcceptLocked(ctx, cur.AskTodoID)
+	if err != nil {
 		b.mu.Unlock()
 		return nil, outsideErr(http.StatusServiceUnavailable, "store_unavailable", errors.Join(errOutsideStore, err))
+	}
+	if a != nil && a.OutsideID == id && a.AskedAt.Equal(cur.Ask.AskedAt) {
+		previous := copyAcceptAsk(a)
+		a.AcceptedAt, a.WithdrawnAt = now, now
+		if err := s.saveAcceptErrLocked(ctx, cur.AskTodoID, a); err != nil {
+			*a = previous
+			b.mu.Unlock()
+			return nil, outsideErr(http.StatusServiceUnavailable, "store_unavailable", errors.Join(errOutsideStore, err))
+		}
+	} else {
+		previous := copyAcceptAsk(&cur.Ask)
+		cur.Ask.AcceptedAt, cur.Ask.WithdrawnAt = now, now
+		if st := s.store(); st != nil {
+			if err := st.PutSetting(ctx, outsideDecisionsKey, b.outside); err != nil {
+				cur.Ask = previous
+				b.mu.Unlock()
+				return nil, outsideErr(http.StatusServiceUnavailable, "store_unavailable", errors.Join(errOutsideStore, err))
+			}
+		}
 	}
 	out := *b.outside[id]
 	out.Ask = copyAcceptAsk(&b.outside[id].Ask)
@@ -421,7 +412,11 @@ func (s *Service) answerOutside(ctx context.Context, id, asked string, answer ou
 	}
 	b := &s.accept
 	b.mu.Lock()
-	cur := b.asks[id]
+	cur, err := s.readAcceptLocked(ctx, id)
+	if err != nil {
+		b.mu.Unlock()
+		return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
+	}
 	if cur == nil || cur.OutsideID != a.OutsideID || !cur.AskedAt.Equal(a.AskedAt) || !cur.AcceptedAt.IsZero() {
 		b.mu.Unlock()
 		return acceptResult{}, nil
@@ -444,7 +439,7 @@ func (s *Service) answerOutside(ctx context.Context, id, asked string, answer ou
 			cur.ByDefault, cur.DueAt = true, now
 		}
 	}
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
+	if err := s.saveAcceptErrLocked(ctx, id, cur); err != nil {
 		*cur = previous
 		b.mu.Unlock()
 		return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)

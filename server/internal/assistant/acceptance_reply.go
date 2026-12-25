@@ -18,12 +18,12 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 	t, todoOK := s.todoNow(id)
 	b := &s.accept
 	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	a, err := s.readAcceptLocked(ctx, id)
+	if err != nil {
 		b.mu.Unlock()
 		return acceptResult{}, errAcceptStore
 	}
-	a, ok := b.asks[id]
-	if !ok || a.AskedAt.IsZero() || !askedAt.IsZero() && !a.AskedAt.Equal(askedAt) ||
+	if a == nil || a.AskedAt.IsZero() || !askedAt.IsZero() && !a.AskedAt.Equal(askedAt) ||
 		!a.AcceptedAt.IsZero() || (todoOK && acceptAskStale(a, t)) || (card != "" && card != a.MessageID && !slices.Contains(a.Messages, card)) ||
 		retiredDecision(a) {
 		b.mu.Unlock()
@@ -39,7 +39,7 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 		return s.answerOutside(ctx, id, asked, outsideAnswer{Option: recommend}, false)
 	}
 	a.AcceptedAt = time.Now().UTC()
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
+	if err := s.saveAcceptErrLocked(ctx, id, a); err != nil {
 		a.AcceptedAt = time.Time{}
 		b.mu.Unlock()
 		s.logf("task %s: acceptance: save: %v", id, err)

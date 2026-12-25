@@ -367,8 +367,12 @@ func TestOutsideDecisionDefaultRule(t *testing.T) {
 		d := raiseOutside(t, e, "nightly", outsideFixture())
 		b := &e.s.accept
 		b.mu.Lock()
-		b.asks[d.AskTodoID].Deadline = time.Now().Add(-time.Minute).UTC()
-		if err := e.s.saveAcceptErrLocked(context.Background()); err != nil {
+		ask, err := e.s.readAcceptLocked(context.Background(), d.AskTodoID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask.Deadline = time.Now().Add(-time.Minute).UTC()
+		if err := e.s.saveAcceptErrLocked(context.Background(), d.AskTodoID, ask); err != nil {
 			t.Fatal(err)
 		}
 		b.mu.Unlock()

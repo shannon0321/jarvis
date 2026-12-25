@@ -150,6 +150,7 @@ are shrink-only, and a stale entry fails too.
 | --- | --- |
 | Parts stay apart (table above), transitively | `archguard` `TestPartsStayApart`; `cmd/persona-{hub,manager,node}` link guards with `internal/depguard` |
 | Domain packages import neither their root nor a sibling | `archguard` `TestPackageRules`, baseline `package_rules_baseline.json` |
+| Direct writes of variable-length collections from Assistant to settings stay on the frozen list | `archguard` `TestSettingsCollectionWritesStayFrozen` |
 | Hot transcript, stream, state-writer and history projection packages keep exact direct source imports across build tags and exact transitive project dependencies | `archguard` `TestHotPathDependencies` |
 | Contract packages are pure; every `*wire` package is listed | `archguard` `TestContractsArePure`, `testdata/contracts.txt` |
 | The hub answers only its own routes, imports no manager, calls no model, keeps a small store | `hub/architecture_guard_test.go` |

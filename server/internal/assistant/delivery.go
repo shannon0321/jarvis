@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"time"
 
@@ -78,17 +77,14 @@ func (s *Service) setTaskDelivery(ctx context.Context, id string, d TodoDelivery
 	b := &s.reports
 	b.stageWriting.Lock()
 	defer b.stageWriting.Unlock()
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		s.logf("task %s: delivery %s not kept: the stages could not be read", id, d.State)
+	cur, err := s.readTodoStage(ctx, id)
+	if err != nil {
+		s.logf("task %s: read delivery: %v", id, err)
 		return false
 	}
-	cur := b.stages[id]
 	// A later owner hold can ask for the same action again after a review cleared it.
 	if dd := cur.Delivery; dd != nil && dd.State == d.State && dd.Gate == d.Gate && dd.Unblock == d.Unblock &&
 		(d.Unblock != unblockUser || !d.At.After(dd.At)) {
-		b.mu.Unlock()
 		return true
 	}
 	if dd := cur.Delivery; dd != nil && dd.State == d.State && dd.Gate == d.Gate && dd.Unblock == d.Unblock &&
@@ -100,17 +96,10 @@ func (s *Service) setTaskDelivery(ctx context.Context, id string, d TodoDelivery
 	if stage := deliveryStage(d.State); stageIndex(stage) > stageIndex(cur.Stage) {
 		cur.Stage = stage
 	}
-	next := maps.Clone(b.stages)
-	next[id] = cur
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, reportStagesKey, next); err != nil {
-			s.logf("task %s: delivery: %v", id, err)
-			b.mu.Unlock()
-			return false
-		}
+	if err := s.putTodoStage(ctx, id, cur); err != nil {
+		s.logf("task %s: delivery: %v", id, err)
+		return false
 	}
-	b.stages = next
-	b.mu.Unlock()
 	todoEdit := s.todos.Edit()
 	if t := todoEdit.Item(id); t != nil {
 		t.Delivery, t.Stage = &d, cur.Stage

@@ -35,8 +35,8 @@ func acceptService(t *testing.T) (*Service, *fakeHub) {
 func askOf(s *Service, id string) *acceptAsk {
 	s.accept.mu.Lock()
 	defer s.accept.mu.Unlock()
-	a, ok := s.accept.asks[id]
-	if !ok {
+	a, err := s.readAcceptLocked(context.Background(), id)
+	if err != nil || a == nil {
 		return nil
 	}
 	cp := *a
@@ -170,17 +170,18 @@ func (s *Service) acceptFor(ids ...string) (todo string, earlier bool) {
 	b := &s.accept
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(context.Background()) {
+	asks, err := s.activeAcceptLocked(context.Background())
+	if err != nil {
 		return "", false
 	}
-	for todo, a := range b.asks {
+	for todo, a := range asks {
 		for _, id := range ids {
 			if id != "" && slices.Contains(a.Messages, id) {
 				return todo, false
 			}
 		}
 	}
-	for todo, a := range b.asks {
+	for todo, a := range asks {
 		for _, id := range ids {
 			if id != "" && slices.Contains(a.Earlier, id) {
 				return todo, true
