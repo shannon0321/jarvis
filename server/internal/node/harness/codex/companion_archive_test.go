@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -10,9 +11,53 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
+
+func TestArchiveStopsRetryingOnlyWhenTheCodexRolloutIsMissing(t *testing.T) {
+	t.Parallel()
+	const missing = "no rollout found for thread id thread-main"
+	for _, tc := range []struct {
+		name      string
+		native    RPCError
+		wantCode  string
+		wantState string
+		wantTries int
+	}{
+		{"missing rollout", RPCError{Code: -32600, Message: missing}, "invalid_session_id", nativearchive.Unsupported, 0},
+		{"temporary refusal", RPCError{Code: -32600, Message: "archive temporarily unavailable"}, "", nativearchive.Pending, 11},
+		{"internal error", RPCError{Code: -32603, Message: missing}, "", nativearchive.Pending, 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			node, app := companionOnFixture(t, ctx, "codex")
+			go func() {
+				app.startedThread()
+				request := app.receive("thread/archive")
+				app.write(map[string]any{"id": request.ID, "error": tc.native})
+			}()
+			var started struct{ Session proto.Session }
+			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex"}, &started)
+			id := started.Session.SessionID
+			err := node.Call(ctx, "session.archive", map[string]string{"session_id": id}, nil)
+			var refusal *rpc.Error
+			if !errors.As(err, &refusal) || refusal.Code != tc.wantCode || refusal.Message != tc.native.Error() {
+				t.Fatalf("archive refusal = %#v, want code %q and message %q", err, tc.wantCode, tc.native.Error())
+			}
+			now := time.Unix(1000, 0)
+			pending := nativearchive.Record{SessionID: id, Archived: true, State: nativearchive.Pending, Tries: 10}
+			result := pending.Result(now, nativearchive.Owner{Present: true}, "session.archive", nativearchive.Answer{}, err)
+			due := result.Due(now.Add(time.Hour), nativearchive.Owner{Present: true, Version: "next"}, time.Minute, 30*time.Minute)
+			if result.State != tc.wantState || result.Tries != tc.wantTries || due != (tc.wantState == nativearchive.Pending) {
+				t.Fatalf("archive result = %+v, due = %v", result, due)
+			}
+		})
+	}
+}
 
 // steppingClock is a clock the test moves by hand.
 type steppingClock struct {

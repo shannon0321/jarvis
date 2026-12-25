@@ -3,11 +3,13 @@ package idlereap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func TestWorktreeCheckEnforcesAllFailSafePreconditions(t *testing.T) {
@@ -73,8 +75,11 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 	}
 	statusFn := func(_ context.Context, _, dir string) (proto.WorktreeStatus, error) {
 		statusCalls[dir]++
-		if dir == "/wt/err" {
+		switch dir {
+		case "/wt/err":
 			return proto.WorktreeStatus{}, errors.New("offline")
+		case "/wt/missing":
+			return proto.WorktreeStatus{}, fmt.Errorf("status: %w", &rpc.Error{Code: proto.CodeNoFolder, Message: "directory gone"})
 		}
 		return statuses[dir], nil
 	}
@@ -83,7 +88,7 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 		return proto.WorktreeRemoved{Removed: true, BranchDeleted: true}, nil
 	}
 	logf := func(format string, args ...any) {
-		logs = append(logs, format)
+		logs = append(logs, fmt.Sprintf(format, args...))
 	}
 
 	candidates := []WorktreeCandidate{
@@ -93,6 +98,7 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 		{TodoID: "todo_main", Machine: "box", Dir: "/src/app"},
 		{TodoID: "todo_act", Machine: "box", Dir: "/wt/act"},
 		{TodoID: "todo_err", Machine: "box", Dir: "/wt/err"},
+		{TodoID: "todo_missing", Machine: "box", Dir: "/wt/missing"},
 	}
 	activeDirs := map[[2]string]bool{{"box", "/wt/act"}: true}
 
@@ -109,6 +115,9 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 	if statusCalls["/wt/dirty"] != 1 || statusCalls["/wt/unm"] != 1 || statusCalls["/src/app"] != 1 {
 		t.Fatalf("backoff did not hold: %v", statusCalls)
 	}
+	if statusCalls["/wt/missing"] != 1 || statusCalls["/wt/err"] != 1 {
+		t.Fatalf("status failures were re-probed within backoff: %v", statusCalls)
+	}
 
 	// After retry window, main checkout stays permanently skipped, while previously dirty worktree retries once clean.
 	statuses["/wt/dirty"] = proto.WorktreeStatus{Worktree: true, Ours: true, Path: "/wt/dirty", Root: "/src/app", Branch: "persona/b", MainBranch: "main"}
@@ -116,10 +125,13 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 	if statusCalls["/src/app"] != 1 {
 		t.Fatalf("non-worktree main repo was re-probed after permanent skip: %d", statusCalls["/src/app"])
 	}
+	if statusCalls["/wt/missing"] != 1 || statusCalls["/wt/err"] != 2 {
+		t.Fatalf("want one missing directory probe and two transient probes: %v", statusCalls)
+	}
 	if len(removed) != 2 || removed[1] != "/wt/dirty" {
 		t.Fatalf("cleaned worktree was not reclaimed after backoff: %v", removed)
 	}
-	if len(logs) == 0 || !strings.Contains(strings.Join(logs, "\n"), "worktree reclaim:") {
-		t.Fatalf("missing audit/skip logs: %v", logs)
+	if strings.Count(strings.Join(logs, "\n"), "worktree reclaim: skip todo_missing") != 1 {
+		t.Fatalf("want one missing directory skip log: %v", logs)
 	}
 }

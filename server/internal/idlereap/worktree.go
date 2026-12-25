@@ -2,12 +2,14 @@ package idlereap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // WorktreeCandidate is a closed to-do's directory on a computer that may be an isolated worktree Persona created.
@@ -104,7 +106,9 @@ func (r *WorktreeReclaimer) Reclaim(
 		}
 		st, err := statusFn(ctx, c.Machine, dir)
 		if err != nil {
-			r.record(key, now, "status_error: "+err.Error(), false, func(reason string) {
+			var refusal *rpc.Error
+			permanent := errors.As(err, &refusal) && refusal.Code == proto.CodeNoFolder
+			r.record(key, now, "status_error: "+err.Error(), permanent, func(reason string) {
 				logf("worktree reclaim: skip %s (%s:%s): %s", c.TodoID, c.Machine, dir, reason)
 			})
 			continue

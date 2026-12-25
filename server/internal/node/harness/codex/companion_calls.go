@@ -278,6 +278,11 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		if err := r.withThread(ctx, s, func(app *companion) error {
 			return app.wire.Call(ctx, "thread/"+strings.TrimPrefix(method, "session."), params, nil)
 		}); err != nil {
+			var refusal *RPCError
+			if archive && errors.As(err, &refusal) && refusal.Code == -32600 &&
+				strings.HasPrefix(refusal.Message, "no rollout found for thread id ") {
+				return nil, &rpc.Error{Code: "invalid_session_id", Message: err.Error()}
+			}
 			return nil, err
 		}
 		r.mu.Lock()
