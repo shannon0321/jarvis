@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,9 +146,9 @@ func TestAHoldNothingWritesReachesThePushedRow(t *testing.T) {
 	s, _, todo := newSupervisedServiceOn(t, todoTestDB(t))
 	worker, ctx := todoNow(s, todo.ID).Agents[0], t.Context()
 	todosTold(t, s)
-	pushes := 0
+	var pushes atomic.Int32 // the pusher's goroutine counts, the steps read
 	s.tpush.mu.Lock()
-	s.tpush.after = func(_ time.Duration, send func()) { pushes++; send() }
+	s.tpush.after = func(_ time.Duration, send func()) { pushes.Add(1); send() }
 	s.tpush.mu.Unlock()
 	row := func() string {
 		rows, _, err := s.todoRows(ctx)
@@ -160,10 +161,10 @@ func TestAHoldNothingWritesReachesThePushedRow(t *testing.T) {
 	free := row()
 	step := func(what string, held bool, do func()) {
 		t.Helper()
-		told := pushes
+		told := pushes.Load()
 		do()
-		if got := row(); pushes == told || (got != free) != held {
-			t.Fatalf("%s: %d pushes, held=%v, row %s", what, pushes-told, held, got)
+		if got := row(); pushes.Load() == told || (got != free) != held {
+			t.Fatalf("%s: %d pushes, held=%v, row %s", what, pushes.Load()-told, held, got)
 		}
 	}
 	step("card", true, func() {
