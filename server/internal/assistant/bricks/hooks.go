@@ -441,6 +441,7 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 	back := revertHooks(append(slices.Clone(narrowing), expanding...))
 	for _, p := range narrowing {
 		if err := h.apply(ctx, st, p); err != nil {
+			h.moved() // the ones saved before it run
 			return "", err
 		}
 		if p.rule == nil {
@@ -450,7 +451,7 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 		}
 	}
 	if len(narrowing) > 0 {
-		h.moved()
+		h.moved() // before any card is waited for
 		r.RevertToken, r.Applies = back, "at once"
 	}
 	if len(expanding) == 0 {

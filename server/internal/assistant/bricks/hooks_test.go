@@ -193,6 +193,19 @@ func TestHooksNarrowAtOnceAndWidenOnACard(t *testing.T) {
 	}
 }
 
+// Of one document, what only refuses runs at once, while the rest still waits on the card.
+func TestAMixedChangeNarrowsBeforeTheCard(t *testing.T) {
+	r := newHookRig(t)
+	r.rules() // read before the change
+	res := r.call(`{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + denyRule + `,` + commandRule + `]}}`)
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"saved":["no-push"]`) || !strings.Contains(res.Content[0].Text, approvalops.WaitingText) {
+		t.Fatalf("%s", res.Content[0].Text)
+	}
+	if got := r.rules(); len(got) != 1 || got["no-push"].Revision != 1 || len(r.cards) != 1 || strings.Contains(r.cards[0].ix.Summary, "no-push") {
+		t.Fatalf("while the card waits: %v, %d cards", got, len(r.cards))
+	}
+}
+
 // What a rule may not hold, and who may write.
 func TestHooksRefuseSecretsAndOtherConversations(t *testing.T) {
 	r := newHookRig(t)
