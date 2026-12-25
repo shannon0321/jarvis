@@ -23,7 +23,7 @@ const STATE_TONE: Record<InboxViewState, string> = { open: "text-attention", han
 function AddressBadge({ to }: { to?: string }) {
   if (to !== "owner" && to !== "assistant" && to !== "both" && to !== "cc") return null;
   return (
-    <span className={cx("inline-flex h-5 shrink-0 items-center rounded-full bg-field px-2 font-medium leading-none",
+    <span className={cx("inline-flex h-5 shrink-0 items-center rounded-chip bg-field px-2 font-medium leading-tight",
       to === "cc" ? "text-ink-3" : to === "assistant" ? "text-ink-2" : "text-ink")} data-addressed-to={to} title={t("inbox.addressed_hint")}>
       {t(`inbox.addressed_${to}`)}
     </span>
@@ -196,10 +196,11 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
             {ago(item.updated_at, Date.now(), "narrow")}
           </time>
           <button type="button" aria-label={t("inbox.row_actions", { title: item.title })} aria-haspopup="menu" aria-expanded={menu.anchor !== null} onClick={menu.open}
-            className={cx("absolute top-1/2 right-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink",
+            // a finger gets the same 28 px box, 8 px clear of the card's edges; touch-hit is what it presses (44 px)
+            className={cx("touch-hit absolute top-1/2 right-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-control text-ink-3 transition-[opacity,background-color,color] hover:bg-hover hover:text-ink",
               "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100",
-              "pointer-coarse:static pointer-coarse:-my-3 pointer-coarse:-mr-2 pointer-coarse:size-11 pointer-coarse:translate-y-0 pointer-coarse:opacity-100",
-              "max-sm:static max-sm:-my-3 max-sm:-mr-2 max-sm:size-11 max-sm:translate-y-0 max-sm:opacity-100",
+              "pointer-coarse:relative pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100",
+              "max-sm:relative max-sm:-my-1 max-sm:-mr-1 max-sm:translate-y-0 max-sm:opacity-100",
               menu.anchor && "bg-hover text-ink opacity-100")}
             data-row-menu="">
             <Icon name="more" size={16} />

@@ -124,17 +124,21 @@ export function InboxPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("inbox.filter_label")}
               onKeyDown={arrowKeys(INBOX_FILTERS.length, INBOX_FILTERS.indexOf(filter), "data-tab-index", (i) => setFilter(INBOX_FILTERS[i]))}>
-              {INBOX_FILTERS.map((f, i) => (
-                <button key={f} type="button" role="tab" aria-selected={filter === f} tabIndex={filter === f ? 0 : -1} onClick={() => setFilter(f)}
-                  data-inbox-tab={f} data-tab-index={i}
-                  className={cx("touch-hit inline-flex h-8 items-center gap-1.5 rounded-chip px-3 text-label max-sm:px-2", filter === f ? "bg-hover font-semibold text-ink" : "text-ink-2 hover:bg-hover")}>
-                  <span className="leading-none">{t(`inbox.filter_${f}`)}</span>
-                  {counts?.[f] !== undefined && (
-                    <span className={cx("inline-flex h-4 min-w-5 items-center justify-center rounded-full px-1.5 leading-none tabular-nums",
-                      f === "open" && counts[f] ? "bg-field text-attention" : "text-ink-3")}>{counts[f]}</span>
-                  )}
-                </button>
-              ))}
+              {INBOX_FILTERS.map((f, i) => {
+                // only the open count is to act on, so only it wears a pill; its side of the tab is trimmed to even the two
+                const badged = f === "open" && Boolean(counts?.[f]);
+                return (
+                  <button key={f} type="button" role="tab" aria-selected={filter === f} tabIndex={filter === f ? 0 : -1} onClick={() => setFilter(f)}
+                    data-inbox-tab={f} data-tab-index={i}
+                    className={cx("touch-hit inline-flex h-8 items-center gap-1.5 rounded-chip text-label transition-colors", badged ? "pl-3 pr-2 max-sm:pl-2 max-sm:pr-1.5" : "px-3 max-sm:px-2",
+                      filter === f ? "bg-hover font-semibold text-ink" : "text-ink-2 hover:bg-hover")}>
+                    <span className="leading-tight">{t(`inbox.filter_${f}`)}</span>
+                    {counts?.[f] !== undefined && (
+                      <span className={cx("leading-tight tabular-nums", badged ? "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-chip bg-field px-1.5 text-attention" : "text-ink-3")}>{counts[f]}</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
             {sources.length > 1 && (
               <select aria-label={t("inbox.source_label")} value={source} onChange={(e) => setSource(e.target.value)}
