@@ -1,0 +1,11 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_75c11fa807520c4748e45716e49a9568","channel":"system","kind":"ask_later","state":"ask_closed"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question (without waiting for the answer):
+- Merge the release PR now?
+- Tag it?
+
+This card ended without an answer (the user closed it, or it is no longer valid). Where the user already answered in the conversation, follow that answer; otherwise act on none of the options and do not ask the same question again; if things are still stuck here, tell the user briefly where.
+
+(This is a notice from Persona, not a message the user sent here.)

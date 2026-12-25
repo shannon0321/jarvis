@@ -1,0 +1,22 @@
+{
+  "title": "Personal agents",
+  "subtitle": "Personal agents paired in the Lark gateway",
+  "sources_unavailable": "Some personal agents can't be listed right now",
+  "pin": "Pin",
+  "unpin": "Unpin",
+  "send_failed": "Couldn't send",
+  "load_older": "Load earlier messages",
+  "no_messages": "No messages yet",
+  "sending": "Sending",
+  "sent": "Sent",
+  "retry": "Retry",
+  "discard": "Discard",
+  "cannot_send": "This chat can't be messaged from Persona",
+  "loading": "Loading…",
+  "reaction_title": "Reacted to your message",
+  "reacted": "reacted",
+  "no_detail": "No more details",
+  "composer_placeholder": "Message this agent (Enter to send, Shift+Enter for a new line)",
+  "send": "Send",
+  "restore": "Restore"
+}

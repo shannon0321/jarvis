@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "launchers": [
+    {
+      "name": "claude",
+      "base_url": "",
+      "model": "",
+      "source": "zshrc",
+      "agent_type": "claude",
+      "prompt_optional": true,
+      "harness": {
+        "send_while_busy": "persona_fifo",
+        "slash_commands": true,
+        "supported_permission_modes": [
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "bypassPermissions"
+        ],
+        "default_permission_mode": "bypassPermissions",
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "model_switch_policy": "live",
+        "supports_terminal_view": true,
+        "prompt_optional": true,
+        "assistant_backend": true,
+        "persona_mcp": true
+      }
+    },
+    {
+      "name": "codex",
+      "base_url": "",
+      "model": "",
+      "source": "zshrc",
+      "agent": "codex",
+      "agent_type": "codex",
+      "prompt_optional": true,
+      "harness": {
+        "send_while_busy": "native_queue",
+        "slash_commands": true,
+        "supported_permission_modes": [
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "bypassPermissions"
+        ],
+        "default_permission_mode": "bypassPermissions",
+        "model_switch_policy": "next_turn",
+        "supports_terminal_view": true,
+        "inline_first_prompt": true,
+        "prompt_optional": true,
+        "assistant_backend": true,
+        "persona_mcp": true
+      }
+    },
+    {
+      "name": "agy",
+      "base_url": "",
+      "model": "",
+      "source": "agy",
+      "agent": "agy",
+      "agent_type": "agy",
+      "prompt_optional": true,
+      "permission_modes": [
+        "default",
+        "bypassPermissions"
+      ],
+      "assistant": true,
+      "builtin_companion": true,
+      "harness": {
+        "send_while_busy": "native_queue",
+        "slash_commands": true,
+        "supported_permission_modes": [
+          "default",
+          "bypassPermissions"
+        ],
+        "default_permission_mode": "bypassPermissions",
+        "model_switch_policy": "next_turn",
+        "effort_display_only": true,
+        "supports_terminal_view": true,
+        "inline_first_prompt": true,
+        "prompt_optional": true,
+        "assistant_backend": true,
+        "persona_mcp": true
+      }
+    },
+    {
+      "name": "codex-app",
+      "base_url": "",
+      "model": "",
+      "source": "codex_app",
+      "agent": "codex",
+      "agent_type": "codex",
+      "harness": {
+        "send_while_busy": "native_queue",
+        "supported_permission_modes": [
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "bypassPermissions"
+        ],
+        "default_permission_mode": "bypassPermissions",
+        "model_switch_policy": "next_turn",
+        "inline_first_prompt": true
+      }
+    },
+    {
+      "name": "paseo-grok",
+      "base_url": "",
+      "model": "",
+      "source": "paseo",
+      "agent": "grok",
+      "agent_type": "grok",
+      "permission_modes": [
+        "default",
+        "bypassPermissions"
+      ],
+      "display_name": "Grok",
+      "harness": {
+        "send_while_busy": "persona_fifo",
+        "supported_permission_modes": [
+          "default",
+          "bypassPermissions"
+        ],
+        "model_switch_policy": "live",
+        "supports_terminal_view": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,937 @@
+[
+  {
+    "name": "session_rollover",
+    "description": "A logical handoff preserves the public address.",
+    "source": [
+      "server/internal/assistant/rollover/domain.go: executeCutover"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "session_rollover",
+      "rollover_id": "rov_abc",
+      "machine_id": "m1",
+      "conversation": "s1",
+      "from_session_id": "s1",
+      "to_session_id": "s1",
+      "at": "2026-01-02T03:04:05Z",
+      "auto": true,
+      "segment_pending": true,
+      "handoff": {
+        "checkpoint": "rov_abc",
+        "at": "2026-01-02T03:04:05Z",
+        "reason": "context",
+        "context_percent": 94,
+        "from_segment": "source",
+        "to_segment": "rov_abc",
+        "watermark": 42,
+        "sections": [
+          {
+            "key": "notes",
+            "text": "12% remains"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/handoff/context_percent": 94,
+        "/type": "session_rollover"
+      }
+    }
+  },
+  {
+    "name": "items_folded_activity_upsert",
+    "description": "The pending call receives its raw result and the next call arrives.",
+    "source": [
+      "server/internal/transcript/transcript.go: ParseLine",
+      "server/internal/hub/itemframes/frames.go: UpdateEvent"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "from_seq": 8,
+      "history": "activity-history",
+      "item_cursor": "fixture:4",
+      "items": [
+        {
+          "id": "activity-pending-result#0",
+          "seq": 9,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "OK",
+          "tool_use_id": "pending-example",
+          "outcome": {
+            "status": "ok"
+          },
+          "facets": {
+            "turn_id": "t1",
+            "parent_id": "pending-example",
+            "native": {
+              "agent": "claude",
+              "type": "user"
+            },
+            "tool": {
+              "kind": "execute",
+              "name": "Bash",
+              "title": "Run the suite",
+              "status": "completed",
+              "language": "shell"
+            }
+          }
+        },
+        {
+          "id": "activity-next#0",
+          "seq": 10,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "next-example",
+          "tool_name": "Read",
+          "tool_input": {
+            "file_path": "/work/review.txt"
+          },
+          "facets": {
+            "turn_id": "t1",
+            "native": {
+              "agent": "claude",
+              "type": "assistant",
+              "name": "Read"
+            },
+            "tool": {
+              "kind": "read",
+              "name": "Read",
+              "status": "running",
+              "locations": [
+                {
+                  "path": "/work/review.txt"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 10,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": 8,
+        "/items/0/kind": "tool_result",
+        "/items/0/tool_use_id": "pending-example",
+        "/items/1/facets/tool/kind": "read",
+        "/to_seq": 10
+      }
+    }
+  },
+  {
+    "name": "items_folded_activity_historical_upsert",
+    "description": "A raw upsert changes a tool start inside a closed fold without advancing coverage.",
+    "source": [
+      "server/internal/transcript/transcript.go: ParseLine",
+      "server/internal/hub/itemframes/frames.go: UpdateEvent"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "from_seq": 8,
+      "history": "activity-history",
+      "item_cursor": "fixture:5",
+      "items": [
+        {
+          "id": "activity-check#0",
+          "seq": 6,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "check-example",
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "go vet ./...",
+            "description": "Recheck the package"
+          },
+          "facets": {
+            "turn_id": "t1",
+            "native": {
+              "agent": "claude",
+              "type": "assistant",
+              "name": "Bash"
+            },
+            "tool": {
+              "kind": "execute",
+              "name": "Bash",
+              "title": "Recheck the package",
+              "status": "running",
+              "language": "shell"
+            }
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 8,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": 8,
+        "/items/0/facets/tool/title": "Recheck the package",
+        "/items/0/seq": 6,
+        "/to_seq": 8
+      }
+    }
+  },
+  {
+    "name": "items_live_lazy",
+    "description": "实时事件保留起点零值，并按订阅要求移除图片数据。",
+    "source": [
+      "server/internal/hub/http.go: Hub.itemsToSubscribers"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "from_seq": 0,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "entry_image#0",
+          "seq": 8,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "image",
+          "image": {
+            "mime": "image/png",
+            "data": "",
+            "lazy": true,
+            "size": 81,
+            "width": 2,
+            "height": 1
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 8,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": false,
+        "/from_seq": 0,
+        "/has_more": null,
+        "/items/1/image/data": "",
+        "/items/1/image/lazy": true,
+        "/more_after": false,
+        "/to_seq": 8,
+        "/type": "items"
+      }
+    }
+  },
+  {
+    "name": "text_patch_snapshot",
+    "description": "A negotiated subscriber first receives a complete live text observation.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "text_patch",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "offset": 0,
+      "text": "hello",
+      "turn": 8,
+      "rev": 1,
+      "native_input_id": "native-input",
+      "client_msg_id": "fixture-input",
+      "input_seq": 21
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/client_msg_id": "fixture-input",
+        "/input_seq": 21,
+        "/native_input_id": "native-input",
+        "/offset": 0,
+        "/rev": 1,
+        "/text": "hello",
+        "/turn": 8,
+        "/type": "text_patch"
+      }
+    }
+  },
+  {
+    "name": "text_delta_legacy",
+    "description": "A subscriber without patches receives complete text without an anchor.",
+    "source": [
+      "server/internal/hub/liveframes/frames.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "machine_id": "m1",
+      "session_id": "s1",
+      "text": "hello",
+      "type": "delta"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/offset": null,
+        "/rev": null,
+        "/text": "hello",
+        "/turn": null,
+        "/type": "delta"
+      }
+    }
+  },
+  {
+    "name": "text_patch_append",
+    "description": "A growing observation sends only its UTF-8 suffix.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "text_patch",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "offset": 5,
+      "text": " world",
+      "turn": 8,
+      "rev": 2,
+      "native_input_id": "native-input",
+      "client_msg_id": "fixture-input",
+      "input_seq": 21
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/offset": 5,
+        "/rev": 2,
+        "/text": " world",
+        "/turn": 8,
+        "/type": "text_patch"
+      }
+    }
+  },
+  {
+    "name": "text_patch_thinking",
+    "description": "A negotiated thinking observation carries its phase and exchange anchor.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "text_patch",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "phase": "thinking",
+      "offset": 0,
+      "text": "**Checking the result**",
+      "turn": 8,
+      "rev": 3,
+      "native_input_id": "native-input",
+      "client_msg_id": "fixture-input",
+      "input_seq": 21
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/offset": 0,
+        "/phase": "thinking",
+        "/rev": 3,
+        "/turn": 8,
+        "/type": "text_patch"
+      }
+    }
+  },
+  {
+    "name": "text_delta_legacy_thinking",
+    "description": "A legacy whole-text observation retains the negotiated phase.",
+    "source": [
+      "server/internal/hub/liveframes/frames.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "machine_id": "m1",
+      "session_id": "s1",
+      "text": "**Checking the result**",
+      "type": "delta",
+      "phase": "thinking"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/phase": "thinking",
+        "/text": "**Checking the result**",
+        "/type": "delta"
+      }
+    }
+  },
+  {
+    "name": "text_patch_clear",
+    "description": "An empty observation clears the previous text while retaining its anchor.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "text_patch",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "offset": 0,
+      "text": "",
+      "turn": 8,
+      "rev": 4,
+      "native_input_id": "native-input",
+      "client_msg_id": "fixture-input",
+      "input_seq": 21
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/offset": 0,
+        "/rev": 4,
+        "/text": "",
+        "/turn": 8,
+        "/type": "text_patch"
+      }
+    }
+  },
+  {
+    "name": "text_patch_fragment",
+    "description": "A nonfinal fragment carries more and may omit the anchor.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "text_patch",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "offset": 0,
+      "text": "hello",
+      "more": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/more": true,
+        "/offset": 0,
+        "/rev": null,
+        "/turn": null,
+        "/type": "text_patch"
+      }
+    }
+  },
+  {
+    "name": "turn_started",
+    "description": "The negotiated boundary names the admitted input.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "turn.started",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "turn": 9,
+      "input_seq": 21,
+      "client_msg_id": "fixture-input"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/client_msg_id": "fixture-input",
+        "/input_seq": 21,
+        "/turn": 9,
+        "/type": "turn.started"
+      }
+    }
+  },
+  {
+    "name": "turn_ended",
+    "description": "The negotiated boundary names the completed turn.",
+    "source": [
+      "server/internal/proto/live.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "turn.ended",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "turn": 9
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/turn": 9,
+        "/type": "turn.ended"
+      }
+    }
+  },
+  {
+    "name": "items_turn_facets",
+    "description": "An item event relays the tool kind and outcome, including an exit code of zero.",
+    "source": [
+      "server/internal/hub/http.go: Hub.itemsToSubscribers"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "items": [
+        {
+          "id": "example_call",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "check",
+          "tool_name": "Bash",
+          "facets": {
+            "tool": {
+              "kind": "execute",
+              "name": "Bash"
+            }
+          }
+        },
+        {
+          "id": "example_result",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "tool_use_id": "check",
+          "outcome": {
+            "status": "ok",
+            "exit_code": 0,
+            "duration_ms": 125
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/facets/tool/kind": "execute",
+        "/items/1/outcome/duration_ms": 125,
+        "/items/1/outcome/exit_code": 0
+      }
+    }
+  },
+  {
+    "name": "items_collaboration",
+    "description": "A collaboration result carries the recipient address and input ID. A relay preserves the sender address.",
+    "source": [
+      "server/internal/proto/turnmodel_gen.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "items": [
+        {
+          "id": "example_collaboration",
+          "seq": 3,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "tool_use_id": "send",
+          "facets": {
+            "collaboration": {
+              "kind": "send",
+              "status": "held",
+              "target_machine": "example-peer-box",
+              "target_session_id": "codex-peer",
+              "input_id": "fixture-input",
+              "reason": "bypass_permissions",
+              "text": "Check the package"
+            }
+          }
+        },
+        {
+          "id": "example_relay",
+          "seq": 4,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Check the package",
+          "source": {
+            "origin": {
+              "kind": "schedule",
+              "transport": "relay",
+              "visibility": "normal",
+              "notify": "silent"
+            },
+            "kind": "conversation",
+            "conversation_id": "codex-peer",
+            "machine_id": "example-peer-box",
+            "schedule_run_id": "run-example"
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/facets/collaboration/input_id": "fixture-input",
+        "/items/0/facets/collaboration/reason": "bypass_permissions",
+        "/items/0/facets/collaboration/status": "held",
+        "/items/0/facets/collaboration/target_session_id": "codex-peer",
+        "/items/1/source/machine_id": "example-peer-box",
+        "/items/1/source/origin/kind": "schedule",
+        "/items/1/source/origin/transport": "relay"
+      }
+    }
+  },
+  {
+    "name": "items_empty_advance",
+    "description": "没有内容块的行仍发送空数组和连续性范围。",
+    "source": [
+      "server/internal/hub/http.go: Hub.itemsToSubscribers",
+      "AGENTS/protocol/protocol.md: items 的连续性"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "from_seq": 8,
+      "history": "history_example",
+      "items": [],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 10,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": 8,
+        "/items": [],
+        "/to_seq": 10
+      }
+    }
+  },
+  {
+    "name": "item_upsert_cursor",
+    "description": "A negotiated upsert changes an older row and advances its update cursor while coverage stays put.",
+    "source": [
+      "server/internal/hub/itemframes/frames.go: UpdateEvent"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "from_seq": 10,
+      "history": "history_example",
+      "item_cursor": "fixture:3",
+      "items": [
+        {
+          "id": "example_result",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "tool_use_id": "check",
+          "outcome": {
+            "status": "ok",
+            "exit_code": 0,
+            "duration_ms": 125
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 10,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": 10,
+        "/item_cursor": "fixture:3",
+        "/items/0/seq": 2,
+        "/to_seq": 10,
+        "/type": "items"
+      }
+    }
+  },
+  {
+    "name": "item_upsert_reset",
+    "description": "An expired update cursor requests a fresh authoritative newest page.",
+    "source": [
+      "server/internal/hub/itemframes/frames.go: ResetEvent"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "item_reset": true,
+      "items": [],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/item_cursor": null,
+        "/item_reset": true,
+        "/items": [],
+        "/type": "items"
+      }
+    }
+  },
+  {
+    "name": "item_upsert_fragment",
+    "description": "A bounded WebSocket fragment has no coverage or update cursor until its item event is assembled.",
+    "source": [
+      "server/internal/hub/itemframes/frames.go: FragmentEnvelope"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "item_fragment",
+      "machine_id": "m1",
+      "session_id": "s1",
+      "item_fragment": {
+        "digest": "0a970356ce0a20fff908380f7348286a8854e9059e9da1969524cdf1e9c2a4a2",
+        "index": 0,
+        "total": 2,
+        "data": "eyJmcm9tX3NlcSI6MTAsImhpc3RvcnkiOiJoaXN0b3J5X2V4YW1wbGUiLCJpdGVtX2N1cnNvciI6ImZpeHR1cmU6MyIsIml0ZW1zIjpbeyJpZCI6ImV4YW1wbGVfcmVzdWx0Iiwic2VxIjoyLCJ0cyI6IjIwMjYtMDEtMDJUMDM6MDQ6MDVaIiwicm9sZSI6InVzZXIiLCJraW5kIjoi"
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": null,
+        "/item_cursor": null,
+        "/item_fragment/index": 0,
+        "/item_fragment/total": 2,
+        "/to_seq": null,
+        "/type": "item_fragment"
+      }
+    }
+  },
+  {
+    "name": "items_backlog_latest",
+    "description": "订阅补发按最新页、接续补发或补发上限设置分页字段。",
+    "source": [
+      "server/internal/hub/http.go: Hub.sendBacklog",
+      "AGENTS/protocol/protocol.md: WebSocket / items 的连续性"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "backlog": true,
+      "has_more": true,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_1#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "示例回复。"
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 1,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": true,
+        "/from_seq": null,
+        "/has_more": true,
+        "/history": "history_example",
+        "/more_after": false,
+        "/to_seq": 1
+      }
+    }
+  },
+  {
+    "name": "items_backlog_catchup",
+    "description": "订阅补发按最新页、接续补发或补发上限设置分页字段。",
+    "source": [
+      "server/internal/hub/http.go: Hub.sendBacklog",
+      "AGENTS/protocol/protocol.md: WebSocket / items 的连续性"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "backlog": true,
+      "from_seq": 10,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_11#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "示例回复。"
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "to_seq": 11,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": true,
+        "/from_seq": 10,
+        "/has_more": null,
+        "/history": "history_example",
+        "/more_after": false,
+        "/to_seq": 11
+      }
+    }
+  },
+  {
+    "name": "items_backlog_capped",
+    "description": "订阅补发按最新页、接续补发或补发上限设置分页字段。",
+    "source": [
+      "server/internal/hub/http.go: Hub.sendBacklog",
+      "AGENTS/protocol/protocol.md: WebSocket / items 的连续性"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "backlog": true,
+      "from_seq": 17,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_18#0",
+          "seq": 18,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "示例回复。"
+        }
+      ],
+      "machine_id": "m1",
+      "more_after": true,
+      "session_id": "s1",
+      "to_seq": 18,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": true,
+        "/from_seq": 17,
+        "/has_more": null,
+        "/history": "history_example",
+        "/more_after": true,
+        "/to_seq": 18
+      }
+    }
+  },
+  {
+    "name": "items_backlog_partial",
+    "description": "An incomplete history replay preserves the source's partial marker.",
+    "source": [
+      "server/internal/hub/http.go: Hub.sendBacklog"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "backlog": true,
+      "has_more": true,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        }
+      ],
+      "machine_id": "m1",
+      "partial": true,
+      "session_id": "s1",
+      "to_seq": 1,
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": true,
+        "/history": "history_example",
+        "/partial": true,
+        "/type": "items"
+      }
+    }
+  },
+  {
+    "name": "items_live_recorded_turn_duration",
+    "description": "轮次耗时沿用订阅 items 事件，不新增事件或顶层字段。",
+    "source": [
+      "server/internal/hub/http.go: Hub.itemsToSubscribers"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "history": "history_example",
+      "items": [
+        {
+          "id": "duration_example#0",
+          "seq": 9,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "turn_duration",
+          "turn_duration": {
+            "duration_ms": 12345,
+            "source": "claude_turn_duration",
+            "parent_uuid": "entry_text"
+          }
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/id": "duration_example#0",
+        "/type": "items"
+      }
+    }
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "syntax_error_line": "This diagram has a syntax error (line {line})",
+  "syntax_error": "This diagram has a syntax error",
+  "render_failed": "Couldn't draw this diagram",
+  "loads_network": "This diagram loads something from another website, so it was not drawn"
+}

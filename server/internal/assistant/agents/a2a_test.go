@@ -1,0 +1,1134 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// a2aTool calls tool name for session from with args and returns its text and whether it failed.
+func a2aTool(t *testing.T, s *Domain, from Ref, name string, args any) (string, bool) {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := s.Tool(t.Context(), from, name, raw)
+	if name == "a2a_send" && len(res.StructuredContent) != 0 {
+		t.Fatalf("a2a_send returned a second receipt: %s", res.StructuredContent)
+	}
+	return resultText(res), res.IsError
+}
+
+// a2aSendOK sends text from session from to session to and returns what a2a_send answered.
+func a2aSendOK(t *testing.T, s *Domain, from Ref, args map[string]any) a2aSent {
+	t.Helper()
+	text, failed := a2aTool(t, s, from, "a2a_send", args)
+	var out a2aSent
+	if failed || json.Unmarshal([]byte(text), &out) != nil {
+		t.Fatalf("a2a_send %v: %s", args, text)
+	}
+	return out
+}
+
+// a2aStored is the message c stored for text to to, now, whatever became of it.
+func a2aStored(t *testing.T, s *Domain, st Store, c Caller, to Ref, text string) *message {
+	t.Helper()
+	m, err := decodeMessage(st.A2ARequest(t.Context(), c.Owner, a2aRetryKeys(to, text, nil, s.clock.Now())[0]))
+	if err != nil || m == nil {
+		t.Fatalf("no stored message to %+v: %v", to, err)
+	}
+	return m
+}
+
+func a2aReload(t *testing.T, st Store, id string) *message {
+	t.Helper()
+	m, err := decodeMessage(st.A2AGet(context.Background(), id))
+	if err != nil || m == nil {
+		t.Fatalf("message %s: %+v, %v", id, m, err)
+	}
+	return m
+}
+
+// a2aBounceOf is Persona's notice to the sender of message id, nil when there is none.
+func a2aBounceOf(t *testing.T, st Store, id string) *message {
+	t.Helper()
+	m, err := decodeMessage(st.A2ARequest(context.Background(), noticeOwner, "undelivered-"+id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func a2aRefused(message string) error {
+	return &rpc.Error{Code: "agent_busy", Message: message}
+}
+
+// a2aMessageID is the message a node call delivered, by its client_msg_id.
+func a2aMessageID(t *testing.T, params map[string]any) string {
+	t.Helper()
+	id, _ := params["client_msg_id"].(string)
+	if !strings.HasPrefix(id, proto.A2ADeliveryPrefix) {
+		t.Fatalf("no delivery id in %+v", params)
+	}
+	return strings.TrimPrefix(id, proto.A2ADeliveryPrefix)
+}
+
+func TestA2ARefusesNewAndAlreadyQueuedMessagesToAssistantConversations(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.offline[to.Machine] = true
+	queued := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Already waiting."})
+	h.setSession(to.Machine, to.Session, func(row *proto.Session) { row.Assistant = true })
+	args := map[string]any{"session_id": to.Session, "text": "Another message."}
+	if got, failed := a2aTool(t, s, from.Ref, "a2a_send", args); !failed || got != errA2AAssistant.Error() {
+		t.Fatalf("assistant target: %q", got)
+	}
+	if got, _ := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{}); strings.Contains(got, to.Session) {
+		t.Fatalf("discovery offered an assistant conversation: %s", got)
+	}
+	h.offline[to.Machine] = false
+	id := strings.TrimPrefix(queued.InputID, proto.A2ADeliveryPrefix)
+	if err := s.ProcessMessage(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, id); got.State != a2aFailed || got.Why != errA2AAssistant.Error() {
+		t.Fatalf("queued message: %s, %q", got.State, got.Why)
+	}
+	if sent := h.sends(); len(sent) != 0 {
+		t.Fatalf("assistant conversation received a peer message: %+v", sent)
+	}
+}
+
+// A peer that is running gets a message at once through the node's ordinary send, whatever it is doing: the harness
+// takes it into a running turn (or its own queue) or starts a turn with it. Nothing waits for the peer to go idle.
+func TestA2ASendReachesARunningPeerAtOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		change func(*proto.Session)
+	}{
+		{"idle", func(x *proto.Session) { x.Status = proto.StatusIdle }},
+		{"done", func(x *proto.Session) { x.Status = proto.StatusDone }},
+		{"working", func(x *proto.Session) { x.Status = proto.StatusWorking }},
+		{"working with background tasks", func(x *proto.Session) { x.Status, x.BackgroundWorking = proto.StatusIdle, true }},
+		{"waiting on a dialog", func(x *proto.Session) { x.Status = proto.StatusBlocked }},
+		{"starting", func(x *proto.Session) { x.Status, x.Starting = proto.StatusWorking, true }},
+		{"with queued input", func(x *proto.Session) { x.Status, x.Queued = proto.StatusWorking, []string{"later"} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, h, _, _, from, to := a2aFixture(t)
+			h.setSession(to.Machine, to.Session, c.change)
+			out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Use the v2 schema."})
+			if out.Delivery != "delivered" || out.Ref != to || out.Title != "Builder" || out.Note != "" {
+				t.Fatalf("a2a_send answered %+v", out)
+			}
+			sends := h.sends()
+			if len(sends) != 1 || sends[0]["machine"] != to.Machine || sends[0]["session_id"] != to.Session {
+				t.Fatalf("sends %+v", sends)
+			}
+			id, _ := sends[0]["client_msg_id"].(string)
+			text, _ := sends[0]["text"].(string)
+			if !strings.HasPrefix(id, proto.A2ADeliveryPrefix) || prompts.RelayMessageID(text) != id || out.InputID != id {
+				t.Fatalf("delivery id %q in %q", id, text)
+			}
+			for _, want := range []string{`"channel":"a2a"`, `"from_session":"caller-0001"`, "“Planner” (session_id caller-0001 on machine_id mac)",
+				`with a2a_send (session_id "caller-0001")`} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("the delivered text lacks %q:\n%s", want, text)
+				}
+			}
+			if !strings.HasSuffix(text, ")\n\nUse the v2 schema.") {
+				t.Fatalf("the sender's text is not last:\n%s", text)
+			}
+			source, _ := sends[0]["message_source"].(map[string]any)
+			if source["kind"] != proto.SourceConversation || source["conversation_id"] != "caller-0001" || source["title"] != "Planner" ||
+				source["machine_id"] != from.Ref.Machine {
+				t.Fatalf("message source %+v", source)
+			}
+			want := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: from.Ref.Session, MachineID: from.Ref.Machine, Title: "Planner", TurnID: "turn-example"}
+			item := proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: id, Text: prompts.MessageSourceText(text, want)}
+			if got := prompts.ItemSource(item); got == nil || *got != *want || prompts.RelayMessageID(item.Text) != id || prompts.TranscriptInjection(item) != nil {
+				t.Fatalf("echo separated the sender from its delivery: %+v", got)
+			}
+			item.Text = prompts.ProtectUserMessage(item.Text)
+			if prompts.ItemSource(item) != nil || prompts.RelayMessageID(item.Text) != "" {
+				t.Fatal("the owner's pasted copy acquired the peer's identity")
+			}
+		})
+	}
+}
+
+// A peer that ended without the owner's Stop is resumed with the message as its first input (session.start with
+// resume_delegated, which the node rechecks), whatever ended it: its own end, an idle retirement, a finished task, a
+// restart (listed as interrupted), /exit, a failed resume or compaction, a usage limit.
+func TestA2ASendResumesAPeerThatEndedWithoutTheOwnersStop(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	causes := []proto.StopCause{proto.StopUnknown, proto.StopIdle, proto.StopTaskCompleted, proto.StopRestart, proto.StopExit,
+		proto.StopResumeFailed, proto.StopCompactFailed, proto.StopUsageLimit, proto.StopTransientError}
+	for i, cause := range causes {
+		id := fmt.Sprintf("ended-%d", i)
+		status := proto.StatusOffline
+		if cause == proto.StopRestart {
+			status = proto.StatusInterrupted
+		}
+		h.mu.Lock()
+		h.sessions[to.Machine] = append(h.sessions[to.Machine], proto.Session{SessionID: id, Status: status, Agent: "codex", Title: "Ended " + id,
+			SourceKind: "runtime", Capabilities: &proto.SessionCapabilities{StopCause: cause, DelegatedResume: true}})
+		h.mu.Unlock()
+		text := "Rebase onto main. " + id
+		out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": id, "text": text})
+		// A fast asynchronous resume may finish before the first reply is read back.
+		if out.Delivery != "delivering" && out.Delivery != "delivered" {
+			t.Fatalf("%s: a2a_send answered %+v", cause, out)
+		}
+		<-h.resumed
+		m := a2aStored(t, s, st, from, Ref{to.Machine, id}, text)
+		st.waitForUpdate(t, "the resume's answer", func() bool { return a2aReload(t, st, m.ID).State == a2aDelivered })
+		resume := h.resumedWith()[i]
+		prompt, _ := resume["prompt"].(string)
+		if resume["resume_session_id"] != id || resume["resume_automatic"] != true || resume["resume_delegated"] != true ||
+			resume["client_msg_id"] != a2aDeliveryID(m.ID) || prompts.RelayMessageID(prompt) != a2aDeliveryID(m.ID) ||
+			!strings.HasSuffix(prompt, "\n\n"+text) {
+			t.Fatalf("%s: resume %+v", cause, resume)
+		}
+	}
+	if sends := h.sends(); len(sends) != 0 {
+		t.Fatalf("an ended session was sent to instead of resumed: %+v", sends)
+	}
+}
+
+// A session the owner stopped stays stopped: a2a_send refuses it at once, says what to do instead, and lists it no
+// more; a stop cause this build does not know may be the owner's and is treated as one.
+func TestA2ASendLeavesASessionTheOwnerStoppedAlone(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	for _, cause := range []proto.StopCause{proto.StopUser, "a_cause_from_a_later_node"} {
+		h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+			x.Status, x.Capabilities = proto.StatusOffline, &proto.SessionCapabilities{StopCause: cause}
+		})
+		text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "text": "Continue."})
+		if !failed || text != errA2AOwnStop.Error() {
+			t.Fatalf("%s: a2a_send answered %q", cause, text)
+		}
+		if listed, _ := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{}); strings.Contains(listed, to.Session) {
+			t.Fatalf("%s: a2a_sessions lists it: %s", cause, listed)
+		}
+	}
+	if len(h.sends()) != 0 || len(h.resumedWith()) != 0 {
+		t.Fatalf("sends %+v, resumes %+v", h.sends(), h.resumedWith())
+	}
+}
+
+// A refusal that says nothing arrived (a harness that takes input only between turns, a computer that is away) keeps
+// the message waiting with the reason; it is tried again with growing pauses and arrives once the target takes it.
+// Waiting longer than a day fails it, and the sender is told.
+func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendErr, h.delivered = a2aRefused("busy until its turn ends"), "none"
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ping."})
+	if out.Delivery != "waiting" || !strings.Contains(out.Note, "busy until its turn ends") {
+		t.Fatalf("a refused send answered %+v", out)
+	}
+	m := a2aStored(t, s, st, from, to, "Ping.")
+	if m.State != a2aQueued || m.Tries != 1 {
+		t.Fatalf("refused message %+v", m)
+	}
+	h.mu.Lock()
+	h.sendErr, h.offline[to.Machine] = nil, true
+	h.mu.Unlock()
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aQueued || !strings.Contains(m.Why, "computer is offline") || len(h.sends()) != 1 {
+		t.Fatalf("while its computer is away: %+v, sends %d", m, len(h.sends()))
+	}
+	h.mu.Lock()
+	h.offline[to.Machine] = false
+	h.mu.Unlock()
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aDelivered || len(h.sends()) != 2 || a2aBounceOf(t, st, m.ID) != nil {
+		t.Fatalf("once it takes it: %+v, sends %d", m, len(h.sends()))
+	}
+
+	h.mu.Lock()
+	h.offline[to.Machine] = true
+	h.mu.Unlock()
+	late := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Still there?"})
+	if late.Delivery != "waiting" {
+		t.Fatalf("to an offline computer: %+v", late)
+	}
+	m = a2aStored(t, s, st, from, to, "Still there?")
+	h.clock.now = h.clock.now.Add(a2aWaitFor + time.Minute)
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aFailed || !strings.Contains(m.Why, "waited a day") || a2aBounceOf(t, st, m.ID) == nil {
+		t.Fatalf("after a day: %+v", m)
+	}
+}
+
+// A send whose outcome the node could not tell is settled by its echo in the target's conversation: the node's echo
+// ledger or the delivery id in a recent item. Without one ten minutes later it fails, and the sender is told to send
+// it again if no answer comes.
+func TestA2AUnknownOutcomeIsSettledByItsEcho(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendErr = errors.New("connection reset")
+	for i, settle := range []func(id string){
+		func(id string) { h.mu.Lock(); h.echoes[id] = true; h.mu.Unlock() },
+		func(id string) {
+			h.setItems(proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: id, Text: "…"})
+		},
+		func(string) { h.clock.now = h.clock.now.Add(a2aConfirmFor + time.Minute) },
+	} {
+		text := fmt.Sprintf("Message %d.", i)
+		if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": text}); out.Delivery != "delivering" {
+			t.Fatalf("%d: %+v", i, out)
+		}
+		m := a2aStored(t, s, st, from, to, text)
+		if m.State != a2aUncertain {
+			t.Fatalf("%d: %+v", i, m)
+		}
+		settle(a2aDeliveryID(m.ID))
+		if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+			t.Fatal(err)
+		}
+		m = a2aReload(t, st, m.ID)
+		want := a2aDelivered
+		if i == 2 {
+			want = a2aFailed
+		}
+		if m.State != want || (want == a2aFailed) != (a2aBounceOf(t, st, m.ID) != nil) {
+			t.Fatalf("%d: %+v", i, m)
+		}
+	}
+}
+
+// A message that cannot be delivered any more fails with the reason and Persona tells its sender, once, so that it does
+// not wait for an answer; that notice reaches the sender like any message and is never bounced itself.
+func TestA2AUndeliverableMessageIsBouncedToItsSenderOnce(t *testing.T) {
+	t.Parallel()
+	s, h, st, cfg, from, to := a2aFixture(t)
+	m, _, err := s.a2aPost(t.Context(), st, from, to, "Ship it.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.deleted = to
+	for range 2 {
+		if err := s.process(t.Context(), st, cfg, m); err != nil && !errors.Is(err, errA2AConflict) {
+			t.Fatal(err)
+		}
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aFailed || !strings.Contains(m.Why, "deleted or archived") {
+		t.Fatalf("message to a deleted session: %+v", m)
+	}
+	bounce := a2aBounceOf(t, st, m.ID)
+	if bounce == nil || !bounce.Notice || bounce.target() != from.Ref || bounce.source() != (Ref{}) {
+		t.Fatalf("bounce %+v", bounce)
+	}
+	if err := s.ProcessMessage(t.Context(), bounce.ID); err != nil {
+		t.Fatal(err)
+	}
+	sends := h.sends()
+	if len(sends) != 1 || sends[0]["session_id"] != from.Ref.Session {
+		t.Fatalf("the notice went to %+v", sends)
+	}
+	text, _ := sends[0]["text"].(string)
+	source, _ := sends[0]["message_source"].(map[string]any)
+	if !strings.Contains(text, "was not delivered: that session was deleted or archived.") || !strings.Contains(text, "\n\nShip it.") ||
+		strings.Contains(text, "persona-envelope") || source["title"] != "Persona" {
+		t.Fatalf("notice %q from %+v", text, source)
+	}
+	// The sender is gone too: its notice fails without another.
+	h.deleted = from.Ref
+	n, _, _ := s.a2aPost(t.Context(), st, Caller{Ref: to, Owner: noticeOwner}, from.Ref, "A second notice.")
+	if err := s.ProcessMessage(t.Context(), n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n = a2aReload(t, st, n.ID); n.State != a2aFailed || a2aBounceOf(t, st, n.ID) != nil {
+		t.Fatalf("a failed notice: %+v", n)
+	}
+}
+
+// The same text to the same session within ten minutes is one message: a retry gets the first one's state and is not
+// delivered twice. Another text, or the same text later, is a new message.
+func TestA2ASendRetryWithinTenMinutesIsSentOnce(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	send := map[string]any{"session_id": to.Session, "text": "Run the suite."}
+	first := a2aSendOK(t, s, from.Ref, send)
+	retry := a2aSendOK(t, s, from.Ref, send)
+	if retry.Delivery != "delivered" || first.InputID == "" || retry.InputID != first.InputID ||
+		!strings.Contains(retry.Note, "it was not sent again") || len(h.sends()) != 1 {
+		t.Fatalf("retry %+v, sends %d", retry, len(h.sends()))
+	}
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Run the other suite."})
+	h.clock.now = h.clock.now.Add(a2aRetryWindow + time.Minute)
+	if later := a2aSendOK(t, s, from.Ref, send); later.Note != "" || len(h.sends()) != 3 {
+		t.Fatalf("later %+v, sends %d", later, len(h.sends()))
+	}
+}
+
+// A session is named by its session_id alone when one computer lists it; an id two computers list needs machine_id,
+// and the refusal says so; an id nobody lists is not found.
+func TestA2AFindsThePeersComputerFromItsSessionID(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Hello."}); out.Ref != to {
+		t.Fatalf("resolved %+v", out.Ref)
+	}
+	h.mu.Lock()
+	h.sessions["mac"] = append(h.sessions["mac"], proto.Session{SessionID: to.Session, Status: proto.StatusIdle, Agent: "claude",
+		Capabilities: &proto.SessionCapabilities{Send: true}})
+	h.mu.Unlock()
+	text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "text": "Hello again."})
+	if !failed || !strings.Contains(text, "is on more than one computer (mac, box): give machine_id") {
+		t.Fatalf("an id two computers list: %q", text)
+	}
+	if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "machine_id": "mac", "text": "Hello again."}); out.Ref != (Ref{"mac", to.Session}) {
+		t.Fatalf("with machine_id: %+v", out)
+	}
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_read", map[string]any{"session_id": "nobody-0001"}); !failed || text != errA2ANotFound.Error() {
+		t.Fatalf("an id nobody lists: %q", text)
+	}
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": from.Ref.Session, "text": "Me?"}); !failed ||
+		!strings.Contains(text, "your own session") {
+		t.Fatalf("to itself: %q", text)
+	}
+}
+
+// The peer tools take only their own fields: the task fields of the old contract are refused by name, and a2a_get is
+// no tool.
+func TestA2AToolsTakeOnlyTheirPeerFields(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	for _, c := range []struct {
+		tool  string
+		field string
+	}{
+		{"a2a_send", "task_id"}, {"a2a_send", "message_id"}, {"a2a_send", "state"}, {"a2a_send", "context_id"}, {"a2a_send", "wake"},
+		{"a2a_create", "message_id"}, {"a2a_create", "readonly"}, {"a2a_create", "wake"},
+		{"a2a_read", "task_id"}, {"a2a_sessions", "before"},
+	} {
+		args := map[string]any{"session_id": to.Session, "text": "x", "prompt": "x", c.field: "x"}
+		switch c.tool {
+		case "a2a_read":
+			args = map[string]any{"session_id": to.Session, c.field: "x"}
+		case "a2a_sessions":
+			args = map[string]any{c.field: "x"}
+		case "a2a_create":
+			delete(args, "session_id")
+			delete(args, "text")
+		case "a2a_send":
+			delete(args, "prompt")
+		}
+		if text, failed := a2aTool(t, s, from.Ref, c.tool, args); !failed || !strings.Contains(text, `unknown field "`+c.field+`"`) {
+			t.Errorf("%s with %s: %q", c.tool, c.field, text)
+		}
+	}
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_get", map[string]any{}); !failed || !strings.Contains(text, "no A2A tool is called a2a_get") {
+		t.Errorf("a2a_get: %q", text)
+	}
+	if len(h.sends()) != 0 || len(h.started()) != 0 {
+		t.Fatalf("a refused call reached a node")
+	}
+}
+
+// a2aCreated reads what a2a_create answered, running the launch the way the delivery worker does.
+func a2aCreateOK(t *testing.T, s *Domain, h *a2aTestHub, st *testStore, from Caller, args map[string]any) a2aCreated {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	raw, _ := json.Marshal(args)
+	before, err := st.A2AStarts(ctx, from.Owner, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan proto.ToolResult, 1)
+	go func() { result <- s.Tool(ctx, from.Ref, "a2a_create", raw) }()
+	id := ""
+	st.waitForUpdate(t, "the stored start", func() bool {
+		rows, _ := st.A2AStarts(ctx, from.Owner, time.Time{})
+		if len(rows) > len(before) {
+			id = rows[0].ID
+		}
+		return id != ""
+	})
+	if err := s.ProcessMessage(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	st.waitForUpdate(t, "the start's outcome", func() bool { return !a2aReload(t, st, id).Start.Pending })
+	h.clock.ticks <- h.clock.Now()
+	res := <-result
+	var out a2aCreated
+	if res.IsError || json.Unmarshal([]byte(resultText(res)), &out) != nil {
+		t.Fatalf("a2a_create: %s", resultText(res))
+	}
+	return out
+}
+
+// a2a_create with only a prompt starts a peer on the caller's computer, in its working directory, with the prompt as
+// its first message in the peer envelope that names the caller; it answers with the new session to message.
+func TestA2ACreateStartsAPeerWhereTheCallerWorks(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, _ := a2aFixture(t)
+	out := a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Review the parser; send me the findings when done.", "launcher": "codex"})
+	starts := h.started()
+	if len(starts) != 1 {
+		t.Fatalf("starts %+v", starts)
+	}
+	start := starts[0]
+	prompt, _ := start["prompt"].(string)
+	if start["cwd"] != "/code/project" || start["launcher"] != "codex" || start["session_id"] != out.Session || start["permission_mode"] != nil ||
+		!strings.Contains(prompt, `with a2a_send (session_id "caller-0001")`) || !strings.HasSuffix(prompt, "\n\nReview the parser; send me the findings when done.") ||
+		prompts.RelayMessageID(prompt) != start["client_msg_id"] || out.InputID != start["client_msg_id"] {
+		t.Fatalf("start %+v", start)
+	}
+	if out.Machine != "mac" || out.Session == "" || out.Title != "Started" || out.Launcher != "codex" || out.Note != "" {
+		t.Fatalf("a2a_create answered %+v", out)
+	}
+	// The same start again is the one already made.
+	again, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{"prompt": "Review the parser; send me the findings when done.", "launcher": "codex"})
+	var retried a2aCreated
+	if failed || json.Unmarshal([]byte(again), &retried) != nil || retried != out || len(h.started()) != 1 {
+		t.Fatalf("retry %q, starts %d", again, len(h.started()))
+	}
+}
+
+func TestA2ACreatePassesTheCallingAgentsRunToTheNode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ launcher, agent, model, effort string }{
+		{"codex-custom", "codex", "custom-example-model", "xhigh"},
+		{"codex", "codex", "codex-example-model", "ultra"},
+		{"agy", "agy", "agy-example-model", "high"},
+	} {
+		t.Run(tc.launcher, func(t *testing.T) {
+			s, h, st, _, from, _ := a2aFixture(t)
+			h.setSession(from.Ref.Machine, from.Ref.Session, func(row *proto.Session) {
+				row.Agent, row.Launcher, row.Effort = tc.agent, tc.launcher, tc.effort
+				row.Model, row.RequestedModel = "gateway/reported-model", &tc.model
+			})
+			a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Review the parser."})
+			starts := h.started()
+			if len(starts) != 1 || starts[0]["launcher"] != tc.launcher ||
+				starts[0]["model"] != tc.model || starts[0]["effort"] != tc.effort {
+				t.Fatalf("node starts = %+v", starts)
+			}
+		})
+	}
+}
+
+// Main speaks for the owner: a launcher it names is the owner's to have. The start keeps that Main made it, as another
+// session can be Main by the time it goes. A launcher that an Agent names, and one that nobody named, open nothing.
+func TestAStartKeepsThatMainNamedItsLauncher(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, launcher string
+		main, want     bool
+	}{
+		{"Main names one", "codex-relay", true, true},
+		{"Main names none", "", true, false},
+		{"an Agent names one", "codex-relay", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h, st, cfg, from, _ := a2aFixture(t)
+			if tc.main {
+				h.main = from.Ref
+			}
+			raw, _ := json.Marshal(map[string]any{"prompt": "Review the parser.", "launcher": tc.launcher, "model": "relay-large"})
+			m, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.main = Ref{} // Main is handed over before the start goes
+			if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.named) != 1 || h.named[0].Launcher != tc.want || !h.named[0].Model {
+				t.Fatalf("the start said %+v, want the launcher named: %v", h.named, tc.want)
+			}
+		})
+	}
+}
+
+func TestPeerRunOverridesStayWithTheirLauncher(t *testing.T) {
+	t.Parallel()
+	caller := proto.Session{SessionID: "caller", Launcher: "codex-custom", Model: "custom-model", Effort: "xhigh"}
+	for _, tc := range []struct{ pick, tier, want Run }{
+		{Run{Model: "other"}, Run{}, Run{Launcher: "codex-custom", Model: "other", Effort: "xhigh"}},
+		{Run{Launcher: "codex"}, Run{}, Run{Launcher: "codex"}},
+		{Run{}, Run{Launcher: "agy", Model: "review", Effort: "low"}, Run{Launcher: "agy", Model: "review", Effort: "low"}},
+	} {
+		if got, err := ResolveRun(tc.pick, tc.tier, caller); err != nil || got != tc.want {
+			t.Errorf("pick %+v and tier %+v produced %+v, %v; want %+v", tc.pick, tc.tier, got, err, tc.want)
+		}
+	}
+	caller.OffLauncher = true
+	if _, err := ResolveRun(Run{}, Run{}, caller); err == nil {
+		t.Fatal("an unmanaged launcher became the default")
+	}
+}
+
+// On another computer a2a_create needs the working directory there; it never guesses one.
+func TestA2ACreateNeedsAWorkingDirectoryOnAnotherComputer(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, _ := a2aFixture(t)
+	text, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{"prompt": "Build it.", "machine_id": "box"})
+	if !failed || !strings.Contains(text, "give cwd, the working directory on box") || len(h.started()) != 0 {
+		t.Fatalf("a2a_create on box without cwd: %q", text)
+	}
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{"prompt": "Build it.", "machine_id": "nowhere"}); !failed ||
+		!strings.Contains(text, "nowhere is not a computer you can start Agents on") {
+		t.Fatalf("an unknown computer: %q", text)
+	}
+}
+
+// A start the node refused answers a2a_create with why, and the caller, which saw it, gets no notice besides. A start
+// whose outcome stayed unknown is settled by the worker once its time is up, and then the caller is told.
+func TestA2ACreateSaysWhyAnAgentDidNotStart(t *testing.T) {
+	t.Parallel()
+	s, h, st, cfg, from, _ := a2aFixture(t)
+	h.startErr = errors.New("no launcher is called vim")
+	raw, _ := json.Marshal(map[string]any{"prompt": "Edit it.", "launcher": "vim"})
+	m, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.waitForUpdate(t, "the refused start", func() bool { return a2aReload(t, st, m.ID).settled() })
+	h.clock.ticks <- h.clock.Now()
+	if _, err := s.a2aCreateResult(t.Context(), st, a2aReload(t, st, m.ID)); err == nil ||
+		err.Error() != "The Agent did not start: no launcher is called vim" || a2aBounceOf(t, st, m.ID) != nil {
+		t.Fatalf("refused start: %v", err)
+	}
+
+	h.startErr = nil
+	h.startedSessionID = "never-listed"
+	raw, _ = json.Marshal(map[string]any{"prompt": "Edit the other one.", "launcher": "codex"})
+	unknown, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.State, unknown.Attempted = a2aSending, h.clock.Now()
+	if err := s.save(t.Context(), st, unknown, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.now = h.clock.now.Add(s.startTimeout() + 2*time.Minute)
+	if err := s.ProcessMessage(t.Context(), unknown.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, unknown.ID); got.State != a2aFailed || got.Why != "Persona could not confirm the Agent started." ||
+		a2aBounceOf(t, st, unknown.ID) == nil {
+		t.Fatalf("an unknown start: %+v", got)
+	}
+}
+
+// An Antigravity start reserves the native session id its host will use, and a2a_create answers with it.
+func TestA2ACreateReservesTheNativeAntigravitySessionID(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, _ := a2aFixture(t)
+	out := a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Look at the UI.", "launcher": "agy"})
+	starts := h.started()
+	if len(starts) != 1 || !strings.HasPrefix(out.Session, "agy-session-") || starts[0]["session_id"] != out.Session {
+		t.Fatalf("agy start %+v answered %+v", starts, out)
+	}
+}
+
+// a2a_sessions lists the peers a message can reach: running sessions and those that ended without the owner's Stop,
+// never the caller itself.
+func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	h.mu.Lock()
+	h.sessions[to.Machine] = append(h.sessions[to.Machine],
+		proto.Session{SessionID: "wrapped-0001", Status: proto.StatusWorking, Agent: "claude", Launcher: "wrapped"},
+		proto.Session{SessionID: "ended-0001", Status: proto.StatusOffline, Agent: "claude", UpdatedAt: h.clock.now,
+			Capabilities: &proto.SessionCapabilities{StopCause: proto.StopIdle}},
+		proto.Session{SessionID: "stopped-0001", Status: proto.StatusOffline, Agent: "claude", UpdatedAt: h.clock.now,
+			Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}})
+	h.mu.Unlock()
+	text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{})
+	if failed || !strings.Contains(text, to.Session) || !strings.Contains(text, "ended-0001") || strings.Contains(text, "stopped-0001") ||
+		strings.Contains(text, from.Ref.Session) || !strings.Contains(text, `"title":"Builder"`) || !strings.Contains(text, `"status":"working","launcher":"wrapped"`) {
+		t.Fatalf("a2a_sessions: %s", text)
+	}
+}
+
+// When the call's own attempt and the worker take up one message at once, only one of them sends it.
+func TestA2AConcurrentAttemptsSendAMessageOnce(t *testing.T) {
+	t.Parallel()
+	s, h, st, cfg, from, to := a2aFixture(t)
+	m, _, err := s.a2aPost(t.Context(), st, from, to, "Once.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := s.process(t.Context(), st, cfg, a2aReload(t, st, m.ID)); err != nil && !errors.Is(err, errA2AConflict) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if sends := h.sends(); len(sends) != 1 || a2aReload(t, st, m.ID).State != a2aDelivered {
+		t.Fatalf("sends %+v", sends)
+	}
+}
+
+// A standby manager (or A2A turned off) offers no A2A, and a refusal of the owner's policy stops a send before
+// anything is stored or sent.
+func TestA2AIsOffOnStandbyAndKeepsTheOwnersPolicy(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	h.sendRefusal = errors.New("the owner's policy refuses it")
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "text": "Hi."}); !failed ||
+		text != "the owner's policy refuses it" {
+		t.Fatalf("a refused send: %q", text)
+	}
+	h.cfg = assistantwire.A2AConfig{Disabled: true}
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{}); !failed || text != errA2AUnavailable.Error() {
+		t.Fatalf("on standby: %q", text)
+	}
+	if s.Discoverable(t.Context(), from.Ref) || len(h.sends()) != 0 {
+		t.Fatal("A2A is still offered on standby")
+	}
+}
+
+// The store keeps one message per request key and saves only over the revision it was read at.
+func TestA2AStoreKeepsOneMessagePerKeyAndRevision(t *testing.T) {
+	t.Parallel()
+	_, _, st, _, from, to := a2aFixture(t)
+	ctx := t.Context()
+	row := db.A2ARow{ID: "m-1", Owner: from.Owner, Request: "fp-1", TargetMachine: to.Machine, TargetSession: to.Session,
+		SourceMachine: from.Ref.Machine, SourceSession: from.Ref.Session, State: a2aQueued, Body: json.RawMessage(`{"text":"x"}`)}
+	first, err := st.A2ACreate(ctx, row)
+	if err != nil || first == nil || first.ID != "m-1" {
+		t.Fatalf("create: %+v, %v", first, err)
+	}
+	row.ID = "m-2"
+	if again, err := st.A2ACreate(ctx, row); err != nil || again.ID != "m-1" {
+		t.Fatalf("same key: %+v, %v", again, err)
+	}
+	claimed, err := st.A2AClaim(ctx, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != "m-1" {
+		t.Fatalf("claim: %+v, %v", claimed, err)
+	}
+	stale := *first
+	first.State = a2aDelivered
+	if ok, err := st.A2AUpdate(ctx, *first, nil); !ok || err != nil {
+		t.Fatalf("update: %v, %v", ok, err)
+	}
+	if ok, err := st.A2AUpdate(ctx, stale, nil); ok || err != nil {
+		t.Fatalf("a stale update was saved: %v, %v", ok, err)
+	}
+	if claimed, _ := st.A2AClaim(ctx, 10); len(claimed) != 0 {
+		t.Fatalf("a settled message was claimed: %+v", claimed)
+	}
+}
+
+// A send that meets a session ending as it ran is looked at again at once and resumes the session. A resume the node
+// refuses for good fails the message at once, and its sender is told: the owner's Stop the node confirms, or a session
+// its runtime cannot resume. A resume refused for now (resume_not_allowed) waits, and an owner's Stop the row shows
+// by the next look fails it then.
+func TestA2ARefusalsOfSendAndResumeReachTheirOutcome(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendErr, h.delivered = &rpc.Error{Code: proto.CodeAgentStopped, Message: "the agent stopped"}, "none"
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ending race."})
+	m := a2aStored(t, s, st, from, to, "Ending race.")
+	if out.Delivery != "waiting" || m.State != a2aQueued || m.Tries != 1 || !strings.Contains(m.Why, "ended as the message went") {
+		t.Fatalf("a send that met the session's end: %+v, %+v", out, m)
+	}
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+		x.Status, x.Capabilities = proto.StatusOffline, &proto.SessionCapabilities{StopCause: proto.StopIdle}
+	})
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-h.resumed
+	st.waitForUpdate(t, "the resume after the race", func() bool { return a2aReload(t, st, m.ID).State == a2aDelivered })
+
+	for _, c := range []struct {
+		code, why string
+	}{
+		{proto.CodeAgentStopped, errA2AOwnStop.Error()},
+		{"runtime_session", "that session cannot be resumed"},
+		{"not_found", "that session cannot be resumed"},
+	} {
+		h.resumeErr = &rpc.Error{Code: c.code, Message: "refused: " + c.code}
+		text := "Wake up, " + c.code + "."
+		a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": text})
+		<-h.resumed
+		resumes := h.resumedWith()
+		m := a2aReload(t, st, a2aMessageID(t, resumes[len(resumes)-1]))
+		st.waitForUpdate(t, "the refused resume's notice", func() bool { return a2aBounceOf(t, st, m.ID) != nil })
+		if m = a2aReload(t, st, m.ID); m.State != a2aFailed || !strings.HasPrefix(m.Why, c.why) {
+			t.Fatalf("%s: %+v", c.code, m)
+		}
+	}
+
+	h.resumeErr = &rpc.Error{Code: "resume_not_allowed", Message: "A start of this session began a moment ago; resume it again later."}
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Wake up again."})
+	<-h.resumed
+	resumes := h.resumedWith()
+	m = a2aReload(t, st, a2aMessageID(t, resumes[len(resumes)-1]))
+	st.waitForUpdate(t, "the parked resume", func() bool { return a2aReload(t, st, m.ID).State == a2aQueued })
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) { x.Capabilities.StopCause = proto.StopUser })
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aFailed || m.Why != errA2AOwnStop.Error() || a2aBounceOf(t, st, m.ID) == nil {
+		t.Fatalf("an owner's Stop seen on the next look: %+v", m)
+	}
+}
+
+// A session that ended for a cause only a delegated resume takes (its own end, /exit) is reached only when its node
+// says it takes one; otherwise a2a_send says to ask the user, and nothing is sent.
+func TestA2ASendResumesOnlyWhatTheNodeCanResume(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+		x.Status, x.Capabilities = proto.StatusOffline, &proto.SessionCapabilities{StopCause: proto.StopExit}
+	})
+	if text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "text": "Back?"}); !failed || text != errA2ANoResume.Error() {
+		t.Fatalf("a node that takes no delegated resume: %q", text)
+	}
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) { x.Capabilities.DelegatedResume = true })
+	if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Back?"}); out.Delivery != "delivering" {
+		t.Fatalf("a node that takes one: %+v", out)
+	}
+	<-h.resumed
+}
+
+type refusalTestClock struct{ Clock }
+
+func (refusalTestClock) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithCancel(ctx)
+}
+
+// A refusal stops being tried at its limit: a send refused for good (a session that takes no messages from Agents)
+// fails at once, a resume refused a2aResumeRefusals times running fails, and any refusal fails a message a day old;
+// each time the sender is told.
+func TestA2ARefusalsStopAtTheirLimit(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	// Refusal counts and message age use the fixture clock. Wall-clock
+	// SQLite delays must not expire a resume receipt in this test.
+	s.clock = refusalTestClock{h.clock}
+	h.sendErr, h.delivered = &rpc.Error{Code: "read_only", Message: "this pane was opened by hand"}, "none"
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Read only?"})
+	sends := h.sends()
+	m := a2aReload(t, st, a2aMessageID(t, sends[len(sends)-1]))
+	if out.Delivery != "failed" || m.State != a2aFailed || !strings.Contains(m.Why, "does not take messages from Agents") || a2aBounceOf(t, st, m.ID) == nil {
+		t.Fatalf("a send refused for good: %+v, %+v", out, m)
+	}
+
+	h.sendErr = nil
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+		x.Status, x.Capabilities = proto.StatusOffline, &proto.SessionCapabilities{StopCause: proto.StopIdle}
+	})
+	h.resumeErr = &rpc.Error{Code: "resume_not_allowed", Message: "not now"}
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Resume me eventually."})
+	for i := 0; ; i++ {
+		<-h.resumed
+		resumes := h.resumedWith()
+		id := a2aMessageID(t, resumes[len(resumes)-1])
+		st.waitForUpdate(t, "the refused resume", func() bool { m = a2aReload(t, st, id); return m.Tries == i+1 })
+		if m.State == a2aFailed {
+			st.waitForUpdate(t, "its notice", func() bool { return a2aBounceOf(t, st, m.ID) != nil })
+			if i+1 != a2aResumeRefusals || !strings.Contains(m.Why, "keeps refusing") {
+				t.Fatalf("after %d refusals: %+v", i+1, m)
+			}
+			break
+		}
+		if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+		x.Status, x.Capabilities = proto.StatusIdle, &proto.SessionCapabilities{Send: true, Read: true}
+	})
+	h.sendErr = a2aRefused("busy")
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Busy for long?"})
+	sends = h.sends()
+	m = a2aReload(t, st, a2aMessageID(t, sends[len(sends)-1]))
+	h.clock.now = h.clock.now.Add(a2aWaitFor + time.Hour)
+	if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m = a2aReload(t, st, m.ID); m.State != a2aFailed || !strings.Contains(m.Why, "for a day") || a2aBounceOf(t, st, m.ID) == nil {
+		t.Fatalf("a send refused for a day: %+v", m)
+	}
+}
+
+// One sender's messages to a session arrive in the order sent: a later one waits while an earlier one is on its way.
+func TestA2AMessagesFromOneSenderKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendErr, h.delivered = a2aRefused("busy"), "none"
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Do X."})
+	first := a2aReload(t, st, a2aMessageID(t, h.sends()[0]))
+	h.sendErr = nil
+	later := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Actually, do not do X."})
+	if later.Delivery != "waiting" || !strings.Contains(later.Note, "earlier message") || len(h.sends()) != 1 {
+		t.Fatalf("the later message: %+v, sends %d", later, len(h.sends()))
+	}
+	if err := s.ProcessMessage(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := a2aStored(t, s, st, from, to, "Actually, do not do X.")
+	if err := s.ProcessMessage(t.Context(), second.ID); err != nil {
+		t.Fatal(err)
+	}
+	sends := h.sends()
+	if len(sends) != 3 || !strings.HasSuffix(sends[1]["text"].(string), "\n\nDo X.") ||
+		!strings.HasSuffix(sends[2]["text"].(string), "\n\nActually, do not do X.") {
+		t.Fatalf("order of delivery: %+v", sends)
+	}
+}
+
+// A message that failed gives up its place: the same text sent again is a new message, delivered once it can be.
+func TestA2ASendingAgainAfterAFailureIsANewMessage(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.setSession(to.Machine, to.Session, func(x *proto.Session) {
+		x.Status, x.Capabilities = proto.StatusOffline, &proto.SessionCapabilities{StopCause: proto.StopIdle}
+	})
+	h.resumeErr = &rpc.Error{Code: proto.CodeAgentStopped, Message: "stopped"}
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Again?"})
+	<-h.resumed
+	failed := a2aMessageID(t, h.resumedWith()[0])
+	st.waitForUpdate(t, "the failure", func() bool { return a2aReload(t, st, failed).settled() })
+	h.resumeErr = nil
+	if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Again?"}); out.Delivery != "delivering" || out.Note != "" {
+		t.Fatalf("sent again after the failure: %+v", out)
+	}
+	<-h.resumed
+	if again := a2aMessageID(t, h.resumedWith()[1]); again == failed {
+		t.Fatal("the failed message was reused")
+	}
+}
+
+// A start whose caller stopped waiting reaches it as a notice when it fails; a caller still waiting reads the failure
+// in its answer and gets no notice.
+func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
+	t.Parallel()
+	s, h, st, cfg, from, _ := a2aFixture(t)
+	raw, _ := json.Marshal(map[string]any{"prompt": "Start slowly.", "launcher": "codex"})
+	m, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = s.a2aDetach(t.Context(), st, m)
+	if !m.Start.Detached {
+		t.Fatalf("not detached: %+v", m.Start)
+	}
+	if err := s.a2aLaunched(t.Context(), st, m, proto.Session{}, true, "the launcher crashed", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, m.ID); got.State != a2aFailed || a2aBounceOf(t, st, m.ID) == nil {
+		t.Fatalf("a detached start that failed: %+v", got)
+	}
+	_ = h
+}
+
+func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{db.HeldDelivered, db.HeldFailed, db.HeldCancelled} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			s, h, st, _, from, to := a2aFixture(t)
+			ctx := t.Context()
+			h.sendOutcome = func(ctx context.Context, raw json.RawMessage, out any) error {
+				var p struct {
+					ID string `json:"client_msg_id"`
+				}
+				_ = json.Unmarshal(raw, &p)
+				_, _, err := st.HoldOperation(ctx, db.HeldOperation{Kind: db.HeldKindMessage,
+					OpID: p.ID, MachineID: to.Machine, SessionID: to.Session, Call: raw})
+				if err != nil {
+					return err
+				}
+				return fakeResult(out, map[string]bool{"held_for_interaction": true})
+			}
+			const text = "Example request after the owner answers."
+			send := func(text string) a2aSent {
+				return a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": text})
+			}
+			first, second := send(text), send("Next input")
+			if first.Delivery != "waiting" || second.Delivery != "waiting" {
+				t.Fatalf("durable queue receipts: %+v, %+v", first, second)
+			}
+			a := strings.TrimPrefix(first.InputID, proto.A2ADeliveryPrefix)
+			b := strings.TrimPrefix(second.InputID, proto.A2ADeliveryPrefix)
+			if err := s.ProcessMessage(ctx, a); err != nil || len(h.sends()) != 2 {
+				t.Fatalf("pending receipt caused a resend: %v, sends=%d", err, len(h.sends()))
+			}
+			ops, err := st.HeldOperations(ctx, db.HeldKindMessage)
+			if err != nil || len(ops) != 2 || ops[0].OpID != first.InputID || ops[1].OpID != second.InputID {
+				t.Fatalf("outbox order: %+v, %v", ops, err)
+			}
+
+			settle := func(op db.HeldOperation, state string) {
+				t.Helper()
+				if state == db.HeldCancelled {
+					if ok, err := st.DeleteHeldOperation(ctx, op.Seq); err != nil || !ok {
+						t.Fatalf("discard: %v, %v", ok, err)
+					}
+					return
+				}
+				claimed, ok, err := st.ClaimHeldOperation(ctx, op.Seq, time.Now())
+				if err != nil || !ok {
+					t.Fatalf("claim: %v, %v", ok, err)
+				}
+				if state == db.HeldFailed {
+					ok, err = st.SettleHeldTry(ctx, op.Seq, claimed.Attempts, db.HeldFailed, db.HeldRefused, "The target refused the input")
+				} else {
+					ok, err = st.DeleteHeldTry(ctx, op.Seq, claimed.Attempts)
+				}
+				if err != nil || !ok {
+					t.Fatalf("settle: %v, %v", ok, err)
+				}
+			}
+			settle(ops[0], state)
+			settle(ops[1], db.HeldDelivered)
+			for _, id := range []string{a, b, a} {
+				if err := s.ProcessMessage(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := a2aReload(t, st, a)
+			if state == db.HeldDelivered {
+				if got.State != a2aDelivered || got.Why != "" || a2aBounceOf(t, st, a) != nil {
+					t.Fatalf("delivery without native echo failed to settle: %+v", got)
+				}
+			} else if got.State != a2aFailed || got.Why == "" || a2aBounceOf(t, st, a) == nil {
+				t.Fatalf("outbox %s did not fail with a reason: %+v", state, got)
+			}
+			if actual := a2aReload(t, st, b); actual.State != a2aDelivered || len(h.sends()) != 2 {
+				t.Fatalf("second input or duplicate delivery: %+v, sends=%d", actual, len(h.sends()))
+			}
+			if state != db.HeldDelivered {
+				retried := send(text)
+				if retried.Delivery != "waiting" || retried.InputID == first.InputID || len(h.sends()) != 3 {
+					t.Fatalf("explicit retry failed to get a new input: %+v", retried)
+				}
+			}
+		})
+	}
+}
+
+func TestA2ASendReportsDesktopEvidenceWithoutClaimingDelivery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		input            proto.InputReceipt
+		code, want, note string
+	}{
+		{"accepted", proto.InputReceipt{State: proto.InputAccepted}, "", proto.InputAccepted, "accepted"},
+		{"visible", proto.InputReceipt{State: proto.InputVisible}, "", proto.InputVisible, "appeared"},
+		{"held", proto.InputReceipt{State: proto.InputHeld, Reason: proto.InputReasonBypass}, "peer_held", proto.InputHeld, "Bypass permissions"},
+		{"expired", proto.InputReceipt{State: proto.InputExpired}, "peer_expired", proto.InputExpired, "expired"},
+		{"unconfirmed", proto.InputReceipt{State: proto.InputUnconfirmed}, "peer_unconfirmed", proto.InputUnconfirmed, "could not confirm"},
+		{"legacy hold", proto.InputReceipt{}, "peer_held", proto.InputUnconfirmed, "could not confirm"},
+		{"legacy transport success", proto.InputReceipt{}, "", proto.InputUnconfirmed, "could not confirm"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, h, _, _, from, to := a2aFixture(t)
+			h.setSession(to.Machine, to.Session, func(row *proto.Session) { row.SourceKind = proto.SourceClaudeDesktop })
+			h.sendOutcome = func(_ context.Context, _ json.RawMessage, out any) error {
+				if tc.code == "" {
+					return fakeResult(out, a2aDeliveryReceipt{Input: tc.input})
+				}
+				data, _ := json.Marshal(map[string]any{"delivered": "unknown", "input_receipt": tc.input})
+				return &rpc.Error{Code: tc.code, Data: data}
+			}
+			out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Check the results."})
+			if out.Delivery != tc.want || out.InputID == "" || !strings.Contains(out.Note, tc.note) {
+				t.Fatalf("receipt %+v; want %q containing %q", out, tc.want, tc.note)
+			}
+			if tc.want == proto.InputHeld && out.Reason != proto.InputReasonBypass {
+				t.Fatalf("hold reason lost: %+v", out)
+			}
+		})
+	}
+}
+
+func TestA2ADesktopReceiptUsesExactRelayAfterAmbiguousWrite(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.setSession(to.Machine, to.Session, func(row *proto.Session) { row.SourceKind = proto.SourceClaudeDesktop })
+	h.sendErr = &rpc.Error{Code: "peer_unconfirmed", Data: json.RawMessage(`{"delivered":"unknown"}`)}
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Check the results."})
+	h.echoes[out.InputID] = true
+	h.items = []proto.Item{{Role: "user", ClientMsgID: out.InputID, Text: "Check the results on Tuesday."}}
+	id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+	if err := s.ProcessMessage(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, id).Input.State; got != proto.InputUnconfirmed {
+		t.Fatalf("legacy fuzzy echo promoted receipt to %s", got)
+	}
+	h.items[0].Text = prompts.RelayMessageText("Check the results.", nil, out.InputID)
+	if err := s.ProcessMessage(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, id).Input.State; got != proto.InputVisible {
+		t.Fatalf("exact relay echo not projected: %s", got)
+	}
+	if got := len(h.sends()); got != 1 {
+		t.Fatalf("observation retried input: %d writes", got)
+	}
+}
+
+func TestA2AHeldReceiptExpiresUnderTheSameInputAndPreservesProof(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.setSession(to.Machine, to.Session, func(row *proto.Session) { row.SourceKind = proto.SourceClaudeDesktop })
+	inputArgs, _ := json.Marshal(map[string]any{"session_id": to.Session, "text": "Check the results."})
+	proof := proto.SourcePermission{At: h.clock.Now().UTC(), Session: from.Ref.Session, Generation: "native-turn", Class: "bypass", Digest: proto.SourceCallDigest("a2a_send", inputArgs)}
+	ctx := devicewire.WithSourcePermission(t.Context(), proof)
+	h.sendOutcome = func(ctx context.Context, _ json.RawMessage, _ any) error {
+		if got := devicewire.SourcePermissionFrom(ctx); got != proof {
+			t.Errorf("Manager lost source proof: %+v", got)
+		}
+		return &rpc.Error{Code: "peer_held", Data: json.RawMessage(`{"delivered":"unknown","input_receipt":{"state":"held","reason":"bypass_permissions"}}`)}
+	}
+	reply := s.Tool(ctx, from.Ref, "a2a_send", inputArgs)
+	var out a2aSent
+	if err := json.Unmarshal([]byte(resultText(reply)), &out); err != nil || out.Delivery != proto.InputHeld {
+		t.Fatalf("initial receipt: %q", resultText(reply))
+	}
+	h.inputReceipt = proto.InputReceipt{State: proto.InputExpired, Reason: proto.InputReasonExpired}
+	id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+	if err := s.ProcessMessage(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	row := a2aReload(t, st, id)
+	if row.Input.State != proto.InputExpired || !row.settled() || len(h.sends()) != 1 || out.InputID != a2aDeliveryID(row.ID) {
+		t.Fatalf("expired receipt: %+v, %d writes", row, len(h.sends()))
+	}
+}

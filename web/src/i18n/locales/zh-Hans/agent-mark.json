@@ -1,0 +1,9 @@
+{
+  "claude": "Claude Code",
+  "codex": "Codex",
+  "agy": "Antigravity CLI",
+  "unknown": "Agent",
+  "surface_cli": "命令行版",
+  "surface_desktop": "桌面版",
+  "with_surface": "{agent}（{surface}）"
+}

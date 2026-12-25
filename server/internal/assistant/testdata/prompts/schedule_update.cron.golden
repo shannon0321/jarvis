@@ -1,0 +1,4 @@
+Updated task_cd34 "Morning brief":
+- schedule: cron `0 9 * * *` (At 09:00) → cron `30 8 * * 1-5` (At 08:30, Monday through Friday)
+- until: 2027-01-31 08:00 → none
+Next runs (UTC+8): 12-18 08:30 Fri, 12-21 08:30 Mon, 12-22 08:30 Tue, 12-23 08:30 Wed, 12-24 08:30 Thu.

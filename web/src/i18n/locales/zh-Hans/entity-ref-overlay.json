@@ -1,0 +1,20 @@
+{
+  "pick_title_todo": "选择待办",
+  "pick_title_agent": "选择 Agent",
+  "pick_subtitle": "匹配「{raw}」的候选",
+  "incomplete_notice": "部分电脑或历史来源当前离线，结果可能不完整，请确认后再打开。",
+  "archived_badge": "已归档（保持归档）",
+  "done_badge": "已关闭",
+  "decision_title": "决策卡详情",
+  "decision_answer": "已选：{answer}",
+  "decision_custom": "自定义指示：{text}",
+  "decision_note": "备注：{note}",
+  "decision_open_todo": "打开关联待办",
+  "decision_open_link": "打开外部链接",
+  "plan_title": "计划关联任务",
+  "plan_state_started": "已启动",
+  "plan_state_dismissed": "已取消",
+  "plan_state_open": "待启动",
+  "plan_no_tasks": "该计划下暂无关联待办。",
+  "untitled": "未命名"
+}

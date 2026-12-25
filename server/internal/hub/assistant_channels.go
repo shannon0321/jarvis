@@ -1,0 +1,87 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// The channels are the assistant's (internal/assistant, channels*.go): which
+// conversation a channel talks to, following the turn and sending the answer back, what is asked there, the commands,
+// the pushes and the sync mirror. This file is the hub's end of them on the bus:
+//
+//   - in: the owner's messages (channels.receive) go to the assistant (channels_extension.go); new and ended cards are
+//     told (interaction.announced, interaction.ended); a conversation it follows has its items and the text it writes
+//     sent on (session.items, session.delta) until it unfollows or disconnects;
+//   - out: plain transport methods (app.call channels.*, interactions.resolve; device.call session.follow,
+//     session.unfollow, session.send_once) the assistant asks for.
+//
+// The session lists' channels and the finished push a channel's turn skips are no longer drawn here: the manager's
+// fleet reads them from the assistant's snapshot (ChannelsReport; internal/assistant/fleet_snapshot.go, fleet_push.go).
+
+// channelNoted tells the assistant a channel's message went into a conversation through the apps' routes (a voice
+// conversation's errand, POST …/messages with client_msg_id voice-…): the conversation shows where it came from.
+func (h *Hub) channelNoted(id, machine, session string) {
+	_ = h.notifyBus(h.sessionOwner(machine, session), assistantwire.EventChannelNoted, assistantwire.ChannelNoted{Channel: id, MachineID: machine, SessionID: session})
+}
+
+// ---- following a conversation for the assistant ----
+
+// channelsDeviceCall answers the device methods of the channels' turns; false for the others.
+func (h *Hub) channelsDeviceCall(ctx context.Context, m *Machine, p assistantwire.DeviceCall) (json.RawMessage, bool, error) {
+	switch p.Method {
+	case assistantwire.DeviceSessionSendOnce, assistantwire.DeviceAssistantAnswerAgain:
+		var a map[string]any
+		if err := json.Unmarshal(p.Params, &a); err != nil {
+			return nil, true, err
+		}
+		if id, _ := a["client_msg_id"].(string); id == "" {
+			return nil, true, errors.New("session.send_once needs client_msg_id")
+		}
+		method := "session.send"
+		if p.Method == assistantwire.DeviceAssistantAnswerAgain {
+			method = p.Method
+			if after, _ := a["answer_again_after"].(string); after == "" {
+				return nil, true, errors.New("assistant.answer_again needs the transcript tail")
+			}
+		}
+		return json.RawMessage(`{}`), true, h.sendOnce(ctx, m, method, a)
+	}
+	return nil, false, nil
+}
+
+// sendOnce sends with the same once-only guard as the app (send.go): a message id is sent at most once.
+func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[string]any) error {
+	id, _ := p["client_msg_id"].(string)
+	sid, _ := p["session_id"].(string)
+	if h.store != nil {
+		if !h.quiesce.begin() {
+			return i18n.Err("hub-selfupdate.err_quiesced")
+		}
+		defer h.quiesce.end()
+		state, err := h.store.ClaimSend(ctx, id, m.cfg.ID, sid)
+		switch {
+		case err != nil:
+			return err
+		case state == sendDelivered:
+			return nil
+		case state == sendSending || state == sendUnknown:
+			return &rpc.Error{Code: assistantwire.CodeSendInDoubt, Message: i18n.T(i18n.Default, "hub-assistant_channels.send_in_doubt")}
+		}
+	}
+	if method == assistantwire.DeviceAssistantAnswerAgain {
+		p["once_id"] = id
+		delete(p, "client_msg_id") // the persisted follow-up is Persona's message
+	}
+	err := m.call(ctx, method, p, nil)
+	if h.store != nil {
+		if serr := h.store.SettleSend(context.WithoutCancel(ctx), id, sendOutcome(err)); serr != nil {
+			h.logf("channels: settle send: %v", serr)
+		}
+	}
+	return err
+}

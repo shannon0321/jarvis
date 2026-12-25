@@ -1,0 +1,507 @@
+package conditions
+
+import (
+	"cmp"
+	"context"
+	cryptorand "crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+const (
+	waiting  = "waiting"
+	held     = "held"
+	matched  = "matched"
+	changed  = "changed"
+	expired  = "expired"
+	canceled = "canceled"
+)
+
+var ErrNotFound = errors.New("condition or lease not found")
+var ErrUnavailable = errors.New("condition store unavailable")
+var ErrTargetBusy = errors.New("target session is busy")
+
+type Domain struct {
+	d Dependencies
+
+	mu     sync.Mutex
+	cached atomic.Pointer[State] // replaced whole under mu, read without it
+	kick   chan struct{}
+	http   *http.Client
+}
+
+func New(d Dependencies) *Domain {
+	if d.Clock == nil {
+		d.Clock = wallClock{}
+	}
+	return &Domain{d: d, kick: make(chan struct{}, 1), http: publicHTTP()}
+}
+
+func (d *Domain) load(ctx context.Context) (State, error) {
+	if cached := d.cached.Load(); cached != nil {
+		return *cached, nil
+	}
+	st := d.d.Store()
+	if st == nil {
+		return State{}, ErrUnavailable
+	}
+	raw, err := st.LoadConditions(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	state := State{Watches: make(map[string]Watch)}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return State{}, err
+	}
+	d.cached.Store(&state)
+	return state, nil
+}
+
+func (d *Domain) update(ctx context.Context, apply func(*State) bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	state, err := d.load(ctx)
+	if err != nil {
+		return err
+	}
+	state.Watches = maps.Clone(state.Watches)
+	state.Leases = slices.Clone(state.Leases)
+	if !apply(&state) {
+		return nil
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if err := d.d.Store().SaveConditions(ctx, raw); err != nil {
+		return err
+	}
+	d.cached.Store(&state)
+	return nil
+}
+
+func (d *Domain) snapshot(ctx context.Context) (State, error) {
+	if cached := d.cached.Load(); cached != nil {
+		return *cached, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.load(ctx) // Mutations replace the map and slice before editing.
+}
+
+func (d *Domain) Run(ctx context.Context) {
+	for {
+		if err := d.Step(ctx); err != nil && ctx.Err() == nil {
+			d.d.Logf("conditions: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.kick:
+		case <-d.d.Clock.After(time.Second):
+		}
+	}
+}
+
+func (d *Domain) Signal() {
+	select {
+	case d.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Domain) Register(ctx context.Context, owner Ref, probe Probe, timeout time.Duration, change bool) (Watch, string, error) {
+	if err := Validate(probe, timeout); err != nil {
+		return Watch{}, "", err
+	}
+	now := d.d.Clock.Now().UTC()
+	w := Watch{
+		WatchSummary: assistantwire.WatchSummary{ID: "watch_" + secret(), Kind: probe.Kind, State: waiting, Deadline: now.Add(timeout)},
+		Owner:        owner, Probe: probe, Change: change, Next: now,
+	}
+	var token string
+	if probe.Kind == "webhook" {
+		token = secret()
+		w.Callback = digest(token)
+	}
+	if err := d.insertWatch(ctx, w); err != nil {
+		return Watch{}, "", err
+	}
+	d.Signal()
+	d.d.Host.Refresh(ctx)
+	return w, token, nil
+}
+
+func (d *Domain) insertWatch(ctx context.Context, w Watch) error {
+	full := false
+	if err := d.update(ctx, func(s *State) bool {
+		full = len(s.Watches) >= 2048
+		if full {
+			return false
+		}
+		s.Watches[w.ID] = w
+		return true
+	}); err != nil {
+		return err
+	}
+	if full {
+		return errors.New("watch limit reached")
+	}
+	return nil
+}
+
+func (d *Domain) Cancel(ctx context.Context, owner Ref, id string) error {
+	ok := false
+	err := d.update(ctx, func(s *State) bool {
+		w, exists := s.Watches[id]
+		if !exists || w.Owner != owner || w.State != waiting || w.Probe.Kind == "lease" {
+			return false
+		}
+		complete(&w, canceled)
+		s.Watches[id], ok = w, true
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	d.Signal()
+	d.d.Host.Refresh(ctx)
+	return nil
+}
+
+func (d *Domain) Callback(ctx context.Context, token string, body json.RawMessage) error {
+	now := d.d.Clock.Now()
+	key := digest(token)
+	ok := false
+	err := d.update(ctx, func(s *State) bool {
+		for id, w := range s.Watches {
+			if w.Callback == "" || w.Callback != key || w.State != waiting || !now.Before(w.Deadline) {
+				continue
+			}
+			sample := SampleJSON("received", body, w.Probe.Pointer, w.Probe.Equals)
+			if !sample.Matched {
+				return false
+			}
+			complete(&w, matched)
+			w.StateHash = fingerprint(sample)
+			s.Watches[id], ok = w, true
+			return true
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	d.Signal()
+	return nil
+}
+
+func complete(w *Watch, outcome string) {
+	w.State, w.Pending, w.Callback = outcome, true, ""
+	w.Attempts, w.Next = 0, time.Time{} // from here on they pace its wake
+}
+
+func (d *Domain) Step(ctx context.Context) error {
+	if d.d.Local != nil {
+		if err := d.d.Local(ctx); err != nil {
+			d.d.Logf("conditions: local observation unavailable")
+		}
+	}
+	now := d.d.Clock.Now()
+	if err := d.sweepLeases(ctx, now); err != nil {
+		return err
+	}
+	state, err := d.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range state.Watches {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if w.Stream {
+			if err := d.stream(ctx, w, now); err != nil {
+				return err
+			}
+			continue
+		}
+		if w.State == waiting {
+			if err := d.observe(ctx, w, now); err != nil {
+				return err
+			}
+		} else if w.Pending && !now.Before(w.Next) {
+			if err := d.deliver(ctx, w); err != nil && !errors.Is(err, ErrTargetBusy) {
+				d.d.Logf("conditions: wake for %s, try %d: %v", w.ID, w.Attempts+1, err)
+				if err := d.retry(ctx, w, now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (d *Domain) observe(ctx context.Context, w Watch, now time.Time) error {
+	if !d.d.Host.Alive(ctx, w.Owner) {
+		return d.record(ctx, w, canceled, proto.ConditionSample{}, now)
+	}
+	if w.Probe.Kind == "lease" {
+		return nil
+	}
+	if !now.Before(w.Deadline) {
+		return d.record(ctx, w, expired, proto.ConditionSample{}, now)
+	}
+	if w.Probe.Kind == "webhook" || now.Before(w.Next) {
+		return nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, min(8*time.Second, w.Deadline.Sub(now)))
+	defer cancel()
+	var sample proto.ConditionSample
+	var err error
+	if w.Probe.Kind == "http" {
+		sample, err = observeHTTP(probeCtx, d.http, w.Probe)
+	} else if w.Probe.Kind == "event" && w.Probe.Subject == "lease_id" {
+		sample, err = d.leaseSample(probeCtx, w)
+	} else {
+		sample, err = d.d.Host.Probe(probeCtx, w.Owner, w.Probe)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	outcome := ""
+	if !d.d.Clock.Now().Before(w.Deadline) {
+		outcome = expired
+	} else if err != nil {
+		sample.State = "unavailable"
+	} else if sample.Matched && !w.Change {
+		outcome = matched
+	} else if (w.Change || w.Probe.Kind == "process") && w.StateHash != "" && w.StateHash != fingerprint(sample) {
+		outcome = changed
+	}
+	return d.record(ctx, w, outcome, sample, now)
+}
+
+func (d *Domain) record(ctx context.Context, old Watch, outcome string, sample proto.ConditionSample, now time.Time) error {
+	visible := false
+	err := d.update(ctx, func(s *State) bool {
+		w, found := s.Watches[old.ID]
+		if !found || w.State != waiting {
+			return false
+		}
+		if outcome != "" {
+			complete(&w, outcome)
+		}
+		if sample.State != "" {
+			w.Observation = sample.State
+		}
+		if sample.State != "" && sample.State != "unavailable" {
+			w.StateHash = fingerprint(sample)
+		}
+		visible = old.StateHash != w.StateHash || old.State != w.State || old.Observation != w.Observation
+		if visible {
+			w.Attempts = 0
+		}
+		if !w.Pending {
+			w.Attempts++
+			w.Next = now.Add(backoff(w.Attempts))
+		}
+		s.Watches[w.ID] = w
+		return true
+	})
+	if err == nil && visible {
+		d.d.Host.Refresh(ctx)
+	}
+	return err
+}
+
+func (d *Domain) deliver(ctx context.Context, w Watch) error {
+	if w.State != canceled && d.d.Host.Alive(ctx, w.Owner) {
+		if err := d.d.Host.Wake(ctx, w); err != nil {
+			return err
+		}
+	}
+	if err := d.update(ctx, func(s *State) bool {
+		delete(s.Watches, w.ID)
+		return true
+	}); err != nil {
+		return err
+	}
+	d.d.Host.Refresh(ctx)
+	return nil
+}
+
+// A wake that cannot be delivered is tried about once a minute for a week, the longest a watch may wait: an Agent whose
+// computer was closed over the weekend is woken on Monday. Its to-do is held for the first few minutes only. Then its
+// supervision goes on, which sees by itself what became of its worker.
+const (
+	maxWakes  = 7 * 1800
+	holdWakes = 10
+)
+
+// retry puts off the next try of a wake that could not be delivered, or drops its watch after the last one.
+func (d *Domain) retry(ctx context.Context, w Watch, now time.Time) error {
+	var tries uint
+	err := d.update(ctx, func(s *State) bool {
+		cur, ok := s.Watches[w.ID]
+		if !ok {
+			return false
+		}
+		cur.Attempts++
+		cur.Next = now.Add(backoff(cur.Attempts))
+		if tries = cur.Attempts; tries >= maxWakes {
+			delete(s.Watches, w.ID)
+		} else {
+			s.Watches[w.ID] = cur
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	switch tries {
+	case holdWakes:
+		d.d.Host.Refresh(ctx) // its to-do is held no longer
+	case maxWakes:
+		d.d.Logf("conditions: gave up the wake for %s", w.ID)
+		d.d.Host.GaveUp(ctx, w)
+	}
+	return nil
+}
+
+// Holding are the owners of the watches, lease waits included, that hold their to-do: each until its outcome is
+// delivered to them, could not be for a few minutes (holdWakes), or it is called off.
+func (d *Domain) Holding(ctx context.Context) []Ref {
+	state, err := d.snapshot(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []Ref
+	for _, w := range state.Watches {
+		if !w.Stream && w.Owner.Todo != "" && (w.State == waiting || w.Pending && w.State != canceled && w.Attempts < holdWakes) {
+			out = append(out, w.Owner)
+		}
+	}
+	return out
+}
+
+func (d *Domain) Watches(ctx context.Context, by Ref, todo string) []assistantwire.WatchSummary {
+	state, err := d.snapshot(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []assistantwire.WatchSummary
+	for _, w := range state.Watches {
+		if w.State == waiting && !w.Stream && (todo != "" && w.Owner.Todo == todo || todo == "" && w.Owner == by) {
+			out = append(out, w.WatchSummary)
+		}
+	}
+	sortWatches(out)
+	return out
+}
+
+func sortWatches(out []assistantwire.WatchSummary) {
+	slices.SortFunc(out, func(a, b assistantwire.WatchSummary) int {
+		return cmp.Or(a.Deadline.Compare(b.Deadline), cmp.Compare(a.ID, b.ID))
+	})
+}
+
+func backoff(attempt uint) time.Duration {
+	bound := time.Second << min(attempt, 6)
+	return bound/2 + rand.N(bound/2)
+}
+
+func fingerprint(sample proto.ConditionSample) string {
+	raw, _ := json.Marshal(sample)
+	return digest(string(raw))
+}
+
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func secret() string {
+	var b [24]byte
+	_, _ = cryptorand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (d *Domain) Task(ctx context.Context, id string) *assistantwire.TaskConditions {
+	watches := d.Watches(ctx, Ref{}, id)
+	leases := d.Leases(ctx, "", id)
+	if len(watches) == 0 && len(leases) == 0 {
+		return nil
+	}
+	return &assistantwire.TaskConditions{Watches: watches, Leases: leases}
+}
+
+// TaskIndex projects all requested tasks from one immutable generation and
+// one deadline boundary. Each task sees the whole queue of every key it has
+// used, in the original interleaved order, including other tasks' holders.
+func (d *Domain) TaskIndex(ctx context.Context, ids []string) map[string]*assistantwire.TaskConditions {
+	if len(ids) == 0 {
+		return nil
+	}
+	state, err := d.snapshot(ctx)
+	if err != nil {
+		return nil
+	}
+	now := d.d.Clock.Now()
+	out := make(map[string]*assistantwire.TaskConditions, len(ids))
+	for _, id := range ids {
+		out[id] = nil
+	}
+	entry := func(id string) *assistantwire.TaskConditions {
+		if out[id] == nil {
+			out[id] = &assistantwire.TaskConditions{}
+		}
+		return out[id]
+	}
+	for _, w := range state.Watches {
+		if _, ok := out[w.Owner.Todo]; ok && w.State == waiting && !w.Stream {
+			row := entry(w.Owner.Todo)
+			row.Watches = append(row.Watches, w.WatchSummary)
+		}
+	}
+	for _, row := range out {
+		if row != nil {
+			sortWatches(row.Watches)
+		}
+	}
+	// An expired lease still identifies a queue, but cannot be shown as held.
+	byKey := make(map[string]map[string]bool)
+	for _, l := range state.Leases {
+		if _, ok := out[l.TodoID]; !ok {
+			continue
+		}
+		if byKey[l.Key] == nil {
+			byKey[l.Key] = make(map[string]bool)
+		}
+		byKey[l.Key][l.TodoID] = true
+	}
+	eachLease(state.Leases, now, func(l assistantwire.LeaseSummary) {
+		for id := range byKey[l.Key] {
+			row := entry(id)
+			row.Leases = append(row.Leases, l)
+		}
+	})
+	return out
+}

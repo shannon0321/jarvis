@@ -1,0 +1,5 @@
+<persona-envelope>{"v":1,"id":"env_e5e7ac70137184cb2aa555cf9b8077a4","channel":"schedule","kind":"task_run","title":"巡检","state":"interval"}</persona-envelope>
+⏰ 巡检 (scheduled task, every 30 minutes)
+(Persona runs it again on time; do not schedule the next run with schedule_followup.)
+
+巡检

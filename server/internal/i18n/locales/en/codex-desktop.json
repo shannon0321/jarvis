@@ -1,0 +1,6 @@
+{
+  "turn_busy": "Send this follow-up in the open Codex app window.",
+  "control_unavailable": "View-only: the Codex App is not accepting messages or stop requests from Persona. Continue this chat in the Codex App on the computer.",
+  "effort_unavailable": "This model does not support setting the reasoning effort.",
+  "effort_unsupported": "This model does not support {effort} reasoning effort. Available levels: {levels}."
+}

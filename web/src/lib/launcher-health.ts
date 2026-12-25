@@ -1,0 +1,90 @@
+// A launcher's health on one computer (#1643) and why "New agent" grays it out. Only a
+// blocked record does (the decision in #1643: gray out with the reason, never hide): failing and repairing ones are still
+// the hub's to retry. Choosing a grayed-out launcher shows how to fix it; "Try anyway" there picks it after all, as a
+// start with it that works clears the record. Pure: the dialog and the menus draw it.
+import { stripAnsi } from "./ansi";
+import { t } from "../i18n";
+import type { Launcher } from "./types";
+
+/** `LauncherHealth.kind` of a launcher a new terminal tab's shell can't run, though the login shell can (#1642). */
+export const NOT_IN_TERMINAL = "not_in_terminal";
+
+export interface LauncherBlock {
+  /** The failure's class ("" when the record has none). */
+  kind: string;
+  /** The one line under its name. */
+  reason: string;
+  /** The help's title. */
+  title: string;
+  /** The record's raw text (redacted by the hub), for Details; absent when it has none. */
+  detail?: string;
+  notInTerminal: boolean;
+}
+
+/** The one line for a blocked launcher's failure class. */
+export function blockReason(kind: string): string {
+  switch (kind) {
+    case "launcher_binary_missing":
+      return t("lib-launcher-health.launcher_binary_missing");
+    case "launcher_proxy":
+      return t("lib-launcher-health.launcher_proxy");
+    case "launcher_profile_auth":
+      return t("lib-launcher-health.launcher_profile_auth");
+    case "not_logged_in":
+      return t("lib-launcher-health.launcher_login");
+    case NOT_IN_TERMINAL:
+      return t("lib-launcher-health.not_in_terminal");
+    case "auth":
+      return t("lib-launcher-health.auth");
+    case "model_route":
+      return t("lib-launcher-health.model_route");
+    case "cli_outdated":
+      return t("lib-launcher-health.cli_outdated");
+    case "timeout":
+      return t("lib-launcher-health.timeout");
+    default:
+      return t("lib-launcher-health.other");
+  }
+}
+
+/** A failed check is a warning. The owner can still pick a launcher and retry. */
+export function launcherWarning(health: Launcher["health"]): string | undefined {
+  if (!health || health.state === "ok") return;
+  if (health.kind && health.kind !== "other") return blockReason(health.kind);
+  const detail = stripAnsi(health.error ?? "").trim();
+  return detail && !/^(?:HTTP )?(?:409|502)\b/i.test(detail) ? detail : blockReason("other");
+}
+
+/** Why "New agent" grays the launcher out on the computer its list is for; null when it can be picked (never checked,
+ *  working, or still retried / repaired by the hub; an older hub sends no health at all). */
+export function launcherBlock(l: Pick<Launcher, "health"> | undefined): LauncherBlock | null {
+  const h = l?.health;
+  if (!h || h.state !== "blocked") return null;
+  const kind = h.kind ?? "";
+  const detail = stripAnsi(h.error ?? "").trim(); // an older hub still sends the terminal's escapes
+  const notInTerminal = kind === NOT_IN_TERMINAL;
+  return {
+    kind,
+    reason: blockReason(kind),
+    title: notInTerminal ? t("lib-launcher-health.title_terminal") : t("lib-launcher-health.title_failed"),
+    ...(detail ? { detail } : {}),
+    notInTerminal,
+  };
+}
+
+/** The launcher a computer's dialog starts with when there is no default to follow: the one used there last unless it is
+ *  blocked now, else the first that is not; only when every one is blocked, the last one (or the first), its reason
+ *  shown, rather than nothing to start with. */
+export function initialLauncher(saved: string | null | undefined, launchers: Launcher[]): string {
+  const last = saved ? launchers.find((l) => l.name === saved) : undefined;
+  if (last && !launcherBlock(last)) return last.name;
+  const usable = launchers.find((l) => !launcherBlock(l));
+  if (usable) return usable.name;
+  return last?.name ?? launchers[0]?.name ?? "";
+}
+
+/** The launchers in order for a plain menu ("Run agent here"): the ones that can start first, then the grayed-out ones,
+ *  each group as the hub listed it. */
+export function usableFirst(launchers: Launcher[]): Launcher[] {
+  return [...launchers.filter((l) => !launcherBlock(l)), ...launchers.filter((l) => launcherBlock(l))];
+}

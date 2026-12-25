@@ -1,0 +1,9 @@
+{
+  "cwd_required": "电脑 {machine} 只在启动策略列出的目录中运行工作。请为任务指定一个绝对路径的工作目录。",
+  "cwd_denied": "电脑 {machine} 不在 {cwd} 中运行工作：它的启动策略排除了 {prefix}。请换一个目录或电脑。",
+  "cwd_outside": "电脑 {machine} 只在 {allowed} 下运行工作，{cwd} 不在其中。请在那里选一个目录，或换一台电脑。",
+  "tag_denied": "按启动策略，电脑 {machine} 不接 {tag} 类工作。请换一台电脑。",
+  "tag_required": "按启动策略，电脑 {machine} 只接带有 {allowed} 标签的工作；这个任务是 {tags}。请换一台电脑。",
+  "launcher_denied": "按启动策略，电脑 {machine} 不允许使用启动器 {launcher}。请换一个启动器或电脑。",
+  "launcher_required": "按启动策略，电脑 {machine} 只允许使用启动器 {allowed}，不支持 {launcher}。请换一个允许的启动器或电脑。"
+}

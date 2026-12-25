@@ -1,0 +1,3 @@
+<persona-decision-clarification />
+decision=odc_0123456789ab todo=todo_1 title=Ship on Friday? options=Yes, Friday (recommended) | No, wait question=What is the rollback plan if Friday fails?
+The owner has NOT decided on "Ship on Friday?" yet; the card stays open in Needs you. Before deciding, the owner asked (the owner's words): "What is the rollback plan if Friday fails?". Explain clearly in plain language (call decision_get if you need full details), then wait for the owner to pick an option on the card. Do NOT treat this as a decision or execute any option yet.

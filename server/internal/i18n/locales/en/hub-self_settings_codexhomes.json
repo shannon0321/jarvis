@@ -1,0 +1,5 @@
+{
+  "title": "Blocked Codex homes",
+  "block": "Block Codex home {path} on {machine} (its threads leave Agents and Persona stops reading it; the files stay)",
+  "unblock": "Unblock Codex home {path} on {machine} (its threads show in Agents again once a Codex runs with it)"
+}

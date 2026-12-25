@@ -1,0 +1,9 @@
+{
+  "app_description": "Persona 自己的各端：在哪一端说的话都进同一段对话，提问和批准在卡片上原地作答",
+  "web": "网页",
+  "voice_name": "语音",
+  "voice_description": "在 App 里和 Persona 语音对话；要做的事交给主对话",
+  "no_channel": "没有渠道 {id}",
+  "not_bound": "{name} 没有绑定",
+  "not_running": "{name} 没在运行"
+}

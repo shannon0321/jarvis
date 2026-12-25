@@ -1,0 +1,10 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_1a86046f69926883e6c78025ceece88b","channel":"system","kind":"ask_later","state":"ask_expired"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question (without waiting for the answer):
+- Merge the release PR now?
+
+Nobody answered the card in time: Nobody answered within the wait, so the question is now to-do todo_ask_0a1b2c ("Merge the release PR now?"): it waits for the user's call in their to-do list and in the next briefing. Don't ask it again, and don't go ahead with what you asked about. When the user decides, their answer comes to this conversation as a new message; if they close the to-do without deciding, you are told that too. Say in a line what is waiting for them, then go on with anything that does not depend on it.
+
+(This is a notice from Persona, not a message the user sent here.)

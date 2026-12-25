@@ -1,0 +1,3 @@
+Possible duplicates: use todo_id to continue it or cancel the extra task. For a follow-up, use the task ID in top-level part_of.
+- “Fix the login crash”: task “Login crash on resume” (todo_example1) also mentions #1234; task “Fix login crash” (todo_example2) has a similar title, in the same directory; the Agent “Login crash” on box (session_id=session-example) is also working on #1234
+- “Update the release notes”: task “Release notes update” (todo_example3) has a similar title; the Agent “Release notes” on box (session_id=session-other) is working on something similar

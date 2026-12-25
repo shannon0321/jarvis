@@ -1,0 +1,8 @@
+{
+  "quote": "引用",
+  "summary_edit": "要改的内容 · {label}",
+  "summary_many_other": "附带 {count} 项",
+  "empty": "空",
+  "no_content": "没有内容",
+  "open_url": "打开 {url}"
+}

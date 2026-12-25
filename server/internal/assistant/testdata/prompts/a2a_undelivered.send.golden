@@ -1,0 +1,3 @@
+(Persona: your message to the Agent session “Builder” (session_id runtime.worker-0001 on machine_id box) was not delivered: the user stopped that session. No answer will come from it, so do not wait for one; decide what to do instead. Your message began:)
+
+Run the integration checks and send me the failing cases.

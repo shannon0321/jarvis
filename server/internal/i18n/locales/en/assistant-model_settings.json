@@ -1,0 +1,6 @@
+{
+  "change": "{purpose} ({key}): {before} → {after}",
+  "change_bypass": "{purpose} ({key}): {before} → {after}. Permission mode bypassPermissions lets what it starts edit and delete files and run commands without asking you, so it waits for your approval.",
+  "inherited": "inherited",
+  "own": "set for this use"
+}

@@ -1,0 +1,109 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// A session moves to the next generation at its turn's end: the draining runner refuses to let it go mid-turn and to
+// start another, writes no State (the current generation's records stand), and releases it with its record once
+// idle; the next generation adopts it and resumes the same thread on the next message.
+func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
+	t.Parallel()
+	const mainThread = "thread-main" // the thread appFixture.onThread speaks for
+	state := filepath.Join(t.TempDir(), "companions", "codex.json")
+	old := newStoreFixture(t, Config{Dialect: "codex", State: state, Profiles: []Profile{{Name: "codex"}}})
+	started := old.call("session.start", map[string]any{"launcher": "codex", "cwd": "/work/workspace", "prompt": "Fix the rows"})
+	app := old.spawned()
+	id := envOf(app.launch, "PERSONA_SESSION_ID")
+	app.app.answer(app.app.receive("thread/start"), map[string]any{"thread": map[string]any{"id": mainThread, "cwd": "/work/workspace"}})
+	turn := app.app.receive("turn/start")
+	app.app.onThread("turn/started", map[string]any{"turn": map[string]string{"id": "turn-1"}})
+	app.app.answer(turn, map[string]any{"turn": map[string]string{"id": "turn-1"}})
+	<-started
+	old.listed(func(r listedRow) bool { return r.SessionID == id && r.Status == proto.StatusWorking })
+	kept, _ := os.ReadFile(state)
+
+	var drained struct{ Held int }
+	if err := old.node.Call(old.ctx, "runtime.drain", map[string]any{"draining": true}, &drained); err != nil || drained.Held != 1 {
+		t.Fatalf("drain: held %d, %v", drained.Held, err)
+	}
+	var coded *rpc.Error
+	if err := old.node.Call(old.ctx, "runtime.release", map[string]any{"session_id": id, "epoch": 3}, nil); !errors.As(err, &coded) || coded.Code != "agent_busy" {
+		t.Fatalf("a session was released mid-turn: %v", err)
+	}
+	if err := old.node.Call(old.ctx, "session.start", map[string]any{"launcher": "codex", "cwd": "/work/other"}, nil); !errors.As(err, &coded) || coded.Code != "draining" {
+		t.Fatalf("a draining runner started a session: %v", err)
+	}
+	app.app.onThread("turn/completed", map[string]any{"turn": map[string]string{"id": "turn-1", "status": "completed"}})
+	old.listed(func(r listedRow) bool { return r.SessionID == id && r.Status != proto.StatusWorking })
+	var released struct {
+		Epoch  int64           `json:"epoch"`
+		Record json.RawMessage `json:"record"`
+	}
+	if err := old.node.Call(old.ctx, "runtime.release", map[string]any{"session_id": id, "epoch": 3}, &released); err != nil || released.Epoch != 3 {
+		t.Fatalf("release: %+v, %v", released, err)
+	}
+	if now, _ := os.ReadFile(state); !bytes.Equal(now, kept) {
+		t.Fatalf("a draining runner wrote State:\n%s\nwas\n%s", now, kept)
+	}
+
+	next := newStoreFixture(t, Config{Dialect: "codex", State: filepath.Join(t.TempDir(), "next.json"), Profiles: []Profile{{Name: "codex"}}})
+	if err := next.node.Call(next.ctx, "runtime.adopt", map[string]any{"session_id": id, "epoch": 4, "record": released.Record}, nil); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+	off := next.listed(func(r listedRow) bool {
+		return r.SessionID == id && r.Status == proto.StatusOffline && r.CodexThread == mainThread
+	})
+	if off.Capabilities.StopCause != proto.StopIdle || off.TurnError != "" {
+		t.Fatalf("adopted turn: cause %q, error %q", off.Capabilities.StopCause, off.TurnError)
+	}
+	go func() {
+		_ = next.node.Call(next.ctx, "session.send", map[string]string{"session_id": id, "text": "Go on"}, nil)
+	}()
+	resumed := next.spawned()
+	if envOf(resumed.launch, "PERSONA_SESSION_ID") != id {
+		t.Fatalf("resumed as %q", envOf(resumed.launch, "PERSONA_SESSION_ID"))
+	}
+	var params map[string]any
+	_ = json.Unmarshal(resumed.app.receive("thread/resume").Params, &params)
+	if params["threadId"] != mainThread {
+		t.Fatalf("thread/resume = %v", params)
+	}
+}
+
+// A delivery nobody knows the fate of holds its session while a turn it started could still show, not for good. It moves
+// with the session, however old that is, and a repeat is still answered as unknown.
+func TestAnUnknownDeliveryMovesWithAnOldSession(t *testing.T) {
+	r := NewRuntime(Config{})
+	s := r.newSession(Profile{}, "")
+	s.row.SessionID, s.row.SourceThreadID, s.ready = "worker", "thread", true
+	s.row.UpdatedAt = r.cfg.Clock.Now().Add(-2 * storedFor)
+	r.sessions["worker"] = s
+	s.process = &companion{primary: s, threads: map[string]*companionSession{"thread": s}}
+	now := r.cfg.Clock.Now()
+	s.deliveries["message-1"] = delivery{unknown: true, until: now.Add(time.Minute)}
+	if !s.busy(now) || s.busy(now.Add(time.Minute)) {
+		t.Fatal("an unknown delivery holds its session until its time is up")
+	}
+	s.process = nil
+	record, err := r.Release("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewRuntime(Config{})
+	if err := next.Adopt("worker", record); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !next.sessions["worker"].deliveries["message-1"].unknown {
+		t.Fatal("the next runner would send the message again")
+	}
+}

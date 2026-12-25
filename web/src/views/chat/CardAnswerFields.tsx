@@ -1,0 +1,66 @@
+import { useContext, type Ref } from "react";
+import { useComposition } from "../../lib/ime";
+import { useFieldInView } from "../../lib/viewport";
+import { Button, Kbd } from "../../ui/atoms";
+import { DigitHint, KeyMark } from "./Choice";
+import { TrayCard } from "./interaction-card-context";
+
+/** The one way a question's answer goes: choosing an option or writing one only sets it. In the tray it comes with the answer it sends. */
+export function SendButton({ ready, onClick, label, busy, kbd }: { ready: boolean; onClick: () => void; label: string; busy?: boolean; /** While the card has keyboard focus: the Enter that runs this. */ kbd?: boolean }) {
+  const inTray = useContext(TrayCard) !== null;
+  if (inTray && !ready) return null;
+  return (
+    <Button size="sm" tone="primary" aria-label={label} busy={busy} disabled={!ready || busy} onClick={onClick}>
+      {label}
+      {kbd && <Kbd>Enter</Kbd>}
+    </Button>
+  );
+}
+
+/**
+ * A question's own answer, written in: the last of its option rows on every question card (an agent's question, a
+ * terminal's "Type something", a multi-select's free text), in the options' column. The card's button sends it, and so
+ * does Enter in it.
+ */
+export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled, hint, numbered, inputRef, onSelect }: {
+  value: string;
+  onChange: (value: string) => void;
+  onEnter: () => void;
+  placeholder: string;
+  label: string;
+  disabled?: boolean;
+  /** The digit that focuses it, while the card has keyboard focus. */
+  hint?: number;
+  /** The options over it have their digit for a mark: so has this one. */
+  numbered?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
+  onSelect?: React.ReactEventHandler<HTMLInputElement>;
+}) {
+  const ime = useComposition();
+  const inView = useFieldInView();
+  return (
+    <label data-written={Boolean(value.trim()) || undefined} className="-mx-1.5 flex items-center gap-2 rounded-control px-1.5 py-1 max-sm:min-h-11 transition-colors focus-within:bg-hover hover:bg-hover">
+      {hint !== undefined && numbered ? <KeyMark n={hint} on={Boolean(value.trim())} tick /> : <>
+        {hint !== undefined && <DigitHint n={hint} />}
+        <span aria-hidden className="size-3.5 shrink-0" />
+      </>}
+      <input
+        ref={inputRef}
+        onSelect={onSelect}
+        onFocus={inView.onFocus}
+        onBlur={inView.onBlur}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        {...ime.handlers}
+        onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && onEnter()}
+        placeholder={placeholder}
+        aria-label={label}
+        data-own-answer
+        // focused in a box that scrolls, it lands clear of the card's sticky answer row below and of a sticky title
+        // above (the assistant's Pending tray), rather than under either; also as the keyboard comes up (useFieldInView)
+        className="min-h-7 min-w-0 flex-1 scroll-my-14 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+      />
+    </label>
+  );
+}

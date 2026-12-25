@@ -1,0 +1,13 @@
+{
+  "title_machines_botmux": "各台电脑的 botmux 会话",
+  "title_machines_resources": "共享资源",
+  "title_agents_display": "Agents 列表的显示方式",
+  "botmux_change": "{machine} 同时显示 botmux 会话：{before} → {after}",
+  "display_show_botmux": "在 Agents 里显示 botmux 会话：{before} → {after}",
+  "display_herdr_tab_name": "用 herdr 标签名称呼会话：{before} → {after}",
+  "knowledge_local": "知识库改用本机的 Git 仓库",
+  "knowledge_remote": "知识库改用远程 Git 仓库",
+  "resources_set": "共享资源：{before} → {after}",
+  "resources_add": "添加共享资源 {id}（同时 {capacity} 个，从 {machine} 连接）",
+  "resources_remove": "删除共享资源 {id}"
+}

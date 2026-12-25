@@ -1,0 +1,23 @@
+{
+  "open_conversation": "Open subagent conversation",
+  "subagent": "Subagent",
+  "untitled_task": "Subagent task",
+  "expand_details": "Show subagent details",
+  "collapse_details": "Hide subagent details",
+  "show_full_result": "Show full result",
+  "hide_full_result": "Collapse result",
+  "harness_workflow": "Workflow",
+  "status_running": "Running",
+  "status_completed": "Completed",
+  "status_failed": "Failed",
+  "status_stopped": "Stopped",
+  "tokens": "{value} tokens",
+  "tool_uses_one": "{count} tool use",
+  "tool_uses_other": "{count} tool uses",
+  "last_tool": "Last tool: {tool}",
+  "output_file": "Output: {path}",
+  "running_for": "Running for {duration}",
+  "open_in_background": "Open {name} in the background tasks panel",
+  "workflow_progress_line": "{phase} · {done}/{total} agents",
+  "workflow_progress_count": "{done}/{total} agents"
+}

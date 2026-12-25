@@ -1,0 +1,3 @@
+<persona-decision-resumed />
+decision=odc_0123456789ab custom=true answer=Wait until Monday morning note=after staging soak
+The owner gave a custom decision for "Ship on Friday?"; it is kept as a decision of todo_1. Act on it now; don't ask again.

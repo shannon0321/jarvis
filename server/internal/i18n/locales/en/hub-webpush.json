@@ -1,0 +1,8 @@
+{
+  "err_device": "This browser's notification ID is missing or invalid.",
+  "err_service": "{host} is not a push service Persona sends to.",
+  "err_endpoint": "This browser's push subscription address is invalid.",
+  "err_keys": "This browser's push subscription keys are invalid.",
+  "err_key_changed": "The hub's push key has changed. Subscribe again.",
+  "err_owned": "Another device set up notifications for this browser. Sign in again in this browser, then turn them on."
+}

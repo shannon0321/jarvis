@@ -1,0 +1,10 @@
+<persona-context kind="context" title="Example Chat bot" url="">
+The user sent this private message to the Persona bot on Example Chat. The final answer for this turn goes back to Example Chat as the bot in Markdown. Lead with the conclusion and keep it short. Use your runtime's native question tool when you need confirmation. The user must answer in the app.
+</persona-context>
+<persona-context kind="context" title="Forwarded chat history" url="">
+11-02 10:00 张三：构建挂了
+</persona-context>
+看下这个日志
+
+Attachments (saved on this computer):
+/tmp/persona-uploads/build.log

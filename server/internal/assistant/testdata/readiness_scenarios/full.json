@@ -1,0 +1,96 @@
+{
+  "en": {
+    "checked_at": "",
+    "dismissed": false,
+    "launcher": "claude",
+    "machine": {
+      "id": "mbp",
+      "name": "小林的 MacBook"
+    },
+    "mode": "full",
+    "next": null,
+    "ready": true,
+    "steps": [
+      {
+        "id": "computer",
+        "machine": "mbp",
+        "state": "ok"
+      },
+      {
+        "id": "model",
+        "launcher": "claude",
+        "machine": "mbp",
+        "state": "ok"
+      },
+      {
+        "id": "first_message",
+        "state": "ok"
+      }
+    ],
+    "suggestions": [
+      {
+        "id": "what_can_you_do",
+        "local": true,
+        "title": "What can you do for me?"
+      },
+      {
+        "id": "largest_folders",
+        "prompt": "Show me the largest folders on this computer.",
+        "title": "Show the largest folders on this computer"
+      },
+      {
+        "id": "connect_mail",
+        "prompt": "Teach me how to connect my email to Persona.",
+        "title": "Teach me to connect email"
+      }
+    ],
+    "version": 1
+  },
+  "zh-Hans": {
+    "checked_at": "",
+    "dismissed": false,
+    "launcher": "claude",
+    "machine": {
+      "id": "mbp",
+      "name": "小林的 MacBook"
+    },
+    "mode": "full",
+    "next": null,
+    "ready": true,
+    "steps": [
+      {
+        "id": "computer",
+        "machine": "mbp",
+        "state": "ok"
+      },
+      {
+        "id": "model",
+        "launcher": "claude",
+        "machine": "mbp",
+        "state": "ok"
+      },
+      {
+        "id": "first_message",
+        "state": "ok"
+      }
+    ],
+    "suggestions": [
+      {
+        "id": "what_can_you_do",
+        "local": true,
+        "title": "你能帮我做什么？"
+      },
+      {
+        "id": "largest_folders",
+        "prompt": "看看这台电脑上最大的几个文件夹。",
+        "title": "看看这台电脑上最大的几个文件夹"
+      },
+      {
+        "id": "connect_mail",
+        "prompt": "教我把邮箱接进 Persona。",
+        "title": "教我接邮箱"
+      }
+    ],
+    "version": 1
+  }
+}

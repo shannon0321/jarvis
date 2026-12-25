@@ -1,0 +1,20 @@
+{
+  "deploy_local": "hub 所在的机器跟着 hub 一起更新",
+  "deploy_upgrade_first": "请先在这台电脑上升级一次 node 服务，之后即可在这里远程更新",
+  "deploy_offline": "这台电脑不在线，连上以后再更新",
+  "node_no_model_config": "这台电脑的 node 还不支持统一模型配置，请更新 node",
+  "node_protocol_old": "这台电脑上的 node 协议比助手旧。请更新 node",
+  "node_protocol_new": "这台电脑上的 node 需要更新的助手。请更新 hub",
+  "done": "完成了",
+  "node_no_assistant_config_dir": "这台电脑的 node 还不支持选择助手配置目录，请更新 node",
+  "node_no_assistant_service_tier": "这台电脑的 node 还不支持从对话的第一条消息起使用 Fast，请更新 node",
+  "node_no_session_start_speed": "这台电脑的 node 还不支持选择 Agent 的启动速度，请更新 node",
+  "node_no_launcher_switch": "这台电脑的 node 还不支持把运行中的 Agent 换到另一个模型供应商，请更新 node",
+  "node_no_model_http": "这台电脑的 node 还不能代发模型请求，请更新 node",
+  "node_no_engine_switch": "这台电脑的 node 还不支持把运行中的 Agent 在 Claude Code 和 Codex 之间切换，请更新 node",
+  "node_no_model_run": "这台电脑的 node 还不能用启动器回答模型请求，请更新 node",
+  "node_no_native_interrupt": "请先更新这台电脑的节点程序，再从 Persona 停止此 Claude 回合。",
+  "node_no_task_input": "请更新这台电脑上的 Persona，以便在定时任务中选择文件和技能。",
+  "node_no_task_execution": "这台电脑尚不支持任务执行选项，请更新该电脑上的 Persona 后重试。",
+  "node_no_start_goal": "这台电脑的 node 还不能在 Agent 开始时设目标，请更新 node"
+}

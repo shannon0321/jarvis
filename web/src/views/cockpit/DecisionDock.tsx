@@ -1,0 +1,350 @@
+// The tray over Main's message box: everything that waits for the owner, and the one place it is answered. One question is a
+// card whose choice is sent by the click. Several are a deck that shows one card: a choice slides on to the next question with
+// none, and the foot sends what is chosen in one go while the rest goes on waiting. What is sent leaves the tray at once and becomes the
+// receipt in Main (carry.ts); refused, it comes back with its choice. The tray opens by itself and never takes the keyboard: a question
+// asked for (revealNeed) does.
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { t } from "../../i18n";
+import { focusComposer } from "../../lib/card-keys";
+import { foldTray, needShown, setOpenNeed, useCockpit } from "../../lib/cockpit";
+import { clearChoice, isChosen } from "../../lib/decision-batch";
+import { onMoves, useAway } from "../../lib/decision-echo";
+import type { MissionNeed } from "../../lib/mission";
+import { MissionContext } from "../../lib/mission-store";
+import { composing } from "../../lib/send-history";
+import { EDITABLE } from "../../lib/shortcuts";
+import { TAP_GUARD_MS } from "../../lib/tap-guard";
+import { hasFinePointer } from "../../lib/viewport";
+import { Button, cx, IconButton } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
+import { escapeLayerOpen } from "../../ui/overlay";
+import { openingCard, useChatTapGuardView } from "../chat/card-tap-guard";
+import { sendFromTray } from "../chat/interaction-actions";
+import { TrayCard } from "../chat/interaction-card-context";
+import { begin, carrying, look, move, stands, useDockMoves } from "./carry";
+import "./cockpit.css";
+import { useMissionPart } from "./mission-context";
+import { play, playOut } from "./motion";
+import { NeedBody } from "./NeedCard";
+import { useRailControls } from "./rail-context";
+import { NeedSource } from "./NeedSource";
+import { questionOf, useTrayItems, type TrayItem } from "./tray-items";
+import { useSwipe } from "./use-swipe";
+
+/** How long a question stands open by itself before it keeps its place. */
+const STAYS_MS = 1000;
+/** How long a choice is seen on its card before the next question comes. */
+const CHOSEN_MS = 120;
+/** A card going and the next one coming: how long, and how far from its place each is seen. */
+const SLIDE_MS = 220;
+const SLIDE_PX = 24;
+/** Controls that use Enter themselves. */
+const PRESSED = "button, a[href], summary, [role=button]";
+/** Whoever has the keyboard there has a use of its own for a digit. */
+const ELSEWHERE = `${EDITABLE}, .xterm, [role=menu], [role=listbox], [role=dialog]`;
+
+/** What is seen of the questions that are `gone` from the tray: the whole of it, or where others wait on, the one open in it. */
+const cardOf = (gone: (need: MissionNeed) => boolean, { needs, open }: { needs: readonly MissionNeed[]; open?: MissionNeed }, tray: HTMLElement | null) =>
+  needs.every(gone) ? tray : open && gone(open) ? tray?.querySelector<HTMLElement>("[data-open-need]") : null;
+
+/** `late`: nothing waited as the chat was opened. */
+export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boolean; keyboard: boolean; onDismissKeyboard: () => void }) {
+  // what stands in the dock: the open tray, or its one folded line
+  const box = useRef<HTMLElement>(null);
+  const all = useMissionPart((mission) => mission.needs), away = useAway();
+  // a question that comes while the card of the answer before it is on its way waits until that one has landed
+  const waits = useDockMoves() && !box.current;
+  const needs = useMemo(() => waits ? [] : all.filter(({ action }) => !away(action)), [all, away, waits]);
+  const { openTerminal } = useRailControls();
+  const { openNeed, trayFolded, summoned } = useCockpit();
+  const items = useTrayItems(needs);
+  /** The open tray. */
+  const root = useRef<HTMLElement>(null);
+  const drawn = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    box.current = el;
+    root.current = el.localName === "section" ? el : null;
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => stands(el));
+    sizes?.observe(el);
+    return () => { sizes?.disconnect(); box.current = root.current = null; };
+  }, []);
+  useLayoutEffect(() => begin(Boolean(late)), []); // eslint-disable-line react-hooks/exhaustive-deps -- as the dock was when it came
+  // the dock it stands in, also while there is nothing in it
+  const dock = useRef<HTMLElement>(null);
+  // a card that arrives under a finger is not pressed by it (card-tap-guard.ts)
+  useChatTapGuardView();
+
+  // The one that opened by itself stays open too, once it has stood there a moment: a more pressing one that comes in then
+  // stands before it, not in its place. As the page loads the questions come one kind after another.
+  // Answered, it gives its place to the one after it; past the last it is the first one's turn again.
+  const place = useRef(0);
+  const open = needs.find((need) => need.key === openNeed) ?? needs.find((need) => questionOf(need.key) === questionOf(openNeed)) ?? needs[place.current] ?? needs[0];
+  const opened = open?.key;
+  const now = useRef({ all, needs, open });
+  useEffect(() => { now.current = { all, needs, open }; });
+  useEffect(() => onMoves((ids, back) => {
+    if (back) {
+      look("comes", dock.current, box.current, [...document.querySelectorAll<HTMLElement>("[data-echo]")].find((card) => card.dataset.echo!.split(" ").every((id) => ids.has(id))));
+      return setOpenNeed(now.current.all.find(({ action }) => ids.has(action.id))?.key);
+    }
+    // the choice just made is seen on the card that goes
+    flushSync(() => {});
+    look("goes", dock.current, box.current, cardOf(({ action }) => ids.has(action.id), now.current, box.current));
+  }), []);
+  // One is no longer theirs to answer, and nobody here has answered it: Main has it, another device was quicker, or it ran out.
+  const mission = useContext(MissionContext);
+  useEffect(() => mission.subscribe(() => {
+    const waiting = new Set(mission.read().needs.map(({ key }) => questionOf(key))), left = ({ key }: MissionNeed) => !waiting.has(questionOf(key));
+    if (now.current.needs.some(left)) look("leaves", dock.current, box.current, cardOf(left, now.current, box.current));
+  }), [mission]);
+  useEffect(() => { place.current = Math.max(0, needs.findIndex((need) => need.key === opened)); }, [needs, opened]);
+  useEffect(() => {
+    const timer = setTimeout(() => setOpenNeed(opened), STAYS_MS);
+    return () => clearTimeout(timer);
+  }, [opened]);
+
+  const many = items.length > 1;
+  const cards = items.flatMap(({ card }) => card ?? []);
+  const chosen = items.flatMap((item) => item.chosen ? item.card! : []);
+  const ready = cards.length > 0 && chosen.length === cards.length;
+  const folded = trayFolded || keyboard;
+
+  // The keyboard. The page gives it to the card itself, never to a button of it: one more Enter after an answer must not send the
+  // next. A question that was asked for gets its own keys at once (`own`: Enter allows).
+  const typing = useRef(false);
+  const onIt = () => { const at = document.activeElement; return !at || at === document.body || Boolean(root.current?.contains(at)); };
+  const focusCard = (own?: boolean) => {
+    const card = root.current?.querySelector<HTMLElement>("[data-open-need]");
+    ((own ? card?.querySelector<HTMLElement>("[data-card-keys]") : null) ?? card)?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (!summoned || folded || !opened) return;
+    // the one asked for may have been answered meanwhile: another that comes after it came by itself
+    if (questionOf(opened) === questionOf(openNeed)) focusCard(true);
+    needShown();
+  }, [summoned, folded, opened]);
+  // the answered card takes the focus along as it leaves: the next one gets it, if the answered one had it
+  useLayoutEffect(() => {
+    if (typing.current && !folded && (!document.activeElement || document.activeElement === document.body)) focusCard();
+  }, [opened, items.length, folded]);
+
+  // when the question now open came up by itself: a digit meant for something else does not answer it
+  const cameUp = useRef(0), moved = useRef(false);
+  useLayoutEffect(() => {
+    cameUp.current = moved.current ? 0 : performance.now();
+    moved.current = false;
+  }, [opened, folded]);
+
+  // a choice is seen for a moment, then the next question comes; whatever the owner does first goes on from there
+  const next = useRef<{ timer: number; run: () => void }>(undefined);
+  const goOn = () => {
+    const at = next.current;
+    next.current = undefined;
+    if (!at) return;
+    clearTimeout(at.timer);
+    at.run();
+  };
+  useEffect(() => () => clearTimeout(next.current?.timer), []);
+  // the card that just left, and whether the run goes back; what no card has taken over by now belongs to none (a fold)
+  const gone = useRef<Gone>({ back: false });
+  const foot = many && chosen.length > 0;
+  useLayoutEffect(() => {
+    gone.current = { back: false };
+    dock.current = box.current?.closest<HTMLElement>("[data-chat-dock]") ?? dock.current;
+    // what gives the tray its height: the question asked in it, one of several an Agent asks too, the field and the button that come with its
+    // answer, and the tray's own foot
+    const card = root.current?.querySelector("[data-open-need]"), parts = card?.querySelectorAll(".ck-write, [data-card-frame-actions]").length;
+    move(box.current, folded ? "folded" : [opened, card?.querySelector("[data-card-frame-title]")?.textContent, parts, foot].join(" "));
+  });
+  const at = needs.findIndex((need) => need.key === opened);
+  const go = (key: string, back: boolean) => {
+    clearTimeout(next.current?.timer);
+    next.current = undefined;
+    if (key === opened) return;
+    moved.current = true;
+    gone.current.back = back;
+    openingCard();
+    setOpenNeed(key);
+  };
+  const step = (by: 1 | -1, aside = 0) => {
+    gone.current.aside = aside;
+    go(needs[(at + by + needs.length) % needs.length].key, by < 0);
+  };
+  const swipe = useSwipe(() => root.current?.querySelector<HTMLElement>("[data-open-need]"), step);
+  /** On to the next question with no answer; with none left, to the button that sends them all. */
+  const onChosen = () => {
+    clearTimeout(next.current?.timer);
+    next.current = undefined;
+    const left = [...items.slice(at + 1), ...items.slice(0, at)].find((item) => item.card && !isChosen(item.card));
+    if (left) {
+      const run = () => { moved.current = true; setOpenNeed(left.need.key); };
+      next.current = { run, timer: window.setTimeout(goOn, CHOSEN_MS) };
+      return;
+    }
+    confirms.current = onIt();
+  };
+  const confirms = useRef(false);
+  useLayoutEffect(() => {
+    if (!confirms.current || !ready) return;
+    confirms.current = false;
+    root.current?.querySelector<HTMLElement>("[data-testid=tray-send]")?.focus({ preventScroll: true });
+  });
+
+  const send = () => {
+    if (!chosen.length) return;
+    clearTimeout(next.current?.timer);
+    next.current = undefined;
+    void sendFromTray(chosen);
+  };
+
+  const fold = () => {
+    foldTray(true);
+    typing.current = false;
+    if (hasFinePointer()) focusComposer();
+  };
+  const unfold = () => {
+    if (keyboard) onDismissKeyboard();
+    moved.current = typing.current = true;
+    openingCard();
+    foldTray(false);
+  };
+
+  // The tray's keys, wherever on the page nothing is being typed.
+  const onKey = (e: KeyboardEvent) => {
+    const box = root.current, at = e.target instanceof Element ? e.target : document.body;
+    if (!box || folded || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || composing(e)) return;
+    if (escapeLayerOpen() || box.closest("[inert]") || at.closest(ELSEWHERE) || document.querySelector("[aria-modal=true]")) return;
+    const near = at === document.body || at === document.documentElement || box.contains(at);
+    if (e.key === "Escape" && near) fold();
+    else if (e.key === "Enter" && near && many && ready && !at.closest(PRESSED)) send();
+    else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && near && many) step(e.key === "ArrowRight" ? 1 : -1);
+    else if (/^[1-9]$/.test(e.key) && (next.current || performance.now() - cameUp.current >= TAP_GUARD_MS)) {
+      // pressed while the last choice is still seen, it is for the question after it
+      if (next.current) flushSync(goOn);
+      const answers = box.querySelectorAll<HTMLButtonElement>("[data-open-need] [data-card-frame] button[aria-pressed]"), n = Number(e.key);
+      const answer = answers[n - 1] ?? (n === answers.length + 1 ? box.querySelector<HTMLInputElement>("[data-open-need] [data-own-answer]") : null);
+      if (!answer || answer.matches(":disabled")) return;
+      if (answer instanceof HTMLInputElement) answer.focus();
+      else answer.click();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const latest = useRef(onKey);
+  useEffect(() => { latest.current = onKey; });
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => latest.current(e);
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  // Esc in a field of the tray folds it too: what was typed is kept. A held Enter presses one button once.
+  const onKeyInside = (e: ReactKeyboardEvent) => {
+    if (e.key === "Enter" && e.repeat && !(e.target as Element).closest(EDITABLE)) return e.preventDefault();
+    if (e.key !== "Escape" || e.repeat || folded || composing(e.nativeEvent) || escapeLayerOpen() || !e.currentTarget.contains(e.target as Node)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fold();
+  };
+
+  if (!open) return null;
+  const count = t("decisions.waiting", { count: needs.length });
+  const card = items[at]?.card;
+
+  if (folded) return (
+    <button ref={drawn} type="button" data-decision-dock="folded" aria-expanded={false} onMouseDown={(e) => e.preventDefault()} onClick={unfold}
+      className="ck-tray flex w-full shrink-0 items-start overflow-hidden rounded-card text-left text-meta font-medium text-ink">
+      {/* the line stays at the upper edge as the tray closes to it */}
+      <span className="flex h-9 min-w-0 flex-1 items-center gap-2.5 px-3.5 [@media(pointer:coarse)]:h-11">
+        <span aria-hidden className="ck-dot" data-s="needs" />{count}
+        <Icon name="chevron" size={14} className="ml-auto shrink-0 rotate-180 text-ink-3" />
+      </span>
+    </button>
+  );
+
+  return (
+    <section ref={drawn} data-decision-dock={many ? "deck" : "one"} aria-label={count} onKeyDownCapture={onKeyInside}
+      onFocus={() => { typing.current = true; }} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) typing.current = false; }}
+      className="ck-tray flex min-h-0 w-full shrink flex-col overflow-clip rounded-card">
+      <header className="flex h-10 shrink-0 items-center gap-2.5 pr-2 pl-3.5">
+        <span aria-hidden data-lead className="ck-dot" data-s="needs" />
+        <h3 className="shrink-0 text-meta font-semibold text-ink">{t("decisions.title")}
+          {many && <span data-tray-count className="sr-only">{chosen.length ? t("decisions.chosen_of", { chosen: chosen.length, total: items.length }) : `${at + 1} / ${items.length}`}</span>}
+        </h3>
+        <NeedSource key={opened} need={open} className="ck-swap" />
+        {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} />}
+        <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx(!many && "ml-auto")} />
+      </header>
+      <div className="ck-deck" {...many && swipe}>
+        <DeckCard key={opened} gone={gone} data-open-need data-need={open.action.kind} tabIndex={-1} onFocusCapture={() => setOpenNeed(opened)}
+          className="ck-need ck-card min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-ring pb-3 outline-none">
+          <TrayCard.Provider value={{ sends: !many ? "click" : card ? "foot" : "card", onChosen: many && card ? onChosen : undefined }}><NeedBody need={open} onTerminal={openTerminal} /></TrayCard.Provider>
+        </DeckCard>
+      </div>
+      {foot && <footer data-tray-foot className="ck-swap flex min-h-12 shrink-0 items-center justify-between gap-2 border-t border-line px-2 py-2">
+        <Button size="sm" tone="quiet" testId="tray-clear" onClick={() => chosen.forEach(clearChoice)}>{t("decisions.clear")}</Button>
+        <Button size="sm" testId="tray-send" onClick={send}>{t(chosen.length === items.length ? "decisions.send_all" : "decisions.send_chosen", { count: chosen.length })}</Button>
+      </footer>}
+    </section>
+  );
+}
+
+/** Every question as a piece of one thin line, each a way to it: filled once it has its answer. */
+function Segments({ items, opened, onOpen }: { items: readonly TrayItem[]; opened?: string; onOpen: (key: string, index: number) => void }) {
+  return (
+    <div role="group" aria-label={t("decisions.progress")} style={{ width: `min(36%, ${items.length * 28}px)` }} className="ml-auto flex max-w-60 shrink-0 items-center">
+      {items.map(({ need, chosen }, i) => {
+        const state = chosen ? "chosen" : "waits";
+        return <button key={need.key} type="button" data-seg={state} aria-current={need.key === opened ? "step" : undefined} title={need.ask}
+          aria-label={t(`decisions.seg_${state}`, { n: i + 1, title: need.ask })} onClick={() => onOpen(need.key, i)} className="ck-seg" />;
+      })}
+    </div>
+  );
+}
+
+/** `aside`: how far a finger had taken it. */
+interface Gone { back: boolean; aside?: number; last?: { card: HTMLElement; top: number } }
+
+/** The one card of the deck that shows. It comes in from the side the run goes to, and the one before it leaves by the other. */
+function DeckCard({ gone, ...props }: ComponentProps<"div"> & { gone: RefObject<Gone> }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current!, { last, back, aside } = gone.current;
+    if (last && !carrying()) slide(el, last, back ? -SLIDE_PX : SLIDE_PX, aside);
+    return () => { gone.current.last = { card: el, top: el.scrollTop }; };
+  }, [gone]);
+  // The title and the buttons are always there, and what stands between them scrolls (cockpit.css): how high the two are, and on which side
+  // something is behind them. The field being written in stays in sight between them, as it grows and as a phone's keyboard takes the room; the
+  // owner's own words are at the card's end.
+  useEffect(() => {
+    const el = box.current!, part = (name: string) => el.querySelector<HTMLElement>(`[data-card-frame${name}]`), [head, row] = [part("-head"), part("-actions")];
+    const edges = () => {
+      el.toggleAttribute("data-over", el.scrollTop > 0);
+      // with no buttons the last of it is the card's own edge
+      el.toggleAttribute("data-under", el.scrollHeight - el.clientHeight - el.scrollTop > (row?.offsetHeight ? 1 : 12));
+    };
+    const fit = () => {
+      el.style.setProperty("--head", `${head?.offsetHeight ?? 0}px`);
+      el.style.setProperty("--row", `${row?.offsetHeight ?? 0}px`);
+      const field = el.querySelector<HTMLElement>(":is(input, textarea):focus");
+      if (field?.matches("textarea, [data-own-answer]")) el.scrollTop = el.scrollHeight;
+      else field?.scrollIntoView?.({ block: "nearest" });
+      edges();
+    };
+    fit();
+    el.addEventListener("scroll", edges, { passive: true });
+    const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+    for (const each of [el, part(""), head, row]) if (each) sized?.observe(each);
+    return () => { el.removeEventListener("scroll", edges); sized?.disconnect(); };
+  });
+  return <div ref={box} {...props} />;
+}
+
+function slide(el: HTMLElement, { card, top }: NonNullable<Gone["last"]>, from: number, aside = 0) {
+  play(el, [{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }], { duration: SLIDE_MS });
+  if (card === el) return;
+  card.removeAttribute("data-open-need");
+  card.classList.add("ck-gone");
+  playOut(card, el.parentElement!, [{ opacity: 1, transform: aside ? `translateX(${aside}px)` : "none" }, { opacity: 0, transform: `translateX(${aside - from}px)` }], { duration: SLIDE_MS });
+  card.scrollTop = top;
+}

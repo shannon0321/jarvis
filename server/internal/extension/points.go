@@ -1,0 +1,893 @@
+package extension
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/sdk/go/wire"
+	"github.com/shannon0321/jarvis/server/internal/channel"
+	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// Point is an extension point: a place in the hub a plugin contributes to.
+type Point struct {
+	Name string // the key under contributes ("connectors")
+	// Namespace is the prefix of its methods ("connector": connector.status).
+	Namespace string
+	Version   int
+	// NeedsRPC / NeedsHTTP: a contribution here needs the plugin to speak the protocol / serve HTTP.
+	NeedsRPC, NeedsHTTP bool
+	// Item checks one contribution and says its id.
+	Item func(raw json.RawMessage) (id string, err error)
+}
+
+var connectorID = lazyre.New(`^[a-z][a-z0-9]*$`)
+
+// schemePattern is a secret_providers scheme (op), reservedSchemes the ones no provider may claim: addresses and the
+// app's own links, which a secret field never holds as a reference.
+var (
+	schemePattern   = lazyre.New(`^[a-z][a-z0-9+.-]{0,15}$`)
+	reservedSchemes = []string{"http", "https", "file", "data", "persona", "about", "javascript"}
+)
+
+// ConnectorItem is a contribution to connectors: the connector protocol's manifest (AGENTS/protocol/connector-protocol.md), known
+// before the program ever runs.
+type ConnectorItem struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Capabilities []string `json:"capabilities"`
+	Hosts        []string `json:"hosts,omitempty"`
+	AgentTools   []string `json:"agent_tools,omitempty"`
+	Unlisted     []string `json:"unlisted,omitempty"`
+	// ConfirmAlways are the write actions (patterns, path.Match: "example_send") the hub's write gate never lets a
+	// connector_gate rule allow: the user confirms them on the phone whatever the rules say (a deny rule still denies).
+	// The user's own sends in the app are not gated, so not affected.
+	ConfirmAlways []string `json:"confirm_always,omitempty"`
+	PollSeconds   int      `json:"poll_seconds,omitempty"`
+	Kinds         []string `json:"kinds,omitempty"`
+	// KindDescriptions tell the models what each kind of its inbox things is (the "kind: ..." line in the inbox's prompts), by
+	// kind: a plugin's connector says it itself (a built-in one has prompts/inbox/kinds/<id>.md).
+	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
+	// MetaDescription says what its inbox events' meta is, for the model that relates new messages to them: required
+	// with capability "meta" (the connector keeps its events' meta), refused without it (connector.Manifest.MetaDescription).
+	MetaDescription string `json:"meta_description,omitempty"`
+	// CLI is the connector's command line on the assistant's PATH (connector.Manifest.CLI): a lowercase name.
+	CLI string `json:"cli,omitempty"`
+	// SendsAsUser: the connector's program sends messages in the user's name on its own, outside the hub's write gate
+	// (a read tool that also replies, say). The user agrees to it at install, and the program may then keep each such
+	// send in the sent-as-user ledger with sent.record.
+	SendsAsUser bool `json:"sends_as_user,omitempty"`
+}
+
+// metaDescriptionMost is the longest meta_description (runes): a paragraph the relating prompt carries every time.
+const metaDescriptionMost = 4000
+
+// VoiceItem is a contribution to voice: the voice conversation's contract.
+type VoiceItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// TranscriptionItem is a contribution to transcription: transcribing a meeting's audio on the hub for the manager.
+// Only the manager dials it, over the
+// extension's own socket under /transcription/<id>/ (extwire.TranscriptionProtocol); the apps' forward never reaches it.
+type TranscriptionItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// SpeechItem is a contribution to speech: reading a text aloud for the apps, over
+// the extension's own socket under /speech/<id>/ with the voice extension's read-aloud contract (a meeting answer the
+// iPhone says aloud).
+type SpeechItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// ComputerItem is a contribution to computer: operating the user's computers for the assistant (the built-in plugin
+// cua).
+type ComputerItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// ShortcutItem is a contribution to shortcuts: an action of the extension the system runs — Shortcuts and Siri on
+// iPhone, Mac and Apple Watch. The hub asks shortcut.run with its values.
+type (
+	ShortcutItem  = wire.ShortcutItem
+	ShortcutParam = wire.ShortcutParam
+)
+
+var shortcutParamName = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
+
+// checkShortcut holds a shortcut to what the apps can ask for.
+func checkShortcut(s ShortcutItem) error {
+	if !idPattern.MatchString(s.ID) {
+		return fmt.Errorf("shortcuts id %q: a-z0-9_-", s.ID)
+	}
+	if s.Title == "" || utf8.RuneCountInString(s.Title) > 40 || utf8.RuneCountInString(s.Description) > 200 {
+		return fmt.Errorf("shortcut %s: a title of 1 to 40 characters, a description of at most 200", s.ID)
+	}
+	if len(s.Params) > 8 {
+		return fmt.Errorf("shortcut %s: at most 8 params", s.ID)
+	}
+	for i, p := range s.Params {
+		switch {
+		case !shortcutParamName.MatchString(p.Name) || slices.ContainsFunc(s.Params[:i], func(o ShortcutParam) bool { return o.Name == p.Name }):
+			return fmt.Errorf("shortcut %s: param %q: a name (a-z0-9_), once", s.ID, p.Name)
+		case p.Title == "" || utf8.RuneCountInString(p.Title) > 40:
+			return fmt.Errorf("shortcut %s: param %s: a title of 1 to 40 characters", s.ID, p.Name)
+		case !slices.Contains(wire.ShortcutParamKinds, p.Kind):
+			return fmt.Errorf("shortcut %s: param %s: kind is one of %s", s.ID, p.Name, strings.Join(wire.ShortcutParamKinds, ", "))
+		case p.Kind == "choice" && (len(p.Choices) == 0 || len(p.Choices) > 50):
+			return fmt.Errorf("shortcut %s: param %s: a choice has 1 to 50 choices", s.ID, p.Name)
+		case p.Kind != "choice" && len(p.Choices) > 0:
+			return fmt.Errorf("shortcut %s: param %s: only a choice has choices", s.ID, p.Name)
+		}
+	}
+	return nil
+}
+
+// QuotaItem is a contribution to quota: a gateway whose launchers' quota the plugin reads.
+type QuotaItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Hosts are the gateways' host names it reads ("*.example.com" allowed); empty: it is asked about any gateway and
+	// answers unsupported for one that is not its.
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+// UsageItem is a contribution to usage: a gateway whose accounts' subscription usage the plugin turns into the usage
+// bars' accounts and windows.
+type UsageItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Hosts are the gateways' host names it reads ("*.example.com" allowed); empty: it may be pointed at any launcher's
+	// gateway and answers unsupported for one that is not its.
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+// AgentSourceItem is a contribution to agent_sources: a source of personal agents' sessions in the Agents tab, next
+// to the hub's own. Its id is the source part of the sessions' ids
+// (<id>:<sessionKey>).
+type AgentSourceItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Providers are the agents it has ("grok_bot"): the apps group and label sessions by provider.
+	Providers []string `json:"providers,omitempty"`
+}
+
+var providerPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
+
+// ProviderItem is a contribution to providers: a model provider the user can add a launcher from (Settings › Model providers),
+// its address and models filled in.
+type ProviderItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Kind: launcher (Claude Code through it, the default) or api (the hub calls it directly).
+	Kind string `json:"kind,omitempty"`
+	// API: messages (Anthropic's, the default) or responses (OpenAI's), for an api provider.
+	API        string          `json:"api,omitempty"`
+	BaseURL    string          `json:"base_url"`
+	Model      string          `json:"model,omitempty"`
+	SmallModel string          `json:"small_model,omitempty"`
+	Models     []ProviderModel `json:"models,omitempty"`
+	// DynamicModels: the plugin lists the models itself (provider.models), on top of Models.
+	DynamicModels bool `json:"dynamic_models,omitempty"`
+	// KeyHint says where to get a key ("Create one in Console › API Keys").
+	KeyHint string `json:"key_hint,omitempty"`
+}
+
+// Defined in the contract package extwire; the old names stay.
+type (
+	APIReceipt    = extwire.APIReceipt
+	ProviderModel = extwire.ProviderModel
+)
+
+// APIItem is a contribution to api: a part of the app's API the plugin serves on its HTTP side, under /api/v1/<prefix>/
+type APIItem struct {
+	ID     string `json:"id"`
+	Prefix string `json:"prefix"`
+	// Features are added to the hub's (hello, /health): the apps show what needs them.
+	Features []string `json:"features,omitempty"`
+	// Events are the types of the events it pushes to the apps (api.broadcast).
+	Events []string `json:"events,omitempty"`
+	// Receipts are its sends the hub keeps a receipt of (GET /api/v1/ops/{id}): a retry reaches the plugin once.
+	Receipts []APIReceipt `json:"receipts,omitempty"`
+}
+
+// AssistantItem is a contribution to assistant: skills and a part of the assistant's instructions, in the package
+type AssistantItem struct {
+	ID string `json:"id"`
+	// Skills are directories in the package, each a skill (SKILL.md first), put in with the assistant's.
+	Skills []string `json:"skills,omitempty"`
+	// Instructions is a markdown file in the package, added to the assistant's CLAUDE.md.
+	Instructions string `json:"instructions,omitempty"`
+	// Gate is a JSON file in the package (GateFile): a command of its skills that calls an HTTP API as the user, the
+	// rules its calls go by and the credentials it needs (the plugin's assistant.credentials).
+	Gate string `json:"gate,omitempty"`
+}
+
+// MCPServerItem is a contribution to mcp_servers: a command line on the assistant's machine that the Claude assistant
+// gets as an MCP server of its own, its tools as mcp__<id>__<tool>. The command reads
+// its own configuration; Persona adds nothing to its environment (Claude starts it with the assistant process's, as
+// any MCP server). Without the command there (or when `<command> --help` does not mention every word of Requires)
+// nothing is added. Installing the extension trusts it to run that command on the assistant's machine, as its
+// skills' scripts do; a shell or an interpreter, which would run whatever Args say, is refused.
+type MCPServerItem struct {
+	ID string `json:"id"` // the server's name for the assistant
+	// Command is looked up on PATH, then in ~/bin; Env names a PERSONA_ variable that, when set,
+	// replaces the lookup: a path, or "" / 0 / off / false to leave the server out on that machine.
+	Command  string   `json:"command"`
+	Env      string   `json:"env,omitempty"`
+	Args     []string `json:"args,omitempty"`
+	Requires []string `json:"requires,omitempty"`
+	// Allow are the tools that run without asking; Deny are never callable. Any other tool goes by the
+	// conversation's permission mode (asked on the phone by default).
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+var (
+	mcpEnvName  = lazyre.New(`^PERSONA_[A-Z0-9_]{1,56}$`)
+	mcpToolName = lazyre.New(`^[A-Za-z0-9_-]{1,64}$`)
+	// mcpRunners are commands that run whatever their arguments say: never an MCP server's command.
+	mcpRunners = []string{"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "sudo", "doas", "xargs",
+		"nohup", "timeout", "nice", "exec", "eval", "python", "python2", "python3", "perl", "ruby", "php", "lua", "tclsh",
+		"node", "deno", "bun", "npx", "bunx", "uvx", "pipx", "osascript", "awk", "gawk", "sed", "ssh", "nc", "ncat",
+		"socat", "curl", "wget", "docker", "podman", "kubectl", "powershell", "pwsh", "cmd"}
+)
+
+// GateFile is an assistant contribution's gate file: a command gate (proto.CommandGate) without the credentials'
+// values. Env are the names assistant.credentials may fill; Connector is the connector whose connector_gate rules go
+// before Rules (the user's say first).
+type GateFile struct {
+	Command    string             `json:"command"`
+	Script     string             `json:"script"`
+	Title      string             `json:"title"`
+	Connector  string             `json:"connector,omitempty"`
+	Env        []string           `json:"env,omitempty"`
+	BaseEnv    string             `json:"base_env,omitempty"`
+	Secret     []string           `json:"secret,omitempty"`
+	AllowedEnv []string           `json:"allowed_env,omitempty"`
+	Headers    []string           `json:"headers,omitempty"`
+	PathPrefix string             `json:"path_prefix,omitempty"`
+	Rules      []proto.LarkRule   `json:"rules,omitempty"`
+	Actions    []proto.GateAction `json:"actions,omitempty"`
+	Tool       *proto.GateTool    `json:"tool,omitempty"`
+	// Auth is how the node's proxy puts the credentials on a request (#1317); without it ProxyAuth decides.
+	Auth *GateFileAuth `json:"auth,omitempty"`
+	// SocketEnv names the one of env holding the extension's unix socket on the manager's machine: the gate is
+	// relayed (proto.CommandGate.Relay, #12904), its calls going node → manager → socket, so that it works from an
+	// assistant on another computer too. It needs base_env (the address the script calls when it is given one) and
+	// one secret (the token, put on the request as Auth, or Authorization: Bearer, says).
+	SocketEnv string `json:"socket_env,omitempty"`
+}
+
+// RelayAuth is how the manager puts a relayed gate's credentials on a call to its socket: the declared auth, or
+// Authorization: Bearer ${<the one secret>}. Nil for a gate that is not relayed.
+func (g *GateFile) RelayAuth() *proto.GateAuth {
+	switch {
+	case g.SocketEnv == "":
+		return nil
+	case g.Auth != nil && !g.Auth.Env:
+		return &proto.GateAuth{Header: g.Auth.Header, Value: g.Auth.Value}
+	case len(g.Secret) == 1:
+		return &proto.GateAuth{Header: "Authorization", Value: "Bearer ${" + g.Secret[0] + "}"}
+	}
+	return nil
+}
+
+// GateFileAuth is a gate file's auth: the header and its value (${NAME} for one of env), or env: the script needs its
+// secret itself, so the credentials go into the assistant's environment, where the assistant can read them too.
+type GateFileAuth struct {
+	Header string `json:"header,omitempty"`
+	Value  string `json:"value,omitempty"`
+	Env    bool   `json:"env,omitempty"`
+}
+
+var (
+	gateCommand = lazyre.New(`^[a-z][a-z0-9_-]{0,31}$`)
+	gateEnv     = lazyre.New(`^[A-Z_][A-Z0-9_]*$`)
+	gateHeader  = lazyre.New(`^[A-Za-z0-9-]{1,64}$`)
+	gateAuthRef = lazyre.New(`\$\{([A-Z_][A-Z0-9_]*)\}`)
+	// gateHeldHeaders are the proxy's, or the transport's, to set: an auth header cannot be one of them.
+	gateHeldHeaders = []string{"host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade", "te",
+		"trailer", "keep-alive", "origin", "cookie", "proxy-authorization"}
+)
+
+// ProxyAuth is how the node's proxy adds the gate's credentials, so that they never enter the assistant's process
+// (#1317): the declared auth, or for a gate with a base_env and one secret among its env, Authorization: Bearer
+// ${<secret>}. Nil, the credentials going into the assistant's environment: auth env, or a gate the proxy cannot
+// stand in for (no base_env; no or several secrets and no auth saying how they go).
+func (g *GateFile) ProxyAuth() *proto.GateAuth {
+	switch {
+	case g.BaseEnv == "" || g.Auth != nil && g.Auth.Env:
+		return nil
+	case g.Auth != nil:
+		return &proto.GateAuth{Header: g.Auth.Header, Value: g.Auth.Value}
+	case len(g.Secret) == 1 && slices.Contains(g.Env, g.Secret[0]):
+		return &proto.GateAuth{Header: "Authorization", Value: "Bearer ${" + g.Secret[0] + "}"}
+	}
+	return nil
+}
+
+// ParseGate reads a gate file strictly and checks it.
+func ParseGate(raw []byte) (*GateFile, error) {
+	var g GateFile
+	if err := strict(raw, &g); err != nil {
+		return nil, err
+	}
+	if !gateCommand.MatchString(g.Command) || g.Command == "lark-cli" {
+		return nil, fmt.Errorf("gate command %q: a plain lowercase name", g.Command)
+	}
+	if err := checkPackagePath(g.Script); err != nil {
+		return nil, fmt.Errorf("gate script: %v", err)
+	}
+	if g.Title == "" {
+		return nil, errors.New("gate: no title")
+	}
+	for _, e := range append(append(append([]string(nil), g.Env...), g.Secret...), g.AllowedEnv...) {
+		if !gateEnv.MatchString(e) || compat.ReservedEnv(e) || e == "PATH" {
+			return nil, fmt.Errorf("gate env %q", e)
+		}
+	}
+	if g.BaseEnv != "" && !slices.Contains(g.Env, g.BaseEnv) {
+		return nil, errors.New("gate base_env is not one of env")
+	}
+	if g.SocketEnv != "" {
+		switch {
+		case !slices.Contains(g.Env, g.SocketEnv):
+			return nil, errors.New("gate socket_env is not one of env")
+		case g.BaseEnv == "" || g.SocketEnv == g.BaseEnv:
+			return nil, errors.New("gate socket_env: needs base_env, the address the script calls instead")
+		case slices.Contains(g.Secret, g.SocketEnv):
+			return nil, errors.New("gate socket_env is a secret")
+		case g.Auth != nil && g.Auth.Env:
+			return nil, errors.New("gate socket_env: the credentials go on the call, not into the environment")
+		case g.Auth == nil && (len(g.Secret) != 1 || !slices.Contains(g.Env, g.Secret[0])):
+			return nil, errors.New("gate socket_env: one secret among env, or an auth saying how they go")
+		}
+	}
+	if a := g.Auth; a != nil {
+		switch {
+		case a.Env:
+			if a.Header != "" || a.Value != "" {
+				return nil, errors.New("gate auth: env, or a header and its value, not both")
+			}
+		case !gateHeader.MatchString(a.Header) || a.Value == "":
+			return nil, errors.New("gate auth: a header and its value")
+		case slices.Contains(gateHeldHeaders, strings.ToLower(a.Header)):
+			return nil, fmt.Errorf("gate auth header %q is not one to set", a.Header)
+		case g.BaseEnv == "":
+			return nil, errors.New("gate auth: needs base_env, the API the proxy stands in for")
+		default:
+			for _, m := range gateAuthRef.FindAllStringSubmatch(a.Value, -1) {
+				if !slices.Contains(g.Env, m[1]) {
+					return nil, fmt.Errorf("gate auth value: ${%s} is not one of env", m[1])
+				}
+			}
+		}
+	}
+	for _, r := range g.Rules {
+		if r.Action != "allow" && r.Action != "confirm" && r.Action != "deny" || r.Path == "" || r.Method == "" {
+			return nil, fmt.Errorf("gate rule %+v", r)
+		}
+	}
+	for _, a := range g.Actions {
+		if _, err := regexp.Compile(a.Pattern); err != nil || a.What == "" {
+			return nil, fmt.Errorf("gate action %q", a.Pattern)
+		}
+	}
+	if g.Tool != nil && (!namePattern.MatchString(g.Tool.Name) || g.Tool.Description == "") {
+		return nil, errors.New("gate tool: a name (a-z0-9_) and a description")
+	}
+	return &g, nil
+}
+
+var namePattern = lazyre.New(`^[a-z][a-z0-9_]{0,47}$`)
+
+// checkPackagePath is a path inside a package: relative, clean, not out of it.
+func checkPackagePath(p string) error {
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return fmt.Errorf("%q is not a path inside the package", p)
+	}
+	return nil
+}
+
+// cliName is a connector's command line on the assistant's PATH (ConnectorItem.CLI); reservedCommands are the ones the
+// assistant has already, which no connector's may hide.
+var (
+	cliName          = lazyre.New(`^[a-z][a-z0-9-]{0,31}$`)
+	reservedCommands = []string{"personad", compat.DaemonBinary, "lark-cli", "sh", "bash", "git", "gh", "curl", "python3", "node", "claude", "codex"}
+)
+
+// Points are the extension points this hub has, by name.
+var Points = map[string]Point{
+	"roles": {Name: "roles", Namespace: "role", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var role wire.SessionRoleItem
+		if err := strict(raw, &role); err != nil {
+			return role.ID, err
+		}
+		return role.ID, wire.ValidateJSON("SessionRoleItem", raw)
+	}},
+	"hooks": {Name: "hooks", Namespace: "hook", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var hook wire.LifecycleHookItem
+		if err := strict(raw, &hook); err != nil {
+			return hook.ID, err
+		}
+		if hook.Plane != "" && hook.Plane != extwire.LifecycleHookPlane(hook.Event) {
+			return hook.ID, errors.New("hook event does not belong to its declared plane")
+		}
+		return hook.ID, wire.ValidateJSON("LifecycleHookItem", raw)
+	}},
+	"connectors": {Name: "connectors", Namespace: "connector", Version: 2, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var c ConnectorItem
+		if err := strict(raw, &c); err != nil {
+			return "", err
+		}
+		if !connectorID.MatchString(c.ID) {
+			return c.ID, fmt.Errorf("connector id %q: lowercase letters and digits, a letter first", c.ID)
+		}
+		if c.Name == "" {
+			return c.ID, errors.New("connector " + c.ID + ": no name")
+		}
+		if len(c.Capabilities) == 0 {
+			return c.ID, errors.New("connector " + c.ID + ": no capabilities")
+		}
+		if c.PollSeconds < 0 {
+			return c.ID, errors.New("connector " + c.ID + ": poll_seconds below 0")
+		}
+		for _, p := range c.ConfirmAlways {
+			if _, err := path.Match(p, ""); err != nil || p == "" {
+				return c.ID, fmt.Errorf("connector %s: confirm_always pattern %q is not a valid action pattern (path.Match)", c.ID, p)
+			}
+		}
+		if utf8.RuneCountInString(c.MetaDescription) > metaDescriptionMost {
+			return c.ID, fmt.Errorf("connector %s: meta_description longer than %d characters", c.ID, metaDescriptionMost)
+		}
+		meta := slices.Contains(c.Capabilities, "meta")
+		switch {
+		case meta && !slices.Contains(c.Capabilities, "group"):
+			return c.ID, errors.New("connector " + c.ID + ": meta without group")
+		case meta && strings.TrimSpace(c.MetaDescription) == "":
+			return c.ID, errors.New("connector " + c.ID + ": meta needs a meta_description (what its events' meta is)")
+		case !meta && c.MetaDescription != "":
+			return c.ID, errors.New("connector " + c.ID + ": meta_description without meta")
+		}
+		if c.CLI != "" && (!cliName.MatchString(c.CLI) || slices.Contains(reservedCommands, c.CLI)) {
+			return c.ID, fmt.Errorf("connector %s: cli %q: a lowercase command name (letters, digits, -), not one the assistant has already", c.ID, c.CLI)
+		}
+		return c.ID, nil
+	}},
+	"quota": {Name: "quota", Namespace: "quota", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var q QuotaItem
+		if err := strict(raw, &q); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(q.ID) {
+			return q.ID, fmt.Errorf("quota id %q: a-z0-9_-", q.ID)
+		}
+		if q.Name == "" {
+			return q.ID, errors.New("quota " + q.ID + ": no name")
+		}
+		for _, h := range q.Hosts {
+			if !hostPattern.MatchString(h) {
+				return q.ID, fmt.Errorf("quota %s: %q is not a host name", q.ID, h)
+			}
+		}
+		return q.ID, nil
+	}},
+	"usage": {Name: "usage", Namespace: "usage", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var u UsageItem
+		if err := strict(raw, &u); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(u.ID) {
+			return u.ID, fmt.Errorf("usage id %q: a-z0-9_-", u.ID)
+		}
+		if u.Name == "" {
+			return u.ID, errors.New("usage " + u.ID + ": no name")
+		}
+		for _, h := range u.Hosts {
+			if !hostPattern.MatchString(h) {
+				return u.ID, fmt.Errorf("usage %s: %q is not a host name", u.ID, h)
+			}
+		}
+		return u.ID, nil
+	}},
+	"agent_sources": {Name: "agent_sources", Namespace: "agentsrc", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var a AgentSourceItem
+		if err := strict(raw, &a); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(a.ID) {
+			return a.ID, fmt.Errorf("agent_sources id %q: a-z0-9_-", a.ID)
+		}
+		if a.Name == "" {
+			return a.ID, errors.New("agent_sources " + a.ID + ": no name")
+		}
+		for _, pr := range a.Providers {
+			if !providerPattern.MatchString(pr) {
+				return a.ID, fmt.Errorf("agent_sources %s: provider %q: a-z0-9_", a.ID, pr)
+			}
+		}
+		return a.ID, nil
+	}},
+	"providers": {Name: "providers", Namespace: "provider", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var p ProviderItem
+		if err := strict(raw, &p); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(p.ID) {
+			return p.ID, fmt.Errorf("provider id %q: a-z0-9_-", p.ID)
+		}
+		if p.Name == "" {
+			return p.ID, errors.New("provider " + p.ID + ": no name")
+		}
+		if u, err := url.Parse(p.BaseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return p.ID, fmt.Errorf("provider %s: base_url is an http(s) URL", p.ID)
+		}
+		if p.Kind != "" && p.Kind != "launcher" && p.Kind != "api" {
+			return p.ID, fmt.Errorf("provider %s: kind is launcher or api", p.ID)
+		}
+		if p.API != "" && p.API != "messages" && p.API != "responses" {
+			return p.ID, fmt.Errorf("provider %s: api is messages or responses", p.ID)
+		}
+		seen := map[string]bool{}
+		for _, m := range p.Models {
+			if m.ID == "" || seen[m.ID] {
+				return p.ID, fmt.Errorf("provider %s: a model without an id, or twice", p.ID)
+			}
+			seen[m.ID] = true
+		}
+		return p.ID, nil
+	}},
+	"api": {Name: "api", Namespace: "api", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+		var a APIItem
+		if err := strict(raw, &a); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(a.ID) {
+			return a.ID, fmt.Errorf("api id %q: a-z0-9_-", a.ID)
+		}
+		if !idPattern.MatchString(a.Prefix) {
+			return a.ID, fmt.Errorf("api %s: prefix %q: a-z0-9_-, one path segment", a.ID, a.Prefix)
+		}
+		for _, f := range append(slices.Clone(a.Features), a.Events...) {
+			if !namePattern.MatchString(f) {
+				return a.ID, fmt.Errorf("api %s: %q is not a feature or event name (a-z0-9_)", a.ID, f)
+			}
+		}
+		for _, rc := range a.Receipts {
+			if rc.Method != "POST" && rc.Method != "PUT" && rc.Method != "PATCH" && rc.Method != "DELETE" || !strings.HasPrefix(rc.Path, "/") ||
+				!namePattern.MatchString(rc.Kind) {
+				return a.ID, fmt.Errorf("api %s: receipt %+v: a write method, a path from /, a kind (a-z0-9_)", a.ID, rc)
+			}
+		}
+		return a.ID, nil
+	}},
+	"assistant": {Name: "assistant", Namespace: "assistant", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var a AssistantItem
+		if err := strict(raw, &a); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(a.ID) {
+			return a.ID, fmt.Errorf("assistant id %q: a-z0-9_-", a.ID)
+		}
+		if a.Gate != "" {
+			if err := checkPackagePath(a.Gate); err != nil || !strings.HasSuffix(a.Gate, ".json") {
+				return a.ID, fmt.Errorf("assistant %s: gate is a .json file inside the package", a.ID)
+			}
+			if len(a.Skills) == 0 {
+				return a.ID, fmt.Errorf("assistant %s: a gate without the skills its command is in", a.ID)
+			}
+		}
+		if len(a.Skills) == 0 && a.Instructions == "" {
+			return a.ID, fmt.Errorf("assistant %s: no skills and no instructions", a.ID)
+		}
+		for _, sk := range a.Skills {
+			if err := checkPackagePath(sk); err != nil {
+				return a.ID, fmt.Errorf("assistant %s: skills: %v", a.ID, err)
+			}
+		}
+		if a.Instructions != "" {
+			if err := checkPackagePath(a.Instructions); err != nil || !strings.HasSuffix(a.Instructions, ".md") {
+				return a.ID, fmt.Errorf("assistant %s: instructions is a .md file inside the package", a.ID)
+			}
+		}
+		return a.ID, nil
+	}},
+	// mcp_servers: an MCP server of the assistant, a command line on its machine (MCPServerItem).
+	"mcp_servers": {Name: "mcp_servers", Namespace: "mcp", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var m MCPServerItem
+		if err := strict(raw, &m); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(m.ID) || compat.IsMCPServer(m.ID) {
+			return m.ID, fmt.Errorf("mcp_servers id %q: a-z0-9_-, not persona or persona", m.ID)
+		}
+		if !cliName.MatchString(m.Command) || slices.Contains(reservedCommands, m.Command) || slices.Contains(mcpRunners, m.Command) {
+			return m.ID, fmt.Errorf("mcp_servers %s: command %q: a lowercase command name (letters, digits, -), not one the assistant has already nor a shell or interpreter", m.ID, m.Command)
+		}
+		if m.Env != "" && !mcpEnvName.MatchString(m.Env) {
+			return m.ID, fmt.Errorf("mcp_servers %s: env %q: a PERSONA_ variable name (A-Z0-9_)", m.ID, m.Env)
+		}
+		for _, w := range m.Requires {
+			if strings.TrimSpace(w) == "" {
+				return m.ID, fmt.Errorf("mcp_servers %s: an empty word in requires", m.ID)
+			}
+		}
+		for _, t := range append(append([]string{}, m.Allow...), m.Deny...) {
+			if !mcpToolName.MatchString(t) {
+				return m.ID, fmt.Errorf("mcp_servers %s: tool %q: A-Za-z0-9_-", m.ID, t)
+			}
+		}
+		for _, t := range m.Allow {
+			if slices.Contains(m.Deny, t) {
+				return m.ID, fmt.Errorf("mcp_servers %s: %s both allowed and denied", m.ID, t)
+			}
+		}
+		return m.ID, nil
+	}},
+	// messaging: a messaging source (#2138): the app's "Messages" entry, its API under
+	// /api/v1/messaging/<id>/ on the extension's HTTP side.
+	"messaging": {Name: "messaging", Namespace: "messaging", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+		var m wire.MessagingItem
+		if err := strict(raw, &m); err != nil {
+			return "", err
+		}
+		if err := wire.ValidateJSON("MessagingItem", raw); err != nil {
+			return m.ID, fmt.Errorf("messaging %s: %w", m.ID, err)
+		}
+		return m.ID, nil
+	}},
+	"ui": {Name: "ui", Namespace: "ui", Version: UIVersion, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var u UIItem
+		if err := strict(raw, &u); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(u.ID) {
+			return u.ID, fmt.Errorf("ui id %q: a-z0-9_-", u.ID)
+		}
+		if u.Title == "" || utf8.RuneCountInString(u.Title) > 40 {
+			return u.ID, fmt.Errorf("ui %s: title, 1 to 40 characters", u.ID)
+		}
+		if _, ok := Slot(u.Placement); !ok {
+			var names []string
+			for _, sl := range UISlots {
+				names = append(names, sl.Name)
+			}
+			return u.ID, fmt.Errorf("ui %s: placement is one of %s", u.ID, strings.Join(names, ", "))
+		}
+		if u.Placement != "launcher_section" && len(u.Hosts) > 0 {
+			return u.ID, fmt.Errorf("ui %s: only a launcher_section has hosts", u.ID)
+		}
+		if u.Icon != "" && (u.Placement != "nav_page" || !slices.Contains(UIIcons, u.Icon)) {
+			return u.ID, fmt.Errorf("ui %s: only a nav_page has an icon, one of %s", u.ID, strings.Join(UIIcons, ", "))
+		}
+		if u.IconColor != "" && (u.Placement != "nav_page" || !slices.Contains(wire.Colors, u.IconColor)) {
+			return u.ID, fmt.Errorf("ui %s: only a nav_page has an icon_color, one of %s", u.ID, strings.Join(wire.Colors, ", "))
+		}
+		if g := u.Group; g != nil && (u.Placement != "nav_page" || !uiGroupID.MatchString(g.ID) || g.Title == "" || utf8.RuneCountInString(g.Title) > 40) {
+			return u.ID, fmt.Errorf("ui %s: only a nav_page names a group, its id a-z0-9- (at most 32) and its title 1 to 40 characters", u.ID)
+		}
+		if u.Opens != "" && u.Placement != "overview_card" && u.Placement != "capsule_card" && u.Placement != "widget" {
+			return u.ID, fmt.Errorf("ui %s: only an overview_card, capsule_card or widget opens a page", u.ID)
+		}
+		if u.Placement == "widget" {
+			if len(u.Families) == 0 {
+				return u.ID, fmt.Errorf("ui %s: a widget says the sizes it is drawn at (families: %s)", u.ID, strings.Join(WidgetFamilies, ", "))
+			}
+			for i, f := range u.Families {
+				if !slices.Contains(WidgetFamilies, f) || slices.Contains(u.Families[:i], f) {
+					return u.ID, fmt.Errorf("ui %s: families are some of %s, once each", u.ID, strings.Join(WidgetFamilies, ", "))
+				}
+			}
+			if u.RefreshMinutes != 0 && (u.RefreshMinutes < WidgetRefreshLeast || u.RefreshMinutes > WidgetRefreshMost) {
+				return u.ID, fmt.Errorf("ui %s: refresh_minutes is %d to %d", u.ID, WidgetRefreshLeast, WidgetRefreshMost)
+			}
+		} else if len(u.Families) > 0 || u.RefreshMinutes != 0 {
+			return u.ID, fmt.Errorf("ui %s: only a widget has families and refresh_minutes", u.ID)
+		}
+		switch {
+		case u.Placement == "inbox_item" && !connectorID.MatchString(u.Connector):
+			return u.ID, fmt.Errorf("ui %s: an inbox_item names the connector whose items it draws (connector, a-z0-9)", u.ID)
+		case u.Placement != "inbox_item" && u.Connector != "":
+			return u.ID, fmt.Errorf("ui %s: only an inbox_item has a connector", u.ID)
+		}
+		for _, h := range u.Hosts {
+			if !hostPattern.MatchString(h) {
+				return u.ID, fmt.Errorf("ui %s: %q is not a host name", u.ID, h)
+			}
+		}
+		return u.ID, nil
+	}},
+	"events": {Name: "events", Namespace: "event", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var e EventsItem
+		if err := strict(raw, &e); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(e.ID) {
+			return e.ID, fmt.Errorf("events id %q: a-z0-9_-", e.ID)
+		}
+		if len(e.Subscribe) == 0 {
+			return e.ID, fmt.Errorf("events %s: subscribes to nothing", e.ID)
+		}
+		for _, t := range e.Subscribe {
+			if _, ok := EventTopics[t]; !ok {
+				return e.ID, fmt.Errorf("events %s: no event %q", e.ID, t)
+			}
+		}
+		return e.ID, nil
+	}},
+	// error_reports: the hub's and the devices' errors and crashes, scrubbed, given to the program as
+	// error_reports.deliver.
+	"error_reports": {Name: "error_reports", Namespace: "error_reports", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var e ErrorReportsItem
+		if err := strict(raw, &e); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(e.ID) {
+			return e.ID, fmt.Errorf("error_reports id %q: a-z0-9_-", e.ID)
+		}
+		for _, s := range e.Sources {
+			if !slices.Contains(wire.ErrorSources, s) {
+				return e.ID, fmt.Errorf("error_reports %s: no source %q (%s)", e.ID, s, strings.Join(wire.ErrorSources, ", "))
+			}
+		}
+		return e.ID, nil
+	}},
+	// auth_relay: the authorization links the user's Agents stop at, on the hosts and paths it names, completed with
+	// the account it is signed in with (auth_relay.complete).
+	"auth_relay": {Name: "auth_relay", Namespace: "auth_relay", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var a AuthRelayItem
+		if err := strict(raw, &a); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(a.ID) {
+			return a.ID, fmt.Errorf("auth_relay id %q: a-z0-9_-", a.ID)
+		}
+		if len(a.Hosts) == 0 || len(a.Paths) == 0 {
+			return a.ID, fmt.Errorf("auth_relay %s: hosts and paths are required", a.ID)
+		}
+		for _, h := range a.Hosts {
+			if strings.HasPrefix(h, "*.") || !hostPattern.MatchString(h) {
+				return a.ID, fmt.Errorf("auth_relay %s: host %q: an exact lowercase host name", a.ID, h)
+			}
+		}
+		for _, p := range a.Paths {
+			if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "?# \t\n") {
+				return a.ID, fmt.Errorf("auth_relay %s: path %q: a path starting with /, no query", a.ID, p)
+			}
+		}
+		return a.ID, nil
+	}},
+	// secret_providers: values for references of its schemes (op://…), resolved when a setting holding one is used or
+	// the user approves handing one to an Agent run (secrets.describe / secrets.resolve).
+	"secret_providers": {Name: "secret_providers", Namespace: "secrets", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var p SecretProviderItem
+		if err := strict(raw, &p); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(p.ID) {
+			return p.ID, fmt.Errorf("secret_providers id %q: a-z0-9_-", p.ID)
+		}
+		if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(p.Name) > 80 {
+			return p.ID, fmt.Errorf("secret_providers %s: a name of 1 to 80 characters", p.ID)
+		}
+		if len(p.Schemes) == 0 || len(p.Schemes) > 4 {
+			return p.ID, fmt.Errorf("secret_providers %s: 1 to 4 schemes", p.ID)
+		}
+		for i, s := range p.Schemes {
+			if !schemePattern.MatchString(s) || slices.Contains(reservedSchemes, s) {
+				return p.ID, fmt.Errorf("secret_providers %s: scheme %q: a-z0-9+.- starting with a letter, at most 16, not %s", p.ID, s,
+					strings.Join(reservedSchemes, ", "))
+			}
+			if slices.Contains(p.Schemes[:i], s) {
+				return p.ID, fmt.Errorf("secret_providers %s: scheme %q twice", p.ID, s)
+			}
+		}
+		return p.ID, nil
+	}},
+	// repository_providers: a code-hosting source for the repository catalog and a to-do's repositories and links on the
+	// exact hosts it names (repo.parse / repo.check / repo.link / repo.describe).
+	"repository_providers": {Name: "repository_providers", Namespace: "repo", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var p RepositoryProviderItem
+		if err := strict(raw, &p); err != nil {
+			return "", err
+		}
+		return p.ID, checkRepositoryProvider(p)
+	}},
+	"voice": {Name: "voice", Namespace: "voice", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+		var v VoiceItem
+		if err := strict(raw, &v); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(v.ID) {
+			return v.ID, fmt.Errorf("voice id %q: a-z0-9_-", v.ID)
+		}
+		return v.ID, nil
+	}},
+	// transcription: a meeting's audio to text, for the manager only (TranscriptionItem); served over the program's
+	// HTTP socket like voice.
+	"transcription": {Name: "transcription", Namespace: "transcription", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+		var v TranscriptionItem
+		if err := strict(raw, &v); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(v.ID) {
+			return v.ID, fmt.Errorf("transcription id %q: a-z0-9_-", v.ID)
+		}
+		return v.ID, nil
+	}},
+	// speech: a text read aloud for the apps (SpeechItem); served over the program's HTTP socket, reached through the
+	// apps' forward to the extension.
+	"speech": {Name: "speech", Namespace: "speech", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+		var v SpeechItem
+		if err := strict(raw, &v); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(v.ID) {
+			return v.ID, fmt.Errorf("speech id %q: a-z0-9_-", v.ID)
+		}
+		return v.ID, nil
+	}},
+	"browser": {Name: "browser", Namespace: "browser", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var c ComputerItem // the same contribution: an id and a name
+		if err := strict(raw, &c); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(c.ID) {
+			return c.ID, fmt.Errorf("browser id %q: a-z0-9_-", c.ID)
+		}
+		return c.ID, nil
+	}},
+	// channel: a way to talk to Persona, a chat app's bot. The hub follows the
+	// turns; the program only talks to the chat app.
+	"channel": {Name: "channel", Namespace: "channel", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var c channel.Item
+		if err := strict(raw, &c); err != nil {
+			return "", err
+		}
+		return c.ID, c.Validate()
+	}},
+	// shortcuts: actions the system runs (Shortcuts, Siri), each asked of the program as shortcut.run.
+	"shortcuts": {Name: "shortcuts", Namespace: "shortcut", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var s ShortcutItem
+		if err := strict(raw, &s); err != nil {
+			return "", err
+		}
+		return s.ID, checkShortcut(s)
+	}},
+	"computer": {Name: "computer", Namespace: "computer", Version: 1, Item: func(raw json.RawMessage) (string, error) {
+		var c ComputerItem
+		if err := strict(raw, &c); err != nil {
+			return "", err
+		}
+		if !idPattern.MatchString(c.ID) {
+			return c.ID, fmt.Errorf("computer id %q: a-z0-9_-", c.ID)
+		}
+		return c.ID, nil
+	}},
+}
+
+// PointVersions are Points' versions, as initialize tells a program.
+func PointVersions() map[string]int {
+	out := map[string]int{}
+	for name, p := range Points {
+		out[name] = p.Version
+	}
+	return out
+}

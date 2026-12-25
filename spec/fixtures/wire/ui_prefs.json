@@ -1,0 +1,111 @@
+[
+  {
+    "name": "ui_prefs_document",
+    "description": "The browser preferences every app follows: one document with a revision; a field left out is each app's default.",
+    "source": [
+      "server/internal/assistant/uiprefs/domain.go: Domain.getPrefs",
+      "server/internal/assistantwire/ui_prefs.go: UIPrefsDoc"
+    ],
+    "derived": true,
+    "decoder": "ui_prefs",
+    "input": {
+      "revision": 1,
+      "prefs": {
+        "theme": "dark",
+        "terminal": {
+          "font_size": 15,
+          "cursor_style": "bar"
+        },
+        "diff": {
+          "mode": "split"
+        },
+        "model_favorites": {
+          "agent": [
+            {
+              "uid": "fav-1",
+              "provider": "example",
+              "model": "example-large",
+              "effort": "high"
+            }
+          ],
+          "assistant": []
+        }
+      },
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/prefs/model_favorites/assistant": [],
+        "/prefs/terminal/font_size": 15,
+        "/prefs/theme": "dark",
+        "/revision": 1
+      }
+    }
+  },
+  {
+    "name": "ui_prefs_event",
+    "description": "A change of the browser preferences, the whole document at its new revision, as the hub passes the manager's event on.",
+    "source": [
+      "server/internal/assistant/uiprefs/domain.go: Domain.update",
+      "server/internal/hub/bus_broadcast.go: relayBroadcastFrom"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 1,
+      "prefs": {
+        "diff": {
+          "mode": "split"
+        },
+        "model_favorites": {
+          "agent": [
+            {
+              "effort": "high",
+              "model": "example-large",
+              "provider": "example",
+              "uid": "fav-1"
+            }
+          ],
+          "assistant": []
+        },
+        "terminal": {
+          "cursor_style": "bar",
+          "font_size": 15
+        },
+        "theme": "dark"
+      },
+      "revision": 1,
+      "type": "ui_prefs"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/prefs/diff/mode": "split",
+        "/revision": 1,
+        "/type": "ui_prefs"
+      }
+    }
+  },
+  {
+    "name": "locale_event",
+    "description": "The user's language changed; apps that follow the account switch to it.",
+    "source": [
+      "server/internal/hub/locale.go: Hub.userLangChanged"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 2,
+      "locale": "en",
+      "type": "locale"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/locale": "en",
+        "/type": "locale"
+      }
+    }
+  }
+]

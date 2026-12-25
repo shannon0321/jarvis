@@ -1,0 +1,1 @@
+the user's language ({{join .Langs ", "}}): the interface language of every app that follows the account, and the language of pushes, notifications and the assistant's own messages. A change applies to every open app at once and stays when a device reconnects in its old language; a device set to "this device only" keeps its own interface language

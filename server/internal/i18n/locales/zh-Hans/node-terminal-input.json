@@ -1,0 +1,5 @@
+{
+  "unverified_after_paste": "文字已粘贴，但无法确认 Agent 的状态，尚未提交：{reason}",
+  "changed_after_paste": "文字粘贴后，Agent 已改变或打开了对话框，因此尚未提交。",
+  "dialog_after_submit": "电脑上的终端在收这条消息时打开了一个对话框（「{dialog}」），对话里看不到这条消息：先在电脑上回答或关掉它，需要的话再发一次。"
+}

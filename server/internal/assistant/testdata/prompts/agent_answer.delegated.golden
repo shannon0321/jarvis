@@ -1,0 +1,6 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_c5f569d9a124740631d3cf70f362240a","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+The assistant answered your questions for me under my rules (reason: D4 是 Agent 推荐的，和任务不冲突); I may change those answers later:
+- 用哪个方案？ → 用 D4

@@ -1,0 +1,469 @@
+package agents
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
+
+// Run holds launch settings selected by the caller or resolved from an Agent preset.
+type Run struct {
+	Launcher string `json:"launcher"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Speed    string `json:"speed,omitempty"`
+}
+
+// Named says which settings of a Run the call or its tier named; the others are the calling Agent's own. Launcher: Main
+// named it for the owner, who may have any that is set up, while an Agent keeps to those the owner has Agents start on.
+type Named struct{ Model, Effort, Launcher bool }
+
+// Apply puts the selected settings on a session.start request. Model configuration fills the remaining fields.
+func (r Run) Apply(params map[string]any) {
+	for k, v := range map[string]string{"launcher": r.Launcher, "model": r.Model, "effort": r.Effort, "speed": r.Speed} {
+		if v != "" {
+			params[k] = v
+		}
+	}
+}
+
+const maxPeerTitle = 60
+
+// Start records the settings and outcome of an Agent started with a2a_create.
+type Start struct {
+	SpawnContract
+	ParentTask  string `json:"parent_task,omitempty"`
+	FanoutLimit int    `json:"fanout_limit,omitempty"`
+	CWD         string `json:"cwd"`
+	Launcher    string `json:"launcher,omitempty"`
+	ByMain      bool   `json:"by_main,omitempty"` // Main makes the start, for the owner (a handover can give Main another session before it goes)
+	Tier        string `json:"tier,omitempty"`    // the Agent preset the caller named
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Run         Run    `json:"run,omitzero"` // the resolved launcher and model settings
+	Label       string `json:"label,omitempty"`
+	Pending     bool   `json:"pending"`
+	// Detached: the a2a_create call stopped waiting before the start ended, so a failure is sent to its caller as a
+	// notice (a2aBounce).
+	Detached bool `json:"detached,omitempty"`
+	// Title and Ran: the started session's title and launcher.
+	Title string `json:"title,omitempty"`
+	Ran   string `json:"ran,omitempty"`
+}
+
+func (l *Start) pick() Run { return Run{Launcher: l.Launcher, Model: l.Model, Effort: l.Effort} }
+
+// ResolveRun uses a named preset, an explicit launcher, or the verified session's own run.
+func ResolveRun(pick, tier Run, caller proto.Session) (Run, error) {
+	if tier.Launcher != "" {
+		if pick.Launcher != "" && pick.Launcher != tier.Launcher {
+			return pick, nil
+		}
+		pick.Launcher = tier.Launcher
+		pick.Model = cmp.Or(pick.Model, tier.Model)
+		pick.Effort = cmp.Or(pick.Effort, tier.Effort)
+		if pick.Model == tier.Model {
+			pick.Speed = tier.Speed
+		}
+		return pick, nil
+	}
+	if pick.Launcher != "" && pick.Launcher != caller.Launcher {
+		return pick, nil
+	}
+	if caller.SessionID == "" || a2aEnded(caller) || caller.OffLauncher || caller.Launcher == "" {
+		if pick.Launcher != "" {
+			return pick, nil
+		}
+		return Run{}, fmt.Errorf("%w: cannot determine the calling Agent's launcher; name a launcher or an active tier", errA2AInvalid)
+	}
+	pick.Launcher = caller.Launcher
+	model := caller.Model
+	if caller.RequestedModel != nil {
+		model = cmp.Or(*caller.RequestedModel, model)
+	}
+	pick.Model = cmp.Or(pick.Model, model)
+	pick.Effort = cmp.Or(pick.Effort, caller.Effort)
+	return pick, nil
+}
+
+type a2aCreateArgs struct {
+	Prompt      string `json:"prompt"`
+	Title       string `json:"title"`
+	Machine     string `json:"machine_id"`
+	CWD         string `json:"cwd"`
+	Launcher    string `json:"launcher"`
+	Tier        string `json:"tier"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort"`
+	Scope       string `json:"scope"`
+	Deliverable string `json:"deliverable"`
+	MaxTurns    *int   `json:"max_turns"`
+	FanoutLimit *int   `json:"fanout_limit"`
+}
+
+// a2aCreated is what a2a_create answers: the new peer session, which a2a_send reaches.
+type a2aCreated struct {
+	Ref
+	InputID  string `json:"input_id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Launcher string `json:"launcher,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
+// a2aCreate stores the start of an Agent with the caller's prompt as its first message, on the caller's computer and
+// in its working directory unless the call names others. A retry of the same start finds the one stored first.
+func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AConfig, c Caller, args json.RawMessage) (*message, error) {
+	var a a2aCreateArgs
+	if err := a2aDecode(args, &a); err != nil {
+		return nil, err
+	}
+	if !a2aValidText(a.Prompt) {
+		return nil, fmt.Errorf("%w: give prompt, at most %d characters", errA2AInvalid, a2aMaxText)
+	}
+	contract, limit, err := spawnContract(a.Scope, a.Deliverable, a.MaxTurns, a.FanoutLimit)
+	if err != nil {
+		return nil, err
+	}
+	if !modelcatalog.LevelWord(a.Effort) {
+		return nil, fmt.Errorf("%w: effort must be a level the model lists, such as %s", errA2AInvalid, strings.Join(proto.EffortLevels, ", "))
+	}
+	label := strings.TrimSpace(a.Title)
+	if label != "" && (!a2aValidText(label) || strings.ContainsAny(label, "\n\t") || utf8.RuneCountInString(label) > maxPeerTitle) {
+		return nil, fmt.Errorf("%w: title must be one line of at most %d characters", errA2AInvalid, maxPeerTitle)
+	}
+	if err := s.outbound.AllowLaunch(ctx, c.Ref); err != nil {
+		return nil, err
+	}
+	machine := textfmt.FirstNonEmpty(strings.TrimSpace(a.Machine), c.Ref.Machine)
+	dev, ok := s.machines.Resolve(ctx, machine)
+	if !a2aValidID(machine) || !ok || dev.ID != machine || !s.a2aMachineAllowed(ctx, cfg, machine) {
+		return nil, fmt.Errorf("%w: %s is not a computer you can start Agents on (a2a_sessions with presets: true lists them)",
+			errA2AUnavailable, machine)
+	}
+	caller, _ := s.a2aListed(ctx, c.Ref)
+	cwd := strings.TrimSpace(a.CWD)
+	if cwd == "" && machine == c.Ref.Machine {
+		cwd = caller.Cwd
+	}
+	if cwd == "" {
+		return nil, fmt.Errorf("%w: give cwd, the working directory on %s", errA2AInvalid, machine)
+	}
+	if !a2aValidText(cwd) {
+		return nil, fmt.Errorf("%w: cwd", errA2AInvalid)
+	}
+	cwd = proto.ExpandHome(cwd, dev.Home)
+	if s.visibility.PrivateLaunchPath(ctx, cwd) {
+		return nil, errA2AUnavailable
+	}
+	if !dev.Online && !dev.Reachable {
+		return nil, fmt.Errorf("%w: %s is offline", errA2AUnavailable, machine)
+	}
+	start := &Start{SpawnContract: contract, CWD: cwd, Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
+		Model: strings.TrimSpace(a.Model), Effort: a.Effort, Label: label, Pending: true, ByMain: s.visibility.Main(ctx, c.Ref)}
+	if a.FanoutLimit != nil {
+		start.FanoutLimit = limit
+	}
+	run, err := s.resolveRun(ctx, start, caller)
+	if err != nil {
+		return nil, err
+	}
+	start.Run = run
+	to := Ref{Machine: machine}
+	// Admission serializes the capacity check and the store.
+	unlock := s.admission.Lock()
+	defer unlock()
+	old, keys, err := s.a2aFind(ctx, st, c, to, a.Prompt, start)
+	if old != nil || err != nil {
+		return old, err
+	}
+	start.ParentTask, err = s.admission.ParentTask(ctx, c.Ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.CheckSpawnCapacity(ctx, c.Ref, start.ParentTask, limit, s.clock.Now()); err != nil {
+		return nil, err
+	}
+	to.Session = s.newSessionID()
+	if !s.a2aAllowed(ctx, cfg, to) {
+		return nil, errA2AUnavailable
+	}
+	return s.a2aStore(ctx, st, c, to, a.Prompt, start, keys[0])
+}
+
+func (s *Domain) resolveRun(ctx context.Context, start *Start, caller proto.Session) (Run, error) {
+	var tier Run
+	if start.Tier != "" {
+		var err error
+		tier, err = s.launches.Tier(ctx, start.Tier)
+		if err != nil {
+			return Run{}, fmt.Errorf("%w; nothing was started", err)
+		}
+	}
+	return ResolveRun(start.pick(), tier, caller)
+}
+
+// CheckModel keeps automatic launches on known, non-premium models. A named model or an active preset may opt in.
+func CheckModel(model, resolved string, explicit bool) error {
+	if model == "" {
+		return fmt.Errorf("%w: the launcher has no known default model; name a model or an active tier", errA2AInvalid)
+	}
+	if !explicit {
+		for _, name := range []string{model, resolved} {
+			parts := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+				return r == '-' || r == '.' || r == '_' || r == '/' || r == ':'
+			})
+			if slices.Contains(parts, "fable") || slices.Contains(parts, "astra") {
+				return fmt.Errorf("%w: %s requires a named model or an active tier that specifies it", errA2AInvalid, model)
+			}
+		}
+	}
+	return nil
+}
+
+// a2aCreateResult waits for the start of m's Agent and says how it went: the new session, or why it did not start.
+// When it stops waiting first, it marks the start detached, so that a failure later reaches the caller as a notice.
+func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2aCreated, error) {
+	if m.Start.Pending && !m.settled() {
+		s.Wake()
+		wait, cancel := s.clock.WithTimeout(ctx, s.startTimeout()+time.Second)
+		defer cancel()
+		tick, stop := s.clock.Ticker(time.Second)
+		defer stop()
+		for m.Start.Pending && !m.settled() && wait.Err() == nil {
+			select {
+			case <-wait.Done():
+			case <-tick:
+				latest, err := decodeMessage(st.A2AGet(wait, m.ID))
+				if err != nil && wait.Err() == nil {
+					return a2aCreated{}, err
+				}
+				if latest != nil {
+					m = latest
+				}
+			}
+		}
+		if m.Start.Pending && !m.settled() {
+			m = s.a2aDetach(context.WithoutCancel(ctx), st, m)
+		}
+	}
+	if m.State == a2aFailed {
+		return a2aCreated{}, errors.New(m.Why)
+	}
+	out := a2aCreated{Ref: m.target(), InputID: a2aDeliveryID(m.ID), Title: cmp.Or(m.Start.Label, m.Start.Title),
+		Launcher: textfmt.FirstNonEmpty(m.Start.Ran, m.Start.Run.Launcher, m.Start.Launcher)}
+	if m.Start.Pending {
+		out.Session = ""
+		out.Note = "It is still starting. Its first message to you, or Persona's notice if it does not start, comes as a new message."
+	}
+	return out, nil
+}
+
+// a2aDetach marks m's pending start as no longer awaited by its caller, and returns m as it is then: settled already
+// when its start ended meanwhile.
+func (s *Domain) a2aDetach(ctx context.Context, st Store, m *message) *message {
+	ctx, cancel := s.clock.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for range 5 {
+		latest, err := decodeMessage(st.A2AGet(ctx, m.ID))
+		if err != nil || latest == nil {
+			return m
+		}
+		if !latest.Start.Pending || latest.settled() {
+			return latest
+		}
+		latest.Start.Detached = true
+		if err := s.save(ctx, st, latest, s.startTimeout()); !errors.Is(err, errA2AConflict) {
+			return latest
+		}
+	}
+	return m
+}
+
+// deliverLaunch starts the Agent of m with m's text as its first message. The start is reserved first: a start whose
+// outcome is unknown stays findable by its reserved session ID and is never made a second time.
+func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error {
+	if m.State != a2aQueued {
+		if s.clock.Now().Sub(m.Attempted) <= s.startTimeout() {
+			return nil
+		}
+		// Settled here, after the caller's wait is over: a failure is sent to it as a notice.
+		if sess, ok, _ := s.nodes.Session(ctx, m.TargetMachine, m.TargetSession); ok {
+			return s.a2aLaunched(ctx, st, m, sess, sess.StartError != "", sess.StartError, true)
+		}
+		if s.clock.Now().Sub(m.Attempted) > s.startTimeout()+time.Minute {
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, "", true) // no answer and no session: unknown
+		}
+		return nil
+	}
+	dev, ok := s.machines.Resolve(ctx, m.TargetMachine)
+	if !ok || !dev.Online && !dev.Reachable {
+		return s.wait(ctx, st, m, "its computer is offline; Persona starts the Agent when that computer is back")
+	}
+	id := a2aDeliveryID(m.ID)
+	request := map[string]any{"cwd": m.Start.CWD, "client_msg_id": id}
+	run := m.Start.Run
+	if run.Launcher == "" || m.Start.Tier != "" {
+		caller, _ := s.a2aListed(ctx, m.source())
+		current, err := s.resolveRun(ctx, m.Start, caller)
+		if err != nil {
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
+		}
+		if run.Launcher != "" && run != current {
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, "The active tier changed while the Agent was queued; call a2a_create again.", false)
+		}
+		run = current
+	}
+	named := Named{Model: m.Start.Model != "" || m.Start.Tier != "" && run.Model != "",
+		Effort: m.Start.Effort != "" || m.Start.Tier != "" && run.Effort != "", Launcher: m.Start.ByMain && m.Start.Launcher != ""}
+	if err := s.launches.Prepare(ctx, dev, run, named, request); err != nil {
+		return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
+	}
+	if request["host"] == proto.HostAgy {
+		m.TargetSession = "agy-" + m.TargetSession
+	}
+	request["session_id"] = m.TargetSession
+	launcher, _ := request["launcher"].(string)
+	source := s.a2aSource(ctx, m)
+	request["prompt"] = a2aText(m, source, s.a2aLaunchEntry(ctx, m.TargetMachine, launcher))
+	request["message_source"] = source
+	m.State, m.Attempted = a2aSending, s.clock.Now().UTC()
+	if err := s.save(ctx, st, m, s.startTimeout()+time.Second); err != nil {
+		return err
+	}
+	msgID, machine := m.ID, m.TargetMachine
+	go func() {
+		ctx, cancel := s.clock.WithTimeout(s.runContext(), s.startTimeout())
+		defer cancel()
+		var out struct{ Session proto.Session }
+		err := s.nodes.Call(ctx, machine, assistantwire.DeviceSessionStart, request, &out)
+		definite := err != nil && !s.launches.StartUnknown(err)
+		if out.Session.SessionID == "" && !definite {
+			return // unknown: the worker settles it from the computer's session list
+		}
+		why := ""
+		if definite {
+			why = err.Error()
+		}
+		keep, stop := s.clock.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		latest, readErr := decodeMessage(st.A2AGet(keep, msgID))
+		if readErr == nil && latest != nil && latest.Start.Pending && !latest.settled() {
+			if err := s.a2aLaunched(keep, st, latest, out.Session, definite, why, false); err != nil {
+				s.logf("A2A launch %s: %v", msgID, err)
+			}
+		}
+		s.Wake()
+	}()
+	return nil
+}
+
+// a2aNotStarted is why a launch did not start: the node's or the manager's refusal, or the error its launcher stopped
+// with, so that the caller can start it another way. Only a start whose outcome is unknown says that Persona could
+// not confirm it.
+func a2aNotStarted(why string) string {
+	if why = textfmt.OneLine(why); why == "" {
+		return "Persona could not confirm the Agent started."
+	}
+	return "The Agent did not start: " + textfmt.Clip(why, 1000)
+}
+
+// a2aLaunched records how m's start ended: session started, or the start failed (why, "" when unknown). A failure
+// reaches the caller as a notice when it stopped waiting (Start.Detached) or the outcome came late (after its wait
+// ended for sure); a caller still waiting reads it in its answer. A save that meets a change made meanwhile (a caller
+// detaching) reads the message again and records the same outcome.
+func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, failed bool, why string, late bool) error {
+	for range 5 {
+		m.Start.Pending = false
+		var err error
+		switch {
+		case failed && (late || m.Start.Detached):
+			err = s.fail(ctx, st, m, a2aNotStarted(why))
+		case failed:
+			m.State, m.Why = a2aFailed, a2aNotStarted(why)
+			err = s.save(ctx, st, m, 0)
+		default:
+			m.TargetSession = session.SessionID
+			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
+			m.State, m.Why = a2aDelivered, ""
+			err = s.save(ctx, st, m, 0)
+		}
+		if !errors.Is(err, errA2AConflict) {
+			if err == nil && !failed && s.launchConfirmed != nil {
+				s.launchConfirmed(ctx, m.TargetMachine, session)
+			}
+			return err
+		}
+		latest, readErr := decodeMessage(st.A2AGet(ctx, m.ID))
+		if readErr != nil || latest == nil || latest.Start == nil || !latest.Start.Pending || latest.settled() {
+			return readErr
+		}
+		m = latest
+	}
+	return errA2AConflict
+}
+
+// a2aComputer is an online confirmed computer a2a_create can target, with its launchers and presets.
+type a2aComputer struct {
+	Machine   string   `json:"machine_id"`
+	Name      string   `json:"name,omitempty"`
+	Online    bool     `json:"online"`
+	Launchers []string `json:"launchers,omitempty"`
+	Presets   []Preset `json:"presets,omitempty"`
+	// Unread: the computer is online but its launcher list could not be read this time.
+	Unread bool `json:"presets_unread,omitempty"`
+}
+
+// a2aComputers lists launch targets, including the caller's computer.
+func (s *Domain) a2aComputers(ctx context.Context, cfg assistantwire.A2AConfig, machine string) []a2aComputer {
+	out := []a2aComputer{}
+	var online []assistantwire.Device
+	for _, d := range s.machines.List(ctx) {
+		if (machine == "" || d.ID == machine) && (d.Online || d.Reachable) && s.a2aMachineAllowed(ctx, cfg, d.ID) {
+			online = append(online, d)
+		}
+	}
+	out = make([]a2aComputer, len(online))
+	ctx, cancel := s.clock.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, d := range online {
+		wg.Go(func() {
+			r := s.launches.Presets(ctx, d.ID)
+			out[i] = a2aComputer{Machine: d.ID, Name: d.Name, Online: true,
+				Launchers: r.Launchers, Presets: r.Presets, Unread: r.Err != nil}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+type Preset struct {
+	Name        string `json:"name"`
+	Launcher    string `json:"launcher"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Speed       string `json:"speed,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Unavailable: the launcher's latest check says it does not work right now (for example a usage limit with a
+	// reset still ahead); absent check results leave it false, so an unchecked preset is offered.
+	Unavailable bool `json:"unavailable,omitempty"`
+}
+
+// PresetList holds a computer's discovered launchers and presets or its listing error.
+type PresetList struct {
+	Launchers []string
+	Presets   []Preset
+	Err       error
+}

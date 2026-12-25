@@ -1,0 +1,814 @@
+package agyruntime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
+
+// acceptWait bounds how long a send waits for the CLI to take or refuse a
+// prompt before it reports the prompt as accepted.
+const acceptWait = 1500 * time.Millisecond
+
+// wakeQuiet is how long work the CLI starts on its own, such as a finished
+// background task waking the agent, stays visible after its last update.
+const wakeQuiet = 3 * time.Second
+
+type generationState uint8
+
+const (
+	initialGeneration generationState = iota
+	awaitingUsage                     // tool activity or text after an earlier model step's usage
+	usageReported
+)
+
+// turn follows one prompt from its send to its reply.
+type turn struct {
+	n       *native
+	cursor  *turnCursor
+	input   int64 // native step index of its user input; -1 until exported
+	inputAt time.Time
+	started bool
+	saved   bool
+	rev     uint32
+
+	segment  strings.Builder // reply text since the last tool call or thought
+	open     bool
+	warning  strings.Builder // a failure the CLI reports as reply text
+	holding  bool
+	hadTools bool
+	thought  strings.Builder
+
+	// agy answers a prompt at once when a newer one arrives but keeps
+	// streaming its reply until the usage that ends the generation: the turn
+	// drains until then, and the newer one starts after it ends.
+	draining     bool
+	closed       bool // the generation ended: updates go to the next turn
+	startPending bool // the input is applied while an older turn still ends
+	generation   generationState
+	calls        map[string]bool // its latest model step's calls that are not over
+	quiet        *time.Timer     // ends the turn once its reply has, while the CLI holds the prompt (releaseTurn)
+
+	observed atomic.Bool
+	refused  atomic.Bool
+	decided  chan struct{} // closes when the send knows whether the CLI took the prompt
+	found    chan struct{} // closes when the input is exported
+	answered chan struct{} // closes when the CLI answers the prompt: at its turn's end, or at once as it takes a newer one
+	drained  chan struct{} // closes when a draining turn's generation ends
+	done     chan struct{} // closes when the reply arrives
+}
+
+func newTurn(n *native, cursor *turnCursor) *turn {
+	return &turn{n: n, cursor: cursor, input: -1, calls: make(map[string]bool), decided: make(chan struct{}), found: make(chan struct{}),
+		answered: make(chan struct{}), drained: make(chan struct{}), done: make(chan struct{})}
+}
+
+// drainWait bounds how long a released turn waits for its generation to end.
+const drainWait = 2 * time.Minute
+
+func (t *turn) seq() uint32 { return uint32(t.input + 1) }
+
+// prompt sends input to the session's conversation and returns once the CLI
+// has accepted it. The reply arrives on its own and ends the turn.
+func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turnCursor, blocks []acp.ContentBlock) error {
+	t := newTurn(n, cursor)
+	var taken chan struct{} // the running prompt's answer, which says that the CLI took this one; nil: none runs
+	r.mu.Lock()
+	for _, other := range r.turns[id] {
+		if other.n == n && !other.draining && !other.closed {
+			taken = other.answered
+		}
+	}
+	r.turns[id] = append(r.turns[id], t)
+	r.mu.Unlock()
+	replied := make(chan error, 1)
+	go func() {
+		defer n.used.Touch(time.Now()) // the turn's end, however it ends
+		var resp acp.PromptResponse
+		var drain bool
+		err := r.promptAgain(id, n, t, func() error {
+			return n.conn.CallObserved(r.ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: n.conversation, Prompt: blocks}, func(raw json.RawMessage) error {
+				if err := json.Unmarshal(raw, &resp); err != nil {
+					return err
+				}
+				drain = r.observePromptResult(id, t, resp)
+				return nil
+			})
+		})
+		replied <- err
+		// The turn is the row's active turn before the prompt is sent; a
+		// refusal undoes that in the send instead.
+		<-t.decided
+		if t.refused.Load() {
+			close(t.done)
+			return
+		}
+		if err != nil {
+			r.finishTurn(id, t, acp.PromptResponse{}, err)
+			return
+		}
+		if drain {
+			select {
+			case <-t.drained:
+			case <-n.conn.Done():
+			case <-time.After(drainWait):
+			}
+		}
+		r.finishTurn(id, t, resp, nil)
+	}()
+	defer close(t.decided)
+	go r.followInput(id, t)
+	timer := time.NewTimer(acceptWait)
+	defer timer.Stop()
+	select {
+	case err := <-replied:
+		var refusal *acp.Error
+		if err != nil && (errors.As(err, &refusal) || errors.Is(err, acp.ErrClosed)) && !t.observed.Load() {
+			t.refused.Store(true)
+			r.turnRefused(id, cursor)
+			return nativeSendFailure(err)
+		}
+	case <-t.found:
+	case <-taken:
+	case <-timer.C:
+	case <-ctx.Done():
+		// The prompt is on its way; its fate is not known here.
+		return nativeSendFailure(ctx.Err())
+	}
+	return nil
+}
+
+// promptRetries are the pauses before a prompt goes again after a transient
+// refusal. Together with the calls they stay well inside acceptWait.
+var promptRetries = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+
+// promptAgain sends a prompt and sends it again while the CLI refuses it for
+// a moment the owner cannot see: an approval Persona answers itself, or the
+// end of a cancelled prompt. A refusal while the owner has a card of the
+// session open, or past the retries, goes to the sender, which holds the input.
+func (r *Runtime) promptAgain(id string, n *native, t *turn, send func() error) error {
+	err := send()
+	for _, pause := range promptRetries {
+		refusal, waiting := transientRefusal(err)
+		if refusal == nil || t.observed.Load() {
+			return err
+		}
+		if waiting {
+			r.mu.Lock()
+			asking := r.hasPendingInteractionLocked(id)
+			r.mu.Unlock()
+			if asking {
+				return err
+			}
+		}
+		select {
+		case <-time.After(pause):
+		case <-n.conn.Done():
+			return err
+		case <-r.ctx.Done():
+			return err
+		}
+		err = send()
+	}
+	return err
+}
+
+// followInput finds the prompt's user input in the conversation's export,
+// whose step index numbers the turn as the transcript does.
+func (r *Runtime) followInput(id string, t *turn) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if r.discoverInput(id, t) {
+			return
+		}
+		select {
+		case <-t.done:
+			return
+		case <-r.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// inputPermission uses the native input actually consumed by this conversation.
+// A tool can arrive between export and the input observer's next poll. Run the
+// same observation for a single foreground prompt and fence the unlocked read
+// against an interrupt or a different turn taking its place.
+func (r *Runtime) inputPermission(id string) string {
+	r.mu.Lock()
+	s := r.sessions[id]
+	if turns := r.turns[id]; !s.ActiveApplied && len(turns) == 1 && turns[0].cursor == s.ActiveTurn {
+		t := turns[0]
+		r.mu.Unlock()
+		r.discoverInput(id, t)
+		r.mu.Lock()
+		s = r.sessions[id]
+		if s.ActiveTurn != t.cursor {
+			r.mu.Unlock()
+			return ""
+		}
+	}
+	defer r.mu.Unlock()
+	if !running(s) || s.IsSubagent || s.Archived || s.ReadOnlyReason != "" || s.ActiveTurn == nil || !s.ActiveApplied {
+		return ""
+	}
+	mode := s.ActiveTurn.PermissionMode
+	if flight := r.pending[id]; flight != nil && (flight.cursor == nil || flight.cursor.PermissionMode != mode) {
+		return ""
+	}
+	for _, next := range s.PendingInputs {
+		if next.PermissionMode != mode {
+			return ""
+		}
+	}
+	return mode
+}
+
+func (r *Runtime) discoverInput(id string, t *turn) bool {
+	r.mu.Lock()
+	if t.input >= 0 {
+		r.mu.Unlock()
+		return true
+	}
+	floor, older := t.cursor.Before, true
+	for _, other := range r.turns[id] {
+		if other == t {
+			older = false
+			continue
+		}
+		if older && other.n == t.n && other.input < 0 {
+			r.mu.Unlock()
+			return false // inputs are exported in the order they were sent: the next one is that turn's
+		}
+		floor = max(floor, other.input)
+	}
+	r.mu.Unlock()
+	index, at, ok := exportedInputAfter(r.dataFor(t.n.conversation), t.n.conversation, floor)
+	if !ok {
+		return false
+	}
+	r.applyInput(id, t, index, at)
+	return true
+}
+
+// applyInput marks the turn's input as applied by the CLI and starts the
+// turn the live reply is anchored to, once every older turn has ended.
+func (r *Runtime) applyInput(id string, t *turn, index int64, at time.Time) {
+	r.mu.Lock()
+	if t.input >= 0 || !slices.Contains(r.turns[id], t) {
+		r.mu.Unlock()
+		return
+	}
+	t.input, t.inputAt = index, at
+	close(t.found)
+	if seen, ok := r.watermarks[id]; !ok || index > seen {
+		r.watermarks[id] = index
+	}
+	if r.olderTurnLocked(id, t) {
+		t.startPending = true
+	} else {
+		r.startTurnLocked(id, t)
+	}
+	r.mu.Unlock()
+	r.traceInput(t, "applied")
+	if t.cursor.ClientMessage != "" && r.cfg.Data != "" {
+		ref := agy.Ref{Root: r.dataFor(t.n.conversation), Conversation: t.n.conversation}
+		if err := ref.RecordClientInput(int(index), at, t.cursor.ClientMessage); err != nil {
+			r.cfg.Logf("agy: save native input annotation: %v", err)
+		}
+	}
+	r.publish()
+}
+
+func (r *Runtime) startTurnLocked(id string, t *turn) {
+	t.startPending = false
+	current := r.sessions[id]
+	if !current.tracksInput(t.cursor) {
+		return // interrupted while waiting for the export or an earlier turn
+	}
+	if current.ActiveTurn == t.cursor && !current.ActiveApplied {
+		current.ActiveApplied = true
+		r.sessions[id] = current
+	}
+	t.started = true
+	seq := t.seq()
+	_ = r.peer.Notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: id, Turn: seq, InputSeq: seq, ClientMessageID: t.cursor.ClientMessage})
+	// A buffered segment can have ended before the transcript exposed this input.
+	if text := t.segment.String(); t.open && text != "" {
+		t.rev++
+		_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: text, LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
+	}
+}
+
+// closeSegmentLocked ends the reply text written since the last tool call or
+// thought. The CLI exports a finished segment with its model step, so a
+// published one leaves the live stream at once: its transcript item replaces
+// it, and nothing else may keep or replay it as the reply still being written.
+func (r *Runtime) closeSegmentLocked(id string, t *turn) {
+	if t.open && t.started && t.segment.Len() > 0 {
+		t.rev++
+		seq := t.seq()
+		_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
+	}
+	t.open = false
+}
+
+// startPendingLocked starts the turns whose input was applied while an
+// older turn was still ending.
+func (r *Runtime) startPendingLocked(id string) {
+	for _, next := range r.turns[id] {
+		if next.startPending && !r.olderTurnLocked(id, next) {
+			r.startTurnLocked(id, next)
+		}
+	}
+}
+
+// olderTurnLocked reports a turn sent before t on t's server that has not ended.
+func (r *Runtime) olderTurnLocked(id string, t *turn) bool {
+	for _, other := range r.turns[id] {
+		if other == t {
+			return false
+		}
+		if other.n == t.n {
+			return true
+		}
+	}
+	return false
+}
+
+// observePromptResult transfers ownership of the notification stream in ACP
+// frame order. An early result can include usage from previous model steps.
+func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptResponse) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if resp.StopReason == acp.StopEndTurn { // a cancelled prompt's answer says nothing of the one after it
+		close(t.answered)
+	}
+	unsettled := t.generation == awaitingUsage || (t.generation == initialGeneration && resp.Usage == nil)
+	if unsettled && resp.StopReason == acp.StopEndTurn && !t.holding {
+		turns := r.turns[id]
+		if i := slices.Index(turns, t); i >= 0 && slices.ContainsFunc(turns[i+1:], func(next *turn) bool { return next.n == t.n }) {
+			t.draining = true
+			return true
+		}
+	}
+	t.closed = true
+	return false
+}
+
+func (t *turn) observeGenerationText() {
+	if t.generation == usageReported {
+		t.generation = awaitingUsage
+	}
+}
+
+// callPhase is the phase after a tool update. The calls of a model step run side by side, and the agent waits until the
+// last is over. One that still runs as the next step begins was left behind.
+func (t *turn) callPhase(u acp.SessionUpdate) string {
+	if u.Kind == acp.UpdateToolCall && t.generation != awaitingUsage {
+		clear(t.calls)
+	}
+	switch u.Status {
+	case acp.ToolPending, acp.ToolInProgress:
+		t.calls[u.ToolCallID] = true
+	case acp.ToolCompleted, acp.ToolFailed:
+		delete(t.calls, u.ToolCallID)
+	}
+	if len(t.calls) != 0 {
+		return proto.TurnPhaseExecuting
+	}
+	return proto.TurnPhaseThinking
+}
+
+// observe applies one session update. It runs on the connection's reader in
+// arrival order and does not wait on the network.
+func (r *Runtime) observe(n *native, note acp.SessionNotification) {
+	if note.SessionID != "" && note.SessionID != n.conversation {
+		if !n.forkedHere(note.SessionID) {
+			r.reportUnhandled(n.id, []UnhandledEvent{{Event: acp.MethodSessionUpdate, Reason: "other_session"}})
+		}
+		return
+	}
+	u := note.Update
+	id := n.id
+	now := time.Now().UTC()
+	r.mu.Lock()
+	var t *turn
+	for _, candidate := range r.turns[id] {
+		if candidate.n == n && !candidate.closed {
+			t = candidate
+			break
+		}
+	}
+	current := r.sessions[id]
+	before := current
+	changed, live := false, false
+	var unhandled []UnhandledEvent
+	var workReceipt proto.Item
+	if t != nil {
+		t.observed.Store(true)
+		// Cancellation withdraws the input before the server stops streaming.
+		// Usage still closes a draining generation.
+		if !current.tracksInput(t.cursor) && u.Kind != acp.UpdateUsage {
+			r.mu.Unlock()
+			return
+		}
+		if t.quiet != nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
+			t.quiet.Stop()
+			t.quiet = nil
+		}
+	} else {
+		r.wakeLocked(id, n, u, now)
+		current = r.sessions[id]
+		live = current.Status != before.Status
+	}
+	switch u.Kind {
+	case acp.UpdateAgentChunk:
+		block, ok := u.Chunk()
+		if !ok || block.Type != "text" || t == nil {
+			break
+		}
+		t.observeGenerationText()
+		if !t.open {
+			t.segment.Reset()
+			t.open = true
+		}
+		if t.segment.Len() == 0 && !t.holding && strings.HasPrefix(strings.TrimLeft(block.Text, "\n"), "⚠") {
+			t.holding = true
+		}
+		if t.holding {
+			t.warning.WriteString(block.Text)
+			break
+		}
+		t.segment.WriteString(block.Text)
+		live = current.SetTurnPhase(proto.TurnPhaseResponding, "") || live
+		if work := r.liveLocked(id); work.background(now, "") {
+			r.applyWorkLocked(&current, work)
+			changed = true
+		}
+		if t.started {
+			t.rev++
+			seq := t.seq()
+			_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: t.segment.String(), LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
+		}
+		if current.TurnErrorCode != "" {
+			current.TurnErrorCode, current.TurnError, current.TurnErrorKind = "", "", ""
+			changed = true
+		}
+	case acp.UpdateThoughtChunk:
+		block, ok := u.Chunk()
+		if !ok || t == nil {
+			break
+		}
+		t.observeGenerationText()
+		r.closeSegmentLocked(id, t)
+		t.thought.WriteString(block.Text)
+		if t.thought.Len() > 8192 {
+			tail := t.thought.String()
+			t.thought.Reset()
+			t.thought.WriteString(strings.ToValidUTF8(tail[len(tail)-4096:], ""))
+		}
+		live = current.SetTurnPhase(proto.TurnPhaseThinking, textfmt.Clip(textfmt.OneLine(lastParagraph(t.thought.String())), 180)) || live
+	case acp.UpdateToolCall, acp.UpdateToolCallUpdate:
+		if t != nil {
+			r.closeSegmentLocked(id, t)
+			t.hadTools = true
+			live = current.SetTurnPhase(t.callPhase(u), "") || live
+			t.generation = awaitingUsage
+		}
+		work := r.liveLocked(id)
+		workChanged, receipt := work.tool(u, now)
+		workReceipt = receipt
+		if workChanged {
+			r.applyWorkLocked(&current, work)
+			changed = true
+		}
+		if child := childConversation(u.ToolCallID); child != "" || u.Name == "invoke_subagent" {
+			if current.ForkHistory != forkInvokedSubagents {
+				current.ForkHistory = forkInvokedSubagents
+				changed = true
+			}
+		}
+	case acp.UpdateUsage:
+		if t != nil {
+			answered := t.open && !t.holding
+			r.closeSegmentLocked(id, t)
+			t.generation = usageReported
+			if t.draining {
+				t.draining, t.closed = false, true
+				close(t.drained)
+			} else if answered && t.quiet == nil && r.liveLocked(id).holdsPrompt() {
+				t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseTurn(id, t) })
+			}
+		}
+		if u.Used >= 0 && current.ContextTokens != proto.Tokens32(int(u.Used)) {
+			current.ContextTokens = proto.Tokens32(int(u.Used))
+			live = true
+		}
+		if u.Size > 0 && current.ContextWindow != proto.Tokens32(int(u.Size)) {
+			current.ContextWindow = proto.Tokens32(int(u.Size))
+			var facets proto.SessionFacets
+			if current.Facets != nil {
+				facets = *current.Facets
+			}
+			facets.ContextTelemetry = &proto.ContextTelemetry{ContextWindow: u.Size}
+			current.Facets = &facets
+			live = true
+		}
+	case acp.UpdateSessionInfo:
+		if u.Title != nil && strings.TrimSpace(*u.Title) != "" && current.TitleSource != proto.TitleSourceManual && current.Title != strings.TrimSpace(*u.Title) {
+			current.Title = strings.TrimSpace(*u.Title)
+			changed = true
+		}
+	case acp.UpdateCurrentMode:
+		n.mu.Lock()
+		n.mode = u.CurrentModeID
+		n.mu.Unlock()
+	case acp.UpdateConfigOptions, acp.UpdateCommands, acp.UpdatePlan, acp.UpdateUserChunk:
+		// Options and commands are Persona's own; plans and replayed input are in the transcript.
+	default:
+		unhandled = append(unhandled, UnhandledEvent{Event: acp.MethodSessionUpdate, StepType: u.Kind, Reason: "unknown_update"})
+	}
+	if t != nil && t.cursor == current.ActiveTurn && current.Status != proto.StatusWorking && current.Status != proto.StatusBlocked {
+		current.Status = proto.StatusWorking
+		changed = true
+	}
+	if running(current) {
+		status := proto.StatusWorking
+		if r.hasPendingInteractionLocked(id) {
+			status = proto.StatusBlocked
+		}
+		if current.Status != status {
+			current.Status = status
+			changed = true
+		}
+	}
+	if changed && current.ForkHistory == forkEmpty && t != nil && t.segment.Len() > 0 {
+		current.ForkHistory = forkHasReply
+	}
+	if changed {
+		current.UpdatedAt = now
+		if err := r.persistLocked(current); err != nil {
+			r.cfg.Logf("agy: save observed turn: %v", err)
+			r.sessions[id] = current
+		}
+	} else if live || before.ForkHistory != current.ForkHistory {
+		r.sessions[id] = current
+	}
+	r.mu.Unlock()
+	if workReceipt.WorkReceipt != nil {
+		ref := agy.Ref{Root: r.dataFor(n.conversation), Conversation: n.conversation}
+		if err := ref.RecordWorkReceipt(workReceipt); err != nil {
+			r.cfg.Logf("agy: save native work receipt: %v", err)
+		}
+	}
+	r.reportUnhandled(id, unhandled)
+	if changed || live {
+		r.publish()
+	}
+}
+
+// wakeLocked keeps a session working while the CLI acts without a prompt,
+// such as when a background task finishes, and settles it once quiet.
+func (r *Runtime) wakeLocked(id string, n *native, u acp.SessionUpdate, now time.Time) {
+	// Only actual work extends an unsolicited wake. Usage, titles and
+	// other periodic metadata can continue indefinitely after the reply.
+	switch u.Kind {
+	case acp.UpdateAgentChunk, acp.UpdateThoughtChunk, acp.UpdateToolCall, acp.UpdateToolCallUpdate:
+	default:
+		return
+	}
+	current := r.sessions[id]
+	if current.Status == proto.StatusIdle && current.ActiveTurn == nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
+		current.Status, current.UpdatedAt = proto.StatusWorking, now
+		r.sessions[id] = current
+	}
+	if wake := r.wakes[id]; wake != nil {
+		wake.Reset(wakeQuiet)
+	} else if current.Status == proto.StatusWorking && current.ActiveTurn == nil {
+		r.wakes[id] = time.AfterFunc(wakeQuiet, func() { r.settleWake(id, n) })
+	}
+}
+
+func (r *Runtime) settleWake(id string, n *native) {
+	r.mu.Lock()
+	delete(r.wakes, id)
+	current := r.sessions[id]
+	if current.ActiveTurn != nil || current.Status != proto.StatusWorking || len(r.turns[id]) != 0 || r.hasPendingInteractionLocked(id) {
+		r.mu.Unlock()
+		return
+	}
+	current.Status, current.UpdatedAt = proto.StatusIdle, time.Now().UTC()
+	current.SetTurnPhase("", "")
+	if err := r.persistLocked(current); err != nil {
+		r.cfg.Logf("agy: save settled wake: %v", err)
+		r.sessions[id] = current
+	}
+	r.mu.Unlock()
+	r.publish()
+}
+
+// releaseTurn ends a turn whose reply is over while the CLI holds its prompt
+// open for a timer or a background command: that work goes on without a turn,
+// as wakeLocked expects. The prompt's own reply then finds the turn gone.
+func (r *Runtime) releaseTurn(id string, t *turn) {
+	r.mu.Lock()
+	over := t.quiet != nil && !t.closed && r.liveLocked(id).holdsPrompt() && !r.hasPendingInteractionLocked(id)
+	t.quiet = nil
+	t.closed = t.closed || over
+	r.mu.Unlock()
+	if over {
+		r.finishTurn(id, t, acp.PromptResponse{StopReason: acp.StopEndTurn}, nil)
+	}
+}
+
+// finishTurn applies a prompt's reply: the turn ends, a failure the CLI
+// reported is recorded, and the next accepted input becomes the active turn.
+func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err error) {
+	r.discoverInput(id, t)
+	now := time.Now().UTC()
+	r.mu.Lock()
+	if !slices.Contains(r.turns[id], t) {
+		r.mu.Unlock()
+		return // released before the prompt's reply
+	}
+	defer close(t.done)
+	r.turns[id] = slices.DeleteFunc(r.turns[id], func(other *turn) bool { return other == t })
+	current := r.sessions[id]
+	before := current
+	var failure *turnFailure
+	switch {
+	case err != nil:
+		f := classifyTurnFailure(firstDiagnosticLine(err.Error()), sanitizeDiagnosticLines(err.Error()))
+		if errors.Is(err, acp.ErrClosed) {
+			f = turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient, Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")}
+		}
+		failure = &f
+	case t.holding && resp.StopReason != acp.StopCancelled && (resp.Usage == nil || (t.hadTools && t.generation == awaitingUsage) || isHeldCLIWarningFailure(t.warning.String())):
+		text := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(t.warning.String()), "⚠"))
+		f := classifyTurnFailure(firstDiagnosticLine(text), sanitizeDiagnosticLines(text))
+		failure = &f
+	case t.holding:
+		// Reply text that only looked like a failure notice.
+		t.segment.WriteString(t.warning.String())
+		if t.started {
+			t.rev++
+			seq := t.seq()
+			_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: t.segment.String(), LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
+		}
+	}
+	retired := r.retireInputLocked(&current, t.cursor)
+	foregroundDone := before.ActiveTurn != current.ActiveTurn
+	// A queued reply cannot finish the foreground's tools or cards.
+	workChanged := false
+	if foregroundDone || len(r.turns[id]) == 0 {
+		work := r.liveLocked(id)
+		workChanged = work.settle(now, resp.StopReason == acp.StopCancelled || errors.Is(err, acp.ErrClosed))
+		if workChanged {
+			r.applyWorkLocked(&current, work)
+		}
+	}
+	if foregroundDone && current.TurnErrorCode == turnUnobserved {
+		current.TurnErrorCode, current.TurnError, current.TurnErrorKind = "", "", ""
+	}
+	if failure != nil && before.ActiveTurn == t.cursor {
+		current.TurnErrorCode, current.TurnErrorKind, current.TurnError = failure.Code, failure.Kind, failure.Message
+	}
+	if t.segment.Len() > 0 && current.ForkHistory == forkEmpty {
+		current.ForkHistory = forkHasReply
+	}
+	if retired || workChanged || failure != nil || before.ForkHistory != current.ForkHistory {
+		current.UpdatedAt = now
+		if err := r.persistLocked(current); err != nil {
+			r.cfg.Logf("agy: save finished turn: %v", err)
+			r.sessions[id] = current
+		}
+	}
+	started := t.started
+	if started {
+		seq := t.seq()
+		_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev + 1}})
+		_ = r.peer.Notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: id, Turn: seq, InputSeq: seq, ClientMessageID: t.cursor.ClientMessage})
+	}
+	r.startPendingLocked(id)
+	r.mu.Unlock()
+	if retired {
+		r.traceInput(t, "completed")
+	}
+	if foregroundDone {
+		r.closeTurnInteractions(id)
+	}
+	r.publish()
+	if started && r.cfg.OnTurnCompleted != nil &&
+		((failure == nil && resp.StopReason != acp.StopCancelled) || (failure != nil && failure.Kind == proto.TurnErrorUsageLimit)) {
+		r.cfg.OnTurnCompleted(r.ctx, current.Launcher)
+	}
+}
+
+// childConversation is the subagent conversation a forwarded tool call runs
+// in: the CLI prefixes a child's tool call IDs with its conversation ID.
+func childConversation(toolCallID string) string {
+	child, _, found := strings.Cut(toolCallID, ":")
+	if !found || !isUUID(child) {
+		return ""
+	}
+	return child
+}
+
+func lastParagraph(text string) string {
+	text = strings.TrimSpace(text)
+	if i := strings.LastIndex(text, "\n\n"); i >= 0 {
+		return text[i+2:]
+	}
+	return text
+}
+
+func hasRuntimeWork(s row) bool {
+	return len(s.Background) != 0 || s.Facets != nil && len(s.Facets.Timers) != 0 || slices.ContainsFunc(s.Subagents, func(child proto.Subagent) bool { return child.Running })
+}
+
+// settleOrphanedTurns ends turns no server survived to finish: servers stop
+// with the controller.
+func (r *Runtime) settleOrphanedTurns() {
+	r.mu.Lock()
+	var ended []string
+	for id, s := range r.sessions {
+		if s.Archived || !unfinished(s) {
+			continue
+		}
+		s.clearForeground()
+		s.Background, s.BackgroundWorking, s.Subagents = nil, false, nil
+		s.TurnErrorCode, s.TurnError, s.TurnErrorKind = turnUnobserved, i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved"), proto.TurnErrorTransient
+		s.UpdatedAt = time.Now().UTC()
+		r.sessions[id] = s
+		ended = append(ended, id)
+	}
+	if len(ended) != 0 {
+		if err := r.saveInventoryLocked(); err != nil {
+			r.cfg.Logf("agy: save orphaned turns: %v", err)
+		}
+	}
+	r.mu.Unlock()
+}
+
+// Refresh the existing host bindings before advertising the inventory on a new attachment.
+func (r *Runtime) refreshBindingsAndPublish(ctx context.Context) {
+	if r.cfg.RefreshBinding != nil {
+		r.mu.Lock()
+		var ids []string
+		for id, session := range r.sessions {
+			if session.StartedByPersona && !session.IsSubagent && r.natives[id] != nil {
+				ids = append(ids, id)
+			}
+		}
+		r.mu.Unlock()
+		for _, id := range ids {
+			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+			ticket, err := r.sessionTicket(probe, id)
+			if err == nil {
+				err = r.cfg.RefreshBinding(probe, id, ticket)
+			}
+			cancel()
+			if err != nil {
+				r.cfg.Logf("agy: surviving host binding refresh pending")
+			}
+		}
+	}
+	r.refreshAndPublish(ctx)
+}
+
+func (r *Runtime) traceInput(t *turn, phase string) {
+	if r.cfg.Logf != nil && t.cursor.ClientMessage != "" && !t.cursor.SentAt.IsZero() {
+		r.cfg.Logf("send_timing trace=%s generation=%s phase=%s attempt=1 elapsed_ms=%d", proto.SendTraceID(t.cursor.ClientMessage),
+			proto.SendTraceID(r.cfg.Instance), phase, time.Since(t.cursor.SentAt).Milliseconds())
+	}
+}
+
+// exportedInputAfter finds the first user input the CLI exported after step floor.
+func exportedInputAfter(data, conversation string, floor int64) (int64, time.Time, bool) {
+	if data == "" || !isUUID(conversation) {
+		return 0, time.Time{}, false
+	}
+	var best int64 = -1
+	var at time.Time
+	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		for _, step := range tailSteps(transcriptPath(data, conversation, name)) {
+			if step.index > floor && agy.StepType(step.kind) == "USER_INPUT" && (best < 0 || step.index < best) {
+				best, at = step.index, step.at
+			}
+		}
+	}
+	return best, at, best >= 0
+}

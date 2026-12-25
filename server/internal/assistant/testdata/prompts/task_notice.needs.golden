@@ -1,0 +1,8 @@
+<persona-envelope>{"v":1,"id":"env_18bdd0903d2c7180a15ccc8892a7446f","channel":"schedule","kind":"task_notice","title":"修登录崩溃","machine":"box","state":"needs"}</persona-envelope>
+🔔 Task “修登录崩溃” is waiting for the user (box)
+(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)
+
+It is asking:
+- 用哪个分支？（选项：main / dev）
+
+You decide whether and how to tell the user: say what it is asking and how the user should answer (the card is at the bottom of the main conversation, one click; when the user told you earlier how to answer, you may answer with interaction_answer and then tell the user). Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice.

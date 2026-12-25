@@ -1,0 +1,11 @@
+{
+  "ttft_ms": "{ms} ms",
+  "ttft_s": "{s} s",
+  "breakdown_tools_and_mcp": "MCP 与工具定义",
+  "breakdown_tool_outputs": "工具输出",
+  "step_tokens": "{tokens} tok",
+  "step_tokens_detail": "输入 {input} · 输出 {output}",
+  "step_tokens_cache": "缓存读取 {read} · 写入 {write}",
+  "step_ttft": "首字 {ttft}",
+  "compacting": "正在压缩…"
+}

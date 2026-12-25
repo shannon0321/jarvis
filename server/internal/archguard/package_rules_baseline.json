@@ -1,0 +1,5 @@
+{
+  "imports": {
+    "internal/assistant/repositorystore -\u003e internal/assistant/repository": "The repository store uses the repository domain's row and query types."
+  }
+}

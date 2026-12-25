@@ -1,0 +1,13 @@
+Facts Persona worked out (a snapshot taken when this run started; the numbers here are authoritative: do not change them or make up others):
+Persona lists these as they are on the Lark card sent to the user (with links and the “Approve” button), so you do not need to list them one by one.
+- Waiting for the user: 0
+- Not through in the past 12 hours: 0
+- Done in the past 12 hours: 0
+- Waiting for the user to verify: 0
+- In progress: 0
+- Delegated work worth mentioning (start with the user's own original words, one line each; what is not listed needs nothing from the user and has not changed, so do not mention it):
+  - 2026-11-03 the user said: “登录页横屏会崩，周五前修好” → 测试补完了，等合并; needs from the user: 要不要今天合并; past the agreed time; scope change: 不再要求横屏测试
+  - 2026-11-05 started by the assistant: 清理旧日志 → 在做; waiting for the user's decision
+- Ended since the last briefing (say this only this once, and report each criterion's result as written):
+  - 2026-11-01 the user said: “把周报整理一下” → ended (验收通过); “周报发到群里” met; “附上数据表” dropped (数据表下周才有); “配图” not checked; also done: 顺手修了模板
+  - 2026-11-02 started by a scheduled task: 巡检 → cancelled (不做了)

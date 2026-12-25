@@ -1,0 +1,413 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_now",
+  "description": "Inbox item state keys and their app translations.",
+  "texts": {
+    "needs_you": {
+      "en": "Needs you",
+      "zh-Hans": "需要你"
+    },
+    "fyi": {
+      "en": "FYI",
+      "zh-Hans": "知悉即可"
+    },
+    "folded": {
+      "en": "Folded",
+      "zh-Hans": "已折叠"
+    },
+    "done_replied": {
+      "en": "You replied",
+      "zh-Hans": "你回过了"
+    },
+    "done_manager": {
+      "en": "Assistant checked: nothing to do",
+      "zh-Hans": "助手看完，不用管"
+    },
+    "done_user": {
+      "en": "You marked it done",
+      "zh-Hans": "你标了已处理"
+    },
+    "done_read": {
+      "en": "Read elsewhere",
+      "zh-Hans": "在别处看过了"
+    },
+    "done_dismissed": {
+      "en": "You dismissed it",
+      "zh-Hans": "你忽略了"
+    },
+    "done_muted": {
+      "en": "Muted",
+      "zh-Hans": "已静音"
+    },
+    "done_superseded": {
+      "en": "Replaced by a newer item",
+      "zh-Hans": "已被新的一条取代"
+    }
+  },
+  "cases": [
+    {
+      "name": "needs_you",
+      "description": "The item needs the owner.",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-15",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "now": "needs_you"
+        }
+      },
+      "expected": {
+        "now": "needs_you",
+        "section": "action",
+        "text": {
+          "en": "Needs you",
+          "zh-Hans": "需要你"
+        }
+      }
+    },
+    {
+      "name": "fyi",
+      "description": "Worth knowing.",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-16",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "fyi",
+          "now": "fyi"
+        }
+      },
+      "expected": {
+        "now": "fyi",
+        "section": "fyi",
+        "text": {
+          "en": "FYI",
+          "zh-Hans": "知悉即可"
+        }
+      }
+    },
+    {
+      "name": "folded",
+      "description": "Folded stays folded, whatever else it has.",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-17",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "noise",
+          "now": "folded"
+        }
+      },
+      "expected": {
+        "now": "folded",
+        "section": "noise",
+        "text": {
+          "en": "Folded",
+          "zh-Hans": "已折叠"
+        }
+      }
+    },
+    {
+      "name": "done_replied",
+      "description": "Done (done_by replied).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_replied",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "replied",
+          "now": "done_replied"
+        }
+      },
+      "expected": {
+        "now": "done_replied",
+        "section": "",
+        "text": {
+          "en": "You replied",
+          "zh-Hans": "你回过了"
+        }
+      }
+    },
+    {
+      "name": "done_manager",
+      "description": "Done (done_by manager).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_manager",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "manager",
+          "now": "done_manager"
+        }
+      },
+      "expected": {
+        "now": "done_manager",
+        "section": "",
+        "text": {
+          "en": "Assistant checked: nothing to do",
+          "zh-Hans": "助手看完，不用管"
+        }
+      }
+    },
+    {
+      "name": "done_user",
+      "description": "Done (done_by user).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_user",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "user",
+          "now": "done_user"
+        }
+      },
+      "expected": {
+        "now": "done_user",
+        "section": "",
+        "text": {
+          "en": "You marked it done",
+          "zh-Hans": "你标了已处理"
+        }
+      }
+    },
+    {
+      "name": "done_read",
+      "description": "Done (done_by read).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_read",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "read",
+          "now": "done_read"
+        }
+      },
+      "expected": {
+        "now": "done_read",
+        "section": "",
+        "text": {
+          "en": "Read elsewhere",
+          "zh-Hans": "在别处看过了"
+        }
+      }
+    },
+    {
+      "name": "done_dismissed",
+      "description": "Done (done_by dismissed).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_dismissed",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "dismissed",
+          "now": "done_dismissed"
+        }
+      },
+      "expected": {
+        "now": "done_dismissed",
+        "section": "",
+        "text": {
+          "en": "You dismissed it",
+          "zh-Hans": "你忽略了"
+        }
+      }
+    },
+    {
+      "name": "done_superseded",
+      "description": "Done (done_by superseded).",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_superseded",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "superseded",
+          "now": "done_superseded"
+        }
+      },
+      "expected": {
+        "now": "done_superseded",
+        "section": "",
+        "text": {
+          "en": "Replaced by a newer item",
+          "zh-Hans": "已被新的一条取代"
+        }
+      }
+    },
+    {
+      "name": "done_muted",
+      "description": "Muted: done_by is read, and the item's newest chain entry says it was muted.",
+      "source": [
+        "docs/assistant/inbox.md: Following up"
+      ],
+      "derived": true,
+      "input": {
+        "item": {
+          "id": "n-done_muted",
+          "source": "chat",
+          "kind": "group",
+          "account": "chat",
+          "account_name": "Team chat",
+          "title": "Confirm the launch date",
+          "where": "Launch group",
+          "sender": "Alex",
+          "preview": "Can we move it to Friday?",
+          "count": 2,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "tier": "action",
+          "done_at": "2026-01-01T10:00:00Z",
+          "done_by": "read",
+          "chain": [
+            {
+              "id": "c1",
+              "at": "2026-01-01T10:00:00Z",
+              "kind": "done",
+              "text": "Muted, done",
+              "by": "muted"
+            }
+          ],
+          "now": "done_muted"
+        }
+      },
+      "expected": {
+        "now": "done_muted",
+        "section": "",
+        "text": {
+          "en": "Muted",
+          "zh-Hans": "已静音"
+        }
+      },
+      "note": "A muted item is done_by read; its newest done entry says by: muted (a value, not words), which is how the key is told apart from done_read."
+    }
+  ]
+}

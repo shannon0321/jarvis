@@ -1,0 +1,3 @@
+<persona-decision-clarification />
+decision={{.ID}}{{if .Todo}} todo={{.Todo}}{{end}} title={{.Title}}{{if .Options}} options={{.Options}}{{end}}{{if .Question}} question={{.Question}}{{end}}
+The owner has NOT decided on "{{.Title}}" yet; the card stays open in Needs you. {{if .Question}}Before deciding, the owner asked (the owner's words): "{{.Question}}". {{else}}Before deciding, the owner asked you to explain this card and its options. {{end}}Explain clearly in plain language (call decision_get if you need full details), then wait for the owner to pick an option on the card. Do NOT treat this as a decision or execute any option yet.

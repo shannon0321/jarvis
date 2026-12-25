@@ -1,0 +1,804 @@
+@layer ui-sdk;
+@import "tailwindcss";
+/* Tailwind writes a utility for every class-like word in the files it scans. Tests and browser scripts are not the
+   page: their assertions and fixtures (`not.toContain("outline-white")`, `[typed:zzz]`) cost every page's first
+   screen about 0.2 KB (#7418). The admin UI and the showcase import this file too, so their sources stay in. */
+@source not "../**/*.test.{ts,tsx}";
+@source not "../e2e";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Flush desktop split: recessed sidebar beside main canvas and optional side panel, divided by hairlines. */
+@media (width >= 1024px) {
+  [data-app-shell] {
+    --panel-gap: 0px;
+    background: var(--page);
+  }
+
+  [data-sidebar-column] {
+    flex-shrink: 0;
+    border-right: 1px solid var(--line);
+  }
+
+  [data-app-shell] > aside {
+    border-left: 1px solid var(--line);
+  }
+
+  [data-app-shell] > main {
+    background: var(--page);
+    overflow: clip;
+  }
+
+  [data-app-shell] > aside > div:not([role="separator"]) {
+    overflow: clip;
+  }
+
+  [data-sidebar-column] > [role="separator"] {
+    right: calc(-0.25rem - var(--panel-gap) / 2);
+  }
+
+  [data-app-shell] > aside > [role="separator"] {
+    left: calc(-0.25rem - var(--panel-gap) / 2);
+  }
+}
+
+/* A waiting card's own field typed into with a phone's keyboard up (#11442): the dock may take what is visible, so the
+   field stays in sight over the composer instead of being cut under the card's answer row. Not once the keyboard is
+   down (`data-kb`, lib/viewport.ts) or the focus is out of the card: DOCK_MAX again. Taller than the room, it shrinks to
+   it (min-height) and the card scrolls in its box, the composer kept on screen. The focus anywhere in that card holds it:
+   a tap on the card's send arrow takes the focus from the field on its way down, and a dock resized under the finger
+   then sent the click to whatever was there by its end (the answer was lost). */
+@media (max-width: 1023px) and (pointer: coarse) {
+  :root[data-kb] [data-chat-dock]:has([data-chat-dock-above] [data-pending-card]:focus-within :is(input, textarea)) { max-height: var(--kb-h); min-height: 0; }
+}
+
+/* Design tokens, keyframes and component grammar from Beautiful UI (https://www.beautifului.dev/, MIT,
+ * Copyright (c) 2026 Shane Levine; see AGENTS/THIRD_PARTY_NOTICES.md). Every view reads colors through these.
+ * Text tokens (--ink, --ink-2, --ink-3, --accent-ink) keep WCAG AA 4.5:1 on every background token (#2804, theme-contrast.test.ts).
+ * [data-terminal-scheme] gives an element one scheme's values whatever the page's: the terminal's Appearance
+ * (lib/terminal-appearance.ts). It goes before the page's selector, which the token readers (page-tokens.ts, the
+ * contrast tests) find by a regular expression that ends at the opening brace. */
+[data-terminal-scheme="light"], :root {
+  color-scheme: light; /* the browser's own controls (date picker, checkbox, menus) follow the theme picked here, not the system's */
+  --page: #faf9f5;
+  --canvas: #f4f3ee;
+  /* The left column, on --canvas: what is let into it (the search field), a row under the pointer, and the one that is open. */
+  --side-well: #ebe8df;
+  --side-well-edge: 0 0 #0000;
+  --side-hover: #ebe8df;
+  --side-on: #ffffff;
+  --side-on-edge: inset 0 0 0 1px var(--line);
+  --surface: #ffffff;
+  --float: #ffffff;
+  --inset: #f0eee6;
+  --hover: #ebe8df;
+  --hover-2: #e3e0d6;
+  --ink: #141413;
+  --ink-2: #45443f;
+  --ink-3: #63625c;
+  --line: #e5e2d9;
+  --line-strong: #d4d0c5;
+  --field: #efece4;
+  /* A dropdown's arrow (#2314, the select rule below): ui/icons.tsx `chevron` stroked in --ink-3. A background image
+     cannot read var(), so the color is written out here, equal to --ink-3. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2363625c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
+  --stripe-bg: #f3f1ea;
+  --accent: #c96442;
+  --accent-ink: #9a4022;
+  /* Semantic status tints stay pale; approvals and Needs you use explicit neutral surfaces.
+     Selection and error fills remain neutral, including selected extension themes. */
+  --accent-tint: #e3e0d6;
+  --green: #186f46;
+  --green-tint: #e8f3ec;
+  --orange: #9e4812;
+  --orange-tint: #fbf0e6;
+  --red: #b5352a;
+  --red-tint: #f0eee6;
+  --attention: #884e0e;
+  --danger-fill: #b5352a;
+  /* The AI role (iOS Theme.ai): what the AI runs on its own, such as ultracode's workflow icon (#3428) and a
+     workflow run (#3434). */
+  --ai: #5b47c9;
+  --ai-tint: #f2effb;
+  /* where an agent was opened (#2526), the color of its mark at the row's end: a terminal pane or a desktop app's own chat
+     (a Lark group's mark is Lark's own) */
+  --source-terminal: #6444b8;
+  --source-desktop: #156775;
+  --tooltip-bg: #1f1e1d;
+  --tooltip-fg: #faf9f5;
+  --tooltip-muted: #b6b4aa;
+  --tooltip-border: #383733;
+  /* Image markup (the chat's image editor): burned into the picture, so the same in light and dark. */
+  --mark-red: #ff3b30;
+  --mark-yellow: #ffcc00;
+  --mark-green: #34c759;
+  --mark-blue: #007aff;
+  --mark-white: #fff;
+  /* Public package artwork may contain a transparent black mark: keep its backing light in both schemes. */
+  --extension-logo-backing: var(--mark-white);
+  --extension-meta-size: 11px;
+  --mark-black: #000;
+  --shadow-hairline: 0 0 0 1px var(--line);
+  --shadow-btn: inset 0 0 0 1px var(--line-strong);
+  --shadow-card: 0 0 0 1px var(--line);
+  --shadow-raised: 0 0 0 1px var(--line), 0 4px 16px rgb(20 20 19 / 0.06);
+  --shadow-float: 0 1px 2px rgb(20 20 19 / 0.045), 0 4px 12px -2px rgb(20 20 19 / 0.08), 0 10px 22px -10px rgb(20 20 19 / 0.06);
+  --shadow-float-sm: 0 1px 2px rgb(20 20 19 / 0.05), 0 3px 8px -2px rgb(20 20 19 / 0.07);
+  --shadow-overlay: 0 0 0 1px var(--line), 0 12px 32px rgb(20 20 19 / 0.1), 0 2px 8px rgb(20 20 19 / 0.04);
+  --shadow-nav-preview: 0 14px 40px rgb(20 20 19 / 0.12);
+  --shadow-inset-field: inset 0 0 0 1px var(--line-strong);
+  /* The on/off switch (ui/atoms.tsx Switch, #3675): warm terracotta on track and a translucent stone off track, so the
+     off track shows on every background; the knob is white with a soft shadow and no ring. */
+  --switch-on: #c96442;
+  --switch-off: #78756c33;
+  --shadow-knob: 0 2px 4px #00000026, 0 1px 1px #0000000f;
+  /* The cockpit (DESIGN_SYSTEM.md 4.8). --amber is a mark that means "you", never text: words use --attention. --lit-*
+     is the light between the chat and the rail. */
+  --amber: #b46d11;
+  --card: #ffffff;
+  --glass: rgb(255 254 251 / 0.82);
+  --rail-tint: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  --lit: color-mix(in srgb, var(--hue-blue) 6%, transparent);
+  --lit-ring: color-mix(in srgb, var(--hue-blue) 15%, transparent);
+  --lit-needs: color-mix(in srgb, var(--amber) 8%, transparent);
+  --lit-needs-ring: color-mix(in srgb, var(--amber) 30%, transparent);
+  --shadow-sheet: 0 0 0 1px rgb(20 20 19 / 0.07), 0 24px 64px -12px rgb(20 20 19 / 0.22), 0 4px 14px rgb(20 20 19 / 0.05);
+  /* The page is flat: what stands on it has a ground of its own and a hairline, and only what floats over it has a shadow. --plate is a line
+     that has the keyboard, --veil a row under the pointer, on any ground; --seal an answer that has arrived; --badge a number on an icon. */
+  --plate: #ffffff;
+  --veil: rgb(66 52 26 / 0.055);
+  --seal: #186f46;
+  --badge: #884e0e;
+}
+
+[data-terminal-scheme="dark"], .dark {
+  color-scheme: dark;
+  --page: #1f1e1d;
+  --canvas: #1f1e1d;
+  --side-well: #191918;
+  --side-well-edge: inset 0 0 0 1px var(--hover);
+  --side-hover: #2d2c2a;
+  --side-on: #30302e;
+  --side-on-edge: 0 0 #0000;
+  --surface: #30302e;
+  --float: #2f2e2b;
+  --inset: #232321;
+  --hover: #2d2c2a;
+  --hover-2: #383734;
+  --ink: #f5f4ee;
+  --ink-2: #d0cec4;
+  --ink-3: #a3a198;
+  --line: #383733;
+  --line-strong: #474641;
+  --field: #2c2c29;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3a198' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
+  --stripe-bg: #222220;
+  --accent: #d97757;
+  --accent-ink: #f0a386;
+  --accent-tint: #383734;
+  --green: #74d89c;
+  --green-tint: #3dbb7224;
+  --orange: #f2aa72;
+  --orange-tint: #d9775724;
+  --red: #f79b92;
+  --red-tint: #232321;
+  --attention: #f0bd74;
+  --danger-fill: #b5352a;
+  --ai: #b3aaff;
+  --ai-tint: #9c94ff24;
+  --source-terminal: #c8b2ff;
+  --source-desktop: #78d6e3;
+  --tooltip-bg: #171716;
+  --tooltip-fg: #f5f4ee;
+  --tooltip-muted: #b6b4aa;
+  --tooltip-border: #383733;
+  --shadow-hairline: 0 0 0 1px var(--line);
+  --shadow-btn: inset 0 0 0 1px var(--line-strong);
+  --shadow-card: 0 0 0 1px var(--line);
+  --shadow-raised: 0 0 0 1px var(--line), 0 4px 16px rgb(0 0 0 / 0.28);
+  --shadow-float: inset 0 1px 0 rgb(255 250 240 / 0.085), 0 2px 6px -1px rgb(0 0 0 / 0.38), 0 8px 20px -4px rgb(0 0 0 / 0.44), 0 14px 28px -10px rgb(0 0 0 / 0.3);
+  --shadow-float-sm: inset 0 1px 0 rgb(255 250 240 / 0.07), 0 2px 5px -1px rgb(0 0 0 / 0.34), 0 4px 12px -3px rgb(0 0 0 / 0.32);
+  --shadow-overlay: 0 0 0 1px var(--line-strong), 0 14px 36px rgb(0 0 0 / 0.45), 0 2px 8px rgb(0 0 0 / 0.24);
+  --shadow-nav-preview: 0 14px 40px rgb(0 0 0 / 0.48);
+  --shadow-inset-field: inset 0 0 0 1px var(--line-strong);
+  --switch-on: #d97757;
+  --switch-off: #78756c52;
+  --shadow-knob: 0 2px 4px #00000066, 0 1px 1px #00000033;
+  --amber: #f0ad4e;
+  --card: #2a2a28;
+  --glass: rgb(42 42 40 / 0.84);
+  --rail-tint: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  --lit: color-mix(in srgb, var(--hue-blue) 8%, transparent);
+  --lit-ring: color-mix(in srgb, var(--hue-blue) 20%, transparent);
+  --lit-needs: color-mix(in srgb, var(--amber) 7%, transparent);
+  --lit-needs-ring: color-mix(in srgb, var(--amber) 24%, transparent);
+  --shadow-sheet: 0 0 0 1px var(--line-strong), 0 28px 72px -12px rgb(0 0 0 / 0.62), 0 4px 14px rgb(0 0 0 / 0.24);
+  --plate: #32312e;
+  --veil: rgb(255 250 240 / 0.055);
+  --seal: #74d89c;
+  --badge: #f0ad4e;
+}
+
+/* On a raised surface what is under the pointer rises too: the page's own --hover is darker than the surface, and nobody saw it. */
+.dark :is(.bg-surface, .bg-float) { --hover: #383734; }
+/* And so does the entry that is open: the plate it has in a column is the very ground of a menu or a panel. */
+:is(.bg-surface, .bg-float) { --side-on: var(--accent-tint); --side-on-edge: 0 0 #0000; }
+/* Source messages share the chat's typography and neutral surfaces in every theme. */
+@layer components {
+  .chat-source {
+    @apply flex min-w-0 flex-col items-start gap-1.5 rounded-card bg-inset p-3 text-ink-2;
+  }
+  .chat-source-label {
+    @apply max-w-full truncate font-medium text-accent-ink;
+    font-size: var(--chat-secondary);
+  }
+  .chat-source-body {
+    @apply min-w-0 w-full;
+    font-size: var(--chat-secondary);
+    line-height: 1.6;
+  }
+  .chat-source-body .prose-j {
+    font-family: var(--font-sans);
+    font-size: inherit !important;
+    line-height: inherit !important;
+  }
+  .chat-source-body .prose-j > :first-child { margin-top: 0; }
+  .chat-source-body .prose-j > :last-child { margin-bottom: 0; }
+  .chat-source-folded {
+    max-height: 3lh;
+    overflow: hidden;
+  }
+  .chat-source-toggle {
+    @apply rounded-control font-medium whitespace-nowrap text-ink-3 hover:text-ink-2;
+    font-size: var(--chat-secondary);
+  }
+}
+
+/* Expose the tokens as Tailwind utilities. */
+/* Phones under 340 px wide (iPhone SE first generation, small Android phones): `max-xs:` is below 340 px, where the composer's mode chips turn into
+   an icon and a short word (#4316). The others are Tailwind's own in pixels, as the script's queries are
+   (lib/viewport.ts, lib/cockpit.ts): in rem, a larger browser font drew a narrow page the script took for a wide one. */
+@theme { --breakpoint-xs: 340px; --breakpoint-sm: 768px; --breakpoint-md: 768px; --breakpoint-lg: 1024px; --breakpoint-xl: 1280px; --breakpoint-2xl: 1536px; }
+/* The type scale by role (AGENTS/design/DESIGN_SYSTEM.md 2.2). Size only, so line height stays the context's.
+   `submeta` equals `label` until its call sites have moved. */
+@theme { --text-title: 22px; --text-section: 16px; --text-reading: 15px; --text-card-title: 14px; --text-meta: 13px; --text-label: 12px; --text-submeta: 12px; }
+/* Room and clearance as spacing (AGENTS/design/DESIGN_SYSTEM.md 2.9 and 3.1, AGENTS/07 rules 12 and 13). `ring` is the room
+   a box that clips keeps around its controls: a focus ring's reach and a pixel for its anti-aliased edge (`p-ring`, given
+   back with `-m-ring`, and `scroll-p-ring` when it scrolls). `fade` is the fade over a scroller's end (`h-fade`) and
+   `fade-end` that scroller's end padding, the fade and 8 px, so its last line rests above where the fade begins
+   (`pb-fade-end`, `scroll-pb-fade-end`; inline, so a box that sets its own --spacing-fade gets its own end). `ring` is a
+   plain length, --focus-ring-width + --focus-ring-offset + 1px (keep them in step):
+   Chrome drops an overflow-clip-margin written with calc(), and Collapse clips with that margin. */
+@theme { --spacing-ring: 4px; --spacing-fade: calc(var(--spacing) * 9); }
+@theme inline { --spacing-fade-end: calc(var(--spacing-fade) + var(--spacing) * 2); }
+@theme inline {
+  --color-page: var(--page);
+  --color-canvas: var(--canvas);
+  --color-side-hover: var(--side-hover);
+  --color-side-on: var(--side-on);
+  --color-surface: var(--surface);
+  --color-float: var(--float);
+  --color-inset: var(--inset);
+  --color-hover: var(--hover);
+  --color-hover-2: var(--hover-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-field: var(--field);
+  --color-stripe-bg: var(--stripe-bg);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-tint: var(--accent-tint);
+  --color-green: var(--green);
+  --color-green-tint: var(--green-tint);
+  --color-orange: var(--orange);
+  --color-orange-tint: var(--orange-tint);
+  --color-red: var(--red);
+  --color-red-tint: var(--red-tint);
+  --color-danger-wash: var(--danger-wash);
+  --color-attention: var(--attention);
+  --color-danger-fill: var(--danger-fill);
+  --color-amber: var(--amber);
+  --color-card: var(--card);
+  --color-ai: var(--ai);
+  --color-ai-tint: var(--ai-tint);
+  --color-source-terminal: var(--source-terminal);
+  --color-source-desktop: var(--source-desktop);
+  --color-tooltip-bg: var(--tooltip-bg);
+  --color-tooltip-fg: var(--tooltip-fg);
+  --color-tooltip-muted: var(--tooltip-muted);
+  --color-tooltip-border: var(--tooltip-border);
+
+  --shadow-hairline: var(--shadow-hairline);
+  --shadow-btn: var(--shadow-btn);
+  --shadow-card: var(--shadow-card);
+  --shadow-raised: var(--shadow-raised);
+  --shadow-float: var(--shadow-float);
+  --shadow-float-sm: var(--shadow-float-sm);
+  --shadow-overlay: var(--shadow-overlay);
+  --shadow-nav-preview: var(--shadow-nav-preview);
+  --shadow-inset-field: var(--shadow-inset-field);
+  --shadow-sheet: var(--shadow-sheet);
+
+  --radius-chip: 6px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-nav-preview: 16px;
+
+  --ease-out-strong: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-link: cubic-bezier(0.16, 1, 0.3, 1);
+  --sidebar-fold-open: 220ms;
+  --sidebar-fold-close: 170ms;
+  --sidebar-fold-open-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-fold-close-ease: cubic-bezier(0.4, 0, 1, 1);
+
+  --font-sans: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Anthropic Serif", "Iowan Old Style", "New York", Charter, "Source Serif 4", Georgia, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-serif, serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+/* @theme inline expands utility families to literals; resolve the runtime preference for these utilities too. */
+.font-sans { font-family: var(--font-sans); }
+.font-serif { font-family: var(--font-serif); }
+.font-mono { font-family: var(--font-mono); }
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+/* ── Keyframes ─────────────────────────────────────────── */
+@keyframes shimmer-text{0%{background-position:150%}to{background-position:-50%}}
+@keyframes fade-up{0%{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes fade-in{0%{opacity:0}to{opacity:1}}
+@keyframes pop-in{0%{opacity:0;transform:scale(.975) translateY(3px)}to{opacity:1;transform:scale(1) translateY(0)}}
+/* Spinners turn 100 times per cycle (lib/busy-motion.ts SPIN_TURNS): a looping CSS animation sends React's root listener an
+   animationiteration event, and the page a style recalc, every cycle; at 100 turns that is once a minute or so, not every
+   turn. --busy-cycles tells the reduced-motion rule below how many turns one cycle is. */
+@keyframes spin-long{to{transform:rotate(100turn)}}
+@property --busy-cycles { syntax: "<number>"; inherits: false; initial-value: 1; }
+
+
+/* ── Motion (DESIGN_SYSTEM.md 2.7): a touch, a change of state, a move of the layout, all on --ease-out-strong. ── */
+:root { --dur-touch: 120ms; --dur-state: 200ms; --dur-layout: 280ms; }
+/* Three springs, for what has weight: a press, a change of the layout, something small that lands (the only one that
+   overshoots, by 1.5%). views/cockpit/motion.ts has the same curves for what script moves; motion.test.ts holds them together. */
+:root {
+  --dur-press: 190ms; --spring-press: linear(0, 0.006 2%, 0.022 3.9%, 0.049 6.1%, 0.092 8.8%, 0.184 13.3%, 0.485 27.1%, 0.631 35%, 0.741 42.5%, 0.825 50%, 0.895 59%, 0.948 70%, 0.982 83.5%, 1);
+  --dur-settle: 440ms; --spring-settle: linear(0, 0.006 1.5%, 0.021 2.9%, 0.048 4.5%, 0.089 6.5%, 0.169 9.7%, 0.429 19.2%, 0.513 22.6%, 0.589 26%, 0.657 29.5%, 0.716 33%, 0.808 40%, 0.854 44.7%, 0.89 49.5%, 0.92 54.6%, 0.946 61%, 0.965 68%, 0.98 76.6%, 1);
+  --dur-land: 480ms; --spring-land: linear(0, 0.007 1.6%, 0.026 3.2%, 0.058 4.9%, 0.11 7%, 0.21 10.4%, 0.536 20.7%, 0.638 24.3%, 0.726 28%, 0.787 31%, 0.839 34%, 0.916 40%, 0.952 44%, 0.978 48.1%, 0.996 52.6%, 1.009 58%, 1.015 68.5%, 1);
+}
+/* Filled backwards only, so nothing keeps a transform (and its stacking context) once it has arrived. */
+@keyframes arrive{from{opacity:0;transform:translateY(4px)}}
+@utility motion-arrive { animation: arrive var(--dur-state) var(--ease-out-strong) backwards; }
+/* A page or a conversation on its way says so only once it takes a moment: one that comes at once flashes nothing. */
+@utility motion-wait { animation: fade-in 150ms ease-out 250ms backwards; }
+
+/* ── Persona additions ──────────────────────────────────── */
+[data-terminal-scheme="light"], :root { --status-needs: var(--amber); --status-working: var(--hue-blue); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-unread: var(--green); --status-idle: var(--ink-3); --user-bubble: #f0eee6; --neutral-bubble: #ebe8df; --term-yellow: #856e08; --term-blue: #2968aa; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --hl-keyword: #9a3fb0; --hl-type: #0b7285; }
+[data-terminal-scheme="dark"], .dark { --user-bubble: #30302e; --neutral-bubble: #2b2b28; --term-yellow: #e4cf5c; --term-blue: #68a8e8; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --hl-keyword: var(--term-magenta); --hl-type: var(--term-cyan); }
+/* The chat's trace (aligned with cindy's defaults, #1963): tool rows and their chevrons, the work group's rail, thought
+   text and diff counts. */
+:root { --tool-ink: #5e5d59; --tool-rail: #ddd8cc; --thinking-ink: #6c6a64; --diff-add-fg: #1f7d36; --diff-del-fg: #b31d28; --diff-add-bg: #e6ffec; --diff-del-bg: #ffebe9; --diff-add-word: #abf2bc; --diff-del-word: #ffcecb; --tool-hover: #ece9e0; }
+.dark { --tool-ink: #b0aea6; --tool-rail: #42413d; --thinking-ink: #8c8a82; --diff-add-fg: #7ee787; --diff-del-fg: #ff7b72; --diff-add-bg: #2ea04326; --diff-del-bg: #f8514926; --diff-add-word: #2ea04366; --diff-del-word: #f8514966; --tool-hover: #33322f; }
+@theme inline { --color-tool-ink: var(--tool-ink); --color-tool-rail: var(--tool-rail); --color-thinking-ink: var(--thinking-ink); --color-diff-add-fg: var(--diff-add-fg); --color-diff-del-fg: var(--diff-del-fg); --color-diff-add-bg: var(--diff-add-bg); --color-diff-del-bg: var(--diff-del-bg); --color-diff-add-word: var(--diff-add-word); --color-diff-del-word: var(--diff-del-word); --color-tool-hover: var(--tool-hover); }
+/* Rows of the left column (#1647): a fixed line, not the text's own height, so a row is as tall in every language and script. A
+   finger gets 44. */
+:root { --sidebar-row: 30px; }
+@media (pointer: coarse) { :root { --sidebar-row: 44px; } }
+@utility sidebar-row { height: var(--sidebar-row); line-height: 20px; }
+/* What scrolls under the column's head fades there: no name is cut in half by an edge that is not drawn. At rest the fade lies in the
+   room over the first heading. */
+.sidebar-scroll { scroll-padding-block: 12px 8px; mask-image: linear-gradient(to bottom, transparent, black 10px); }
+/* A place of the app (ui/icons.tsx NavIcon): its closed shapes take a tone under the pointer, and keep it while the place is open. */
+.nav-icon { flex: none; }
+.nav-icon > path:not([fill]) { fill: currentColor; fill-opacity: 0; transition: fill-opacity var(--dur-state) var(--ease-out-strong); }
+:is([aria-current="page"], a:hover, button:hover) > :is(.nav-icon, span > .nav-icon) > path:not([fill]) { fill-opacity: .14; }
+/* The entry of a list that is open: a ground of its own, and flat. */
+/* What is let into the column lies a shade deeper than it, so that only what is open stands out. */
+@utility side-well { background: var(--side-well); box-shadow: var(--side-well-edge); }
+@utility sidebar-row-float { position: relative; background: var(--side-on); box-shadow: var(--side-on-edge); }
+/* The machine page's load chart (iOS MetricColor.load): its own hue, apart from CPU / memory / network. */
+:root { --chart-load: #e87ba4; }
+.dark { --chart-load: #d55181; }
+/* Token usage's four kinds (#4973): the categorical palette's light and dark
+   steps, validated in the stacking order (input, output, cache write, cache read) for colour-blind readers. Light
+   teal is under 3:1 on a light card, so the legend always writes the numbers. Same values as the apps' UsageColor. */
+:root { --usage-input: #2a78d6; --usage-output: #eb6834; --usage-cache-write: #6250d6; --usage-cache-read: #1baf7a; }
+.dark { --usage-input: #3987e5; --usage-output: #d95926; --usage-cache-write: #9085e9; --usage-cache-read: #199e70; }
+/* The token heatmap (views/TokenHeatmap.tsx): a day without tokens, then four orange steps by how many.
+   One hue with lightness monotone, each step apart and the faintest at 2:1 on the card and the page in each theme
+   (the dataviz validator's ordinal checks); on dark the steps run from near the surface to bright. */
+:root { --heat-0: #ebe8df; --heat-1: #ee9a54; --heat-2: #e0782b; --heat-3: #bf5a14; --heat-4: #8a3b08; }
+.dark { --heat-0: #3d3c38; --heat-1: #a3591f; --heat-2: #cc7029; --heat-3: #ee8f43; --heat-4: #ffbd7f; }
+/* The user's own messages: iOS Agents' pale blue (apple/Shared/Design/Styles/Glass.swift, ColorSpec.blue, #2672);
+   a message relayed from another conversation and a tool's inline detail keep the neutral gray. */
+@theme inline { --color-user-bubble: var(--user-bubble); --color-neutral-bubble: var(--neutral-bubble); --color-status-working: var(--status-working); --color-status-waiting: var(--status-waiting); }
+@keyframes breathe{0%,to{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+@keyframes slide-up{0%{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes slide-in-right{0%{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+/* a chat row an in-conversation search went to (ChatView, Android ChatSearchHighlight): ringed, then gone */
+@keyframes search-hit{0%,75%{outline-color:var(--accent)}to{outline-color:transparent}}
+/* a reply gone to has no box to ring: a line runs down beside it, stands, then goes */
+@keyframes reply-hit{0%{scale:1 0}12%,75%{scale:1;opacity:1}to{opacity:0}}
+/* the main conversation's readiness card when a send is tried while it blocks (Readiness.tsx): ringed and shaken once */
+@keyframes ready-nudge{0%{box-shadow:0 0 0 2px var(--accent),var(--shadow-card);transform:translateX(0)}12%{transform:translateX(-4px)}26%{transform:translateX(4px)}40%{transform:translateX(-2px)}54%{transform:translateX(0)}70%{box-shadow:0 0 0 2px var(--accent),var(--shadow-card)}to{box-shadow:var(--shadow-card);transform:none}}
+/* the send button's stand-in when Enter was pressed while it blocks (Composer.tsx) */
+@keyframes nudge-x{0%,to{transform:none}20%{transform:translateX(-3px)}40%{transform:translateX(3px)}60%{transform:translateX(-2px)}80%{transform:translateX(1px)}}
+[data-search-hit] { outline: 2px solid transparent; outline-offset: -2px; border-radius: var(--radius-control); animation: search-hit 3s ease-out both; }
+[data-answer][data-search-hit] { position: relative; outline: none; }
+[data-answer][data-search-hit]::before { content: ""; position: absolute; inset-block: .35em; left: -13px; width: 2px; border-radius: 2px; background: var(--accent); transform-origin: top; animation: reply-hit 3s var(--ease-out-strong) both; }
+@media (prefers-reduced-motion: reduce) { [data-search-hit], [data-search-hit]::before { animation: none; outline-color: var(--accent); } }
+
+html, body, #root { height: 100%; }
+/* Pulling down at the top of a scroller must not reload the app. Vertical only: the drawer's sideways drags are unaffected. */
+html, body { overscroll-behavior-y: none; }
+/* Installed on a phone (PWA): the page runs under the home indicator and, in landscape, the
+   notch (viewport-fit=cover); the status bar keeps its own strip (apple-mobile-web-app-status-bar-style: default). */
+#root { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+@media (display-mode: standalone) { #root { padding-bottom: env(safe-area-inset-bottom); } }
+body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+/* Keep native caret layout and highlighted text on the same CSS metrics. */
+.composer-text {
+  font: 16px / 24px var(--font-sans);
+  letter-spacing: normal;
+  word-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+
+.composer-mirror { scrollbar-color: transparent transparent; }
+
+.composer-mirror * {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+}
+
+.composer-mention {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* In the base layer: unlayered, it beat every utility, so `scrollbar-none` rows kept a thin, always-on bar (#1381). */
+@layer base { * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; } }
+/* A row that scrolls sideways without a bar (still by wheel, trackpad and touch); WebKit before 18.2 needs the pseudo. */
+@utility scrollbar-none { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+/* Conversation chrome: retain the native hit strip and drag behavior, with no opaque track or layout shift.
+   Only enhanced browsers fade the thumb; forced colors and unsupported browsers keep the native bar. */
+:root { --chat-scrollbar-fade: 220ms; }
+@media (forced-colors: none) {
+  [data-chat-scroll][data-chat-scrollbar="native"] {
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color var(--chat-scrollbar-fade) ease-out;
+  }
+  [data-chat-scroll][data-scrollbar-visible="true"] { scrollbar-color: var(--ink-3) transparent; }
+}
+/* The navigator's measured clearance grows only where the centered column's existing margin is insufficient. */
+[data-chat-scroll] > [data-chat-content] { padding-right: max(calc(var(--spacing) * 5), var(--chat-nav-clearance, 0px)); }
+@media (min-width: 768px) {
+  [data-chat-scroll] > [data-chat-content] { padding-right: max(calc(var(--spacing) * 8), var(--chat-nav-clearance, 0px)); }
+}
+/* The keyboard focus ring (AGENTS/design/DESIGN_SYSTEM.md 2.9, AGENTS/07 rule 12): one outline for every button, link and
+   summary, from these tokens (--focus-ring-color is set only by a surface that needs another colour: the accent). It
+   reaches width + offset past its control, so a box that clips keeps `p-ring` round its controls, or its flush rows ring
+   inward (`focus-ring-inset`). The outline is unlayered, so no utility drops it; the radius is in the base layer, so a
+   control keeps its own (a pill stays a pill) and only one without a radius of its own is rounded to 6 px. */
+:root { --focus-ring-width: 2px; --focus-ring-offset: 1px; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color, var(--accent)); outline-offset: var(--focus-ring-offset); }
+@layer base { :is(button, a, summary):focus-visible { border-radius: 6px; } }
+/* A link, whatever it leads to: a page, a file, a task, an Agent. The brand's orange and a hairline, which the pointer makes whole; inside
+   code font it is the same. */
+@utility text-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; transition: text-decoration-color .15s; &:hover { text-decoration-color: currentColor; } }
+/* Any other focusable (a field's frame, a row with a tabindex): the same ring. */
+@utility focus-ring { &:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color, var(--accent)); outline-offset: var(--focus-ring-offset); } }
+/* A control flush with an edge that clips it or is painted over it (a full-width row in a scroller or in a card that
+   clips, a row under a sticky heading): its ring goes inside its border. */
+@utility focus-ring-inset { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
+/* Blue bubbles need stronger muted text in dark mode and a readable focus indicator in both schemes.
+   Keep this local: page text and extension accent colors are unchanged. */
+.dark .bg-user-bubble { --ink-3: var(--ink-2); }
+.bg-user-bubble :is(button, a, summary):focus-visible { --focus-ring-color: var(--ink); --tw-ring-color: var(--ink); }
+/* What opens in place has the app's chevron behind its words, as a line of work has, and not the browser's triangle; one that draws
+   its own says `list-none`. (Not in front: a control's `touch-hit` is the ::before.) */
+@layer base {
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:not(.list-none)::after { content: ""; display: inline-block; flex: none; width: 12px; height: 12px; margin-inline-start: 4px; vertical-align: -1.5px; background: currentColor; mask: var(--select-chevron) center / contain no-repeat; transition: transform var(--dur-state) var(--ease-out-strong); }
+  details[open] > summary:not(.list-none)::after { transform: rotate(180deg); }
+}
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+/* With the hub out of reach (App.tsx) nothing the list or a chat shows is known to go on: its spinners stand still.
+   !important, because a Spinner names its animation inline (spinStyle), which would set it running again. */
+[data-cut] :is([data-sidebar-column], [data-chat-content]) :is(.status-mark, [data-spinner]) { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  /* Busy indicators (lib/busy-motion.ts: spinners, the working dot, the loader) are the exception: frozen, "busy" would
+     not show at all. They keep going at a slow 2.4s, as Moshi's loader does; the strip above still takes the movement,
+     scale and slide animations. A class beats the universal selector above, both being !important. A spinner's cycle
+     is --busy-cycles turns, so 2.4s each. */
+  .busy-motion, .busy-motion::before, .busy-motion::after { animation-duration: calc(2.4s * var(--busy-cycles, 1)) !important; animation-iteration-count: infinite !important; }
+  /* a windowed row is placed, not animated: even 1ms leaves it at its old place when the chat measures it in that frame */
+  [data-window-row] { transition: none !important; }
+  /* the breathing dot pulses without shrinking */
+  @keyframes breathe { 0%, to { opacity: 1; } 50% { opacity: .45; } }
+}
+
+/* Assistant prose (react-markdown): reading first, no bubble. */
+.prose-j { font-size: 14px; line-height: 1.7; color: var(--ink); overflow-wrap: anywhere; }
+[data-answer] .prose-j { font-family: var(--font-serif); line-height: 1.72; letter-spacing: -.003em; }
+/* Chinese has no serif face in the stack, so a serif would set only its Latin letters and digits apart. */
+[data-answer] .prose-j:lang(zh),
+[data-answer] .prose-j.prose-compact,
+[data-answer] .chat-source-body .prose-j { font-family: var(--font-sans); letter-spacing: normal; }
+/* A reply's words keep a reading width; code, tables, diagrams, pictures and cards, and a list or quote holding one,
+   take the column. */
+[data-answer] .prose-j > :is(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote):not(:has(pre, table, img, video, [data-mermaid], .card-ui)) { max-width: 680px; }
+.prose-j > :first-child { margin-top: 0; }
+.prose-j > :last-child { margin-bottom: 0; }
+.prose-j p { margin: .65em 0; }
+.prose-j h1, .prose-j h2, .prose-j h3, .prose-j h4 { font-weight: 600; line-height: 1.35; margin: 1.25em 0 .45em; letter-spacing: -.015em; }
+.prose-j h1 { font-size: 1.3em; } .prose-j h2 { font-size: 1.15em; } .prose-j h3 { font-size: 1.03em; } .prose-j h4 { font-size: 1em; color: var(--ink-2); }
+.prose-j ul, .prose-j ol { margin: .5em 0; padding-left: 1.35em; }
+.prose-j ul { list-style: disc; } .prose-j ol { list-style: decimal; }
+.prose-j li { margin: .2em 0; } .prose-j li::marker { color: var(--ink-3); }
+/* A path a message names that is there on the machine (ui/PathLinks.tsx) is a link like the answer's, in a user's bubble too. */
+.prose-j a, .path-link { @apply text-link; }
+.prose-j strong { font-weight: 600; }
+/* Editorial blockquote (ui/ReplyBlocks.tsx ReplyQuote): vertical accent bar without a tinted card box. */
+.prose-j blockquote { margin: .75em 0; padding: .2em 0 .2em 1em; border-left: 2px solid color-mix(in srgb, var(--accent) 60%, var(--line-strong)); border-radius: 0; background: transparent; color: var(--ink-2); }
+.prose-j blockquote > div > :first-child { margin-top: 0; }
+.prose-j blockquote > div > :last-child { margin-bottom: 0; }
+.prose-j hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
+/* Inline code's face (#9477): the system's monospaced one, then the body's CJK faces before the generic one, which would
+   draw Chinese in a serif (NSimSun on Windows; Linux falls back to Noto CJK on its own). The monospaced faces come first:
+   a CJK face has proportional Latin letters. Its ink is a step quieter than --ink, a long way from --ink-2 (iOS
+   Theme.Reply.codeInk; theme-contrast.test.ts keeps it readable). */
+.prose-j code { font-family: var(--font-inline-code, ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "PingFang SC", "Microsoft YaHei", monospace); font-size: .94em; color: color-mix(in srgb, var(--ink) 55%, var(--ink-2)); }
+.prose-j pre { margin: .75em 0; background: var(--inset); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
+.prose-j pre code { font-family: var(--font-mono); font-size: inherit; }
+/* A code block with its title bar (#2984, CodeBar): the box is the wrap's, the pre sits in it. */
+.prose-j .code-block { margin: .75em 0; background: var(--inset); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; overflow: hidden; }
+.prose-j .code-block > pre { margin: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+/* Inline code (#2984, #9477): no background, border or padding; 0.94 em, where the monospaced letters sit as large as the
+   words beside them. In a link (a path that opens, a written link) it is the link's color. A little room where it meets a
+   CJK letter, none beside a space or CJK punctuation (ReplyBlocks.tsx rehypeLinkedCode marks the sides). A click copies it:
+   a pale wash shows that while the pointer is on it. */
+.prose-j :is(a, pre) code { color: inherit; }
+.prose-j code[data-gap*=s], .prose-j .entity-ref[data-gap*=s] { margin-left: .12em; }
+.prose-j code[data-gap*=e], .prose-j .entity-ref[data-gap*=e] { margin-right: .12em; }
+.prose-j td .entity-ref { white-space: nowrap; }
+.prose-j code[data-copy-code] { cursor: pointer; }
+.prose-j code[data-copy-code]:hover { background: var(--hover-2); }
+.prose-j table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0; margin: .85em 0; font-size: 13px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; }
+/* The copy button's wrap is what the edge rule above sees, so pass that rule through to the table. The wrap
+   adds no margin, padding or border; the table keeps its own box, scroll and margin collapse. */
+.prose-j > .md-table:first-child > table { margin-top: 0; }
+.prose-j > .md-table:last-child > table { margin-bottom: 0; }
+/* A cell wraps at a reading length, not a phone's (#9146): a wide column lets a table take the room it needs, up to the
+   column (the table's max-width), and a long sentence still wraps at about 40em. */
+.prose-j th, .prose-j td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; max-width: 40em; overflow-wrap: anywhere; word-break: normal; }
+/* A column is as narrow as its words (audit item 77): a header never wraps, and only a cell long enough to wrap keeps
+   7em, so a squeezed table doesn't stack a sentence a word per line; a short one (a number, a name: Markdown.tsx
+   cellFits) stays on one line and takes what it needs. */
+.prose-j td { min-width: 7em; }
+.prose-j td[data-fit] { min-width: 0; white-space: nowrap; }
+/* A short code chip in a cell (ReplyBlocks.tsx rehypeLinkedCode) is never broken across lines; a long one may wrap anywhere. */
+.prose-j td code[data-chip] { white-space: nowrap; }
+.prose-j th { font-weight: 600; color: var(--ink-2); background: var(--inset); white-space: nowrap; }
+/* The copy button's room in the header row (Markdown.tsx TableBlock): its 24px, its inset and a gap. */
+.prose-j .md-table th:last-child { padding-right: 2.25rem; }
+.prose-j tr:last-child td { border-bottom: 0; }
+.prose-j input[type=checkbox] { margin-right: .4em; accent-color: var(--ink); }
+.prose-j img { max-width: 100%; border-radius: 8px; }
+/* KaTeX's display math doesn't wrap: a wide matrix or equation scrolls in place instead of widening the column. */
+.prose-j .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: .1em 0; }
+.prose-sm { font-size: 13px; line-height: 1.65; }
+.prose-compact { font-family: var(--font-sans); font-size: 13px; line-height: 1.55; color: inherit; }
+.prose-compact :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) { margin: .2em 0; }
+.prose-compact :is(h1, h2, h3, h4, h5, h6) { font-size: 1em; line-height: inherit; letter-spacing: 0; color: inherit; }
+.prose-compact li { margin: 0; }
+.prose-compact hr { margin: .4em 0; }
+/* An assistant's card in a reply (views/extensions/AssistantCard.tsx) is drawn like an extension's page: the reply's prose rules stop at it and
+   its components keep their own classes (revert-layer: back to the utilities), except inside a markdown item, prose again. */
+.prose-j .card-ui :is(p, h1, h2, h3, h4, h5, ul, ol, li, a, code, pre, table, thead, tbody, tr, th, td, img):not(.card-ui .prose-j *) { all: revert-layer; }
+.prose-compact pre { padding: 6px 10px; font-size: 12px; line-height: 1.5; }
+
+/* Mochi, the default look before the butler (views/assistant/MochiFace.tsx): the colors of the app icon of its days, not the page's accent. Asleep (offline)
+   on the dark disc it keeps the dark icon's ink outline, a lighter gray body and a lighter shadow (#12090, as on iOS): a gray
+   outline there sat halfway between the disc and the body, so the body's edge came in two small steps and looked blurred.
+   The closed eyes and the cheek keep their gray; the paper disc's asleep face is as before. */
+:root {
+  --mochi-disc-top: #f4eadf; --mochi-disc-bottom: #e7d7c4; --mochi-body-top: #fff; --mochi-body-bottom: #e9e3de;
+  --mochi-ink: #1d1816; --mochi-outline: #1d1816; --mochi-motion: #1d1816; --mochi-cheek: #f2703c; --mochi-shadow: rgb(0 0 0 / .14);
+  --mochi-sleep-top: #d9d4d0; --mochi-sleep-bottom: #bdb6b1; --mochi-sleep-ink: #6e6763; --mochi-sleep-cheek: #a59d98; --mochi-needs-you: var(--amber);
+  --mochi-sleep-outline: #6e6763; --mochi-sleep-shadow: rgb(0 0 0 / .14);
+}
+.dark {
+  --mochi-disc-top: #332a26; --mochi-disc-bottom: #1d1816; --mochi-outline: #0e0b0a; --mochi-motion: #d6d1cd; --mochi-shadow: rgb(0 0 0 / .45); --mochi-needs-you: var(--amber);
+  --mochi-sleep-top: #e2ddd9; --mochi-sleep-bottom: #c8c1bc; --mochi-sleep-outline: #0e0b0a; --mochi-sleep-shadow: rgb(0 0 0 / .3);
+}
+/* The faces' loops (.mochi-blink / -spin / -rock / -pulse) run as Web Animations (views/assistant/face-motion.ts): as CSS
+   animations every cycle sent an animationiteration event to React's root listener and cost the page a style recalc and
+   a layout, five faces in the persona picker kept /settings busy while idle. Here only where they turn from. */
+.mochi-blink { transform-box: fill-box; transform-origin: center; }
+.mochi-spin { transform-origin: 512px 512px; }
+/* Extensions' charts (docs/extensions/extensions.md "UI slots" chart): the series colors, in order, for series without a tone. The first
+ * is the accent; the others keep clear of the role colors (green / orange / red say positive / caution / danger).
+ * Checked as a set (adjacent pairs, light and dark) with the dataviz palette validator. */
+:root { --series-1: #c96442; --series-2: #1baf7a; --series-3: #6250d6; --series-4: #e87ba4; }
+.dark { --series-1: #d97757; --series-2: #199e70; --series-3: #9085e9; --series-4: #d55181; }
+/* Extensions' named colors (UI version 6, schema Color): on badges, icons, tiles, chart series and sparks, never on text.
+ * Each reads on the surface in its theme (3:1 at least, as an icon); a tile that is on lays it at 14% under the ink. */
+:root { --hue-red: #c93b33; --hue-orange: #b85418; --hue-amber: #9a6208; --hue-yellow: #856e08; --hue-green: #1d804c; --hue-teal: #147585; --hue-blue: #2968aa; --hue-indigo: #5350c4; --hue-purple: #8846bd; --hue-pink: #bd3a72; --hue-gray: #66645e; }
+.dark { --hue-red: #f0756e; --hue-orange: #ee8f52; --hue-amber: #ebb648; --hue-yellow: #e4cf5c; --hue-green: #5ec484; --hue-teal: #54becb; --hue-blue: #68a8e8; --hue-indigo: #9a9cf2; --hue-purple: #c495f0; --hue-pink: #ed82ae; --hue-gray: #a6a49c; }
+
+/* A permission mode's tone (#3956; iOS Theme.ModeTone, Android ModeTone, AGENTS/design/DESIGN_SYSTEM.md): how much a
+ * mode lets an agent do without asking, on the header's mode button. None is an agent state's color (blue, orange, green).
+ * Ask First (and a mode not reported yet) is the quiet ink; the others colour the chip's symbol (full access in --red). */
+:root { --danger-wash: color-mix(in srgb, var(--red) 12%, transparent); } /* iOS Theme.danger at 12%: the failed and interrupted conclusion cards and the failed Needs you row (#5569). Reds are 4.78:1 on the tray's surface and 4.31:1 on the light canvas, so every word on the wash is --ink (12:1 and up) and --red only colours icons (theme-contrast.test.ts). --red-tint stays neutral (selection and error fills of the other pages). */
+:root { --mode-plans: #0e7c86; --mode-acts: var(--hue-purple); }
+.dark { --mode-plans: #4fd1c5; }
+@theme inline { --color-mode-plans: var(--mode-plans); --color-mode-acts: var(--mode-acts); }
+
+/* Panel-only values and motion load with ui/model-panel/ModelPanel.css (#10249). */
+@theme inline { --color-fast: var(--fast); --color-fast-tint: var(--fast-tint); --color-favorite-star: var(--favorite-star); }
+
+/* ── Phones (#1996) ─────────────────────────────────────── */
+/* The chat's reading sizes: 15 / 14 on wide screens, 16 / 15 on a phone (the user's call: iOS reads at 17, but tool rows
+   and tables would fit too few lines). Views read them as text-[length:var(--chat-body)]. */
+:root { --chat-body: 15px; --chat-secondary: 14px; }
+@media (max-width: 767px) { :root { --chat-body: 16px; --chat-secondary: 15px; } }
+/* The visible viewport (lib/viewport.ts keeps them; the soft keyboard shrinks it): fixed overlays on a phone sit in it,
+   not in the layout viewport the keyboard covers on iOS. */
+:root { --kb-top: 0px; --kb-h: 100dvh; }
+/* Cropping an image into an avatar (views/assistant/LookUpload.tsx, #2404): outside the avatar's circle is dimmed and
+   its edge drawn. They lie over the user's own picture, so they are the same in light and dark. --crop-box is the
+   square's largest side. */
+:root { --crop-scrim: #00000080; --crop-edge: #ffffffd9; --crop-box: 280px; }
+/* The avatar's circle over the crop: everything outside it dimmed (a spread wider than any box; the box clips it), and
+   its edge drawn as wide as a selected card's. */
+@utility crop-ring { border-radius: 9999px; box-shadow: 0 0 0 200vmax var(--crop-scrim), inset 0 0 0 1.5px var(--crop-edge); }
+/* Every exchange remembers the height it was last drawn at (only used while it skips drawing, below): one that starts
+   skipping off screen when a new exchange comes in keeps that height instead of the guess, and nothing on screen moves. */
+section[data-segment] { contain-intrinsic-block-size: auto var(--seg-est, 0px); }
+/* A finished exchange before the last two (SegmentView `offscreen`): off screen the browser skips its layout and paint,
+   and it takes its guessed height (--seg-est) until first drawn, then the drawn one. Not while it holds an open menu's
+   button, a full-screen overlay drawn inside it (a zoomed diagram) or the search hit; the selection, focus and the
+   browser's find keep it drawn by themselves. Its paint is clipped to its box, so the hover bar beside your bubble and
+   focus rings get 32 px around it. */
+.seg-cv:not(:has([aria-haspopup][aria-expanded="true"], [aria-modal="true"], [data-search-hit])) {
+  content-visibility: auto;
+  overflow-clip-margin: 32px;
+}
+/* A tap target of at least 44 × 44 on touch screens without changing how big the control looks: an invisible square
+   centred on it (smaller only where the control is already bigger). */
+@utility touch-hit {
+  position: relative;
+  @media (pointer: coarse) {
+    &::before { content: ""; position: absolute; top: min(0px, calc(50% - 22px)); bottom: min(0px, calc(50% - 22px)); left: min(0px, calc(50% - 22px)); right: min(0px, calc(50% - 22px)); }
+  }
+}
+/* The same for a ✕ in a tile's top-right corner (an attachment's remove): the area grows out of the corner instead, up
+   through the 6 px gap above a row of tiles (no further) and right as far as touch-hit reaches, and only --hit-in-x /
+   --hit-in-y (6 px) into the tile, so a tap on a picture's middle still opens the picture. A tile with nothing to tap
+   under its ✕ (a file's) lets it reach further in. */
+@utility touch-hit-corner {
+  position: relative;
+  @media (pointer: coarse) {
+    &::before { content: ""; position: absolute; top: -8px; right: -13px; bottom: calc(-1 * var(--hit-in-y, 6px)); left: calc(-1 * var(--hit-in-x, 6px)); }
+  }
+}
+/* An extension's graph on a page (UI version 10, #9727): the canvas is 70% of the page's visible height, at least 320
+   and at most 900 px (docs/extensions/extensions.md "Drawing, on every app"); in a card, a still preview fitted into
+   200 px (graph-preview, views/extensions/ViewBody10.tsx). */
+@utility graph-canvas { height: clamp(320px, 70dvh, 900px); }
+@utility graph-canvas-timed { height: clamp(320px, 46dvh, 460px); }
+/* The graph page's shell: the canvas band keeps that height, and the mobile inspector and timeline stack below it. */
+@utility graph-shell { min-height: clamp(320px, 70dvh, 900px); }
+@utility graph-preview { height: 200px; }
+/* iOS zooms the page into any focused field under 16px: on touch screens none is. Unlayered on purpose, so it wins
+   over the text-[13px] utilities. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select { font-size: max(16px, 1em); }
+}
+/* Dropdowns (#2314): left to the browser, a <select>'s arrow ignores the field's padding. Chrome pins a bold black arrow
+   2 px from the right edge, Safari drops the padding and draws ⇕. A single-line select draws the icon set's chevron
+   (--select-chevron) instead, 10 px in like the fields' text (px-2.5) and 12 px wide like a menu's, and keeps its text
+   6 px clear of it. Unlayered on purpose, so its right padding wins over the px-* utilities; a select that draws its
+   own arrow sets appearance-none (Machines › Usage's filter pills). */
+select:not([multiple], [size], .appearance-none) {
+  appearance: none;
+  padding-right: 28px;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+/* ══ #3559 status marks and the segmented thumb (follows Moshi; own block, kept apart from the reduced-motion work of #3475) ══ */
+/* One mark per agent state (ui/StatusMark.tsx). Shapes differ so state does not rest on color alone: working is an arc
+   that turns, needs-you a glowing dot with a ring, done a solid disc with a tick, idle a plain dot, offline a hollow ring. All
+   marks take the same layout box (the dot's); the arc and the tick are bigger and overhang it. */
+:root {
+  --mark-dot: 7px; --mark-dot-sm: 6px; --mark-spin: 9px; --mark-spin-sm: 8px; --mark-clock: 12px; --mark-clock-sm: 11px; --mark-tick: 12px; --mark-tick-sm: 11px;
+  --mark-glow: 6px; --mark-glow-mix: 50%; --mark-ring-gap: 1.5px; --mark-ring-mix: 40%; --mark-hollow: 1.5px;
+  --mark-spin-dur: .9s;
+  --status-offline: var(--ink-3);
+  --seg-track: color-mix(in srgb, var(--ink) 7%, transparent); --seg-dur: 200ms;
+}
+@theme inline { --color-seg-track: var(--seg-track); }
+@theme inline { --color-switch-on: var(--switch-on); --color-switch-off: var(--switch-off); --shadow-knob: var(--shadow-knob); }
+/* The switch's keyboard focus ring follows its pill (`rounded-full`; the 6 px of the focus rule is only for a control
+   without a radius) and stands clear of the track; a mouse click shows none (:focus-visible). Forced colors drop the
+   fills, so the track and knob get system colors. */
+.switch { --focus-ring-offset: 2px; }
+@media (forced-colors: active) {
+  .switch { border: 1px solid ButtonText; }
+  .switch > span { background: ButtonText; }
+  .switch[aria-checked="true"] > span { background: Highlight; }
+}
+.status-mark { --mark-size: var(--mark-dot); --mark-spin-size: var(--mark-spin); display: inline-block; flex-shrink: 0; box-sizing: border-box; width: var(--mark-size); height: var(--mark-size); border-radius: 9999px; }
+.status-mark[data-size="sm"] { --mark-size: var(--mark-dot-sm); --mark-spin-size: var(--mark-spin-sm); }
+.status-mark[data-shape="dot"] { background: var(--mark-color); }
+.status-mark[data-shape="alert"] { background: var(--mark-color); box-shadow: 0 0 var(--mark-glow) color-mix(in srgb, var(--mark-color) var(--mark-glow-mix), transparent); }
+.status-mark[data-shape="alert"] { outline: 1px solid color-mix(in srgb, var(--mark-color) var(--mark-ring-mix), transparent); outline-offset: var(--mark-ring-gap); }
+.status-mark[data-shape="tick"] { --mark-tick-size: var(--mark-tick); width: var(--mark-tick-size); height: var(--mark-tick-size); margin: calc((var(--mark-size) - var(--mark-tick-size)) / 2); color: var(--mark-color); border-radius: 0; }
+.status-mark[data-shape="tick"][data-size="sm"] { --mark-tick-size: var(--mark-tick-sm); }
+.status-mark[data-shape="ring"] { box-shadow: inset 0 0 0 var(--mark-hollow) var(--mark-color); }
+.status-mark[data-shape="wait"] { --mark-clock-size: var(--mark-clock); display: inline-flex; width: var(--mark-clock-size); height: var(--mark-clock-size); margin: calc((var(--mark-size) - var(--mark-clock-size)) / 2); color: var(--mark-color); border-radius: 0; }
+.status-mark[data-shape="wait"][data-size="sm"] { --mark-clock-size: var(--mark-clock-sm); }
+.status-mark[data-shape="wait"] > svg { width: 100%; height: 100%; }
+.status-mark[data-shape="arc"] { width: var(--mark-spin-size); height: var(--mark-spin-size); margin: calc((var(--mark-size) - var(--mark-spin-size)) / 2); color: var(--mark-color); border-radius: 0; will-change: transform; --busy-cycles: 100; animation: spin-long calc(var(--mark-spin-dur) * 100) linear infinite; }
+/* Under reduced motion the arc carries .busy-motion (lib/busy-motion.ts): it turns at 2.4s instead of freezing. */
+/* A folded group's tally: the mark, then a monospace count (ui/StatusMark.tsx StateTally). */
+.state-tally { display: inline-flex; align-items: center; gap: 6px; }
+.state-tally > span { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+/* The segmented control's thumb (ui/Segmented.tsx): one element that slides under the chosen segment. */
+.seg-thumb { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--surface); box-shadow: var(--shadow-btn); transition: transform var(--seg-dur) var(--ease-out-strong), width var(--seg-dur) var(--ease-out-strong), height var(--seg-dur) var(--ease-out-strong); }
+.seg-thumb[data-ready="false"] { transition: none; }
+@media (prefers-reduced-motion: reduce) { .seg-thumb { transition: none !important; } }
+
+/* ── Slider (ui/Slider.tsx) ─────────────────────────────── */
+/* A native range input in the design system: a 4px track the accent fills up to the thumb (--fill), a white thumb. */
+.range { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; cursor: pointer; touch-action: pan-y; }
+.range::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--hover-2) var(--fill, 0%)); }
+.range::-moz-range-track { height: 4px; border-radius: 999px; background: var(--hover-2); }
+.range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--accent); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-btn); transition: transform 150ms var(--ease-out-strong); }
+.range::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; box-shadow: var(--shadow-btn); }
+.range:active::-webkit-slider-thumb { transform: scale(1.1); }
+.range:focus-visible { outline: none; }
+.range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--accent), var(--shadow-btn); }
+.range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--accent), var(--shadow-btn); }
+.range:disabled { opacity: 0.5; cursor: default; }
+
+/* ── Tooltip (ui/UiTooltip.tsx, on @ui-sdk) ─────────────── */
+[data-slot="tooltip-content"].ui-tooltip-surface {
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 140ms var(--ease-out-strong),
+    transform 140ms var(--ease-out-strong),
+    left 160ms var(--ease-out-strong),
+    top 160ms var(--ease-out-strong);
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  &[data-instant] {
+    transition: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) { [data-slot="tooltip-content"].ui-tooltip-surface { transition: none !important; } }

@@ -1,0 +1,470 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
+	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
+	"github.com/shannon0321/jarvis/server/internal/nodeclient"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+const (
+	agyMain     = "agy-11111111-2222-4333-8444-555555555555"
+	agyMainConv = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+)
+
+// agyMachine is a computer with several generations of the Antigravity runner: each the real driver, on the socket
+// protocol of the real host, over the State and the conversation they share.
+type agyMachine struct {
+	t                      *testing.T
+	home, dir, state, data string
+	door                   string // the method that brings the conversation its messages
+	rh                     *RuntimeHost
+	n                      *Node
+	mu                     sync.Mutex
+	servers                []*agyServer
+	steps                  int
+}
+
+// agyServer is a language server in memory: it answers the handshake and holds each prompt until finish.
+type agyServer struct {
+	m       *agyMachine
+	gen     string
+	bypass  bool
+	in      *io.PipeWriter
+	out     *io.PipeReader
+	reply   *io.PipeWriter
+	done    chan struct{}
+	stop    sync.Once
+	mu      sync.Mutex
+	ticket  string // what its MCP server shows the node
+	tools   string // the list that one got when the conversation opened
+	model   string
+	prompts []json.RawMessage
+}
+
+func (s *agyServer) Input() io.WriteCloser { return s.in }
+func (s *agyServer) Output() io.ReadCloser { return s.out }
+func (s *agyServer) Done() <-chan struct{} { return s.done }
+func (s *agyServer) Stop() error {
+	s.stop.Do(func() { _ = s.in.Close(); _ = s.reply.Close(); close(s.done) })
+	return nil
+}
+
+func (s *agyServer) answer(id json.RawMessage, result any) {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	_, _ = s.reply.Write(append(b, '\n'))
+}
+
+func (s *agyServer) serve(in io.Reader) {
+	var state = map[string]any{"sessionId": agyMainConv,
+		"models": map[string]any{"currentModelId": "example-high", "availableModels": []map[string]string{
+			{"modelId": "example-high", "name": "Example (High)"}, {"modelId": "example-low", "name": "Example (Low)"}}},
+		"modes": map[string]any{"currentModeId": "default", "availableModes": []map[string]string{{"id": "default"}}}}
+	for dec := json.NewDecoder(in); ; {
+		var f struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				ModelID string `json:"modelId"`
+			} `json:"params"`
+		}
+		if dec.Decode(&f) != nil {
+			return
+		}
+		switch f.Method {
+		case "session/new", "session/resume":
+			tools, _ := json.Marshal(s.m.n.scopedRuntimeMCP(s.m.t.Context(), sockRequest{Kind: "mcp.tools", SessionID: agyMain, SessionToolTicket: s.ticket}, nil))
+			s.mu.Lock()
+			s.model, s.tools = "example-high", string(tools)
+			s.mu.Unlock()
+			s.answer(f.ID, state)
+		case "session/set_model":
+			s.mu.Lock()
+			s.model = f.Params.ModelID
+			s.mu.Unlock()
+			s.answer(f.ID, map[string]any{})
+		case "session/prompt":
+			s.mu.Lock()
+			s.prompts = append(s.prompts, f.ID)
+			s.mu.Unlock()
+			s.m.export()
+		case "session/cancel", "":
+		default:
+			s.answer(f.ID, map[string]any{"protocolVersion": 1})
+		}
+	}
+}
+
+// finish ends the turns of every prompt the server holds.
+func (s *agyServer) finish() {
+	s.mu.Lock()
+	held := s.prompts
+	s.prompts = nil
+	s.mu.Unlock()
+	for _, id := range held {
+		s.answer(id, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"totalTokens": 3}})
+		synctest.Wait()
+	}
+}
+
+// export writes the user input the CLI took into the conversation's transcript.
+func (m *agyMachine) export() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	path := filepath.Join(m.data, "brain", agyMainConv, ".system_generated", "logs", "transcript.jsonl")
+	line, _ := json.Marshal(map[string]any{"step_index": m.steps, "type": "USER_INPUT", "status": "DONE", "created_at": time.Now().UTC().Format(time.RFC3339Nano)})
+	m.steps++
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = f.Write(append(line, '\n'))
+		_ = f.Close()
+	}
+	if err != nil {
+		m.t.Error(err)
+	}
+}
+
+func newAgyMachine(t *testing.T) *agyMachine {
+	t.Helper()
+	m := &agyMachine{home: shortHome(t)}
+	t.Setenv(noderunner.Env, "agy")
+	m.dir, m.state, m.data = noderunner.Dir(filepath.Dir(RuntimeSocketPath())), filepath.Join(m.home, "sessions.json"), filepath.Join(m.home, "agy")
+	for _, d := range []string{filepath.Dir(RuntimeSocketPath()), filepath.Dir(nodeclient.LaunchKeyPath()), filepath.Join(m.home, "work"), identity.AssistantDir(m.home),
+		filepath.Join(m.data, "conversations"), filepath.Join(m.data, "cache"), filepath.Join(m.data, "brain", agyMainConv, ".system_generated", "logs")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"conversations/" + agyMainConv + ".db": "conversation", "cache/conversation_metadata.json": `{"conversations":{}}`} {
+		if err := os.WriteFile(filepath.Join(m.data, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
+// host is the host that starts: it knows nothing of what the one before told the runners. Its manager has one tool.
+func (m *agyMachine) host() {
+	m.rh = NewRuntimeHost("fixture", RuntimeSocketPath())
+	m.rh.EnableAutoCompanions()
+	m.n, _ = testNode(m.t)
+	m.n.home, m.n.logger, m.n.modes = m.home, log.New(io.Discard, "", 0), map[string]sessionModes{}
+	node, manager := net.Pipe()
+	m.n.peer = rpc.New("node", node)
+	peer := rpc.New("manager", manager)
+	peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		if method == "mcp.tools" {
+			return proto.MCPToolsSnapshot{Tools: []proto.Tool{{Name: "todo_create"}}, Revision: "1"}, nil
+		}
+		return map[string]any{}, nil
+	}
+	go func() { _ = m.n.peer.Serve(m.t.Context(), node) }()
+	go func() { _ = peer.Serve(m.t.Context(), manager) }()
+	m.t.Cleanup(func() { _ = node.Close(); _ = manager.Close(); synctest.Wait() })
+	m.rh.attach(m.n)
+}
+
+type agyGeneration struct {
+	m    *agyMachine
+	drv  *agyruntime.Runtime
+	life context.Context
+	h    *runtimeConn
+	cut  func()
+}
+
+// generation is the runner of build gen, installed when exe is the installed program.
+func (m *agyMachine) generation(gen, exe string) *agyGeneration {
+	m.t.Helper()
+	time.Sleep(time.Second) // each registers later than the one before
+	rec := noderunner.Record{Kind: "agy", Gen: gen, Instance: "runner-" + gen, Exe: exe}
+	lease, err := noderunner.Register(m.dir, rec)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	g := &agyGeneration{m: m}
+	g.drv = agyruntime.NewRuntime(agyruntime.RuntimeConfig{Instance: rec.Instance, Generation: gen, State: m.state, Home: m.home, Data: m.data,
+		Logf: func(string, ...any) {}, Elder: func() bool { return noderunner.Elder(m.dir, rec) },
+		Start: func(_ context.Context, _, _, _, ticket string, p agyruntime.ServerProfile) (agyruntime.Server, error) {
+			in, inW := io.Pipe()
+			out, outW := io.Pipe()
+			s := &agyServer{m: m, gen: gen, ticket: ticket, bypass: p.Bypass, in: inW, out: out, reply: outW, done: make(chan struct{})}
+			m.mu.Lock()
+			m.servers = append(m.servers, s)
+			m.mu.Unlock()
+			go s.serve(in)
+			return s, nil
+		}})
+	life, end := context.WithCancel(m.t.Context())
+	g.life = life
+	g.drv.Live(life)
+	m.t.Cleanup(func() {
+		g.cut()
+		end()
+		for _, s := range m.open() {
+			_ = s.Stop()
+		}
+		lease.Close()
+		synctest.Wait()
+	})
+	return g
+}
+
+// dial connects the runner to the host there is now.
+func (g *agyGeneration) dial() {
+	rh := g.m.rh
+	host, side := net.Pipe()
+	peer := rpc.New("runner", host)
+	h := rh.reg.add(peer)
+	h.pid = os.Getpid()
+	peer.OnRequest = func(ctx context.Context, method string, p json.RawMessage) (any, error) {
+		return rh.request(ctx, h, method, p)
+	}
+	peer.OnEvent = func(event string, p json.RawMessage) { rh.event(h, event, p) }
+	ctx, cancel := context.WithCancel(g.life)
+	go func() { _ = peer.Serve(ctx, host) }()
+	go func() { _ = g.drv.Serve(ctx, side) }()
+	g.h, g.cut = h, func() { cancel(); _ = host.Close(); _ = side.Close(); rh.reg.remove(h) }
+	synctest.Wait()
+}
+
+func (g *agyGeneration) call(method string, params map[string]any) {
+	g.m.t.Helper()
+	params["session_id"] = agyMain
+	if err := g.h.peer.Call(g.m.t.Context(), method, params, nil); err != nil {
+		g.m.t.Fatalf("%s: %v", method, err)
+	}
+	synctest.Wait()
+}
+
+// open are the servers that run on the conversation now.
+func (m *agyMachine) open() []*agyServer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(m.servers), func(s *agyServer) bool {
+		select {
+		case <-s.done:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// toolless are the open servers whose first list of tools was refused or empty.
+func (m *agyMachine) toolless() (out []string) {
+	for _, s := range m.open() {
+		s.mu.Lock()
+		if !strings.Contains(s.tools, `"todo_create"`) {
+			out = append(out, s.gen+": "+s.tools)
+		}
+		s.mu.Unlock()
+	}
+	return out
+}
+
+func (m *agyMachine) running() string {
+	var out []string
+	for _, s := range m.open() {
+		s.mu.Lock()
+		out = append(out, fmt.Sprintf("%s's on %s, bypass %v, %d turns", s.gen, s.model, s.bypass, len(s.prompts)))
+		s.mu.Unlock()
+	}
+	return fmt.Sprint(out)
+}
+
+// send gives the conversation a message through the node, as the manager does; from is who it is of, "" the owner.
+func (m *agyMachine) send(text, from string) error {
+	params := map[string]any{"session_id": agyMain, "launcher": "agy", "text": text, "client_msg_id": text,
+		"permission_mode": proto.ModeDefault, "origin_known": true}
+	if from != "" {
+		params["message_source"] = proto.MessageSource{Kind: from}
+	}
+	raw, _ := json.Marshal(params)
+	_, err := m.n.handle(m.t.Context(), m.door, raw)
+	synctest.Wait()
+	return err
+}
+
+func (m *agyMachine) message(text string) {
+	m.t.Helper()
+	if err := m.send(text, ""); err != nil {
+		m.t.Fatalf("%s: %v", text, err)
+	}
+}
+
+// A computer that was updated while its main conversation worked can have three runners around it: one from before that
+// kept a copy of the session and runs nothing, the one that has a turn in it, and the new build's. The host that takes
+// over hears them in any order. Through the update the conversation has one server, and keeps its turn, its model, its
+// mode and its title; the runner with the copy is rid of it and can end.
+func TestAnUpdateLeavesTheMainConversationOneServerAndItsSettings(t *testing.T) {
+	type update struct {
+		order [3]int
+		door  string
+	}
+	var updates []update
+	for _, door := range []string{"session.send", "assistant.send"} { // an Agent's, and an Assistant's as the main one is
+		for _, order := range [][3]int{{0, 1, 2}, {1, 0, 2}, {2, 1, 0}, {2, 0, 1}} {
+			updates = append(updates, update{order, door})
+		}
+	}
+	for _, u := range updates {
+		t.Run(fmt.Sprint(u.door, u.order), func(t *testing.T) {
+			m := newAgyMachine(t)
+			m.door = u.door
+			synctest.Test(t, func(t *testing.T) {
+				m.t = t
+				m.host()
+				before := m.generation("v1", "build-1")
+				before.dial()
+				assistant, cwd := u.door == "assistant.send", filepath.Join(m.home, "work")
+				if assistant {
+					cwd = identity.AssistantDir(m.home)
+				}
+				before.call("session.start", map[string]any{"cwd": cwd, "assistant": assistant, "is_main": true, "model": "example-low", "permission_mode": proto.ModeBypass})
+				before.call("session.rename", map[string]any{"title": "Before"})
+				before.call("session.send", map[string]any{"text": "first", "client_msg_id": "first"})
+				m.open()[0].finish()
+
+				atWork := m.generation("v2", "build-2")
+				atWork.dial()
+				before.drv.Drain(true)
+				record, err := before.drv.Release(agyMain)
+				if err == nil {
+					err = atWork.drv.Adopt(agyMain, record)
+				}
+				if err == nil {
+					err = before.drv.Adopt(agyMain, record) // what an older host did when the other one refused it: the copy
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				atWork.call("session.send", map[string]any{"text": "second", "client_msg_id": "second"})
+				m.open()[0].finish()
+				atWork.call("session.modes", map[string]any{"model": "example-high", "permission_mode": proto.ModeDefault})
+				atWork.call("session.rename", map[string]any{"title": "Now"})
+				atWork.call("session.send", map[string]any{"text": "a long job", "client_msg_id": "a long job"})
+				time.Sleep(time.Minute)
+				before.cut()
+				atWork.cut()
+
+				m.host()
+				installed := m.generation("v3", noderunner.Installed())
+				runners := []*agyGeneration{before, atWork, installed}
+				for _, i := range u.order {
+					runners[i].dial()
+				}
+				m.rh.generationPass(t.Context())
+				time.Sleep(31 * time.Second) // the new runner has looked at its inventory again
+				synctest.Wait()
+				if row, _, ok := m.rh.reg.rowOf(agyMain); !ok || row.Status != proto.StatusWorking || row.Title != "Now" || m.rh.reg.ownerOf(agyMain) != atWork.h {
+					t.Errorf("during its turn the host lists it %s %q; want it working, on the runner that has the turn", row.Status, row.Title)
+				}
+				if held, _ := before.drv.Held(); held != 0 {
+					t.Error("the runner with the copy cannot end")
+				}
+				m.message("during")
+				if got := m.running(); got != "[v2's on example-high, bypass false, 2 turns]" {
+					t.Fatalf("during its turn a message made it %s", got)
+				}
+				if assistant {
+					// A message of the supervision waits for the turn's end: the runner at work says so. The new one had no
+					// turn, took it, and served the conversation beside the other.
+					if err := m.send("signal", proto.SourceSupervision); rpcCode(err) != assistantwire.CodeConversationBusy {
+						t.Errorf("a supervision message during the turn: %v, want it refused as busy", err)
+					}
+					if err := m.n.checkTaskDirectory(agyMain, cwd, "agy"); err != nil {
+						t.Errorf("a routine of the conversation: %v", err)
+					}
+					if _, _, err := m.n.agySkillRuntime(skillCatalogRequest{SessionID: agyMain, Launcher: "agy"}); err != nil {
+						t.Errorf("a skill picked in the conversation: %v", err)
+					}
+				}
+				m.open()[0].finish()
+				m.message("after")
+				if got := m.running(); got != "[v3's on example-high, bypass false, 1 turns]" {
+					t.Fatalf("after its turn a message made it %s", got)
+				}
+				if none := m.toolless(); none != nil {
+					t.Fatalf("its new server has no tools: %v", none)
+				}
+				if row, _, _ := m.rh.reg.rowOf(agyMain); row.Title != "Now" || row.TurnErrorCode != "" {
+					t.Errorf("moved, it is called %q with error %q", row.Title, row.TurnErrorCode)
+				}
+			})
+		})
+	}
+}
+
+// Two runners of older builds each have a server on the conversation, which is what a message past its owner left behind.
+// The turn is on the newer one's, and the host that takes over hears them in any order: the conversation's messages go
+// there, the other one is rid of it at the first pass, and after the turn there is one server, the new build's.
+func TestAConversationThatTwoRunnersServeEndsWithOne(t *testing.T) {
+	for _, order := range [][3]int{{0, 1, 2}, {1, 0, 2}, {2, 1, 0}, {2, 0, 1}} {
+		t.Run(fmt.Sprint(order), func(t *testing.T) {
+			m := newAgyMachine(t)
+			m.door = "assistant.send"
+			synctest.Test(t, func(t *testing.T) {
+				m.t = t
+				m.host()
+				first := m.generation("v1", "build-1")
+				first.dial()
+				first.call("session.start", map[string]any{"cwd": identity.AssistantDir(m.home), "assistant": true, "is_main": true, "model": "example-high", "permission_mode": proto.ModeDefault})
+				first.call("session.send", map[string]any{"text": "first", "client_msg_id": "first"})
+				second := m.generation("v2", "build-2")
+				second.dial()
+				second.call("session.send", map[string]any{"text": "second", "client_msg_id": "second"})
+				if got := m.running(); got != "[v1's on example-high, bypass false, 1 turns v2's on example-high, bypass false, 1 turns]" {
+					t.Fatalf("the fixture: %s", got)
+				}
+				first.cut()
+				second.cut()
+
+				m.host()
+				installed := m.generation("v3", noderunner.Installed())
+				runners := []*agyGeneration{first, second, installed}
+				for _, i := range order {
+					runners[i].dial()
+				}
+				m.rh.generationPass(t.Context())
+				m.message("during")
+				if got := m.running(); got != "[v1's on example-high, bypass false, 1 turns v2's on example-high, bypass false, 2 turns]" {
+					t.Fatalf("a message during both turns made it %s", got)
+				}
+				for _, s := range m.open() {
+					s.finish()
+				}
+				m.message("after")
+				time.Sleep(time.Minute)
+				m.rh.generationPass(t.Context())
+				if got := m.running(); got != "[v3's on example-high, bypass false, 1 turns]" {
+					t.Fatalf("after them it is %s", got)
+				}
+				if none := m.toolless(); none != nil {
+					t.Fatalf("the server that is left has no tools: %v", none)
+				}
+			})
+		})
+	}
+}

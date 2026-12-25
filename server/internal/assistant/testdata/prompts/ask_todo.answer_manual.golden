@@ -1,0 +1,13 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_e635731f0dde4a6308e7c5c14c561b3c","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question; nobody answered in time and it became the to-do todo_ask_0a1b2c. You asked:
+- Merge the release PR now?
+
+The user recorded a decision on this to-do:
+- Merge the release PR now? → Merge (reason: CI is green)
+
+The to-do is closed. Carry on as the user decided, and tell the user briefly what you did and what is still theirs to do.
+
+(This is a notice from Persona, not a message the user sent here.)

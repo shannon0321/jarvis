@@ -1,0 +1,6 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_7a279e32e4081f20a45f2db1f0b065f3","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+My answers to your questions above:
+- Which setting wins? → Account

@@ -1,0 +1,4 @@
+<persona-context kind="context" title="微信 bot" url="">
+示例用户 sent this private message to the Persona bot on 微信. The final answer for this turn goes back to 微信 as the bot, in plain text. Lead with the conclusion, keep it short, use no tables or images, and keep headings and bold text to a minimum. Use your runtime's native question tool when you need confirmation. The user can reply with a number or text in 微信.
+</persona-context>
+明天有什么会？

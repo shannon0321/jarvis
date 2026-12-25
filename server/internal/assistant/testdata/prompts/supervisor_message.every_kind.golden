@@ -1,0 +1,37 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_14c7172a2e92dc0ebb0e249389432b14","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
+Persona · supervision: 9 of your to-do's tasks need you. This message is not from the user.
+
+1. Task “Example task” (todo_worker_stopped, signal=worker_stopped): the worker ended its turn; on box session_id=s1
+
+2. Worker to-do “Example task” (todo_worker_fault, signal=worker_fault): the worker could not continue; on box session_id=s1
+
+3. Worker to-do “Example task” (todo_worker_input, signal=worker_input): the worker needs input; on box session_id=s1
+
+4. Worker to-do “Example task” (todo_check_due, signal=check_due): the check you set is due; since your last look 30m ago: no transcript progress, last activity 12m ago; on box session_id=s1
+
+5. Worker to-do “Example task” (todo_todo_ready, signal=todo_ready): the prerequisites are satisfied; on box session_id=s1
+   Review criteria: not written down: judge by what the task asked for
+
+6. Worker to-do “Example task” (todo_parent_closeout, signal=parent_closeout): the child to-dos are complete; on box session_id=s1
+   Review criteria: not written down: judge by what the task asked for
+
+7. Worker to-do “Example task” (todo_accepted, signal=accepted): ; on box session_id=s1
+
+8. Worker to-do “Example task” (todo_ready_for_main_closeout, signal=ready_for_main_closeout): ; on box session_id=s1
+   Review criteria: not written down: judge by what the task asked for
+
+9. Worker to-do “Example task” (todo_delivery_update, signal=delivery_update): ; on box session_id=s1
+   Review criteria: not written down: judge by what the task asked for
+
+How to handle these signals:
+- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
+- `worker_input`: Choose now within scope. Use interaction_answer for options or agent_send for reports. Escalate owner-only cards via ask_escalate, other decisions via report_to_supervisor. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `check_due`: follow up on the reason you set this check. For ongoing work only, schedule the next check with `task_review(wait: {in, summary})` or `agent_send` with `next_check_in`. The owner reads the summary as your conclusion: one sentence in their language, what you found and what comes next.
+- `parent_closeout`: verify the closed pieces against the parent criteria and record your review with `task_review`.
+- `accepted`: the to-do ended. Stop. Persona handles closeout.
+
+Stop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).

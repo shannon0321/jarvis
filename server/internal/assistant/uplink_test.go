@@ -1,0 +1,336 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// uplinkRequest is a request of the main conversation whose supervisor Agent s2 the hub attached.
+func uplinkRequest(t *testing.T) (s *Service, f *fakeHub, todo Todo, lead TodoAgent) {
+	t.Helper()
+	st := newMemRepoStore()
+	s, f, todo = conclusionServiceOn(t, st, false)
+	bindRepos(st, todo.ID, "o/r") // the hub ties pull requests to a to-do by its repositories
+	answerGit(f, "", "work")      // and by the branch its Agent's directory is on
+	wantSupervisors(t, s)
+	listAutoAgents(s, f)
+	reviewWaits(t, s, todo.ID)
+	waitFor(t, "the supervisor Agent", func() bool { cur, _ := s.todoNow(todo.ID); return isMemberSupervised(cur) })
+	listAutoAgents(s, f)
+	lead, _ = supervisorAgentOf(s, todo.ID)
+	return s, f, todo, lead
+}
+
+func leadCall(s *Service, lead TodoAgent, name string, args map[string]any) proto.ToolResult {
+	raw, _ := json.Marshal(args)
+	return s.mcpCall(context.Background(), lead.MachineID, lead.SessionID, name, raw, false)
+}
+
+func leadAccepts(t *testing.T, s *Service, lead TodoAgent, id string) {
+	t.Helper()
+	res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
+	if res.IsError {
+		t.Fatalf("accepted: %+v", res)
+	}
+}
+
+func TestCannotConclusionKeepsTheReasonWithoutPriorSupervisorEvidence(t *testing.T) {
+	s, _, todo, lead := uplinkRequest(t)
+	ctx := t.Context()
+	oldEvidence := "Earlier supervisor completion evidence"
+	reason := "The required evidence is now unavailable"
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+		applyReviewChecks(v, []ReviewCheck{{Criterion: v.DoneWhen[0], Met: true, Evidence: oldEvidence}}, time.Now(),
+			"supervisor:"+leaderRef(lead.MachineID, lead.SessionID))
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reviewErr(s, todo.ID, closeTaskArgs("cannot", reason)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the cannot conclusion ask", func() bool {
+		a := askOf(s, todo.ID)
+		return a != nil && a.Conclusion && a.Outcome == outcomeCannot
+	})
+	a := askOf(s, todo.ID)
+	if a.Reason != reason {
+		t.Fatalf("cannot conclusion ask = %+v", a)
+	}
+	if entry, ok := s.acceptedDigestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: sigAccepted}, ""); !ok ||
+		!strings.Contains(entry.Detail, reason) || strings.Contains(entry.Detail, oldEvidence) {
+		t.Fatalf("cannot digest entry = %+v (ok=%v)", entry, ok)
+	}
+}
+
+// settled gives what the hub might still send (a digest waits a moment to gather) the time to arrive.
+func settled(s *Service) {
+	s.tasks.outcomeRuns.Wait()
+	time.Sleep(60 * time.Millisecond)
+}
+
+func mainAcceptsVerified(t *testing.T, s *Service, id string) string {
+	t.Helper()
+	if cur := todoNow(s, id); !cur.AwaitingMain() || cur.DoneAt != nil {
+		t.Fatalf("missing pending review: %+v", cur.Supervision)
+	}
+	out, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": id, "accept": map[string]any{}})
+	if err != nil || !strings.Contains(out, "accepted and closed") || todoNow(s, id).DoneBy != "review" {
+		t.Fatalf("Main closeout: %q %v", out, err)
+	}
+	return out
+}
+
+func TestASupervisorSubmitsProofBeforeMainStoresTheConclusion(t *testing.T) {
+	s, f, todo, lead := uplinkRequest(t)
+	leadAccepts(t, s, lead, todo.ID)
+	s.sendDigest(t.Context())
+	if got := f.notices(); len(got) != 1 || !strings.Contains(got[0], sigMainCloseout) || !strings.Contains(got[0], "verified: ") || askOf(s, todo.ID) != nil {
+		t.Fatalf("Main needs proof before the card: %q", got)
+	}
+	mainAcceptsVerified(t, s, todo.ID)
+	a := askOf(s, todo.ID)
+	if a == nil || !a.Conclusion || !a.NoCard || a.Outcome != outcomeDone || a.AcceptedAt.IsZero() || !a.BySupervisor {
+		t.Fatalf("ask: %+v", a)
+	}
+	facts := s.completionFacts(t.Context(), todoNow(s, todo.ID))
+	if len(facts.Criteria) == 0 || !strings.Contains(facts.Criteria[0].Evidence, "verified: ") {
+		t.Fatalf("missing proof: %+v", facts)
+	}
+}
+
+func TestTheHubsVerificationOfASupervisorRunRootRequiresMain(t *testing.T) {
+	s, f, todo, _ := uplinkRequest(t)
+	s.acceptanceFetcher = testHTTPFetch(passingHTTP)
+
+	deliveryOn(t, s)
+	s.setTaskStage(context.Background(), todo.ID, "review", "https://github.com/o/r/pull/9")
+	if _, err := declareChecks(s, todo.ID, bothTyped); err != nil {
+		t.Fatal(err)
+	}
+	reviewWaits(t, s, todo.ID)
+	s.tasks.outcomeRuns.Wait()
+	cur := todoNow(s, todo.ID)
+	if !cur.AwaitingMain() || cur.Supervision.LastReview().By != reviewerHub {
+		t.Fatalf("hub review: %+v", cur.Supervision)
+	}
+	s.sendDigest(t.Context())
+	if got := f.notices(); len(got) != 1 || !strings.Contains(got[0], sigMainCloseout) || !strings.Contains(got[0], "pull/9") {
+		t.Fatalf("Main: %q", got)
+	}
+	mainAcceptsVerified(t, s, todo.ID)
+	cur = todoNow(s, todo.ID)
+	a := askOf(s, todo.ID)
+	if a == nil || !a.Conclusion || !a.NoCard || a.Outcome != outcomeDone {
+		t.Fatalf("the ask: %+v", a)
+	}
+	facts := s.completionFacts(context.Background(), cur)
+	if !strings.Contains(facts.PR, "pull/9") || len(facts.Criteria) == 0 {
+		t.Fatalf("completionFacts missing PR/criteria: %+v", facts)
+	}
+}
+
+func TestAPieceUnderAnOpenParentAwaitsMainWithoutAConclusion(t *testing.T) {
+	s, f := newQuietService(t)
+	ctx := context.Background()
+	root, err := s.createTodo(ctx, "login rework", "all of it", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"page", "tests"} {
+		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{"title": title, "prompt": title, "machine": "box", "cwd": "/code/app",
+			"role": "worker", "part_of": root.ID, "done_when": []string{title + " done"}}}})
+		if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "both pieces to run", func() bool { return f.agentCount() == 2 })
+	waitFor(t, "both links", func() bool {
+		n := 0
+		for _, c := range s.todosOf(ctx, "*") {
+			if c.PartOf == root.ID && len(c.Agents) == 1 {
+				n++
+			}
+		}
+		return n == 2
+	})
+	wantSupervisors(t, s)
+	listAutoAgents(s, f)
+	var piece Todo
+	for _, c := range s.todosOf(ctx, "*") {
+		if c.PartOf == root.ID && c.Title == "page" {
+			piece = c
+		}
+	}
+	reviewWaits(t, s, piece.ID)
+	waitFor(t, "the request's supervisor", func() bool { _, ok := supervisorAgentOf(s, root.ID); return ok })
+	lead, _ := supervisorAgentOf(s, root.ID)
+	waitFor(t, "the piece adopted", func() bool {
+		cur := todoNow(s, piece.ID)
+		return cur.Supervision != nil && cur.Supervision.Supervisor == leaderRef(lead.MachineID, lead.SessionID)
+	})
+	listAutoAgents(s, f)
+	n := len(f.notices())
+	leadAccepts(t, s, lead, piece.ID)
+	s.sendDigest(ctx)
+	if !todoNow(s, piece.ID).AwaitingMain() || askOf(s, piece.ID) != nil {
+		t.Fatal("premature conclusion")
+	}
+	if got := f.notices()[n:]; len(got) != 1 || !strings.Contains(got[0], piece.ID) {
+		t.Fatalf("missing piece review: %q", got)
+	}
+}
+
+func TestTheOwnersConfirmationIsKeptWhenASupervisorAgentAccepts(t *testing.T) {
+	for _, owner := range []bool{false, true} {
+		t.Run(fmt.Sprint("owner verifies ", owner), func(t *testing.T) {
+			s, _, todo, lead := uplinkRequest(t)
+			if owner {
+				todoEdit := s.todos.Edit()
+				todoEdit.Item(todo.ID).Priority = "high"
+				todoEdit.Close()
+			}
+			leadAccepts(t, s, lead, todo.ID)
+			mainAcceptsVerified(t, s, todo.ID)
+			s.verifySupervisedAsks(t.Context())
+			a := askOf(s, todo.ID)
+			if a == nil || !a.Conclusion {
+				t.Fatalf("no conclusion ask: %+v", a)
+			}
+			if owner && (!a.AcceptedAt.IsZero() || waitingForOwner(s) != 1) {
+				t.Fatalf("a high-priority to-do's confirmation is not asked: %+v, %d waiting", a, waitingForOwner(s))
+			}
+			if !owner && (a.AcceptedAt.IsZero() || waitingForOwner(s) != 0) {
+				t.Fatalf("the supervisor's own check left the owner a task: %+v", a)
+			}
+		})
+	}
+}
+
+func TestOnDoneWakeSendsTheConversationAboveExactlyOneMessage(t *testing.T) {
+	s, f, todo, lead := uplinkRequest(t)
+	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.OnDone = uplink.OnDoneWake; return true }); err != nil {
+		t.Fatal(err)
+	}
+	res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, todo.ID)))
+	if res.IsError || !strings.Contains(resultText(res), "still open") || !strings.Contains(resultText(res), "Only Main") {
+		t.Fatalf("unexpected receipt: %+v", res)
+	}
+	s.sendDigest(t.Context())
+	mainAcceptsVerified(t, s, todo.ID)
+	s.sendDigest(t.Context())
+	if got := f.notices(); len(got) != 1 || !strings.Contains(got[0], sigMainCloseout) || !strings.Contains(got[0], todo.Title) {
+		t.Fatalf("wakes: %q", got)
+	}
+}
+
+func TestOnDoneIsKeptOnTheLedgerFromThePlan(t *testing.T) {
+	s, f := newQuietServiceOn(t, nil)
+	f.judge = `{"verdict":"done","reason":"ok"}`
+	plan := func(onDone string) error {
+		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{"title": "wake task", "prompt": "do it", "role": "worker", "machine": "box", "cwd": "/code/app",
+			"done_when": []string{"done"}, "on_done": onDone}}})
+		_, err := s.toolTaskPlan(context.Background(), "conv1", raw)
+		return err
+	}
+	if err := plan("always"); err == nil || !strings.Contains(err.Error(), "on_done") {
+		t.Fatalf("a value that is no wake: %v", err)
+	}
+	if err := plan("wake"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the to-do", func() bool { return len(s.todosOf(context.Background(), "*")) == 1 && onlyTodo(s).Supervision != nil })
+	if got := onlyTodo(s).Supervision.OnDone; got != "wake" {
+		t.Fatalf("on_done on the ledger: %q", got)
+	}
+}
+
+func TestGoldenSuperviseAccepted(t *testing.T) {
+	entry := prompts.SuperviseEntry{ID: "todo_example1", Title: "Fix the login crash", Kind: sigAccepted,
+		Detail: prompts.RenderTodoAccepted(prompts.TodoAccepted{By: uplink.BySupervisor, Agent: "s2", PR: "https://github.com/o/r/pull/9", PRState: "merged",
+			Pieces: []prompts.TodoAcceptedPiece{{Title: "tests", Verdict: "accepted"}}}),
+		Criteria: []prompts.SuperviseCriterion{{Text: "The PR is merged", State: "met", Evidence: "merged at 10:02", By: "hub"}}}
+	golden(t, "supervise.accepted", prompts.RenderSupervise(prompts.Supervise{Entries: digestfmt.Sorted([]prompts.SuperviseEntry{entry})}))
+	for _, outcome := range []string{"cancelled", "cannot"} {
+		entry.Detail = prompts.RenderTodoAccepted(prompts.TodoAccepted{Outcome: outcome, Reason: "the repository is archived"})
+		golden(t, "supervise."+outcome, prompts.RenderSupervise(prompts.Supervise{Entries: digestfmt.Sorted([]prompts.SuperviseEntry{entry})}))
+	}
+}
+
+// Where a supervisor Agent checked the work, Main hears what that one found. The owner is still sent to the words of the
+// Agent that did it, so the message says where they are.
+func TestMainIsToldWhereTheCheckedWorkIs(t *testing.T) {
+	s, f, todo, lead := uplinkRequest(t)
+	worker := lastAgent(todoNow(s, todo.ID))
+	f.setItems(proto.Item{ID: "ask", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Design the export"},
+		proto.Item{ID: "design#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Option B, in full."})
+	leadAccepts(t, s, lead, todo.ID)
+	s.sendDigest(t.Context())
+	told := strings.Join(f.noticesTo("conv1"), "\n")
+	if want := "Its worker's last reply: /s/" + worker.MachineID + "/" + worker.SessionID + "?at=design%230"; worker.SessionID == lead.SessionID ||
+		!strings.Contains(told, "signal="+sigMainCloseout) || !strings.Contains(told, want) || !strings.Contains(told, "Never tell it again.") {
+		t.Fatalf("Main's closeout lacks %q:\n%s", want, told)
+	}
+}
+
+// A supervisor's fresh_required pass reaches Main's closeout: the digest says how long accept: {} takes it over, and once
+// the probe has expired Main is told to send a new probe, which its acceptance then carries.
+func TestMainTakesOverTheCloseoutSupervisorsFreshProbeOnlyInTime(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("late=%v", late), func(t *testing.T) {
+			s, _, todo, lead := uplinkRequest(t)
+			args := acceptEveryCriterion(todoNow(s, todo.ID))
+			args["verification"] = []map[string]any{{"criterion": 1, "subject_fingerprint": "deploy-7", "policy": "fresh_required",
+				"result": "pass", "proof": "HTTP 200 from the deployed page"}}
+			if res := leadCall(s, lead, "task_review", args); res.IsError || !todoNow(s, todo.ID).AwaitingMain() {
+				t.Fatalf("submit: %s", resultText(res))
+			}
+			if late {
+				// The probe has outlived its ttl: the review's grace no longer covers it (the grace's own end is
+				// criteria's TestAFreshPassIsHandedOverOnlyFromTheCloseoutSupervisorInTime). The observation is aged in
+				// memory, as time would age it: a ledger write of evidence would itself withdraw the closeout.
+				cur := todoNow(s, todo.ID)
+				v := *cur.Supervision
+				v.CriterionEvidence = slices.Clone(v.CriterionEvidence)
+				v.CriterionEvidence[0].VerifiedAt, v.CriterionEvidence[0].TTL = v.CriterionEvidence[0].VerifiedAt.Add(-2*time.Minute), 60
+				cur.Supervision = &v
+				putTodo(s, cur)
+				if !todoNow(s, todo.ID).AwaitingMain() {
+					t.Fatal("aging the probe withdrew the closeout")
+				}
+			}
+			entry, ok := s.digestEntry(t.Context(), superviseSignal(supervision.CloseoutSignal(todo.ID, *todoNow(s, todo.ID).Supervision.LastReview())), "")
+			want := "criterion 1: nothing for 10 more minutes"
+			if late {
+				want = "criterion 1: a new probe in verification"
+			}
+			if msg := prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{entry}}); !ok || !strings.Contains(msg, want) {
+				t.Fatalf("Main's closeout lacks %q (ok=%v):\n%s", want, ok, msg)
+			}
+			if !late {
+				mainAcceptsVerified(t, s, todo.ID)
+				return
+			}
+			out, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "accept": map[string]any{}})
+			if err == nil || !strings.Contains(err.Error(), "criterion 1: fresh_required: run a new probe") || todoNow(s, todo.ID).DoneAt != nil {
+				t.Fatalf("a stale handoff was accepted: %s %v", out, err)
+			}
+			probe := map[string]any{"criterion": 1, "subject_fingerprint": "deploy-7", "policy": "fresh_required", "result": "pass", "proof": "HTTP 200 again"}
+			if out, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "accept": map[string]any{},
+				"verification": []any{probe}}); err != nil || !strings.Contains(out, "accepted and closed") {
+				t.Fatalf("Main's new probe: %s %v", out, err)
+			}
+		})
+	}
+}

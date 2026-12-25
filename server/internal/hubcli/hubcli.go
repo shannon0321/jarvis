@@ -1,0 +1,197 @@
+// Package hubcli is the hub's command line: `persona-hub <command>` (cmd/persona-hub) and `personad hub <command>`
+// (cmd/personad, the compatibility entry) run the same code. It links only the hub's side. The manager's commands are in internal/managercli.
+package hubcli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/shannon0321/jarvis/server/internal/clitext"
+	"github.com/shannon0321/jarvis/server/internal/hub"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/update"
+)
+
+// Usage is the hub's commands, as `personad hub …` (clitext.Named puts the program's name in).
+const Usage = `  personad hub [run]        run the hub (config ~/.persona/hub.json); behind its edge on Linux and macOS, which
+                           holds the ports and switches to a new binary with no restart (docs/operations/hub-restart.md "Blue-green switching")
+  personad hub switch [--binary <path>] [--prev <path>] [--timeout 8m] | --status
+                           have the running edge start <path> (default: the program the hub runs now, personad or
+                           persona-hub) and switch to it once it is up, waiting at most --timeout; --status only says what
+                           serves now; exit 0 switched, 1 it did not (the hub serves on), 3 no edge here (restart the service instead)
+  personad hub setup [--yes] [--listen :18660] [--tls :18662] [--outside] [--no-service | --manager-service] [--json]
+                    [--lang en|zh-Hans|ja]
+                                           set this machine up as the hub: hub.json, database, service, pairing (docs/assistant/onboarding.md);
+                                           --lang: a new hub's language until a device says one (default PERSONA_INSTALL_LANG, set by install.sh);
+                                           --manager-service: an existing hub's built-in manager becomes a service of its own (a new one has that);
+                                           PERSONA_SPLIT_PROGRAMS=0 keeps its services on personad (not persona-hub, persona-manager)
+                                           and stays in their units until setup runs again without it (an installed Mac stays on personad)
+  personad hub pair [--legacy] print a pairing QR code
+  personad hub pair --machine <id> [--add [--name <name>]]
+                                           print a pairing link for that link machine's persona-link (docs/operations/link.md);
+                                           --add adds it to hub.json first when it is not there
+  personad hub pair --peer  print a code another hub pairs with this one by (hub mesh, docs/server/mesh.md)
+  personad hub peer add <code>|-   pair this hub with the hub whose code it is
+  personad hub peer list           the paired hubs and the ones found on the LAN
+  personad hub peer remove <hub_id>
+                           unpair a hub (its credential is revoked on both sides)
+  personad hub peer center [<hub_id>] [--confirm]   make that hub (this one by default) the group's center
+  personad hub doctor       check the hub's configuration, network and certificates (read only)
+  personad hub admin …      the admin UI on this machine: access <scope>, reset-password, setup-code (docs/operations/admin.md)
+  personad hub token create --name <label> --scope <scope> [--scope <scope> …] --out-file <path>
+                           issue a scoped credential on the hub host and save it to a private JSON file
+  personad hub a2a-pair --token-file <path> [--hub <url>] [--peer <id>] [--name <name>] [--description <text>]
+                           with the lease credential in <path> (its only scope a2a.lease:<peer_id>), ask to be
+                           registered as that pull-lease agent; the request waits for the owner's approval in the web
+                           app and uses no other credential (--hub: default PERSONA_HUB_URL, else http://127.0.0.1:18660)
+  personad hub manager-mode [child|service]
+                           the built-in manager: started by the hub (child, the default) or a service of its own;
+                           show it, or set it in hub.json (taken at the hub's next start: personad hub switch)
+  personad hub manager-code a one-time code that binds the built-in manager's own service to this hub
+                           (service mode; persona-manager join --builtin, docs/assistant/managers.md)
+  personad hub assistant-token  print a new bus token for an assistant run elsewhere (hub.json assistant.external)`
+
+// Word is how the hub's commands are typed after the program's name in what they print: "hub " for personad
+// (`personad hub run`), "" for persona-hub (`persona-hub run`), which sets it.
+var Word = "hub "
+
+// Help is the usage text -h prints, and an unknown command after saying so, printed as it is: persona-hub sets its
+// own, written with its name (so what it says about personad stays personad). Empty: the hub's commands as
+// `personad hub …`, with the program's name in (helpText).
+var Help string
+
+func helpText() string {
+	if Help != "" {
+		return Help
+	}
+	return clitext.Named("usage:\n" + Usage)
+}
+
+// Hub runs `hub <args…>`: args[0] is the command (run when there is none). Setup that stopped exits 1 (the step that
+// stopped said why).
+func Hub(ctx context.Context, build update.Build, args []string) error {
+	sub := "run"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	rest := []string{}
+	if len(args) > 1 {
+		rest = args[1:]
+	}
+	if clitext.IsHelpArg(sub) || sub == "help" { // asked for: the usage on stdout and exit 0, as `persona-hub hub -h`
+		fmt.Println(helpText())
+		return nil
+	}
+	switch sub {
+	case "run":
+		if len(rest) > 0 { // a flag such as --listen would otherwise be dropped and a hub started on hub.json's port
+			return clitext.UsageError("usage: " + clitext.CommandName() + " " + Word + "[run]")
+		}
+		return hub.Serve(ctx, build)
+	case "slot": // the hub as its edge runs it (hub_edge.go): not for people
+		if len(rest) > 0 {
+			return noArguments("slot")
+		}
+		return hub.RunSlot(ctx, build)
+	case "switch":
+		return runHubSwitch(rest)
+	case "doctor":
+		if len(rest) != 0 {
+			return noArguments("doctor")
+		}
+		return hub.Doctor(ctx, os.Stdout)
+	case "pair":
+		return pair(ctx, rest)
+	case "setup": // docs/assistant/onboarding.md 4.1
+		err := hub.SetupCommand(ctx, rest, os.Stdout, os.Stderr)
+		if errors.Is(err, hub.ErrSetupStopped) {
+			os.Exit(1) // the step that stopped said why
+		}
+		return err
+	case "admin":
+		return hub.AdminCommand(ctx, rest, os.Stdin, os.Stdout, os.Stderr)
+	case "token":
+		return tokenCommand(ctx, rest, os.Stdout, os.Stderr)
+	case "a2a-pair": // a pull-lease agent asks to be registered; the owner approves it in the web app
+		return a2aPairCommand(ctx, rest, os.Stdout, os.Stderr)
+	case "peer":
+		return hub.PeerCommand(ctx, rest, os.Stdin, os.Stdout)
+	case "manager-mode": // the built-in manager: started by the hub (child) or a service of its own (service)
+		return hub.ManagerMode(rest, os.Stdout)
+	case "manager-code": // a one-time code that binds the built-in manager's own service (persona-manager join --builtin)
+		if len(rest) != 0 {
+			return noArguments("manager-code")
+		}
+		return hub.ManagerCode(ctx, os.Stdout)
+	case "assistant-token": // a token for an assistant run elsewhere (hub.json assistant.external)
+		if len(rest) != 0 {
+			return noArguments("assistant-token")
+		}
+		return hub.AssistantToken(ctx, os.Stdout)
+	}
+	return clitext.UsageError(fmt.Sprintf("unknown %scommand %q\n%s", Word, sub, helpText()))
+}
+
+// noArguments is the usage mistake of arguments after a command that takes none.
+func noArguments(command string) error {
+	return clitext.UsageError(clitext.CommandName() + " " + Word + command + " takes no arguments")
+}
+
+// UpdateWatch is `update-watch <pending.json>`: the old binary's watchdog over the hub's own update.
+func UpdateWatch(ctx context.Context, args []string) error { return runUpdateWatch(ctx, args) }
+
+// pair is `hub pair`: an argument mistake is a clitext.UsageError (exit 2), found before hub.json is read; ctx (the
+// command's, Ctrl-C) ends the wait for the hub.
+func pair(ctx context.Context, args []string) error {
+	l := i18n.Terminal()
+	flags := flag.NewFlagSet(Word+"pair", flag.ContinueOnError)
+	legacy := flags.Bool("legacy", false, i18n.T(l, "hub-cli.pair_flag_legacy"))
+	machine := flags.String("machine", "", i18n.T(l, "hub-cli.pair_flag_machine"))
+	add := flags.Bool("add", false, i18n.T(l, "hub-cli.pair_flag_add"))
+	name := flags.String("name", "", i18n.T(l, "hub-cli.pair_flag_name"))
+	peer := flags.Bool("peer", false, i18n.T(l, "hub-cli.pair_flag_peer"))
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return clitext.UsageError(pairUsage()) // flag printed what was wrong and the flags
+	}
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case flags.NArg() != 0:
+		return clitext.UsageError(fmt.Sprintf("%s takes no positional arguments (got %q)\n%s", pairCommand(), flags.Arg(0), pairUsage()))
+	case *peer && (set["machine"] || *legacy || *add || set["name"]):
+		return clitext.UsageError("--peer cannot be combined with --machine, --legacy, --add or --name\n" + pairUsage())
+	case *peer:
+		return hub.PairPeer(ctx)
+	case set["machine"] && *machine == "":
+		return clitext.UsageError("--machine needs a machine id\n" + pairUsage())
+	case *machine != "" && *legacy:
+		return clitext.UsageError("--machine cannot be combined with --legacy\n" + pairUsage())
+	case (*add || *name != "") && *machine == "":
+		return clitext.UsageError("--add and --name go with --machine\n" + pairUsage())
+	case *name != "" && !*add:
+		return clitext.UsageError("--name goes with --add\n" + pairUsage())
+	case *machine != "":
+		return hub.PairMachine(ctx, *machine, *add, *name)
+	}
+	return hub.Pair(ctx, *legacy)
+}
+
+func pairCommand() string { return commandName() + " " + Word + "pair" }
+
+// pairUsage is `hub pair`'s three forms.
+func pairUsage() string {
+	c := pairCommand()
+	return "usage: " + c + " [--legacy]\n" +
+		"       " + c + " --machine <id> [--add [--name <name>]]\n" +
+		"       " + c + " --peer"
+}
+
+func usageError(s string) error { return clitext.UsageError(s) }
+
+func commandName() string { return clitext.CommandName() }

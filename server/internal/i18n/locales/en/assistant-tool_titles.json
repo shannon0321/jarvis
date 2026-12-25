@@ -1,0 +1,21 @@
+{
+  "computer_run": "Computer control",
+  "computer_state": "Computer view",
+  "browser_run": "Browser script",
+  "extension_ui": "Extension action",
+  "persona_settings": "Persona settings change",
+  "machine_exec": "Shell command",
+  "agent_send": "Message to an agent",
+  "agent_start": "New agent",
+  "task_plan": "Task plan",
+  "agent_archive": "Agent archiving",
+  "todo_create": "New to-do",
+  "todo_update": "To-do change",
+  "report_to_supervisor": "Report to supervisor",
+  "report_to_supervisor_progress": "Progress",
+  "report_to_supervisor_question": "Question",
+  "report_to_supervisor_blocked": "Blocked",
+  "report_to_supervisor_done": "Done",
+  "task_review": "Worker review",
+  "family_phone": "iPhone"
+}

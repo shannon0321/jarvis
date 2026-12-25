@@ -1,0 +1,265 @@
+package prompts
+
+import (
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
+
+// RenderCompactInstructions follows the owner's configured language while preserving quoted source wording.
+func RenderCompactInstructions(language string) string {
+	return render("assistant/compact_instructions", struct{ Language string }{language})
+}
+
+// RecoveryEntry keeps a source reference and its exact text together under one byte budget.
+type RecoveryEntry struct {
+	Source, Text string
+	todo         *recoveryTodo
+}
+
+// CompactRecovery are the records a conversation goes on from once its context is lost: after a compaction
+// (RenderBoundedCompactRecovery) and in the next native segment of the main conversation (RenderSessionRolloverHandoff).
+type CompactRecovery struct {
+	PinsUnavailable               bool
+	Language, ID                  string
+	State, Rules, Decisions, Pins []RecoveryEntry
+	// FoldedDecisions counts the owner's older decisions on closed to-dos left out of Decisions.
+	FoldedDecisions int
+	// Images index the pictures of recent user turns by reference only: the pictures are not carried.
+	Images []RecoveryEntry
+}
+
+func RenderCompactRecovery(d CompactRecovery) string { return render("assistant/compact_recovery", d) }
+
+// RenderBoundedCompactRecovery is the recovery message within budget bytes; "" when not even its frame fits.
+func RenderBoundedCompactRecovery(data CompactRecovery, budget int) string {
+	d, ok := data.within(budget, RenderCompactRecovery)
+	if !ok {
+		return ""
+	}
+	return RenderCompactRecovery(d)
+}
+
+// Within is the part of the records that takes at most budget bytes, as a message carries it.
+func (data CompactRecovery) Within(budget int) CompactRecovery {
+	d, _ := data.within(budget, func(r CompactRecovery) string { return render("assistant/recovery_records", r) })
+	return d
+}
+
+// within is the part of the records that render writes in budget bytes, their text safe inside a context block; false
+// when render needs more without any.
+func (data CompactRecovery) within(budget int, render func(CompactRecovery) string) (CompactRecovery, bool) {
+	d := data
+	d.State, d.Rules, d.Decisions, d.Pins, d.Images = nil, nil, nil, nil, nil
+	size := func() int { return len(render(d)) }
+	available := budget - size()
+	if available < 0 {
+		return d, false
+	}
+	// Each section gets a first pass. Preserve source order even if a long,
+	// indivisible quote has to wait for the unused shares of other sections.
+	type section struct {
+		in     []RecoveryEntry
+		out    *[]RecoveryEntry
+		share  int
+		state  bool
+		clip   bool // pass 2 clips rune-safely instead of dropping overlong entries (non-negotiable Rules)
+		chosen map[int]RecoveryEntry
+	}
+	rules := section{in: data.Rules, out: &d.Rules, share: 20, clip: true}
+	state := section{in: data.State, out: &d.State, share: 25, state: true}
+	choices := section{in: data.Decisions, out: &d.Decisions, share: 37}
+	pins := section{in: data.Pins, out: &d.Pins, share: 18}
+	// The picture index has no share of its own: it takes only what the other sections leave.
+	images := section{in: data.Images, out: &d.Images}
+	add := func(s *section, room int, first bool) {
+		if s.chosen == nil {
+			s.chosen = map[int]RecoveryEntry{}
+		}
+		for i, e := range s.in {
+			if room <= 0 {
+				break
+			}
+			allowClip := s.clip && !first
+			if _, ok := s.chosen[i]; ok || len(e.Source) > room || !s.state && !allowClip && len(e.Text) > room {
+				continue
+			}
+			before := size()
+			entry := RecoveryEntry{Source: ContextBody(e.Source), todo: e.todo}
+			*s.out = append(*s.out, entry)
+			overhead := size() - before
+			limit := room - overhead
+			text := ContextBody(e.Text)
+			if s.state {
+				// Reserve a minimal actionable state before expanding any background.
+				if first {
+					limit = min(limit, 256)
+				} else {
+					limit = min(limit, 512)
+				}
+				if e.todo != nil {
+					entry.Text = e.todo.fit(limit)
+				} else {
+					entry.Text = textfmt.ClipBytes(text, limit)
+				}
+			} else if len(text) <= limit {
+				entry.Text = text
+			} else if allowClip {
+				entry.Text = textfmt.ClipBytes(text, limit)
+			}
+			if strings.TrimSpace(entry.Text) == "" || len(entry.Text) > limit {
+				*s.out = (*s.out)[:len(*s.out)-1]
+				continue
+			}
+			(*s.out)[len(*s.out)-1] = entry
+			s.chosen[i] = entry
+			room -= overhead + len(entry.Text)
+		}
+	}
+	for _, s := range []*section{&rules, &state, &choices, &pins} {
+		add(s, available*s.share/100, true)
+	}
+	for _, s := range []*section{&rules, &state, &pins, &choices, &images} {
+		add(s, budget-size(), false)
+		*s.out = (*s.out)[:0]
+		for i := range s.in {
+			if e, ok := s.chosen[i]; ok {
+				*s.out = append(*s.out, e)
+			}
+		}
+	}
+	// Open tasks arrive in urgency and recency order. Bounded fields are
+	// the only expansion candidates. Spare bytes do not invite more history.
+	for i, e := range d.State {
+		if e.todo == nil {
+			continue
+		}
+		room := min(1200, len(e.Text)+budget-size())
+		if room > len(e.Text) {
+			d.State[i].Text = e.todo.fit(room)
+		}
+	}
+	return d, true
+}
+
+// RecoveryTodo supplies references for an open task. Notes and DoneWhen add previews, for a reader without todo_get: to
+// the others a criterion cut short says nothing they could act on, and takes the room of the tasks after it.
+type RecoveryTodo struct {
+	ID, Title, Stage, State, Notes string
+	DoneWhen, Agents               []string
+	// The live supervision state a conversation acts on: each criterion's state in the to-do's order (pending, met,
+	// not_met), whether the task waits for the owner or an escalation, and when its check is due with
+	// the note left for it.
+	CriterionStates      []string
+	OwnerWait, Escalated bool
+	NextCheck            *time.Time
+	CheckNote            string
+}
+
+// The limits of one recovery state entry.
+const (
+	recoveryTitleRunes      = 120
+	recoveryBackgroundRunes = 160
+	recoveryCriterionRunes  = 80
+	recoveryCriteria        = 4
+	recoveryAgents          = 4
+)
+
+type recoveryTodo struct {
+	ID, Stage, State, Title, Background string
+	Agents, DoneWhen                    []string
+	MoreAgents, MoreCriteria, Criteria  int
+	Met, NotMet                         int
+	OwnerWait, Escalated                bool
+	Check, CheckNote                    string
+}
+
+// RecoveryTodoEntry retains only bounded previews in the prepared recovery cache.
+func RecoveryTodoEntry(t RecoveryTodo) RecoveryEntry {
+	line := func(s string, runes int) string { return clipRunes(ContextBody(oneLine(s)), runes) }
+	d := &recoveryTodo{ID: t.ID, Stage: t.Stage, State: t.State, Title: line(t.Title, recoveryTitleRunes),
+		Background: line(firstMeaningfulLine(t.Notes), recoveryBackgroundRunes), Criteria: max(len(t.DoneWhen), len(t.CriterionStates)), MoreAgents: len(t.Agents),
+		OwnerWait: t.OwnerWait, Escalated: t.Escalated,
+		CheckNote: line(t.CheckNote, recoveryBackgroundRunes)}
+	if t.NextCheck != nil {
+		d.Check = t.NextCheck.UTC().Format(time.RFC3339)
+	}
+	for _, state := range t.CriterionStates {
+		switch state {
+		case "met":
+			d.Met++
+		case "not_met":
+			d.NotMet++
+		}
+	}
+	for _, a := range t.Agents[:min(len(t.Agents), recoveryAgents)] {
+		d.Agents = append(d.Agents, ContextBody(a))
+	}
+	for _, c := range t.DoneWhen[:min(len(t.DoneWhen), recoveryCriteria)] {
+		d.DoneWhen = append(d.DoneWhen, line(firstMeaningfulLine(c), recoveryCriterionRunes))
+	}
+	return RecoveryEntry{Source: "todo/" + t.ID, todo: d}
+}
+
+// fit is the entry within room bytes: the action and references stay whole, the rest is cut.
+func (t recoveryTodo) fit(room int) string {
+	d := recoveryTodo{ID: t.ID, Stage: t.Stage, State: t.State, MoreAgents: t.MoreAgents, Criteria: t.Criteria, MoreCriteria: t.Criteria,
+		Met: t.Met, NotMet: t.NotMet, OwnerWait: t.OwnerWait, Escalated: t.Escalated, Check: t.Check}
+	renderEntry := func() string { return render("assistant/compact_recovery_todo", d) }
+	if len(renderEntry()) > room {
+		return ""
+	}
+	for _, a := range t.Agents {
+		// An opaque reference is useful only whole. Reclaimed room belongs to
+		// the task details when an identifier alone exceeds the initial share.
+		if len(a) > 256 {
+			break
+		}
+		d.Agents = append(d.Agents, a)
+		d.MoreAgents--
+		if len(renderEntry()) > room {
+			d.Agents = d.Agents[:len(d.Agents)-1]
+			d.MoreAgents++
+			break
+		}
+	}
+	addText := func(field *string, text string) {
+		if text == "" {
+			return
+		}
+		*field = text
+		if excess := len(renderEntry()) - room; excess > 0 {
+			*field = textfmt.ClipBytes(text, len(text)-excess)
+		}
+	}
+	addText(&d.Title, t.Title)
+	addText(&d.CheckNote, t.CheckNote)
+	for _, c := range t.DoneWhen {
+		if c == "" {
+			break
+		}
+		d.DoneWhen = append(d.DoneWhen, c)
+		d.MoreCriteria--
+		if len(renderEntry()) > room {
+			d.DoneWhen = d.DoneWhen[:len(d.DoneWhen)-1]
+			d.MoreCriteria++
+			break
+		}
+	}
+	addText(&d.Background, t.Background)
+	return renderEntry()
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// firstMeaningfulLine is the first line of s that says something: not blank, not a heading, markup or structured data.
+func firstMeaningfulLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimLeft(oneLine(line), ">*- ")
+		if line != "" && !strings.ContainsRune("#{[<`|", rune(line[0])) {
+			return line
+		}
+	}
+	return ""
+}

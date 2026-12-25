@@ -1,0 +1,138 @@
+[
+  {
+    "name": "unauthorized",
+    "description": "未鉴权响应保持字符串 error 字段。",
+    "source": [
+      "server/internal/hub/http.go: Hub.auth"
+    ],
+    "derived": true,
+    "decoder": "error",
+    "http_status": 401,
+    "input": {
+      "code": "invalid_token",
+      "delivered": "none",
+      "error": "invalid token",
+      "retryable": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/error": "invalid token"
+      }
+    }
+  },
+  {
+    "name": "conflict_input_draft",
+    "description": "拒绝操作的错误字段与 error 平铺在同一层。",
+    "source": [
+      "server/internal/hub/http.go: callErr",
+      "AGENTS/protocol/protocol.md: 发消息 / 终端对话框"
+    ],
+    "derived": true,
+    "decoder": "error",
+    "http_status": 409,
+    "input": {
+      "clearable": "示例草稿",
+      "code": "input_draft",
+      "delivered": "none",
+      "draft": "❯ 示例草稿",
+      "error": "请先处理示例终端状态。",
+      "retryable": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/clearable": "示例草稿",
+        "/code": "input_draft",
+        "/delivered": "none",
+        "/draft": "❯ 示例草稿",
+        "/error": "请先处理示例终端状态。"
+      }
+    }
+  },
+  {
+    "name": "conflict_dialog_open",
+    "description": "拒绝操作的错误字段与 error 平铺在同一层。",
+    "source": [
+      "server/internal/hub/http.go: callErr",
+      "AGENTS/protocol/protocol.md: 发消息 / 终端对话框"
+    ],
+    "derived": true,
+    "decoder": "error",
+    "http_status": 409,
+    "input": {
+      "code": "dialog_open",
+      "delivered": "none",
+      "error": "请先处理示例终端状态。",
+      "retryable": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/code": "dialog_open",
+        "/delivered": "none",
+        "/error": "请先处理示例终端状态。"
+      }
+    }
+  },
+  {
+    "name": "conflict_prompt_changed",
+    "description": "拒绝操作的错误字段与 error 平铺在同一层。",
+    "source": [
+      "server/internal/hub/http.go: callErr",
+      "AGENTS/protocol/protocol.md: 发消息 / 终端对话框"
+    ],
+    "derived": true,
+    "decoder": "error",
+    "http_status": 409,
+    "input": {
+      "code": "prompt_changed",
+      "delivered": "none",
+      "error": "请先处理示例终端状态。",
+      "retryable": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/code": "prompt_changed",
+        "/delivered": "none",
+        "/error": "请先处理示例终端状态。"
+      }
+    }
+  },
+  {
+    "name": "images_over_limit",
+    "description": "A message with more pictures than a message holds: the limits and the count as numbers beside the error, flat like the other fields (#12973).",
+    "source": [
+      "server/internal/apierr/images.go: ImagesOverLimit",
+      "AGENTS/protocol/protocol.md: Pictures in a message"
+    ],
+    "derived": true,
+    "decoder": "error",
+    "http_status": 413,
+    "input": {
+      "code": "images_over_limit",
+      "delivered": "none",
+      "error": "这条消息有 21 张图，一条最多 20 张。",
+      "got": {
+        "images": 21
+      },
+      "limit": {
+        "request_bytes": 33554432,
+        "image_bytes": 3750000,
+        "max_side": 1568,
+        "per_message": 20
+      },
+      "retryable": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/code": "images_over_limit",
+        "/delivered": "none",
+        "/got/images": 21,
+        "/limit/per_message": 20
+      }
+    }
+  }
+]

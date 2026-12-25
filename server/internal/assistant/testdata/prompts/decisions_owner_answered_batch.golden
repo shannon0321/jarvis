@@ -1,0 +1,4 @@
+<persona-decision-resumed />
+- decision=odc_0123456789ab title=Ship on Friday? answer=Yes, Friday note=after 4pm freeze todo=todo_1
+- decision=odc_ba9876543210 title=Rollout plan? kind=owner_custom_decision answer=Roll out 5% first note=ping on error
+The owner resolved 2 decisions in one batch (items marked kind=owner_custom_decision are free-form owner custom decisions; call decision_get if you need full details). Act on all of them now; don't ask again.

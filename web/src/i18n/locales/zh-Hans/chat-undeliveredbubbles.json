@@ -1,0 +1,10 @@
+{
+  "interaction_wait": "等待当前操作完成后自动发送",
+  "cancel_send": "取消发送",
+  "waiting": "未送达：{reason}。恢复后会自动发送。",
+  "failed": "未送达：{reason}",
+  "images": "图片：{count} 张",
+  "action_failed": "没有成功：{error}",
+  "held_waiting": "等 {computer} 回来后发送",
+  "held_failed": "没有发送"
+}

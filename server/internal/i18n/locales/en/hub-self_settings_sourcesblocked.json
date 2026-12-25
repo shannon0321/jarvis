@@ -1,0 +1,5 @@
+{
+  "title": "Blocked agent sources",
+  "block": "Keep threads from source {source} out of Agents (Codex; the files stay)",
+  "unblock": "Show threads from source {source} in Agents again"
+}

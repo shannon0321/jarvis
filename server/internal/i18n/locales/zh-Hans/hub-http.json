@@ -1,0 +1,6 @@
+{
+  "watch_only": "这台设备只能看，不能接管",
+  "sessions_not_listed": "这台电脑的对话列表还没传过来，请稍后再试。",
+  "item_page_changed": "读取期间会话发生了变化，请重试。",
+  "item_page_part_invalid": "无法读取这部分会话，请刷新页面后重试。"
+}

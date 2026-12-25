@@ -1,0 +1,206 @@
+package inboxview
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
+)
+
+type fakeTriage struct {
+	mu   sync.Mutex
+	rows map[string]db.InboxTriage
+}
+
+func (f *fakeTriage) InboxTriages(_ context.Context, ids []string) (map[string]db.InboxTriage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]db.InboxTriage{}
+	for _, id := range ids {
+		if r, ok := f.rows[id]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeTriage) PutInboxTriage(_ context.Context, t db.InboxTriage) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows[t.ItemID] = t
+	return nil
+}
+
+type fakeBook struct {
+	mu    sync.Mutex
+	items map[string]map[string]any
+	fail  error
+}
+
+func (b *fakeBook) InboxItemsJSON(context.Context) ([]json.RawMessage, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.fail != nil {
+		return nil, b.fail
+	}
+	var out []json.RawMessage
+	for _, it := range b.items {
+		raw, _ := json.Marshal(it)
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
+func (b *fakeBook) InboxItemJSON(_ context.Context, id string) (json.RawMessage, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it, ok := b.items[id]
+	if !ok {
+		return nil, false
+	}
+	raw, _ := json.Marshal(it)
+	return raw, true
+}
+
+func (b *fakeBook) SetInboxItemDone(_ context.Context, id string, done bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if done {
+		b.items[id]["done_at"] = "2026-12-10T05:00:00Z"
+	} else {
+		delete(b.items[id], "done_at")
+	}
+	return nil
+}
+
+func item(id, source string, updated time.Time, channel map[string]any) map[string]any {
+	it := map[string]any{"id": id, "source": "http", "account_name": source, "title": "Title " + id, "sender": "Alice",
+		"preview": "short " + id, "context": "the whole text of " + id, "started_at": updated, "updated_at": updated,
+		"connector": map[string]any{"thread": source + ":" + id, "url": "https://example.com/m/" + id}}
+	if channel != nil {
+		it["meta"] = map[string]any{"channel": channel}
+	}
+	return it
+}
+
+func newView(t *testing.T) (*Domain, *fakeBook, *http.ServeMux) {
+	t.Helper()
+	at := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	book := &fakeBook{items: map[string]map[string]any{
+		"http:a": item("http:a", "chat-bridge", at, map[string]any{"adapter_id": "chat-bridge", "channel_kind": "im_group",
+			"trust_level": "external_untrusted", "conversation": map[string]any{"id": "g1", "name": "Release group"}}),
+		"http:b": item("http:b", "ci-alerts", at.Add(time.Minute), nil),
+		"http:c": item("http:c", "chat-bridge", at.Add(2*time.Minute), map[string]any{"adapter_id": "chat-bridge"}),
+		"http:m": func() map[string]any {
+			it := item("http:m", "ci-alerts", at, nil)
+			it["merged_into"] = "http:b"
+			return it
+		}(),
+	}}
+	triage := &fakeTriage{rows: map[string]db.InboxTriage{}}
+	d := New(Dependencies{Book: book, Store: func() Store { return triage },
+		Now: func() time.Time { return at.Add(time.Hour) }})
+	mux := http.NewServeMux()
+	d.RegisterRoutes(func(p string, h http.HandlerFunc) { mux.HandleFunc(p, h) })
+	return d, book, mux
+}
+
+func do(mux *http.ServeMux, method, path, role, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if role != "" {
+		req.Header.Set("X-Persona-Role", role)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestTheListIsNewestFirstFilteredAndPaged(t *testing.T) {
+	t.Parallel()
+	_, book, mux := newView(t)
+	var page Page
+	rec := do(mux, "GET", "/api/v1/inbox/items?limit=2", "", "")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if len(page.Items) != 2 || page.Items[0].ID != "http:c" || page.Items[1].ID != "http:b" || page.NextBefore == "" {
+		t.Fatalf("first page: %+v", page)
+	}
+	rec = do(mux, "GET", "/api/v1/inbox/items?limit=2&before="+page.NextBefore, "", "")
+	var next Page
+	_ = json.Unmarshal(rec.Body.Bytes(), &next)
+	if len(next.Items) != 1 || next.Items[0].ID != "http:a" || next.NextBefore != "" {
+		t.Fatalf("second page: %+v", next)
+	}
+	a := next.Items[0]
+	if a.Source != "chat-bridge" || a.AdapterID != "chat-bridge" || a.Conversation != "Release group" ||
+		a.ChannelKind != "im_group" || a.DeepLink != "https://example.com/m/http:a" {
+		t.Fatalf("the channel item: %+v", a)
+	}
+	_ = book.SetInboxItemDone(context.Background(), "http:b", true)
+	var done, open Page
+	_ = json.Unmarshal(do(mux, "GET", "/api/v1/inbox/items?state=done", "", "").Body.Bytes(), &done)
+	_ = json.Unmarshal(do(mux, "GET", "/api/v1/inbox/items?source=chat-bridge", "", "").Body.Bytes(), &open)
+	if len(done.Items) != 1 || done.Items[0].ID != "http:b" || len(open.Items) != 2 {
+		t.Fatalf("done=%+v chat-bridge=%+v", done, open)
+	}
+	for _, q := range []string{"state=filed", "addressed_to=everyone", "limit=0", "limit=201", "before=notacursor"} {
+		if rec := do(mux, "GET", "/api/v1/inbox/items?"+q, "", ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, rec.Code)
+		}
+	}
+}
+
+func TestAnItemOpensAndIsFiledAndReopened(t *testing.T) {
+	t.Parallel()
+	_, _, mux := newView(t)
+	var d Detail
+	rec := do(mux, "GET", "/api/v1/inbox/items/http:a", "", "")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &d) != nil || d.Content != "the whole text of http:a" || len(d.Channel) == 0 {
+		t.Fatalf("open: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(mux, "GET", "/api/v1/inbox/items/http:m", "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("a merged row opened: %d", rec.Code)
+	}
+	rec = do(mux, "POST", "/api/v1/inbox/items/http:a/state", "", `{"done":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"done_at"`) {
+		t.Fatalf("file: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(mux, "POST", "/api/v1/inbox/items/http:a/state", "", `{"done":false}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"done_at"`) {
+		t.Fatalf("reopen: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(mux, "POST", "/api/v1/inbox/items/http:zz/state", "", `{"done":true}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("an unknown item: %d", rec.Code)
+	}
+	if rec := do(mux, "POST", "/api/v1/inbox/items/http:a/state", "", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("no done: %d", rec.Code)
+	}
+}
+
+func TestOnlyTheOwnerUsesTheView(t *testing.T) {
+	t.Parallel()
+	_, book, mux := newView(t)
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/v1/inbox/items", ""}, {"GET", "/api/v1/inbox/items/http:a", ""},
+		{"POST", "/api/v1/inbox/items/http:a/state", `{"done":true}`},
+	} {
+		if rec := do(mux, c.method, c.path, "scoped", c.body); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s as scoped: %d", c.method, c.path, rec.Code)
+		}
+	}
+	book.mu.Lock()
+	book.fail = errors.New("store down")
+	book.mu.Unlock()
+	if rec := do(mux, "GET", "/api/v1/inbox/items", "full", ""); rec.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rec.Body.String(), "inbox_unavailable") {
+		t.Fatalf("an unavailable inbox: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -1,0 +1,12 @@
+<persona-context kind="context" title="To-do · 天气 App &quot;1.3&quot; · Decisions in effect" url="">
+Decisions already settled for this work (only those in effect, oldest first). Follow them and do not ask the same questions again. Ask the user before changing any of them.
+
+1. 先发哪个平台？
+   Chose: 安卓
+   Reason: iOS 审核卡住了
+   (11-04 10:02)
+
+2. 用哪个迁移号？
+   Chose: 0311
+   (11-04 11:30, the user's answer to a question from “发版 Agent”)
+</persona-context>

@@ -1,0 +1,5 @@
+{
+  "err_invalid": "The request is incomplete or invalid: {detail}",
+  "err_not_found": "That message isn't in the inbox any more.",
+  "err_unavailable": "The inbox isn't available right now. Try again in a moment."
+}

@@ -1,0 +1,18 @@
+{
+  "title_theme": "Theme",
+  "title_terminal_font_size": "Terminal text size",
+  "title_terminal_cursor_style": "Terminal cursor shape",
+  "title_terminal_cursor_blink": "Blinking terminal cursor",
+  "title_terminal_wrap": "Wrap terminal history lines",
+  "title_terminal_appearance": "Terminal colors",
+  "title_terminal_key_bar": "Terminal key bar",
+  "title_layout_sidebar_collapsed": "Folded sidebar",
+  "title_layout_sidebar_width": "Sidebar width",
+  "title_layout_panel_width": "Side panel width",
+  "title_diff_mode": "Diff layout",
+  "title_diff_whitespace": "Hide whitespace changes",
+  "title_diff_code_wrap": "Wrap code lines",
+  "title_lists_todos_grouping": "To-dos grouping",
+  "title_lists_machines_view": "Machines view",
+  "title_model_favorites": "Saved model setups"
+}

@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Persona",
+  "short_name": "Persona",
+  "description": "你的各台电脑上的 Agent、Persona 助手和收件箱",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf9f5",
+  "theme_color": "#faf9f5",
+  "user_preferences": { "color_scheme": { "dark": { "background_color": "#1f1e1d", "theme_color": "#1f1e1d" } } },
+  "icons": [
+    { "src": "app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "app-icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "app-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "新对话", "url": "./j/new", "icons": [{ "src": "app-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "收件箱", "url": "./inbox", "icons": [{ "src": "app-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "待办", "url": "./todos", "icons": [{ "src": "app-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "机器", "url": "./machines", "icons": [{ "src": "app-icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "load_failed": "Couldn't load these steps",
+  "retry": "Retry",
+  "more_steps": "Some steps are loaded. More are available.",
+  "load_more": "Load more steps",
+  "loading_steps_one": "Loading {count} step",
+  "loading_steps_other": "Loading {count} steps",
+  "starting_cli": "Starting CLI…",
+  "model_thinking": "Model is thinking…",
+  "executing_tools": "Running tools…"
+}

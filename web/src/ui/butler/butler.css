@@ -1,0 +1,22 @@
+/* The butler's colours (butler-figure.ts says what each letter is). A drawing's own, like a photograph's: neutral black, ivory and one step of
+   grey between them, and orange for the bow tie alone, the orange of 团子's cheek, so the two are of one house. The pixels that tell a
+   state have the page's colours for it: blue is at work, amber waits for you. On a dark ground a rim of light parts the black coat from
+   it, on a light one a line of shade parts the face from it. app-icons.test.ts reads the hexadecimal ones for the icon files.
+   They stand on the root, not on him: a conversation exported as a picture (html-to-image) takes only the properties the root has along,
+   and without them he is a black shape. */
+:root {
+  --px-c: #161617; --px-r: #5c5c60; --px-p: #f5f4ee; --px-s: #b9b8b2; --px-e: #d6d5cf; --px-d: #161617; --px-h: #f4b295;
+  --px-o: #f2703c; --px-q: #b84a1c; --px-l: #3a3a3c; --px-k: #3a3a3c; --px-w: var(--hue-blue); --px-a: #e0982e; --px-b: #9a5f0c; --px-z: #9a9a9c;
+}
+.dark {
+  --px-c: #121213; --px-r: #8e8e92; --px-e: #f5f4ee; --px-d: #121213; --px-l: #f5f4ee; --px-k: #2c2c2e; --px-a: #f0ad4e; --px-b: #c98a2b; --px-z: #7a7a7e;
+}
+/* Asleep: one tone, and nothing of him is orange. */
+.butler[data-state="offline"] {
+  --px-c: #4b4b4e; --px-r: #8a8a8d; --px-p: #dddcd6; --px-s: #b2b1ab; --px-e: #c3c2bc; --px-d: #4b4b4e; --px-h: #dddcd6; --px-o: #77777b; --px-q: #5c5c60;
+}
+.dark .butler[data-state="offline"] {
+  --px-c: #19191a; --px-r: #5f5f63; --px-p: #a9a8a3; --px-s: #83827e; --px-e: #a9a8a3; --px-d: #19191a; --px-h: #a9a8a3;
+}
+/* The app icon's ground, on every page and in every scheme. He rises from its lower edge. */
+.butler-ground { background: #1f1e1d; }

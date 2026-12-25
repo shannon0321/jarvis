@@ -1,0 +1,10 @@
+{
+  "count": "未覆盖协议事件 ({count})",
+  "event": "未覆盖的 {harness} 事件（{event}）",
+  "event_only": "未覆盖的协议事件（{event}）",
+  "interactive_event": "未覆盖的 {harness} 交互请求（{event}）",
+  "interactive_event_only": "未覆盖的交互请求（{event}）",
+  "interactive_hint": "该交互请求需要用户或客户端响应，当前尚未支持。",
+  "log_path": "电脑上的日志路径",
+  "title": "未覆盖协议事件"
+}

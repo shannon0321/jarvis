@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "tsBuildInfoFile": "node_modules/.cache/tsc/app.tsbuildinfo" },
+  "include": ["src", "vite.config.ts"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.bench.ts",
+    "src/i18n/test-setup.ts",
+    "src/screen/tiers/fixtures.ts",
+    "src/screen/video-test-helpers.ts",
+    "src/test-support/**"
+  ]
+}

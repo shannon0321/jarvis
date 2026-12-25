@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addUsageSource, editUsageSource, getUsageSources, removeUsageSource, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, followExtensionLogs, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension } from "./api";
+
+type Call = { url: string; init: RequestInit };
+
+function stub(status: number, body: unknown, headers: Record<string, string> = {}) {
+  const calls: Call[] = [];
+  setTransport(async (url, init) => {
+    calls.push({ url, init });
+    return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
+  });
+  return calls;
+}
+
+afterEach(() => {
+  setCsrf("");
+  handleLoginRequired(() => {});
+});
+
+describe("adminApi", () => {
+  it("reads without a body or CSRF header", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { ok: true });
+    expect(await adminApi("/overview")).toEqual({ ok: true });
+    expect(calls[0].url).toBe("/api/v1/admin/overview");
+    expect(calls[0].init.method).toBe("GET");
+    expect(calls[0].init.body).toBeUndefined();
+    expect(calls[0].init.credentials).toBe("same-origin");
+    expect((calls[0].init.headers as Record<string, string>)["X-Persona-CSRF"]).toBeUndefined();
+  });
+
+  it("sends JSON and the CSRF token on writes, {} when there is nothing to send", async () => {
+    setCsrf("tok");
+    const calls = stub(200, {});
+    await adminApi("/logout", "POST");
+    await adminApi("/hub", "PUT", { name: "x" });
+    const h0 = calls[0].init.headers as Record<string, string>;
+    expect(h0["Content-Type"]).toBe("application/json");
+    expect(h0["X-Persona-CSRF"]).toBe("tok");
+    expect(calls[0].init.body).toBe("{}");
+    expect(calls[1].init.body).toBe('{"name":"x"}');
+  });
+
+  it("drops the CSRF token and calls back on login_required", async () => {
+    setCsrf("tok");
+    const gone = vi.fn();
+    handleLoginRequired(gone);
+    stub(401, { error: "login required", code: "login_required" });
+    await expect(adminApi("/overview")).rejects.toBeInstanceOf(AdminError);
+    expect(gone).toHaveBeenCalledOnce();
+    const calls = stub(200, {});
+    await adminApi("/logout", "POST");
+    expect((calls[0].init.headers as Record<string, string>)["X-Persona-CSRF"]).toBeUndefined();
+  });
+
+  it("does not treat a wrong password as a lost session", async () => {
+    const gone = vi.fn();
+    handleLoginRequired(gone);
+    stub(401, { error: "bad password", code: "bad_password" });
+    const err = (await adminApi("/login", "POST", { password: "x" }).catch((e) => e)) as AdminError;
+    expect(err.code).toBe("bad_password");
+    expect(errorText(err)).toBe("密码不对");
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it("reports how long to wait when rate limited", async () => {
+    stub(429, { error: "too many", code: "rate_limited", retry_after: 30 });
+    expect(errorText(await adminApi("/login", "POST").catch((e) => e))).toBe("试错太多次了，1 分钟后再试");
+    stub(429, { error: "too many", code: "rate_limited" }, { "Retry-After": "840" });
+    expect(errorText(await adminApi("/login", "POST").catch((e) => e))).toBe("试错太多次了，14 分钟后再试");
+  });
+
+  it("explains the setup code errors", async () => {
+    stub(401, { error: "bad setup code", code: "bad_setup_code" });
+    expect(errorText(await adminApi("/setup", "POST").catch((e) => e))).toContain("personad hub admin setup-code");
+    stub(403, { error: "setup code required", code: "setup_code_required" });
+    expect(errorText(await adminApi("/setup", "POST").catch((e) => e))).toBe("先输入设置码");
+  });
+
+  it("keeps a non-JSON error readable", async () => {
+    stub(500, "Broken");
+    const err = (await adminApi("/overview").catch((e) => e)) as AdminError;
+    expect(err.status).toBe(500);
+    expect(errorText(err)).toBe("Broken");
+  });
+
+  it("says the hub is out of reach when a proxy in front of it answers with a page of its own", async () => {
+    stub(502, "<html><body>502 Bad Gateway nginx</body></html>");
+    expect(errorText(await adminApi("/overview").catch((e) => e))).toBe("连不上 hub");
+  });
+
+  it("keeps HTTP status errors typed when JSON is null or retry data is malformed", async () => {
+    stub(502, null);
+    await expect(adminApi("/overview")).rejects.toMatchObject({ name: "Error", status: 502, message: "HTTP 502" });
+    stub(429, { retry_after: { toString: null } }, { "Retry-After": "4" });
+    await expect(adminApi("/overview")).rejects.toMatchObject({ status: 429, retryAfter: 4 });
+  });
+});
+
+it("publishes only valid SSE log records and leaves the stream open between them", () => {
+  const fake = {
+    onmessage: (_message: { data: string }) => {},
+    close: vi.fn(),
+  };
+  vi.stubGlobal("EventSource", class { constructor() { return fake; } });
+  try {
+    const onLine = vi.fn();
+    const stop = followExtensionLogs("ext", 3, onLine, vi.fn());
+    const log = { seq: 4, at: "2026-01-01T00:00:00Z", source: "worker", text: "started" };
+    for (const data of ["{", "null", JSON.stringify({ ...log, seq: "9000" }), JSON.stringify({ ...log, text: {} })]) {
+      fake.onmessage({ data });
+    }
+    expect(onLine).not.toHaveBeenCalled();
+    fake.onmessage({ data: JSON.stringify({ ...log, future: true }) });
+    expect(onLine.mock.calls).toEqual([[log]]);
+    stop();
+    expect(fake.close).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+describe("the center and connectors", () => {
+  const body = (c: Call) => JSON.parse(String(c.init.body));
+
+  it("sets a center, with confirm only when asked to", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { role: "center" });
+    await setCenter("hub/1");
+    await setCenter("hub/1", true);
+    expect(calls[0].url).toBe("/api/v1/admin/peers/hub%2F1/center");
+    expect(calls[0].init.method).toBe("POST");
+    expect(body(calls[0])).toEqual({ confirm: false });
+    expect(body(calls[1])).toEqual({ confirm: true });
+  });
+
+  it("adds a computer either way", async () => {
+    const calls = stub(200, { machine: {}, restart: { required: false, reasons: [] } });
+    await addLinkMachine({ id: "air", name: "Air", icon: "laptop" });
+    await addServiceMachine({ id: "example-workstation", name: "开发机", icon: "server", pair_link: "persona://connector?fp=f&code=c", proxy: "socks5://192.0.2.5:1080" });
+    expect(body(calls[0])).toEqual({ kind: "link", id: "air", name: "Air", icon: "laptop" });
+    expect(body(calls[1])).toEqual({ kind: "service", id: "example-workstation", name: "开发机", icon: "server", pair_link: "persona://connector?fp=f&code=c", proxy: "socks5://192.0.2.5:1080" });
+    await linkPair("air");
+    expect(calls[2].url).toBe("/api/v1/admin/machines/air/link-pair");
+    await repairConnector("example-workstation", "persona://connector?fp=f&code=c", "");
+    expect(calls[3].url).toBe("/api/v1/admin/machines/example-workstation/connector");
+    expect(body(calls[3])).toEqual({ pair_link: "persona://connector?fp=f&code=c" });
+  });
+
+  it("shows the hub's own words for a failed pairing and a member's refusal", async () => {
+    stub(502, { error: "连不上那台电脑的连接器：192.0.2.30:18663：connection refused", code: "pair_failed" });
+    expect(errorText(await addServiceMachine({ id: "d", name: "d", icon: "server", pair_link: "x" }).catch((e) => e))).toBe("连不上那台电脑的连接器：192.0.2.30:18663：connection refused");
+    stub(409, { error: "这台 hub 是组里的成员，设备由中心 hub「书房」管理：到它的管理界面去", code: "member_hub" });
+    expect(errorText(await adminApi("/devices").catch((e) => e))).toContain("中心 hub「书房」");
+    stub(400, { error: "no ssh", code: "ssh_unsupported" });
+    expect(errorText(await addLinkMachine({ id: "a", name: "a", icon: "laptop" }).catch((e) => e))).toContain("电脑来连");
+  });
+});
+
+describe("extensions", () => {
+  it("returns every uninstall warning without changing the successful result", async () => {
+    const warnings = ["清理 /tmp/example-one", "清理 /tmp/example-two", "清理 /tmp/example-one"];
+    stub(200, { ok: true, warnings });
+    expect(await uninstallExtension("example", false)).toEqual({ ok: true, warnings });
+  });
+  it("uploads the package as it is, with the CSRF token and its name in the query", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { preview_id: "p" });
+    const file = new File([new Uint8Array([1, 2, 3])], "notes 1.0.tar.gz");
+    await uploadExtension(file, "example-notes");
+    // the first call finds out which routes the hub has (the list)
+    expect(calls[0].url).toBe("/api/v1/admin/extensions");
+    expect(calls[1].url).toBe("/api/v1/admin/extensions/upload?name=notes+1.0.tar.gz&upgrade=example-notes");
+    const h = calls[1].init.headers as Record<string, string>;
+    expect(h["Content-Type"]).toBe("application/octet-stream");
+    expect(h["X-Persona-CSRF"]).toBe("tok");
+    expect(calls[1].init.body).toBe(file);
+    await uploadExtension(file);
+    expect(calls[2].url).toBe("/api/v1/admin/extensions/upload?name=notes+1.0.tar.gz");
+  });
+
+  it("installs what was previewed, with its digest", async () => {
+    const calls = stub(200, {});
+    await previewExtension("dir:/opt/p");
+    await installExtension({ preview_id: "p1", permissions_digest: "d1", manifest: { id: "x", name: "X", version: "1" }, permissions: [], expires_at: "" });
+    await uninstallExtension("x", true);
+    expect(calls[1].init.body).toBe('{"source":"dir:/opt/p"}');
+    expect(calls[2].init.body).toBe('{"preview_id":"p1","permissions_digest":"d1"}');
+    expect(calls[3].url).toBe("/api/v1/admin/extensions/x");
+    expect(calls[3].init.method).toBe("DELETE");
+    expect(calls[3].init.body).toBe('{"keep_data":true}');
+  });
+
+  it("reads the list once to find the routes, and uses a hub's old ones before #1844", async () => {
+    let calls = stub(200, { extensions: [{ id: "a" }], can_install: true, upload_most: 1 });
+    expect((await getExtensions()).extensions.map((e) => e.id)).toEqual(["a"]);
+    expect(calls.map((c) => c.url)).toEqual(["/api/v1/admin/extensions"]);
+
+    calls = [];
+    setTransport(async (url, init) => {
+      calls.push({ url, init });
+      if (url.startsWith("/api/v1/admin/extensions")) return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      if (url.endsWith("/markets")) return new Response(JSON.stringify({ markets: [{ id: "m1", plugins: 2 }] }));
+      return new Response(JSON.stringify({ plugins: [{ id: "b" }], can_install: true, upload_most: 1 }));
+    });
+    expect((await getExtensions()).extensions.map((e) => e.id)).toEqual(["b"]);
+    expect((await getMarkets()).map((m) => m.extensions)).toEqual([2]);
+    expect(calls.map((c) => c.url)).toEqual(["/api/v1/admin/extensions", "/api/v1/admin/plugins", "/api/v1/admin/plugins/-/markets"]);
+  });
+});
+
+describe("usage sources (docs/server/usage-windows.md「Account-pool gateways」)", () => {
+  it("reads, saves, edits, tests and removes through /usage-sources, with the CSRF token on writes", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { source: { id: "s1" }, sources: [] });
+    await getUsageSources();
+    await saveUsageSettings({ enabled: false, poll_minutes: 15 });
+    await addUsageSource({ type: "relay", url: "https://gateway.example.com", key: "k" });
+    await editUsageSource("a/b", { enabled: false });
+    await testUsageSource({ id: "s1", type: "generic", url: "https://gateway.example.com/u", clear_key: true });
+    await removeUsageSource("s1");
+    expect(calls.map((c) => `${c.init.method} ${c.url.replace("/api/v1/admin", "")}`)).toEqual([
+      "GET /usage-sources",
+      "PUT /usage-sources",
+      "POST /usage-sources",
+      "PUT /usage-sources/a%2Fb",
+      "POST /usage-sources/test",
+      "DELETE /usage-sources/s1",
+    ]);
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ enabled: false, poll_minutes: 15 });
+    expect(JSON.parse(String(calls[4].init.body))).toEqual({ id: "s1", type: "generic", url: "https://gateway.example.com/u", clear_key: true });
+    for (const c of calls.slice(1)) expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
+  });
+});

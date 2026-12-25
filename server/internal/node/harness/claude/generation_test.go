@@ -1,0 +1,232 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// A session moves to the next generation at its turn's end: the draining runner refuses to let it go mid-turn, keeps
+// no State of its own (the current generation's records stand), and releases it with its record once idle; the next
+// generation adopts it with a quiet idle boundary (StopIdle) and resumes the same Claude session on the next message.
+func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
+	t.Parallel()
+	state := filepath.Join(t.TempDir(), "claude.json")
+	var logMu sync.Mutex
+	var logs []string
+	old := connect(t, withState(state), func(c *Config) {
+		c.Logf = func(format string, args ...any) {
+			logMu.Lock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+			logMu.Unlock()
+		}
+	})
+	_ = take(t, old.ctx, old.hello)
+	p := old.start(t, "Review the export layout", nil)
+	_ = take(t, old.ctx, p.received)
+	before := readStored(t, state)
+	if len(before) != 1 {
+		t.Fatalf("state %+v", before)
+	}
+
+	var drained struct{ Held int }
+	old.call(t, "runtime.drain", map[string]any{"draining": true}, &drained)
+	if drained.Held != 1 {
+		t.Fatalf("a draining runner let its running session go: held %d", drained.Held)
+	}
+	var coded *rpc.Error
+	if err := old.peer.Call(old.ctx, "runtime.release", map[string]any{"session_id": sid, "epoch": 1}, nil); err == nil ||
+		!errors.As(err, &coded) || coded.Code != "agent_busy" {
+		t.Fatalf("a session was released mid-turn: %v", err)
+	}
+	if err := old.peer.Call(old.ctx, "session.start", map[string]any{"session_id": "b1234567-1234-4234-8234-123456789abc",
+		"launcher": "wrapped", "cwd": t.TempDir(), "text": "hi"}, nil); err == nil || !strings.Contains(err.Error(), "draining") {
+		t.Fatalf("a draining runner started a session: %v", err)
+	}
+	p.emit(t, `{"type":"assistant","uuid":"a0000000-0000-4000-8000-000000000001","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`,
+		`{"type":"result","subtype":"success","result":"Done"}`)
+	old.next(t, "runtime.sessions", has(`"status":"idle"`, `"last_text":"Done"`)) // this turn's end, not an idle row before it
+	var released struct {
+		Epoch  int64           `json:"epoch"`
+		Record json.RawMessage `json:"record"`
+	}
+	old.call(t, "runtime.release", map[string]any{"session_id": sid, "epoch": 1}, &released)
+	if released.Epoch != 1 || !strings.Contains(string(released.Record), sid) {
+		t.Fatalf("release = %+v", released)
+	}
+	old.next(t, "runtime.sessions", func(raw json.RawMessage) bool { return !strings.Contains(string(raw), sid) })
+	if after := readStored(t, state); len(after) != 1 || after[0].Session != sid {
+		t.Fatalf("a draining runner wrote State: %+v", after)
+	}
+	logMu.Lock()
+	for _, entry := range logs {
+		if strings.Contains(entry, "claude: stdout:") {
+			logMu.Unlock()
+			t.Fatalf("planned release logged unexpected stdout error: %q", entry)
+		}
+	}
+	logMu.Unlock()
+
+	next := connect(t, withState(state)) // the installed build's runner, which listed State's sessions when it started
+	_ = take(t, next.ctx, next.hello)
+	next.next(t, "runtime.sessions", has(`"session_id":"`+sid+`"`, `"transcript":"`+sid+`"`))
+	next.call(t, "runtime.adopt", map[string]any{"session_id": sid, "epoch": 2, "record": released.Record}, nil)
+	next.next(t, "runtime.sessions", func(raw json.RawMessage) bool {
+		if !has(`"session_id":"`+sid+`"`, `"status":"offline"`, `"stop_cause":"idle"`, `"transcript":"`+sid+`"`)(raw) {
+			return false
+		}
+		if strings.Contains(string(raw), `"turn_error"`) {
+			t.Errorf("quiet handover fabricated a turn error: %s", raw)
+		}
+		return true
+	})
+	next.call(t, "session.send", map[string]any{"session_id": sid, "text": "Go on"}, nil)
+	child := take(t, next.ctx, next.process)
+	if argv := strings.Join(child.spec.Args, " "); !strings.Contains(argv, "--resume "+sid) {
+		t.Fatalf("the adopted session did not resume its Claude session: %q", argv)
+	}
+	next.next(t, "runtime.sessions", func(raw json.RawMessage) bool {
+		if !has(`"session_id":"`+sid+`"`, `"status":"working"`)(raw) {
+			return false
+		}
+		if strings.Contains(string(raw), `"stop_cause":"idle"`) {
+			t.Errorf("resumed session retained stale idle stop cause: %s", raw)
+		}
+		return true
+	})
+}
+
+func TestClaudeReleaseGuardsActiveWorkAndPreservesUnexpectedCrash(t *testing.T) {
+	t.Parallel()
+	// Legacy stored records without LastStatus stay StopUnknown and never fabricate StopIdle.
+	r := NewRuntime(Config{Clock: fakeClock{}})
+	legacy := r.restored(stored{Session: sid, Launcher: "wrapped", UpdatedAt: fakeClock{}.Now()})
+	if legacy == nil || legacy.row.Status != proto.StatusOffline || legacy.row.Capabilities.StopCause != proto.StopUnknown || legacy.row.TurnError != "" {
+		t.Fatalf("legacy record invented outcome: %+v", legacy)
+	}
+
+	// Active interaction cards refuse Release even if Status was momentarily idle.
+	s := r.newSession(launch{ID: sid, Launcher: "wrapped"})
+	s.worker = &worker{cards: map[string]context.CancelFunc{"req-1": func() {}}}
+	r.sessions[sid] = s
+	if _, err := r.Release(sid); !errors.Is(err, harness.ErrBusy) {
+		t.Fatalf("active interaction card was released: %v", err)
+	}
+
+	// Unexpected worker crash mid-turn (without Release) MUST stay offline with StopUnknown and error metadata.
+	f := connect(t)
+	_ = take(t, f.ctx, f.hello)
+	child := f.start(t, "Run build", nil)
+	_ = take(t, f.ctx, child.received)
+	child.Stop()
+	f.next(t, "runtime.sessions", func(raw json.RawMessage) bool {
+		if !has(`"session_id":"`+sid+`"`, `"status":"offline"`, `"claude_process_exited"`)(raw) {
+			return false
+		}
+		if strings.Contains(string(raw), `"stop_cause":"idle"`) {
+			t.Errorf("unexpected crash mid-turn was masked as idle stop: %s", raw)
+		}
+		return true
+	})
+
+	// Unexpected worker crash while idle (without Release) MUST stay StopUnknown and never be masked as StopIdle.
+	fIdle := connect(t)
+	_ = take(t, fIdle.ctx, fIdle.hello)
+	idleChild := fIdle.start(t, "Quick check", nil)
+	_ = take(t, fIdle.ctx, idleChild.received)
+	idleChild.emit(t, `{"type":"assistant","uuid":"a0000000-0000-4000-8000-000000000002","message":{"model":"opus","content":[{"type":"text","text":"OK"}]}}`,
+		`{"type":"result","subtype":"success","result":"OK"}`)
+	fIdle.next(t, "runtime.sessions", has(`"session_id":"`+sid+`"`, `"status":"idle"`))
+	idleChild.Stop()
+	fIdle.next(t, "runtime.sessions", func(raw json.RawMessage) bool {
+		if !has(`"session_id":"`+sid+`"`, `"status":"offline"`)(raw) {
+			return false
+		}
+		if strings.Contains(string(raw), `"stop_cause":"idle"`) {
+			t.Errorf("unexpected idle worker death was masked as planned idle handover: %s", raw)
+		}
+		return true
+	})
+}
+
+// A stored session's conversation is its transcript's: asked for its items before anything runs it (a session that
+// just moved here from another runner), the driver reads them from the transcript.
+func TestStoredSessionItemsComeFromItsTranscript(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, sid+".jsonl")
+	line := `{"type":"assistant","uuid":"a0000000-0000-4000-8000-000000000009","sessionId":"` + sid +
+		`","message":{"role":"assistant","model":"opus","content":[{"type":"text","text":"Kept reply"}]}}`
+	if err := os.WriteFile(transcript, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := connect(t, func(c *Config) {
+		c.Transcript = func(id string) string { return map[bool]string{true: transcript}[id == sid] }
+	})
+	_ = take(t, f.ctx, f.hello)
+	record, _ := json.Marshal(stored{Session: sid, Launcher: "wrapped", Cwd: dir, Title: "Kept", UpdatedAt: fakeClock{}.Now()})
+	f.call(t, "runtime.adopt", map[string]any{"session_id": sid, "epoch": 1, "record": json.RawMessage(record)}, nil)
+	var pg page
+	f.call(t, "session.items", map[string]any{"session_id": sid}, &pg)
+	if len(pg.Items) == 0 || !strings.Contains(pg.Items[len(pg.Items)-1].Text, "Kept reply") {
+		t.Fatalf("items %+v", pg.Items)
+	}
+}
+
+// A session unused for longer than State lists one still moves: refused by the next runner for its age it belonged to
+// none, and the runner it left waited for it for good.
+func TestAnOldSessionMovesToTheNextRunner(t *testing.T) {
+	t.Parallel()
+	old, next := NewRuntime(Config{Clock: fakeClock{}}), NewRuntime(Config{Clock: fakeClock{}, State: filepath.Join(t.TempDir(), "claude.json")})
+	s := old.newSession(launch{ID: sid, Launcher: "wrapped"})
+	s.row.UpdatedAt = fakeClock{}.Now().Add(-2 * storedFor)
+	old.sessions[sid] = s
+	record, err := old.Release(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Adopt(sid, record); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if held, _ := next.Held(); held != 1 {
+		t.Fatalf("the next runner holds %d", held)
+	}
+	if again := NewRuntime(Config{Clock: fakeClock{}, State: next.cfg.State}); len(again.sessions) != 0 {
+		t.Fatal("a restart lists a session older than the list keeps")
+	}
+}
+
+// An input whose write failed midway holds its session for a while, not for good, and the next runner still answers a
+// repeat of it as uncertain instead of sending it as new.
+func TestAnUncertainInputMovesWithItsSession(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{Clock: fakeClock{}})
+	s := r.newSession(launch{ID: sid, Launcher: "wrapped"})
+	in := &input{id: "input", client: "message-1", uncertain: errUncertain, uncertainAt: fakeClock{}.Now()}
+	s.sent[in.id], s.worker = in, &worker{}
+	if s.quiet(fakeClock{}.Now().Add(uncertainFor - time.Second)) {
+		t.Fatal("let go while its process may still take the input")
+	}
+	if !s.quiet(fakeClock{}.Now().Add(uncertainFor)) {
+		t.Fatal("an uncertain input held its session for good")
+	}
+	s.worker = nil
+	if !s.quiet(fakeClock{}.Now()) {
+		t.Fatal("held for an input whose process is gone")
+	}
+	adopted := r.restored(s.record())
+	if got := adopted.findInput("message-1"); got == nil || !errors.Is(got.uncertain, errUncertain) {
+		t.Fatalf("the next runner would send the message again: %+v", got)
+	}
+}

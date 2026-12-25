@@ -1,0 +1,11 @@
+{
+  "suggestion_meetings": "What meetings do I have today? Help me prepare",
+  "suggestion_agents": "What are the agents on my computers doing?",
+  "suggestion_lark": "Sum up the Lark messages I need to reply to",
+  "suggestion_projects": "What projects am I working on lately, and how are they going?",
+  "empty_title": "What can I do for you?",
+  "empty_body": "I can read your calendar, Lark, email and knowledge base, and get things done on your computers.",
+  "load_failed": "Couldn't load main conversation: {error}",
+  "retry": "Retry",
+  "still_starting": "Still starting {launcher}…"
+}

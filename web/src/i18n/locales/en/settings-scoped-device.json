@@ -1,0 +1,21 @@
+{
+  "copy": "Copy token",
+  "create": "Generate token",
+  "hide": "Hide token",
+  "hint": "Grant an external service only the permissions it needs. You can revoke the token in the device list.",
+  "name": "Token name",
+  "once": "Copy and save this token now. After you copy or hide it, it won’t be shown again.",
+  "permissions": "Permissions",
+  "revoke_failed": "The hub returned a token with unexpected permissions. Revoke {id} in the device list.",
+  "scope_a2a_callback": "Report results for every external Agent (broad, legacy)",
+  "scope_decisions": "Push decisions to Needs You",
+  "scope_inbox": "Push messages to the inbox",
+  "title": "Scoped device token",
+  "token": "New token",
+  "unexpected": "The hub did not issue a token with the selected permissions.",
+  "scope_a2a_callback_peer": "Report results of tasks delegated to one external Agent",
+  "scope_a2a_lease": "Collect and report tasks for one assistant",
+  "peer": "External Agent ID",
+  "peer_hint": "Use the ID from External assistants.",
+  "broad_callback": "This credential covers all assistants. Replace it with one for a single assistant."
+}

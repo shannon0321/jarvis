@@ -1,0 +1,8 @@
+{
+  "unassigned": "待分派",
+  "owner_answer": "等你回复",
+  "read_only": "此设备只能查看这个待办。",
+  "no_action": "这里当前没有可执行的动作。",
+  "recorded": "答案已记录，原会话的送达尚待确认。",
+  "delivered": "答案已记录并送达原会话。"
+}

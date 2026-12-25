@@ -1,0 +1,20 @@
+{
+  "model_title": "Default model",
+  "model_detail": "Use the Antigravity default when a session has no selected model.",
+  "context_window_title": "Context window",
+  "context_window_detail": "Set the Antigravity CLI context window. An empty value follows the model default.",
+  "agent_mode_title": "Agent mode",
+  "agent_mode_detail": "Default mode for editing files and running commands. Auto can approve safe operations and can still prompt.",
+  "tool_permission_title": "Tool permissions",
+  "tool_permission_detail": "Choose when the CLI asks before using tools or running commands.",
+  "allow_non_workspace_access_title": "Allow access outside the workspace",
+  "allow_non_workspace_access_detail": "Allow the CLI to read and write files outside the current working directory.",
+  "artifact_review_policy_title": "Plan and artifact review",
+  "artifact_review_policy_detail": "Choose whether generated plans and artifacts pause for your approval.",
+  "enable_terminal_sandbox_title": "Terminal sandbox",
+  "enable_terminal_sandbox_detail": "Run terminal commands in the operating system sandbox.",
+  "model_provider_title": "Model provider",
+  "model_provider_detail": "Use OAuth to sign in. Select the API key provider when using a configured Gemini API endpoint and key.",
+  "show_feedback_survey_title": "Feedback survey",
+  "show_feedback_survey_detail": "Allow the CLI to show occasional feedback prompts."
+}

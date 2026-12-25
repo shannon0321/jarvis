@@ -1,0 +1,19 @@
+{
+  "auto_done": "Auto-completed",
+  "model_request_failed": "Model request failed",
+  "review_done": "Accepted",
+  "review_cancelled": "Cancelled",
+  "orphaned": "Nobody is working on this",
+  "orphaned_error": "closed after an error",
+  "orphaned_closed": "closed",
+  "orphaned_offline": "computer offline",
+  "stalled": "Stalled",
+  "stalled_lost": "Lost contact",
+  "stalled_worker_offline": "its Agent went offline",
+  "stalled_worker_interrupted": "its Agent was interrupted",
+  "stalled_no_worker": "no Agent is on it",
+  "stalled_supervisor_idle": "its supervisor isn't following up",
+  "stalled_supervisor_gone": "its supervisor Agent is gone",
+  "stalled_wait_overdue": "its wait is overdue",
+  "stalled_supervision_stopped": "follow-up stopped after repeated checks changed nothing"
+}

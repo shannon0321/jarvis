@@ -1,0 +1,19 @@
+{
+  "cant_reach_hub": "Can't reach the server",
+  "hub_no_response": "No answer for too long: it may be restarting, or the network is down. Try again later.",
+  "not_found": "This isn't here, or this version doesn't support it yet. Refresh the page and try again.",
+  "server_error": "The service ran into a problem. Try again later.",
+  "hub_unavailable": "The service couldn't complete this request. Try again later.",
+  "manager_offline": "The assistant is offline or restarting. Try again shortly.",
+  "computer_offline": "This computer is offline. Make sure it's on and connected to the internet and that Persona Link is running, then try again.",
+  "computer_dropped": "The connection to this computer dropped. Reconnect it, check whether your last action went through, then try again.",
+  "computer_timeout": "The request timed out. The computer may be busy or the network unstable. Check whether it went through, then try again later.",
+  "agent_stopped": "This Agent has stopped and doesn't take messages. Resume it from its terminal page.",
+  "dialog_open": "A dialog is open in the Agent's terminal. Close the dialog in the terminal first, then try again.",
+  "model_unavailable": "No model is set up that Persona can call directly for this. Add a provider with a key in Settings › Model providers, then pick it in Settings › Model configuration.",
+  "launcher_model_unavailable": "The launcher doesn’t offer the selected model or effort. Refresh the model list or make another selection.",
+  "launcher_model_unavailable_named": "The launcher doesn’t offer {model} with the selected settings. Refresh the model list or make another selection.",
+  "item_page_incomplete": "The conversation page was incomplete. Try again.",
+  "direct_owner_input_required": "You need to confirm this step yourself; Persona can't click it for you",
+  "with_reason": "{text} ({reason})"
+}

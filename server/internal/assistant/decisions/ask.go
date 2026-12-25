@@ -1,0 +1,177 @@
+package decisions
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// The questions Persona itself queues for the owner (InternalSource): the open question a to-do's supervisor reported
+// when no card carries it (ask_escalate, OpenQuestion), and a question the main conversation asks without waiting
+// (decision_request). Each is one card of the owner's queue, its options as PickAnswer actions and the recommended one
+// primary, answered whenever the owner likes, alone or in a batch. The answer closes it at once, is kept as a decision
+// of its open to-do (Recorder) and wakes the asker: for ask_escalate, the to-do's live supervisor, else its live
+// worker, else the main conversation; for decision_request, always the main conversation that asked. The card offers
+// only its answers (the owner may add a note to the one they pick); unanswered, it simply waits in the queue.
+
+// mainRequestKeyPrefix namespaces questions queued by the main conversation via decision_request.
+const mainRequestKeyPrefix = "main/"
+
+// maxAskOptions is how many answers a queued question offers.
+const maxAskOptions = 4
+
+// AskRequest is a question for the owner's queue.
+type AskRequest struct {
+	// Key names the question within InternalSource: asking again under it refreshes the same card.
+	Key string
+	// Question is what the owner decides, Context what they need to know; Options 1 to 4 answers in their language.
+	Question, Context string
+	Options           []string
+	// Recommend names the recommended option, by its text or its number from 1 ("" none).
+	Recommend string
+	TodoID    string
+	// ResumePolicy chooses who receives the owner's answer; empty defaults to ResumeAuto.
+	ResumePolicy string
+}
+
+// RequestArgs are decision_request's arguments.
+type RequestArgs struct {
+	Question  string   `json:"question"`
+	Options   []string `json:"options"`
+	Recommend string   `json:"recommend,omitempty"`
+	Context   string   `json:"context,omitempty"`
+	TodoID    string   `json:"todo_id,omitempty"`
+	Key       string   `json:"key,omitempty"`
+}
+
+// OpenQuestion is the question a to-do's supervisor reported at at (body: what it asked), put to the owner by the
+// main conversation with reason and its recommendation, under one key per question.
+func OpenQuestion(todo string, at time.Time, body, reason, recommend string, options []string) AskRequest {
+	if len(options) == 0 && strings.TrimSpace(recommend) != "" {
+		options = []string{recommend}
+	}
+	return AskRequest{Key: "question/" + todo + "/" + at.UTC().Format(time.RFC3339Nano), Question: reason, Context: body,
+		Options: options, Recommend: recommend, TodoID: todo}
+}
+
+// Ask queues in for the owner, or refreshes the card its key already has. A card that did not change writes nothing.
+func (d *Domain) Ask(ctx context.Context, in AskRequest) (UpsertResult, error) {
+	card, bad := askCard(in)
+	if bad != nil {
+		return UpsertResult{}, bad
+	}
+	policy := cmp.Or(in.ResumePolicy, ResumeAuto)
+	raw, _ := json.Marshal(card)
+	sum := sha256.Sum256(append(raw, in.TodoID+"\x00"+policy...))
+	return d.Upsert(ctx, InternalSource, in.Key, UpsertRequest{StateHash: hex.EncodeToString(sum[:16]), Card: card,
+		TodoID: in.TodoID, ResumePolicy: policy})
+}
+
+// Request is decision_request: the main conversation's question for the owner, optionally linked to an open to-do.
+// The owner's answer always returns to the main conversation, while also being recorded on the linked open to-do.
+func (d *Domain) Request(ctx context.Context, in RequestArgs) (UpsertResult, error) {
+	in.TodoID, in.Key = strings.TrimSpace(in.TodoID), strings.TrimSpace(in.Key)
+	if in.TodoID != "" {
+		if d.d.Host == nil {
+			return UpsertResult{}, newError(http.StatusServiceUnavailable, CodeUnavailable, "the to-dos are unavailable")
+		}
+		r, err := d.d.Host.TodoRoute(ctx, in.TodoID)
+		if err != nil {
+			return UpsertResult{}, err
+		}
+		if !r.Found || !r.Open {
+			return UpsertResult{}, invalid("todo_id names no open to-do; leave it out to ask without linking a to-do")
+		}
+	}
+	key := in.Key
+	if key == "" {
+		sum := sha256.Sum256([]byte(in.TodoID + "\x00" + in.Question + "\x00" + strings.Join(in.Options, "\x00")))
+		key = hex.EncodeToString(sum[:12])
+	}
+	return d.Ask(ctx, AskRequest{Key: mainRequestKeyPrefix + key, Question: in.Question, Context: in.Context, Options: in.Options,
+		Recommend: in.Recommend, TodoID: in.TodoID, ResumePolicy: ResumeWakeMain})
+}
+
+// askCard is in as a card: the question as its title (clipped, never refused for its length), the context as its
+// summary and one PickAnswer action per distinct option (o1…o4), the recommended one primary.
+func askCard(in AskRequest) (Card, *Error) {
+	var opts []string
+	for _, o := range in.Options {
+		if o = strings.Join(strings.Fields(o), " "); o != "" && !slices.Contains(opts, o) {
+			opts = append(opts, o)
+		}
+	}
+	if len(opts) == 0 || len(opts) > maxAskOptions {
+		return Card{}, invalid("options must hold 1 to 4 answers in the owner's language")
+	}
+	c := Card{Title: clipRunes(in.Question, maxTitle), Summary: clipRunes(in.Context, maxSummary)}
+	rec := strings.Join(strings.Fields(in.Recommend), " ")
+	for i, o := range opts {
+		a := Action{ID: "o" + strconv.Itoa(i+1), Label: o, Style: "secondary", OnPick: PickAnswer}
+		if rec != "" && (rec == o || rec == strconv.Itoa(i+1)) && c.Recommend == "" {
+			a.Style, c.Recommend = "primary", a.ID
+		}
+		c.Actions = append(c.Actions, a)
+	}
+	return c, nil
+}
+
+// answerOf also reads stored questions whose clipped labels had numbered facts.
+func answerOf(c Card, action string) string {
+	for i, a := range c.Actions {
+		if a.ID != action {
+			continue
+		}
+		if prefix, clipped := strings.CutSuffix(a.Label, "…"); clipped && a.OnPick == PickAnswer {
+			for _, f := range c.Facts {
+				if f.K == strconv.Itoa(i+1) && strings.HasPrefix(f.V, prefix) {
+					return f.V
+				}
+			}
+		}
+		return a.Label
+	}
+	return action
+}
+
+// PendingTodos counts, by to-do, the decisions waiting on the owner now (a snooze that ran out waits again).
+func (d *Domain) PendingTodos(ctx context.Context) map[string]int {
+	out := map[string]int{}
+	if d == nil {
+		return out
+	}
+	st, err := d.store()
+	if err != nil {
+		return out
+	}
+	now := d.now()
+	rows, err := st.ExternalDecisions(ctx, []string{StatePending, StateSnoozed}, time.Time{}, 0)
+	if err != nil {
+		d.d.Logf("decisions: read the pending ones: %v", err)
+		return out
+	}
+	for _, r := range rows {
+		if r.TodoID != "" && effective(r, now) == StatePending {
+			out[r.TodoID]++
+		}
+	}
+	return out
+}
+
+// clipRunes is s on one line, at most n runes ("…" marks a cut).
+func clipRunes(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "…"
+}

@@ -1,0 +1,10 @@
+<persona-context kind="workspace" title="weather" url="" machine="box" cwd="/code/weather">
+The user @-mentioned this workspace: what this message talks about is here by default. When dispatching work (task_plan) set machine to box and cwd to /code/weather; when looking at code, checking agents or answering, also treat this place as the reference; if the user names another place in the message, follow the user.
+Workspace: weather
+Computer: Work laptop (box), currently offline
+Directory: /code/weather
+Branch: main
+Recent agents in this directory (newest first, readable with agent_read):
+- “Fix login” codex, working, 11-06 09:30, session ios, in /code/weather/ios
+- “Old work” claude, idle, 11-05 18:02, session old
+</persona-context>

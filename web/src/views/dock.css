@@ -1,0 +1,56 @@
+/* The dock: the sidebar folded to 56 px (SidebarRail.tsx). Every icon's centre is 28 px from the window's edge, as it is on the
+   open sidebar, and the assistant, search and Main are at the same height in both, so that folding moves none (sidebar-fold.ts). */
+.dock { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: 100%; padding-block: 10px 12px; background: var(--canvas); }
+.dock-item { position: relative; display: grid; flex: none; place-items: center; width: 36px; height: calc(var(--sidebar-row) + 2px); margin-left: 10px; border-radius: 9px; color: var(--ink-3); transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong), transform var(--dur-press) var(--spring-press); }
+/* Main stands as far under search as it does in the open column */
+.dock > button.dock-item + a.dock-item { margin-top: 6px; }
+.dock-item:hover { background: var(--side-hover); color: var(--ink); }
+.dock-item:active { transform: scale(.94); }
+.dock-item[aria-current="page"] { background: var(--side-on); box-shadow: var(--side-on-edge); color: var(--ink); }
+.dock-face { height: 36px; margin-bottom: 5px; border-radius: 50%; }
+/* the Agents, as many as there is room for; the rest are a turn of the wheel away */
+.dock-list { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 0; margin-top: 6px; padding-block: 8px; overflow: hidden auto; overscroll-behavior: contain; mask-image: linear-gradient(to bottom, transparent, black 8px calc(100% - 8px), transparent); }
+
+.dock-count { position: absolute; top: -3px; right: -4px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--badge); box-shadow: 0 0 0 2px var(--canvas); color: var(--canvas); font: 600 10.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+
+/* An Agent: its letter, and round it a ring that is no spinner. At work the arc takes a quarter turn each time the Agent does
+   something, and stands still while it does not; the four states differ in shape, not in colour alone. */
+.beat { position: relative; display: grid; place-items: center; width: 30px; height: 30px; color: var(--status-working); }
+.beat > svg { position: absolute; inset: 0; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.beat-track { opacity: .22; }
+.beat-arc { transform: rotate(-90deg); transform-origin: 15px 15px; }
+.beat > b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); font: 500 11.5px/1 var(--font-sans); }
+.beat[data-s="needs"] { color: var(--amber); }
+.beat[data-s="needs"]::after { content: ""; position: absolute; top: 1px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--canvas); }
+.beat[data-s="quiet"] .beat-arc { opacity: .5; }
+.beat[data-s="away"] { color: var(--ink-3); }
+@media (prefers-reduced-motion: no-preference) {
+  .beat-arc { transform: rotate(calc(var(--turns, 0) * 90deg - 90deg)); transition: transform var(--dur-land) var(--spring-land), opacity var(--dur-state); }
+}
+
+.dock-tip { position: fixed; z-index: 50; top: 0; left: 0; width: max-content; max-width: 280px; padding: 7px 11px 8px; border-radius: 10px; background: var(--tooltip-bg); box-shadow: 0 0 0 1px var(--tooltip-border), 0 10px 24px -8px rgb(0 0 0 / .35); color: var(--tooltip-fg); font-size: 12.5px; font-weight: 500; line-height: 17px; overflow-wrap: anywhere; text-wrap: pretty; opacity: 0; pointer-events: none; transition: opacity var(--dur-touch) var(--ease-out-strong); }
+.dock-tip[data-on] { opacity: 1; }
+.dock-tip-slides { transition: opacity var(--dur-touch) var(--ease-out-strong), transform var(--dur-press) var(--spring-press); }
+@starting-style { .dock-tip[data-on] { opacity: 0; } }
+.dock-tip > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tooltip-muted); font-size: 12px; font-weight: 400; }
+.dock-tip > kbd { margin-left: 8px; white-space: nowrap; color: var(--tooltip-muted); font: 11px var(--font-sans); }
+
+/* ── While the sidebar folds (sidebar-fold.ts), or a column comes or goes on the right (right-column.ts): the page slides under both ── */
+/* A field that takes the focus in a column still beyond the window's edge must not be scrolled to: the whole app would move. */
+[data-app-shell][data-sliding] { overflow: clip; }
+:is([data-folding], [data-sliding]) main { overflow: visible; }
+:is([data-folding], [data-sliding]) main ~ :is([data-rail="standing"], aside) { position: relative; z-index: 1; }
+/* A column that comes: the page has its new width at once, so the line under its header goes on to where the column still is. */
+:is([data-folding="out"], [data-sliding="in"]) main :has(> [data-chat-title-row]) { border-image: linear-gradient(color-mix(in oklab, var(--line) 70%, transparent) 0 0) 1 / 0 0 1px; }
+[data-folding="out"] main :has(> [data-chat-title-row]) { border-image-outset: 0 0 0 100vw; }
+[data-sliding="in"] main :has(> [data-chat-title-row]) { border-image-outset: 0 100vw 0 0; }
+[data-folding] [data-sidebar-column] { z-index: 2; }
+[data-folding="in"] [data-sidebar-column] { border-color: transparent; }
+[data-folding="out"] [data-sidebar-column] { overflow: hidden; }
+.fold-canvas, .fold-ghost { position: absolute; inset-block: 0; left: 0; pointer-events: none; }
+.fold-canvas { overflow: hidden; border-right: 1px solid var(--line); background: var(--canvas); }
+.fold-ghost { height: 100%; background: none; }
+/* the dock lies over the canvas and its words */
+[data-folding="in"] [data-sidebar-column] > .dock { position: relative; z-index: 1; background: none; }
+/* an icon that stays is the other one's from the first frame, so it is drawn once and never moves */
+.fold-ghost :is([data-assistant-switcher] > span:first-of-type, [data-sidebar-head] .sidebar-row > :first-child), .fold-ghost > .dock-item:not([data-fold-sidebar]) { visibility: hidden; }

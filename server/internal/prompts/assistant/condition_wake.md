@@ -1,0 +1,2 @@
+Persona condition {{.ID}} resolved with state {{.State}}.{{if .Hash}} State hash: {{.Hash}}.{{end}}{{if .Lease}} Resource lease: {{.Lease}}. Check its current state before using the resource.{{end}}
+{{if .Connection}}Report the external connection result to the owner once. Contact confirms a valid pull only. A timeout means no contact during this check. No business task was sent. Never infer task readiness, issue a test task, or poll.{{else}}Continue the work from this observation.{{end}}

@@ -1,0 +1,17 @@
+{
+  "rename_main": "主对话没有标题可以改",
+  "main_changed": "主对话已经换过了，刷新后再试",
+  "instruction_file_conflict": "Persona 保留了 {machine} 上 {file} 的现场。请检查文件改动或缺失，再恢复指令同步。",
+  "instruction_notes_diverged": "{machine} 上 {file} 的备注和 Persona 的「关于我」都已改动。两份内容均已保留，请核对并合并备注以恢复同步。",
+  "main_busy": "主对话正在回答或压缩，等它停下再新建",
+  "compacting": "对话仍在压缩中。",
+  "guest_node_too_old": "这台电脑上的 personad 版本太旧，不支持访客对话；更新后再试。",
+  "work_machine": "助手对话不能在工作电脑上运行，请选择个人电脑。",
+  "launcher_not_main_chat": "「{launcher}」能在 {machine} 上开 Agent，但跑不了助手对话，这条消息没有发出。在启动器菜单里换一个再发。",
+  "launcher_not_main_chat_instead": "「{launcher}」能在 {machine} 上开 Agent，但跑不了助手对话，这条消息没有发出。在启动器菜单里换成「{instead}」再发。",
+  "launcher_other_kind": "「{launcher}」跑的是 {launcher_agent}，但这个对话跑在 {conversation_agent} 上，中途换不了，这条消息没有发出。换一个 {conversation_agent} 的启动器，或者用「{launcher}」开一个新对话。",
+  "launcher_no_substitute": "「{launcher}」在 {machine} 上不可用，也没有已配置且可用的同类退路，这条消息没有发出。请在模型配置 › 主对话里换一个。",
+  "launcher_swapped": "「{launcher}」在 {machine} 上跑不了助手对话，改用 {to}",
+  "launcher_swapped_model": "「{launcher}」在 {machine} 上跑不了助手对话，改用 {to}（它的默认模型；它的列表里没有 {model}）",
+  "model_missing": "{launcher} 已不再提供 {model}，此条消息改用它的默认模型"
+}

@@ -1,0 +1,4 @@
+{
+  "runner_behind": "这台电脑上的 {kind} runner 运行的是 {runner} 版本，不是 hub 的 {hub} 版本：这个任务在旧版本上运行",
+  "runner_behind_staged": "这台电脑上的 {kind} runner 运行的是 {runner} 版本，不是 hub 的 {hub} 版本：正在这台电脑上暂存 hub 的版本，这个任务在旧版本上运行"
+}

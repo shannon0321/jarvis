@@ -1,0 +1,23 @@
+{
+  "err_connection_changed": "连接已变更或已撤销。请前往设置核对。如需添加新助手，请使用新的标识。",
+  "err_invalid": "请求不完整或有误：{detail}",
+  "err_not_found": "已经没有这条委托记录了。",
+  "err_peer_unknown": "没有登记这个 id 的外部 Agent。",
+  "err_peer_disabled": "这个外部 Agent 已停用，请先启用再委托。",
+  "err_peer_exists": "这个 id 的外部 Agent 已经登记过了。",
+  "err_idempotency_conflict": "同一个幂等键已经委托过另一个不同的任务。",
+  "err_wrong_state": "这条委托当前的状态不支持这个操作：{detail}",
+  "err_rate_limited": "最近发给这个外部 Agent 的任务太多了，请稍等再试。",
+  "err_forbidden": "这台设备不能管理外部 Agent。",
+  "err_unavailable": "外部协作暂时不可用，请稍后再试。",
+  "err_card_failed": "读取外部 Agent 的名片失败：{detail}",
+  "err_card_changed": "这个外部 Agent 的名片在你审核后发生了变化，请重新审核：{detail}",
+  "err_card_review": "这个外部 Agent 的名片改动了安全关键内容，请先审核并批准新名片。",
+  "err_egress_refused": "Persona 不会连接这个地址：{detail}",
+  "err_jws_failed": "这个外部 Agent 的名片签名校验未通过：{detail}",
+  "err_lease_mismatch": "这个租约已不再持有该任务：{detail}",
+  "err_scheme_unsupported": "Persona 无法使用这个外部 Agent 的这种认证方式：{detail}",
+  "err_token_url_unconfirmed": "令牌地址与这个 Agent 不在同一站点，请先确认，Persona 才会把客户端密钥发送到那里：{detail}",
+  "err_pairing_unknown": "这条配对申请已不在等待中（已处理或已过期）。",
+  "err_pairing_limited": "配对申请太频繁了，请稍等再试。"
+}

@@ -1,0 +1,22 @@
+{
+  "name_performance": "Performance",
+  "name_economy": "Economy",
+  "about_performance": "Template copied from the current configuration. Edit its model choices before switching.",
+  "about_economy": "Template copied from the current configuration. Edit its model choices before switching.",
+  "err_atomic_store": "The database does not support atomic model profile updates.",
+  "err_value": "Invalid {field} in {where}.",
+  "err_tiers": "A profile can have at most {max} tiers.",
+  "err_tier_name": "Invalid tier name: {tier}.",
+  "err_tier_launcher": "Tier {tier} must name a launcher.",
+  "err_effort": "Invalid effort {effort} in {where}. Levels: {levels}.",
+  "err_tier_speed": "Invalid speed {speed} in tier {tier}. Speeds: standard, fast, ultrafast.",
+  "err_active_profile_missing": "the model profile in use ({profile}) no longer exists: leave tier out",
+  "err_no_active_profile": "no model profile is in use: leave tier out",
+  "err_tier_not_found": "the model profile in use ({profile}) has no tier {tier}; its tiers: {tiers}",
+  "err_tier_model": "Tier {tier}: {model} is not a model ID. Start with a letter or digit, then use only letters, digits and . _ - / : @ [ ].",
+  "err_tier_description": "The description of tier {tier} must be at most {max} characters on one line.",
+  "err_tier_title": "The title of tier {tier} must be at most {max} characters on one line.",
+  "tier_strong": "The main chat's model when this profile was made: design, review and hard problems.",
+  "tier_standard": "The New Agent model when this profile was made: everyday coding.",
+  "err_permission_mode": "Invalid permission mode {mode} in {where}. Modes: {modes}."
+}

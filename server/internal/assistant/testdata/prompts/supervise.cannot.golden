@@ -1,0 +1,9 @@
+<persona-envelope>{"v":1,"id":"env_3d52694ff0f4180c5f66920b0a2ba61c","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_example1"],"args":{"count":"1"}}</persona-envelope>
+📋 Supervision: 1 of the tasks you handed out need you
+(This is a supervision message from Persona, not a message from the user.)
+<persona-supervision level="triage" />
+
+1. Task “Fix the login crash” (todo_example1, signal=accepted): (Closed as cannot be done: the repository is archived)
+
+How to handle this signal:
+- `accepted`: the to-do ended. Continue any work you planned from that outcome.

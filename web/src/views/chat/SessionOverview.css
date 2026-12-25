@@ -1,0 +1,44 @@
+.session-overview {
+  order: -1;
+  max-block-size: 45%;
+  border-block-end: 1px solid var(--line);
+}
+
+/* on a phone it is a page of its own (ChatOverview.tsx) */
+@media (width < 768px) {
+  .session-overview { flex: 1; max-block-size: none; border-block-end: 0; }
+}
+
+@container session (min-width: 47.5rem) {
+  .session-workspace:has(> .session-overview) {
+    flex-direction: row;
+  }
+
+  .session-overview {
+    order: 0;
+    max-block-size: none;
+    inline-size: calc(var(--spacing) * 86);
+    border-block-end: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+
+.overview-section {
+  padding: calc(var(--spacing) * 3.5) calc(var(--spacing) * 4);
+}
+
+.overview-section + .overview-section {
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.overview-environment {
+  padding-block-start: calc(var(--spacing) * 2);
+}
+
+.overview-context-row {
+  grid-template-columns: minmax(0, 1fr) repeat(2, 4.35em);
+}
+
+.overview-context-fill + .overview-context-fill {
+  border-inline-start: 1.5px solid var(--canvas);
+}

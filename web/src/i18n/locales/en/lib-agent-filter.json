@@ -1,0 +1,13 @@
+{
+  "all": "All",
+  "filter_harness": "Harness",
+  "filter_project": "Project",
+  "filter_model": "Model",
+  "filter_machine": "Machine",
+  "filter_pinned": "Pinned",
+  "reset_filters": "Reset",
+  "role_user": "User:",
+  "role_error": "Error:",
+  "role_title": "Title:",
+  "filter": "Filter"
+}

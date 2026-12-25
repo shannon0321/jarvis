@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+// Who is on a task, as one tree: whoever checks it, by what that came to; under it the Agent that does the work, by what it runs on, and
+// under each the ones it brought in, by their names. Every fact is said once. The store is real, the hub faked, the data made up.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+});
+import { t } from "../../i18n";
+import { clock } from "../../lib/format";
+import { stateName } from "../../lib/state-labels";
+import { getState, reset, upsertSession } from "../../lib/store";
+import type { TodoSupervisionLog, TodoVerdict } from "../../lib/todo-view-wire";
+import type { Todo, TodoAgent } from "../../lib/todos";
+import type { Session } from "../../lib/types";
+import { todoView } from "../../test-support/todo-view";
+import { MissionProvider } from "./mission-context";
+import { TaskPage } from "./TaskBrief";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const agent = (id: string, patch: Partial<TodoAgent> = {}) => ({ machine_id: "box", session_id: id, linked_at: at(100), title: "", ...patch }) as TodoAgent;
+const helper = (id: string, minutes: number, patch: Partial<TodoAgent> = {}) => agent(id, { source: "spawned", via: "box/work", linked_at: at(minutes), ...patch });
+const session = (id: string, patch: Partial<Session> = {}) => ({ machine_id: "box", session_id: id, title: id, cwd: "/w", state: "working", status: "working", model: "claude-opus-5-6", updated_at: at(1), ...patch }) as Session;
+const main = { kind: "persona" as const }, lead = { kind: "run" as const, run: { machine_id: "box", session_id: "lead" } };
+const said = (kind: string, minutes: number, patch: Partial<TodoVerdict> = {}) => ({ at: at(minutes), kind, by: main, ...patch }) as TodoVerdict;
+const task = (patch: Partial<Todo> = {}): Todo => ({ id: "t", title: "Export the bills", origin: "main", created_at: at(200), updated_at: at(1), view: todoView("agent_running"), agents: [agent("work")],
+  supervision: { supervisor: "main", done_when: ["It ships"] }, supervision_log: { log: [] }, ...patch }) as Todo;
+
+let host: HTMLDivElement, root: Root;
+const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await vi.dynamicImportSettled(); }); };
+async function open(todo: Todo, sessions: Session[] = [], others: Todo[] = [], away: string[] = []) {
+  if (away.length) todo = { ...todo, agents: todo.agents!.map((a) => ({ ...a, machine_id: away[0] })) };
+  Object.assign(getState(), { assistant: { machine_id: "box", main: "main", conversations: [] }, todos: [todo, ...others], todosLoaded: true, todosSupported: true, todosError: null, conn: "online", loaded: true,
+    machines: [{ id: "box", name: "Build box", online: true }, { id: "mac", name: "MacBook", online: true }, { id: "off", name: "Far box", online: false }], sessions: Object.fromEntries(["box", "mac", "off"].map((mid) => [mid, sessions.filter((s) => s.machine_id === mid)])), interactions: [] });
+  await act(async () => root.render(<MissionProvider><TaskPage key={todo.id} id={todo.id} title="" /></MissionProvider>));
+  await settle();
+}
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
+const text = (el: Element | null | undefined, part: string) => el?.querySelector(`[data-${part}]`)?.textContent ?? "";
+const rows = (list = "task-people") => [...host.querySelectorAll<HTMLElement>(`[data-${list}] [data-agent-row]`)];
+/** Each line of the tree: how far in it stands, its mark, its name or what it runs on, and what is said under that. */
+const tree = (list?: string) => rows(list).map((el) => [el.style.getPropertyValue("--depth"), el.querySelector<HTMLElement>("[data-mark]")?.dataset.mark, text(el, "agent-name") || text(el, "agent-runs"), text(el, "agent-step")]);
+const line = () => q<HTMLButtonElement>("[data-supervisor]")!;
+const first = () => [line().querySelector<HTMLElement>("[data-verdict], [data-mark]")!.dataset.verdict ?? "turns", text(line(), "verdict-line"), text(line(), "verdict-meta")];
+const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/repositories") ? { schema_version: 1, manager: "assistant", todo_id: "t", revision: 1, repositories: [] } : {})));
+  history.replaceState(null, "", "/");
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  reset();
+  vi.unstubAllGlobals();
+});
+
+describe("the tree", () => {
+  it("says of the one that does the work what it runs on and the step it is at, never its role or that it works, and has its name in its tip", async () => {
+    const tip = () => rows()[0].title.split("\n");
+    await open(task(), [session("work", { title: "Export the bills", cwd: "/home/u/.herdr/worktrees/persona/task-todo-0123456789abcdef", repo_root: "/home/u/code/persona", branch: "task/todo_0123456789abcdef", effort: "max", activity: "Run the export tests" })]);
+    expect(tree()).toEqual([["1", "live", `Build box · persona · Opus 5.6 · ${t("lib-session-actions.effort_max")}`, "Run the export tests"]]);
+    expect(tip()).toEqual(["Export the bills", "~/code/persona", "~/.herdr/worktrees/persona/task-todo-0123456789abcdef"]);
+    expect(rows()[0].querySelector("[data-agent-mark]")!.getAttribute("data-agent-mark")).toBe("claude");
+    // what is not known is left out with its dot, and a name of its own stays in the tip
+    await open(task({ agents: [agent("plain")] }), [session("plain", { title: "Exporter", model: undefined, cwd: "/code/app", branch: "zones" })]);
+    expect([tree(), tip()]).toEqual([[["1", "live", "Build box · app", ""]], ["Exporter", "/code/app", "zones"]]);
+    // one whose row is gone has what the task kept of it
+    await open(task({ done_at: at(1), view: todoView("completed"), agents: [agent("work", { title: "Exporter", agent: "codex", cwd: "/code/app", released_at: at(1) })] }));
+    expect([tree(), rows()[0].querySelector("[data-agent-mark]")!.getAttribute("data-agent-mark")]).toEqual([[["1", "done", "Build box · app", ""]], "codex"]);
+  });
+
+  it("keeps the last step while the Agent writes, so that nothing below moves, and lets go of it once the turn is over", async () => {
+    const goes = async (patch: Partial<Session>) => { await act(async () => { upsertSession(session("work", { updated_at: new Date(Date.now() + ++later).toISOString(), ...patch })); }); await settle(); return tree()[0].slice(1); };
+    let later = 0;
+    await open(task(), [session("work")]);
+    expect(tree()[0][3]).toBe("");
+    expect(await goes({ activity: "go test" })).toEqual(["live", "Build box · w · Opus 5.6", "go test"]);
+    expect(await goes({ activity: undefined })).toEqual(["live", "Build box · w · Opus 5.6", "go test"]);
+    expect(await goes({ activity: "git push" })).toEqual(["live", "Build box · w · Opus 5.6", "git push"]);
+    expect(await goes({ state: "idle", status: "idle" })).toEqual(["agent", "Build box · w · Opus 5.6", ""]);
+  });
+
+  it("has each under whoever brought it in, by its name alone, and under that what it runs on elsewhere or on another model, then its step", async () => {
+    await open(task({ agents: [helper("tests", 30), agent("work"), helper("pictures", 50, { machine_id: "mac" }), helper("deep", 20, { via: "box/tests" })] }), [
+      session("work", { title: "Export the bills" }), session("tests", { title: "协作 2 · Tests of the server", activity: "go test" }),
+      session("pictures", { machine_id: "mac", title: "协作 1 · Every picture", state: "idle", status: "idle", model: "glm-4.6", cwd: "/w" }), session("deep", { title: "协作 3", cwd: "/v" })]);
+    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · GLM.4\.6$/i)],
+      ["2", "live", "Tests of the server", "go test"], ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v"]]);
+    expect(rows()[2].title.split("\n")).toEqual(["Tests of the server", "Build box · w · Opus 5.6", "/w"]);
+  });
+
+  it("tells several that do the work apart by their names, each with its part and all it runs on", async () => {
+    await open(task({ agents: [agent("a", { assignment: { title: "Server side" } }), agent("b", { assignment: { title: "Web side", state: "done" } })] }), [session("a", { title: "Server side" }), session("b", { title: "Pages" })]);
+    expect(tree()).toEqual([["1", "live", "Server side", "Build box · w · Opus 5.6"], ["1", "done", "Pages", `Web side · Build box · w · Opus 5.6 · ${t("cockpit.turn_handed_in")}`]]);
+  });
+
+  it("folds those that are through with it, the last first, each with its time alone, and brings a helper in under nobody that left", async () => {
+    await open(task({ agents: [agent("work"), helper("old", 90, { title: "First walk", released_at: at(40) }), helper("bare", 80, { released_at: at(20) }), helper("orphan", 60, { via: "box/old", title: "Still here" })] }),
+      [session("work"), session("orphan", { title: "协作 3 · Still here", state: "idle", status: "idle" })]);
+    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["1", "agent", "Still here", ""]]);
+    const fold = q("[data-team-ended]")!;
+    expect([fold.textContent, fold.getAttribute("aria-expanded"), tree("task-ended")]).toEqual([t("todos.workers_closed", { count: 2 }), "false", []]);
+    await click(fold);
+    expect(rows("task-ended").map((el) => [text(el, "agent-name"), text(el, "agent-step"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), "", clock(at(20))], ["First walk", "", clock(at(40))]]);
+  });
+
+  it("says when it handed in, that it is out of reach, and why one did not start", async () => {
+    const [handed, reach] = [t("cockpit.turn_handed_in"), stateName("offline")];
+    await open(task({ supervision: { supervisor: "main", state: "pending_review", pending_since: at(7) } }), [session("work", { state: "idle", status: "idle" })]);
+    expect(tree()[0].slice(1)).toEqual(["done", "Build box · w · Opus 5.6", `${handed} · ${clock(at(7))}`]);
+    await open(task({ agents: [agent("work"), helper("no", 10, { start_error: "No such launcher" })] }), [session("work", { state: "offline", status: "offline" })]);
+    expect(tree()).toEqual([["1", "quiet", "Build box · w · Opus 5.6", reach], ["2", "failed", t("cockpit.role_collaborator_n", { number: 1 }), "No such launcher"]]);
+    // its computer is, whatever it did last
+    await open(task(), [session("work", { machine_id: "off", activity: "go test" })], [], ["off"]);
+    expect(tree()[0].slice(1)).toEqual(["quiet", "Far box · w · Opus 5.6", t("sidebar.offline")]);
+  });
+
+  it("shows one that writes at work, whoever's move it is", async () => {
+    await open(task({ supervision: { supervisor: "main", state: "parked", parked: { reason: "Approval", until: at(-60), waiting_on: "external_event" } } as Todo["supervision"], view: todoView("parked") }), [session("work", { activity: "Reading" })]);
+    expect([tree()[0].slice(1), host.querySelectorAll("[data-spinner]").length]).toEqual([["live", "Build box · w · Opus 5.6", "Reading"], 1]);
+  });
+
+  it("has no line for a supervisor where nobody checks, and none over a goal its parts tell of", async () => {
+    await open(task({ supervision: undefined, supervision_log: undefined }), [session("work")]);
+    expect([line(), tree()[0][0]]).toEqual([null, "0"]);
+    const part = task({ id: "part", title: "Its part", part_of: "t", supervision_log: undefined });
+    await open(task({ agents: [] }), [session("work")], [part]);
+    expect(q("[data-task-team]")).toBeNull();
+    // until something was concluded of the whole
+    await open(task({ agents: [], supervision_log: { verdict: said("rework", 9, { round: 1, says: "It is too big" }), log: [] } }), [session("work")], [part]);
+    expect(first()[0]).toBe("rework");
+  });
+});
+
+it("turns one mark of the two: whoever checks it while it is theirs, whoever does it while that goes on, though it is looked at meanwhile", async () => {
+  const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-supervisor], [data-agent-row]")!; return row.dataset.supervisor ?? row.dataset.agentRow; });
+  const looked = (state: "" | "pending_review") => ({ supervisor: "main", state, run_started_at: at(1) }) as Todo["supervision"];
+  await open(task({ supervision: looked("") }), [session("work")]);
+  expect([turning(), first()]).toEqual([["box/work"], ["none", "", [t("todos.verdict_by_main"), t("todos.verdict_now")].join(" · ")]]);
+  await open(task({ supervision: looked("pending_review") }), [session("work")]);
+  expect(turning()).toEqual(["main"]);
+});
+
+describe("its first line", () => {
+  const word = (key: string, says?: string, vars = {}) => says ? t("todos.verdict_line", { word: t(key, vars), says }) : t(key, vars);
+  const from = (minutes: number, ...more: string[]) => [t("todos.verdict_by_main"), clock(at(minutes)), ...more].join(" · ");
+  const lines: [string, Partial<Todo>, TodoSupervisionLog | undefined, [string, string, string]][] = [
+    ["nothing concluded yet: whose it is to look, and when they do", { supervision: { supervisor: "main", next_check_at: at(-30) } }, { log: [] }, ["none", "", [t("todos.verdict_by_main"), t("todos.verdict_next", { time: clock(at(-30)) })].join(" · ")]],
+    ["the manager is of before and says nothing", {}, undefined, ["none", "", t("todos.verdict_by_main")]],
+    ["it is being looked at", { supervision: { supervisor: "main", state: "pending_review", run_started_at: at(1) } }, { log: [] }, ["turns", t("todos.verdict_handed_in"), [t("todos.verdict_by_main"), t("todos.verdict_now")].join(" · ")]],
+    ["handed in", { supervision: { supervisor: "main", state: "pending_review" } }, { log: [] }, ["handed_in", t("todos.verdict_handed_in"), t("todos.verdict_by_main")]],
+    ["sent back, and looked at again since", { supervision: { supervisor: "main", state: "rework", round: 2 } }, { verdict: said("rework", 60, { round: 2, says: "No picture at 390" }), log: [said("heartbeat", 5), said("rework", 60)] },
+      ["rework", word("chat-supervisionreport.sent_back_round", "No picture at 390", { round: 2 }), from(60, t("todos.verdict_again", { time: clock(at(5)) }))]],
+    ["told something", {}, { verdict: said("steer", 8, { says: "First the header", to: { machine_id: "box", session_id: "work" } }), log: [] }, ["steer", "First the header", from(8)]],
+    ["checked, and with Main", { supervision: { supervisor: "main", state: "ready_for_main_closeout" } }, { verdict: said("verified", 3), log: [] }, ["verified", t("todos.verdict_closeout"), from(3)]],
+    ["called off, which its name says", { done_at: at(1), cancelled_at: at(1), done_by: "cancelled", view: todoView("canceled") }, { verdict: said("closed", 1, { says: "Another task did it" }), log: [] }, ["closed", "Another task did it", from(1)]],
+    ["accepted", { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "main", state: "accepted" } }, { verdict: said("verified", 1, { final: true }), log: [] }, ["verified", t("todos.verdict_accepted"), from(1)]],
+  ];
+  it.each(lines)("%s", async (_, patch, log, want) => {
+    await open(task({ ...patch, supervision_log: log }), [session("work")]);
+    expect(first()).toEqual(want);
+  });
+
+  it("says what a wait is for, once, with the way there", async () => {
+    const gate = { label: "Approval", summary: "Approve the index", actor: "Platform", link: "https://example.com/change/12", until: at(-90) };
+    await open(task({ view: todoView("parked", { gate, since: at(30) }), supervision: { supervisor: "main", state: "parked", parked: { ...gate, reason: gate.summary, waiting_on: "external_event", count: 1 } } as unknown as Todo["supervision"],
+      supervision_log: { verdict: said("waiting", 30, { says: gate.summary, on: gate.actor, link: gate.link, until: gate.until }), log: [] } }));
+    expect(first().slice(0, 2)).toEqual(["waiting", word("todos.verdict_waiting", t("todos.verdict_held", { what: gate.summary, who: gate.actor }))]);
+    expect(q<HTMLAnchorElement>("[data-task-team] a")!.href).toBe(gate.link);
+    expect([q("[data-task-evidence]"), host.textContent!.split(gate.summary).length - 1]).toEqual([null, 1]);
+  });
+
+  it("is a supervisor Agent's where one has it, and says so of what Main ruled over its head", async () => {
+    const watched = { agents: [agent("work"), agent("lead", { source: "leader" })], supervision: { supervisor: "box/lead", state: "rework", round: 1 } } as Partial<Todo>, team = [session("work"), session("lead", { state: "idle", status: "idle" })];
+    await open(task({ ...watched, supervision_log: { verdict: said("rework", 30, { by: lead, round: 1 }), log: [] } }), team);
+    expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_agent"), clock(at(30))].join(" · ")]);
+    await open(task({ ...watched, supervision_log: { verdict: said("rework", 30, { round: 1 }), log: [] } }), team);
+    expect(first()[2]).toBe([t("todos.verdict_by_agent"), t("todos.verdict_main_at", { time: clock(at(30)) })].join(" · "));
+  });
+});

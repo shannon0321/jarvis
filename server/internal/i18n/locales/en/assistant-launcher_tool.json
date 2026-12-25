@@ -1,0 +1,22 @@
+{
+  "reference": "Enter a secret reference below; the provider extension that claims it supplies the key.",
+  "field_reference": "Secret reference",
+  "field_header": "Value of request header {name}",
+  "field_env": "Value of environment variable {name}",
+  "field_machine_key": "API key for computer {machine}",
+  "field_machine_reference": "Secret reference for computer {machine}",
+  "headers": "Request headers {names}: enter each value below.",
+  "headers_clear": "Every request header is removed.",
+  "env": "Environment variables {names}: enter each value below.",
+  "env_clear": "Every extra environment variable is removed.",
+  "machine_keys": "Own keys of computers {machines}: enter each one below.",
+  "machine_keys_clear": "Computers {machines} use the provider's key again.",
+  "import_new": "Import the shell alias {alias} of computer {machine} as the new provider {name} ({url}, model {model}).",
+  "import_existing": "Import the shell alias {alias} of computer {machine} into the saved provider {name} ({url}) and add its models.",
+  "import_key": "The key is read from the alias on that computer.",
+  "import_no_key": "The alias sets no key; add one afterwards.",
+  "import_hide": "Persona then hides the alias in its pickers; it can be shown again later.",
+  "proxy": "Requests go through the proxy {proxy}.",
+  "proxy_clear": "Requests no longer go through a proxy.",
+  "no_proxy": "Hosts that bypass the proxy: {hosts}."
+}

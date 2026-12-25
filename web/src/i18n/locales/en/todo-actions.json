@@ -1,0 +1,8 @@
+{
+  "unassigned": "Unassigned",
+  "owner_answer": "Your answer is required",
+  "read_only": "This device can only view this to-do.",
+  "no_action": "There is no current action to take here.",
+  "recorded": "Answer recorded. Delivery to the original session is pending confirmation.",
+  "delivered": "Answer recorded and delivered to the original session."
+}

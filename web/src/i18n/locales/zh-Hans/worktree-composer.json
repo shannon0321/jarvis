@@ -1,0 +1,23 @@
+{
+  "create": "创建工作树",
+  "check_result": "检查结果",
+  "done": "完成",
+  "open": "打开工作树",
+  "machine": "电脑",
+  "current_machine": "所选电脑",
+  "project": "项目",
+  "git_source": "Git 来源工作区",
+  "generated": "自动生成名称",
+  "start_agent": "在此工作树启动 Agent",
+  "created_help": "工作树已就绪。可选择在此已有检出中启动 Agent。",
+  "create_another": "再创建一个工作树",
+  "naming": "命名方式",
+  "manual": "指定分支和路径",
+  "pending": "创建仍在进行。可关闭对话框，稍后检查同一个请求。",
+  "unsupported": "此引擎不支持某项已选选项。请检查后再创建。",
+  "storage_failed": "无法在浏览器中保存创建请求。请释放浏览器存储后重试。",
+  "recovery_failed": "无法安全恢复之前的请求。请保留此浏览器会话，检查结果后再创建。",
+  "not_ready": "请等仓库选项加载完再创建。",
+  "offline": "此电脑已离线。请连接后再创建。",
+  "retry": "重试"
+}

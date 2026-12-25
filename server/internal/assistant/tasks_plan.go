@@ -1,0 +1,384 @@
+package assistant
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
+	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
+	probes "github.com/shannon0321/jarvis/server/internal/assistant/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// ---- the assistant's task_plan tool ----
+
+// planTaskOf is a task as task_plan's arguments have it (planwire), as the plan keeps it. Its todo_id is the todo to
+// run on (PlanTask.ReuseTodo); the plan's own todo_id, the todo a started task became, is the hub's to set.
+func planTaskOf(w planwire.Task) PlanTask {
+	t := PlanTask{Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, DoneWhen: w.DoneWhen,
+		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
+		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
+		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
+		Workers: slices.Clone(w.Workers)}
+	if len(t.Workers) > 0 { // the first worker is the task's own Agent: where it runs is where the task runs
+		first := t.Workers[0]
+		t.Machine, t.Cwd, t.Tier = cmp.Or(strings.TrimSpace(first.Machine), t.Machine), cmp.Or(strings.TrimSpace(first.Cwd), t.Cwd), cmp.Or(strings.TrimSpace(first.Tier), t.Tier)
+	}
+	return t
+}
+
+// toolTaskPlanFrom is task_plan from the conversation sessionID running on machine (where its attachments are).
+func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID string, args json.RawMessage) (proto.ToolResult, error) {
+	ctx = s.withTurn(ctx, sessionID)
+	wire, partOf, problems := plandecode.Decode(args, prompts.Tool("task_plan").InputSchema, s.briefsOptional)
+	if wire == nil {
+		return proto.ToolResult{}, planwire.Rejected(problems)
+	}
+	tasks := make([]PlanTask, len(wire))
+	for i, w := range wire {
+		t := planTaskOf(w)
+		problems = appendTaskError(problems, i, conditions.ValidateResources(t.Resources))
+		if w.RelatedTo != nil {
+			if s.isMain(ctx, sessionID) {
+				t.RelatedTo = w.RelatedTo
+			} else {
+				problems = appendTaskError(problems, i, errRelatedMain)
+			}
+		}
+		paths, err := s.turnAttachments(ctx, machine, sessionID, w.Attachments)
+		problems = appendTaskError(problems, i, err)
+		t.Attachments = paths
+		tasks[i] = t
+	}
+	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, problems...)
+}
+
+// planTasks plans tasks as sessionID's task_plan (machine is where its attachments are): what toolTaskPlanFrom does once the
+// call is decoded into tasks, and the way for the hub's own code to plan tasks that carry what no tool call may say.
+func (s *Service) planTasks(ctx context.Context, machine, sessionID string, tasks []PlanTask, problems ...error) (proto.ToolResult, error) {
+	return s.planTasksWithParent(ctx, machine, sessionID, tasks, nil, problems...)
+}
+
+func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID string, tasks []PlanTask, partOf *planwire.Parent, problems ...error) (proto.ToolResult, error) {
+	ctx = s.withTurn(ctx, sessionID) // a plan's own call carries its turn already; the hub's starts may not
+	if len(tasks) == 0 {
+		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("tasks is empty"))
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return proto.ToolResult{}, fmt.Errorf("todos are unavailable: %v", err)
+	}
+	slots := make([]string, len(tasks))
+	for i := range tasks {
+		t := &tasks[i]
+		t.BackendStartDigest = ""
+		t.WorkspaceError, t.Unenforced = nil, nil
+		if t.CheckIn != "" {
+			if _, err := parseParkUntil(t.CheckIn, time.Now()); err != nil {
+				problems = appendTaskError(problems, i, fmt.Errorf("check_in: %w", err))
+			}
+		}
+		t.TodoID, t.Error, t.ErrorCode, t.ErrorArgs, t.RetryWith = "", "", "", nil, nil
+		slots[i] = "todo_" + randomHex(8)
+		t.WorkspaceResolved, t.ReservedTodoID, t.WorkspaceInferred = nil, slots[i], false
+		t.RequestGate, t.Queue = "", nil
+		t.CloseTabOnAccept, t.TerminalTarget, t.TerminalCleanup = false, taskTerminalTarget{}, ""
+		t.TerminalAuthorized = false
+		// Reroute is hub-owned: drop any reroute a plan arrives with, so healthyPlace seeds it only from a real health
+		// detour and its first-detour guard keeps the true original machine (#2271).
+		t.Reroute = nil
+		t.Title, t.Prompt, t.Cwd = strings.TrimSpace(t.Title), strings.TrimSpace(t.Prompt), strings.TrimSpace(t.Cwd)
+		t.Model, t.Tier, t.Effort = strings.TrimSpace(t.Model), strings.TrimSpace(t.Tier), strings.TrimSpace(t.Effort)
+		problems = appendTaskError(problems, i, t.checkRole())
+		problems = appendTaskError(problems, i, t.checkWorkers())
+		problems = appendTaskError(problems, i, t.normalizeMachinePolicy())
+		problems = appendTaskError(problems, i, refused(proto.WorkErrorTooLong, criteria.TooLong("done_when", t.DoneWhen))) // refused, never clipped
+		t.DoneWhen = cleanDoneWhen(t.DoneWhen)
+		t.Brief = nil
+		t.EstimateSource, t.EstimateEvidence, t.EstimateCalibration = "", nil, true
+		if !s.briefsOptional && len(t.DoneWhen) == 0 {
+			problems = appendTaskError(problems, i, briefRequired())
+		}
+		if t.Cwd == "" && t.Machine != "" && !t.backendWorkspace() && !s.canInferContainerWorkspace(ctx, *t) {
+			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required unless a container workspace can be inferred")))
+		}
+		if t.Model != "" && !proto.ValidModelID(t.Model) {
+			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("model %q is not a model id: %s", t.Model, proto.ModelIDRule)))
+		}
+	}
+	reused := map[string]bool{}
+	unconfirmed := map[string]bool{}
+	for i := range tasks {
+		t := &tasks[i]
+		if t.ReuseTodo == "" {
+			continue
+		}
+		id := t.ReuseTodo
+		reuse, err := s.reusableTodo(ctx, sessionID, id, t.Role, false)
+		if reused[id] {
+			err = fmt.Errorf("todo_id %s is already the todo of another task in this plan", id)
+		}
+		reused[id] = true
+		if err != nil {
+			problems = appendTaskError(problems, i, err)
+			t.ReuseTodo = "" // do not read rejected targets' links or use their workspace
+			continue
+		}
+		slots[i], t.ReservedTodoID = id, id
+		unconfirmed[id] = reuse.unconfirmed
+	}
+	problems = append(problems, s.supersedeProblems(ctx, sessionID, tasks)...)
+	for i := range tasks {
+		ids, err := s.resolveRelated(slots[i], tasks[i].RelatedTo, slots)
+		problems = appendTaskError(problems, i, err)
+		tasks[i].RelatedTo = ids
+	}
+	parent, err := s.planParent(ctx, sessionID, tasks, partOf)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	_, linkErrors := s.planPieces(ctx, tasks, slots, parent)
+	problems = append(problems, linkErrors...)
+	var batch probes.Batch
+	for i := range tasks {
+		t := &tasks[i]
+		ctx := batch.Context(ctx, probes.Scope{Launcher: t.Launcher, Model: t.Model, Tier: t.Tier, Permission: t.Permission, Directory: t.Cwd, Role: t.Role})
+		t.RequestGate = s.planRequestGate(*t)
+		if t.Machine == "" {
+			continue // the schema already reported a missing computer
+		}
+		var err error
+		if t.Project, err = s.todoProject(ctx, ""); err != nil {
+			problems = appendTaskError(problems, i, err)
+			continue
+		}
+		if !s.placeTask(ctx, t) {
+			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorComputer, fmt.Errorf("unknown machine %q (machines: %s)", t.Machine, s.machineIDs(ctx))))
+			continue
+		}
+		m, _ := s.machineByName(ctx, t.Machine)
+		if err := s.nameTaskLauncher(ctx, sessionID, m, t); err != nil {
+			problems = appendTaskError(problems, i, err)
+			continue
+		}
+		problems = append(problems, s.workerPlacementProblems(ctx, i, *t)...)
+		if assistantWorkspace(m, t.Cwd) {
+			problems = appendTaskError(problems, i, i18n.Err("rpc-errors.agent_assistant_workspace"))
+			continue
+		}
+		// Validate the tier now without pinning its model: it is resolved again at dispatch.
+		preview := *t
+		if err := s.applyTaskTier(ctx, &preview); err != nil {
+			problems = appendTaskError(problems, i, err)
+			continue
+		}
+		s.healthyPlace(ctx, &preview) // health follows the resolved launcher
+		t.Machine, t.Cwd, t.Why = preview.Machine, preview.Cwd, preview.Why
+		t.Reroute = preview.Reroute
+		// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
+		// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
+		if m, ok := s.machineByName(ctx, t.Machine); ok {
+			own := t.launchPick()
+			fit, configuredMode, err := s.fitPlanTask(ctx, t)
+			if err == nil {
+				err = s.taskModelRefusal(ctx, m.ID, s.startLauncher(ctx, cmp.Or(t.Launcher, preview.Launcher)), own.model, own.launcher != "")
+			}
+			if err != nil {
+				problems = appendTaskError(problems, i, err)
+				continue
+			}
+			switch s.holdTask(ctx, m.ID, t); {
+			case t.Permission == "" && configuredMode != "" && fit.supportsPermissionMode(configuredMode):
+				t.Permission = configuredMode
+			case fit.allowAllOver(t.Permission):
+				t.Permission = "bypassPermissions"
+			}
+		}
+		// Unset: settled on the computer it lands on, so the card shows what will run (tasks_permission.go).
+		if t.Permission == "" {
+			t.Permission = proto.ModeBypass
+		}
+		if err := s.resolveTaskWorkspace(ctx, t); err != nil {
+			problems = appendTaskError(problems, i, err)
+			continue
+		}
+		s.resolveTaskRepo(ctx, t) // the kind planStartsAtOnce looks up
+		problems = appendTaskError(problems, i, s.effectGate().Admit(ctx, effectgate.Task{Machine: t.Machine, Cwd: t.Cwd, Phase: t.Phase, Effects: t.Effects,
+			Gated: t.RequestGate != "", After: t.After, Accepted: t.Phase == effectgate.PhaseEffect && len(s.unaccepted(ctx, t.After, true)) == 0}))
+	}
+	if err := planwire.Rejected(problems); err != nil {
+		return proto.ToolResult{}, err
+	}
+	now := time.Now().UTC()
+	p := &TaskPlan{ID: "plan_" + randomHex(6), Conversation: sessionID, Tasks: tasks, State: planStarted, CreatedAt: now, UpdatedAt: now}
+	if err := s.hookPlan(ctx, machine, p); err != nil {
+		return proto.ToolResult{}, err
+	}
+	routine := s.conversationRoutine(ctx, machine, sessionID)
+	for i := range p.Tasks {
+		t := &p.Tasks[i]
+		t.Schedule = routine
+		t.Mentioned, t.AttachFrom = s.mentionedAttachments(ctx, machine, sessionID, t.Prompt, t.Attachments), ""
+		if len(t.Attachments)+len(t.Mentioned) > 0 {
+			t.AttachFrom = machine
+		}
+	}
+	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
+		return proto.ToolResult{}, err
+	}
+	dups := s.planDuplicates(ctx, p.Tasks, parent.first) // before the plan's own todos exist
+	started, err := s.dispatchPlan(ctx, p, parent)
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	receipt := prompts.PlanReceipt{Plan: started.ID, Duplicates: dups, Parents: s.planParents(ctx, sessionID, started.Tasks)}
+	dispatch := proto.WorkReceipt{V: 1, Tool: "task_plan", PlanID: started.ID, Count: len(started.Tasks)}
+	for _, t := range started.Tasks {
+		row := prompts.PlanReceiptTask{
+			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID]}
+		if t.TodoID != "" && t.Error == "" {
+			dispatch.TodoIDs = append(dispatch.TodoIDs, t.TodoID)
+		}
+		if t.Queue != nil && t.Queue.Key == requestGateKey {
+			row.WaitingOn = t.Queue.Blockers
+		}
+		if t.Queue != nil && t.Queue.Key == workspaceQueueKey {
+			row.Queued = t.Queue.Reason
+			if t.Queue.Workspace != nil {
+				row.Queued = workspaceQueueReason(i18n.En, *t.Queue.Workspace, t.Queue.Blockers)
+			}
+		}
+		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && todo.Supervision != nil {
+			receipt.Supervisor = todo.Supervision.Supervisor
+		}
+		receipt.Tasks = append(receipt.Tasks, row)
+	}
+	switch receipt.Supervisor {
+	case "":
+	case sessionID:
+		receipt.Supervisor = "self"
+	case s.settings(ctx).Main:
+		receipt.Supervisor = "main"
+	}
+	return toolreg.WorkResult(prompts.RenderPlanReceipt(receipt), dispatch, nil)
+}
+
+// checkWorkers checks the Agents a task is planned for (workers): their number, each one's role and part, and the criteria
+// each answers for, which it keeps as the task's own texts. A task with workers is a new to-do of its own.
+func (t *PlanTask) checkWorkers() error {
+	if len(t.Workers) == 0 {
+		return nil
+	}
+	if err := membership.CheckTeam(len(t.Workers)); err != nil {
+		return err
+	}
+	if t.ReuseTodo != "" {
+		return errors.New("workers make a new to-do; omit todo_id, or send each Agent to that to-do with agent_send (task.todo_id)")
+	}
+	criteria := cleanDoneWhen(t.DoneWhen)
+	seen := map[string]bool{}
+	for j := range t.Workers {
+		w := &t.Workers[j]
+		w.Title, w.Prompt = strings.TrimSpace(w.Title), strings.TrimSpace(w.Prompt)
+		w.Machine, w.Cwd, w.Tier = strings.TrimSpace(w.Machine), strings.TrimSpace(w.Cwd), strings.TrimSpace(w.Tier)
+		a, err := membership.NewAssignment(w.Title, w.DoneWhen, 0, criteria)
+		switch {
+		case err != nil:
+			return fmt.Errorf("worker %d: %w", j+1, err)
+		case w.Prompt == "":
+			return fmt.Errorf("worker %d: prompt is its part of the work and cannot be blank", j+1)
+		case seen[a.Title]:
+			return fmt.Errorf("worker %d: role %q is another worker's too; give each its own", j+1, a.Title)
+		}
+		seen[a.Title] = true
+		w.Title, w.DoneWhen = a.Title, a.Criteria
+	}
+	return nil
+}
+
+// planWorkerTask is the start of worker w of task t, the task's other Agents than its own: the task as it was planned, on w's
+// computer, directory and tier, run in that directory as it is (its workspace, leases and queue are the task's own start's),
+// outside the plan (nothing it does is written back to the task).
+func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
+	d := t
+	if own := t.callerPick; own != nil { // as it was planned: what its own Agent's start filled in from its tier is that one's
+		d.Launcher, d.Model, d.Effort, d.Speed, d.Tier = own.launcher, own.model, own.effort, own.speed, own.tier
+	}
+	ownTier := w.Tier != "" && w.Tier != d.Tier
+	d.Machine, d.Cwd, d.Tier = cmp.Or(w.Machine, t.Machine), cmp.Or(w.Cwd, t.Cwd), cmp.Or(w.Tier, d.Tier)
+	if d.Machine != t.Machine || ownTier { // a mode fitted to the task's computer is its own
+		d.Permission = ""
+	}
+	if d.Launcher != "" && (ownTier || t.defaulted && d.Machine != t.Machine) { // and so is a launcher, with its model
+		d.Launcher, d.Model = "", ""
+	}
+	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred, d.WorkspaceError = &TaskWorkspace{Mode: workspaceNone}, nil, false, nil
+	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
+	d.ReservedTodoID, d.ReuseTodo, d.Supersedes, d.RelatedTo = "", "", "", nil
+	d.Error, d.ErrorCode, d.ErrorArgs, d.RetryWith, d.Start = "", "", nil, nil, nil
+	d.CloseTabOnAccept, d.TerminalTarget, d.TerminalCleanup, d.TerminalAuthorized = false, taskTerminalTarget{}, "", false
+	d.Workers, d.member, d.planID, d.planIndex = nil, &w, "", 0
+	d.callerPick, d.startFilled, d.startNamed, d.startedAgent, d.preparedSession, d.admissionRelease = nil, startFill{}, startNamed{}, "", nil, nil
+	return d
+}
+
+// workerPlacementProblems checks where the other workers of task i run, as the task itself was checked.
+func (s *Service) workerPlacementProblems(ctx context.Context, i int, t PlanTask) []error {
+	var problems []error
+	for j, w := range t.Workers {
+		if j == 0 {
+			continue // the task's own Agent: checked as the task
+		}
+		d := planWorkerTask(t, w)
+		var err error
+		if !s.placeTask(ctx, &d) {
+			err = proto.RefuseWork(proto.WorkErrorComputer, fmt.Errorf("unknown machine %q (machines: %s)", d.Machine, s.machineIDs(ctx)))
+		} else if d.Cwd == "" {
+			err = proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required"))
+		} else if m, known := s.machineByName(ctx, d.Machine); known && assistantWorkspace(m, d.Cwd) {
+			err = i18n.Err("rpc-errors.agent_assistant_workspace")
+		} else {
+			err = s.applyTaskTier(ctx, &d)
+		}
+		if err != nil {
+			problems = appendTaskError(problems, i, fmt.Errorf("worker %d: %w", j+1, err))
+		}
+	}
+	return problems
+}
+
+// checkRole accepts the default worker role and the explicit spelling used by older callers.
+func (t *PlanTask) checkRole() (err error) {
+	t.Role, err = tasks.WorkerRole(t.Role)
+	return err
+}
+
+// refused gives each problem of err (one, or a joined list) the refusal code, so each is still reported on a line of its own.
+func refused(code string, err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var each []error
+		for _, child := range joined.Unwrap() {
+			each = append(each, proto.RefuseWork(code, child))
+		}
+		return errors.Join(each...)
+	}
+	return proto.RefuseWork(code, err)
+}
+
+func appendTaskError(problems []error, i int, err error) []error {
+	return tasks.AppendPlanProblem(problems, i, err)
+}

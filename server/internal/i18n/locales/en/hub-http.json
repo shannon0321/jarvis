@@ -1,0 +1,6 @@
+{
+  "watch_only": "This device can only watch, not take over",
+  "sessions_not_listed": "This computer’s conversations haven’t come in yet. Try again in a moment.",
+  "item_page_changed": "The conversation changed while it was being read. Try again.",
+  "item_page_part_invalid": "Could not read this part of the conversation. Reload the page and try again."
+}

@@ -1,0 +1,4 @@
+<persona-decision />
+odc_0123456789ab: approve
+odc_ba9876543210: reject
+Owner resolved: call decision_get, act, then decision_complete.

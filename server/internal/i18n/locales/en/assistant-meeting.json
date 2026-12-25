@@ -1,0 +1,12 @@
+{
+  "bad_ask_id": "id must be a UUID.",
+  "too_many_images": "At most {max} images.",
+  "image_too_large": "Each image is at most {size}.",
+  "bad_photo_mime": "mime must be image/jpeg or image/png.",
+  "bad_photo_data": "data must be a base64 JPEG or PNG image of the type mime names.",
+  "photo_too_wide": "A photo is at most {max} pixels on its long side.",
+  "photo_id_reused": "This id was already used for another photo.",
+  "bad_transcription_mode": "meeting_transcription_default must be device or hub.",
+  "bad_glossary": "meeting_glossary must be a list of up to 200 terms, each at most 40 characters.",
+  "bad_transcription_extension": "Choose an installed transcription contribution as extension-id/contribution-id, or leave it empty for the built-in service."
+}

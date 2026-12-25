@@ -1,0 +1,13 @@
+{
+  "all": "全部",
+  "filter_harness": "Agent 类型",
+  "filter_project": "项目",
+  "filter_model": "模型",
+  "filter_machine": "机器",
+  "filter_pinned": "已置顶",
+  "reset_filters": "重置",
+  "role_user": "用户：",
+  "role_error": "报错：",
+  "role_title": "标题：",
+  "filter": "筛选"
+}

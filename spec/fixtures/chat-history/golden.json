@@ -1,0 +1,12 @@
+{
+  "frozen": 32768,
+  "rounds": 40,
+  "pageTurns": 6,
+  "owners": ["Describe the pattern.", "Explain decision_resumed and rov_abc.", "Review the sketch."],
+  "checkpoint": "rov_abc",
+  "upload": "/uploads/sketch.png",
+  "shot": { "file": "/tmp/shots/左侧栏-深色.png", "call": "4@shot#tool0", "result": "5@shot#0", "picture": "5@shot#media0" },
+  "delivery": "input-sketch",
+  "history": "logical:example",
+  "reconnects": [true, false, false, true]
+}

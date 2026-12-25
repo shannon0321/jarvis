@@ -1,0 +1,420 @@
+package assistant
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
+	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+const requestGateKey = supervision.RequestGateKey
+
+func (t PlanTask) prerequisiteGated() bool { return t.RequestGate != "" || len(t.After) != 0 }
+
+var errRequestGateRoot = errors.New("require_accepted_after can only be enabled on a request's root to-do")
+
+// planRequestGate finds the request for a task's existing or proposed edges, including deleted enforced roots.
+func (s *Service) planRequestGate(task PlanTask) string {
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	var root string
+	var after []string
+	if todo := todoRead.Item(firstNonEmpty(task.TodoID, task.ReuseTodo)); todo != nil {
+		if len(todo.After) != 0 && todoRead.HasRequestGate(todo.PartOf) {
+			return todo.PartOf
+		}
+		root, after = todo.PartOf, todo.After
+	}
+	if task.PartOf != "" {
+		root = task.PartOf
+	}
+	if len(task.After) != 0 {
+		after = task.After
+	}
+	if len(after) != 0 && todoRead.HasRequestGate(root) {
+		return root
+	}
+	return ""
+}
+
+func (s *Service) hasRequestGate(rootID string) bool {
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	return todoRead.HasRequestGate(rootID)
+}
+
+// requestBlockers reads the live links and the plan prerequisites retained for review.
+func (s *Service) requestBlockers(ctx context.Context, task PlanTask) []string {
+	todoRead := s.todos.Read()
+	parent, piece := todoRead.Item(task.RequestGate), todoRead.Item(task.TodoID)
+	if piece == nil || task.RequestGate != "" && (parent == nil || parent.Cancelled() || parent.PartOf != "") {
+		todoRead.Close()
+		return []string{firstNonEmpty(task.RequestGate, task.TodoID)}
+	}
+	gated := todoRead.HasRequestGate(piece.PartOf)
+	after := task.prerequisites(piece.After, gated)
+	todoRead.Close()
+	return s.unaccepted(ctx, s.standIns(task.TodoID, after), task.requiresPrerequisiteReview(gated))
+}
+
+func (t PlanTask) requiresPrerequisiteReview(gated bool) bool {
+	return t.RequestGate != "" || gated || t.Phase == effectgate.PhaseEffect
+}
+
+func (t PlanTask) prerequisites(after []string, gated bool) []string {
+	if t.TodoID == "" || t.requiresPrerequisiteReview(gated) {
+		// Removing an approved dependency cannot waive its review.
+		return slices.Concat(t.After, after)
+	}
+	return after
+}
+
+func pendingTodoStart(t Todo) bool {
+	return t.DoneAt == nil && t.StartError == "" && !t.Cancelled() &&
+		!slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && !isTodoSupervisorRow(t, a) })
+}
+
+// prerequisiteTask resolves the same durable binding for the graph and views.
+// A task without a plan still has its stored prerequisites.
+func (s *Service) prerequisiteTask(ctx context.Context, todo Todo, history func(context.Context) ([]*TaskPlan, error)) (PlanTask, bool, error) {
+	if todo.PlanID != "" || todo.Supervision != nil || todo.Origin != "" && len(todo.After) != 0 {
+		plan, i, err := s.currentPlanAssignmentIn(ctx, todo, history)
+		switch {
+		case err == nil && plan.State == planStarted:
+			return plan.Tasks[i], true, nil
+		case err != nil && !errors.Is(err, errTaskNotInPlan) && !errors.Is(err, errTaskPlanHistory):
+			return PlanTask{}, false, err
+		}
+	}
+	task := PlanTask{TodoID: todo.ID}
+	if len(todo.After) > 0 && s.hasRequestGate(todo.PartOf) {
+		task.RequestGate = todo.PartOf
+	}
+	return task, false, nil
+}
+
+// standIns returns each prerequisite after following recorded replacements.
+func (s *Service) standIns(id string, ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, dep := range ids {
+		if dep = s.resolvePrerequisite(dep); dep != id {
+			out = append(out, dep)
+		}
+	}
+	return cleanIDs(out)
+}
+
+func (s *Service) resolvePrerequisite(dep string) string {
+	for range 16 { // bound malformed chains from old ledgers
+		t, ok := s.todoNow(dep)
+		if !ok || t.DoneBy != db.DoneBySuperseded {
+			break
+		}
+		next := s.successorOf(dep)
+		if next == "" {
+			break
+		}
+		dep = next
+	}
+	return dep
+}
+
+// unaccepted checks live completion, including all subtasks of a parent.
+func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool) []string {
+	if len(after) == 0 {
+		return nil
+	}
+	todoRead := s.todos.Read()
+	type ownerCheck struct {
+		dep     Todo
+		blocker string
+	}
+	children := map[string][]*Todo{}
+	for _, t := range todoRead.Entries() {
+		if t.PartOf != "" && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
+			children[t.PartOf] = append(children[t.PartOf], t)
+		}
+	}
+	var blockers []string
+	var ownerChecks []ownerCheck
+	accepted := func(dep *Todo, blocker string) bool {
+		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+			return false
+		}
+		if reviewed {
+			if dep.ReviewState() != reviewAccepted || dep.Supervision.LastReview() == nil ||
+				dep.Supervision.LastReview().Verdict != reviewAccepted || dep.DoneBy != db.DoneByReview {
+				return false
+			}
+			if dep.Supervision.LastReview().UserCheck {
+				ownerChecks = append(ownerChecks, ownerCheck{Todo{ID: dep.ID, DoneAt: dep.DoneAt, ReopenedAt: dep.ReopenedAt}, blocker})
+			}
+		}
+		return true
+	}
+	for _, id := range after {
+		dep := todoRead.Item(id)
+		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+			blockers = append(blockers, id)
+			continue
+		}
+		subtasks := children[id]
+		pieces := make([]parentcloseout.Piece, 0, len(subtasks))
+		for _, child := range subtasks {
+			pieces = append(pieces, closeoutPieceOf(*child))
+		}
+		if !reviewed {
+			if len(pieces) != 0 && !parentcloseout.Ready(pieces) {
+				blockers = append(blockers, id)
+			}
+			continue
+		}
+		grouping := parentcloseout.IsContainer(closeoutParentOf(*dep), pieces)
+		if !grouping && !accepted(dep, id) ||
+			slices.ContainsFunc(subtasks, func(child *Todo) bool { return !accepted(child, id) }) {
+			blockers = append(blockers, id)
+		}
+	}
+	todoRead.Close()
+	if len(ownerChecks) > 0 {
+		s.accept.mu.Lock()
+		defer s.accept.mu.Unlock()
+		loaded := s.loadAcceptLocked(ctx)
+		for _, check := range ownerChecks {
+			dep := check.dep
+			ask := s.accept.asks[dep.ID]
+			if !loaded || ask == nil || ask.Conclusion || decideAsk(ask) || ask.ByAssistant || ask.BySupervisor || ask.ByDefault ||
+				ask.AskedAt.IsZero() || acceptAskStale(ask, dep) || ask.AcceptedAt.Before(*dep.DoneAt) || ask.AcceptedAt.Before(ask.AskedAt) {
+				blockers = append(blockers, check.blocker)
+			}
+		}
+	}
+	return cleanIDs(blockers)
+}
+
+func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers []string) *TaskQueue {
+	now := time.Now().UTC()
+	queue := &TaskQueue{Key: requestGateKey, QueuedAt: now, NextAt: now, Blockers: blockers}
+	if task.Queue != nil && task.Queue.Key == requestGateKey {
+		queue.QueuedAt, queue.NextAt, queue.Retry = task.Queue.QueuedAt, task.Queue.NextAt, task.Queue.Retry
+	}
+	if len(blockers) > 0 {
+		key := "assistant-tasks.request_waiting"
+		if task.RequestGate == "" {
+			key = "assistant-tasks.prerequisites_waiting"
+			for _, id := range blockers {
+				if dep, ok := s.todoNow(id); !ok || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+					key = "assistant-tasks.prerequisites_blocked"
+					break
+				}
+			}
+		}
+		queue.Reason = i18n.T(s.lang(ctx), key, i18n.Args{"pieces": strings.Join(blockers, ", ")})
+	} else {
+		queue.Reason = i18n.T(s.lang(ctx), "assistant-tasks.request_ready")
+	}
+	return queue
+}
+
+func (s *Service) requestStartQueue(ctx context.Context, todo Todo) *TaskQueue {
+	plan, index, err := s.currentPlanAssignment(ctx, todo)
+	if err != nil || !plan.Tasks[index].prerequisiteGated() && len(todo.After) == 0 {
+		return nil
+	}
+	return plan.Tasks[index].Queue
+}
+
+// requestStartQueued: todo's planned start waits in a queue (for capacity or its prerequisites), not on an Agent.
+func (s *Service) requestStartQueued(ctx context.Context, todo Todo) bool {
+	plan, index, err := s.currentPlanAssignment(ctx, todo)
+	return todo.PlanID != "" && err == nil && plan.Tasks[index].Queue != nil
+}
+
+// awaitingPrerequisites: t has no worker Agent, its start waiting for open prerequisites (WaitsForPrerequisites).
+func (s *Service) awaitingPrerequisites(ctx context.Context, t Todo) bool {
+	if !pendingTodoStart(t) {
+		return false
+	}
+	plan, i, err := s.currentPlanAssignment(ctx, t)
+	if err != nil {
+		return false
+	}
+	task := plan.Tasks[i]
+	after := task.prerequisites(t.After, s.hasRequestGate(t.PartOf))
+	return supervision.WaitsForPrerequisites(task.prerequisiteGated() || len(t.After) > 0, task.Queue, func() []string { return s.requestBlockers(ctx, task) },
+		s.standIns(t.ID, after), func(id string) bool {
+			dep, ok := s.todoNow(id)
+			return ok && dep.DoneAt == nil && !dep.Cancelled() && dep.StartError == ""
+		})
+}
+
+// armStartedCheck arms queued plan task t's first check from its Agent's start (now) (supervision.StartArmsCheck).
+func (s *Service) armStartedCheck(ctx context.Context, t PlanTask, now time.Time) {
+	at := supervision.StartCheckAt(t.CheckIn, now)
+	if _, _, err := s.updateSupervisionGuarded(ctx, t.TodoID, func(cur Todo) bool {
+		v := cur.Supervision
+		return cur.DoneAt == nil && v != nil && supervision.StartArmsCheck(v.ControlPhaseFor(cur), v.Parking(), parkDate, cur.Holds.Outside)
+	}, func(v *Supervision) bool {
+		if supervision.DatePark(v.Parking(), parkDate) {
+			v.State = supervision.ResumedState(v.Round) // its review gets ParkEndedAt (writeSupervisionChange)
+		}
+		v.NextCheckAt, v.Control.Liveness = &at, nil
+		return true
+	}); err != nil {
+		s.logf("task %s: arm its first check: %v", t.TodoID, err)
+	}
+}
+
+type requestBlocked struct{ ids []string }
+
+func (*requestBlocked) Error() string { return "request prerequisites are not accepted" }
+
+func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
+	todo, ok := s.todoNow(task.TodoID)
+	if !task.prerequisiteGated() && len(todo.After) == 0 {
+		return nil
+	}
+	if !ok || todo.DoneAt != nil || todo.Cancelled() ||
+		task.Queue != nil && todo.ReopenedAt != nil && todo.ReopenedAt.After(task.Queue.QueuedAt) {
+		return &requestBlocked{[]string{task.TodoID}}
+	}
+	if blockers := s.requestBlockers(ctx, task); len(blockers) != 0 {
+		return &requestBlocked{blockers}
+	}
+	return nil
+}
+
+func (s *Service) claimRequestStart(ctx context.Context, task *PlanTask) bool {
+	if task.Queue == nil || task.Queue.Claimed {
+		return false
+	}
+	if err := s.checkRequestStart(ctx, *task); err != nil {
+		blocked := err.(*requestBlocked)
+		s.requeueRequestStart(ctx, *task, blocked.ids)
+		return false
+	}
+	claimed := *task.Queue
+	claimed.Claimed, claimed.ClaimedAt, claimed.Blockers = true, time.Now().UTC(), nil
+	claimed.Reason = i18n.T(s.lang(ctx), "assistant-tasks.request_unconfirmed")
+	if !s.replaceTaskQueue(ctx, *task, &claimed, queueCAS) {
+		return false
+	}
+	task.Queue = &claimed
+	return true
+}
+
+func (s *Service) requeueRequestStart(ctx context.Context, task PlanTask, blockers []string) {
+	next := s.prerequisiteQueue(ctx, task, blockers)
+	if task.Queue == nil || task.Queue.Key != next.Key || task.Queue.Claimed || task.Queue.Reason != next.Reason || !slices.Equal(task.Queue.Blockers, next.Blockers) {
+		s.replaceTaskQueue(ctx, task, next, queueCAS)
+	}
+}
+
+type queueCASPolicy int
+
+const (
+	queueCAS queueCASPolicy = iota
+	queueQuotaStart
+)
+
+// replaceTaskQueue compares the exact queue entry before replacing it. A
+// launch claim is committed before remote mutations and cannot be replayed
+// automatically after a crash or missing reply.
+func (s *Service) replaceTaskQueue(ctx context.Context, task PlanTask, next *TaskQueue, policy queueCASPolicy) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+	defer cancel()
+	book := &s.tasks
+	book.planEdits.acquire(task.planID)
+	defer book.planEdits.release(task.planID)
+	index := task.planIndex
+	plan, err := s.loadPlan(ctx, task.planID)
+	if err != nil || plan.State != planStarted || index < 0 || index >= len(plan.Tasks) {
+		return false
+	}
+	current := &plan.Tasks[index]
+	expected, _ := json.Marshal(task.Queue)
+	actual, _ := json.Marshal(current.Queue)
+	if current.TodoID != task.TodoID || current.RequestGate != task.RequestGate || string(expected) != string(actual) {
+		return false
+	}
+	current.Queue = next
+	var changed bool
+	st := s.store()
+	if policy == queueQuotaStart && st != nil {
+		store, ok := st.(gatewayQueueStore)
+		if !ok || task.Queue.Gateway == nil {
+			return false
+		}
+		plan.UpdatedAt = time.Now().UTC()
+		replacement, _ := json.Marshal(next)
+		changed, err = store.ClaimUnstartedTaskQueue(ctx, plan.ID, index, task.TodoID,
+			task.Queue.Gateway.Since, expected, replacement, plan.UpdatedAt)
+	} else if store, ok := st.(interface {
+		CompareTaskQueue(context.Context, string, int, string, json.RawMessage, json.RawMessage, time.Time) (bool, error)
+	}); ok {
+		plan.UpdatedAt = time.Now().UTC()
+		replacement, _ := json.Marshal(next)
+		changed, err = store.CompareTaskQueue(ctx, plan.ID, index, task.TodoID, expected, replacement, plan.UpdatedAt)
+	} else {
+		if policy == queueQuotaStart {
+			ready, err := s.gatewayTaskReadyAt(ctx, task, task.Queue.Gateway.Since)
+			if err != nil || !ready {
+				return false
+			}
+		}
+		changed, err = s.movePlan(ctx, plan, planStarted)
+	}
+	if err != nil {
+		s.logf("task %s: compare task queue: %v", task.TodoID, err)
+		return false
+	}
+	if changed {
+		s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, plan)})
+	}
+	return changed
+}
+
+// effectAssignments tells the effect gate what a session works on: its to-do, and the phase and unaccepted
+// prerequisites of the planned task that to-do runs, read from the live graph at the moment of asking.
+type effectAssignments struct{ s *Service }
+
+func (a effectAssignments) Assignment(ctx context.Context, machine, session string) (effectgate.Assignment, bool) {
+	todo, ok := a.s.taskOf(ctx, machine, session)
+	if !ok {
+		return effectgate.Assignment{}, false
+	}
+	out := effectgate.Assignment{TodoID: todo.ID, Supervised: todo.Supervision != nil && todo.Supervision.Supervisor != ""}
+	if cur, ok := a.s.session(ctx, machine, session); ok {
+		out.Cwd = cmp.Or(cur.WorkspaceCwd, cur.Cwd)
+	}
+	if plan, i, err := a.s.currentPlanAssignment(ctx, todo); err == nil {
+		if out.Phase = plan.Tasks[i].Phase; out.Phase == effectgate.PhaseEffect {
+			out.Blockers = a.s.requestBlockers(ctx, plan.Tasks[i])
+		}
+	}
+	return out, true
+}
+
+// effectRequest answers a node's effect gate (proto.MethodEffectCommands, proto.MethodEffectCheck) from manager.json
+// agents.effect_gate.
+func (s *Service) effectRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, error) {
+	commands := s.hello(ctx).Agents.EffectGate.Commands
+	if method == proto.MethodEffectCommands {
+		return effectgate.Listed(commands), nil
+	}
+	var p proto.EffectCheck
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	return s.effectGate().Answer(ctx, machine, p, commands), nil
+}

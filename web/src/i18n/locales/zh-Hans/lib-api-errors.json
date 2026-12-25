@@ -1,0 +1,20 @@
+{
+  "no_gpu": "推理服务暂时没有可用的 GPU",
+  "overloaded": "模型服务太忙，过载了",
+  "login_expired": "登录过期了，要在电脑上重新 /login",
+  "rate_limited": "请求太多，被限流了",
+  "timeout": "请求超时了",
+  "no_connection": "连不上模型服务",
+  "bad_request": "请求被拒绝：参数或上下文有问题",
+  "unavailable": "模型服务暂时不可用",
+  "failed": "模型请求失败",
+  "not_logged_in": "Claude Code 还没登录",
+  "bad_key": "模型的 Key 不对或过期了",
+  "bad_model": "这个模型现在用不了",
+  "safeguards": "模型的安全检查拦截了这条消息",
+  "conversation_invalid": "此会话已失效：压缩上下文属于另一个账号。请换新会话接着做。",
+  "images_too_large": "这个对话里的图片太多或太大，超出了模型限制。",
+  "no_capacity": "模型暂时没容量",
+  "retry_capacity_attempt": "模型暂时没容量，正在自动重试（第 {attempt} 次）",
+  "retry_reason_attempt": "{reason}，正在自动重试（第 {attempt} 次）"
+}

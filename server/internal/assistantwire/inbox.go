@@ -1,0 +1,352 @@
+package assistantwire
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/connectorwire"
+)
+
+// The inbox is the manager's: the items and their state (admission, triage, events, mutes, done,
+// drafting) and the /api/v1/inbox… routes, which the hub relays like Routes. The sources are the
+// extension manager's (internal/extmgr, in the manager's process): it reads them when a round is due (its poll, a
+// connector's changed, InboxCollect) and hands what it read over (MethodInboxCollected); what the inbox does with a
+// source (its config, a mail body, a reply, a connector's group tools…) it asks the extension manager for on AppInbox.
+// Neither way goes through the hub. These are the shapes, in their own file so the other moves merge apart.
+
+// InboxRoutes are the inbox's routes (net/http patterns): the hub relays the apps' requests on them to the manager as
+// http.request, like Routes. The assistant registers exactly Routes and these (assistant.TestRoutesAreTheWireOnes).
+var InboxRoutes []string
+
+// What the extension manager asks of the manager about the inbox, and what the manager tells it (EventInboxChanged).
+const (
+	// MethodInboxCollected: InboxRound → {}: what one collection read of the sources. The manager makes items of it
+	// (and triages, relates, files…) before it answers what it does at once; the rest goes on in its background. A
+	// round older than one it applied is dropped; while it could not read what it keeps it refuses the round
+	// (CodeInboxUnavailable) and the extension manager hands it again.
+	MethodInboxCollected = "inbox.collected"
+	// MethodInboxItem: {id} → {item, ok}: one item as it is stored (JSON), for an extension's inbox_item slot.
+	MethodInboxItem = "inbox.item"
+	// MethodInboxForget: {source} → {deleted}: the user deleted a source's data; its items go too.
+	MethodInboxForget = "inbox.forget"
+	// MethodInboxRepoMutes: InboxRepoMutes → {repos}: a source's muted repositories (GitHub's settings page lists and
+	// sets them as its muted_repos); with set, they become the source's repository mutes first (add: added to them).
+	MethodInboxRepoMutes = "inbox.repo_mutes"
+
+	// EventInboxChanged (the manager tells the extension manager, one way): InboxChanged.
+	EventInboxChanged = "inbox.changed"
+	// EventInboxNeedsYou (the manager tells the hub, one way): InboxNeedsYou, after each handshake and whenever the
+	// inbox changes. The hub keeps the number for the roster (GET /api/v1/managers inbox_needs_you) and reads nothing
+	// else of the inbox; a hub from before it drops the event.
+	EventInboxNeedsYou = "inbox.needs_you"
+)
+
+// The manager asks the extension manager about the inbox's sources (AppInbox).
+const (
+	// InboxCollect: {round} → {}: collect now (a pull to refresh): the extension manager reads the sources and hands
+	// them over (MethodInboxCollected) before it answers.
+	InboxCollect = "inbox.collect"
+	// InboxKick: {} → {}: a round soon (the triage got through a round with more to sort).
+	InboxKick = "inbox.kick"
+	// InboxConfigMethod: {} → InboxConfig.
+	InboxConfigMethod = "inbox.config"
+	// InboxMailBody: InboxMailRef → InboxMailMessage: a mail read in full (peeked: it stays unread).
+	InboxMailBody = "inbox.mail_body"
+	// InboxMailFlags: InboxMailFlagsAsk → InboxMailFlags: which of a mailbox's mails are still there, read or not (a mail
+	// item's mail off the account's latest page, #5993); at most InboxMailFlagsMost UIDs, peeked (nothing is marked).
+	InboxMailFlagsMethod = "inbox.mail_flags"
+	// InboxReplyMail: {account_id, uid, mailbox, text, send_id} → InboxSent: the reply to that mail, sent from the
+	// account that got it.
+	InboxReplyMail = "inbox.reply_mail"
+	// InboxReply: {source, reply: connectorwire.InboxReply, send_id} → InboxSent: a reply (or a document's status moves)
+	// through a connector (the source's, or the plugin's that took Feishu over).
+	InboxReply = "inbox.reply"
+	// InboxSettle: {source, threads} → {over: {thread: why}}: the connector's open threads its rules now leave out.
+	InboxSettle = "inbox.settle"
+	// InboxGroupTool: {source, call: connectorwire.GroupToolCall} → {result}: one of the connector's tools for relating a
+	// batch, its answer cut for the model; the connector's coded refusal (unknown_method…) comes back as it is.
+	InboxGroupTool = "inbox.group_tool"
+	// InboxGroupFallback: {source, fallback: connectorwire.GroupFallback} → connectorwire.GroupFallbackResult.
+	InboxGroupFallback = "inbox.group_fallback"
+	// InboxGroupAppend: {source, append: connectorwire.GroupAppend, append_id} → {thing: connectorwire.InboxThing}: the same
+	// append_id again (the answer lost on the way) is answered from what the connector said, not sent again.
+	InboxGroupAppend = "inbox.group_append"
+)
+
+// InboxSent is a reply's answer: Already, it had gone out before under the same send_id (a retry after the answer was
+// lost, the bus dropping or the manager restarting): nothing was sent again. The extension manager keeps the send ids
+// (sent_messages) for good.
+type InboxSent struct {
+	Already bool `json:"already,omitempty"`
+}
+
+// Error codes of the inbox on the bus.
+const (
+	// CodeInboxUnavailable: the inbox could not read what it keeps (the database did not answer): it takes nothing
+	// and writes nothing until it can (its routes answer 503 with this code).
+	CodeInboxUnavailable = "inbox_unavailable"
+	// CodeAssistantInDoubt: the hub's link to the manager dropped while a request was with it: it may have been done
+	// (a reply may have gone out). The apps get it with delivered "unknown"; sending the same reply again is safe.
+	CodeAssistantInDoubt = "assistant_in_doubt"
+	// CodeInboxRefreshFailed: a pull to refresh could not collect the sources (the inbox.collect call failed): nothing
+	// was read now and the list is as it was. POST /api/v1/inbox/refresh answers 502 with it; pulling again is safe.
+	CodeInboxRefreshFailed = "inbox_refresh_failed"
+)
+
+// Why a reply to an inbox item did not go out (#9125): the extension manager's answer to inbox.reply and
+// inbox.reply_mail, and the apps' code on POST /api/v1/inbox/{id}/reply.
+// Each means nothing was sent; a send that may have gone out is
+// CodeAssistantInDoubt instead. The message is a fixed sentence: never the source's own output.
+const (
+	// CodeInboxCannotReply: the item has no way to be answered through its source (a read-only document, a thread with
+	// no chat to post to). Reply in the source's own app.
+	CodeInboxCannotReply = "inbox_cannot_reply"
+	// CodeInboxSourceUnavailable: the source's connector is switched off or missing, mail is not set up, or its program
+	// is not installed or too old.
+	CodeInboxSourceUnavailable = "inbox_source_unavailable"
+	// CodeInboxSourceSignedOut: the source's account is not signed in, or its sign-in expired.
+	CodeInboxSourceSignedOut = "inbox_source_signed_out"
+	// CodeInboxSendDenied: the source refused the send: a missing permission, or the chat or message is gone or closed
+	// to the sender.
+	CodeInboxSendDenied = "inbox_send_denied"
+	// CodeInboxSendRateLimited: the source is rate limited; data.retry_after is how many seconds, when it said.
+	CodeInboxSendRateLimited = "inbox_send_rate_limited"
+	// CodeInboxSendFailed: the source answered with another error.
+	CodeInboxSendFailed = "inbox_send_failed"
+	// CodeInboxSendUnrecorded: the once-only send record (sent_messages) could not be written, so nothing was tried.
+	CodeInboxSendUnrecorded = "inbox_send_unrecorded"
+)
+
+// Rounds of InboxRound.Round.
+const (
+	RoundChats = "chats" // the Feishu chats only (a realtime event)
+	RoundPoll  = "poll"  // every source but the slow ones
+	RoundFull  = "full"  // mail too
+)
+
+// InboxRound is what one collection read: the sources it read (one that could not be read is not there and keeps
+// what it had) and, on a full round, the mail. What the extension manager read while the manager could not take it
+// comes with the next round that goes, merged in (a thread, an event, a mail as last read; what left a source's window
+// meanwhile stays, within bounds).
+type InboxRound struct {
+	// Epoch names the extension manager's run and Seq orders its rounds in it: one older than a round applied is not
+	// applied.
+	Epoch   string        `json:"epoch,omitempty"`
+	Seq     uint64        `json:"seq,omitempty"`
+	Round   string        `json:"round"`
+	Sources []InboxSource `json:"sources"`
+	// Mail is the mail accounts read (nil: mail was not read this round, or the accounts could not be listed).
+	Mail *InboxMailRead `json:"mail,omitempty"`
+	// Names are the connectors the extension manager has now, by id (a source that is gone keeps no held-back count;
+	// mutes are listed with these names).
+	Names map[string]string `json:"names,omitempty"`
+}
+
+// InboxSource is one connector's things as a round read them. Things is empty for one that is switched off for the
+// inbox, not signed in or waiting for the triage model (Off): it was read, and nothing of it waits.
+type InboxSource struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Off  bool   `json:"off,omitempty"`
+	// Extension: a plugin provides it (installed, or hub.json's; not a built-in one's): its new items are triaged
+	// before they enter, and without a model and a fallback they wait.
+	Extension bool `json:"extension,omitempty"`
+	// Migrated: it took one of the hub's own connectors over (connectorwire.MigratableConnectors): its things with extra
+	// keep the items' own blocks.
+	Migrated bool `json:"migrated,omitempty"`
+	// Group: it relates batches of new messages to events (group.tool, group.fallback); Meta: it writes the events'
+	// meta itself (group.append), described by MetaDescription.
+	Group           bool   `json:"group,omitempty"`
+	Meta            bool   `json:"meta,omitempty"`
+	MetaDescription string `json:"meta_description,omitempty"`
+	// Settles: it closes open items its rules now leave out (InboxSettle).
+	Settles bool `json:"settles,omitempty"`
+	// Counts: its things' extra.count says how many messages a move brings (a subscription's row of several items,
+	// #5671); another connector's is ignored there, and each move counts one.
+	Counts bool `json:"counts,omitempty"`
+	// Kinds are its kinds of things as it describes them, for the models.
+	Kinds map[string]string `json:"kinds,omitempty"`
+	// Via, ViaSource and Chats are a subscription's (#6222): the connector it reads, the source's name,
+	// and the knowledge-base chat of each thread it hands while its knowledge base is on, under its archive
+	// (kb.ChatID(ID, chat)).
+	Via       string                     `json:"via,omitempty"`
+	ViaSource string                     `json:"via_source,omitempty"`
+	Chats     map[string]string          `json:"chats,omitempty"`
+	Things    []connectorwire.InboxThing `json:"things"`
+	// ReadError: its Collect failed this round (Things is empty and means nothing; what it had stays): a short code,
+	// never the error's text (ReadTimeout, ReadRateLimited, ReadFailed). The apps say which source is behind.
+	ReadError string `json:"read_error,omitempty"`
+}
+
+// Why a source could not be read (InboxSource.ReadError, InboxMailFailed.ReadError).
+const (
+	ReadTimeout     = "timeout"
+	ReadRateLimited = "rate_limited"
+	ReadFailed      = "failed"
+	// ReadLoginRefused: a mail account whose server refuses its login (mail settings show the account's error).
+	ReadLoginRefused = "login_refused"
+)
+
+// InboxMailRead contains the latest pages from each account's eligible mailboxes.
+type InboxMailRead struct {
+	Accounts []InboxMailAccount `json:"accounts"`
+	// Failed names accounts with a discovery or page read error (#1849). Accounts may also include their successful
+	// pages and pages held while the manager was away (mergeRounds).
+	Failed []InboxMailFailed `json:"failed,omitempty"`
+}
+
+// InboxMailFailed is a mail account a round could not read: a short code (ReadTimeout, ReadLoginRefused,
+// ReadFailed), never the error's text.
+type InboxMailFailed struct {
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	ReadError string `json:"read_error"`
+}
+
+// InboxMailAccount is one mail account and its latest messages.
+type InboxMailAccount struct {
+	ID               string             `json:"id"`
+	Email            string             `json:"email"`
+	Messages         []InboxMailSummary `json:"messages"`
+	UIDValidity      uint32             `json:"uid_validity,omitempty"`
+	InboxUnavailable bool               `json:"inbox_unavailable,omitempty"`
+	Folders          []InboxMailFolder  `json:"folders,omitempty"` // Other successfully read mailboxes, including their empty pages.
+}
+
+// InboxMailFolder is a single selectable IMAP folder and its most recent page.
+type InboxMailFolder struct {
+	Name        string             `json:"name"`
+	UIDValidity uint32             `json:"uid_validity,omitempty"`
+	Messages    []InboxMailSummary `json:"messages"`
+}
+
+// MailFolderKey preserves the account-only identity of historical INBOX data. Other IMAP names are case-sensitive
+// and may contain the delimiters used in an Inbox item ID or an archive cursor.
+func MailFolderKey(account, mailbox string) string {
+	if mailbox == "" || strings.EqualFold(mailbox, "INBOX") {
+		return account
+	}
+	return account + ":m:" + base64.RawURLEncoding.EncodeToString([]byte(mailbox))
+}
+
+// MailAddress is a mail's sender or recipient (mail.Address).
+type MailAddress struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// InboxMailSummary is one message of a listing (mail.MailSummary's fields the inbox reads).
+type InboxMailSummary struct {
+	Mailbox   string        `json:"mailbox"`
+	UID       uint32        `json:"uid"`
+	MessageID string        `json:"message_id"`
+	Subject   string        `json:"subject"`
+	From      MailAddress   `json:"from"`
+	To        []MailAddress `json:"to"`
+	Date      string        `json:"date"` // RFC3339, UTC
+	Snippet   string        `json:"snippet"`
+	Seen      bool          `json:"seen"`
+	Answered  bool          `json:"answered,omitempty"` // replied to from a mail client: IMAP \Answered
+}
+
+// InboxMailRef names one mail. Readable: a mail without a text part has its HTML as readable text (for translation:
+// paragraphs and links kept), else as plain text.
+type InboxMailRef struct {
+	AccountID string `json:"account_id"`
+	UID       uint32 `json:"uid"`
+	Mailbox   string `json:"mailbox"`
+	Readable  bool   `json:"readable,omitempty"`
+}
+
+// InboxMailFlagsMost is the most UIDs one InboxMailFlagsMethod call asks about.
+const InboxMailFlagsMost = 200
+
+// InboxMailFlagsAsk names mails of one account's mailbox by UID.
+type InboxMailFlagsAsk struct {
+	AccountID string   `json:"account_id"`
+	Mailbox   string   `json:"mailbox"`
+	UIDs      []uint32 `json:"uids"`
+}
+
+// InboxMailFlags is what became of the asked mails: those still in the mailbox, read or not; one in neither list is
+// gone from it (moved, archived or deleted).
+type InboxMailFlags struct {
+	Seen   []uint32 `json:"seen"`
+	Unseen []uint32 `json:"unseen"`
+}
+
+// InboxMailMessage is one mail read in full: Text is its text part, else its HTML as text.
+type InboxMailMessage struct {
+	From    MailAddress   `json:"from"`
+	To      []MailAddress `json:"to"`
+	Cc      []MailAddress `json:"cc"`
+	Date    string        `json:"date"`
+	Subject string        `json:"subject"`
+	Text    string        `json:"text"`
+}
+
+// InboxConfig is what the inbox goes by of the extension manager's (manager.json's inbox section, its settings, the
+// devices' mail languages it gets from the hub): asked for when it is needed, kept a few seconds.
+type InboxConfig struct {
+	// Rules are the user's triage rules from settings or manager.json.
+	Rules string `json:"rules,omitempty"`
+	// LarkAccount is the default Feishu account, the gateway account Feishu items came to unless they say another: the
+	// Feishu extension's default (GET accounts of its messaging source), else hub.json's lark.account (#5098).
+	LarkAccount int `json:"lark_account,omitempty"`
+	// Translate are the languages some device wants mail translated into (Settings › Translation).
+	Translate []string `json:"translate,omitempty"`
+	// Extensions are the connectors a plugin provides (installed, or hub.json's), whether or not a round read them:
+	// their items have no fallback tier (a model sorts them, or they wait), from the manager's start on.
+	Extensions []string `json:"extensions,omitempty"`
+}
+
+// InboxRepoMutes is MethodInboxRepoMutes's params.
+type InboxRepoMutes struct {
+	Source string `json:"source"`
+	// Set: Repos become the source's repository mutes (the others are unmuted), or are added to them (Add).
+	Set   bool     `json:"set,omitempty"`
+	Add   bool     `json:"add,omitempty"`
+	Repos []string `json:"repos,omitempty"`
+}
+
+// InboxMute is one mute as the Inbox keeps it (GET /api/v1/inbox/mutes lists the same): nothing of Source tagged
+// Tag = Value stays in the Inbox.
+type InboxMute struct {
+	ID         string    `json:"id"`
+	Source     string    `json:"source"`
+	SourceName string    `json:"source_name,omitempty"`
+	Tag        string    `json:"tag"`
+	Value      string    `json:"value"`
+	Name       string    `json:"name"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// InboxNeedsYou is EventInboxNeedsYou's params: how many open items are in "Needs you" (status action; the ones not
+// triaged yet count), the connectors' among them, read or not: this manager's inbox part of the switchers' badges. The
+// apps' Inbox badge is not this number: it counts only the unread ones.
+type InboxNeedsYou struct {
+	Count int `json:"count"`
+}
+
+// InboxChanged is EventInboxChanged's params: the items that changed and were stored (the extension manager tells the
+// extensions, inbox.changed, and the apps through the hub, {"type":"inbox"}); none: only what the apps see moved (the
+// triage status).
+type InboxChanged struct {
+	Items []InboxChangedItem `json:"items"`
+}
+
+// InboxChangedItem is one changed item as the extensions' inbox.changed event names it.
+type InboxChangedItem struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+}
+
+// InboxItemResult is MethodInboxItem's answer.
+type InboxItemResult struct {
+	Item json.RawMessage `json:"item,omitempty"`
+	OK   bool            `json:"ok"`
+}

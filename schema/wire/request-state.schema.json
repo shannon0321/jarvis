@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "request-state.schema.json",
+  "title": "Owner request references",
+  "description": "External decision references and interaction routing and resolution state.",
+  "x-out": {
+    "ts": "web/src/lib/request-state-wire.ts"
+  },
+  "$defs": {
+    "DecisionState": {
+      "type": "string",
+      "enum": ["pending", "snoozed", "executing", "completed", "rejected", "cancelled", "failed", "dismissed", "withdrawn"]
+    },
+    "DecisionRefWire": {
+      "type": "object",
+      "required": ["id", "source", "dedupe_key", "state_hash", "state", "resume_policy"],
+      "properties": {
+        "id": { "type": "string" },
+        "source": { "type": "string" },
+        "dedupe_key": { "type": "string" },
+        "state_hash": { "type": "string" },
+        "state": { "$ref": "#/$defs/DecisionState" },
+        "resume_policy": { "type": "string" },
+        "todo_id": { "type": "string" },
+        "external_ref": { "type": "string" },
+        "inbox_item_id": { "type": "string" }
+      }
+    },
+    "InteractionRefWire": {
+      "type": "object",
+      "required": ["id", "machine_id", "session_id", "kind", "created_at", "expires_at"],
+      "properties": {
+        "id": { "type": "string" },
+        "machine_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "kind": { "type": "string", "description": "Interaction kind; newer producers can send unfamiliar values." },
+        "created_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "manager": { "type": "string" },
+        "tool_use_id": { "type": "string" },
+        "folded_under": { "type": "string" },
+        "folded_as": { "type": "string" },
+        "folded_side": { "type": "string" },
+        "deadline": { "type": "string", "format": "date-time" },
+        "reversible": { "type": "boolean", "description": "False is an explicit decision constraint. Omission means unspecified." },
+        "assistant_question": { "type": "string", "description": "Whether the assistant's native question waits for its answer." }
+      }
+    },
+    "InteractionResolvedWire": {
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "interaction_resolved" },
+        "id": { "type": "string" },
+        "event_seq": { "type": "integer", "description": "Hub replay cursor when the event is recorded." },
+        "answered_by": { "type": "string" },
+        "reason": { "type": "string" },
+        "answers": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,169 @@
+package hub
+
+// What is each manager's own beside its machines ("Ownership"): its
+// assistant's directories on a computer, and its extensions' tokens.
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// A conversation is the assistant's only in the directories of the computer's manager: the built-in's assistant and
+// health on its computer, another manager's assistant-<id> and health-<id> on its own. The built-in's directory left
+// on a computer moved to another manager is not the new one's; the hub asks that computer for the new manager's
+// skills in its own directory.
+func TestAssistantDirectoriesAreTheMachinesManagers(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	h.cfg.Machines = []MachineConfig{{ID: "ma", Name: "ma", Kind: "local"}, {ID: "mb", Name: "mb", Kind: "local"}}
+	a := connectGuardManager(t, h, srv.URL, assistantwire.AssistantID, quiet)
+	b := connectGuardManager(t, h, srv.URL, "m-0b0b0b", func(method string, _ json.RawMessage) (any, error) {
+		if method == devicewire.MethodCall {
+			return map[string]any{"skills": []map[string]any{{"name": "b-skill", "source": "user"}}}, nil
+		}
+		return map[string]any{}, nil
+	})
+	if _, err := h.moveMachine(context.Background(), "mb", "m-0b0b0b"); err != nil {
+		t.Fatal(err)
+	}
+	info := proto.NodeInfo{Home: "/home/me"}
+	a.report(t, devicewire.State{Machine: proto.Machine{ID: "ma", Name: "ma"}, Info: info})
+	b.report(t, devicewire.State{Machine: proto.Machine{ID: "mb", Name: "mb"}, Info: info})
+	eventually(t, 5*time.Second, "ma, mb", func() bool { return h.localMachine("ma") != nil && h.localMachine("mb") != nil })
+	ma, mb := h.localMachine("ma"), h.localMachine("mb")
+	// Each machine's manager's directory on it.
+	cwdA, cwdB := ma.assistantCwdOf(h.machineOwner("ma")), mb.assistantCwdOf(h.machineOwner("mb"))
+	if cwdA != "/home/me/.persona/assistant" || cwdB != "/home/me/.persona/assistant-m-0b0b0b" {
+		t.Fatalf("directories: %q %q", cwdA, cwdB)
+	}
+	for _, c := range []struct {
+		m    *Machine
+		cwd  string
+		want bool
+	}{
+		{ma, "/home/me/.persona/assistant", true},
+		{ma, "/home/me/.persona/tracks/qa-private", true},
+		{ma, "/home/me/.persona/assistant-m-0b0b0b", false},
+		{mb, "/home/me/.persona/assistant-m-0b0b0b", true},
+		{mb, "/home/me/.persona/tracks-m-0b0b0b/qa-private", true},
+		{mb, "/home/me/.persona/assistant", false}, // the built-in's, left from before mb moved
+		{mb, "/home/me/code", false},
+	} {
+		if got := c.m.isAssistant(proto.Session{SessionID: "s", Cwd: c.cwd}); got != c.want {
+			t.Errorf("%s %s: %v", c.m.cfg.ID, c.cwd, got)
+		}
+	}
+	var res assistantwire.SnapshotResult
+	if err := b.call(t, assistantwire.MethodSnapshot, assistantwire.Snapshot{Epoch: "b", Seq: 1,
+		Profile: &assistantwire.Profile{MachineID: "mb"}}, &res); err != nil {
+		t.Fatal(err)
+	}
+
+}
+
+// An extension's token acts only on its own manager's machines, sessions and cards, as its manager does: a route
+// about another manager's machine (forwarded or the hub's own), session or pending card is refused 403
+// other_manager before anything is done; its own manager's go through. The apps' devices are as before.
+func TestAnExtensionsTokenOnlyOnItsManagersThings(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	h.cfg.Machines = []MachineConfig{{ID: "ma", Name: "ma", Kind: "local"}, {ID: "mb", Name: "mb", Kind: "local"}}
+	answer := func(who string, knows bool) func(string, json.RawMessage) (any, error) {
+		return func(method string, _ json.RawMessage) (any, error) {
+			switch method {
+			case extwire.MethodAuthorize:
+				if knows {
+					return extwire.Authorized{OK: true, Extension: "bx", Name: "BX"}, nil
+				}
+				return extwire.Authorized{}, nil
+			case assistantwire.MethodHTTP:
+				return map[string]any{"status": 200, "body": []byte(`{"who":"` + who + `"}`)}, nil
+			}
+			return map[string]any{"who": who}, nil
+		}
+	}
+	a := connectGuardManager(t, h, srv.URL, assistantwire.AssistantID, answer("a", false))
+	b := connectGuardManager(t, h, srv.URL, "m-0b0b0b", answer("b", true))
+	if _, err := h.moveMachine(context.Background(), "mb", "m-0b0b0b"); err != nil {
+		t.Fatal(err)
+	}
+	a.report(t, devicewire.State{Machine: proto.Machine{ID: "ma", Name: "ma"}})
+	b.report(t, devicewire.State{Machine: proto.Machine{ID: "mb", Name: "mb"}})
+	eventually(t, 5*time.Second, "ma, mb", func() bool { return h.localMachine("ma") != nil && h.localMachine("mb") != nil })
+	h.takeFleetSessions(assistantwire.FleetSessions{MachineID: "ma", Sessions: []proto.Session{{MachineID: "ma", SessionID: "s3"}}})
+	for _, f := range []struct {
+		g  *guardManager
+		ix proto.Interaction
+	}{{a, proto.Interaction{ID: "ix_a", MachineID: "ma", SessionID: "s3", Kind: proto.IxPermission}},
+		{b, proto.Interaction{ID: "ix_b", MachineID: "mb", SessionID: "b1", Kind: proto.IxPermission}}} {
+		if err := f.g.peer.Notify(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: f.ix}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, 5*time.Second, "both cards", func() bool { return h.interactionOwner("ix_a") != "" && h.interactionOwner("ix_b") != "" })
+	do := func(tok, method, path, body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	ext := extTokenPrefix + "bx-token"
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/sessions?summary=0&limit=50&machine_id=ma&session_id=s3", ""}, // exact lookup is not an ownership bypass
+		{http.MethodGet, "/api/v1/machines/ma/metrics", ""},                                     // forwarded by machine
+		{http.MethodPost, "/api/v1/sessions/ma/s3/messages", `{"text":"x"}`},                    // the hub's own, by session
+		{http.MethodGet, "/api/v1/machines/ma/stat?path=/tmp", ""},                              // the hub's own, by machine
+		{http.MethodPost, "/api/v1/interactions/ix_a/resolve", `{"allow":true}`},                // A's card
+	} {
+		if code, out := do(ext, c.method, c.path, c.body); code != http.StatusForbidden || out["code"] != codeOtherManager {
+			t.Fatalf("%s %s with B's extension: %d %v", c.method, c.path, code, out)
+		}
+	}
+	for _, l := range strings.Split(a.log(), "\n") { // asked whose token it is (extensions.authorize), nothing else
+		if l != "" && !strings.HasPrefix(l, extwire.MethodAuthorize+" ") && !strings.HasPrefix(l, "assistant.tools") &&
+			!strings.Contains(l, `"method":"fs.watch"`) { // (the hub's own on ma's connection)
+			t.Fatalf("A was reached: %s", l)
+		}
+	}
+	if code, out := do(ext, http.MethodGet, "/api/v1/sessions?machine_id=mb&session_id=missing", ""); code != http.StatusOK || out["total"] != float64(0) {
+		t.Fatalf("B's exact lookup with B's extension: %d %v", code, out)
+	}
+	if code, out := do(ext, http.MethodGet, "/api/v1/machines/mb/metrics", ""); code != http.StatusOK || out["who"] != "b" {
+		t.Fatalf("B's machine with B's extension: %d %v", code, out)
+	}
+	if code, out := do(ext, http.MethodPost, "/api/v1/interactions/ix_b/resolve", `{"allow":true}`); code != http.StatusOK || out["who"] != "b" {
+		t.Fatalf("B's card with B's extension: %d %v", code, out)
+	}
+	// An app's device is as before: A's machine goes to A.
+	if code, out := do(h.cfg.Token, http.MethodGet, "/api/v1/machines/ma/herdr", ""); code != http.StatusOK || out["who"] != "a" {
+		t.Fatalf("the app on A's machine: %d %v", code, out)
+	}
+}
+
+// routeValues reads the values the API mux will set, before it serves the request.
+func TestRouteValues(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/todos/t1/spaces/m%20a/dir/sub", nil)
+	route, v := routeValues("PUT /api/v1/todos/{id}/spaces/{mid}/{space...}", r)
+	if route != "/api/v1/todos/{id}/spaces/{mid}/{space...}" || v["id"] != "t1" || v["mid"] != "m a" || v["space"] != "dir/sub" {
+		t.Fatalf("%q %v", route, v)
+	}
+	if _, v := routeValues("GET /api/v1/machines/{mid}/herdr", httptest.NewRequest(http.MethodGet, "/api/v1/machines/ma/herdr", nil)); v["mid"] != "ma" {
+		t.Fatalf("%v", v)
+	}
+}

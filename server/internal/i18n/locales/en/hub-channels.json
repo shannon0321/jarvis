@@ -1,0 +1,9 @@
+{
+  "app_description": "Persona's own apps: whichever one you talk in, it's the same chat, and questions and approvals are answered right on their cards",
+  "web": "Web",
+  "voice_name": "Voice",
+  "voice_description": "Talk with Persona by voice in the app; tasks go to the main chat",
+  "no_channel": "No channel {id}",
+  "not_bound": "{name} isn't bound",
+  "not_running": "{name} isn't running"
+}

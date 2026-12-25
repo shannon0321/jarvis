@@ -1,0 +1,158 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { t } from "../../i18n";
+import { keyboardFrame } from "../../lib/viewport";
+import { cx } from "./cx";
+import { EASE } from "./easing";
+import { Spinner } from "./Loading";
+import { NARROW_QUERY, placeMenu, placeSubmenu, useMedia, type MenuPlace } from "../overlay";
+
+/** The height of the fade a cut menu draws at an edge with more rows beyond it (`data-menu-more`, h-6). */
+const MENU_FADE = 24;
+
+/** Scrolls `box` (a menu) the least that shows `row` whole, clear of the fade at the edge it was past. */
+function reveal(box: HTMLElement, row: HTMLElement) {
+  if (box.scrollHeight <= box.clientHeight) return;
+  const b = box.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  if (r.top < b.top + MENU_FADE) box.scrollTop = Math.max(0, box.scrollTop - (b.top + MENU_FADE - r.top));
+  else if (r.bottom > b.bottom - MENU_FADE) box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + r.bottom - (b.bottom - MENU_FADE));
+}
+
+export type MenuPlacement =
+  | { anchor: HTMLElement | null; point?: { x: number; y: number }; align: "left" | "right"; side: "top" | "bottom"; width: number; rect?: undefined }
+  | { rect: { left: number; right: number; top: number; bottom: number }; width: number };
+
+/** Positions and scrolls one menu level and draws the highlight beneath its active row. */
+export function MenuPanel({
+  id, rowCount, active, renaming, failure, rows, keyed, place, header, headerAsWritten, readingLabel, loading, loadError,
+  onMouseEnter, onMouseLeave, children,
+}: {
+  id: string;
+  rowCount: number;
+  active: number;
+  renaming: string | null;
+  failure?: string;
+  rows: readonly (HTMLElement | null)[];
+  /** Scroll the active row into view after keyboard navigation. */
+  keyed: { readonly current: boolean };
+  place: MenuPlacement;
+  header?: string;
+  headerAsWritten?: boolean;
+  readingLabel?: string;
+  loading?: boolean;
+  loadError?: string;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  const [pos, setPos] = useState<React.CSSProperties>({ visibility: "hidden" });
+  // Rows past what shows (a window too short for the whole menu): a fade at that edge says there is more to scroll to,
+  // where a cut falling between two rows looked like the menu's end
+  const [more, setMore] = useState({ up: false, down: false });
+  const narrow = useMedia(NARROW_QUERY);
+  const root = place.rect === undefined;
+  const origin = root && place.point ? "top left" : root && place.side === "top" ? `bottom ${place.align}` : root ? `top ${place.align}` : "top left";
+
+  useLayoutEffect(() => {
+    const reposition = () => {
+      if (!ref.current) return;
+      // On a phone it keeps to what the keyboard leaves visible (the frame --kb-top / --kb-h follow).
+      const view = narrow ? keyboardFrame(innerHeight, window.visualViewport) : undefined;
+      // Measure the natural height: the inline maxHeight left by the previous placement (a keyboard that has since
+      // closed) would otherwise be read back as the menu's height, and the menu placed for a height it no longer has;
+      // the class's cap (the window's height) too, or a menu taller than the window would seem to fit in it.
+      // The scroll offset is put back too: the uncapped layout may clamp it.
+      const el = ref.current;
+      const { scrollTop } = el;
+      const capped = el.style.maxHeight;
+      el.style.maxHeight = "none";
+      // ...at the width it will have: rows whose text wraps (`detail`, `wrap`) are taller in a narrower panel, and the
+      // first placement has no width yet, so a menu above its anchor came out too short and covered it (#5584)
+      el.style.width = `${Math.min(place.width, innerWidth - 16)}px`;
+      const h = el.offsetHeight;
+      el.style.maxHeight = capped;
+      el.scrollTop = scrollTop;
+      let at: MenuPlace;
+      if (place.rect) at = placeSubmenu(place.rect, h, { width: place.width, screenW: innerWidth, screenH: innerHeight, view });
+      else if (place.point) {
+        const { x, y } = place.point;
+        const right = x + Math.min(place.width, innerWidth - 16) + 8 > innerWidth; // no room on the right: it opens leftwards
+        at = placeMenu({ left: x, right: x, top: y, bottom: y }, h, { width: place.width, align: right ? "right" : "left", side: "bottom", screenW: innerWidth, screenH: innerHeight, view, gap: 0, beside: !narrow });
+      } else if (place.anchor) {
+        at = placeMenu(place.anchor.getBoundingClientRect(), h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
+      } else return;
+      const { maxHeight, ...rest } = at;
+      // as tall as the window (or what the keyboard leaves) allows, 8px inside it, as placeMenu keeps it (the class's cap)
+      setPos(maxHeight === undefined ? rest : { ...rest, maxHeight: `${maxHeight}px` });
+    };
+    reposition();
+    // An open menu keeps to where it belongs when the window or the visual viewport (a phone keyboard) resizes.
+    const vv = window.visualViewport;
+    window.addEventListener("resize", reposition);
+    vv?.addEventListener("resize", reposition);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      vv?.removeEventListener("resize", reposition);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- placed again when what decides its place or height changes
+  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, rowCount, narrow, loading, loadError]);
+
+  useLayoutEffect(() => {
+    const el = rows[active];
+    setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    // the keys moved the highlight to a row the cut hides (or the fade covers): the menu scrolls it into view. Not
+    // for the pointer, whose row is in view already, so the menu never scrolls under it
+    if (el && ref.current && keyed.current) reveal(ref.current, el);
+  }, [active, keyed, rows]);
+
+  const measureMore = () => {
+    const el = ref.current;
+    if (!el) return;
+    const up = el.scrollTop > 0;
+    const down = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setMore((m) => (m.up === up && m.down === down ? m : { up, down }));
+  };
+  // measured again once placed, and when its rows change height
+  useLayoutEffect(measureMore, [pos, rowCount, renaming, failure, loading, loadError]);
+
+  return (
+    <div
+      ref={ref}
+      role={readingLabel === undefined ? "menu" : "dialog"}
+      aria-label={readingLabel}
+      data-menu={id}
+      className="fixed z-50 max-h-[calc(100dvh-(--spacing(4)))] overflow-y-auto rounded-[12px] bg-surface p-1.5 shadow-overlay"
+      style={{ ...pos, animation: "pop-in 160ms var(--ease-out-strong) both", transformOrigin: origin }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onScroll={measureMore}
+    >
+      {more.up && <div aria-hidden data-menu-more="up" className="pointer-events-none sticky top-0 z-20 -mb-6 h-6 bg-linear-to-b from-surface to-transparent" />}
+      {header && <div className={cx("px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-ink-3", !headerAsWritten && "tracking-[0.01em]")}>{header}</div>}
+      <div className="relative">
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 rounded-[8px] bg-hover"
+          style={{ top: 0, transform: `translateY(${box?.top ?? 0}px)`, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `transform 150ms ${EASE}, height 150ms ${EASE}, opacity 110ms ease` }}
+        />
+        {loading && (
+          <div className="relative z-10 flex h-8 items-center gap-2 px-2.5 text-[12.5px] text-ink-3 pointer-coarse:min-h-11">
+            <Spinner size={12} />
+            {t("ui-atoms.menu_loading")}
+          </div>
+        )}
+        {loadError && <div role="alert" className="relative z-10 px-2.5 py-1.5 text-[12px] break-words whitespace-pre-wrap text-red">{loadError}</div>}
+        {!loading && !loadError && !root && rowCount === 0 && <div className="relative z-10 flex h-8 items-center px-2.5 text-[12.5px] text-ink-3 pointer-coarse:min-h-11">{t("ui-atoms.menu_empty")}</div>}
+        {children}
+      </div>
+      {failure && (
+        <div role="alert" className="mx-1 mt-1 max-h-28 overflow-y-auto border-t border-line px-1 pt-1.5 pb-1 text-[11.5px] break-words whitespace-pre-wrap text-red">
+          {failure}
+        </div>
+      )}
+      {more.down && <div aria-hidden data-menu-more="down" className="pointer-events-none sticky bottom-0 z-20 -mt-6 h-6 bg-linear-to-t from-surface to-transparent" />}
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+{
+  "hub": {
+    "machine": "server",
+    "url": "http://hub.example.com:18660"
+  },
+  "machines": [
+    { "id": "server", "ssh": "server", "os": "linux" },
+    { "id": "laptop", "ssh": "laptop", "os": "darwin", "hostnames": ["MyMacBook"] }
+  ]
+}

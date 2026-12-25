@@ -1,0 +1,7 @@
+{
+  "reason_no_display": "This computer has no desktop session, so it has no clipboard.",
+  "reason_no_tool": "Install wl-clipboard (Wayland) or xclip (X11) on this computer to share its clipboard.",
+  "reason_no_session": "Persona runs outside your desktop session on this computer, so it can't reach the clipboard.",
+  "reason_os": "Clipboard sharing isn't available on this computer's operating system.",
+  "reason_node_outdated": "Update Persona on this computer to share its clipboard."
+}

@@ -1,0 +1,17 @@
+.DS_Store
+/server/bin/
+# `go build ./cmd/<name>` run in server/ drops the program there.
+/server/personad
+/server/persona-node
+/server/persona-link
+/build/
+__pycache__/
+/tmp/
+# Root-local isolated checkouts and Node.js dependencies.
+/.worktrees/
+/node_modules/
+# Personal notes for coding agents working in this checkout (machines, accounts).
+/CLAUDE.local.md
+/repos/
+/server/internal/hub/webdist/*
+!/server/internal/hub/webdist/.gitkeep

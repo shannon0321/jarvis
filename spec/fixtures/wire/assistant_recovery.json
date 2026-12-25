@@ -1,0 +1,108 @@
+[
+  {
+    "name": "assistant_recovery_probation",
+    "description": "The main conversation runs on a changed setup on probation, with a last known good one to go back to.",
+    "source": [
+      "server/internal/assistantwire/recovery.go"
+    ],
+    "derived": true,
+    "decoder": "assistant_recovery",
+    "input": {
+      "current": {
+        "launcher": "example-new",
+        "model": "example-model",
+        "effort": "high",
+        "machine_id": "m_example"
+      },
+      "last_known_good": {
+        "launcher": "example-old",
+        "model": "",
+        "effort": "",
+        "machine_id": "m_example",
+        "at": "2026-01-02T03:04:05Z"
+      },
+      "probation": {
+        "key": "assistant.launcher",
+        "since": "2026-01-02T04:04:05Z"
+      },
+      "can_revert": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/can_revert": true,
+        "/current/launcher": "example-new",
+        "/current/machine_id": "m_example",
+        "/last_known_good/at": "2026-01-02T03:04:05Z",
+        "/last_known_good/launcher": "example-old",
+        "/probation/key": "assistant.launcher",
+        "/probation/since": "2026-01-02T04:04:05Z"
+      }
+    }
+  },
+  {
+    "name": "assistant_recovery_none",
+    "description": "A new main conversation: nothing known good yet and nothing on probation.",
+    "source": [
+      "server/internal/assistantwire/recovery.go"
+    ],
+    "derived": true,
+    "decoder": "assistant_recovery",
+    "input": {
+      "current": {
+        "launcher": "example-new",
+        "model": "",
+        "effort": "",
+        "machine_id": "m_example"
+      },
+      "last_known_good": null,
+      "probation": null,
+      "can_revert": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/can_revert": false,
+        "/last_known_good": null,
+        "/probation": null
+      }
+    }
+  },
+  {
+    "name": "assistant_recovery_reverted",
+    "description": "The owner went back to the last known good setup.",
+    "source": [
+      "server/internal/assistantwire/recovery.go"
+    ],
+    "derived": true,
+    "decoder": "assistant_recovery_revert",
+    "input": {
+      "reverted": true,
+      "recovery": {
+        "current": {
+          "launcher": "example-old",
+          "model": "",
+          "effort": "",
+          "machine_id": "m_example"
+        },
+        "last_known_good": {
+          "launcher": "example-old",
+          "model": "",
+          "effort": "",
+          "machine_id": "m_example",
+          "at": "2026-01-02T03:04:05Z"
+        },
+        "probation": null,
+        "can_revert": false
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/recovery/can_revert": false,
+        "/recovery/current/launcher": "example-old",
+        "/reverted": true
+      }
+    }
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "nothing_to_revert": "没有可以恢复的主对话配置：还没有能用的配置记录，或者它就是现在的配置。",
+  "rolled_back": "主对话的新配置无法使用（{reason}），Persona 已把它恢复为上一次能用的配置：{setup}。请重新发送你的上一条消息。",
+  "reason_not_logged_in": "Claude Code 命令行没有登录",
+  "reason_auth_failed": "模型的 Key 无法使用",
+  "reason_model_route": "这个模型不可用",
+  "reason_claude_missing": "那台电脑上没有安装 Claude Code",
+  "reason_launcher_missing": "那台电脑上找不到这个模型配置"
+}

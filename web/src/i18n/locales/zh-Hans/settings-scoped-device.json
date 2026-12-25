@@ -1,0 +1,21 @@
+{
+  "copy": "复制令牌",
+  "create": "生成令牌",
+  "hide": "隐藏令牌",
+  "hint": "只勾选外部服务需要的权限。令牌可随时在设备列表中吊销。",
+  "name": "令牌名称",
+  "once": "请复制并保存此令牌。复制或隐藏后，令牌将不再显示。",
+  "permissions": "授予权限",
+  "revoke_failed": "Hub 返回的令牌权限有误，请在设备列表中吊销 {id}。",
+  "scope_a2a_callback": "回报所有外部 Agent 的委托结果（范围过宽，旧版）",
+  "scope_decisions": "推送「要你处理」决策",
+  "scope_inbox": "向收件箱推送消息",
+  "title": "限定权限设备令牌",
+  "token": "新令牌",
+  "unexpected": "Hub 未签发具有所选权限的令牌。",
+  "scope_a2a_callback_peer": "回报指定外部 Agent 的委托结果",
+  "scope_a2a_lease": "仅领取和回报指定助手的任务",
+  "peer": "外部 Agent ID",
+  "peer_hint": "请填写“外部助手”中的助手标识。",
+  "broad_callback": "此凭据可以为所有外部助手回报结果。请先签发只限一个助手的新凭据，再撤销此凭据。"
+}

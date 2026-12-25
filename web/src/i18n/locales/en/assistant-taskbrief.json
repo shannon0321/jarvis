@@ -1,0 +1,5 @@
+{
+  "state_dropped": "Dropped",
+  "state_detail": "{state}: {detail}",
+  "also_done": "Also done"
+}

@@ -1,0 +1,7 @@
+{
+  "chunk_title": "This page didn't load",
+  "error_title": "This page didn't show up. Anything you typed is still safe.",
+  "chunk_body": "The app may have been updated, or a file may not have loaded. Try reloading.",
+  "error_body": "Try reloading. If it still doesn't open, switch to another page and come back.",
+  "reload": "Reload"
+}

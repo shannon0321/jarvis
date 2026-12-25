@@ -1,0 +1,4249 @@
+{
+  "$defs": {
+    "ArtifactFacetWire": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "BackgroundTaskItemWire": {
+      "properties": {
+        "can_stop": {
+          "type": "boolean"
+        },
+        "detail_command": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "status",
+        "can_stop"
+      ],
+      "type": "object"
+    },
+    "BackgroundTaskSnapshotWire": {
+      "properties": {
+        "items": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BackgroundTaskItemWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "BackgroundTaskWire": {
+      "properties": {
+        "background_kind": {
+          "type": "string"
+        },
+        "can_stop": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "ended_at": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "output_file": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "CloseoutWire": {
+      "properties": {
+        "delivery": {
+          "type": "string"
+        },
+        "deployed": {
+          "type": "string"
+        },
+        "did": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "string"
+        },
+        "next": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "unblock": {
+          "type": "string"
+        },
+        "verified": {
+          "type": "string"
+        },
+        "waiting": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "CodexTakeoverWire": {
+      "properties": {
+        "can_resume": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "released_desktop": {
+          "type": "boolean"
+        },
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "running",
+        "can_resume"
+      ],
+      "type": "object"
+    },
+    "CollaborationFacetWire": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "input_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target_machine": {
+          "type": "string"
+        },
+        "target_session_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "status"
+      ],
+      "type": "object"
+    },
+    "CompactWire": {
+      "properties": {
+        "pre_tokens": {
+          "type": "integer"
+        },
+        "trigger": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CompactionWire": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "finished_at": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "ConnectionApprovalWire": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "binding": {
+          "type": "string"
+        },
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ConnectionChoiceWire"
+          },
+          "type": "array"
+        },
+        "credential": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "manager": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "peer": {
+          "type": "string"
+        },
+        "previous_trust": {
+          "type": "string"
+        },
+        "retire": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "trust": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "digest",
+        "issuer",
+        "manager",
+        "action",
+        "peer",
+        "name",
+        "binding",
+        "trust",
+        "open"
+      ],
+      "type": "object"
+    },
+    "ConnectionChoiceWire": {
+      "properties": {
+        "created": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hint",
+        "created",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "ContextBreakdownWire": {
+      "properties": {
+        "auto_compact_threshold": {
+          "type": "integer"
+        },
+        "conversation": {
+          "type": "integer"
+        },
+        "free": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "system_and_rules": {
+          "type": "integer"
+        },
+        "tool_outputs": {
+          "type": "integer"
+        },
+        "tools_and_mcp": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "ContextMeterWire": {
+      "properties": {
+        "auto_compact_at": {
+          "type": "integer"
+        },
+        "cache_read_tokens": {
+          "type": "integer"
+        },
+        "compacting": {
+          "type": "boolean"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "used": {
+          "type": "integer"
+        },
+        "window": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ContextSegmentWire": {
+      "properties": {
+        "allocation": {
+          "type": "string"
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "item_count": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "label_kind": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "label_kind",
+        "tokens",
+        "exact"
+      ],
+      "type": "object"
+    },
+    "ContextTelemetryWire": {
+      "properties": {
+        "cache_write_tokens": {
+          "type": "integer"
+        },
+        "cached_input_tokens": {
+          "type": "integer"
+        },
+        "compact_threshold_tokens": {
+          "type": "integer"
+        },
+        "context_window": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "limit_tokens": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "reasoning_tokens": {
+          "type": "integer"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/ContextSegmentWire"
+          },
+          "type": "array"
+        },
+        "used_tokens": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "DelegateWire": {
+      "properties": {
+        "cost": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "recommend": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        },
+        "why_now": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "DialogWire": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "deadline_action": {
+          "type": "string"
+        },
+        "deadline_at": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "header": {
+          "type": "string"
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "multi": {
+          "type": "boolean"
+        },
+        "options": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/OptionWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "question_dismissible": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "string"
+        },
+        "review": {
+          "type": "boolean"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepWire"
+          },
+          "type": "array"
+        },
+        "submit": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options",
+        "rev"
+      ],
+      "type": "object"
+    },
+    "ElicitationWire": {
+      "properties": {
+        "elicitation_id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "requested_schema": {},
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "message"
+      ],
+      "type": "object"
+    },
+    "EngineLegWire": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "agent",
+        "until"
+      ],
+      "type": "object"
+    },
+    "FieldWire": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "type": "object"
+    },
+    "FoldActivityWire": {
+      "properties": {
+        "edited_files": {
+          "type": "integer"
+        },
+        "edited_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "edited_paths_truncated": {
+          "type": "boolean"
+        },
+        "latest": {
+          "$ref": "#/$defs/FoldStepWire"
+        },
+        "read_files": {
+          "type": "integer"
+        },
+        "read_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "read_paths_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "read_files",
+        "edited_files"
+      ],
+      "type": "object"
+    },
+    "FoldChangeWire": {
+      "properties": {
+        "add": {
+          "type": "integer"
+        },
+        "del": {
+          "type": "integer"
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "add",
+        "del",
+        "exact"
+      ],
+      "type": "object"
+    },
+    "FoldCommandWire": {
+      "properties": {
+        "duration_ms": {
+          "type": "integer"
+        },
+        "line": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "FoldImageWire": {
+      "properties": {
+        "height": {
+          "type": "integer"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tool_use_id",
+        "tool",
+        "source"
+      ],
+      "type": "object"
+    },
+    "FoldSourceWire": {
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "FoldStepWire": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "FoldTaskSnapshotWire": {
+      "properties": {
+        "entries": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/FoldTaskWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback_status": {
+          "type": "string"
+        },
+        "replace": {
+          "type": "string"
+        },
+        "source_item_id": {
+          "type": "string"
+        },
+        "source_seq": {
+          "type": "integer"
+        },
+        "source_tool_use_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entries",
+        "source_item_id",
+        "source_tool_use_id",
+        "source_seq"
+      ],
+      "type": "object"
+    },
+    "FoldTaskWire": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "FoldWire": {
+      "properties": {
+        "activity": {
+          "$ref": "#/$defs/FoldActivityWire"
+        },
+        "changes": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/FoldChangeWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "$ref": "#/$defs/FoldCommandWire"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "images": {
+          "items": {
+            "$ref": "#/$defs/FoldImageWire"
+          },
+          "type": "array"
+        },
+        "items": {
+          "type": "integer"
+        },
+        "latest_thinking": {
+          "$ref": "#/$defs/ItemWire"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/FoldSourceWire"
+          },
+          "type": "array"
+        },
+        "supervision_user": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/FoldTaskSnapshotWire"
+          },
+          "type": "array"
+        },
+        "thoughts": {
+          "type": "integer"
+        },
+        "through_id": {
+          "type": "string"
+        },
+        "through_seq": {
+          "type": "integer"
+        },
+        "tool_names": {
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tools": {
+          "type": "integer"
+        },
+        "until": {
+          "type": "string"
+        },
+        "usage": {
+          "items": {
+            "$ref": "#/$defs/TokenUsageWire"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "tools",
+        "thoughts",
+        "errors",
+        "tool_names",
+        "until",
+        "through_seq",
+        "through_id",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "GoalInfoWire": {
+      "properties": {
+        "objective": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        },
+        "token_budget": {
+          "type": "integer"
+        },
+        "tokens_used": {
+          "type": "integer"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "objective",
+        "status",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "HandoffSectionWire": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "text"
+      ],
+      "type": "object"
+    },
+    "HarnessCapabilitiesWire": {
+      "properties": {
+        "assistant_backend": {
+          "type": "boolean"
+        },
+        "default_permission_mode": {
+          "type": "string"
+        },
+        "effort_display_only": {
+          "type": "boolean"
+        },
+        "engine_handoff_target": {
+          "type": "string"
+        },
+        "inline_first_prompt": {
+          "type": "boolean"
+        },
+        "launcher_switch_policy": {
+          "type": "string"
+        },
+        "live_permission_switch": {
+          "type": "boolean"
+        },
+        "model_switch_policy": {
+          "type": "string"
+        },
+        "persona_mcp": {
+          "type": "boolean"
+        },
+        "prompt_optional": {
+          "type": "boolean"
+        },
+        "resumable_when_started": {
+          "type": "boolean"
+        },
+        "send_while_busy": {
+          "type": "string"
+        },
+        "slash_commands": {
+          "type": "boolean"
+        },
+        "supported_efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "supported_permission_modes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "supports_fork": {
+          "type": "boolean"
+        },
+        "supports_native_archive": {
+          "type": "boolean"
+        },
+        "supports_rewind_code": {
+          "type": "boolean"
+        },
+        "supports_terminal_view": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "send_while_busy",
+        "model_switch_policy"
+      ],
+      "type": "object"
+    },
+    "ImageWire": {
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "lazy": {
+          "type": "boolean"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mime",
+        "data"
+      ],
+      "type": "object"
+    },
+    "InjectedWire": {
+      "properties": {
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/ResumedDecisionWire"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "line"
+      ],
+      "type": "object"
+    },
+    "InputFacetWire": {
+      "properties": {
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "via"
+      ],
+      "type": "object"
+    },
+    "InteractionFacetWire": {
+      "properties": {
+        "answers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/InteractionQuestionWire"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "status"
+      ],
+      "type": "object"
+    },
+    "InteractionOptionWire": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "InteractionQuestionWire": {
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "multi_select": {
+          "type": "boolean"
+        },
+        "options": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/InteractionOptionWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options",
+        "multi_select"
+      ],
+      "type": "object"
+    },
+    "InteractionWire": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_label": {
+          "type": "string"
+        },
+        "agent_prompt": {
+          "type": "boolean"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "always_honored": {
+          "type": "boolean"
+        },
+        "always_keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "always_label": {
+          "type": "string"
+        },
+        "assistant_question": {
+          "type": "string"
+        },
+        "can_cancel": {
+          "type": "boolean"
+        },
+        "connection": {
+          "$ref": "#/$defs/ConnectionApprovalWire"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "delegate": {
+          "$ref": "#/$defs/DelegateWire"
+        },
+        "delegating": {
+          "type": "boolean"
+        },
+        "detachable": {
+          "type": "boolean"
+        },
+        "dialog": {
+          "$ref": "#/$defs/DialogWire"
+        },
+        "editable_text": {
+          "type": "string"
+        },
+        "elicitation": {
+          "$ref": "#/$defs/ElicitationWire"
+        },
+        "execution_cwd": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FieldWire"
+          },
+          "type": "array"
+        },
+        "folded_as": {
+          "type": "string"
+        },
+        "folded_side": {
+          "type": "string"
+        },
+        "folded_under": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "hook_route": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "interactive_terminal_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "manager": {
+          "type": "string"
+        },
+        "mcp_config_source": {
+          "type": "string"
+        },
+        "mcp_server_name": {
+          "type": "string"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "plan_then": {
+          "type": "string"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "push_level": {
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/QuestionWire"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "resumable": {
+          "type": "boolean"
+        },
+        "reversible": {
+          "type": "boolean"
+        },
+        "review_count": {
+          "type": "integer"
+        },
+        "review_report": {
+          "type": "string"
+        },
+        "reviewer_session_id": {
+          "type": "string"
+        },
+        "screen": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "supervisor_pending": {
+          "type": "boolean"
+        },
+        "task_title": {
+          "type": "string"
+        },
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_name_title": {
+          "type": "string"
+        },
+        "tool_title": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "machine_id",
+        "session_id",
+        "kind",
+        "created_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "InteractiveTerminalWire": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "prompt_hint": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ItemFacetsWire": {
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactFacetWire"
+        },
+        "collaboration": {
+          "$ref": "#/$defs/CollaborationFacetWire"
+        },
+        "input": {
+          "$ref": "#/$defs/InputFacetWire"
+        },
+        "interaction": {
+          "$ref": "#/$defs/InteractionFacetWire"
+        },
+        "native": {
+          "$ref": "#/$defs/NativeRefWire"
+        },
+        "notice": {
+          "$ref": "#/$defs/NoticeFacetWire"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/PlanFacetWire"
+        },
+        "progress": {
+          "$ref": "#/$defs/ProgressFacetWire"
+        },
+        "subagent": {
+          "$ref": "#/$defs/SubagentFacetWire"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskFacetWire"
+        },
+        "tool": {
+          "$ref": "#/$defs/ToolFacetWire"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ItemWire": {
+      "properties": {
+        "client_msg_id": {
+          "type": "string"
+        },
+        "codex_heartbeat_quiet": {
+          "type": "boolean"
+        },
+        "compact": {
+          "$ref": "#/$defs/CompactWire"
+        },
+        "facets": {
+          "$ref": "#/$defs/ItemFacetsWire"
+        },
+        "fold": {
+          "$ref": "#/$defs/FoldWire"
+        },
+        "from": {
+          "type": "string"
+        },
+        "full_size": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/ImageWire"
+        },
+        "injected": {
+          "$ref": "#/$defs/InjectedWire"
+        },
+        "is_error": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_refusal": {
+          "$ref": "#/$defs/ModelRefusalWire"
+        },
+        "narration": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ToolOutcomeWire"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "$ref": "#/$defs/TranscriptReceiptWire"
+        },
+        "role": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/MessageSourceWire"
+        },
+        "source_fingerprint": {
+          "type": "string"
+        },
+        "stored": {
+          "$ref": "#/$defs/StoredItemWire"
+        },
+        "supervision_user": {
+          "type": "boolean"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskNoteWire"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "ttft_ms": {
+          "type": "integer"
+        },
+        "turn_duration": {
+          "$ref": "#/$defs/TurnDurationWire"
+        },
+        "turn_ended_at": {
+          "type": "string"
+        },
+        "turn_telemetry": {
+          "$ref": "#/$defs/TurnTelemetryWire"
+        },
+        "turn_visibility": {
+          "type": "string"
+        },
+        "usage": {
+          "items": {
+            "$ref": "#/$defs/TokenUsageWire"
+          },
+          "type": "array"
+        },
+        "visualization": {
+          "$ref": "#/$defs/VisualizationWire"
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "work_operation": {
+          "$ref": "#/$defs/WorkOperationWire"
+        },
+        "work_receipt": {
+          "$ref": "#/$defs/WorkReceiptWire"
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "ts",
+        "role",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "LoopInfoWire": {
+      "properties": {
+        "cron": {
+          "type": "string"
+        },
+        "interval_seconds": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "next_at": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "ticks": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "next_at"
+      ],
+      "type": "object"
+    },
+    "McpRefWire": {
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "MessageOriginWire": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "notify": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "visibility": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "transport",
+        "visibility",
+        "notify"
+      ],
+      "type": "object"
+    },
+    "MessageSourceWire": {
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/MessageOriginWire"
+        },
+        "push": {
+          "type": "string"
+        },
+        "schedule_run_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ModelPickWire": {
+      "properties": {
+        "effort": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "launcher"
+      ],
+      "type": "object"
+    },
+    "ModelRefusalWire": {
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "fallback_model": {
+          "type": "string"
+        },
+        "original_model": {
+          "type": "string"
+        },
+        "recovery_exhausted": {
+          "type": "boolean"
+        },
+        "recovery_reset": {
+          "type": "string"
+        },
+        "recovery_returning": {
+          "type": "boolean"
+        },
+        "recovery_tried": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "subtype": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subtype"
+      ],
+      "type": "object"
+    },
+    "ModelRestoreWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    "NativeArchiveWire": {
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "archived",
+        "state"
+      ],
+      "type": "object"
+    },
+    "NativeRefWire": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "type"
+      ],
+      "type": "object"
+    },
+    "NoticeFacetWire": {
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "severity"
+      ],
+      "type": "object"
+    },
+    "OptionWire": {
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "keys": {
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "OutcomeBranchWire": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OutcomeCommitWire": {
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha"
+      ],
+      "type": "object"
+    },
+    "OutcomeFileWire": {
+      "properties": {
+        "adds": {
+          "type": "integer"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "dels": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "OutcomeGitWire": {
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/OutcomeBranchWire"
+        },
+        "commit": {
+          "$ref": "#/$defs/OutcomeCommitWire"
+        },
+        "pr": {
+          "$ref": "#/$defs/OutcomePRWire"
+        },
+        "push": {
+          "$ref": "#/$defs/OutcomePushWire"
+        }
+      },
+      "type": "object"
+    },
+    "OutcomePRWire": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OutcomePersistedWire": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "OutcomePushWire": {
+      "properties": {
+        "branch": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OutcomeReadWire": {
+      "properties": {
+        "lines": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "unchanged": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PendingSwitchWire": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "launcher",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PlanEntryWire": {
+      "properties": {
+        "active_form": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "PlanFacetWire": {
+      "properties": {
+        "entries": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PlanEntryWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "entries"
+      ],
+      "type": "object"
+    },
+    "PlanInfoWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "current": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PortWire": {
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "process": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "port"
+      ],
+      "type": "object"
+    },
+    "ProgressFacetWire": {
+      "properties": {
+        "duration_ms": {
+          "type": "integer"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "type": "object"
+    },
+    "QuestionOptionWire": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "QuestionWire": {
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "multi_select": {
+          "type": "boolean"
+        },
+        "options": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/QuestionOptionWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "recommend": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "multi_select",
+        "options"
+      ],
+      "type": "object"
+    },
+    "ResumedDecisionWire": {
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "closed_at": {
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "external_ref": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "resolved_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ServiceTierWire": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SessionCapabilitiesWire": {
+      "properties": {
+        "approve": {
+          "type": "boolean"
+        },
+        "attach": {
+          "type": "boolean"
+        },
+        "close": {
+          "type": "boolean"
+        },
+        "delegated_resume": {
+          "type": "boolean"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessCapabilitiesWire"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "boolean"
+        },
+        "modes": {
+          "type": "boolean"
+        },
+        "native_slash_commands": {
+          "type": "boolean"
+        },
+        "permission_modes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plugin_input": {
+          "type": "boolean"
+        },
+        "queue_edit": {
+          "type": "boolean"
+        },
+        "queue_next_turn": {
+          "type": "boolean"
+        },
+        "queue_send_now": {
+          "type": "boolean"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "rename": {
+          "type": "boolean"
+        },
+        "resume_by": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rewind": {
+          "type": "boolean"
+        },
+        "rewind_code": {
+          "type": "boolean"
+        },
+        "runtime_ready_at": {
+          "type": "integer"
+        },
+        "sandbox": {
+          "type": "string"
+        },
+        "send": {
+          "type": "boolean"
+        },
+        "stop_cause": {
+          "type": "string"
+        },
+        "takeover": {
+          "$ref": "#/$defs/CodexTakeoverWire"
+        },
+        "terminal": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "read",
+        "send",
+        "interrupt",
+        "approve",
+        "terminal",
+        "attach"
+      ],
+      "type": "object"
+    },
+    "SessionChildrenWire": {
+      "properties": {
+        "needs_you": {
+          "type": "integer"
+        },
+        "sides": {
+          "type": "integer"
+        },
+        "sides_needs_you": {
+          "type": "integer"
+        },
+        "sides_unread": {
+          "type": "integer"
+        },
+        "sides_working": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "workers": {
+          "type": "integer"
+        },
+        "working": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total"
+      ],
+      "type": "object"
+    },
+    "SessionDiagnosticsWire": {
+      "properties": {
+        "last_at": {
+          "type": "string"
+        },
+        "last_event_kind": {
+          "type": "string"
+        },
+        "last_reason": {
+          "type": "string"
+        },
+        "log_path": {
+          "type": "string"
+        },
+        "recent": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/UnhandledEventSampleWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unhandled_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unhandled_count",
+        "last_event_kind",
+        "last_reason",
+        "last_at",
+        "recent"
+      ],
+      "type": "object"
+    },
+    "SessionFacetsWire": {
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/ArtifactFacetWire"
+          },
+          "type": "array"
+        },
+        "background_tasks": {
+          "$ref": "#/$defs/BackgroundTaskSnapshotWire"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextMeterWire"
+        },
+        "context_telemetry": {
+          "$ref": "#/$defs/ContextTelemetryWire"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/SessionDiagnosticsWire"
+        },
+        "interactive_terminal": {
+          "$ref": "#/$defs/InteractiveTerminalWire"
+        },
+        "plan": {
+          "$ref": "#/$defs/SessionPlanWire"
+        },
+        "progress": {
+          "$ref": "#/$defs/SessionProgressWire"
+        },
+        "start_phase": {
+          "type": "string"
+        },
+        "timers": {
+          "items": {
+            "$ref": "#/$defs/TaskFacetWire"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnStateWire"
+        },
+        "turn_phase": {
+          "type": "string"
+        },
+        "turn_thinking_preview": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SessionHandoffWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "checkpoint": {
+          "type": "string"
+        },
+        "context_percent": {
+          "type": "integer"
+        },
+        "from_segment": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sections": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/HandoffSectionWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_segment": {
+          "type": "string"
+        },
+        "watermark": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "checkpoint",
+        "at",
+        "reason",
+        "from_segment",
+        "to_segment",
+        "watermark",
+        "sections"
+      ],
+      "type": "object"
+    },
+    "SessionLiveWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "elapsed_s": {
+          "type": "integer"
+        },
+        "retry_attempt": {
+          "type": "integer"
+        },
+        "retry_error": {
+          "type": "string"
+        },
+        "retry_max": {
+          "type": "integer"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "thought_s": {
+          "type": "integer"
+        },
+        "tokens_down": {
+          "type": "integer"
+        },
+        "verb": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SessionPlanWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "entries": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PlanEntryWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "entries",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SessionProgressWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SessionWire": {
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "activity_at": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "agent_label": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "agent_surface": {
+          "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "archive_changed_at": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "asking_parent_session_id": {
+          "type": "string"
+        },
+        "asks": {
+          "type": "string"
+        },
+        "asks_read": {
+          "type": "boolean"
+        },
+        "assistant": {
+          "type": "boolean"
+        },
+        "attached": {
+          "type": "boolean"
+        },
+        "attention_reason": {
+          "type": "string"
+        },
+        "awaiting_first_message": {
+          "type": "boolean"
+        },
+        "awaits_reply": {
+          "type": "boolean"
+        },
+        "background": {
+          "items": {
+            "$ref": "#/$defs/BackgroundTaskWire"
+          },
+          "type": "array"
+        },
+        "background_ended": {
+          "items": {
+            "$ref": "#/$defs/BackgroundTaskWire"
+          },
+          "type": "array"
+        },
+        "background_waiting": {
+          "type": "boolean"
+        },
+        "background_working": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "bypass_available": {
+          "type": "boolean"
+        },
+        "bypass_pending": {
+          "type": "boolean"
+        },
+        "can_fork": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/SessionCapabilitiesWire"
+        },
+        "channels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "chat": {
+          "type": "string"
+        },
+        "children": {
+          "$ref": "#/$defs/SessionChildrenWire"
+        },
+        "codex_route": {
+          "type": "string"
+        },
+        "codex_route_note": {
+          "type": "string"
+        },
+        "compaction": {
+          "$ref": "#/$defs/CompactionWire"
+        },
+        "completed_at": {
+          "type": "string"
+        },
+        "completed_todo": {
+          "$ref": "#/$defs/TodoRefWire"
+        },
+        "context_breakdown": {
+          "$ref": "#/$defs/ContextBreakdownWire"
+        },
+        "context_restart_recommended": {
+          "type": "boolean"
+        },
+        "context_tokens": {
+          "type": "integer"
+        },
+        "context_window": {
+          "type": "integer"
+        },
+        "controller_driven": {
+          "type": "boolean"
+        },
+        "creation_id": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "dispatched": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "effort_change_failed": {
+          "type": "boolean"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "engine_history": {
+          "items": {
+            "$ref": "#/$defs/EngineLegWire"
+          },
+          "type": "array"
+        },
+        "explicit_archive_restore": {
+          "type": "boolean"
+        },
+        "external_url": {
+          "type": "string"
+        },
+        "facets": {
+          "$ref": "#/$defs/SessionFacetsWire"
+        },
+        "failure_reason": {
+          "type": "string"
+        },
+        "folded_as": {
+          "type": "string"
+        },
+        "folded_side": {
+          "type": "string"
+        },
+        "folded_under": {
+          "type": "string"
+        },
+        "goal": {
+          "$ref": "#/$defs/GoalInfoWire"
+        },
+        "hidden_by_directory": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "is_subagent": {
+          "type": "boolean"
+        },
+        "last_text": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "loop": {
+          "$ref": "#/$defs/LoopInfoWire"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "manager": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_fallback": {
+          "$ref": "#/$defs/ModelRefusalWire"
+        },
+        "model_pick": {
+          "$ref": "#/$defs/ModelPickWire"
+        },
+        "model_restore": {
+          "$ref": "#/$defs/ModelRestoreWire"
+        },
+        "native_archive": {
+          "$ref": "#/$defs/NativeArchiveWire"
+        },
+        "off_launcher": {
+          "type": "boolean"
+        },
+        "opened_by": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "origin_ref": {
+          "type": "string"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "owner_needs_you": {
+          "type": "boolean"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "pane_index": {
+          "type": "integer"
+        },
+        "parent_agent_id": {
+          "type": "string"
+        },
+        "parent_session_id": {
+          "type": "string"
+        },
+        "parent_space_id": {
+          "type": "string"
+        },
+        "parent_thread_id": {
+          "type": "string"
+        },
+        "pending_effort": {
+          "type": "string"
+        },
+        "pending_interactions": {
+          "type": "integer"
+        },
+        "pending_restart": {
+          "type": "boolean"
+        },
+        "pending_switch": {
+          "$ref": "#/$defs/PendingSwitchWire"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/PlanInfoWire"
+        },
+        "ports": {
+          "items": {
+            "$ref": "#/$defs/PortWire"
+          },
+          "type": "array"
+        },
+        "queued": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "queued_relayed": {
+          "type": "integer"
+        },
+        "quiet": {
+          "type": "boolean"
+        },
+        "read_only_reason": {
+          "type": "string"
+        },
+        "repo_root": {
+          "type": "string"
+        },
+        "requested_model": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "root_session_id": {
+          "type": "string"
+        },
+        "runner_driven": {
+          "type": "boolean"
+        },
+        "runner_stale": {
+          "type": "boolean"
+        },
+        "seen_at": {
+          "type": "string"
+        },
+        "service_tier": {
+          "type": "string"
+        },
+        "service_tiers": {
+          "items": {
+            "$ref": "#/$defs/ServiceTierWire"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "slot_id": {
+          "type": "string"
+        },
+        "slot_index": {
+          "type": "integer"
+        },
+        "slot_name": {
+          "type": "string"
+        },
+        "source_instance_id": {
+          "type": "string"
+        },
+        "source_kind": {
+          "type": "string"
+        },
+        "source_thread_id": {
+          "type": "string"
+        },
+        "space": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "space_index": {
+          "type": "integer"
+        },
+        "space_kind": {
+          "type": "string"
+        },
+        "space_name": {
+          "type": "string"
+        },
+        "spawn_from": {
+          "type": "string"
+        },
+        "start_error": {
+          "type": "string"
+        },
+        "start_error_args": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "start_error_code": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "started_by_jarvis": {
+          "type": "boolean"
+        },
+        "started_by_persona": {
+          "type": "boolean"
+        },
+        "starting": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_since": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "subagents": {
+          "items": {
+            "$ref": "#/$defs/SubagentWire"
+          },
+          "type": "array"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "suggestion_risky": {
+          "type": "boolean"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "tags": {
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "title_manual": {
+          "type": "boolean"
+        },
+        "title_source": {
+          "type": "string"
+        },
+        "todo": {
+          "$ref": "#/$defs/TodoRefWire"
+        },
+        "todo_role": {
+          "type": "string"
+        },
+        "tool_loop": {
+          "$ref": "#/$defs/ToolLoopWire"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "turn_error": {
+          "type": "string"
+        },
+        "turn_error_after_work": {
+          "type": "boolean"
+        },
+        "turn_error_code": {
+          "type": "string"
+        },
+        "turn_error_kind": {
+          "type": "string"
+        },
+        "turn_error_resets_at": {
+          "type": "string"
+        },
+        "turn_error_resumes": {
+          "type": "boolean"
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "ultracode_lost_at": {
+          "type": "string"
+        },
+        "ultracode_note": {
+          "type": "string"
+        },
+        "ultracode_pending": {
+          "type": "boolean"
+        },
+        "undelivered": {
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/UndeliveredMessageWire"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "woke_by_task": {
+          "type": "boolean"
+        },
+        "work": {
+          "$ref": "#/$defs/WorkStateWire"
+        },
+        "workflows": {
+          "items": {
+            "$ref": "#/$defs/WorkflowWire"
+          },
+          "type": "array"
+        },
+        "workspace_cwd": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine_id",
+        "session_id",
+        "started_by_persona",
+        "assistant",
+        "title",
+        "cwd",
+        "status",
+        "state",
+        "seen_at",
+        "state_since",
+        "updated_at",
+        "pending_interactions",
+        "started_by_jarvis"
+      ],
+      "type": "object"
+    },
+    "StepWire": {
+      "properties": {
+        "done": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "done"
+      ],
+      "type": "object"
+    },
+    "StoredItemWire": {
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "history": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "complete",
+        "source_bytes",
+        "machine_id",
+        "session_id",
+        "history",
+        "item_id"
+      ],
+      "type": "object"
+    },
+    "SubagentFacetWire": {
+      "properties": {
+        "agent_type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "relation"
+      ],
+      "type": "object"
+    },
+    "SubagentWire": {
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_text": {
+          "type": "string"
+        },
+        "last_tool": {
+          "$ref": "#/$defs/WorkflowToolWire"
+        },
+        "model": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "session_id",
+        "running",
+        "started_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "TaskFacetWire": {
+      "properties": {
+        "background_kind": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "output_file": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "timer": {
+          "$ref": "#/$defs/TimerSpecWire"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "status"
+      ],
+      "type": "object"
+    },
+    "TaskNoteWire": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "output_file": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "TimerSpecWire": {
+      "properties": {
+        "condition": {
+          "type": "string"
+        },
+        "cron": {
+          "type": "string"
+        },
+        "interval_s": {
+          "type": "integer"
+        },
+        "max_runs": {
+          "type": "integer"
+        },
+        "next_at": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TodoRefWire": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "TokenUsageFieldsWire": {
+      "properties": {
+        "cached": {
+          "type": "boolean"
+        },
+        "input": {
+          "type": "boolean"
+        },
+        "output": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TokenUsageWire": {
+      "properties": {
+        "cache_read": {
+          "type": "integer"
+        },
+        "cache_write": {
+          "type": "integer"
+        },
+        "cache_write_1h": {
+          "type": "integer"
+        },
+        "fast": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "in": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "out": {
+          "type": "integer"
+        },
+        "reported_fields": {
+          "$ref": "#/$defs/TokenUsageFieldsWire"
+        }
+      },
+      "type": "object"
+    },
+    "ToolFacetWire": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/ToolLocationWire"
+          },
+          "type": "array"
+        },
+        "mcp": {
+          "$ref": "#/$defs/McpRefWire"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ToolLocationWire": {
+      "properties": {
+        "end_line": {
+          "type": "integer"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ToolLoopWire": {
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "since": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "count",
+        "since"
+      ],
+      "type": "object"
+    },
+    "ToolOutcomeWire": {
+      "properties": {
+        "answers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/OutcomeFileWire"
+          },
+          "type": "array"
+        },
+        "git": {
+          "$ref": "#/$defs/OutcomeGitWire"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "patch_cut": {
+          "type": "boolean"
+        },
+        "persisted": {
+          "$ref": "#/$defs/OutcomePersistedWire"
+        },
+        "read": {
+          "$ref": "#/$defs/OutcomeReadWire"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tail": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TranscriptReceiptWire": {
+      "properties": {
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/ResumedDecisionWire"
+          },
+          "type": "array"
+        },
+        "handoff": {
+          "$ref": "#/$defs/SessionHandoffWire"
+        }
+      },
+      "type": "object"
+    },
+    "TurnDurationWire": {
+      "properties": {
+        "duration_ms": {
+          "type": "integer"
+        },
+        "parent_uuid": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "user_item_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "duration_ms",
+        "source"
+      ],
+      "type": "object"
+    },
+    "TurnStateWire": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "started_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "type": "object"
+    },
+    "TurnTelemetryWire": {
+      "properties": {
+        "cached_tokens": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "output_bytes": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "token_usage": {
+          "type": "string"
+        },
+        "tool_calls": {
+          "type": "integer"
+        },
+        "turns": {
+          "type": "integer"
+        },
+        "wall_ms": {
+          "type": "integer"
+        },
+        "wall_source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "turns",
+        "tool_calls",
+        "output_bytes",
+        "token_usage"
+      ],
+      "type": "object"
+    },
+    "UndeliveredMessageWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "attempts": {
+          "type": "integer"
+        },
+        "computer": {
+          "type": "string"
+        },
+        "delete_only": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "held_for_interaction": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "images": {
+          "type": "integer"
+        },
+        "next_at": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "at",
+        "state"
+      ],
+      "type": "object"
+    },
+    "UnhandledEventSampleWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "event_kind": {
+          "type": "string"
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "harness",
+        "event_kind",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "VisualizationWire": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "WorkAgentWire": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "WorkArtifactWire": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "type": "object"
+    },
+    "WorkCIWire": {
+      "properties": {
+        "fallback_at": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "observed": {
+          "type": "string"
+        },
+        "observed_at": {
+          "type": "string"
+        },
+        "polls": {
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "source_errors": {
+          "type": "integer"
+        },
+        "todo_proof": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "fallback_at"
+      ],
+      "type": "object"
+    },
+    "WorkLinkWire": {
+      "properties": {
+        "expires_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "WorkOperationWire": {
+      "properties": {
+        "evidence": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "input_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "plan_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_title": {
+          "type": "string"
+        },
+        "todo_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "outcome",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "WorkReceiptWire": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": "string"
+        },
+        "input_id": {
+          "type": "string"
+        },
+        "interaction_id": {
+          "type": "string"
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "plan_id": {
+          "type": "string"
+        },
+        "queued_behind": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_title": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string"
+        },
+        "todo_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "v": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "WorkStateWire": {
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/WorkAgentWire"
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/WorkArtifactWire"
+          },
+          "type": "array"
+        },
+        "at": {
+          "type": "string"
+        },
+        "attempts": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "ci": {
+          "$ref": "#/$defs/WorkCIWire"
+        },
+        "closeout": {
+          "$ref": "#/$defs/CloseoutWire"
+        },
+        "deferred": {
+          "type": "boolean"
+        },
+        "every_minutes": {
+          "type": "integer"
+        },
+        "interaction_id": {
+          "type": "string"
+        },
+        "just_finished": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "link": {
+          "$ref": "#/$defs/WorkLinkWire"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "on": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/QuestionWire"
+          },
+          "type": "array"
+        },
+        "resets_at": {
+          "type": "string"
+        },
+        "retired_at": {
+          "type": "string"
+        },
+        "retired_turn_at": {
+          "type": "string"
+        },
+        "then": {
+          "type": "string"
+        },
+        "turn_at": {
+          "type": "string"
+        },
+        "wait": {
+          "type": "string"
+        },
+        "wake_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "type": "object"
+    },
+    "WorkflowAgentWire": {
+      "properties": {
+        "calls": {
+          "type": "integer"
+        },
+        "ended_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last_text": {
+          "type": "string"
+        },
+        "latest_tool": {
+          "$ref": "#/$defs/WorkflowToolWire"
+        },
+        "model": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "session_id",
+        "running",
+        "status",
+        "started_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "WorkflowPhaseStatsWire": {
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "running": {
+          "type": "integer"
+        },
+        "started": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "started",
+        "done",
+        "running"
+      ],
+      "type": "object"
+    },
+    "WorkflowToolWire": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "WorkflowWire": {
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/WorkflowAgentWire"
+          },
+          "type": "array"
+        },
+        "agents_done": {
+          "type": "integer"
+        },
+        "agents_failed": {
+          "type": "integer"
+        },
+        "agents_running": {
+          "type": "integer"
+        },
+        "agents_started": {
+          "type": "integer"
+        },
+        "calls": {
+          "type": "integer"
+        },
+        "ended_at": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "phase_count": {
+          "type": "integer"
+        },
+        "phase_index": {
+          "type": "integer"
+        },
+        "phase_stats": {
+          "items": {
+            "$ref": "#/$defs/WorkflowPhaseStatsWire"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "status",
+        "running",
+        "agents_started",
+        "agents_done",
+        "agents_running",
+        "started_at",
+        "updated_at"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "core.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated from internal/proto by wireschema. Edit the Go wire declarations.",
+  "title": "Core messages",
+  "x-out": {
+    "ts": "web/src/lib/core-wire.ts"
+  }
+}

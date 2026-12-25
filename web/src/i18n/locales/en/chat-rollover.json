@@ -1,0 +1,20 @@
+{
+  "title": "Conversation continued",
+  "automatic": "Context full, switched to a fresh session",
+  "open": "View handoff",
+  "brief": "Handoff brief",
+  "summary": "Work in progress",
+  "choices": "Decisions in the brief",
+  "constraints": "Rules in the brief",
+  "waiting": "Waiting for you",
+  "notes": "Notes",
+  "tasks": "Open tasks",
+  "agents": "Active conversations",
+  "pending": "Pending decisions",
+  "followups": "Scheduled follow-ups",
+  "excerpts": "Recent messages",
+  "snapshot": "Live state at handoff",
+  "rules": "Active rules",
+  "decisions": "Recorded decisions",
+  "quotes": "What you said"
+}

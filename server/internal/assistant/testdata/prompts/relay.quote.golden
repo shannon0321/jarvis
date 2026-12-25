@@ -1,0 +1,10 @@
+<persona-context kind="context" title="From the conversation “Persona”" url="">
+The user did not send this message: another Persona conversation (b2e4d6f8-0000-4000-8000-000000000001) sent it with agent_send, hop 1 of at most 3.
+Do what it says. To tell that conversation the result, send it back to b2e4d6f8-0000-4000-8000-000000000001 with agent_send; do not reply just to acknowledge, so the two conversations do not message back and forth.
+</persona-context>
+<persona-context kind="owner-request" message_id="msg-1">
+Below are the user's own words, checked by the hub against the message and unchanged (2026-11-17 04:52 UTC, said in the conversation b2e4d6f8-0000-4000-8000-000000000001, relayed through b2e4d6f8-0000-4000-8000-000000000003).
+When you hand out work from this (task_plan and so on), the task brief records these words and their source by itself, so do not copy them; to pass them to another conversation, send it with agent_send: Persona quotes the user's message of the current turn by itself.
+示例原话：周五前把导出修好
+</persona-context>
+示例消息：这件交给你

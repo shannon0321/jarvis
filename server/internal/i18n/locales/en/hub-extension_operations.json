@@ -1,0 +1,7 @@
+{
+  "start_timeout": "{name} did not come up within {seconds} seconds",
+  "start_failed": "{name} does not start: {why}",
+  "rolled_back": "{name} {to} does not start ({why}): back to {from}",
+  "installing_already": "It is being installed already: wait for that install to finish",
+  "client_left": "The app stopped waiting before the package arrived. The hub keeps downloading it: try again in a moment."
+}

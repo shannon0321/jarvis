@@ -1,0 +1,6 @@
+{
+  "syntax_error_line": "这张图有语法错误（第 {line} 行）",
+  "syntax_error": "这张图有语法错误",
+  "render_failed": "这张图画不出来",
+  "loads_network": "这张图会加载外部网址的内容，没有画出来"
+}

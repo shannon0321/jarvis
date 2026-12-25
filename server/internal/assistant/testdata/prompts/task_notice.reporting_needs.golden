@@ -1,0 +1,8 @@
+<persona-envelope>{"v":1,"id":"env_e376fb05edca2aa76d23c16b82a47acb","channel":"schedule","kind":"task_notice","title":"提 MR","machine":"box","state":"needs"}</persona-envelope>
+🔔 Task “提 MR” is waiting for the user (box)
+(This is a Persona task notice, not a message from the user. The task was handed out from this conversation and its result is reported only here: the user gets no separate notification for it, so pass it on as this conversation's opening instructions say.)
+
+It is asking:
+- 合到哪个分支？
+
+You decide whether and how to pass it on, the way this conversation's opening instructions say (if they tell you to reply with a certain tool, use that tool). say where it is stuck and who must do what (the user can handle its card in Persona); pass on only meaningful progress and results, do not repeat this notice, and say nothing when nothing is worth saying.

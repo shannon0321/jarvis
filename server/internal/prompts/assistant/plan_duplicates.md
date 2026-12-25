@@ -1,0 +1,2 @@
+Possible duplicates: use todo_id to continue it or cancel the extra task. For a follow-up, use the task ID in top-level part_of.{{range .}}
+- “{{.Title}}”: {{range $i, $h := .Hints}}{{if $i}}; {{end}}{{if $h.Todo}}task “{{$h.Title}}” ({{$h.Todo}}) {{if $h.Shared}}also mentions {{$h.Shared}}{{else}}has a similar title{{if $h.SameDir}}, in the same directory{{end}}{{end}}{{else}}the Agent “{{$h.Title}}” on {{$h.Machine}} (session_id={{$h.Session}}) is {{if $h.Shared}}also working on {{$h.Shared}}{{else}}working on something similar{{end}}{{end}}{{end}}{{end}}

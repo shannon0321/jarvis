@@ -1,0 +1,3 @@
+<persona-context kind="context" title="Interjection" url="">
+The user sent the message below while your current turn was not finished. {{if .Background}}Any command or sub-agent you were running in the foreground (if there is one) has moved to the background and keeps running; you will be notified when it finishes. {{end}}Before calling the next tool, first respond to the user in one sentence (in the user's language): what you are doing and how long it will take or what you are waiting for; then answer this message. Whether to continue what you were doing, and how, is decided by this message.
+</persona-context>

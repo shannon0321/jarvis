@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { t } from "../../i18n";
+import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_INFO } from "./nav";
+import { settingsHref, TABS } from "../../lib/settings-href";
+
+describe("settings location", () => {
+  it("names no category on plain /settings: the phone's list (通用 on a wide screen)", () => {
+    expect(settingsAt("")).toEqual({ tab: null, sub: null, section: null });
+    expect(settingsAt("?tab=nope")).toEqual({ tab: null, sub: null, section: null });
+  });
+  it("opens the root for a link to a category that was removed", () => {
+    for (const tab of ["persona", "agents", "hub", "channels", "connectors", "extensions", "plugins", "knowledge", "labs", "prompts", "shortcuts", "sources", "managers", "avatar", "claude", "translate", "assistant", "sent"]) {
+      expect(settingsAt(`?tab=${tab}`), tab).toEqual({ tab: null, sub: null, section: null });
+      expect(redirectLegacySettings(`?tab=${tab}`, ""), tab).toBeNull();
+    }
+  });
+  it("reads the category and the purpose its page has open", () => {
+    expect(settingsAt("?tab=models&purpose=agent.triage", "#settings-model-config")).toEqual({ tab: "models", sub: "agent.triage", section: "model-config" });
+    expect(settingsAt("?tab=devices&purpose=x")).toEqual({ tab: "devices", sub: null, section: null });
+  });
+  it("names 通用 on a phone, where /settings is the list, and keeps /settings for it on a wide screen", () => {
+    expect(settingsHref("general", null, false)).toBe("/settings");
+    expect(settingsHref("general", null, true)).toBe("/settings?tab=general");
+    expect(settingsHref("models", "agent.new", false)).toBe("/settings?tab=models&purpose=agent.new");
+    expect(settingsHref("devices", "ignored", true)).toBe("/settings?tab=devices");
+  });
+  it("preserves an explicit assistant owner in configuration links", () => {
+    expect(settingsHref("models", "agent.new", false, "work", "model-config")).toBe("/settings?tab=models&purpose=agent.new&manager=work#settings-model-config");
+  });
+  it("round-trips every category through its URL", () => {
+    for (const t of TABS) expect(settingsAt(settingsHref(t, null, true).split("?")[1] ?? "").tab).toBe(t);
+  });
+  it("redirects the old model configuration category to its section and preserves its destination", () => {
+    expect(redirectLegacySettings("?tab=model-config&purpose=agent.triage&manager=work", "")).toBe("/settings?tab=models&purpose=agent.triage&manager=work#settings-model-config");
+    expect(redirectLegacySettings("?tab=models&launcher=example&add=1", "")).toBeNull();
+  });
+  it("scopes model and connection settings to the selected assistant", () => {
+    expect([...ASSISTANT_TABS]).toEqual(["models", "connections"]);
+    expect(settingsAt("?tab=connections&connection=lab")).toMatchObject({ tab: "connections", sub: "lab" });
+    expect(settingsHref("connections", "lab", false)).toBe("/settings?tab=connections&connection=lab");
+  });
+  it("gives every category a one-line hint and a mark of its own", () => {
+    for (const k of TABS) expect(TAB_INFO[k].hint.trim()).not.toBe("");
+    expect(new Set(TABS.map((k) => TAB_INFO[k].icon)).size).toBe(TABS.length);
+    expect(TAB_INFO.models.label).toBe(t("settings-nav.tab_models"));
+  });
+});

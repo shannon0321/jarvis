@@ -1,0 +1,14 @@
+{
+  "launcher_binary_missing": "找不到启动器。请检查是否已安装、可执行文件路径是否正确。",
+  "launcher_proxy": "代理可能拦截了本地连接。请检查启动器的代理设置，并让本地回环地址直连。",
+  "launcher_profile_auth": "这台电脑已登录，但隔离会话未能使用登录信息。请检查启动器的登录配置。",
+  "launcher_login": "请先在这台电脑上登录命令行工具，然后重试。",
+  "not_in_terminal": "这台电脑的终端里用不了",
+  "auth": "Key 或登录被拒绝了",
+  "model_route": "网关用不了这个模型",
+  "cli_outdated": "命令行工具版本太旧",
+  "timeout": "启动器响应超时。请检查网络连接后重试。",
+  "other": "在这台电脑上的上次检查没通过",
+  "title_terminal": "终端里用不了",
+  "title_failed": "这台电脑上用不了"
+}

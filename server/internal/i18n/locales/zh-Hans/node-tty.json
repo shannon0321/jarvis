@@ -1,0 +1,7 @@
+{
+  "input_required": "正在等待交互终端中的输入。",
+  "closed": "这个交互终端已经关闭。",
+  "start_from_new_agent": "请在「新建 Agent」中使用此启动器。",
+  "unavailable": "交互终端不可用。",
+  "update_required": "请更新 Node 后再操作这个交互终端。"
+}

@@ -1,0 +1,1 @@
+Channel fault: {{len .Todos}} tasks failed on launcher {{ctx .Launcher}}{{with .Model}}, model {{ctx .}}{{end}} with {{.Code}} ({{join .Todos ", "}}). One upstream cause: check or switch that channel once (persona_settings launchers test; model_profiles.tiers with apply_to_idle_sessions), not task by task.

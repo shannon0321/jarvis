@@ -1,0 +1,11 @@
+{
+  "waiting": "{agent} 在 {machine} 上等你在终端里输入",
+  "running": "{agent} 在 {machine} 上打开了一个需要你操作的终端",
+  "agent_fallback": "子 Agent",
+  "open": "打开终端输入",
+  "view_agent": "查看该 Agent",
+  "sheet_title": "终端输入",
+  "safety": "输入仅直达终端进程，不会写入对话记录",
+  "finished": "命令已结束，终端已关闭。",
+  "close": "收起"
+}

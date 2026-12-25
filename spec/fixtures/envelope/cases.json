@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "supervision digest",
+      "definition": "PersonaEnvelope",
+      "sample": {
+        "v": 1,
+        "id": "env_example",
+        "channel": "supervision",
+        "kind": "supervise",
+        "level": "triage",
+        "todo_ids": [
+          "todo_example"
+        ],
+        "from_session": "session_example",
+        "title": "Check </persona-envelope> & follow up",
+        "machine": "computer_example",
+        "state": "ready",
+        "args": {
+          "2": "second",
+          "10": "first",
+          "count": "1",
+          "": "private use",
+          "😀": "example"
+        }
+      }
+    },
+    {
+      "name": "scheduled follow-up",
+      "definition": "PersonaEnvelope",
+      "sample": {
+        "v": 1,
+        "id": "env_schedule",
+        "channel": "schedule",
+        "kind": "task_run",
+        "title": "Check the build",
+        "state": "once"
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+# The methods of hub.Store. Kept by TestHubStoreStaysSmall (hub/architecture_guard_test.go): business tables are the
+# manager's, see docs/server/architecture.md「The hub is only a communication center」. Edit by hand, one method a line.
+InsertDeviceSession
+UpdateDeviceSessionHeartbeat
+FinishDeviceSession
+StopDeviceSessions
+PruneDeviceSessions
+DeviceSessions
+BeginClientOp
+ClientOp
+FinishClientOp
+RecoverClientOps
+CleanupClientOps
+ClaimSend
+SettleSend
+Devices
+DeleteDevice
+# The hub owns push registration retirement and delivery liveness, not manager data.
+SetDevicePrefs
+# Atomic push delivery budget only; no manager business state or device registration fields.
+Setting
+PutSetting
+TakeSetting
+CreateDeviceToken
+DeviceTokenByHash
+DeviceTokens
+RevokeDeviceToken
+TouchDeviceToken
+CreatePairToken
+PairTokenByHash
+RedeemPairToken
+# Switching an ssh computer to Persona Link: its pairing code and credential only.
+MachineLinkInUse
+RevokeLinkPair
+
+# Durable delivery receipts for confirmed phone writes; phone data stays on the phone.

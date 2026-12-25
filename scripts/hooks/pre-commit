@@ -1,0 +1,13 @@
+#!/bin/bash
+# Refuse a commit that would record private values (scripts/privacy_check.py) or that does not pass the fast gate
+# (scripts/test/check-fast.sh): formatting, the repository's static rules, a server build, vet and layering test and the
+# web typecheck. The gate reads the working tree, not only the index.
+# Install: git config core.hooksPath scripts/hooks
+set -e
+root=$(git rev-parse --show-toplevel)
+python3 "$root/scripts/privacy_check.py" --staged
+# A repository that only copied the hooks (the privacy scan's tests make one) has no gate to run.
+[ -f "$root/scripts/test/check-fast.sh" ] || exit 0
+# Git points a hook at this repository's directory and index; the gate's own git commands must find theirs.
+unset $(git rev-parse --local-env-vars)
+exec sh "$root/scripts/test/check-fast.sh"

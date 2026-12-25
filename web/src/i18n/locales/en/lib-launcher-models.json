@@ -1,0 +1,6 @@
+{
+  "default": "Default",
+  "default_named": "Default: {name}",
+  "catalog_timeout": "The launcher did not return its model list in time. Use its default model or retry.",
+  "effort_not_offered": "{effort} · not offered by this model"
+}

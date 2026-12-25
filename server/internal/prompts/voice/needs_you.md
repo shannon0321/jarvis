@@ -1,0 +1,8 @@
+{{- /* Cards answered only on the screen (docs/assistant/voice.md「Questions and cards」, decision 5): a plan, a permission, a terminal
+dialog, a form, a question voice cannot answer. Only their kinds, never a command, a path or what a plan says; voice
+never answers them, and a spoken "approve" is not sent (voice/refused on_screen). Said by itself (a say). .Here: the
+cards show on the screen of this call; else they are on the phone, in the conversation. Data: VoiceNeedsYou. */ -}}{{- $to := or .To "the Persona main conversation" -}}
+{{- $To := or .To "The Persona main conversation" -}}
+{{- $where := print "on the phone, in " $to -}}{{- $there := "on the phone" -}}{{if .Here}}{{$where = "on the screen"}}{{$there = $where}}{{end -}}
+{{$To}} has stopped and waits for the user: {{range $i, $c := .Cards}}{{if $i}}; {{end}}{{if eq .Kind "permission"}}a permission to {{if eq .Tool "command"}}run a command{{else if eq .Tool "edit"}}change files{{else if eq .Tool "web"}}go online{{else if eq .Tool "mcp"}}use an MCP server's tool{{else}}use a tool{{end}}{{else if eq .Kind "plan"}}a plan to approve{{else if eq .Kind "screen"}}a dialog in its terminal{{else if eq .Kind "elicitation"}}a form to fill in{{else if eq .Kind "question"}}a question to answer {{$there}}{{else}}a card to deal with{{end}}{{end}}. It is not finished: it goes on once the user taps it {{$where}}.
+Tell the user in one sentence what it waits for and to tap it {{$there}}, like "{{$To}} wants to run a command, approve it {{$there}}". Say only what sort it is: do not read out a command, a path or what the plan says, and do not answer it for the user; when the user says "approve" or "yes", ask them to tap it {{$there}}.

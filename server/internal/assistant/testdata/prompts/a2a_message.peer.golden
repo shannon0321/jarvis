@@ -1,0 +1,7 @@
+<persona-context kind="message-source" title="">
+{"kind":"conversation","conversation_id":"caller-0001","machine_id":"mac","title":"Planner","relay_id":"persona-a2a-msg-0001"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"persona-a2a-msg-0001","channel":"a2a","kind":"peer_message","from_session":"caller-0001","title":"Planner","machine":"mac"}</persona-envelope>
+(Persona: this message comes from your peer, the Agent session “Planner” (session_id caller-0001 on machine_id mac); the user did not type it. You work as equals: carry your part forward on your own judgment. When you have done what it asks of you, need to agree with it on an interface or a decision, or are blocked on something it must do, decide for yourself to send it the result or the question with a2a_send (session_id "caller-0001"). A message that only informs you needs no answer. The user's approval rules and your task's limits still apply.)
+
+Run the integration checks and send me the failing cases.

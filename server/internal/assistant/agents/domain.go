@@ -1,0 +1,191 @@
+package agents
+
+import (
+	"context"
+	"github.com/shannon0321/jarvis/server/internal/readview"
+
+	"encoding/json"
+	"github.com/shannon0321/jarvis/server/internal/a2aengine"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// Nodes is the manager's view of running Agent sessions and their RPCs.
+type Nodes interface {
+	Call(context.Context, string, string, any, any) error
+	// Resume starts an ended session again on its computer (session.start with resume_session_id) and waits for it.
+	Resume(context.Context, string, map[string]any, any) error
+	Session(context.Context, string, string) (proto.Session, bool, error)
+	Sessions(context.Context, string) []proto.Session
+	Listed(Ref) (proto.Session, bool)
+	// Unlisted: the computer is connected and has not said yet what it runs, so a session it does not list may be there.
+	Unlisted(machine string) bool
+	LegacyCodexSessions(machine, thread string) []string
+	ExecutionMachine(context.Context, Ref) string
+	Executable(context.Context, string) string
+	Delivered(error) string
+}
+
+// Machines resolves computer addresses and reports trust and connectivity.
+type Machines interface {
+	List(context.Context) []assistantwire.Device
+	Resolve(context.Context, string) (assistantwire.Device, bool)
+	Lookup(context.Context, string) (assistantwire.Device, bool)
+	Trusted(context.Context, string) bool
+	Offline(string) bool
+}
+
+// Visibility supplies the manager's conversation and directory policy.
+type Visibility interface {
+	Config(context.Context) assistantwire.A2AConfig
+	Available(context.Context, Ref) bool
+	Main(context.Context, Ref) bool
+	OpenTodo(context.Context, Ref) bool
+	Private(context.Context, Ref) bool
+	PrivateLaunchPath(context.Context, string) bool
+	Deleted(context.Context, Ref) bool
+	Archived(context.Context, Ref) bool
+	InTrack(proto.Session) bool
+	HiddenByDirectory(string, proto.Session) bool
+}
+
+// Outbound supplies the owner's policy for what a session may start and send.
+type Outbound interface {
+	AllowLaunch(context.Context, Ref) error
+	AllowSend(context.Context, Ref) error
+}
+
+// Launches resolves and validates launchers through the manager's model settings.
+type Launches interface {
+	Tier(context.Context, string) (Run, error)
+	Presets(context.Context, string) PresetList
+	Prepare(context.Context, assistantwire.Device, Run, Named, map[string]any) error
+	// PersonaMCP: the sessions launcher starts on machine have Persona's MCP tools, as that computer lists the launcher.
+	PersonaMCP(ctx context.Context, machine, launcher string) bool
+	StartUnknown(error) bool
+}
+
+// Admission is the limit and lock for Agent starts through a2a_create.
+type Admission interface {
+	Lock() (unlock func())
+	ParentTask(context.Context, Ref) (string, error)
+	Active(context.Context, Ref, time.Duration) bool
+	Legacy(context.Context) ([]DispatchTask, error)
+}
+
+// Peers are the external collaborating Agents (assistant/peera2a), which the A2A tools address as peer:<id> beside
+// the internal sessions, and the tasks delegated to them (xa2a_…).
+type Peers interface {
+	// PeerSessions are the enabled peers as a2a_sessions lists them.
+	PeerSessions(ctx context.Context) ([]any, error)
+	// PeerSend delegates what a2a_send asks of a peer for the conversation (machine, session); todoID is the caller's
+	// open to-do, assistant says the caller is an assistant conversation.
+	PeerSend(ctx context.Context, machine, session, todoID string, assistant bool, args json.RawMessage) (any, error)
+	// PeerRead reads, by address, a peer's card, one of its skills, a delegated task or one of its artifacts.
+	PeerRead(ctx context.Context, id string) (any, error)
+	// PeerSearch finds the peers' skills that best match a query (a2a_sessions query).
+	PeerSearch(ctx context.Context, query string) (any, error)
+	// Dispatch carries an exchange between the owner's own sessions through the unified A2A engine: b is the
+	// internal runtime's delivery.
+	Dispatch(ctx context.Context, b a2aengine.Binding, env a2aengine.Envelope) (a2aengine.Outcome, error)
+}
+
+// Clock supplies both timestamps and the waits driven by them.
+type Clock interface {
+	Now() time.Time
+	After(time.Duration) <-chan time.Time
+	Ticker(time.Duration) (<-chan time.Time, func())
+	WithTimeout(context.Context, time.Duration) (context.Context, context.CancelFunc)
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time                         { return time.Now() }
+func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (wallClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+func (wallClock) WithTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, d)
+}
+
+// Dependencies are supplied by the assistant's composition root.
+type Dependencies struct {
+	Store           func() Store
+	Nodes           Nodes
+	Machines        Machines
+	Visibility      Visibility
+	Outbound        Outbound
+	Launches        Launches
+	Admission       Admission
+	Clock           Clock
+	RunContext      func() context.Context
+	NewSessionID    func() string
+	NewID           func() string
+	LaunchConfirmed func(context.Context, string, proto.Session)
+	StartTimeout    func() time.Duration
+	// Peers: nil leaves external peers out of the A2A tools.
+	Peers Peers
+	Logf  func(string, ...any)
+}
+
+// Domain owns the A2A messages between peer sessions and the delivery worker's wake signal.
+type Domain struct {
+	views           readview.Book
+	getStore        func() Store
+	nodes           Nodes
+	machines        Machines
+	visibility      Visibility
+	outbound        Outbound
+	launches        Launches
+	admission       Admission
+	clock           Clock
+	runContext      func() context.Context
+	newSessionID    func() string
+	newID           func() string
+	launchConfirmed func(context.Context, string, proto.Session)
+	startTimeout    func() time.Duration
+	logf            func(string, ...any)
+	peers           Peers
+	wake            chan struct{}
+}
+
+func New(deps Dependencies) *Domain {
+	if deps.Clock == nil {
+		deps.Clock = wallClock{}
+	}
+	return &Domain{
+		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
+		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission,
+		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
+		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, wake: make(chan struct{}, 1),
+	}
+}
+
+func (s *Domain) config(ctx context.Context) assistantwire.A2AConfig {
+	return s.visibility.Config(ctx)
+}
+
+func (s *Domain) store() (Store, error) {
+	st := s.getStore()
+	if st == nil {
+		return nil, errA2AUnavailable
+	}
+	return st, nil
+}
+
+// HasStore reports whether durable A2A is available, including when a manager swaps databases.
+func (s *Domain) HasStore() bool { return s.getStore() != nil }
+
+// Discoverable reports whether to list the A2A tools for a machine or a bound session.
+func (s *Domain) Discoverable(ctx context.Context, ref Ref) bool {
+	cfg := s.config(ctx)
+	return s.HasStore() && (ref.Session == "" && s.a2aMachineAllowed(ctx, cfg, ref.Machine) || s.a2aAllowed(ctx, cfg, ref))
+}
+
+type a2aError string
+
+func (e a2aError) Error() string { return string(e) }

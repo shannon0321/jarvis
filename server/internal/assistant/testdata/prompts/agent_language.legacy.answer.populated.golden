@@ -1,0 +1,9 @@
+<rendered-prompt>
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_cfd09c46ddd57d640a4a083039b72203","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+The assistant answered your questions for me under my rules (reason: Reason 原文); I may change those answers later:
+- Question 原文 → Answer 原文
+
+</rendered-prompt>

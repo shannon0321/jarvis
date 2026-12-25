@@ -1,0 +1,29 @@
+<persona-envelope>{"v":1,"id":"env_691264bb205ac2c3b510637cedcae4fb","channel":"schedule","kind":"task_run","title":"早报","state":"daily"}</persona-envelope>
+⏰ 早报 (scheduled task)
+
+Facts Persona worked out (a snapshot taken when this run started; the numbers here are authoritative: do not change them or make up others):
+Persona lists these as they are on the Lark card sent to the user (with links and the “Approve” button), so you do not need to list them one by one.
+- Waiting for the user: 2
+  - 1. 先发预发还是直接上线？ · 已等 1 小时 20 分 · 来自 Agent「登录修复」
+  - 2. 需要你批准 · 已等 5 分钟 · 来自 Persona
+- Not through in the past 12 hours: 3
+  - 修登录崩溃 (did not start: machine offline)
+  - 巡检 (run failed: API Error: 503)
+  - 值守 (skipped: Persona was down)
+- Done in the past 12 hours: 3
+  - 整理周报
+  - 迁移旧日志
+  - 补测试
+- Waiting for the user to verify: 1
+  - 1. 请验收：改设置页 · 已等 2 小时 · 来自某个 Agent (changed: 设置页多了一个开关)
+- In progress: 2
+  - 重构设置页 (stage: develop)
+  - 整理文档
+
+Give me today's morning briefing, within one screen, conclusion first. Write it in my language.
+Follow the “Facts Persona worked out” block when present. Otherwise check todo_list and todo_get for decisions and acceptance, agents_list for completed or stalled work, and list_followups for schedule failures and skips in the past 12 hours. Put those items first, one line each, with the action and link where available.
+You write:
+1. One or two sentences of summary: which one thing to do first today and why;
+2. Read today's calendar, from whichever calendar is connected, and mark the meetings that need preparation;
+3. Read @mentions, unread direct messages and important emails in the connected chat and mail apps for things I must reply to or decide.
+For each meeting today that is worth preparing for, use schedule_followup to schedule a preparation 10 minutes before it (materials, key points).

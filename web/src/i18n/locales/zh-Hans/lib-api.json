@@ -1,0 +1,19 @@
+{
+  "cant_reach_hub": "连不上服务器",
+  "hub_no_response": "太久没有回应：可能正在重启，或者网络不通。稍后再试。",
+  "not_found": "找不到这项内容，或者当前版本还不支持。刷新页面再试一次。",
+  "server_error": "服务暂时出错，请稍后重试。",
+  "hub_unavailable": "服务没能完成这次请求，请稍后重试。",
+  "manager_offline": "助手不在线或正在重启，请稍后重试。",
+  "computer_offline": "这台电脑不在线。请确认它已开机、已联网，并且 Persona Link 正在运行，然后再试。",
+  "computer_dropped": "和这台电脑的连接断了。请重新连接，确认刚才的操作是否已生效，然后再试。",
+  "computer_timeout": "请求超时：电脑可能正忙或网络不稳。请先确认刚才的操作是否已生效，稍后再试。",
+  "agent_stopped": "这个 Agent 已停止，不再接收消息。可以在它的终端页恢复。",
+  "dialog_open": "电脑上的终端正开着一个对话框。先关掉终端里的对话框，再试一次。",
+  "model_unavailable": "还没有能直接调用的模型。请在 设置 › 模型供应商 添加带 Key 的接入，再到 设置 › 模型配置 为这项选择它。",
+  "launcher_model_unavailable": "当前启动器暂未提供所选模型或档位。请刷新模型列表或重新选择。",
+  "launcher_model_unavailable_named": "当前启动器暂未提供所选配置下的模型 {model}。请刷新模型列表或重新选择。",
+  "item_page_incomplete": "会话页面未完整加载，请重试。",
+  "direct_owner_input_required": "这一步必须你本人确认，Persona 不能代点",
+  "with_reason": "{text}（{reason}）"
+}

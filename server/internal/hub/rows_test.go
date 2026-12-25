@@ -1,0 +1,307 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// rowsApp is an app that gets rows, connected as far as the hub's own sends go.
+func rowsApp(h *Hub, rows bool) *client {
+	c := &client{role: roleFull, rows: rows, listMode: true, out: make(chan []byte, 256), subs: map[[2]string]bool{}}
+	c.canonicalContracts.Store(true)
+	h.mu.Lock()
+	h.clients[c] = struct{}{}
+	h.mu.Unlock()
+	return c
+}
+
+// rowsHello is the hello c gets for the stream and number it had, and what the hub queued after it.
+func rowsHello(t *testing.T, h *Hub, c *client, stream string, after int64) (hello struct {
+	Resumed bool             `json:"resumed"`
+	Rows    *proto.HelloRows `json:"rows"`
+	Stream  string           `json:"event_stream"`
+	Seq     int64            `json:"event_seq"`
+}, then []string) {
+	t.Helper()
+	h.mu.Lock()
+	h.helloLocked(c, map[string]any{"type": "hello"}, stream, after, stream != "")
+	h.mu.Unlock()
+	if err := json.Unmarshal(<-c.out, &hello); err != nil {
+		t.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		then = append(then, string(<-c.out))
+	}
+	return hello, then
+}
+
+func rowsFrame(t *testing.T, raw []byte) proto.RowsFrame {
+	t.Helper()
+	var f proto.RowsFrame
+	if err := json.Unmarshal(raw, &f); err != nil || f.Type != "rows" {
+		t.Fatalf("no rows frame: %s (%v)", raw, err)
+	}
+	return f
+}
+
+func putRows(t *testing.T, h *Hub, p assistantwire.RowsPut) assistantwire.RowsPutResult {
+	t.Helper()
+	out, err := h.rowRelay().Put(assistantwire.AssistantID, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func todoRows(bodies ...string) (rows []proto.Row) {
+	for i, body := range bodies {
+		rows = append(rows, proto.Row{ID: fmt.Sprint("t", i), Row: json.RawMessage(body)})
+	}
+	return rows
+}
+
+func TestAReconnectingAppGetsTheRowsAndEventsItMissedAndNoMore(t *testing.T) {
+	h := newTestHub(t)
+	c := rowsApp(h, true)
+	first := putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`, `{"v":1}`)})
+	if f := rowsFrame(t, <-c.out); !f.Ready || f.Digest != first.Digest || f.EventSeq != 1 || f.Rows != nil {
+		t.Fatalf("the first whole set: %+v", f)
+	}
+	h.broadcast(map[string]any{"type": "todos"})
+	<-c.out
+	hello, _ := rowsHello(t, h, c, "", 0)
+	if hello.Rows == nil || len(hello.Rows.Sets) != 1 || hello.Rows.Sets[0].Digest != first.Digest || hello.Rows.Sets[0].Replay {
+		t.Fatalf("a first hello: %+v", hello.Rows)
+	}
+	second := putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Base: first.Digest, Rows: todoRows(`{"v":2}`), Gone: []string{"t1"}})
+	h.broadcast(map[string]any{"type": "inbox"})
+	if f := rowsFrame(t, <-c.out); f.Base != first.Digest || f.Digest != second.Digest || len(f.Rows) != 1 || !slices.Equal(f.Gone, []string{"t1"}) {
+		t.Fatalf("a change: %+v", f)
+	}
+
+	back := rowsApp(h, true)
+	hello, then := rowsHello(t, h, back, hello.Stream, hello.Seq)
+	if !hello.Resumed || !hello.Rows.Sets[0].Replay || len(then) != 2 {
+		t.Fatalf("a resumed hello: %+v, then %q", hello, then)
+	}
+	if f := rowsFrame(t, []byte(then[0])); !f.Replay || f.EventSeq != 0 || f.Digest != second.Digest || len(f.Rows) != 1 || len(f.Gone) != 1 {
+		t.Fatalf("the replay: %s", then[0])
+	}
+	if !strings.Contains(then[1], `"inbox"`) {
+		t.Fatalf("the missed event: %s", then[1])
+	}
+	if _, then := rowsHello(t, h, back, hello.Stream, hello.Seq); len(then) != 0 {
+		t.Fatalf("an app that missed nothing got %q", then)
+	}
+}
+
+func TestAnAppWithoutRowsNoticesNothingOfThem(t *testing.T) {
+	h := newTestHub(t)
+	c := rowsApp(h, false)
+	hello, _ := rowsHello(t, h, c, "", 0)
+	if hello.Rows != nil {
+		t.Fatal("the hello offers rows to an app that did not ask")
+	}
+	for range eventReplayMax + 50 { // marks are no events: they must not push an app past what is replayed
+		d := putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(fmt.Sprintf(`{"v":%d}`, h.events.seq))})
+		if d.Digest == "" {
+			t.Fatal("not taken")
+		}
+	}
+	h.broadcast(map[string]any{"type": "inbox"})
+	if raw := string(<-c.out); !strings.Contains(raw, `"inbox"`) || len(c.out) != 0 {
+		t.Fatalf("it was sent %s and %d more", raw, len(c.out))
+	}
+	if hello, then := rowsHello(t, h, c, hello.Stream, hello.Seq); !hello.Resumed || len(then) != 1 {
+		t.Fatalf("resumed %v with %q, want the one event", hello.Resumed, then)
+	}
+}
+
+// A hub from before the marks finds what was missed by counting back from the last event, and replays each body. After
+// a rollback it takes over a log with marks in it.
+func TestTheLogStaysReadableForAnOlderHub(t *testing.T) {
+	l := newEventLog()
+	now := time.Now()
+	for i := range 40 {
+		if i%3 == 0 {
+			l.add(map[string]any{"type": "inbox"}, false, now)
+		} else {
+			l.mark(now)
+		}
+	}
+	raw, err := json.Marshal(savedEventLog{Stream: l.stream, Seq: l.seq, Events: l.events, SavedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Seq    int64 `json:"seq"`
+		Events []struct {
+			Seq  int64  `json:"seq"`
+			Body []byte `json:"body"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	for after := range saved.Seq {
+		missed := saved.Events[len(saved.Events)-int(saved.Seq-after):]
+		for i, e := range missed {
+			var m struct {
+				Seq  int64  `json:"event_seq"`
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(e.Body, &m) != nil || m.Seq != after+1+int64(i) || m.Seq != e.Seq || m.Type == "" {
+				t.Fatalf("after %d: entry %d is %s", after, e.Seq, e.Body)
+			}
+		}
+	}
+	if missed, ok := l.since(l.stream, 0); !ok || slices.ContainsFunc(missed, func(e loggedEvent) bool { return e.Mark }) || len(missed) != 14 {
+		t.Fatalf("this hub replays %d events, ok %v; want the 14 that are no marks", len(missed), ok)
+	}
+}
+
+func rowsMachine(h *Hub, list ...proto.Session) *Machine {
+	m := newMachine(h, MachineConfig{ID: "demo", Kind: "local"})
+	h.machines, h.byID["demo"] = []*Machine{m}, m
+	m.setSessionList(list)
+	h.sessionListIndex()
+	return m
+}
+
+func demoSession(id, state, line string) proto.Session {
+	return proto.Session{MachineID: "demo", SessionID: id, Title: "Demo task", State: state, Status: proto.StatusIdle, LastText: line, UpdatedAt: time.Unix(100, 0).UTC(),
+		Subagents: []proto.Subagent{{ID: "sub", Running: true}}}
+}
+
+func TestSessionRowsReplaceTheHintsAndAnOpenChatGetsItsCompleteRow(t *testing.T) {
+	h := newTestHub(t)
+	m := rowsMachine(h, demoSession("s1", "working", "one"), demoSession("s2", "idle", ""))
+	app, older := rowsApp(h, true), rowsApp(h, false)
+	ready := rowsFrame(t, nextTyped(t, app, "rows"))
+	if !ready.Ready || ready.Kind != proto.RowsSession || ready.Scope != "demo" {
+		t.Fatalf("the computer's set: %+v", ready)
+	}
+	h.onClientMessage(context.Background(), app, []byte(`{"type":"subscribe","machine_id":"demo","session_id":"s1"}`))
+	whole := nextTyped(t, app, "session")
+	if !bytes.Contains(whole, []byte(`"subagents"`)) || !bytes.Contains(whole, []byte(`"session_id":"s1"`)) {
+		t.Fatalf("the followed session's complete row: %s", whole)
+	}
+	m.setSessionList([]proto.Session{demoSession("s1", "needs_you", "two"), demoSession("s2", "idle", "")})
+	h.sessionsChanged(m)
+	f := rowsFrame(t, nextTyped(t, app, "rows"))
+	var body struct {
+		S proto.Session `json:"s"`
+		F struct {
+			State string `json:"state"`
+		} `json:"f"`
+	}
+	if f.Base != ready.Digest || len(f.Rows) != 1 || f.Rows[0].ID != "s1" || json.Unmarshal(f.Rows[0].Row, &body) != nil {
+		t.Fatalf("one changed session: %+v", f)
+	}
+	if body.S.LastText != "two" || body.F.State != "needs_you" || bytes.Contains(f.Rows[0].Row, []byte(`"subagents"`)) {
+		t.Fatalf("its row: %s", f.Rows[0].Row)
+	}
+	nextTyped(t, older, "sessions_list")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for len(app.out) > 0 {
+		if raw := <-app.out; bytes.Contains(raw, []byte(`"sessions_list"`)) {
+			t.Fatalf("an app that gets rows was told to read the lists: %s", raw)
+		}
+	}
+}
+
+func TestTheRowsRouteAnswersWholeSets(t *testing.T) {
+	h := newTestHub(t)
+	putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)})
+	putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsPairing, Full: true})
+	read := func(query string) (*httptest.ResponseRecorder, proto.RowsPage) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/v1/rows"+query, nil)
+		h.rowsRoute(w, r)
+		var page proto.RowsPage
+		_ = json.Unmarshal(w.Body.Bytes(), &page)
+		return w, page
+	}
+	if w, page := read(""); w.Code != http.StatusOK || len(page.Sets) != 2 || page.EventSeq != 2 || page.EventStream == "" {
+		t.Fatalf("every set: %d %s", w.Code, w.Body)
+	}
+	if _, page := read("?set=todo/assistant&set=todo/other"); len(page.Sets) != 1 || len(page.Sets[0].Rows) != 1 {
+		t.Fatalf("one set, one that is not complete: %+v", page)
+	}
+	for _, bad := range []string{"?set=todo", "?set=/x", "?set=todo/"} {
+		if w, _ := read(bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+}
+
+func TestAManagersRowsReachAnAppOverTheBus(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tok := busToken(t, h, busAssistant, "Assistant")
+	r := dialRawBusWith(t, srv, tok, echoService)
+	if err := r.call("manager.hello", map[string]any{"id": busAssistant, "capabilities": []string{assistantwire.CapabilityRows}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?features=rows_v1,sessions_list,persona_contracts_v1",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	next := func(typ string) []byte {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var head struct{ Type string }
+			if json.Unmarshal(raw, &head) == nil && head.Type == typ {
+				return raw
+			}
+		}
+	}
+	var hello struct {
+		Features []string
+		Rows     *proto.HelloRows
+	}
+	if err := json.Unmarshal(next("hello"), &hello); err != nil || hello.Rows == nil || len(hello.Rows.Legacy) != 0 || !slices.Contains(hello.Features, proto.FeatureRows) {
+		t.Fatalf("hello: %+v (%v)", hello.Rows, err)
+	}
+	var out assistantwire.RowsPutResult
+	if err := r.call(assistantwire.MethodRowsPut, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)}, &out); err != nil || out.Digest == "" {
+		t.Fatalf("rows.put: %+v, %v", out, err)
+	}
+	if f := rowsFrame(t, next("rows")); !f.Ready || f.Scope != assistantwire.AssistantID || f.Digest != out.Digest {
+		t.Fatalf("frame: %+v", f)
+	}
+	if owner := h.todoOwner("t0"); owner != assistantwire.AssistantID {
+		t.Fatalf("a request about the to-do would go to %q", owner)
+	}
+	if err := r.call(assistantwire.MethodRowsPut, assistantwire.RowsPut{Kind: proto.RowsSession, Full: true}, &out); err == nil {
+		t.Fatal("a manager wrote session rows")
+	}
+	// An older one in its place: the apps go back to reading, and hear it on the open socket.
+	old := dialRawBusWith(t, srv, tok, echoService)
+	if err := old.call("manager.hello", map[string]any{"id": busAssistant}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f := rowsFrame(t, next("rows")); f.Legacy == nil || !slices.Equal(*f.Legacy, assistantwire.RowsKinds) {
+		t.Fatalf("frame: %+v", f)
+	}
+}

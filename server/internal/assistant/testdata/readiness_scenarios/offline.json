@@ -1,0 +1,94 @@
+{
+  "en": {
+    "checked_at": "",
+    "dismissed": false,
+    "launcher": "claude",
+    "machine": {
+      "id": "mbp",
+      "name": "小林的 MacBook"
+    },
+    "mode": "setup",
+    "next": "computer",
+    "ready": false,
+    "steps": [
+      {
+        "action": {
+          "id": "wake_computer"
+        },
+        "code": "node_unreachable",
+        "detail": "小林的 MacBook is offline right now. It may be asleep, or Persona Link isn't running.",
+        "id": "computer",
+        "machine": "mbp",
+        "state": "problem",
+        "title": "小林的 MacBook is offline"
+      },
+      {
+        "id": "model",
+        "state": "unknown"
+      },
+      {
+        "id": "first_message",
+        "state": "unknown"
+      }
+    ],
+    "suggestions": [
+      {
+        "id": "what_can_you_do",
+        "local": true,
+        "title": "What can you do for me?"
+      },
+      {
+        "id": "how_to_connect_model",
+        "local": true,
+        "title": "How do I connect a model?"
+      }
+    ],
+    "version": 1
+  },
+  "zh-Hans": {
+    "checked_at": "",
+    "dismissed": false,
+    "launcher": "claude",
+    "machine": {
+      "id": "mbp",
+      "name": "小林的 MacBook"
+    },
+    "mode": "setup",
+    "next": "computer",
+    "ready": false,
+    "steps": [
+      {
+        "action": {
+          "id": "wake_computer"
+        },
+        "code": "node_unreachable",
+        "detail": "小林的 MacBook 现在不在线，可能睡着了或 Persona Link 没开。",
+        "id": "computer",
+        "machine": "mbp",
+        "state": "problem",
+        "title": "小林的 MacBook 不在线"
+      },
+      {
+        "id": "model",
+        "state": "unknown"
+      },
+      {
+        "id": "first_message",
+        "state": "unknown"
+      }
+    ],
+    "suggestions": [
+      {
+        "id": "what_can_you_do",
+        "local": true,
+        "title": "你能帮我做什么？"
+      },
+      {
+        "id": "how_to_connect_model",
+        "local": true,
+        "title": "怎么接模型？"
+      }
+    ],
+    "version": 1
+  }
+}

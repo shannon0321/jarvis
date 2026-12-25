@@ -1,0 +1,17 @@
+/* A task's Agents as a tree (TaskTeam.tsx). Each step is one column wide: the mark or the logo of whoever stands above, and beside it their
+   words, where the next step's logos stand. The lines run down the middle of a logo and end at the next one's middle. `--pad` puts the first
+   marks under the task's own, and over those of what it must meet. An Agent's state follows its logo, as in a row of the left column. */
+.tm { --step: 26px; --pad: 6px; }
+.tm-row { position: relative; display: flex; width: 100%; min-width: 0; align-items: flex-start; gap: 10px; padding-block: 6px; padding-inline: calc(var(--pad) + var(--depth) * var(--step)) 10px; border-radius: 10px; text-align: start; transition: background-color var(--dur-touch) var(--ease-out-strong); }
+.tm-row:is(button):hover, .tm-row[aria-current] { background: var(--hover); }
+.tm-row:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
+.tm-mark { display: flex; width: 12px; height: 20px; flex: none; justify-content: center; margin-inline: -2px; }
+.tm-rail { position: absolute; inset-block: 0; inset-inline-start: calc(var(--pad) + var(--at) * var(--step) + 7.5px); width: 13px; pointer-events: none; }
+.tm-rail::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; border-inline-start: 1px solid var(--line-strong); }
+/* the one that leads to this row: it turns off to the mark, and goes on below only where another follows */
+.tm-rail[data-own]::after { content: ""; position: absolute; inset-block-start: 0; inset-inline: 0; height: 16px; border-block-end: 1px solid var(--line-strong); border-inline-start: 1px solid var(--line-strong); border-end-start-radius: 6px; }
+.tm-rail[data-own="last"]::before { display: none; }
+/* from whoever has others under it down to the first of them */
+.tm-stem { position: absolute; inset-block: 28px 0; inset-inline-start: calc(var(--pad) + var(--depth) * var(--step) + 7.5px); border-inline-start: 1px solid var(--line-strong); pointer-events: none; }
+@media (hover: none), (pointer: coarse) { .tm-row { min-height: 44px; padding-block: 8px; } .tm-rail[data-own]::after { height: 18px; } }
+@media (prefers-reduced-motion: reduce) { .tm-row { transition-duration: 1ms; } }

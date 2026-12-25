@@ -1,0 +1,199 @@
+package continuity
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// The most the records of a checkpoint take.
+const (
+	MainBytes   = 16 * 1024
+	workerBytes = 3 * 1024
+)
+
+const (
+	recoveryTurns = 4
+	recoveryWait  = 1500 * time.Millisecond // a compaction hook waits on it
+	handoffTurns  = 8
+	handoffWait   = 10 * time.Second
+	readAttempts  = 3 // the open work may move while its records are read
+)
+
+// Role is a conversation's part in the open work, which decides what it is given back.
+type Role int
+
+const (
+	NoRole Role = iota // no records: a side conversation, a guest's, a former main conversation, a work machine's
+	Main
+	Worker
+)
+
+// Work is the open work one conversation answers for, read under one generation of its authority and specification.
+type Work interface {
+	Generation() string // "" when it could not be read
+	State(context.Context) []prompts.RecoveryEntry
+	Rules(context.Context) []prompts.RecoveryEntry
+	Decisions(context.Context) (kept []prompts.RecoveryEntry, folded int)
+}
+
+// Transcript is the latest turns of a conversation and the history they are from. Partial: some could not be read.
+type Transcript struct {
+	Items   []proto.Item
+	History string
+	Partial bool
+}
+
+// Source reads what a checkpoint is made of.
+type Source interface {
+	// Role is r's part; false when it cannot be told now.
+	Role(ctx context.Context, r Reader) (Role, bool)
+	Work(ctx context.Context, r Reader) Work
+	// Ledger is what goes on beside the to-dos of the main conversation r.
+	Ledger(ctx context.Context, r Reader) Ledger
+	Transcript(ctx context.Context, r Reader, turns int) (Transcript, error)
+}
+
+// Domain gives a conversation that lost its context the records it goes on from.
+type Domain struct {
+	source Source
+	now    func() time.Time
+}
+
+func New(source Source, now func() time.Time) *Domain { return &Domain{source: source, now: now} }
+
+var errUnread = errors.New("the records of the open work could not be read")
+
+// records are r's under one generation of its open work: a change while they are read starts them again, and one that
+// keeps changing gives none, never a mix.
+func (d *Domain) records(ctx context.Context, r Reader, role Role, t Transcript) (prompts.CompactRecovery, error) {
+	var out prompts.CompactRecovery
+	out.Pins, out.Images = quotes(t.Items, r)
+	for range readAttempts {
+		work := d.source.Work(ctx, r)
+		out.State, out.Rules = work.State(ctx), work.Rules(ctx)
+		out.Decisions, out.FoldedDecisions = work.Decisions(ctx)
+		if role == Main {
+			out.State = append(out.State, d.source.Ledger(ctx, r).entries()...)
+		}
+		if g := work.Generation(); g == "" || ctx.Err() != nil {
+			break
+		} else if d.source.Work(ctx, r).Generation() == g {
+			return out, nil
+		}
+	}
+	return prompts.CompactRecovery{}, errUnread
+}
+
+func (d *Domain) transcript(ctx context.Context, r Reader, turns int, wait time.Duration) (Transcript, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	return d.source.Transcript(ctx, r, turns)
+}
+
+// Recover is the message that restores the records of r after compaction id, beside taken bytes of its budget used
+// already. settled is false when they could not be read: they are still owed. A conversation without a role is owed
+// none.
+func (d *Domain) Recover(ctx context.Context, r Reader, id string, taken int) (text string, settled bool) {
+	if id == "" || len(id) > 128 {
+		return "", false
+	}
+	role, known := d.source.Role(ctx, r)
+	if !known || role == NoRole {
+		return "", known
+	}
+	budget := MainBytes
+	if role == Worker {
+		budget = workerBytes
+	}
+	t, err := d.transcript(ctx, r, recoveryTurns, recoveryWait)
+	unquoted := err != nil || t.Partial
+	if unquoted {
+		t = Transcript{}
+	}
+	data, err := d.records(ctx, r, role, t)
+	if err != nil {
+		return "", false
+	}
+	data.ID, data.PinsUnavailable = id, unquoted
+	return prompts.RenderBoundedCompactRecovery(data, budget-taken), true
+}
+
+// Handoff is a rollover of the main conversation: its id, why, how full the context was and the brief the segment it
+// ends wrote ("" fields: it wrote none).
+type Handoff struct {
+	ID, Reason string
+	Percent    int
+	Brief      prompts.SessionRolloverBrief
+}
+
+// Seed is what the next segment starts with, and what the app shows of it.
+type Seed struct {
+	Text          string
+	TranscriptRef string
+	Snapshot      *proto.SessionHandoff
+}
+
+// Handoff renders the seed of the segment that follows r's: the brief, the records a compaction restores, read now, and
+// the last words of both sides.
+func (d *Domain) Handoff(ctx context.Context, r Reader, h Handoff) (Seed, error) {
+	if role, known := d.source.Role(ctx, r); !known || role != Main {
+		return Seed{}, errUnread
+	}
+	t, err := d.transcript(ctx, r, handoffTurns, handoffWait)
+	if err != nil {
+		return Seed{}, err
+	}
+	records, err := d.records(ctx, r, Main, t)
+	if err != nil {
+		return Seed{}, err
+	}
+	records = records.Within(MainBytes)
+	data := prompts.SessionRolloverHandoff{RolloverID: h.ID, PreviousSessionID: r.Session, TranscriptRef: transcriptRef(r, t.History),
+		RolloverAt: d.now().UTC().Format(time.RFC3339), Reason: h.Reason, Brief: clean(h.Brief), Records: records, Recent: excerpts(t.Items, records.Pins, r)}
+	for _, it := range t.Items {
+		data.WatermarkSeq = max(data.WatermarkSeq, it.Seq)
+	}
+	return Seed{Text: prompts.RenderSessionRolloverHandoff(data), TranscriptRef: data.TranscriptRef, Snapshot: snapshot(data, h.Percent)}, nil
+}
+
+// snapshot is data as the app shows it: exactly what the next segment was given.
+func snapshot(d prompts.SessionRolloverHandoff, percent int) *proto.SessionHandoff {
+	h := &proto.SessionHandoff{Checkpoint: d.RolloverID, At: d.RolloverAt, Reason: d.Reason, ContextPercent: percent,
+		Watermark: d.WatermarkSeq, Sections: []proto.HandoffSection{}}
+	add := func(key string, lines ...string) {
+		if text := strings.TrimSpace(strings.Join(lines, "\n")); text != "" {
+			h.Sections = append(h.Sections, proto.HandoffSection{Key: key, Text: text})
+		}
+	}
+	cited := func(entries []prompts.RecoveryEntry) (out []string) {
+		for _, e := range entries {
+			out = append(out, e.Text+" · "+e.Source)
+		}
+		return out
+	}
+	state := map[string][]string{}
+	for _, e := range d.Records.State {
+		kind, _, _ := strings.Cut(e.Source, "/")
+		state[kind] = append(state[kind], e.Text)
+	}
+	add("summary", d.Brief.ActiveTasksSummary)
+	add("choices", d.Brief.UserDecisionsVerbatim...)
+	add("constraints", d.Brief.NonNegotiableRules...)
+	add("waiting", d.Brief.WaitingForUser...)
+	add("notes", d.Brief.Notes)
+	add("rules", cited(d.Records.Rules)...)
+	add("decisions", cited(d.Records.Decisions)...)
+	add("quotes", append(cited(d.Records.Pins), cited(d.Records.Images)...)...)
+	add("tasks", strings.Join(state["todo"], "\n\n"))
+	add("agents", state["agent"]...)
+	add("pending", state["decision"]...)
+	add("followups", state["followup"]...)
+	add("excerpts", d.Recent...)
+	add("pointer", d.TranscriptRef)
+	return h
+}

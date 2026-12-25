@@ -1,0 +1,7 @@
+{
+  "start_timeout": "{name} 没有在 {seconds} 秒内起来",
+  "start_failed": "{name} 起不来：{why}",
+  "rolled_back": "{name} {to} 起不来（{why}），已回到 {from}",
+  "installing_already": "已经在安装了：等这次安装结束",
+  "client_left": "包还没下载完，App 就不等了。hub 会接着下载：稍后再试一次。"
+}

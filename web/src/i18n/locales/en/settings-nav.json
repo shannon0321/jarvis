@@ -1,0 +1,13 @@
+{
+  "tab_general": "General",
+  "tab_notifications": "Notifications",
+  "tab_models": "Models",
+  "tab_extensions": "Extensions",
+  "tab_devices": "Devices",
+  "hint_general": "Appearance, language and this browser",
+  "hint_notifications": "When to notify and play a sound",
+  "hint_models": "Which model does what, and how much is left",
+  "hint_devices": "Signed-in phones and browsers",
+  "tab_connections": "External assistants",
+  "hint_connections": "Manage connections and access for assistants you delegate to."
+}

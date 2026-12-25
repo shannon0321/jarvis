@@ -1,0 +1,13 @@
+{
+  "label": "随消息一起发送",
+  "edit_title": "要改的内容",
+  "quote": "引用",
+  "edit": "要改",
+  "quoted": "「{text}」",
+  "remove_label": "从这条消息里移除",
+  "remove": "移除",
+  "workspace": "工作区",
+  "repository": "仓库",
+  "skill": "技能",
+  "file": "文件"
+}

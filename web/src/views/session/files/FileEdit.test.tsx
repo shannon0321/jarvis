@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+// CodeMirror needs layout jsdom does not have: a plain text area stands in for it, with the same props.
+const typed: { value: string | null } = vi.hoisted(() => ({ value: null }));
+// A lazy chunk can take a later task even when the editor itself is mocked.
+vi.mock("./CodeEditor", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  return {
+    default: ({ text, onChange, bind }: { text: string; onChange: () => void; bind: (r: () => string) => void }) => {
+      bind(() => typed.value ?? text);
+      return <textarea data-testid="code-editor" defaultValue={text} onChange={(e) => { typed.value = e.target.value; onChange(); }} />;
+    },
+  };
+});
+vi.mock("../FilesPanel", () => ({ FilesPanel: () => null }));
+import { setToken } from "../../../lib/api";
+import { t } from "../../../i18n";
+import type { FileContent } from "../../../lib/file-reader";
+import { openAgent } from "../../../lib/handoff";
+import { getPanel, openPanel, togglePanel } from "../../../lib/panel";
+import { navigate } from "../../../lib/router";
+import { useShortcuts } from "../../../lib/use-shortcuts";
+import { ColumnPage } from "../../cockpit/RailHost";
+import { SidePanel } from "../../SidePanel";
+import { copyName, editProblem, editText, FileEdit, fileText, MAX_EDIT_BYTES, sha256Hex } from "./FileEdit";
+
+// Editing a text file on the web (#5829): what can be edited, line endings kept, the save over the version opened only,
+// and the choices when the file changed on the computer.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const file = (over: Partial<FileContent> = {}): FileContent => ({ path: "/w/a.txt", name: "a.txt", size: 6, text: "a\r\nb\r\n", truncated: false, is_dir: false, revision: "r1", ...over });
+
+describe("edit helpers", () => {
+  it("says what can't be edited", () => {
+    expect(editProblem(file(), true)).toBeNull();
+    expect(editProblem(file({ text: undefined, data: "AA==" }), true)).toBe(t("files-editor.not_text"));
+    expect(editProblem(file({ size: MAX_EDIT_BYTES + 1 }), true)).toBe(t("files-editor.too_large"));
+    expect(editProblem(file(), false)).toBe(t("files-editor.partial"));
+    expect(editProblem(null, true)).toBe(t("files-editor.not_text"));
+  });
+
+  it("keeps line endings and the byte order mark", () => {
+    const how = editText("﻿a\r\nb\r\n");
+    expect(how).toEqual({ body: "a\nb\n", crlf: true, bom: true });
+    expect(fileText("a\nb\nc\n", how)).toBe("﻿a\r\nb\r\nc\r\n");
+    const mixed = editText("a\r\nb\nc");
+    expect(mixed.crlf).toBe(false);
+    expect(fileText(mixed.body, mixed)).toBe("a\r\nb\nc");
+  });
+
+  it("names copies as Finder does", () => {
+    expect(copyName("a.txt", 2)).toBe("a 2.txt");
+    expect(copyName("Makefile", 3)).toBe("Makefile 3");
+    expect(copyName(".env", 2)).toBe(".env 2");
+  });
+
+  it("hashes like the node", async () => {
+    expect(await sha256Hex("hello")).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+  });
+});
+
+let host: HTMLDivElement, root: Root, sent: Record<string, unknown>[], answers: ((body: Record<string, unknown>) => Response)[], done: boolean[];
+const flush = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); }); };
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+const appears = (check: () => unknown) => vi.waitFor(async () => {
+  await act(async () => {});
+  expect(check()).toBeTruthy();
+}, { timeout: 3000 });
+async function click(label: string) { const b = button(label); expect(b, label).toBeTruthy(); await act(async () => b!.click()); await flush(); }
+async function type(text: string) {
+  const area = document.querySelector<HTMLTextAreaElement>('[data-testid="code-editor"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await flush();
+}
+
+describe("FileEdit", () => {
+  beforeEach(async () => {
+    setToken("synthetic-A"); sent = []; answers = []; done = []; typed.value = null;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      sent.push(body);
+      const answer = answers.shift();
+      return answer ? answer(body) : Response.json({ path: body.path, size: 1, revision: "r2" });
+    }));
+    host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => {
+      root.render(<FileEdit place={{ current: 0 }} mid="m1" cwd="/w" file={file()} text={"a\r\nb\r\n"} onDone={(c) => { done.push(c); root.render(null); }} />);
+      await import("./CodeEditor");
+    });
+    await appears(() => host.querySelector('[data-testid="code-editor"]'));
+  });
+  afterEach(() => { act(() => root.unmount()); history.pushState(null, "", "/"); host.remove(); document.body.innerHTML = ""; setToken(""); vi.unstubAllGlobals(); });
+
+  it("saves over the version opened, with the file's line endings", async () => {
+    expect(button(t("files-editor.save"))!.disabled).toBe(true);
+    await type("a\nb\nc\n");
+    await click(t("files-editor.save"));
+    expect(sent).toEqual([{ path: "/w/a.txt", cwd: "/w", text: "a\r\nb\r\nc\r\n", revision: "r1", sha256: await sha256Hex("a\r\nb\r\n") }]);
+    expect(done).toEqual([true]);
+  });
+
+  it("asks before throwing edits away", async () => {
+    await type("x");
+    await click(t("files-editor.cancel"));
+    expect(document.body.textContent).toContain(t("files-editor.discard_title"));
+    await click(t("files-editor.discard"));
+    expect(done).toEqual([false]);
+    expect(sent).toEqual([]);
+  });
+
+  const press = (init: KeyboardEventInit, on: Element = document.body) => act(async () => { on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+
+  it("Esc asks as Cancel does, wherever the keyboard is; held down, it does not go on through the question", async () => {
+    await type("x");
+    await press({ key: "Escape" });
+    expect(document.body.textContent).toContain(t("files-editor.discard_title"));
+    await press({ key: "Escape", repeat: true });
+    expect(document.body.textContent).toContain(t("files-editor.discard_title"));
+    await click(t("files-editor.keep_editing"));
+    expect(document.querySelector<HTMLTextAreaElement>('[data-testid="code-editor"]')!.value).toBe("x");
+    expect(done).toEqual([]);
+    await press({ key: "Escape" });
+    await click(t("files-editor.discard"));
+    expect(done).toEqual([false]);
+  });
+
+  const files = { kind: "files", mid: "m1", sid: "s1", cwd: "/w" } as const;
+  const editing = () => document.querySelector<HTMLTextAreaElement>('[data-testid="code-editor"]')!.value;
+  it.each<[string, () => void, () => unknown, unknown]>([
+    ["Files in the page's header", () => togglePanel(files), getPanel, null],
+    ["Git", () => openPanel({ ...files, kind: "git" }), () => getPanel()?.kind, "git"],
+    ["another Agent", () => navigate({ name: "session", mid: "m1", sid: "s2" }), () => location.pathname, "/s/m1/s2"],
+    ["the main conversation", () => navigate({ name: "persona" }), () => location.pathname, "/"],
+    ["Settings, which leave the column its task", () => navigate({ name: "settings" }), () => location.pathname, "/settings"],
+  ])("%s asks before it takes an unsaved edit away, and goes on once it may", async (_, press, where, gone) => {
+    history.replaceState(null, "", "/s/m1/s1");
+    act(() => openPanel(files));
+    await type("x");
+    const here = where();
+    act(press);
+    expect(document.body.textContent).toContain(t("files-editor.discard_title"));
+    expect(where()).toEqual(here);
+    await click(t("files-editor.keep_editing"));
+    expect([where(), editing(), done]).toEqual([here, "x", []]);
+    act(press);
+    await click(t("files-editor.discard"));
+    await vi.waitFor(() => expect(where()).toEqual(gone));
+    expect(done).toEqual([false]);
+  });
+
+  it("opening an Agent from a card goes to it and closes the panel: both wait for the one answer", async () => {
+    history.replaceState(null, "", "/s/m1/s1");
+    act(() => openPanel(files));
+    await type("x");
+    act(() => openAgent("m1", "s2"));
+    await click(t("files-editor.keep_editing"));
+    expect([location.pathname, getPanel()?.kind, editing()]).toEqual(["/s/m1/s1", "files", "x"]);
+    act(() => openAgent("m1", "s2"));
+    await click(t("files-editor.discard"));
+    expect([location.pathname, getPanel()]).toEqual(["/s/m1/s2", null]);
+  });
+
+  it("the browser's Back beside a page asks too, as often as it is pressed, and then goes back", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    history.replaceState(null, "", "/");
+    act(() => navigate({ name: "session", mid: "m1", sid: "s1" }));
+    act(() => openPanel(files));
+    const beside = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => beside.render(<SidePanel panel={files}>{(hidden) => <ColumnPage column={{ panel: files, over: 1 }} hidden={hidden} />}</SidePanel>));
+    onTestFinished(() => act(() => beside.unmount()));
+    const back = async () => { await act(async () => { history.back(); await new Promise((r) => setTimeout(r, 60)); }); };
+    await type("x");
+    for (let i = 0; i < 2; i++) {
+      await back();
+      expect(document.body.textContent).toContain(t("files-editor.discard_title"));
+      await click(t("files-editor.keep_editing"));
+      await act(() => new Promise((r) => setTimeout(r, 60))); // the question's own entry comes off
+      expect([location.pathname, editing(), done]).toEqual(["/s/m1/s1", "x", []]);
+    }
+    await back();
+    await click(t("files-editor.discard"));
+    await vi.waitFor(() => expect(getPanel()).toBeNull());
+    expect([location.pathname, done]).toEqual(["/s/m1/s1", [false]]);
+  });
+
+  it("does not ask where nothing is lost: an untouched or undone file, this Agent's terminal", async () => {
+    history.replaceState(null, "", "/s/m1/s1");
+    act(() => openPanel(files));
+    await type("x");
+    act(() => navigate({ name: "session", mid: "m1", sid: "s1", view: "term" }));
+    expect(location.search).toBe("?view=term");
+    expect(document.body.textContent).not.toContain(t("files-editor.discard_title"));
+    await type("a\nb\n");
+    expect(host.textContent).toContain(t("files-editor.editing"));
+    act(() => togglePanel(files));
+    await vi.waitFor(() => expect(getPanel()).toBeNull());
+    expect(document.body.textContent).not.toContain(t("files-editor.discard_title"));
+  });
+
+  it("typing on while it saves keeps the editor open with every word, and the next save follows the version just written", async () => {
+    let answer!: (r: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(async (_input, init) => { sent.push(JSON.parse(String(init!.body))); return new Promise<Response>((r) => { answer = r; }); });
+    await type("ONE");
+    await click(t("files-editor.save"));
+    await type("ONE and two");
+    await act(async () => answer(Response.json({ path: "/w/a.txt", size: 3, revision: "r2" })));
+    await flush();
+    expect(done).toEqual([]);
+    expect(editing()).toBe("ONE and two");
+    expect(host.textContent).toContain(t("files-editor.edited"));
+    await click(t("files-editor.save"));
+    expect(sent.map((b) => [b.text, b.revision])).toEqual([["ONE", "r1"], ["ONE and two", "r2"]]);
+    expect(sent[1].sha256).toBe(await sha256Hex("ONE"));
+    expect(done).toEqual([true]);
+  });
+
+  it("⌘B asks for an edited file as its button does, from any field, and closes an untouched one", async () => {
+    const context = { route: { name: "persona" }, narrow: false, toggleDrawer() {}, closeDrawer() {}, toggleSettings() {}, toggleRail: () => false } as const;
+    const Keys = () => { useShortcuts(context); return null; };
+    const keys = createRoot(document.createElement("div"));
+    const outside = document.body.appendChild(document.createElement("textarea"));
+    act(() => { keys.render(<Keys />); openPanel({ kind: "files", mid: "m1", sid: "s1", cwd: "/w" }); });
+    onTestFinished(() => act(() => keys.unmount()));
+    const bold = (on: Element) => press({ key: "b", code: "KeyB", ctrlKey: true, metaKey: false }, on);
+    await type("x");
+    for (const from of [document.querySelector('[data-testid="code-editor"]')!, outside]) {
+      await bold(from);
+      expect(getPanel()?.kind).toBe("files");
+      await click(t("files-editor.keep_editing"));
+    }
+    act(() => root.render(<FileEdit place={{ current: 0 }} key="again" mid="m1" cwd="/w" file={file()} text="a" onDone={() => {}} />));
+    // a picture that waits in the message box, a call or an upload is no reason to keep the panel
+    document.body.append(Object.assign(document.createElement("div"), { innerHTML: "<div data-unsaved></div>" }));
+    await bold(outside);
+    await vi.waitFor(() => expect(getPanel()).toBeNull());
+  });
+
+  it("does not overwrite a newer version unless asked twice", async () => {
+    answers.push(() => Response.json({ error: "changed", code: "file_changed", revision: "r5" }, { status: 409 }));
+    await type("x\n");
+    await click(t("files-editor.save"));
+    await appears(() => document.body.textContent?.includes(t("files-editor.changed_title", { name: "a.txt" })));
+    expect(document.body.textContent).toContain(t("files-editor.changed_title", { name: "a.txt" }));
+    // closing the question goes on editing: it takes no button of its own
+    expect(button(t("files-editor.keep_editing"))).toBeUndefined();
+    expect(done).toEqual([]);
+    await click(t("files-editor.overwrite_anyway"));
+    await appears(() => document.body.textContent?.includes(t("files-editor.overwrite_title")));
+    expect(document.body.textContent).toContain(t("files-editor.overwrite_title"));
+    await click(t("files-editor.overwrite"));
+    await appears(() => done.length === 1);
+    expect(sent.at(-1)).toMatchObject({ text: "x\r\n", force: true });
+    expect(done).toEqual([true]);
+  });
+
+  it("saves a copy under the first free name", async () => {
+    answers.push(() => Response.json({ error: "changed", code: "file_changed" }, { status: 409 }));
+    answers.push(() => Response.json({ error: "taken", code: "exists", name: "a 2.txt" }, { status: 409 }));
+    await type("y\n");
+    await click(t("files-editor.save"));
+    await appears(() => document.body.textContent?.includes(t("files-editor.changed_title", { name: "a.txt" })));
+    await click(t("files-editor.save_copy"));
+    await appears(() => done.length === 1);
+    expect(sent.slice(1).map((b) => [b.path, b.create])).toEqual([["/w/a 2.txt", true], ["/w/a 3.txt", true]]);
+    expect(done).toEqual([true]);
+  });
+
+  it("saves a copy beside a Windows computer's file, not in the session's folder (#9968)", async () => {
+    await act(async () => root.render(<FileEdit place={{ current: 0 }} key="windows" mid="m1" cwd={"C:\\Users\\me"} file={file({ path: "C:\\Users\\me\\docs\\a.txt" })} text={"a\r\nb\r\n"} onDone={(c) => done.push(c)} />));
+    await appears(() => host.querySelector('[data-testid="code-editor"]'));
+    answers.push(() => Response.json({ error: "changed", code: "file_changed" }, { status: 409 }));
+    await type("y\n");
+    await click(t("files-editor.save"));
+    await appears(() => document.body.textContent?.includes(t("files-editor.changed_title", { name: "a.txt" })));
+    await click(t("files-editor.save_copy"));
+    await appears(() => done.length === 1);
+    expect(sent.slice(1).map((b) => [b.path, b.cwd, b.create])).toEqual([["C:\\Users\\me\\docs/a 2.txt", "C:\\Users\\me", true]]);
+  });
+});

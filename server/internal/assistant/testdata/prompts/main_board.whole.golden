@@ -1,0 +1,8 @@
+<persona-context kind="tasks-watch" rev="3cf81543">
+[Board] Open to-dos, those whose next move is yours (next=main) first. As of 2026-12-15T10:05Z. The newest board replaces every earlier one; todo_get id=<id> gives detail.
+todo_example_review next=main ready since=12-15T09:25Z · Review the export change
+todo_example_window next=owner needs_you since=12-15T07:05Z decision=dec_example · Pick the release window
+todo_example_queue next=supervisor working since=12-15T09:05Z check=12-15T10:35Z stalled="worker offline" err=403_quota · Fix the retry queue
+todo_example_parent next=system working since=12-15T08:05Z subtasks=1/4 running=2 queued=1 · Rework the export service
+todo_example_vendor next=external waiting since=12-14T08:05Z · Wait for the vendor's answer
+</persona-context>

@@ -1,0 +1,8 @@
+<persona-envelope>{"v":1,"id":"env_c977b0f54a4a31da68f180003b8eb000","channel":"schedule","kind":"task_notice","title":"修登录崩溃","machine":"box","state":"done"}</persona-envelope>
+🔔 Task “修登录崩溃” finished (box)
+(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)
+
+The Agent's last words:
+修好了，PR：https://github.com/o/r/pull/1
+
+You decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice.

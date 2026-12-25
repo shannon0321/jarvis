@@ -1,0 +1,1736 @@
+[
+  {
+    "name": "items_continuity",
+    "description": "A clipped prompt has complete positions and independent display metadata.",
+    "source": [
+      "server/internal/hub/injected.go: withInjected"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "receipt": {
+            "handoff": {
+              "checkpoint": "rov_abc",
+              "at": "2026-01-02T03:04:05Z",
+              "reason": "context",
+              "context_percent": 94,
+              "from_segment": "source",
+              "to_segment": "rov_abc",
+              "watermark": 42,
+              "sections": [
+                {
+                  "key": "notes",
+                  "text": "12% remains"
+                }
+              ]
+            }
+          },
+          "stored": {
+            "complete": false,
+            "source_bytes": 9000,
+            "machine_id": "m1",
+            "session_id": "s1",
+            "history": "example",
+            "item_id": "segment:rov_abc:resume"
+          },
+          "id": "segment:rov_abc:resume",
+          "seq": 43,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "text",
+          "full_size": 9000,
+          "injected": {
+            "decisions": [
+              {
+                "id": "odc_example",
+                "question": "Release?",
+                "action_id": "hold",
+                "answer": "Wait",
+                "note": "Check first",
+                "evidence": [
+                  "Review pending"
+                ],
+                "todo_id": "todo_example",
+                "status": "completed",
+                "resolved_at": "2026-01-02T03:04:05Z",
+                "closed_at": "2026-01-02T03:04:05Z"
+              }
+            ],
+            "kind": "system",
+            "state": "decision_resumed",
+            "line": "Decision closed"
+          }
+        }
+      ],
+      "has_more": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/injected/decisions/0/answer": "Wait",
+        "/items/0/receipt/handoff/checkpoint": "rov_abc",
+        "/items/0/stored/complete": false,
+        "/partial": null
+      }
+    }
+  },
+  {
+    "name": "items_answered_decisions",
+    "description": "What the owner decided, with each question and its answer: the model's text alone names no more than ids.",
+    "source": [
+      "server/internal/hub/injected.go: withInjected",
+      "server/internal/assistant/decisions/resume.go: answerTo",
+      "AGENTS/protocol/protocol.md: Messages injected by Persona"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "id": "entry_pointer#0",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_053244d1cd76898090829d2efc335222\",\"channel\":\"system\",\"kind\":\"decision\",\"state\":\"decision\"}\u003c/persona-envelope\u003e\n\u003cpersona-decision /\u003e\nodc_logs: approve\nOwner resolved: call decision_get, act, then decision_complete.",
+          "queued": true,
+          "client_msg_id": "dcd_example",
+          "injected": {
+            "decisions": [
+              {
+                "id": "odc_logs",
+                "question": "Open the logs?",
+                "action_id": "approve",
+                "answer": "Approve for a week",
+                "todo_id": "todo_example",
+                "resolved_at": "2026-01-02T03:04:05Z"
+              }
+            ],
+            "kind": "system",
+            "state": "decision",
+            "line": "你已拍板，Persona 正在去办"
+          }
+        },
+        {
+          "id": "entry_answer#0",
+          "seq": 20,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_cf838955cbba60eb56ae50f317f97169\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\n\u003cpersona-decision-resumed /\u003e\ndecision=odc_day custom=true answer=Friday, after lunch\nThe owner gave a custom decision for \"Which day?\". Act on it now; don't ask again.",
+          "client_msg_id": "dcr_odc_day_1",
+          "injected": {
+            "decisions": [
+              {
+                "id": "odc_port",
+                "question": "Which port?",
+                "action_id": "o1",
+                "answer": "8080",
+                "note": "Behind the proxy",
+                "todo_id": "todo_example",
+                "status": "completed",
+                "resolved_at": "2026-01-02T03:04:05Z",
+                "closed_at": "2026-01-02T03:04:05Z"
+              },
+              {
+                "id": "odc_day",
+                "question": "Which day?",
+                "action_id": "__custom__",
+                "answer": "Friday, after lunch",
+                "status": "completed",
+                "resolved_at": "2026-01-02T03:04:05Z",
+                "closed_at": "2026-01-02T03:04:05Z"
+              }
+            ],
+            "kind": "system",
+            "state": "decision_resumed",
+            "line": "关联的待办已有结果，Persona 让任务接着做"
+          }
+        }
+      ],
+      "has_more": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/injected/decisions/0/question": "Open the logs?",
+        "/items/0/injected/decisions/0/status": null,
+        "/items/0/injected/state": "decision",
+        "/items/0/queued": true,
+        "/items/1/injected/decisions/0/note": "Behind the proxy",
+        "/items/1/injected/decisions/1/answer": "Friday, after lunch",
+        "/items/1/injected/state": "decision_resumed"
+      }
+    }
+  },
+  {
+    "name": "items_all_kinds",
+    "description": "历史页覆盖文本、工具、图片占位、通知和任务通知。",
+    "source": [
+      "server/internal/proto/item.go: Item, WithoutImageData",
+      "server/internal/hub/http.go: Hub.sessionItems"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "entry_thinking#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "thinking",
+          "text": "先读取示例文件。"
+        },
+        {
+          "id": "entry_tool#0",
+          "seq": 3,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_example",
+          "tool_name": "Read",
+          "tool_input": {
+            "file_path": "/home/user/project/example.txt",
+            "custom_Key": {
+              "keep_snake_case": true
+            }
+          }
+        },
+        {
+          "id": "entry_result#0",
+          "seq": 4,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "示例内容",
+          "tool_use_id": "call_example"
+        },
+        {
+          "id": "entry_failed#0",
+          "seq": 5,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "示例文件不存在",
+          "tool_use_id": "call_missing",
+          "is_error": true
+        },
+        {
+          "id": "entry_notice#0",
+          "seq": 6,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "notice",
+          "text": "示例上下文已整理。"
+        },
+        {
+          "id": "entry_recap#0",
+          "seq": 7,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "recap",
+          "text": "已完成示例检查。"
+        },
+        {
+          "id": "entry_image#0",
+          "seq": 8,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "image",
+          "image": {
+            "mime": "image/png",
+            "data": "",
+            "lazy": true,
+            "size": 81,
+            "width": 2,
+            "height": 1
+          }
+        },
+        {
+          "id": "entry_task#0",
+          "seq": 9,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "notice",
+          "text": "示例后台任务完成。",
+          "wake": true,
+          "task": {
+            "kind": "shell",
+            "status": "completed",
+            "title": "检查示例",
+            "task_id": "task_example",
+            "tool_use_id": "call_example",
+            "exit_code": 0,
+            "output_file": "/home/user/project/output.txt",
+            "detail": "检查完成。"
+          }
+        },
+        {
+          "id": "entry_queued#0",
+          "seq": 10,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "再检查一次。",
+          "queued": true
+        }
+      ],
+      "to_seq": 10
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/kind": "text",
+        "/items/1/kind": "thinking",
+        "/items/2/tool_input/custom_Key/keep_snake_case": true,
+        "/items/3/tool_use_id": "call_example",
+        "/items/4/is_error": true,
+        "/items/5/kind": "notice",
+        "/items/6/kind": "recap",
+        "/items/7/image/data": "",
+        "/items/7/image/lazy": true,
+        "/items/7/image/width": 2,
+        "/items/8/task/exit_code": 0,
+        "/items/8/wake": true,
+        "/items/9/queued": true
+      }
+    }
+  },
+  {
+    "name": "items_folded_work",
+    "description": "折叠条目由真实折叠函数生成计数及范围。",
+    "source": [
+      "server/internal/transcript/fold.go: FoldWork",
+      "AGENTS/protocol/protocol.md: 折叠的工作"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": true,
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "fold:entry_thinking#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "fold",
+          "fold": {
+            "items": 3,
+            "tools": 1,
+            "thoughts": 1,
+            "errors": 0,
+            "tool_names": [
+              "Read"
+            ],
+            "until": "2026-01-02T03:04:05Z",
+            "through_seq": 4,
+            "through_id": "entry_result#0",
+            "latest_thinking": {
+              "id": "entry_thinking#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "thinking",
+              "text": "先读取示例文件。"
+            },
+            "changes": [],
+            "activity": {
+              "read_files": 1,
+              "edited_files": 0,
+              "read_paths": [
+                "/home/user/project/example.txt"
+              ],
+              "latest": {
+                "kind": "read",
+                "tool": "Read",
+                "label": "/home/user/project/example.txt"
+              }
+            }
+          }
+        },
+        {
+          "id": "entry_recap#0",
+          "seq": 7,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "recap",
+          "text": "已完成示例检查。"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/has_more": true,
+        "/items/1/fold/items": 3,
+        "/items/1/fold/thoughts": 1,
+        "/items/1/fold/through_seq": 4,
+        "/items/1/fold/tools": 1,
+        "/items/1/kind": "fold"
+      }
+    }
+  },
+  {
+    "name": "items_folded_tasks",
+    "description": "折叠的任务快照保留成功结果与原调用位置，旧 iOS 忽略新增字段。",
+    "source": [
+      "server/internal/transcript/fold.go: FoldWork",
+      "server/internal/proto/item.go: FoldTaskSnapshot",
+      "AGENTS/protocol/protocol.md: 折叠的工作"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": true,
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "fold:entry_thinking#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "fold",
+          "fold": {
+            "items": 3,
+            "tools": 1,
+            "thoughts": 1,
+            "errors": 0,
+            "tool_names": [
+              "TodoWrite"
+            ],
+            "until": "2026-01-02T03:04:05Z",
+            "through_seq": 4,
+            "through_id": "entry_result#0",
+            "tasks": [
+              {
+                "replace": "todo",
+                "entries": [
+                  {
+                    "id": "todo:0",
+                    "subject": "检查表单",
+                    "description": "检查中",
+                    "status": "in_progress"
+                  }
+                ],
+                "source_item_id": "entry_tool#0",
+                "source_tool_use_id": "call_example",
+                "source_seq": 3
+              }
+            ],
+            "latest_thinking": {
+              "id": "entry_thinking#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "thinking",
+              "text": "先读取示例文件。"
+            },
+            "changes": [],
+            "activity": {
+              "read_files": 0,
+              "edited_files": 0,
+              "latest": {
+                "kind": "plan",
+                "tool": "TodoWrite"
+              }
+            }
+          }
+        },
+        {
+          "id": "entry_recap#0",
+          "seq": 7,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "recap",
+          "text": "已完成示例检查。"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/fold/items": 3,
+        "/items/1/fold/through_seq": 4,
+        "/items/1/fold/tools": 1,
+        "/items/1/kind": "fold"
+      }
+    }
+  },
+  {
+    "name": "items_folded_command",
+    "description": "A run with one call carries the command it ran, so its line can name it.",
+    "source": [
+      "server/internal/transcript/fold.go: FoldWork",
+      "server/internal/proto/item.go: Fold.Command",
+      "AGENTS/protocol/protocol.md: 折叠的工作"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": true,
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "fold:entry_thinking#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "fold",
+          "fold": {
+            "items": 3,
+            "tools": 1,
+            "thoughts": 1,
+            "errors": 0,
+            "tool_names": [
+              "Bash"
+            ],
+            "command": {
+              "line": "cd example \u0026\u0026 npm test",
+              "duration_ms": 0
+            },
+            "until": "2026-01-02T03:04:05Z",
+            "through_seq": 4,
+            "through_id": "entry_result#0",
+            "latest_thinking": {
+              "id": "entry_thinking#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "thinking",
+              "text": "先读取示例文件。"
+            },
+            "changes": [],
+            "activity": {
+              "read_files": 0,
+              "edited_files": 0,
+              "latest": {
+                "kind": "execute",
+                "tool": "Bash",
+                "label": "Run the example tests"
+              }
+            }
+          }
+        },
+        {
+          "id": "entry_recap#0",
+          "seq": 7,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "recap",
+          "text": "已完成示例检查。"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/fold/command/line": "cd example \u0026\u0026 npm test",
+        "/items/1/fold/tools": 1,
+        "/items/1/kind": "fold"
+      }
+    }
+  },
+  {
+    "name": "items_work_refusal",
+    "description": "A refused agent_send keeps only the code of its refusal on its error result.",
+    "source": [
+      "server/internal/proto/item.go: WorkRefusal",
+      "server/internal/turnmodel/work_receipt.go: MCPReceipt.ForTool"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_refused#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_refused",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "agent_example",
+            "text": "Take over the review.",
+            "task": {
+              "todo_id": "todo_example",
+              "replace_leader": "lead_example"
+            }
+          }
+        },
+        {
+          "id": "entry_refused#1",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "the current leader is still running; stop it with agent_send interrupt before replacing it",
+          "tool_use_id": "call_refused",
+          "is_error": true,
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "error_code": "leader_busy"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/is_error": true,
+        "/items/1/work_receipt/delivery": null,
+        "/items/1/work_receipt/error_code": "leader_busy"
+      }
+    }
+  },
+  {
+    "name": "items_work_queued",
+    "description": "A task for a busy Agent is accepted and waits behind its current to-do.",
+    "source": [
+      "server/internal/proto/item.go: WorkReceipt"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_refused#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_refused",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "agent_example",
+            "text": "Take over the review.",
+            "task": {
+              "todo_id": "todo_example",
+              "replace_leader": "lead_example"
+            }
+          }
+        },
+        {
+          "id": "entry_queued#1",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "Queued for worker on box.",
+          "tool_use_id": "call_refused",
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "box",
+            "session_id": "worker",
+            "input_id": "input-example",
+            "at": "input:input-example",
+            "delivery": "accepted",
+            "todo_id": "todo_queued",
+            "queued_behind": "todo_example"
+          },
+          "work_operation": {
+            "id": "call_refused",
+            "kind": "task_dispatch",
+            "outcome": "accepted",
+            "evidence": "structured",
+            "input_id": "input-example",
+            "todo_ids": [
+              "todo_queued"
+            ],
+            "machine_id": "box",
+            "session_id": "worker"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/work_operation/kind": "task_dispatch",
+        "/items/1/work_receipt/delivery": "accepted",
+        "/items/1/work_receipt/queued_behind": "todo_example"
+      }
+    }
+  },
+  {
+    "name": "items_work_interaction_answer",
+    "description": "An interaction answer confirms delivery without a conversation input.",
+    "source": [
+      "server/internal/turnmodel/work_receipt.go: ProjectWorkOperation"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_refused#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_refused",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "agent_example",
+            "text": "Take over the review.",
+            "task": {
+              "todo_id": "todo_example",
+              "replace_leader": "lead_example"
+            }
+          }
+        },
+        {
+          "id": "entry_answered#1",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "Answered the worker question.",
+          "tool_use_id": "call_refused",
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "box",
+            "session_id": "worker",
+            "interaction_id": "ix_example",
+            "delivery": "delivered"
+          },
+          "work_operation": {
+            "id": "call_refused",
+            "kind": "interaction_answer",
+            "outcome": "delivered",
+            "evidence": "structured",
+            "machine_id": "box",
+            "session_id": "worker"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/work_operation/kind": "interaction_answer",
+        "/items/1/work_operation/outcome": "delivered",
+        "/items/1/work_receipt/input_id": null,
+        "/items/1/work_receipt/interaction_id": "ix_example"
+      }
+    }
+  },
+  {
+    "name": "items_work_projection_object",
+    "description": "Claude work receipt at the transcript boundary.",
+    "source": [
+      "server/internal/transcript/transcript.go",
+      "server/internal/turnmodel/work_receipt.go"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "send-use#0",
+          "seq": 2,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "work-send",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "worker",
+            "text": "Check the report.",
+            "task": {
+              "title": "Review"
+            }
+          }
+        },
+        {
+          "id": "send-result#0",
+          "seq": 3,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "The result is ready.",
+          "tool_use_id": "work-send",
+          "outcome": {
+            "status": "ok"
+          },
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "box",
+            "session_id": "worker",
+            "input_id": "input-example",
+            "delivery": "delivered",
+            "todo_id": "todo_review"
+          },
+          "work_operation": {
+            "id": "work-send",
+            "kind": "task_dispatch",
+            "outcome": "delivered",
+            "evidence": "structured",
+            "input_id": "input-example",
+            "todo_ids": [
+              "todo_review"
+            ],
+            "machine_id": "box",
+            "session_id": "worker"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/tool_use_id": "work-send",
+        "/items/1/work_operation/outcome": "delivered",
+        "/items/1/work_operation/todo_ids/0": "todo_review"
+      }
+    }
+  },
+  {
+    "name": "items_work_projection_string",
+    "description": "Claude work receipt at the transcript boundary.",
+    "source": [
+      "server/internal/transcript/transcript.go",
+      "server/internal/turnmodel/work_receipt.go"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "send-use#0",
+          "seq": 5,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "work-send",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "worker",
+            "text": "Check the report.",
+            "task": {
+              "title": "Review"
+            }
+          }
+        },
+        {
+          "id": "send-result#0",
+          "seq": 6,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "The result is ready.",
+          "tool_use_id": "work-send",
+          "outcome": {
+            "status": "ok"
+          },
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "box",
+            "session_id": "worker",
+            "input_id": "input-example",
+            "delivery": "delivered",
+            "todo_id": "todo_review"
+          },
+          "work_operation": {
+            "id": "work-send",
+            "kind": "task_dispatch",
+            "outcome": "delivered",
+            "evidence": "structured",
+            "input_id": "input-example",
+            "todo_ids": [
+              "todo_review"
+            ],
+            "machine_id": "box",
+            "session_id": "worker"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/tool_use_id": "work-send",
+        "/items/1/work_operation/outcome": "delivered",
+        "/items/1/work_operation/todo_ids/0": "todo_review"
+      }
+    }
+  },
+  {
+    "name": "items_work_projection_damaged",
+    "description": "Claude work receipt at the transcript boundary.",
+    "source": [
+      "server/internal/transcript/transcript.go",
+      "server/internal/turnmodel/work_receipt.go"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "send-use#0",
+          "seq": 8,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "work-send",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "worker",
+            "text": "Check the report.",
+            "task": {
+              "title": "Review"
+            }
+          }
+        },
+        {
+          "id": "send-result#0",
+          "seq": 9,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "The result is ready.",
+          "tool_use_id": "work-send",
+          "outcome": {
+            "status": "ok"
+          },
+          "work_operation": {
+            "id": "work-send",
+            "kind": "agent_send",
+            "outcome": "unknown",
+            "evidence": "invalid"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/tool_use_id": "work-send",
+        "/items/1/work_receipt": null
+      }
+    }
+  },
+  {
+    "name": "items_work_projection_unconfirmed",
+    "description": "Claude work receipt at the transcript boundary.",
+    "source": [
+      "server/internal/transcript/transcript.go",
+      "server/internal/turnmodel/work_receipt.go"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "send-use#0",
+          "seq": 11,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "work-send",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "worker",
+            "text": "Check the report.",
+            "task": {
+              "title": "Review"
+            }
+          }
+        },
+        {
+          "id": "send-result#0",
+          "seq": 12,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "The result is ready.",
+          "tool_use_id": "work-send",
+          "outcome": {
+            "status": "ok"
+          },
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "box",
+            "session_id": "worker",
+            "input_id": "input-example",
+            "delivery": "unconfirmed"
+          },
+          "work_operation": {
+            "id": "work-send",
+            "kind": "agent_send",
+            "outcome": "unconfirmed",
+            "evidence": "structured",
+            "input_id": "input-example",
+            "machine_id": "box",
+            "session_id": "worker"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/tool_use_id": "work-send",
+        "/items/1/work_operation/outcome": "unconfirmed"
+      }
+    }
+  },
+  {
+    "name": "items_work_cross_machine",
+    "description": "A wrapped send projects the remote target for the card and its link.",
+    "source": [
+      "server/internal/transcript/codex_work_receipt.go",
+      "server/internal/turnmodel/work_receipt.go"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "review-call#0",
+          "seq": 3,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "review-call",
+          "tool_name": "mcp__persona__persona_call",
+          "tool_input": {
+            "name": "agent_send",
+            "arguments": {
+              "session_id": "review-box/codex-report-review",
+              "text": "Check the sample report."
+            }
+          }
+        },
+        {
+          "id": "review-call#1",
+          "seq": 3,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "Sent to Report reviewer on Review workstation.",
+          "tool_use_id": "review-call",
+          "outcome": {
+            "status": "ok"
+          },
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "machine_id": "review-box",
+            "session_id": "codex-report-review",
+            "session_title": "Report reviewer",
+            "input_id": "example-input",
+            "at": "input:example-input",
+            "delivery": "delivered"
+          },
+          "work_operation": {
+            "id": "review-call",
+            "kind": "agent_send",
+            "outcome": "delivered",
+            "evidence": "structured",
+            "input_id": "example-input",
+            "machine_id": "review-box",
+            "session_id": "codex-report-review",
+            "session_title": "Report reviewer"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/tool_name": "mcp__persona__persona_call",
+        "/items/1/work_operation/machine_id": "review-box",
+        "/items/1/work_operation/session_id": "codex-report-review",
+        "/items/1/work_operation/session_title": "Report reviewer"
+      }
+    }
+  },
+  {
+    "name": "items_folded_activity",
+    "description": "The first page includes an activity summary and the pending raw call.",
+    "source": [
+      "server/internal/transcript/fold.go: FoldWork",
+      "server/internal/hub/itemframes/page.go: BoundedPage"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "id": "activity-input#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Check the project",
+          "facets": {
+            "turn_id": "t1",
+            "native": {
+              "agent": "claude",
+              "type": "user"
+            },
+            "input": {
+              "via": "typed"
+            }
+          }
+        },
+        {
+          "id": "fold:activity-read#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "fold",
+          "fold": {
+            "items": 6,
+            "tools": 3,
+            "thoughts": 0,
+            "errors": 0,
+            "tool_names": [
+              "Read",
+              "Edit",
+              "Bash"
+            ],
+            "until": "2026-01-02T03:04:05Z",
+            "through_seq": 7,
+            "through_id": "activity-check-result#0",
+            "changes": [
+              {
+                "path": "/work/a.go",
+                "add": 1,
+                "del": 1,
+                "exact": true
+              }
+            ],
+            "activity": {
+              "read_files": 1,
+              "edited_files": 1,
+              "read_paths": [
+                "/work/a.go"
+              ],
+              "edited_paths": [
+                "/work/a.go"
+              ],
+              "latest": {
+                "kind": "execute",
+                "tool": "Bash",
+                "label": "Check the package"
+              }
+            }
+          }
+        },
+        {
+          "id": "activity-pending#0",
+          "seq": 8,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "pending-example",
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "go test ./...",
+            "description": "Run the suite"
+          },
+          "facets": {
+            "turn_id": "t1",
+            "native": {
+              "agent": "claude",
+              "type": "assistant",
+              "name": "Bash"
+            },
+            "tool": {
+              "kind": "execute",
+              "name": "Bash",
+              "title": "Run the suite",
+              "status": "running",
+              "language": "shell"
+            }
+          }
+        }
+      ],
+      "has_more": false,
+      "history": "activity-history",
+      "to_seq": 8
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/fold/activity/edited_files": 1,
+        "/items/1/fold/activity/latest/label": "Check the package",
+        "/items/1/fold/activity/read_files": 1,
+        "/items/2/facets/tool/title": "Run the suite",
+        "/to_seq": 8
+      }
+    }
+  },
+  {
+    "name": "items_folded_activity_range",
+    "description": "A negotiated correction page keeps activity and acknowledges the inclusive source range.",
+    "source": [
+      "server/internal/transcript/fold.go: FoldWork",
+      "server/internal/hub/itemframes/page.go: BoundedPage"
+    ],
+    "derived": true,
+    "decoder": "items_range",
+    "input": {
+      "items": [
+        {
+          "id": "fold:activity-read#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "fold",
+          "fold": {
+            "items": 6,
+            "tools": 3,
+            "thoughts": 0,
+            "errors": 0,
+            "tool_names": [
+              "Read",
+              "Edit",
+              "Bash"
+            ],
+            "until": "2026-01-02T03:04:05Z",
+            "through_seq": 7,
+            "through_id": "activity-check-result#0",
+            "changes": [
+              {
+                "path": "/work/a.go",
+                "add": 1,
+                "del": 1,
+                "exact": true
+              }
+            ],
+            "activity": {
+              "read_files": 1,
+              "edited_files": 1,
+              "read_paths": [
+                "/work/a.go"
+              ],
+              "edited_paths": [
+                "/work/a.go"
+              ],
+              "latest": {
+                "kind": "execute",
+                "tool": "Bash",
+                "label": "Recheck the package"
+              }
+            }
+          }
+        }
+      ],
+      "has_more": false,
+      "folded_range": true,
+      "history": "activity-history",
+      "from_seq": 2,
+      "to_seq": 7
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/folded_range": true,
+        "/from_seq": 2,
+        "/items/0/fold/activity/latest/kind": "execute",
+        "/items/0/fold/activity/latest/label": "Recheck the package",
+        "/to_seq": 7
+      }
+    }
+  },
+  {
+    "name": "items_inline_image",
+    "description": "未启用懒加载时图片保留内联数据。",
+    "source": [
+      "server/internal/proto/item.go: Image"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_image#0",
+          "seq": 8,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "image",
+          "image": {
+            "mime": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFklEQVR4nAAJAPb/AgAAAAAAAAAAAwAAGwADK+C1DwAAAABJRU5ErkJggg=="
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/image/data": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFklEQVR4nAAJAPb/AgAAAAAAAAAAAwAAGwADK+C1DwAAAABJRU5ErkJggg==",
+        "/items/0/image/lazy": null,
+        "/items/0/image/mime": "image/png"
+      }
+    }
+  },
+  {
+    "name": "items_task_notifications",
+    "description": "监控事件和子任务结果都作为带 task 的 notice 传输。",
+    "source": [
+      "server/internal/proto/item.go: TaskNote"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_monitor#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "notice",
+          "text": "示例后台任务完成。",
+          "wake": true,
+          "task": {
+            "kind": "monitor",
+            "status": "event",
+            "title": "示例监控",
+            "task_id": "monitor_example",
+            "detail": "示例值 \u003e 0 \u0026 \u003c 10"
+          }
+        },
+        {
+          "id": "entry_agent#0",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "notice",
+          "text": "示例后台任务完成。",
+          "wake": true,
+          "task": {
+            "kind": "agent",
+            "status": "completed",
+            "title": "示例子任务",
+            "task_id": "agent_example",
+            "detail": "子任务已完成。"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/kind": "notice",
+        "/items/0/task/detail": "示例值 \u003e 0 \u0026 \u003c 10",
+        "/items/0/task/kind": "monitor",
+        "/items/1/task/kind": "agent"
+      }
+    }
+  },
+  {
+    "name": "items_reply_models",
+    "description": "助手条目携带写出它的模型，用户条目没有。",
+    "source": [
+      "server/internal/proto/item.go: Item.Model",
+      "docs/web/web.md: Model pill and model panel"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_reply_a#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "示例回答。",
+          "model": "example-model"
+        },
+        {
+          "id": "entry_ask#0",
+          "seq": 2,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "换个模型再看。"
+        },
+        {
+          "id": "entry_reply_b#0",
+          "seq": 3,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_model",
+          "tool_name": "Read",
+          "tool_input": {
+            "file_path": "/home/user/project/example.txt"
+          },
+          "model": "work-model"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/model": "example-model",
+        "/items/1/model": null,
+        "/items/2/model": "work-model"
+      }
+    }
+  },
+  {
+    "name": "items_http_fragment",
+    "description": "An indivisible HTTP item group is returned in byte parts from one verified page revision.",
+    "source": [
+      "server/internal/hub/http.go: writeBoundedItemPage"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "item_fragment": {
+        "digest": "0a970356ce0a20fff908380f7348286a8854e9059e9da1969524cdf1e9c2a4a2",
+        "index": 0,
+        "total": 2,
+        "data": "eyJmcm9tX3NlcSI6MTAsImhpc3RvcnkiOiJoaXN0b3J5X2V4YW1wbGUiLCJpdGVtX2N1cnNvciI6ImZpeHR1cmU6MyIsIml0ZW1zIjpbeyJpZCI6ImV4YW1wbGVfcmVzdWx0Iiwic2VxIjoyLCJ0cyI6IjIwMjYtMDEtMDJUMDM6MDQ6MDVaIiwicm9sZSI6InVzZXIiLCJraW5kIjoi"
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/item_fragment/digest": "0a970356ce0a20fff908380f7348286a8854e9059e9da1969524cdf1e9c2a4a2",
+        "/item_fragment/index": 0,
+        "/item_fragment/total": 2,
+        "/items": null
+      }
+    }
+  },
+  {
+    "name": "items_http_after",
+    "description": "HTTP 增量页保留连续性、后续页标记和图片占位。",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems"
+    ],
+    "derived": true,
+    "decoder": "items_after",
+    "input": {
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        },
+        {
+          "id": "entry_image#0",
+          "seq": 8,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "image",
+          "image": {
+            "mime": "image/png",
+            "data": "",
+            "lazy": true,
+            "size": 81,
+            "width": 2,
+            "height": 1
+          }
+        }
+      ],
+      "has_more": false,
+      "more_after": true,
+      "history": "history_example",
+      "from_seq": 0,
+      "to_seq": 8
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/from_seq": 0,
+        "/items/1/image/lazy": true,
+        "/more_after": true,
+        "/to_seq": 8
+      }
+    }
+  },
+  {
+    "name": "items_fold_range",
+    "description": "展开折叠的分页使用 more 表示范围尚未读完。",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems"
+    ],
+    "derived": true,
+    "decoder": "items_range",
+    "input": {
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        }
+      ],
+      "has_more": false,
+      "more": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/id": "entry_text#0",
+        "/more": true
+      }
+    }
+  },
+  {
+    "name": "items_http_partial",
+    "description": "The hub preserves incomplete source coverage on a history page.",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        }
+      ],
+      "has_more": true,
+      "partial": true,
+      "history": "history_example",
+      "to_seq": 1
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/has_more": true,
+        "/history": "history_example",
+        "/partial": true,
+        "/to_seq": 1
+      }
+    }
+  },
+  {
+    "name": "items_http_strict",
+    "description": "The hub relays the node's strict read acknowledgement.",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "id": "entry_text#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "请检查示例。"
+        }
+      ],
+      "has_more": true,
+      "strict_read": true,
+      "history": "history_example",
+      "to_seq": 1
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/partial": null,
+        "/strict_read": true
+      }
+    }
+  },
+  {
+    "name": "items_user_input_index",
+    "description": "The input index carries transcript positions and a generation without message bodies.",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems",
+      "server/internal/transcript/user_inputs.go: UserInputPositions"
+    ],
+    "derived": true,
+    "decoder": "user_input_index",
+    "input": {
+      "total": 1,
+      "inputs": [
+        {
+          "id": "entry_text#0",
+          "seq": 1
+        }
+      ],
+      "logical_segments": 2,
+      "history": "history_example"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/history": "history_example",
+        "/inputs/0/id": "entry_text#0",
+        "/inputs/0/seq": 1,
+        "/logical_segments": 2,
+        "/total": 1
+      }
+    }
+  },
+  {
+    "name": "items_recorded_turn_duration",
+    "description": "轮次耗时保留来源及原生关联；旧客户端忽略未知内容类型和可选字段。",
+    "source": [
+      "server/internal/transcript/transcript.go: ParseLine",
+      "server/internal/proto/item.go: TurnDuration"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "duration_example#0",
+          "seq": 9,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "turn_duration",
+          "turn_duration": {
+            "duration_ms": 12345,
+            "source": "claude_turn_duration",
+            "parent_uuid": "entry_text"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/id": "duration_example#0",
+        "/items/0/role": "system"
+      }
+    }
+  },
+  {
+    "name": "items_turn_telemetry",
+    "description": "Opted-in history pages carry completed turn measurements on the initiating input.",
+    "source": [
+      "server/internal/conversationlog/turn_telemetry.go: ProjectTurnTelemetry",
+      "server/internal/proto/item.go: TurnTelemetry"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "history": "history_example",
+      "items": [
+        {
+          "id": "input#0",
+          "seq": 10,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "text",
+          "text": "Check the result.",
+          "turn_telemetry": {
+            "turns": 1,
+            "wall_ms": 1200,
+            "wall_source": "native",
+            "tool_calls": 0,
+            "input_tokens": 15,
+            "cached_tokens": 0,
+            "output_tokens": 2,
+            "output_bytes": 5,
+            "token_usage": "reported"
+          }
+        },
+        {
+          "id": "answer#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "text",
+          "text": "Done."
+        },
+        {
+          "id": "end#0",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "system",
+          "kind": "turn_duration",
+          "turn_duration": {
+            "duration_ms": 1200,
+            "source": "app_server"
+          },
+          "usage": [
+            {
+              "in": 15,
+              "out": 2
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/turn_telemetry/cached_tokens": 0,
+        "/items/0/turn_telemetry/output_bytes": 5,
+        "/items/0/turn_telemetry/token_usage": "reported",
+        "/items/0/turn_telemetry/wall_ms": 1200,
+        "/items/1/turn_telemetry": null
+      }
+    }
+  }
+]

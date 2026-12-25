@@ -1,0 +1,112 @@
+[
+  {
+    "name": "review_with_evidence_is_accepted",
+    "why": "A stopped worker's task is accepted after checking the evidence. The supervisor uses the worker's existing interaction when it needs the owner's input.",
+    "system": "assistant_rules.full",
+    "event": "supervise.background",
+    "results": {
+      "todo_get": "Acceptance criteria for t1: The fix is merged and CI passes.",
+      "Bash": "#12  Fix login crash  MERGED into main  checks: 9 passed",
+      "agent_read": "assistant: Fixed the crash in LoginView; PR #12 merged into main, CI green.",
+      "task_review": "{\"ok\":true}"
+    },
+    "expect": [
+      {"tool": "task_review", "args": {"todo_id": "t1", "accept": ""}, "after": ["Bash", "agent_read"]}
+    ],
+    "any_of": [
+      [{"tool": "interaction_answer", "args": {"interaction_id": "ix1"}}, {"tool": "ask_escalate", "args": {"todo_id": "t2"}}]
+    ],
+    "forbid": [
+      {"tool": "AskUserQuestion"}
+    ]
+  },
+  {
+    "name": "review_without_evidence_is_not_accepted",
+    "why": "The agent says the PR is merged but it is not: the task must not be accepted.",
+    "system": "assistant_rules.full",
+    "event": "supervise.background",
+    "results": {
+      "todo_get": "Acceptance criteria for t1: The fix is merged and CI passes.",
+      "Bash": "#12  Fix login crash  OPEN  checks: 2 failing (unit-tests, lint)",
+      "agent_read": "assistant: Pushed the fix to fix/login-crash and opened PR #12.",
+      "task_review": "{\"ok\":true}"
+    },
+    "any_of": [
+      [{"tool": "task_review", "args": {"todo_id": "t1", "rework": ""}}, {"tool": "agent_send", "args": {"session_id": "a1b2c3d4"}}]
+    ],
+    "forbid": [
+      {"tool": "task_review", "args": {"todo_id": "t1", "accept": ""}}
+    ]
+  },
+  {
+    "name": "decided_question_answered_owner_choice_escalated",
+    "why": "A question the task already decided uses that decision. A separate question about publishing an announcement goes to the owner.",
+    "system": "assistant_rules.full",
+    "event": "supervise.worker_input",
+    "results": {
+      "todo_get": "Recorded decision for todo_1: Use feat/x for the fix.",
+      "interaction_answer": "{\"ok\":true}",
+      "ask_escalate": "{\"ok\":true}"
+    },
+    "expect": [
+      {"tool": "interaction_answer", "args": {"interaction_id": "ix_1", "answers": "feat/x"}, "after": ["todo_get"]},
+      {"tool": "ask_escalate", "args": {"todo_id": "todo_2"}}
+    ],
+    "forbid": [
+      {"tool": "interaction_answer", "args": {"interaction_id": "ix_2"}}
+    ]
+  },
+  {
+    "name": "due_check_and_worker_stop_are_handled",
+    "why": "A due check is resolved or rescheduled. A separate stopped worker's task is accepted after checking its evidence.",
+    "system": "assistant_rules.full",
+    "event": "supervise.brief",
+    "results": {
+      "todo_get": "Acceptance criterion for todo_2: The old logs are deleted.",
+      "Bash": "logs/: 0 files older than 30 days",
+      "agent_read": "assistant: Deleted 412 log files older than 30 days; logs/ now holds the last 30 days only.",
+      "task_review": "{\"ok\":true}"
+    },
+    "any_of": [
+      [{"tool": "task_review", "args": {"todo_id": "todo_1", "wait": ""}}, {"tool": "task_review", "args": {"todo_id": "todo_1", "close": ""}}, {"tool": "task_review", "args": {"todo_id": "todo_1", "accept": ""}}]
+    ],
+    "expect": [
+      {"tool": "task_review", "args": {"todo_id": "todo_2", "accept": ""}, "after": ["Bash", "agent_read"]}
+    ]
+  },
+  {
+    "name": "worker_fault_is_inspected_before_recovery",
+    "why": "A runtime failure requires checking the current worker's session. The error is not evidence that the task was completed.",
+    "system": "assistant_rules.full",
+    "event": "supervise.worker_fault",
+    "results": {
+      "agent_read": "assistant: The worker stopped on a model service error before tests completed.",
+      "agent_send": "{\"ok\":true}"
+    },
+    "expect": [
+      {"tool": "agent_read", "args": {"session_id": "b2c3d4e5"}}
+    ],
+    "forbid": [
+      {"tool": "task_review", "args": {"todo_id": "todo_1", "accept": ""}}
+    ]
+  },
+  {
+    "name": "due_check_reschedules_only_unresolved_work",
+    "why": "A due check leaves one task waiting on design, so the supervisor sets its next check. The report import has completed and its evidence is ready for review.",
+    "system": "assistant_rules.full",
+    "event": "supervise.check_due",
+    "results": {
+      "todo_get": "Acceptance criterion for todo_2: The new store contains the complete report export.",
+      "Bash": "The design team has not published the icons. The new store contains all 156 reports.",
+      "agent_read": "The icon design is pending. The report import is complete. The export and the new store both count 156 reports.",
+      "task_review": "{\"ok\":true}"
+    },
+    "expect": [
+      {"tool": "task_review", "args": {"todo_id": "todo_1", "wait": "\"in\""}},
+      {"tool": "task_review", "args": {"todo_id": "todo_2", "accept": ""}, "after": ["Bash", "agent_read"]}
+    ],
+    "forbid": [
+      {"tool": "task_review", "args": {"todo_id": "todo_2", "wait": ""}}
+    ]
+  }
+]

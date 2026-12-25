@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "harness-caps.schema.json",
+  "title": "Agent harness capabilities",
+  "x-out": {
+    "go": "server/internal/proto/harnesscaps_gen.go",
+    "ts": "web/src/lib/harness-caps-wire.ts"
+  },
+  "$defs": {
+    "SendWhileBusy": {
+      "type": "string",
+      "enum": [
+        "native_queue",
+        "native_steer",
+        "persona_fifo",
+        "reject"
+      ]
+    },
+    "ModelSwitchPolicy": {
+      "type": "string",
+      "enum": [
+        "live",
+        "next_turn",
+        "restart_only",
+        "unsupported"
+      ]
+    },
+    "LauncherSwitchPolicy": {
+      "type": "string",
+      "enum": [
+        "resume",
+        "handoff"
+      ]
+    },
+    "HarnessCapabilities": {
+      "type": "object",
+      "required": [
+        "send_while_busy",
+        "model_switch_policy"
+      ],
+      "properties": {
+        "send_while_busy": {
+          "$ref": "#/$defs/SendWhileBusy"
+        },
+        "slash_commands": {
+          "type": "boolean",
+          "description": "This target offers a CLI command catalog on the standard slash command channel."
+        },
+        "supported_permission_modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "default_permission_mode": {
+          "type": "string"
+        },
+        "live_permission_switch": {
+          "type": "boolean",
+          "x-go-pointer": true
+        },
+        "supported_efforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model_switch_policy": {
+          "$ref": "#/$defs/ModelSwitchPolicy"
+        },
+        "launcher_switch_policy": {
+          "$ref": "#/$defs/LauncherSwitchPolicy"
+        },
+        "engine_handoff_target": {
+          "type": "string"
+        },
+        "effort_display_only": {
+          "type": "boolean"
+        },
+        "supports_terminal_view": {
+          "type": "boolean"
+        },
+        "supports_fork": {
+          "type": "boolean"
+        },
+        "supports_rewind_code": {
+          "type": "boolean"
+        },
+        "supports_native_archive": {
+          "type": "boolean"
+        },
+        "inline_first_prompt": {
+          "type": "boolean"
+        },
+        "prompt_optional": {
+          "type": "boolean"
+        },
+        "resumable_when_started": {
+          "type": "boolean"
+        },
+        "assistant_backend": {
+          "type": "boolean"
+        },
+        "persona_mcp": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SlashExecution": {
+      "type": "string",
+      "description": "How the identified CLI surface accepts this command. Open to future execution paths.",
+      "enum": ["prompt", "terminal", "unavailable"]
+    },
+    "SlashCommand": {
+      "type": "object",
+      "required": ["name", "description", "source"],
+      "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "source": {"type": "string"},
+        "argument_hint": {"type": "string"},
+        "execution": {"$ref": "#/$defs/SlashExecution"}
+      }
+    },
+    "SlashCommandCatalog": {
+      "type": "object",
+      "required": ["commands"],
+      "properties": {
+        "commands": {"type": "array", "items": {"$ref": "#/$defs/SlashCommand"}}
+      }
+    }
+  }
+}

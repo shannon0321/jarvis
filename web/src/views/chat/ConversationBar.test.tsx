@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+// The row under the box of a conversation: at its left where the words go, at its right the model, the thinking effort and the
+// permission, the same three in the same order for Main and for an Agent. It keeps its place while there is nothing to say yet.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPanel, openPanel } from "../../lib/panel";
+import { resetModelListsForTests } from "../../lib/session-models";
+import { getState, reset } from "../../lib/store";
+import type { Session } from "../../lib/types";
+import { modeIn, setupIn, yieldsAlone } from "../../test-support/bar-values";
+import { ComposerBar } from "./ComposerBar";
+
+vi.hoisted(() => {
+  (globalThis as Record<string, unknown>).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+});
+
+const { ConversationBar } = await import("./ConversationBar");
+const { BarPlace } = await import("./ComposerBar");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const agent = { machine_id: "dev", session_id: "a1", title: "Release notes", cwd: "/home/u/app/web", repo_root: "/home/u/app", branch: "feat/notes", status: "idle", state: "idle",
+  agent: "claude", launcher: "claude", model: "claude-opus-5-5", effort: "max", pane_id: "p1", permission_mode: "default" } as Session;
+const main = { machine_id: "dev", session_id: "m1", title: "Chat", cwd: "/home/u/.persona/assistant", status: "idle", state: "idle", assistant: true, agent: "claude", launcher: "claude", permission_mode: "auto" } as Session;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  reset();
+  resetModelListsForTests();
+  openPanel(null);
+  Object.assign(getState(), { features: ["assistant_model_pick"], assistant: { machine_id: "dev", launcher: "claude", main: "m1", conversations: [] } });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/models")) return Response.json({ agent: "claude", models: [{ id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ["high", "max"] }] });
+    if (url.includes("/launchers")) return Response.json({ launchers: [{ name: "claude" }], default: { provider: "claude", model: "opus", effort: "high" } });
+    return Response.json({});
+  }));
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function show(session: Session | null, more: { main?: boolean; away?: boolean } = {}) {
+  act(() => root.render(<ConversationBar session={session} main={more.main ?? false} machineName="Dev box" away={more.away ?? false} />));
+  await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+}
+const row = () => host.querySelector<HTMLElement>("[data-composer-bar]")!;
+const place = () => host.querySelector<HTMLElement>("[data-composer-place]");
+/** The values as they stand, left to right, one without words by its symbol; a press in brackets. */
+const values = () => [...host.querySelector("[data-composer-setup]")!.children].map((el) => {
+  const press = el.tagName === "BUTTON", said = (press ? el : el.querySelector("[aria-hidden]")!).textContent || el.querySelector("svg")!.dataset.icon;
+  return press ? `[${said}]` : said;
+});
+
+describe("an Agent's row", () => {
+  it("has where it works, and three presses", async () => {
+    await show(agent);
+    expect([...place()!.querySelectorAll(".truncate")].map((part) => part.textContent)).toEqual(["Dev box", "app", "feat/notes"]);
+    expect(place()!.querySelector("button")!.title).toBe("Dev box\n~/app\n~/app/web\n文件和 Git");
+    expect(values()).toEqual(["[Opus 5.5]", "[最高]", "[palm]"]);
+    act(() => place()!.querySelector("button")!.click());
+    expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "a1", cwd: agent.cwd });
+  });
+
+  it("is there to be read while its computer is out of reach", async () => {
+    await show({ ...agent, permission_mode: "bypassPermissions" }, { away: true });
+    expect(values()).toEqual(["Opus 5.5", "最高", "unlock"]);
+  });
+
+  it("leaves the caret in the message box", async () => {
+    await show(agent);
+    for (const button of host.querySelectorAll("button")) {
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+  });
+});
+
+describe("the main conversation's row", () => {
+  it("has the same three in the same order; its place is no press, and Persona's own folder is no place", async () => {
+    await show(main, { main: true });
+    expect(place()!.textContent).toBe("Dev box");
+    expect(place()!.querySelector("button")).toBeNull();
+    expect(values()).toEqual(["[Opus 5.5]", "[高]", "[sparkles]"]);
+    expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
+  });
+});
+
+it("keeps its height while the conversation is not read yet: the computer is known already, and the values have their line", async () => {
+  await show(null);
+  expect(place()!.textContent).toBe("Dev box");
+  expect(values()).toEqual([]);
+  const setup = host.querySelector("[data-composer-setup]")!;
+  expect(setup.className.split(/\s+/)).toContain("min-h-7");
+  const empty = [row().className, setup.className];
+  await show(agent);
+  expect([row().className, setup.className]).toEqual(empty);
+});
+
+it("has a computer, a directory and a branch, each after its own mark; what is not known is left out", () => {
+  const drawn = (props: Parameters<typeof BarPlace>[0]) => {
+    act(() => root.render(<BarPlace {...props} />));
+    return [...(place()?.querySelectorAll("svg") ?? [])].map((mark) => [mark.parentElement!.textContent, mark.innerHTML]);
+  };
+  const all = drawn({ computer: "Dev box", directory: "app", branch: "main" });
+  expect(all.map(([words]) => words)).toEqual(["Dev box", "app", "main"]);
+  expect(new Set(all.map(([, mark]) => mark)).size).toBe(3);
+  expect(drawn({ computer: "Dev box", branch: "main" })).toEqual([all[0], all[2]]);
+  expect(drawn({ computer: "", directory: "app" })).toEqual([all[1]]);
+  expect(drawn({ computer: "" })).toEqual([]);
+  expect(place()).toBeNull();
+});
+
+it("cuts a long directory first and leaves the computer beside it whole; either keeps some letters, and a short name all of them", async () => {
+  await show({ ...agent, repo_root: "/home/u/release-tools" });
+  expect([...place()!.querySelectorAll("svg")].map(({ parentElement: part }) => [part!.textContent, yieldsAlone(part!), part!.style.gridTemplateColumns]))
+    .toEqual([["Dev box", false, "auto max-content"], ["release-tools", true, "auto minmax(7ch, max-content)"], ["feat/notes", false, "auto minmax(7ch, max-content)"]]);
+  // the place itself never goes under what its parts keep, so a long model name gives way after them
+  expect(place()!.classList).toContain("min-w-min");
+});
+
+describe("one line", () => {
+  // how wide the words are at their full size, and the row they stand on
+  let needs = 0, has = 0, resized: () => void;
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { constructor(call: () => void) { resized = call; } observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      expect(this.hasAttribute("data-tight")).toBe(false);
+      return { width: this.style.width === "max-content" ? needs : has } as DOMRect;
+    });
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const draw = (word: string) => act(async () => root.render(<ComposerBar>{word}</ComposerBar>));
+  const tight = () => [row().hasAttribute("data-tight"), row().style.width];
+
+  it("has smaller type while its words do not fit: as it comes, and as a word or its own width changes", async () => {
+    [needs, has] = [340, 330];
+    await draw("a long model");
+    expect(tight()).toEqual([true, ""]);
+    needs = 330;
+    await draw("a model");
+    expect(tight()).toEqual([false, ""]);
+    has = 300;
+    act(() => resized());
+    expect(tight()).toEqual([true, ""]);
+  });
+
+  it("neither wraps nor stands on two lines in a narrow box", async () => {
+    await show(agent);
+    for (const el of [row(), host.querySelector("[data-composer-setup]")!]) expect(el.className).not.toMatch(/flex-(?:wrap|col)/);
+  });
+});

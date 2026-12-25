@@ -1,0 +1,10 @@
+{
+  "task": "定时任务",
+  "once": "单次跟进",
+  "once_at": "单次跟进 · {at}",
+  "repeating": "定时任务",
+  "repeating_every": "定时任务 · 每 {every}",
+  "action_pending": "正在更新跟进",
+  "action_failed": "跟进更新失败",
+  "cancelled": "已取消跟进"
+}

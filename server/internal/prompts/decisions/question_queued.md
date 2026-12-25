@@ -1,0 +1,1 @@
+No card of task {{.Todo}} waits, so its supervisor's open question went to the owner's Needs you list as {{.ID}}{{if not .Created}} (its card was there already and is refreshed){{end}}. Don't wait for it: carry on with other work. The owner's answer wakes the task's supervisor (else its worker, else you) and is kept as the task's decision; don't ask them the same again.

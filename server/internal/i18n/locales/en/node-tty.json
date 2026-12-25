@@ -1,0 +1,7 @@
+{
+  "input_required": "Waiting for input in the interactive terminal.",
+  "closed": "This interactive terminal has closed.",
+  "start_from_new_agent": "Start this launcher from New Agent.",
+  "unavailable": "Interactive terminals are unavailable.",
+  "update_required": "Update the Node to control this interactive terminal."
+}

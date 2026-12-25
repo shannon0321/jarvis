@@ -1,0 +1,8 @@
+<rendered-prompt>
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_25d68035dabef2a34ef2beef0cb56e55","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+My answers to your questions above:
+
+</rendered-prompt>

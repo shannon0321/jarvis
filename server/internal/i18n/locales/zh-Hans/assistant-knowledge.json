@@ -1,0 +1,6 @@
+{
+  "title": "知识库",
+  "config_invalid": "请检查本地仓库、分支和 Git 远端设置。",
+  "config_changed": "知识库配置已更改。请重新加载后重试。",
+  "store_unavailable": "知识库当前不可用。"
+}

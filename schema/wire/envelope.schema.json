@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "envelope.schema.json",
+  "title": "Persona message envelope",
+  "x-out": {
+    "go": "server/internal/proto/envelope_gen.go",
+    "ts": "web/src/lib/envelope-wire.ts"
+  },
+  "$defs": {
+    "EnvelopeChannel": {
+      "type": "string",
+      "enum": [
+        "supervision",
+        "a2a",
+        "schedule",
+        "inbox",
+        "hook",
+        "system"
+      ]
+    },
+    "PersonaEnvelope": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "channel",
+        "kind"
+      ],
+      "properties": {
+        "v": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "channel": {
+          "$ref": "#/$defs/EnvelopeChannel"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from_session": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

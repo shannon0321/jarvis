@@ -1,0 +1,325 @@
+// Complete metadata for one active chat. List projection/cursors never become chat detail state.
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, errorText, sessionPath } from "./api";
+import { applyCompleteSessions, getSession, getState, markConversationDeleted, onHubEvent, subscribe, useStore } from "./store";
+import { computerListed, onPushedSessions, pushedSession } from "./rows/sessions";
+import { rowsOn } from "./rows/store";
+import { SESSIONS_LOOKUP_FEATURE } from "./runtime-list";
+import type { ListPage } from "./session-list";
+import { readSessionListHint } from "./session-list-hint";
+import type { Session } from "./types";
+import { record } from "./wire-guards";
+import { t } from "../i18n";
+import { sessionCan } from "./format";
+import { GRACE_MS } from "./reconnect";
+
+export class UnsupportedSessionLookup extends Error {}
+
+export async function exactSession(mid: string, sid: string, signal?: AbortSignal): Promise<Session | undefined> {
+  return (await exactLookup(mid, sid, signal)).row;
+}
+
+/** exactSession's row, and the revision of the index it was read at. unknown: no row, but the computer has not listed
+ *  its sessions yet, so the session is not known to be gone. */
+async function exactLookup(mid: string, sid: string, signal?: AbortSignal): Promise<{ row: Session | undefined; revision: string; unknown: boolean }> {
+  const params = new URLSearchParams({ summary: "0", limit: "50", machine_id: mid, session_id: sid });
+  let page: ListPage<Session>;
+  try { page = await api<ListPage<Session>>(`/sessions?${params}`, { signal }); }
+  catch (error) {
+    if (error instanceof ApiError && ([404, 405, 501].includes(error.status) || ["unsupported", "unsupported_feature", "not_supported"].includes(error.code ?? ""))) {
+      throw new UnsupportedSessionLookup(t("runtime-session.unsupported"));
+    }
+    throw error;
+  }
+  // An old hub can ignore session_id. Never take its first unrelated row or follow that collection cursor.
+  if (!page || !Array.isArray(page.sessions) || !Array.isArray(page.remove) || page.remove.length !== 0 || page.has_more !== false || page.next_cursor !== undefined || typeof page.revision !== "string" || !page.revision || page.sessions.length > 1 || page.total !== page.sessions.length) {
+    throw new UnsupportedSessionLookup(t("runtime-session.invalid_lookup"));
+  }
+  const row = page.sessions[0];
+  if (row && (row.machine_id !== mid || row.session_id !== sid || typeof row.waiting === "boolean")) throw new UnsupportedSessionLookup(t("runtime-session.invalid_lookup"));
+  return { row, revision: page.revision, unknown: !row && page.complete === false && Boolean(page.unlisted_machines?.includes(mid)) };
+}
+
+/** A `sessions_list` hint; `since` and `changed` only from a hub that was asked for them (SESSIONS_LIST_CHANGES_FEATURE). */
+export interface ListHint { revision?: unknown; since?: unknown; changed?: unknown }
+
+/** `ready`: an answer (the full row, or the legacy route's) arrived for this chat at least once. */
+export interface DetailState { loading: boolean; error: string; missing: boolean; legacy: boolean; ready?: boolean }
+
+/** The wait before a failed read's quiet retry: 2 s, doubling, then every minute. */
+const detailRetryMs = (failures: number) => Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1));
+
+/** How long the complete row of a followed conversation may take to be pushed before it is looked up. */
+export const PUSHED_ROW_MS = 3_000;
+
+/** Reads again after the exact lookup found no row: a runtime that is reconnecting or restarting lists its sessions
+ *  again within moments. 2 s doubling, five times (about a minute), then only a list hint, a reconnect or Retry reads. */
+export const MISSING_RETRIES = 5;
+
+/** One request in flight, one trailing invalidation, and no writes from a prior chat/login generation. */
+export class SessionDetailLoader {
+  private generation = 0;
+  private stopped = false;
+  private inFlight: Promise<void> | undefined;
+  private queued = false;
+  private controller?: AbortController;
+  private legacy = false;
+  private last = "";
+  private gone = false;
+  private failures = 0;
+  /** Lookups in a row that found no row (MISSING_RETRIES). */
+  private misses = 0;
+  private ready = false;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  /** The index revision the exact lookup's last answer stands at: "" when there is none to build on. */
+  private at = "";
+  private nextHint = 0;
+  private trailing?: ReturnType<typeof setTimeout>;
+  private expected?: ReturnType<typeof setTimeout>;
+  constructor(
+    private mid: string,
+    private sid: string,
+    private lookup: () => boolean,
+    private cache: () => Session | undefined,
+    private commit: (row: Session) => void,
+    private emit: (state: DetailState) => void,
+  ) {}
+  load(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    clearTimeout(this.trailing);
+    this.trailing = undefined;
+    if (this.inFlight) { this.queued = true; return this.inFlight; }
+    const generation = this.generation;
+    const task = Promise.resolve().then(async () => {
+      do {
+        if (this.stopped || generation !== this.generation) return;
+        this.queued = false;
+        this.at = "";
+        this.controller = new AbortController();
+        // an earlier failure's words, or "no such session", stay until an answer replaces them
+        this.emit({ loading: true, error: this.last, missing: this.gone, legacy: this.legacy || !this.lookup(), ready: this.ready });
+        if (this.stopped || generation !== this.generation) return;
+        try {
+          if (this.lookup() && !this.legacy) {
+            const { row, revision, unknown } = await exactLookup(this.mid, this.sid, this.controller.signal);
+            if (this.stopped || generation !== this.generation) return;
+            if (row) this.commit(row);
+            if (this.stopped || generation !== this.generation) return;
+            this.answered();
+            this.at = revision;
+            this.gone = !row && !unknown;
+            this.last = row || unknown ? "" : t("runtime-session.missing");
+            if (row) this.ready = true;
+            this.emit({ loading: false, error: this.last, missing: this.gone, legacy: false, ready: this.ready });
+            if (row) this.misses = 0;
+            else this.missed();
+          } else {
+            await this.readLegacy(generation);
+          }
+        } catch (error) {
+          if (this.stopped || generation !== this.generation) return;
+          if (error instanceof UnsupportedSessionLookup) {
+            this.legacy = true;
+            await this.readLegacy(generation).catch((failure) => {
+              if (!this.stopped && generation === this.generation) this.failed(failure, true);
+            });
+          } else this.failed(error, this.legacy || !this.lookup());
+        }
+      } while (this.queued && !this.stopped && generation === this.generation);
+    }).finally(() => { if (this.inFlight === task) this.inFlight = undefined; });
+    this.inFlight = task;
+    return task;
+  }
+  private async readLegacy(generation: number) {
+    const cached = this.cache();
+    if (cached && typeof cached.waiting !== "boolean") {
+      this.answered();
+      this.ready = true;
+      this.emit({ loading: false, error: "", missing: false, legacy: true, ready: true });
+      return;
+    }
+    // Older/unlisted chats already use this configuration route and the transcript. Never refetch /sessions here.
+    await api(`${sessionPath(this.mid, this.sid)}/info`, { signal: this.controller?.signal });
+    if (this.stopped || generation !== this.generation) return;
+    this.answered();
+    this.ready = true;
+    this.emit({ loading: false, error: cached ? "" : t("runtime-session.metadata_unavailable"), missing: false, legacy: true, ready: true });
+  }
+  private answered() {
+    this.last = "";
+    this.gone = false;
+    this.failures = 0;
+    clearTimeout(this.retryTimer);
+  }
+  /** No row this time: the chat may be back in a moment (a runtime reconnecting), so ask again a few times. */
+  private missed() {
+    if (this.misses >= MISSING_RETRIES) return;
+    this.retryTimer = setTimeout(() => void this.load(), detailRetryMs(++this.misses));
+  }
+  private failed(error: unknown, legacy: boolean) {
+    if (error instanceof ApiError && error.code === "conversation_deleted") {
+      markConversationDeleted(this.mid, this.sid);
+      this.stop();
+      return;
+    }
+    this.last = errorText(error);
+    this.emit({ loading: false, error: this.last, missing: this.gone, legacy, ready: this.ready });
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => void this.load(), detailRetryMs(++this.failures));
+  }
+  /** The hub pushes this conversation's complete row as it changes (lib/rows): nothing is read while it does. */
+  expect() {
+    if (this.stopped || this.expected !== undefined) return;
+    clearTimeout(this.retryTimer);
+    this.emit({ loading: !this.ready, error: "", missing: false, legacy: false, ready: this.ready });
+    this.expected = setTimeout(() => { this.expected = undefined; void this.load(); }, PUSHED_ROW_MS);
+  }
+  /** It came, and is in the store. */
+  arrived() {
+    if (this.stopped) return;
+    clearTimeout(this.expected);
+    this.expected = undefined;
+    // a lookup still out left before this row: its answer is older
+    this.generation++;
+    this.controller?.abort();
+    this.inFlight = undefined;
+    this.answered();
+    this.ready = true;
+    this.misses = 0;
+    this.emit({ loading: false, error: "", missing: false, legacy: false, ready: true });
+  }
+  /** A `sessions_list` hint: read again, unless it starts where the last answer stands (`since`) and its `changed` does
+   *  not name this chat. Then another session changed, the answer still holds, and it stands at the hint's revision
+   *  (#6685). A hint without them (an older hub, a change too big to list), a gap, or a read still out reads. */
+  hint(msg?: ListHint) {
+    if (this.stopped || this.trailing !== undefined) return;
+    const hint = readSessionListHint(msg);
+    if (this.at && hint?.revision === this.at) return;
+    if (!this.inFlight && this.at !== "" && hint?.since === this.at && hint.changed &&
+      !hint.changed.some(([mid, sid]) => mid === this.mid && sid === this.sid)) {
+      this.at = hint.revision;
+      return;
+    }
+    // A stream can touch the open row on every token. Read once on the
+    // leading edge, then once per fixed window even if the replies are fast.
+    const read = () => {
+      this.nextHint = Date.now() + 2_000;
+      void this.load();
+    };
+    const wait = this.nextHint - Date.now();
+    if (wait > 0) this.trailing = setTimeout(read, wait);
+    else read();
+  }
+  /** The person's Retry: read now, and give a chat that is still missing its few quiet retries again. */
+  retry() {
+    if (this.stopped) return Promise.resolve();
+    clearTimeout(this.retryTimer);
+    this.misses = 0;
+    return this.load();
+  }
+  /** An answer or a push has brought the row since this chat was opened. */
+  get hasRow() {
+    return this.ready;
+  }
+  /** Read without the exact lookup: an older hub, or one that turned the lookup down. */
+  get onLegacy() {
+    return this.legacy || !this.lookup();
+  }
+  restart() {
+    if (this.stopped) return;
+    this.generation++;
+    this.nextHint = 0;
+    clearTimeout(this.expected);
+    this.expected = undefined;
+    clearTimeout(this.retryTimer);
+    this.failures = 0;
+    this.misses = 0;
+    this.controller?.abort();
+    this.inFlight = undefined;
+    this.queued = false;
+    this.legacy = false;
+    return this.load();
+  }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.expected);
+    clearTimeout(this.trailing);
+    this.generation++;
+    clearTimeout(this.retryTimer);
+    this.queued = false;
+    this.controller?.abort();
+  }
+}
+
+export function useRuntimeSession(mid: string, sid: string, enabled = true) {
+  const session = useStore(() => getSession(mid, sid));
+  const lookup = useStore((state) => state.features.includes(SESSIONS_LOOKUP_FEATURE));
+  const online = useStore((state) => state.conn === "online");
+  const [detail, setDetail] = useState<DetailState>({ loading: false, error: "", missing: false, legacy: !lookup });
+  const [retry, setRetry] = useState<() => void>(() => () => {});
+  useEffect(() => {
+    if (!online || !enabled) return;
+    const loader = new SessionDetailLoader(mid, sid, () => getState().features.includes(SESSIONS_LOOKUP_FEATURE), () => getSession(mid, sid), (row) => applyCompleteSessions([row]), setDetail);
+    let live = true;
+    const pushed = () => Boolean(pushedSession(mid, sid));
+    // Every subscription brings the complete row, and each change of it follows. A computer that has listed without this
+    // conversation has none to push.
+    const follows = () => rowsOn("session") && (pushed() || !computerListed(mid));
+    const read = () => {
+      if (!live || document.visibilityState === "hidden") return;
+      if (!follows()) void loader.load();
+      else if (!loader.hasRow) loader.expect();
+    };
+    setRetry(() => () => { if (live) void loader.retry(); });
+    read();
+    const offHello = onHubEvent("hello", () => {
+      if (!live || document.visibilityState === "hidden") return;
+      if (follows()) loader.expect();
+      else void loader.restart();
+    });
+    const offPushed = onHubEvent("session", (msg) => {
+      if (live && record(msg.session) && msg.session.machine_id === mid && msg.session.session_id === sid) loader.arrived();
+    });
+    // The hub took the row out, or has it at last: only a look says whether the conversation is gone.
+    let listed = pushed();
+    const offRows = onPushedSessions(() => {
+      if (listed === pushed()) return;
+      listed = !listed;
+      read();
+    });
+    const offList = onHubEvent("sessions_list", (msg) => { if (live && document.visibilityState !== "hidden") loader.hint(msg); });
+    // Without the exact lookup only the list carries this chat's row, and on a cold open it can land after the first read
+    // (an older hub pushes `sessions`, not `sessions_list`). Read once more when it does, so the "no details" notice goes
+    // as the sidebar shows the chat (#2450). Watched only until the row is there; the list itself is never asked for.
+    let offRow: () => void = () => {};
+    if (!getSession(mid, sid)) {
+      offRow = subscribe(() => {
+        if (!getSession(mid, sid)) return;
+        offRow();
+        if (loader.onLegacy) read();
+      });
+    }
+    const visible = () => { if (document.visibilityState === "visible") read(); };
+    document.addEventListener("visibilitychange", visible);
+    return () => { live = false; loader.stop(); offHello(); offPushed(); offRows(); offList(); offRow(); document.removeEventListener("visibilitychange", visible); };
+  }, [mid, sid, lookup, online, enabled]);
+  const [expiredAt, setExpiredAt] = useState(0);
+  const previous = useRef<{ key: string; usable: boolean; until: number } | undefined>(undefined);
+  const key = JSON.stringify([mid, sid]);
+  const usable = !detail.missing && sessionCan(session, "send");
+  const canReattach = session?.source_kind === "codex_history" || session?.source_kind === "codex_app_server";
+  if (previous.current?.key !== key || usable) previous.current = { key, usable, until: 0 };
+  if (!usable && previous.current.usable && !previous.current.until && (detail.missing || canReattach) && !session?.deleted && !session?.is_subagent) {
+    previous.current.until = Date.now() + GRACE_MS;
+  }
+  const until = previous.current.until;
+  const recovering = !usable && until > expiredAt && until > Date.now();
+  useEffect(() => {
+    if (!recovering) return;
+    const timer = setTimeout(() => setExpiredAt(until), Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [recovering, until]);
+  const unavailable = detail.missing ? { ...session, machine_id: mid, session_id: sid, title: session?.title ?? sid, cwd: session?.cwd ?? "", status: "idle", state: "unknown", read_only_reason: detail.error } as Session : session;
+  // `known`: this browser had a row for it, so a chat the hub no longer has still has something of it to show
+  return { session: recovering ? session : unavailable, detail, retry, known: Boolean(session), recovering };
+}

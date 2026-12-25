@@ -1,0 +1,841 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "name": "single_tap_sends_original_label",
+      "description": "单题单选点击后立即发送带推荐后缀的原文。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "pick_option",
+          "page": 0,
+          "picks": {},
+          "other": {},
+          "sending": false,
+          "option_index": 0
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "简洁 (Recommended)"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "single_pick_clears_other",
+      "description": "点选单选项会清空自填答案。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "pick_option",
+          "page": 0,
+          "picks": {},
+          "other": {
+            "选择展示方式？": "另外一种"
+          },
+          "sending": false,
+          "option_index": 1
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "完整"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "other_answer_trimmed",
+      "description": "其他回答去掉首尾空白后发送。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {},
+          "other": {
+            "选择展示方式？": " \n 自定义展示 \t"
+          },
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "自定义展示"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "empty_answer_cannot_submit",
+      "description": "没有选择也没有自填答案时不能提交。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {},
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "resolution": null
+      },
+      "derived": true
+    },
+    {
+      "name": "blank_other_cannot_submit",
+      "description": "只有空白的其他回答不能提交。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {},
+          "other": {
+            "选择展示方式？": " \n\t"
+          },
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "resolution": null
+      },
+      "derived": true
+    },
+    {
+      "name": "multiple_picks_follow_option_order",
+      "description": "多选按选项原顺序拼接而非点击顺序。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "仅摘要",
+              "简洁 (Recommended)"
+            ]
+          },
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "简洁 (Recommended), 仅摘要"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "multiple_other_overrides_picks",
+      "description": "多选的自填答案覆盖已选项而不与选项合并。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ]
+          },
+          "other": {
+            "选择展示方式？": "  自定义展示  "
+          },
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "自定义展示"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "blank_other_uses_picks",
+      "description": "空白自填内容不会覆盖已选项。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ]
+          },
+          "other": {
+            "选择展示方式？": " \n"
+          },
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "完整"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "multiple_pick_waits_for_submit",
+      "description": "多选点击选项只更新选择而不发送。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "pick_option",
+          "page": 0,
+          "picks": {},
+          "other": {},
+          "sending": false,
+          "option_index": 1
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": null,
+        "picks": {
+          "选择展示方式？": [
+            "完整"
+          ]
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "multiple_pick_toggles_off",
+      "description": "再次点击多选项会取消选择。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "pick_option",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ]
+          },
+          "other": {},
+          "sending": false,
+          "option_index": 1
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": null,
+        "picks": {
+          "选择展示方式？": []
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "multiple_questions_send_original_keys",
+      "description": "多题提交以问题原文为键并包含全部答案。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            },
+            {
+              "question": "选择输出位置？",
+              "options": [
+                {
+                  "label": "当前目录"
+                },
+                {
+                  "label": "临时目录"
+                }
+              ],
+              "multi_select": false
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 1,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ],
+            "选择输出位置？": [
+              "当前目录"
+            ]
+          },
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "完整",
+            "选择输出位置？": "当前目录"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "last_page_missing_answer_returns_to_gap",
+      "description": "末题已答但前题漏答时跳回漏答题且不发送。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            },
+            {
+              "question": "选择输出位置？",
+              "options": [
+                {
+                  "label": "当前目录"
+                },
+                {
+                  "label": "临时目录"
+                }
+              ],
+              "multi_select": false
+            }
+          ]
+        },
+        "operation": {
+          "action": "submit",
+          "page": 1,
+          "picks": {
+            "选择输出位置？": [
+              "当前目录"
+            ]
+          },
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": null,
+        "next_page": 0
+      },
+      "derived": true
+    },
+    {
+      "name": "next_page_does_not_send",
+      "description": "多题当前题已答时下一题只翻页。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            },
+            {
+              "question": "选择输出位置？",
+              "options": [
+                {
+                  "label": "当前目录"
+                },
+                {
+                  "label": "临时目录"
+                }
+              ],
+              "multi_select": false
+            }
+          ]
+        },
+        "operation": {
+          "action": "advance",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ]
+          },
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": null,
+        "next_page": 1
+      },
+      "derived": true
+    },
+    {
+      "name": "all_answered_can_submit_from_earlier_page",
+      "description": "全部答完后可从前一题直接提交。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            },
+            {
+              "question": "选择输出位置？",
+              "options": [
+                {
+                  "label": "当前目录"
+                },
+                {
+                  "label": "临时目录"
+                }
+              ],
+              "multi_select": false
+            }
+          ]
+        },
+        "operation": {
+          "action": "advance",
+          "page": 0,
+          "picks": {
+            "选择展示方式？": [
+              "完整"
+            ],
+            "选择输出位置？": [
+              "临时目录"
+            ]
+          },
+          "other": {},
+          "sending": false
+        }
+      },
+      "expected": {
+        "allowed": true,
+        "resolution": {
+          "answers": {
+            "选择展示方式？": "完整",
+            "选择输出位置？": "临时目录"
+          }
+        }
+      },
+      "derived": true
+    },
+    {
+      "name": "sending_disables_option",
+      "description": "正在发送时选项按钮不可再点。",
+      "source": [
+        "web/src/views/chat/Interactions.tsx"
+      ],
+      "input": {
+        "profile": "current",
+        "interaction": {
+          "id": "example_request",
+          "machine_id": "example_machine",
+          "session_id": "example_session",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "选择展示方式？",
+              "header": "展示",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "简洁 (Recommended)"
+                },
+                {
+                  "label": "完整"
+                },
+                {
+                  "label": "仅摘要"
+                }
+              ]
+            }
+          ]
+        },
+        "operation": {
+          "action": "pick_option",
+          "page": 0,
+          "picks": {},
+          "other": {},
+          "sending": true,
+          "option_index": 0
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "resolution": null
+      },
+      "derived": true
+    }
+  ]
+}

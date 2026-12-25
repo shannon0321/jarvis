@@ -1,0 +1,8 @@
+{
+  "unshipped": [
+    { "id": "todo_pr", "title": "修登录崩溃", "state": "pr", "pr_url": "https://git.example.com/o/r/pull/7", "at": "2026-11-07T00:30:00Z" },
+    { "id": "todo_merged", "title": "整理导出", "state": "merged", "at": "2026-11-07T00:20:00Z" },
+    { "id": "todo_off", "title": "新的搜索", "state": "off", "at": "2026-11-07T00:10:00Z" }
+  ],
+  "unshipped_total": 3
+}

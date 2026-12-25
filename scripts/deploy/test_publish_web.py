@@ -1,0 +1,90 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from publish_web import HISTORY, MANIFEST, prepare, switch
+
+
+class WebPublishTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.live = self.root / "web"
+
+    def build(self, generation):
+        dist = self.root / f"build-{generation}"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "admin/assets").mkdir(parents=True)
+        script = f"assets/main-{generation:08}.js"
+        style = f"assets/Lazy-{generation:08}.css"
+        worker = f"assets/worker-{generation:08}.js"
+        admin = f"admin/assets/admin-{generation:08}.js"
+        for name in (script, style, worker, admin):
+            (dist / name).write_text(f"build {generation}: {name}")
+        (dist / "index.html").write_text(f"shell {generation}")
+        (dist / MANIFEST).parent.mkdir()
+        (dist / MANIFEST).write_text(json.dumps({
+            "index.html": {"isEntry": True, "file": script, "dynamicImports": ["lazy"]},
+            "lazy": {"file": script, "css": [style]},
+            "admin/index.html": {"isEntry": True, "file": admin},
+        }))
+        return dist, (script, style, worker, admin)
+
+    def publish(self, dist):
+        stage = self.root / "stage"
+        prepare(self.live, dist, stage)
+        switch(self.live, stage)
+        return stage
+
+    def test_keeps_two_generations_and_drops_the_older_bundle(self):
+        builds = [self.build(i) for i in range(1, 5)]
+        for index, (dist, _) in enumerate(builds):
+            stage = self.publish(dist)
+            self.assertEqual((self.live / "index.html").read_text(), f"shell {index + 1}")
+            if index:
+                self.assertEqual((stage / "index.html").read_text(), f"shell {index}")
+                switch(self.live, stage)
+                self.assertEqual((self.live / "index.html").read_text(), f"shell {index}")
+                switch(self.live, stage)
+                self.remove_stage(stage)
+        for name in builds[0][1]:
+            self.assertFalse((self.live / name).exists())
+        for _, names in builds[1:]:
+            for name in names:
+                self.assertTrue((self.live / name).exists(), name)
+        self.assertEqual(len(json.loads((self.live / HISTORY).read_text())), 3)
+
+    def test_reinstall_does_not_age_out_a_previous_release(self):
+        first, old = self.build(1)
+        second, _ = self.build(2)
+        self.publish(first)
+        self.remove_stage(self.publish(second))
+        self.remove_stage(self.publish(second))
+        self.assertTrue(all((self.live / name).exists() for name in old))
+        self.assertEqual(len(json.loads((self.live / HISTORY).read_text())), 2)
+
+    def test_bad_manifest_leaves_the_published_bundle_in_place(self):
+        first, _ = self.build(1)
+        broken, (_, style, _, _) = self.build(2)
+        self.publish(first)
+        (broken / style).unlink()
+        with self.assertRaisesRegex(ValueError, "missing Vite asset"):
+            self.publish(broken)
+        self.assertEqual((self.live / "index.html").read_text(), "shell 1")
+
+    def test_first_publish_preserves_pre_manifest_assets(self):
+        self.live.mkdir()
+        (self.live / "assets").mkdir()
+        (self.live / "assets/old-chunk-Abcd1234.js").write_text("old")
+        (self.live / "assets/other.js").write_text("stable")
+        dist, _ = self.build(1)
+        self.remove_stage(self.publish(dist))
+        self.assertEqual((self.live / "assets/old-chunk-Abcd1234.js").read_text(), "old")
+        self.assertFalse((self.live / "assets/other.js").exists())
+
+    @staticmethod
+    def remove_stage(path):
+        import shutil
+        shutil.rmtree(path)

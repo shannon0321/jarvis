@@ -1,0 +1,22 @@
+{
+  "back_to_machine": "回到机器「{name}」",
+  "actions": "空间操作",
+  "pinned": "已置顶",
+  "muted": "已屏蔽",
+  "summary_agents_one": "{count} 个 Agent",
+  "summary_agents_other": "{count} 个 Agent",
+  "agents": "Agent",
+  "new_agent": "新建 Agent",
+  "no_agents": "这个空间现在没有在跑的 Agent。",
+  "machine_offline": "这台机器现在离线。",
+  "todos": "待办",
+  "todo_via_space": "空间关联",
+  "todo_via_agent": "Agent 关联",
+  "no_todo": "这个空间还没有关联待办。",
+  "gone_title": "找不到这个空间",
+  "gone_detail": "「{name}」在 {machine} 上没有 Agent，可能已经关闭或改了名字。",
+  "back_to_machine_button": "回到机器",
+  "agents_failed_title": "没能读到这个空间的 Agent",
+  "agents_failed_detail": "稍后会再试。",
+  "retry": "重试"
+}

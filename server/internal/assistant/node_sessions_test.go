@@ -1,0 +1,73 @@
+package assistant
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// The readers of a machine's sessions that keep a few rows (nodeSessionsWhere, workspaceSessions) answer as they did when
+// each copied the whole list: the duplicate ids, parent chains, directories and aliases below are where a filter that
+// kept the wrong rows would differ.
+func TestSessionReadersAnswerAsBefore(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	ft.d.add("idle", "Idle")
+	ft.d.setSessions("mac", []proto.Session{
+		{SessionID: "s1", Status: proto.StatusDone},
+		{SessionID: "r1"}, {SessionID: "c1", ParentSessionID: "r1", Status: proto.StatusWorking},
+		{SessionID: "r2"}, {SessionID: "m2", ParentSessionID: "r2", Status: proto.StatusDone},
+		{SessionID: "g2", ParentSessionID: "m2", Status: proto.StatusBlocked},
+		{SessionID: "r3"}, {SessionID: "c3", ParentSessionID: "r3", Status: proto.StatusDone},
+		{SessionID: "d4", ParentSessionID: "r4"}, {SessionID: "x4", ParentSessionID: "d4", Status: proto.StatusWorking},
+		{SessionID: "d4"}, // the last row of an id is the one read
+		{SessionID: "y5", RootSessionID: "r5", Status: proto.StatusWorking},
+		{SessionID: "a6", ParentSessionID: "b6", Status: proto.StatusWorking},
+		{SessionID: "b6", ParentSessionID: "a6", Status: proto.StatusWorking},
+	})
+	children := func(root proto.Session) bool { return ft.s.completionChildrenRunning("mac", root) }
+	for _, c := range []struct {
+		name      string
+		got, want bool
+	}{
+		{"a working child", children(proto.Session{SessionID: "r1"}), true},
+		{"a blocked grandchild under a done child", children(proto.Session{SessionID: "r2"}), true},
+		{"a done child", children(proto.Session{SessionID: "r3"}), false},
+		{"a parent named only by an id's earlier row", children(proto.Session{SessionID: "r4"}), false},
+		{"a child naming its root", children(proto.Session{SessionID: "r5"}), true},
+		{"a parent loop", children(proto.Session{SessionID: "r6"}), false},
+		{"a child is no root", children(proto.Session{SessionID: "c1", ParentSessionID: "r1"}), false},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, c.got, c.want)
+		}
+	}
+
+	d := newBoardDevs()
+	s, _ := newBoardService(t, newMemoryBoardStore(), d)
+	d.add("laptop", directoryNode)
+	d.setSessions("laptop", []proto.Session{
+		{SessionID: "a", Cwd: "/work/app", SpaceName: "App"},
+		{SessionID: "b", Cwd: "/work/app", SpaceName: "Later"},
+		{SessionID: "c", Cwd: "/work/app/", SpaceName: "Slash"},
+		{SessionID: "d", Cwd: "/elsewhere", WorkspaceCwd: "/work/lib"},
+		{SessionID: "e"},
+		{SessionID: "f", Cwd: `C:\Code\X`, SpaceName: "Win"}, {SessionID: "g", Cwd: "c:/Code/X/.", SpaceName: "Win again"},
+		{SessionID: "h", Cwd: `\\Server\Share\a`, SpaceName: "UNC"}, {SessionID: "i", Cwd: "//server/share/a", SpaceName: "UNC again"},
+		{SessionID: "j", Cwd: "/work/weather", SpaceName: "The node lists it"},
+	})
+	var listed proto.WorkspacesResponse
+	if w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull); json.Unmarshal(w.Body.Bytes(), &listed) != nil {
+		t.Fatalf("workspaces: %s", w.Body)
+	}
+	got := map[string]string{}
+	for _, ws := range listed.Workspaces {
+		got[ws.Cwd] = ws.Title
+	}
+	want := map[string]string{"/work/weather": "Weather", "/work/app": "App", "/work/lib": "/elsewhere", "c:/Code/X": "Win",
+		"//server/share/a": "UNC"}
+	if len(listed.Workspaces) != len(want) || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("workspaces %v, want %v", listed.Workspaces, want)
+	}
+}

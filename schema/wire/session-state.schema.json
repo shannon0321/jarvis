@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "session-state.schema.json",
+  "title": "Session list state",
+  "description": "State and task indicators owned by the compact session summary.",
+  "x-out": {
+    "ts": "web/src/lib/session-state-wire.ts"
+  },
+  "$defs": {
+    "SessionTodoRefWire": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" }
+      }
+    },
+    "SessionModelPickWire": {
+      "description": "The launcher's default model and effort apply when omitted.",
+      "type": "object",
+      "required": ["launcher"],
+      "properties": {
+        "launcher": { "type": "string" },
+        "model": { "type": "string" },
+        "effort": { "type": "string" }
+      }
+    },
+    "WorkflowProgressWire": {
+      "description": "The summary of the newest running workflow.",
+      "type": "object",
+      "required": ["task_id", "status", "running", "agents_started", "agents_done", "agents_running", "started_at", "updated_at"],
+      "properties": {
+        "task_id": { "type": "string" },
+        "status": { "type": "string" },
+        "running": { "type": "boolean" },
+        "agents_started": { "type": "integer" },
+        "agents_done": { "type": "integer" },
+        "agents_running": { "type": "integer" },
+        "started_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "The compact producer can send the Go zero time." },
+        "name": { "type": "string" },
+        "summary": { "type": "string" },
+        "phase": { "type": "string" },
+        "phase_index": { "type": "integer", "description": "One-based phase position when known." },
+        "phase_count": { "type": "integer" }
+      }
+    },
+    "SessionSummaryStateWire": {
+      "description": "Session list counters, task associations and status. The Hub ownership sample covers additional compact row fields cleared on omission.",
+      "type": "object",
+      "required": ["pane_source", "waiting", "background_tasks_count", "assistant", "pending_interactions"],
+      "properties": {
+        "pane_source": { "type": "string" },
+        "waiting": { "type": "boolean", "description": "Authoritative compact-row indicator for background wait conditions." },
+        "background_tasks_count": { "type": "integer", "description": "Independent background commands, excluding workflows and subagents." },
+        "background_count": { "type": "integer", "description": "Legacy raw count, which can include workflows and subagents." },
+        "running_subagents": { "type": "integer" },
+        "running_workflows": { "type": "integer" },
+        "workflow_progress": { "$ref": "#/$defs/WorkflowProgressWire" },
+        "assistant": { "type": "boolean" },
+        "pending_interactions": { "type": "integer" },
+        "state": { "type": "string" },
+        "state_since": { "type": "string", "format": "date-time" },
+        "seen_at": { "type": "string", "format": "date-time" },
+        "completed_at": { "type": "string", "format": "date-time" },
+        "rev": { "type": "integer" },
+        "todo": { "$ref": "#/$defs/SessionTodoRefWire" },
+        "completed_todo": { "$ref": "#/$defs/SessionTodoRefWire", "description": "Display-only association with a completed task." },
+        "todo_role": { "type": "string", "description": "Supervision role for the task association, including historical roles." },
+        "owner_needs_you": { "type": "boolean" },
+        "quiet": { "type": "boolean" },
+        "awaits_reply": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "model_pick": { "$ref": "#/$defs/SessionModelPickWire", "description": "Saved model preference for the next inputs." },
+        "background_working": { "type": "boolean", "description": "The foreground turn is over and other work continues." },
+        "background_waiting": { "type": "boolean", "description": "Only waiting background work remains." },
+        "bypass_pending": { "type": "boolean", "description": "Full access waits for the runtime restart at the turn boundary." },
+        "starting": { "type": "boolean" },
+        "start_error": { "type": "string" },
+        "start_error_code": { "type": "string", "description": "Stable code for a startup refusal." },
+        "start_error_args": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Arguments for the coded startup refusal." },
+        "turn_error": { "type": "string" },
+        "turn_error_kind": { "type": "string", "description": "Classifies the turn failure, for example a transient error or usage limit." },
+        "turn_error_code": { "type": "string" },
+        "turn_error_resets_at": { "type": "string", "format": "date-time" },
+        "turn_error_resumes": { "type": "boolean", "description": "The runtime continues on its own after the usage limit resets." }
+      }
+    }
+  }
+}

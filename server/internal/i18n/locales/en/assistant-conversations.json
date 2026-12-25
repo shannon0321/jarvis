@@ -1,0 +1,7 @@
+{
+  "archive_main": "The main chat can’t be archived",
+  "supervision_source": "Supervisor",
+  "notice_delivery_refused": "This conversation refused an update from Persona about a task or a chat. It was not delivered and will not be sent again.",
+  "relay_delivery_failed": "Message could not be delivered",
+  "supervision_delivery_refused": "This conversation refused a task follow-up message, and it will not be sent again. Open the task to see its latest status and reports."
+}

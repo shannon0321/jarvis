@@ -1,0 +1,3 @@
+Updated fu_ab12 "Queue patrol":
+- schedule: every 30 minutes, next 12-17 10:15 Thu → every 2 hours, next 12-17 12:05 Thu
+Next runs (UTC+8): 12-17 12:05 Thu, 12-17 14:05 Thu, 12-17 16:05 Thu, 12-17 18:05 Thu, 12-17 20:05 Thu.

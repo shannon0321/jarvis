@@ -1,0 +1,8 @@
+<persona-envelope>{"v":1,"id":"env_3e7cc98c3cbffebb0d1ba2a52c78b543","channel":"schedule","kind":"task_notice","title":"提 MR","machine":"box","state":"done"}</persona-envelope>
+🔔 Task “提 MR” finished (box)
+(This is a Persona task notice, not a message from the user. The task was handed out from this conversation and its result is reported only here: the user gets no separate notification for it, so pass it on as this conversation's opening instructions say.)
+
+The Agent's last words:
+MR：https://example.com/mr/7
+
+You decide whether and how to pass it on, the way this conversation's opening instructions say (if they tell you to reply with a certain tool, use that tool). For finished work give the result (what changed, the PR / MR link, the conclusion); pass on only meaningful progress and results, do not repeat this notice, and say nothing when nothing is worth saying.

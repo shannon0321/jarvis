@@ -1,0 +1,4 @@
+#!/bin/bash
+# The commit message only (scripts/privacy_check.py): the lines git records, without its comments and `commit -v` diff.
+# The pre-commit hook has already scanned what the commit records.
+exec python3 "$(git rev-parse --show-toplevel)/scripts/privacy_check.py" --commit-msg "$1"

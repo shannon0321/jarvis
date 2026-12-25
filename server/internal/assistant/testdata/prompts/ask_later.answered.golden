@@ -1,0 +1,15 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_882631953189ee1916548c1627783c1e","channel":"system","kind":"ask_later","title":"Merge · No","state":"ask_answered"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question (without waiting for the answer):
+- Merge the release PR now?
+- Tag it?
+
+The user answered on the card:
+- Merge the release PR now? → Merge
+- Tag it? → No
+
+Carry on as the user answered, and tell the user briefly what you did and what is still theirs to do.
+
+(This is a notice from Persona, not a message the user sent here.)

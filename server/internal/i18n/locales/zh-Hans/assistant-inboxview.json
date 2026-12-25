@@ -1,0 +1,5 @@
+{
+  "err_invalid": "请求不完整或有误：{detail}",
+  "err_not_found": "这条消息已经不在收件箱里了。",
+  "err_unavailable": "收件箱暂时不可用，请稍后再试。"
+}

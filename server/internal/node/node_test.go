@@ -1,0 +1,306 @@
+package node
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
+)
+
+func TestParseLaunchersSimple(t *testing.T) {
+	// `_claude_launchers` pads the name to 26 columns and the base URL to 40.
+	out := "claude                     " + strings.Repeat(" ", 40) + "默认\n" +
+		"cc_ds                      " + strings.Repeat(" ", 40) + "deepseek\n"
+	got := parseLaunchers(out)
+	// An older helper's display placeholder reads as no model on the wire, not as a model ID.
+	want := []proto.Launcher{
+		{Name: "claude"},
+		{Name: "cc_ds", Model: "deepseek"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestParseLaunchersWithBaseURL(t *testing.T) {
+	line := "cc_kimi"
+	if len(line) < 26 {
+		line += strings.Repeat(" ", 26-len(line))
+	}
+	base := "https://example.com/anthropic/api"
+	line += base + strings.Repeat(" ", 40-len(base)) + "kimi-latest"
+
+	got := parseLaunchers(line + "\n")
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].Name != "cc_kimi" || got[0].BaseURL != base || got[0].Model != "kimi-latest" {
+		t.Fatalf("unexpected launcher %+v", got[0])
+	}
+}
+
+// When the base URL overflows its 40-column field the two values run together; the parser keeps them as one string
+// rather than losing the line, and the name is still usable.
+func TestParseLaunchersBaseURLTooLong(t *testing.T) {
+	name := "cc_long" + strings.Repeat(" ", 26-len("cc_long"))
+	line := name + strings.Repeat("u", 50) + " model-x"
+	got := parseLaunchers(line + "\n")
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].Name != "cc_long" {
+		t.Fatalf("name = %q", got[0].Name)
+	}
+	if !strings.HasPrefix(got[0].BaseURL, "uuuu") {
+		t.Fatalf("base url = %q", got[0].BaseURL)
+	}
+	// Everything after column 66 is the model, including the tail of the overflowed URL.
+	if got[0].Model != "uuuuuuuuuu model-x" {
+		t.Fatalf("model = %q", got[0].Model)
+	}
+}
+
+func TestParseLaunchersDashMeansNoURL(t *testing.T) {
+	line := "claude"
+	if len(line) < 26 {
+		line += strings.Repeat(" ", 26-len(line))
+	}
+	line += "-" + strings.Repeat(" ", 39) + "sonnet"
+	got := parseLaunchers(line)
+	if len(got) != 1 || got[0].BaseURL != "" || got[0].Model != "sonnet" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestParseLaunchersSkipsJunk(t *testing.T) {
+	out := "\n  \n_loading…\n123bad model\nok_1 \n"
+	got := parseLaunchers(out)
+	for _, l := range got {
+		if l.Name != "ok_1" && !shellcmd.NameRe.MatchString(l.Name) {
+			t.Fatalf("junk line accepted: %+v", l)
+		}
+	}
+	if len(got) != 1 || got[0].Name != "ok_1" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	cases := map[string]string{
+		"/usr/local/bin/personad": "/usr/local/bin/personad",
+		"":                        "''",
+		"with space":              "'with space'",
+		"it's":                    `'it'\''s'`,
+		"$HOME":                   "'$HOME'",
+		"a;b":                     "'a;b'",
+		"a-b_c.d/e":               "a-b_c.d/e",
+		// a backslash outside the quotes, which fish would read as an escape inside them (#2867)
+		`C:\x`:  `'C:'\\'x'`,
+		`a\';#`: `'a'\\''\'';#'`,
+	}
+	for in, want := range cases {
+		if got := shellQuote(in); got != want {
+			t.Fatalf("shellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidID(t *testing.T) {
+	for _, id := range []string{"0f5b2c1e-9a44-4b8f-9c31-2f4f1f4b8e11", "abcdef12", "ABCDEF0123"} {
+		if !validID(id) {
+			t.Fatalf("%q should be valid", id)
+		}
+	}
+	for _, id := range []string{"", "short", "abcdefgh", "../../etc/passwd", "abc def", strings.Repeat("a", 65)} {
+		if validID(id) {
+			t.Fatalf("%q should be rejected", id)
+		}
+	}
+}
+
+func TestNewUUIDShape(t *testing.T) {
+	id := identity.NewUUID()
+	if !validID(id) {
+		t.Fatalf("uuid %q is not a valid id", id)
+	}
+	if len(id) != 36 || id[14] != '4' {
+		t.Fatalf("not a v4 uuid: %q", id)
+	}
+	if identity.NewUUID() == id {
+		t.Fatal("uuids must not repeat")
+	}
+}
+
+func TestSnippetCollapsesWhitespaceAndTruncates(t *testing.T) {
+	if got := snippet("a\n\n  b\tc"); got != "a b c" {
+		t.Fatalf("got %q", got)
+	}
+	long := strings.Repeat("汉", 250)
+	got := snippet(long)
+	if len([]rune(got)) != 201 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("unexpected snippet length %d", len([]rune(got)))
+	}
+}
+
+// A layout change alone (panes swapped, a shell pane before an agent closed) moves only pane_index: it is pushed, and
+// an index of 0 is not the same as none.
+func TestListKeySeesPaneIndex(t *testing.T) {
+	at := func(i int) *int { return &i }
+	base := proto.Session{SessionID: "s1", Status: proto.StatusIdle, Title: "t", SlotID: "w1:t1",
+		UpdatedAt: time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)}
+	none, zero, one, zeroAgain := base, base, base, base
+	zero.PaneIndex, one.PaneIndex, zeroAgain.PaneIndex = at(0), at(1), at(0)
+	key := func(s proto.Session) string { return listKey([]proto.Session{s}) }
+	if key(none) == key(zero) {
+		t.Fatal("absent and 0 must differ (a shell pane before the agent closed)")
+	}
+	if key(zero) == key(one) {
+		t.Fatal("an index-only change must be pushed (panes swapped)")
+	}
+	if key(zero) != key(zeroAgain) {
+		t.Fatal("the same index is no change")
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	if got := lastLines("a\nb\nc\nd\n", 2); got != "c\nd" {
+		t.Fatalf("got %q", got)
+	}
+	if got := lastLines("only", 5); got != "only" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseClaudeVersion(t *testing.T) {
+	for out, want := range map[string]string{
+		"2.1.309 (Claude Code)\n": "2.1.309",
+		"[oh-my-zsh] autojump not found. Please install it first.\n2.1.303 (Claude Code)\n": "2.1.303",
+		"-----\n  欢迎使用 开发机\n║ 1.2.3 is not this ║\n2.1.304 (Claude Code)":                   "2.1.304",
+		"zsh: command not found: claude": "",
+		"\x1b]1337;RemoteHost=me@box\x07\x1b]1337;ShellIntegrationVersion=14;shell=zsh\x072.1.283 (Claude Code)\n": "2.1.283",
+		"\x1b[31mERROR\x1b[39m: gitstatus failed\n\x1b[32m2.1.300\x1b[39m (Claude Code)":                           "2.1.300",
+	} {
+		if got := parseClaudeVersion(out); got != want {
+			t.Errorf("%q: %q, want %q", out, got, want)
+		}
+	}
+}
+
+// An agent that said a line and then only ran tools, whose results pushed that line out of the tail: the list still
+// has its words (they were gone, and the task card said "No activity yet" for 7 minutes, #1583), and its step.
+func TestQuickMetaKeepsWordsOutOfTheTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-11-04T11:44:55Z","message":{"role":"user","content":"hub 重启无感"}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T11:48:02Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"已建 issue 并认领"}]}}`,
+	}
+	step := func(i int) {
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"assistant","timestamp":"2026-11-04T11:%02d:00Z","message":{"id":"t%d","role":"assistant","content":[{"type":"tool_use","id":"u%d","name":"Read","input":{"file_path":"/a/f%d.go"}}]}}`, 49+i/10, i, i, i),
+			fmt.Sprintf(`{"type":"user","timestamp":"2026-11-04T11:%02d:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u%d","content":"%s"}]}}`, 49+i/10, i, strings.Repeat("x", 60<<10)))
+	}
+	for i := range 10 { // 600 KB of tool results
+		step(i)
+	}
+	write := func() os.FileInfo {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := os.Stat(path)
+		return st
+	}
+	st := write()
+	if st.Size() < quickTail+200<<10 {
+		t.Fatalf("the words have to be out of the tail: %d bytes", st.Size())
+	}
+	m := readQuickMeta(path, st) // the first read: looks further back
+	if m.lastText != "已建 issue 并认领" || m.doing != "在读 f9.go" {
+		t.Fatalf("first read: last text %q, doing %q", m.lastText, m.doing)
+	}
+	step(10)
+	if m = readQuickMetaSince(path, write(), m); m.lastText != "已建 issue 并认领" || m.doing != "在读 f10.go" {
+		t.Fatalf("grown: last text %q, doing %q", m.lastText, m.doing)
+	}
+	// Kept from the last read, not looked for again: a read that knew no words keeps none.
+	if k := readQuickMetaSince(path, st, quickMeta{size: st.Size() - 10, lastText: "上一次读到的"}); k.lastText != "上一次读到的" {
+		t.Fatalf("kept %q", k.lastText)
+	}
+	// A last read from before the tail could have missed words since: looked for again.
+	if k := readQuickMetaSince(path, st, quickMeta{size: 100, lastText: "很久以前"}); k.lastText != "已建 issue 并认领" {
+		t.Fatalf("stale last read: %q", k.lastText)
+	}
+	lines = append(lines, `{"type":"assistant","timestamp":"2026-11-04T12:10:00Z","message":{"id":"m9","role":"assistant","content":[{"type":"text","text":"服务端改完了"}]}}`)
+	if m = readQuickMetaSince(path, write(), m); m.lastText != "服务端改完了" || m.doing != "" {
+		t.Fatalf("new words: %q, doing %q", m.lastText, m.doing)
+	}
+}
+
+// An agent with background subagents: their transcripts are files of their own, so the main agent's words and step
+// are its own, however much its subagents say.
+func TestQuickMetaWithSubagentsIsTheMainAgents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-11-04T11:44:55Z","message":{"role":"user","content":"调查重连"}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T11:46:00Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"两个子任务在调查"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T11:47:00Z","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"a1","name":"Agent","input":{"description":"Client reconnect survey","prompt":"…","run_in_background":true}}]}}`,
+		`{"type":"user","timestamp":"2026-11-04T11:47:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"Async agent launched"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T11:48:00Z","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"g1","name":"Grep","input":{"pattern":"Shutdown"}}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "s", "subagents")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subLine := `{"type":"assistant","isSidechain":true,"timestamp":"2026-11-04T11:49:00Z","message":{"id":"x1","role":"assistant","content":[{"type":"text","text":"子任务的话"}]}}` + "\n"
+	if err := os.WriteFile(filepath.Join(sub, "agent-a1.jsonl"), []byte(subLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(path)
+	if m := readQuickMeta(path, st); m.lastText != "两个子任务在调查" || m.doing != "在搜 Shutdown" {
+		t.Fatalf("last text %q, doing %q", m.lastText, m.doing)
+	}
+}
+
+// The list's activity is the latest tool call no text came after, read off the transcript's tail.
+func TestQuickMetaActivityWhileOnlyToolsRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-11-04T01:19:57Z","message":{"role":"user","content":"修一下登录"}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T01:20:00Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"先看代码"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T01:20:01Z","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/a/tasks.go"}}]}}`,
+		`{"type":"user","timestamp":"2026-11-04T01:20:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"` + strings.Repeat("x", 20<<10) + `"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T01:20:13Z","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"go test ./..."}}]}}`,
+	}
+	write := func() os.FileInfo {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := os.Stat(path)
+		return st
+	}
+	m := readQuickMeta(path, write())
+	if m.lastText != "先看代码" || m.doing != "在跑测试" || !m.doingAt.Equal(time.Date(2026, 11, 4, 1, 20, 13, 0, time.UTC)) {
+		t.Fatalf("doing %q at %v, last text %q", m.doing, m.doingAt, m.lastText)
+	}
+	doing, at := m.activityOf()
+	if doing != "在跑测试" || at == nil || !at.Equal(m.doingAt) {
+		t.Fatalf("activityOf %q %v", doing, at)
+	}
+	lines = append(lines, `{"type":"assistant","timestamp":"2026-11-04T01:24:05Z","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"测试过了"}]}}`)
+	m = readQuickMeta(path, write())
+	if doing, at := m.activityOf(); doing != "" || at != nil || m.lastText != "测试过了" {
+		t.Fatalf("words come first again: %q %v %q", doing, at, m.lastText)
+	}
+}

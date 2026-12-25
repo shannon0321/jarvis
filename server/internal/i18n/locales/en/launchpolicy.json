@@ -1,0 +1,9 @@
+{
+  "cwd_required": "Computer {machine} only runs work in directories its launch policy names. Give the task an absolute working directory.",
+  "cwd_denied": "Computer {machine} doesn't run work in {cwd}: its launch policy excludes {prefix}. Choose another directory or computer.",
+  "cwd_outside": "Computer {machine} only runs work under {allowed}, and {cwd} is outside. Choose a directory there or another computer.",
+  "tag_denied": "Computer {machine} doesn't take {tag} work under its launch policy. Choose another computer.",
+  "tag_required": "Computer {machine} only takes work tagged {allowed}; this task is {tags}. Choose another computer.",
+  "launcher_denied": "Computer {machine} doesn't allow launcher {launcher} under its launch policy. Choose another launcher or computer.",
+  "launcher_required": "Computer {machine} only allows launcher(s) {allowed} under its launch policy, not {launcher}. Choose an allowed launcher or another computer."
+}

@@ -1,0 +1,222 @@
+{
+  "failed_start": {
+    "message": "<persona-context kind=\"context\" title=\"Archive the logs\" url=\"/todos?id=todo_1\" todo_id=\"todo_1\">\n\n</persona-context>\n\n这个任务没有启动，帮我看看原因，修好后再启动，不需要了就关掉。",
+    "asks": {
+      "agents": [],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "origin": "conv1",
+      "pinned_at": null,
+      "quiet": true,
+      "spaces": [],
+      "stage_kind": "general",
+      "start_error": "No room on the computer",
+      "start_failed_at": "2026-11-10T08:01:00Z",
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:01:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "asks": [
+          {
+            "home": "todo",
+            "id": "todo:retry@2026-11-10T08:01:00Z",
+            "kind": "retry",
+            "lockscreen": "answer",
+            "risk": "safe"
+          }
+        ],
+        "line": {
+          "args": {
+            "error": "No room on the computer"
+          },
+          "key": "failed_start"
+        },
+        "next_actor": "owner",
+        "phase": "needs_you",
+        "rank": 0,
+        "reason": "failed_start",
+        "section": "needs_you",
+        "since": "2026-11-10T08:01:00Z"
+      }
+    },
+    "with_main": {
+      "agents": [],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "origin": "conv1",
+      "pinned_at": null,
+      "quiet": true,
+      "spaces": [],
+      "stage_kind": "general",
+      "start_error": "No room on the computer",
+      "start_failed_at": "2026-11-10T08:01:00Z",
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:01:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "line": {
+          "key": "persona_working"
+        },
+        "next_actor": "main",
+        "phase": "working",
+        "rank": 0,
+        "reason": "persona_working",
+        "section": "working",
+        "since": "2026-11-10T08:02:00Z"
+      }
+    },
+    "asks_anew": {
+      "agents": [],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "origin": "conv1",
+      "pinned_at": null,
+      "quiet": true,
+      "reopened_at": "2026-11-10T08:03:00Z",
+      "spaces": [],
+      "stage_kind": "general",
+      "start_error": "No room on the computer",
+      "start_failed_at": "2026-11-10T08:04:00Z",
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:04:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "asks": [
+          {
+            "home": "todo",
+            "id": "todo:retry@2026-11-10T08:04:00Z",
+            "kind": "retry",
+            "lockscreen": "answer",
+            "risk": "safe"
+          }
+        ],
+        "line": {
+          "args": {
+            "error": "No room on the computer"
+          },
+          "key": "failed_start"
+        },
+        "next_actor": "owner",
+        "phase": "needs_you",
+        "rank": 0,
+        "reason": "failed_start",
+        "section": "needs_you",
+        "since": "2026-11-10T08:04:00Z"
+      }
+    }
+  },
+  "interrupted": {
+    "message": "<persona-context kind=\"context\" title=\"Archive the logs\" url=\"/todos?id=todo_1\" todo_id=\"todo_1\">\n\n</persona-context>\n\n这个任务中断了，帮我看看原因，能继续就继续，不需要了就关掉。",
+    "asks": {
+      "agents": [
+        {
+          "agent": "claude",
+          "cwd": "/code/web",
+          "linked_at": "2026-11-10T08:01:00Z",
+          "machine_id": "mac",
+          "session_id": "worker",
+          "source": "manual",
+          "title": "Archive the logs"
+        }
+      ],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "pinned_at": null,
+      "quiet": false,
+      "spaces": [],
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:01:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "line": {
+          "args": {
+            "run": "Archive the logs"
+          },
+          "key": "interrupted"
+        },
+        "next_actor": "owner",
+        "phase": "needs_you",
+        "rank": 0,
+        "reason": "interrupted",
+        "section": "needs_you",
+        "since": "2026-11-10T08:02:00Z"
+      }
+    },
+    "with_main": {
+      "agents": [
+        {
+          "agent": "claude",
+          "cwd": "/code/web",
+          "linked_at": "2026-11-10T08:01:00Z",
+          "machine_id": "mac",
+          "session_id": "worker",
+          "source": "manual",
+          "title": "Archive the logs"
+        }
+      ],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "pinned_at": null,
+      "quiet": false,
+      "spaces": [],
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:01:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "line": {
+          "args": {
+            "run": "Archive the logs"
+          },
+          "key": "interrupted"
+        },
+        "next_actor": "main",
+        "phase": "working",
+        "rank": 0,
+        "reason": "interrupted",
+        "section": "working",
+        "since": "2026-11-10T08:02:00Z"
+      }
+    },
+    "asks_anew": {
+      "agents": [
+        {
+          "agent": "claude",
+          "cwd": "/code/web",
+          "linked_at": "2026-11-10T08:01:00Z",
+          "machine_id": "mac",
+          "session_id": "worker",
+          "source": "manual",
+          "title": "Archive the logs"
+        }
+      ],
+      "created_at": "2026-11-10T08:00:00Z",
+      "done_at": null,
+      "id": "todo_1",
+      "pinned_at": null,
+      "quiet": false,
+      "spaces": [],
+      "title": "Archive the logs",
+      "updated_at": "2026-11-10T08:01:00Z",
+      "view": {
+        "action_policy_version": 1,
+        "line": {
+          "args": {
+            "run": "Archive the logs"
+          },
+          "key": "interrupted"
+        },
+        "next_actor": "owner",
+        "phase": "needs_you",
+        "rank": 0,
+        "reason": "interrupted",
+        "section": "needs_you",
+        "since": "2026-11-10T08:03:00Z"
+      }
+    }
+  }
+}

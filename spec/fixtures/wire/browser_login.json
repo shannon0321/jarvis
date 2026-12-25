@@ -1,0 +1,42 @@
+[
+  {
+    "name": "browser_password_state",
+    "description": "Sign-in methods available to a browser.",
+    "source": [
+      "server/internal/hub/browserlogin/login.go"
+    ],
+    "derived": true,
+    "decoder": "browser_password_state",
+    "input": {
+      "password_login_enabled": true,
+      "connection_password_enabled": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/connection_password_enabled": false,
+        "/password_login_enabled": true
+      }
+    }
+  },
+  {
+    "name": "browser_credential",
+    "description": "A browser receives its own device credential.",
+    "source": [
+      "server/internal/hub/browserlogin/login.go"
+    ],
+    "derived": true,
+    "decoder": "browser_credential",
+    "input": {
+      "id": "dev_example",
+      "token": "jd_example"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/id": "dev_example",
+        "/token": "jd_example"
+      }
+    }
+  }
+]

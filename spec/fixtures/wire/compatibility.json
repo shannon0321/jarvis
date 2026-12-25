@@ -1,0 +1,332 @@
+[
+  {
+    "name": "unknown_event_ignored",
+    "description": "未知事件被当前 iOS 忽略。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "extra": true,
+      "type": "future_event"
+    },
+    "expected": {
+      "accepted": false,
+      "fields": {}
+    }
+  },
+  {
+    "name": "hello_unknown_field",
+    "description": "握手中的未知键不会影响已知字段。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "features": [
+        "future_feature"
+      ],
+      "future_field": {
+        "enabled": true
+      },
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/features": [
+          "future_feature"
+        ],
+        "/type": "hello"
+      }
+    }
+  },
+  {
+    "name": "hello_missing_features",
+    "description": "旧握手缺少能力列表时按空列表处理。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/features": []
+      }
+    }
+  },
+  {
+    "name": "items_legacy_null",
+    "description": "旧事件的空 items 按空数组处理，连续性字段保持缺省。",
+    "source": [
+      "AGENTS/protocol/protocol.md: items 的连续性"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "items": null,
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/backlog": false,
+        "/from_seq": null,
+        "/history": null,
+        "/items": [],
+        "/more_after": false,
+        "/to_seq": null
+      }
+    }
+  },
+  {
+    "name": "session_unknown_enums",
+    "description": "未知会话状态降级为 unknown。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_session",
+    "input": {
+      "machine_id": "",
+      "session_id": "s1",
+      "started_by_persona": false,
+      "assistant": false,
+      "title": "",
+      "cwd": "",
+      "status": "future_status",
+      "state": "future_state",
+      "seen_at": "0001-01-01T00:00:00Z",
+      "state_since": "0001-01-01T00:00:00Z",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "pending_interactions": 0,
+      "started_by_jarvis": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/state": "unknown",
+        "/status": "unknown"
+      }
+    }
+  },
+  {
+    "name": "session_missing_fields",
+    "description": "旧会话缺字段时使用当前 iOS 的默认值。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_session",
+    "input": {
+      "session_id": "s1",
+      "status": "blocked"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/assistant": false,
+        "/machine_id": "",
+        "/pending_interactions": 0,
+        "/state": "needs_you",
+        "/title": ""
+      }
+    }
+  },
+  {
+    "name": "item_unknown_kind",
+    "description": "未知内容块类型降级为 unknown。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "items": [
+        {
+          "id": "entry_future#0",
+          "seq": 1,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "future_kind"
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/kind": "unknown"
+      }
+    }
+  },
+  {
+    "name": "item_future_facets",
+    "description": "Unknown facet fields and enum values leave the legacy item readable.",
+    "source": [
+      "AGENTS/protocol/protocol.md: Turn model"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "items": [
+        {
+          "facets": {
+            "future_facet": true,
+            "notice": {
+              "code": "future_notice",
+              "severity": "info"
+            },
+            "tool": {
+              "kind": "future_tool",
+              "name": "Example"
+            }
+          },
+          "id": "future",
+          "kind": "notice",
+          "role": "system",
+          "seq": 1,
+          "text": "A status update",
+          "ts": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "machine_id": "m1",
+      "session_id": "s1",
+      "type": "items"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/kind": "notice",
+        "/items/0/text": "A status update"
+      }
+    }
+  },
+  {
+    "name": "hello_wrong_known_type",
+    "description": "已知信封键类型错误会让整条握手被丢弃。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "features": [],
+      "state": {
+        "enabled": true
+      },
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": false,
+      "fields": {}
+    }
+  },
+  {
+    "name": "session_bad_optional_field",
+    "description": "当前 iOS 不会单独忽略类型错误的会话增强字段。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "machine_id": "m1",
+      "sessions": [
+        {
+          "background": "invalid",
+          "session_id": "s1"
+        }
+      ],
+      "type": "sessions"
+    },
+    "expected": {
+      "accepted": false,
+      "fields": {}
+    }
+  },
+  {
+    "name": "interaction_unknown_kind",
+    "description": "当前 iOS 不支持未知交互类型的降级解码。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_event",
+    "input": {
+      "interaction": {
+        "id": "ix_future",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "future_kind",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T03:04:05Z"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": false,
+      "fields": {}
+    }
+  },
+  {
+    "name": "session_zero_time",
+    "description": "Go 零时间能解码，但不算有意义的日期。",
+    "source": [
+      "server/internal/proto/session.go: Session"
+    ],
+    "derived": true,
+    "decoder": "compat_session",
+    "input": {
+      "machine_id": "",
+      "session_id": "s1",
+      "started_by_persona": false,
+      "assistant": false,
+      "title": "",
+      "cwd": "",
+      "status": "",
+      "state": "",
+      "seen_at": "0001-01-01T00:00:00Z",
+      "state_since": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z",
+      "pending_interactions": 0,
+      "started_by_jarvis": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/seen_at_meaningful": false,
+        "/updated_at_meaningful": false
+      }
+    }
+  },
+  {
+    "name": "date_at_cutoff",
+    "description": "当前 iOS 将 2000 年起点本身也判为无意义日期。",
+    "source": [
+      "AGENTS/protocol/protocol.md"
+    ],
+    "derived": true,
+    "decoder": "compat_session",
+    "input": {
+      "session_id": "s1",
+      "updated_at": "2000-01-01T00:00:00Z"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/updated_at_meaningful": false
+      }
+    }
+  }
+]

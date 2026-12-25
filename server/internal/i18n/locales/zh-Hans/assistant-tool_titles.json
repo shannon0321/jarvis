@@ -1,0 +1,21 @@
+{
+  "computer_run": "电脑操控",
+  "computer_state": "查看电脑",
+  "browser_run": "浏览器脚本",
+  "extension_ui": "扩展操作",
+  "persona_settings": "修改 Persona 设置",
+  "machine_exec": "Shell 命令",
+  "agent_send": "给 Agent 发消息",
+  "agent_start": "新建 Agent",
+  "task_plan": "任务计划",
+  "agent_archive": "归档 Agent",
+  "todo_create": "新建待办",
+  "todo_update": "修改待办",
+  "report_to_supervisor": "向督办汇报",
+  "report_to_supervisor_progress": "进展",
+  "report_to_supervisor_question": "提问",
+  "report_to_supervisor_blocked": "受阻",
+  "report_to_supervisor_done": "完成",
+  "task_review": "验收子任务",
+  "family_phone": "iPhone"
+}

@@ -1,0 +1,386 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "catch_up_over_cap_asks_rest",
+      "description": "A reconnect replay that stops at the hub's cap says more_after; the device asks for the rest from the cap, or has already read the whole gap when the socket came back, and ends with every line.",
+      "source": {
+        "rule": "A subscription replay carries more_after: true when capped; the client keeps filling",
+        "docs": "AGENTS/protocol/protocol.md WebSocket (subscribe)",
+        "code": {
+          "web": "web/src/views/chat/sync/sync-scenarios.test.tsx"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "socket": {
+            "device": "a",
+            "drop": true
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 1 about the route?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 1: take the river path."
+              },
+              {
+                "id": "l7#0",
+                "seq": 7,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 2 about the route?"
+              },
+              {
+                "id": "l8#0",
+                "seq": 8,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 2: take the river path."
+              },
+              {
+                "id": "l10#0",
+                "seq": 10,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 3 about the route?"
+              },
+              {
+                "id": "l11#0",
+                "seq": 11,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 3: take the river path."
+              },
+              {
+                "id": "l13#0",
+                "seq": 13,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 4 about the route?"
+              },
+              {
+                "id": "l14#0",
+                "seq": 14,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 4: take the river path."
+              },
+              {
+                "id": "l16#0",
+                "seq": 16,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 5 about the route?"
+              },
+              {
+                "id": "l17#0",
+                "seq": 17,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 5: take the river path."
+              },
+              {
+                "id": "l19#0",
+                "seq": 19,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Question 6 about the route?"
+              },
+              {
+                "id": "l20#0",
+                "seq": 20,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Answer 6: take the river path."
+              }
+            ],
+            "to_seq": 21
+          }
+        },
+        {
+          "socket": {
+            "device": "a",
+            "open": {
+              "resumed": true
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Question 1 about the route?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Answer 1: take the river path."
+                  },
+                  {
+                    "id": "l7#0",
+                    "seq": 7,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Question 2 about the route?"
+                  },
+                  {
+                    "id": "l8#0",
+                    "seq": 8,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Answer 2: take the river path."
+                  },
+                  {
+                    "id": "l10#0",
+                    "seq": 10,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Question 3 about the route?"
+                  },
+                  {
+                    "id": "l11#0",
+                    "seq": 11,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Answer 3: take the river path."
+                  }
+                ],
+                "to_seq": 12,
+                "from_seq": 3,
+                "backlog": true,
+                "more_after": true
+              }
+            ]
+          }
+        },
+        {
+          "wait": 2000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "get": "/items"
+                }
+              ],
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 1 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 1: take the river path."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 2 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 2: take the river path."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 3 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 3: take the river path."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 4 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 4: take the river path."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 5 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 5: take the river path."
+                },
+                {
+                  "from": "user",
+                  "text": "Question 6 about the route?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Answer 6: take the river path."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "Question 1 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 1: take the river path."
+            },
+            {
+              "from": "user",
+              "text": "Question 2 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 2: take the river path."
+            },
+            {
+              "from": "user",
+              "text": "Question 3 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 3: take the river path."
+            },
+            {
+              "from": "user",
+              "text": "Question 4 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 4: take the river path."
+            },
+            {
+              "from": "user",
+              "text": "Question 5 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 5: take the river path."
+            },
+            {
+              "from": "user",
+              "text": "Question 6 about the route?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Answer 6: take the river path."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    }
+  ]
+}

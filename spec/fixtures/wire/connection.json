@@ -1,0 +1,149 @@
+[
+  {
+    "name": "hello_features",
+    "description": "The hello lists the hub's features; the sample carries a fixed list with one flag no client knows, which decoders keep reading past.",
+    "source": [
+      "server/internal/hub/hello.go: Hub.hello",
+      "server/internal/hub/hello_features_test.go: TestHelloAndHealthCarryTheHubsFeatures",
+      "AGENTS/protocol/protocol.md: Health check and feature flags"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "build": 0,
+      "channel": "",
+      "client_id": "000000000001",
+      "endpoints": [],
+      "features": [
+        "persona_contracts_v1",
+        "client_ops",
+        "message_send_state",
+        "sessions_list",
+        "assistant_views",
+        "example_unknown_feature"
+      ],
+      "fp": "",
+      "hub_id": "00000000-0000-4000-8000-000000000001",
+      "hub_name": "家里",
+      "image_limits": {
+        "request_bytes": 33554432,
+        "image_bytes": 3750000,
+        "max_side": 1568,
+        "per_message": 20
+      },
+      "locale": "zh-Hans",
+      "mesh": {
+        "hubs": [
+          {
+            "hub_id": "00000000-0000-4000-8000-000000000001",
+            "name": "家里",
+            "online": true,
+            "self": true,
+            "center": true,
+            "endpoints": []
+          }
+        ]
+      },
+      "message_send_state": 1,
+      "min_app_build": 0,
+      "protocol": 1,
+      "push_grading": false,
+      "server_version": "fixture-version",
+      "tls_port": 0,
+      "todo_send_state": 1,
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/features": [
+          "persona_contracts_v1",
+          "client_ops",
+          "message_send_state",
+          "sessions_list",
+          "assistant_views",
+          "example_unknown_feature"
+        ],
+        "/type": "hello"
+      }
+    }
+  },
+  {
+    "name": "health_features",
+    "description": "A trusted /health lists the same features as the hello; the sample carries the same fixed list.",
+    "source": [
+      "server/internal/hub/hello.go: Hub.health",
+      "server/internal/hub/hello_features_test.go: TestHelloAndHealthCarryTheHubsFeatures",
+      "AGENTS/protocol/protocol.md: Health check and feature flags"
+    ],
+    "derived": true,
+    "decoder": "health",
+    "input": {
+      "build": 0,
+      "channel": "",
+      "commit": "",
+      "features": [
+        "persona_contracts_v1",
+        "client_ops",
+        "message_send_state",
+        "sessions_list",
+        "assistant_views",
+        "example_unknown_feature"
+      ],
+      "fp": "",
+      "hub_id": "00000000-0000-4000-8000-000000000001",
+      "hub_name": "家里",
+      "min_app_build": 0,
+      "ok": true,
+      "protocol": 1,
+      "tls_port": 0,
+      "update": {
+        "confirmed": true
+      },
+      "version": "fixture-version"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/features": [
+          "persona_contracts_v1",
+          "client_ops",
+          "message_send_state",
+          "sessions_list",
+          "assistant_views",
+          "example_unknown_feature"
+        ],
+        "/ok": true,
+        "/version": "fixture-version"
+      }
+    }
+  },
+  {
+    "name": "revs_changed_sessions",
+    "description": "版本事件只携带发生变化的会话及其版本。",
+    "source": [
+      "server/internal/hub/machine.go: Machine.onEvent"
+    ],
+    "from_test": "SyncEventTests.decodesRevs",
+    "decoder": "event",
+    "input": {
+      "machine_id": "m1",
+      "revs": {
+        "s1": 120,
+        "s2": 7
+      },
+      "type": "revs"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/machine_id": "m1",
+        "/revs": {
+          "s1": 120,
+          "s2": 7
+        },
+        "/type": "revs"
+      }
+    }
+  }
+]

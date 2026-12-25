@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Run server tests without inheriting a live Persona profile or runtime configuration."""
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+RUNTIME_PREFIXES = ("PERSONA_", "JARVIS_", "PG")
+PROFILE_VARIABLES = {
+    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_CONFIG_DIR",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+    "BASH_ENV", "ENV", "ZDOTDIR",
+}
+# Service routing must not redirect synthetic DNS, loopback Git servers or
+# sandbox assertions. Fixtures may still configure their own proxy after launch.
+PROXY_VARIABLES = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+# The coding CLIs that the product starts (internal/testhome has the same list, and checks this one). No test finds the
+# machine's own, nor a wrapper named after one (claude-...): it would run on the owner's account.
+PROGRAMS = ("agy", "claude", "codex")
+
+
+def clean_environment(environment):
+    cleaned = {key: value for key, value in environment.items()
+               if not key.startswith(RUNTIME_PREFIXES) and key not in PROFILE_VARIABLES
+               and key.upper() not in PROXY_VARIABLES}
+    roots = [Path(value).expanduser().resolve() for key, value in environment.items()
+             if key in {"PERSONA_HOME", "JARVIS_HOME"} and value]
+    if roots and "PATH" in cleaned:
+        entries = []
+        for entry in cleaned["PATH"].split(os.pathsep):
+            if not entry:
+                continue
+            path = Path(entry).expanduser().resolve()
+            if any(path == root or root in path.parents for root in roots):
+                continue
+            entries.append(entry)
+        cleaned["PATH"] = os.pathsep.join(entries)
+    return cleaned
+
+
+def is_program(name):
+    stem = os.path.splitext(name)[0]
+    return any(stem == program or stem.startswith(program + "-") for program in PROGRAMS)
+
+
+def without_programs(path, directory):
+    """PATH without PROGRAMS: each directory that holds one is replaced by links to everything else in it."""
+    entries = path.split(os.pathsep)
+    for index, entry in enumerate(entries):
+        try:
+            names = os.listdir(entry) if entry else []
+        except OSError:
+            continue
+        if any(map(is_program, names)):
+            links = directory / str(index)
+            links.mkdir(parents=True)
+            for name in names:
+                if not is_program(name):
+                    (links / name).symlink_to(os.path.join(entry, name))
+            entries[index] = str(links)
+    return os.pathsep.join(entries)
+
+
+def with_trimpath(goflags):
+    """GOFLAGS with -trimpath added unless it already sets the flag, -trimpath=false included."""
+    if any(flag.lstrip("-").split("=", 1)[0] == "trimpath" for flag in goflags.split()):
+        return goflags
+    return (goflags + " -trimpath").strip()
+
+
+OVERFLOW_UID = 65534
+UID_MAP = Path("/proc/self/uid_map")
+
+
+def root_owner(uid):
+    """Root, or the overflow uid where this user namespace maps nobody to it: every owner the namespace does not map
+    shows as that uid (the host's root owns a rootless container's /), and no process inside can act as it. The same
+    rule as the external adapter's (external_adapter_unix.go externalAdapterRootUID)."""
+    if uid != OVERFLOW_UID:
+        return uid == 0
+    try:
+        ranges = [line.split() for line in UID_MAP.read_text().splitlines()]
+        ranges = [[int(field) for field in fields] for fields in ranges if len(fields) == 3]
+    except (OSError, ValueError):
+        return False
+    return bool(ranges) and not any(inside <= uid < inside + count for inside, _, count in ranges)
+
+
+def trusted_test_temp_root():
+    # External adapters verify each ancestor of both the fixture and the test
+    # binary. Prefer short paths for Unix sockets and avoid sandbox-owned /tmp.
+    for candidate in (Path("/tmp"), Path("/var/tmp"), Path.home()):
+        try:
+            root = candidate.resolve(strict=True)
+            info = [path.stat() for path in (root, *root.parents)]
+        except OSError:
+            continue
+        if all(stat.S_ISDIR(p.st_mode) and (p.st_uid == os.geteuid() or root_owner(p.st_uid)) and
+               (not p.st_mode & 0o022 or root_owner(p.st_uid) and p.st_mode & stat.S_ISVTX)
+               for p in info):
+            return root
+    raise ValueError("no trusted temporary directory for server tests")
+
+
+def run_tests(command, environment=None):
+    parent = os.environ if environment is None else environment
+    environment = clean_environment(parent)
+    # Resolve only build/toolchain cache locations before replacing HOME. Never carry the service profile into Go.
+    # Toolchain resolution may need the parent's network route; only test children
+    # must not inherit it. Keep runtime/profile isolation in both environments.
+    toolchain_environment = dict(environment)
+    toolchain_environment.update({key: value for key, value in parent.items() if key.upper() in PROXY_VARIABLES})
+    result = subprocess.run(["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"],
+                            env=toolchain_environment, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise ValueError("could not resolve Go build cache locations")
+    caches = json.loads(result.stdout)
+    if not isinstance(caches, dict):
+        raise ValueError("invalid Go build cache locations")
+    for key in ("GOCACHE", "GOMODCACHE", "GOPATH"):
+        value = caches.get(key)
+        if not isinstance(value, str) or not value:
+            raise ValueError("invalid Go build cache locations")
+        environment[key] = value
+    # The temporary HOME below hides a `go env -w GOFLAGS`, so the effective value goes on explicitly, with -trimpath:
+    # without it the cache key holds each checkout's directory and no two checkouts share a compiled package (#10614).
+    goflags = caches.get("GOFLAGS") or ""
+    if not isinstance(goflags, str):
+        raise ValueError("invalid Go build flags")
+    environment["GOFLAGS"] = with_trimpath(goflags)
+    temp_dir = trusted_test_temp_root()
+    # Go makes t.TempDir()'s directories, its build directory and the test binary with the process's umask. Under 002
+    # (Ubuntu's default for a user with their own group) they are group-writable, and node's external adapter refuses
+    # its own test fixtures there (external_adapter_unix.go). The tests run as on a 022 host (#10280).
+    previous = os.umask(0o022)
+    os.umask(previous | 0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix="pst-", dir=temp_dir) as directory:
+            home = Path(directory).resolve()
+            temporary = home / "tmp"
+            temporary.mkdir()
+            environment.update(HOME=str(home), TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
+                               GOTMPDIR=str(temporary),
+                               PATH=without_programs(environment.get("PATH", ""), home / "path"))
+            return subprocess.run(command, env=environment).returncode
+    finally:
+        os.umask(previous)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        parser.error("a test command is required")
+    try:
+        return run_tests(command)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        print("server test environment preparation failed; tests were not started", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

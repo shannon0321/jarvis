@@ -1,0 +1,13 @@
+{
+  "tab_general": "通用",
+  "tab_notifications": "通知",
+  "tab_models": "模型",
+  "tab_extensions": "扩展",
+  "tab_devices": "设备",
+  "hint_general": "外观、语言和这个浏览器",
+  "hint_notifications": "什么时候弹通知、响提示音",
+  "hint_models": "谁在用哪个模型，还剩多少额度",
+  "hint_devices": "已登录的手机、浏览器，连新设备",
+  "tab_connections": "外部助手",
+  "hint_connections": "管理能接收你委托的助手、连接方式和访问权限。"
+}

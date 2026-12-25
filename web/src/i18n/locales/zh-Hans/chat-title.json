@@ -1,0 +1,11 @@
+{
+  "files": "文件和 Git",
+  "terminal": "终端",
+  "back_to_chat": "回到对话",
+  "terminal_waits": "终端在等你",
+  "search": "在对话里找",
+  "details": "详情…",
+  "compact": "压缩",
+  "clear": "清空",
+  "background": "{count} 个在后台"
+}

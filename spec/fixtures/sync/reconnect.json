@@ -1,0 +1,1702 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "lost_push_fills_gap",
+      "description": "A push that continues past what the device has reveals the lost one; the device reads what is missing.",
+      "source": {
+        "rule": "from_seq > covered: a batch was lost; read the newest page, or what follows the covered line",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\"",
+        "code": {
+          "web": "web/src/views/chat/useTranscript.ts"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              }
+            ],
+            "to_seq": 5
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 7
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l6#0",
+                    "seq": 6,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Pasta on Saturday, curry on Sunday."
+                  }
+                ],
+                "to_seq": 7,
+                "from_seq": 5
+              }
+            ]
+          }
+        },
+        {
+          "wait": 2000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "get": "/items"
+                }
+              ],
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "drop_then_resubscribe_since",
+      "description": "After a drop, the device subscribes again from what it covered and the replay brings what it missed.",
+      "source": {
+        "rule": "A reconnect subscription carries since_seq=covered",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\""
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "socket": {
+            "device": "a",
+            "drop": true
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              },
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 7
+          }
+        },
+        {
+          "socket": {
+            "device": "a",
+            "open": {
+              "resumed": true
+            }
+          },
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "ws": "subscribe",
+                  "since_seq": 3
+                }
+              ]
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "What should we eat?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "tool_use",
+                    "tool_use_id": "call5",
+                    "tool_name": "Bash",
+                    "tool_input": {
+                      "command": "ls"
+                    }
+                  },
+                  {
+                    "id": "l6#0",
+                    "seq": 6,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Pasta on Saturday, curry on Sunday."
+                  }
+                ],
+                "to_seq": 7,
+                "from_seq": 3,
+                "backlog": true
+              }
+            ]
+          },
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "duplicate_items_once",
+      "description": "The same items push delivered twice shows its lines once.",
+      "source": {
+        "rule": "Items merge by id; a repeated id keeps the first",
+        "code": {
+          "web": "web/src/views/chat/sync/sync-scenarios.test.tsx"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              },
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 7
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "What should we eat?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "tool_use",
+                    "tool_use_id": "call5",
+                    "tool_name": "Bash",
+                    "tool_input": {
+                      "command": "ls"
+                    }
+                  },
+                  {
+                    "id": "l6#0",
+                    "seq": 6,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Pasta on Saturday, curry on Sunday."
+                  }
+                ],
+                "to_seq": 7,
+                "from_seq": 3
+              },
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "What should we eat?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "tool_use",
+                    "tool_use_id": "call5",
+                    "tool_name": "Bash",
+                    "tool_input": {
+                      "command": "ls"
+                    }
+                  },
+                  {
+                    "id": "l6#0",
+                    "seq": 6,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Pasta on Saturday, curry on Sunday."
+                  }
+                ],
+                "to_seq": 7,
+                "from_seq": 3
+              }
+            ]
+          },
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "revs_without_items_pulls",
+      "description": "When the session list moves on but no items come, the open chat pulls what it is missing.",
+      "source": {
+        "rule": "The page's own fallback: updated_at newer than the latest item and no items for 4 seconds: fetch after_seq=covered",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\" (the page's own fallback)",
+        "issues": [
+          "#759"
+        ],
+        "code": {
+          "web": "web/src/lib/stale-page.ts"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:06:00Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:06:00Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              },
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:06:00Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 7,
+            "session": {
+              "state": "unread"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "done",
+                    "assistant": true,
+                    "state": "unread",
+                    "updated_at": "2026-01-02T03:06:00Z",
+                    "rev": 180
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "wait": 13000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "get": "/items"
+                }
+              ],
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "burst_last_push_lost_pulls",
+      "description": "The last line of a burst, written 0.3 s after the line before, loses its push: the session list's updated_at is within a second of the newest line the chat holds, but its rev moved, so the open chat pulls what it is missing.",
+      "source": {
+        "rule": "The page's own fallback: the session's rev moved since the chat's newest read was sent and nothing came for 4 seconds: fetch after_seq=covered",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\" (the page's own fallback)",
+        "issues": [
+          "#1179"
+        ],
+        "code": {
+          "web": "web/src/lib/stale-page.ts"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              }
+            ],
+            "to_seq": 5,
+            "session": {
+              "state": "working"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:06:00.000Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "What should we eat?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:06:00.000Z",
+                    "role": "assistant",
+                    "kind": "tool_use",
+                    "tool_use_id": "call5",
+                    "tool_name": "Bash",
+                    "tool_input": {
+                      "command": "ls"
+                    }
+                  }
+                ],
+                "to_seq": 5,
+                "from_seq": 3
+              },
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "working",
+                    "assistant": true,
+                    "state": "working",
+                    "updated_at": "2026-01-02T03:06:00.000Z",
+                    "rev": 110
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "wait": 300
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:06:00.300Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 6,
+            "session": {
+              "state": "unread"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "done",
+                    "assistant": true,
+                    "state": "unread",
+                    "updated_at": "2026-01-02T03:06:00.300Z",
+                    "rev": 120
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "wait": 13000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "get": "/items"
+                }
+              ],
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "burst_list_before_push_pulls",
+      "description": "The list with the rev for a whole burst comes before the push for its earlier lines, and the last line's push is lost: that push does not settle the rev, so the open chat still pulls what it is missing.",
+      "source": {
+        "rule": "A rev move is settled only by a read sent after it, never by a push: the list comes from the node's poll and the push from its transcript watch, so a list can come first",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\" (the page's own fallback)",
+        "issues": [
+          "#1179",
+          "#3191"
+        ],
+        "code": {
+          "web": "web/src/lib/stale-page.ts"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              }
+            ],
+            "to_seq": 5,
+            "session": {
+              "state": "working"
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:06:00.300Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 6,
+            "session": {
+              "state": "unread"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "done",
+                    "assistant": true,
+                    "state": "unread",
+                    "updated_at": "2026-01-02T03:06:00.300Z",
+                    "rev": 120
+                  }
+                ],
+                "remove": []
+              },
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:06:00.000Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "What should we eat?"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:06:00.000Z",
+                    "role": "assistant",
+                    "kind": "tool_use",
+                    "tool_use_id": "call5",
+                    "tool_name": "Bash",
+                    "tool_input": {
+                      "command": "ls"
+                    }
+                  }
+                ],
+                "to_seq": 5,
+                "from_seq": 3
+              }
+            ]
+          }
+        },
+        {
+          "wait": 13000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "rev_moves_during_catch_up_pulls_again",
+      "description": "The open chat's catch-up read is on its way when the rev moves again for a line whose push is lost: the read was answered before that line was written, so the chat asks once more.",
+      "source": {
+        "rule": "A read covers the rev moves heard when it was sent, not when it came back",
+        "docs": "AGENTS/protocol/protocol.md \"Continuity of items\" (the page's own fallback)",
+        "issues": [
+          "#1179",
+          "#3191"
+        ],
+        "code": {
+          "web": "web/src/lib/stale-page.ts"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What should we eat?"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:06:00.000Z",
+                "role": "assistant",
+                "kind": "tool_use",
+                "tool_use_id": "call5",
+                "tool_name": "Bash",
+                "tool_input": {
+                  "command": "ls"
+                }
+              }
+            ],
+            "to_seq": 5,
+            "session": {
+              "state": "working"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "working",
+                    "assistant": true,
+                    "state": "working",
+                    "updated_at": "2026-01-02T03:06:00.000Z",
+                    "rev": 110
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "hold": {
+            "device": "a",
+            "get": "/items"
+          }
+        },
+        {
+          "wait": 13000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "get": "/items"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:06:00.300Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Pasta on Saturday, curry on Sunday."
+              }
+            ],
+            "to_seq": 6,
+            "session": {
+              "state": "unread"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "done",
+                    "assistant": true,
+                    "state": "unread",
+                    "updated_at": "2026-01-02T03:06:00.300Z",
+                    "rev": 120
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "release": {
+            "device": "a",
+            "get": "/items"
+          }
+        },
+        {
+          "wait": 13000
+        },
+        {
+          "wait": 13000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "What should we eat?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Pasta on Saturday, curry on Sunday."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "What should we eat?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Pasta on Saturday, curry on Sunday."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "stream_then_item_one_reply",
+      "description": "Streamed text, then the reply's line, then the end of the stream: the reply shows once and nothing streams.",
+      "source": {
+        "rule": "delta: anything not yet drawn is dropped when the message lands in the transcript",
+        "docs": "AGENTS/protocol/protocol.md WebSocket (delta)",
+        "code": {
+          "web": "useTranscript live"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Any museum tips?"
+              }
+            ],
+            "to_seq": 4,
+            "session": {
+              "state": "working"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Any museum tips?"
+                  }
+                ],
+                "to_seq": 4,
+                "from_seq": 3
+              },
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "working",
+                    "assistant": true,
+                    "state": "working",
+                    "updated_at": "2026-01-02T03:04:05Z",
+                    "rev": 100
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "delta",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "text": "Go early"
+              },
+              {
+                "type": "delta",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "text": "Go early, the queue"
+              }
+            ]
+          }
+        },
+        {
+          "wait": 300,
+          "expect": {
+            "a": {
+              "live": "Go early, the queue"
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Go early, the queue is short before ten."
+              }
+            ],
+            "to_seq": 6,
+            "session": {
+              "state": "idle"
+            }
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Go early, the queue is short before ten."
+                  }
+                ],
+                "to_seq": 6,
+                "from_seq": 4
+              },
+              {
+                "type": "delta",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "text": ""
+              },
+              {
+                "type": "sessions_delta",
+                "machine_id": "m1",
+                "upsert": [
+                  {
+                    "machine_id": "m1",
+                    "session_id": "s1",
+                    "title": "Weekend trip",
+                    "cwd": "/home/user/project",
+                    "status": "idle",
+                    "assistant": true,
+                    "state": "idle",
+                    "updated_at": "2026-01-02T03:04:05Z",
+                    "rev": 100
+                  }
+                ],
+                "remove": []
+              }
+            ]
+          },
+          "expect": {
+            "a": {
+              "live": null,
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Any museum tips?",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Go early, the queue is short before ten."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "Any museum tips?",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Go early, the queue is short before ten."
+            }
+          ],
+          "cards": {},
+          "live": null
+        }
+      }
+    }
+  ]
+}

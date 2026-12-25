@@ -1,0 +1,7 @@
+{
+  "short": "用量上限",
+  "back_at": "{time} 恢复",
+  "resumes": "用量上限 · {time} 恢复",
+  "resets": "用量上限 · {time} 重置",
+  "resumes_later": "用量上限 · 重置后恢复"
+}

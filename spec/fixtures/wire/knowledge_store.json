@@ -1,0 +1,29 @@
+[
+  {
+    "name": "knowledge_store_status",
+    "description": "A redacted Git knowledge mount reports its mode and index counts.",
+    "source": [
+      "server/internal/assistantwire/knowledge.go"
+    ],
+    "derived": true,
+    "decoder": "knowledge_store",
+    "input": {
+      "mode": "remote",
+      "mounted": true,
+      "git_repo": true,
+      "branch": "knowledge",
+      "sync": "up_to_date",
+      "documents": 3,
+      "chunks": 7,
+      "revision": "example-revision"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/documents": 3,
+        "/mode": "remote",
+        "/mounted": true
+      }
+    }
+  }
+]

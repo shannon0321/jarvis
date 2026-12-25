@@ -1,0 +1,25 @@
+/* What the owner decided, on their side of the chat (DecisionReceipt.tsx): the tray's own plate made small, with the orange dot that led
+   the way here. Everything else on it is grey. Colours, durations and the curve are the tokens of styles.css. */
+.dr { position: relative; border-radius: var(--radius-card); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.dr-dot { position: relative; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.dr-dot[data-other] { background: var(--ink-3); }
+
+/* two words for one place, of which one is seen: neither its neighbours nor the card's edge move as the other comes */
+.dr-swap { display: grid; }
+.dr-swap > * { grid-area: 1 / 1; transition: opacity var(--dur-state) var(--ease-out-strong), transform var(--dur-state) var(--ease-out-strong); }
+.dr-swap > [aria-hidden="true"] { opacity: 0; transform: translateY(4px); }
+.dr-swap > [aria-hidden="true"]:first-child { transform: translateY(-4px); }
+
+/* several answers, a line each: the arrows stand under each other */
+.dr-lines { display: grid; grid-template-columns: fit-content(46%) auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
+.dr-lines > li { display: contents; }
+.dr-lines > li > * { line-height: 26px; }
+
+/* on its way: the dot breathes out */
+.dr[data-decision-receipt="sending"] > header > .dr-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: dr-breath 1.6s var(--ease-out-strong) infinite; }
+@keyframes dr-breath { from { opacity: .5; } to { opacity: 0; transform: scale(2.8); } }
+@media (prefers-reduced-motion: reduce) { @keyframes dr-breath { from { opacity: .5; } to { opacity: 0; } } }
+
+/* it has come: one light runs along the hairline, and is gone (receipt-arrival.ts) */
+.dr-rim { position: absolute; inset: -1px; overflow: hidden; border-radius: calc(var(--radius-card) + 1px); padding: 1px; pointer-events: none; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.dr-rim > span { position: absolute; inset: 0; opacity: 0; background: linear-gradient(100deg, transparent 15%, var(--accent) 50%, transparent 85%); }

@@ -1,0 +1,13 @@
+{
+  "title_machines_botmux": "Botmux sessions on each computer",
+  "title_machines_resources": "Shared resources",
+  "title_agents_display": "Agents list display",
+  "botmux_change": "Also show botmux sessions on {machine}: {before} → {after}",
+  "display_show_botmux": "Show botmux sessions in Agents: {before} → {after}",
+  "display_herdr_tab_name": "Name herdr sessions after their tab: {before} → {after}",
+  "knowledge_local": "Use a local Git checkout for the knowledge store",
+  "knowledge_remote": "Use a Git remote for the knowledge store",
+  "resources_set": "Shared resources: {before} → {after}",
+  "resources_add": "Add shared resource {id} ({capacity} at a time, reached from {machine})",
+  "resources_remove": "Remove shared resource {id}"
+}

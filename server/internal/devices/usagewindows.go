@@ -1,0 +1,664 @@
+package devices
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// Subscription rate-limit windows across machines (#2432). Every node collects its agents'
+// usage and answers usage.windows; the manager, which connects the machines, asks
+// the ones that are online (at most every usageHubFresh), remembers each machine's last answer, and merges them into
+// one list per account: the same account on two computers shows once, with the newest numbers. Nothing here is
+// stored: a restarted manager asks again, and an offline machine's last answer is only kept in memory until it is
+// older than usageHubMaxAge. Moved from the hub as it was; the hub relays the route (devicewire.UsageRoutes).
+
+const (
+	usageHubFresh      = 30 * time.Second // the merged answer stands this long for every app reading it
+	usageHubAsk        = 8 * time.Second  // per machine
+	usageHubStaleAfter = 30 * time.Minute // a sample older than this is shown as stale
+	usageHubMaxAge     = 3 * 24 * time.Hour
+)
+
+// usageSource is a machine as the aggregator sees it.
+type usageSource struct {
+	id       string
+	name     string // what the computer is called now ("" for its id)
+	hostname string
+	online   bool
+	ask      func(ctx context.Context) (proto.UsageSnapshot, error)
+}
+
+type usageAnswer struct {
+	accounts []proto.UsageNodeAccount
+	at       time.Time // when the node answered (the manager's clock)
+}
+
+type usageWindowsHub struct {
+	mu        sync.Mutex
+	byMachine map[string]usageAnswer
+	merged    []proto.UsageAccount
+	at        time.Time
+	loading   chan struct{} // closed when the poll in flight is done
+	// gateways gives the samples of the account-pool gateways (usagegateways.go, #2595); nil: none.
+	gateways func(now time.Time) []proto.UsageAccount
+	// balances gives the launchers' prepaid balances (usagebalance.go, #11825); nil: none.
+	balances func(now time.Time) []proto.UsageAccount
+}
+
+// invalidate drops the merged list so that the next read builds it again (a gateway answered or was edited).
+func (u *usageWindowsHub) invalidate() {
+	u.mu.Lock()
+	u.at = time.Time{}
+	u.mu.Unlock()
+}
+
+// providers are the providers of the accounts the last poll found (what the usage bars could show), for the admin
+// page's choice of providers to hide.
+func (u *usageWindowsHub) providers() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var out []string
+	for _, a := range u.merged {
+		out = append(out, proto.UsageProvider(a.Provider))
+	}
+	return out
+}
+
+// usageSources are the machines whose node may be asked: the off switch in hub.json is honoured here as well as by
+// the node, so a machine that is off is not even called.
+func (d *Devices) usageSources() []usageSource {
+	var out []usageSource
+	for _, m := range d.machinesNow() {
+		if !m.usageWindows() {
+			continue
+		}
+		m.mu.Lock()
+		online, hostname := m.online, m.info.Hostname
+		m.mu.Unlock()
+		out = append(out, usageSource{id: m.cfg.ID, name: m.name(), hostname: hostname, online: online, ask: func(ctx context.Context) (proto.UsageSnapshot, error) {
+			var snap proto.UsageSnapshot
+			err := m.call(ctx, "usage.windows", map[string]any{}, &snap)
+			return snap, err
+		}})
+	}
+	return out
+}
+
+// poll asks the online machines (in parallel) and returns the merged accounts. Concurrent callers share one poll.
+func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now time.Time) []proto.UsageAccount {
+	u.mu.Lock()
+	if u.merged != nil && !u.at.IsZero() && now.Sub(u.at) < usageHubFresh {
+		out := u.merged
+		u.mu.Unlock()
+		return out
+	}
+	if wait := u.loading; wait != nil { // someone is asking already: take their answer
+		u.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+		}
+		u.mu.Lock()
+		out := u.merged
+		u.mu.Unlock()
+		return out
+	}
+	done := make(chan struct{})
+	u.loading = done
+	u.mu.Unlock()
+
+	answers := make([]*usageAnswer, len(sources))
+	var wg sync.WaitGroup
+	for i, s := range sources {
+		if !s.online {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageHubAsk)
+			defer cancel()
+			snap, err := s.ask(c)
+			if err != nil { // an older node does not know usage.windows; a failed call keeps the last answer
+				return
+			}
+			if !snap.Enabled {
+				answers[i] = &usageAnswer{} // the node is off: forget what it said
+				return
+			}
+			answers[i] = &usageAnswer{accounts: onManagersClock(snap, now), at: now}
+		}()
+	}
+	wg.Wait()
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.byMachine == nil {
+		u.byMachine = map[string]usageAnswer{}
+	}
+	known := map[string]usageSource{}
+	for i, s := range sources {
+		known[s.id] = s
+		if a := answers[i]; a != nil {
+			if a.at.IsZero() {
+				delete(u.byMachine, s.id)
+			} else {
+				u.byMachine[s.id] = *a
+			}
+		}
+	}
+	var all []proto.UsageAccount
+	nativeAgy := map[string][]proto.UsageAccount{}
+	for _, id := range slices.Sorted(maps.Keys(u.byMachine)) { // in one order: the merge takes samples as they come
+		a := u.byMachine[id]
+		source, ok := known[id]
+		if !ok || now.Sub(a.at) > usageHubMaxAge { // a machine taken out of hub.json, or one gone for days
+			delete(u.byMachine, id)
+			continue
+		}
+		for n, sample := range a.accounts { // an older node names no source but answers in a fixed order
+			acct := sample.UsageAccount
+			// what a node says of where it came from is not taken: it is this machine, by the name it has now
+			acct.Local, acct.Machines, acct.Sources, acct.Problem, acct.Ref = true, []string{cmp.Or(source.name, id)}, nil, "", ""
+			acct.Origin = id + "/" + strconv.Itoa(n)
+			if sample.SourceKey != "" {
+				acct.Origin = id + "/source/" + sample.SourceKey
+			}
+			if acct.Provider == "codex" {
+				acct.CodexAccountKey = sample.AccountKey
+			}
+			if acct.Provider == "agy" {
+				host, _, _ := strings.Cut(strings.ToLower(cmp.Or(source.hostname, id)), ".")
+				nativeAgy[host] = append(nativeAgy[host], acct)
+			}
+			all = append(all, acct)
+		}
+	}
+	if u.gateways != nil {
+		for _, acct := range u.gateways(now) {
+			if !matchesNativeAgyQuota(acct, nativeAgy[acct.LegacyAgyHost], now) {
+				all = append(all, acct)
+			}
+		}
+	}
+	if u.balances != nil {
+		all = append(all, u.balances(now)...)
+	}
+	u.merged, u.at = mergeUsageAccounts(all, now), now
+	u.loading = nil
+	close(done)
+	return u.merged
+}
+
+// onManagersClock is what a node answered with its sample times on this manager's clock: a computer whose clock is off
+// must neither win every merge nor look stale. In whole minutes, so the call's own delay moves nothing. Reset times
+// come from the provider and stay.
+func onManagersClock(snap proto.UsageSnapshot, now time.Time) []proto.UsageNodeAccount {
+	skew := now.Sub(snap.CollectedAt).Round(time.Minute)
+	if snap.CollectedAt.IsZero() || skew == 0 {
+		return snap.Accounts
+	}
+	for i := range snap.Accounts {
+		a := &snap.Accounts[i]
+		a.SampledAt = a.SampledAt.Add(skew)
+		for j, w := range a.Windows {
+			if w.SampledAt != nil {
+				at := w.SampledAt.Add(skew)
+				a.Windows[j].SampledAt = &at
+			}
+		}
+	}
+	return snap.Accounts
+}
+
+// resetSecond is a window's reset as the merge compares it: sources write the same instant with and without a fraction.
+func resetSecond(w proto.UsageWindow) int64 { return w.ResetsAt.Round(time.Second).Unix() }
+
+// The stopgap exporter and the companion can both run on a computer. Their
+// shared model windows must agree on reset times before the native quota takes over.
+func matchesNativeAgyQuota(legacy proto.UsageAccount, native []proto.UsageAccount, now time.Time) bool {
+nextAccount:
+	for _, a := range native {
+		if now.Sub(a.SampledAt) > usageHubMaxAge {
+			continue
+		}
+		matched := false
+		for _, old := range legacy.Windows {
+			if old.ResetsAt == nil || !old.ResetsAt.After(now) {
+				continue
+			}
+			for _, w := range a.Windows {
+				if w.ResetsAt != nil && w.ResetsAt.After(now) && w.WindowMinutes == old.WindowMinutes && strings.EqualFold(w.Model, old.Model) {
+					if resetSecond(w) != resetSecond(old) {
+						continue nextAccount
+					}
+					matched = true
+				}
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeUsageAccounts makes one account of the samples that are the same account, drops what has run out and orders
+// the result for the sidebar.
+//
+// Codex samples are grouped by their account key and use the newest snapshot's windows. Samples without a key
+// stand on their own. Other providers group by a plan window length and reset second, unless another plan reset
+// conflicts or a gateway reports distinct accounts. Their windows are taken per length (and model) from the newest
+// measurement. Expired windows and accounts with no live window are dropped. Samples older than usageHubMaxAge are dropped, and the remaining
+// samples are marked stale according to their source. Accounts show where they were seen and the gateway's name when
+// available. The most used accounts come first, stale ones last.
+func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAccount {
+	var live, passed []proto.UsageAccount
+	for _, a := range in {
+		if now.Sub(a.SampledAt) > usageHubMaxAge {
+			continue
+		}
+		if a.Pass { // an extension's row stands as it was sent
+			if a.Windows == nil {
+				a.Windows = []proto.UsageWindow{}
+			}
+			a.ID = usageRowID(a.Provider, "extension|"+a.Origin)
+			markStale(&a, a, now)
+			passed = append(passed, a)
+			continue
+		}
+		var wins []proto.UsageWindow
+		for _, w := range a.Windows {
+			if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+				continue
+			}
+			wins = append(wins, w)
+		}
+		// Keep an identified Codex snapshot for grouping even with no live windows. Its expiry must not revive an
+		// older snapshot of that account. A prepaid balance has no window at all: keep it unless it has also aged out
+		// above (a failed first read has no Balance but is still a balance sample, so its row can say so).
+		if len(wins) == 0 && (a.Provider != "codex" || a.CodexAccountKey == "") && !isBalanceSample(a) {
+			continue
+		}
+		a.Windows = wins
+		live = append(live, a)
+	}
+
+	// union-find over the samples
+	parent := make([]int, len(live))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(i int) int
+	find = func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	type key struct {
+		provider string
+		minutes  int
+		resets   int64
+	}
+	seen := map[key]int{}
+	codexAccounts := map[string]int{}
+	// A component can grow through several samples. Checking only the first-seen sample lets a local sample bridge two
+	// different accounts of one gateway, so carry every component's refs and reject any conflict before joining it.
+	refs := make(map[int][]string, len(live))
+	// Two subscriptions can start a session in the same hour but reset on different
+	// days. Keep the whole group's plan resets so a partial reading cannot bridge them.
+	resets := make([]map[int]int64, len(live))
+	for i, a := range live {
+		resets[i] = make(map[int]int64)
+		for _, w := range a.Windows {
+			if w.Model == "" && w.ResetsAt != nil {
+				resets[i][w.WindowMinutes] = resetSecond(w)
+			}
+		}
+		if a.Ref != "" {
+			refs[i] = []string{a.Ref}
+		}
+	}
+	// One launcher's balance samples are one row, whatever their amounts and sample times (#11825).
+	balanceRefs := map[string]int{}
+	for i, a := range live {
+		if !isBalanceSample(a) || a.Ref == "" {
+			continue
+		}
+		if j, ok := balanceRefs[a.Ref]; ok {
+			parent[find(i)] = find(j)
+		} else {
+			balanceRefs[a.Ref] = i
+		}
+	}
+	for i, a := range live {
+		if a.Provider == "codex" {
+			if account := a.CodexAccountKey; account != "" {
+				if first, ok := codexAccounts[account]; ok {
+					parent[i] = first
+				} else {
+					codexAccounts[account] = i
+				}
+			}
+			continue
+		}
+		for _, w := range a.Windows {
+			if w.ResetsAt == nil || w.Model != "" {
+				continue
+			}
+			k := key{a.Provider, w.WindowMinutes, resetSecond(w)}
+			j, ok := seen[k]
+			if !ok {
+				seen[k] = i
+				continue
+			}
+			left, right := find(i), find(j)
+			if left == right {
+				continue
+			}
+			conflict := false
+			for minutes, reset := range resets[left] {
+				if other, known := resets[right][minutes]; known && reset != other {
+					conflict = true
+					break
+				}
+			}
+			for _, a := range refs[left] {
+				for _, b := range refs[right] {
+					if sameSourceOtherAccount(a, b) {
+						conflict = true
+					}
+				}
+			}
+			if conflict {
+				continue
+			}
+			parent[left] = right
+			maps.Copy(resets[right], resets[left])
+			refs[right] = append(refs[right], refs[left]...)
+			delete(refs, left)
+		}
+	}
+	groups := map[int][]proto.UsageAccount{}
+	var order []int
+	for i, a := range live {
+		r := find(i)
+		if _, ok := groups[r]; !ok {
+			order = append(order, r)
+		}
+		groups[r] = append(groups[r], a)
+	}
+
+	out := []proto.UsageAccount{} // never nil: nil means "not asked yet" to poll
+	for _, r := range order {
+		members := groups[r]
+		sort.SliceStable(members, func(i, j int) bool {
+			a, b := members[i], members[j]
+			if a.Provider == "codex" && a.SampledAt.Equal(b.SampledAt) {
+				return a.Origin < b.Origin
+			}
+			return a.SampledAt.After(b.SampledAt)
+		})
+		newest := members[0]
+		if len(newest.Windows) == 0 && !isBalanceSample(newest) {
+			continue
+		}
+		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, SampledAt: newest.SampledAt,
+			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance}
+		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
+		naming := -1
+		for i, m := range members {
+			if len(m.Sources) > 0 && !m.Local {
+				naming = i
+				break
+			}
+		}
+		if naming >= 0 {
+			acct.Name, acct.Plan = members[naming].Name, members[naming].Plan
+		}
+		type slot struct {
+			minutes int
+			model   string
+		}
+		bySlot := map[slot]proto.UsageWindow{}
+		var sources, machines, launchers []string
+		for i, m := range members {
+			if acct.Plan == "" && m.Plan != "" { // the newest sample that knows the plan names the account
+				acct.Plan = m.Plan
+				if naming < 0 {
+					acct.Name = m.Name
+				}
+			}
+			acct.Local = acct.Local || m.Local
+			sources = append(sources, m.Sources...)
+			machines = append(machines, m.Machines...)
+			launchers = append(launchers, m.Launchers...)
+			if acct.Provider == "codex" && i > 0 {
+				continue // older snapshots may describe different quota windows
+			}
+			for _, w := range m.Windows {
+				if w.SampledAt == nil {
+					w.SampledAt = &m.SampledAt
+				}
+				k := slot{w.WindowMinutes, w.Model}
+				if kept, ok := bySlot[k]; !ok || w.SampledAt.After(*kept.SampledAt) {
+					bySlot[k] = w
+				}
+			}
+		}
+		for _, w := range bySlot {
+			w.SampledAt = nil
+			acct.Windows = append(acct.Windows, w)
+		}
+		sort.Slice(acct.Windows, func(i, j int) bool {
+			a, b := acct.Windows[i], acct.Windows[j]
+			if a.WindowMinutes != b.WindowMinutes {
+				return a.WindowMinutes < b.WindowMinutes
+			}
+			return a.Model < b.Model
+		})
+		if acct.Balance == nil {
+			for _, m := range members { // the newest sample that has an amount (a failed read keeps the previous one)
+				if m.Balance != nil {
+					acct.Balance = m.Balance
+					break
+				}
+			}
+		}
+		if acct.Windows == nil {
+			acct.Windows = []proto.UsageWindow{} // a JSON list, not null: clients filter it as one
+		}
+		acct.Sources, acct.Machines, acct.Launchers = uniqueSorted(sources), uniqueSorted(machines), uniqueSorted(launchers)
+		acct.Ref, acct.Origin = firstOf(members, func(m proto.UsageAccount) string { return m.Ref }), firstOf(members, func(m proto.UsageAccount) string { return m.Origin })
+		acct.ID = usageAccountID(acct)
+		markStale(&acct, newest, now)
+		out = append(out, acct)
+	}
+
+	// Whatever still shares an id (a gateway that lists one reference twice) is numbered in the order of where it was
+	// read, so that every id is a row of its own in the clients' lists (#1904).
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ID != out[j].ID {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Origin < out[j].Origin
+	})
+	ids := map[string]int{}
+	for i := range out {
+		ids[out[i].ID]++
+		if n := ids[out[i].ID]; n > 1 {
+			out[i].ID = fmt.Sprintf("%s-%d", out[i].ID, n)
+		}
+	}
+	// Number same-name accounts by ID. For unidentified Codex samples, only number rows with the same visible source.
+	type titleGroup struct {
+		name, machines, gateways string
+		unidentified             bool
+	}
+	count := map[titleGroup]int{}
+	for i := range out {
+		a := &out[i]
+		group := titleGroup{name: a.Name}
+		if a.Provider == "codex" && a.CodexAccountKey == "" {
+			group.unidentified = true
+			group.machines = strings.Join(a.Machines, "\x00")
+			group.gateways = strings.Join(a.Sources, "\x00")
+		}
+		count[group]++
+		if n := count[group]; n > 1 {
+			a.Name = fmt.Sprintf("%s %d", a.Name, n)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Stale != out[j].Stale {
+			return !out[i].Stale
+		}
+		if a, b := mostUsed(out[i]), mostUsed(out[j]); a != b {
+			return a > b
+		}
+		return out[i].ID < out[j].ID
+	})
+	return append(out, passed...) // an extension's rows last, in the order it gave them
+}
+
+// markStale says of a row whether it is stale now, and when it will be if nothing newer comes (#1905). Its newest sample
+// decides, here alone: by the age its kind of source stays good for, or because a source that knows (a gateway, an
+// extension, a balance) said so or could not be read. What a computer says of itself is not taken.
+func markStale(row *proto.UsageAccount, newest proto.UsageAccount, now time.Time) {
+	gateway := newest.Pass || len(newest.Sources) > 0 && !newest.Local
+	after := usageHubStaleAfter
+	if gateway {
+		after = usageGatewayStaleAfter
+	}
+	staleAt := newest.SampledAt.Add(after)
+	row.StaleAt = &staleAt
+	row.Stale = now.After(staleAt) || (gateway || isBalanceSample(newest)) && (newest.Stale || newest.Problem != "")
+}
+
+// isBalanceSample: a sample of a provider that reports a prepaid balance instead of rate-limit windows (#11825). The
+// balance poller marks its samples' Ref "balance:<launcher>", so a failed first read (no Balance yet) is still one.
+func isBalanceSample(a proto.UsageAccount) bool {
+	return a.Balance != nil || strings.HasPrefix(a.Ref, "balance:")
+}
+
+// sameSourceOtherAccount: both refs name an account of one gateway ("<source id>:<account id>") and they are not the
+// same account. A gateway knows its accounts apart, whatever their reset times look like.
+func sameSourceOtherAccount(a, b string) bool {
+	sa, _, okA := strings.Cut(a, ":")
+	sb, _, okB := strings.Cut(b, ":")
+	return okA && okB && sa == sb && a != b
+}
+
+// mostUsed is the used percentage of the account's fullest plan window: a per-model allowance that ran out is not the
+// account running out, so model windows only count when the account has no plan window (as the clients' fullest).
+func mostUsed(a proto.UsageAccount) float64 {
+	var plan, model float64
+	hasPlan := false
+	for _, w := range a.Windows {
+		if w.Model == "" {
+			plan, hasPlan = max(plan, w.UsedPercent), true
+		} else {
+			model = max(model, w.UsedPercent)
+		}
+	}
+	if hasPlan {
+		return plan
+	}
+	return model
+}
+
+// firstOf is the smallest non-empty value of field among the samples of one account ("" when none has one).
+func firstOf(members []proto.UsageAccount, field func(proto.UsageAccount) string) string {
+	first := ""
+	for _, m := range members {
+		if v := field(m); v != "" && (first == "" || v < first) {
+			first = v
+		}
+	}
+	return first
+}
+
+// usageAccountID names a row by what it is, never by its numbers or resets: a client keeps the id of a pinned row
+// (#1904). That is the account's own key where there is one, else the gateway's reference or the origin.
+func usageAccountID(a proto.UsageAccount) string {
+	switch {
+	case len(a.Windows) == 0: // a balance-only row: the launcher names it
+		return usageRowID(a.Provider, "balance|"+cmp.Or(a.Ref, a.Name))
+	case a.CodexAccountKey != "":
+		return usageRowID(a.Provider, "codex|account|"+a.CodexAccountKey)
+	}
+	return usageRowID(a.Provider, a.Provider+"|source|"+cmp.Or(a.Ref, a.Origin))
+}
+
+func usageRowID(provider, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return provider + "-" + hex.EncodeToString(sum[:4])
+}
+
+// usageWindowRoutes: GET /api/v1/usage/windows, the accounts' windows for the sidebar's usage bars. Read-only, from
+// machines and gateways; an empty list when no source has usage.
+// (#2432: its own block so that merges with the other route blocks stay additive.)
+func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/v1/usage/windows", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		if r.URL.Query().Get("refresh") == "1" {
+			d.usageWin.invalidate()
+		}
+		hidden := usageProviders(d.usageGW.config().HiddenProviders)
+		writeJSON(w, usageWindowsAnswer(hideUsageProviders(d.usageWin.poll(r.Context(), d.usageSources(), now), hidden), hidden, now))
+	})
+}
+
+// usageWindowsAnswer is the body of GET /api/v1/usage/windows. hidden_providers (#13179) names the providers the owner
+// left out of the bars, so a client does not list them some other way (the web's "not connected" rows); it is left
+// out when nothing is hidden, so the answer is what it was before.
+func usageWindowsAnswer(accounts []proto.UsageAccount, hidden []string, now time.Time) map[string]any {
+	if accounts == nil {
+		accounts = []proto.UsageAccount{}
+	}
+	out := map[string]any{"accounts": accounts, "checked_at": now.UTC()}
+	if len(hidden) > 0 {
+		out["hidden_providers"] = hidden
+	}
+	return out
+}
+
+// usageProviders are the providers the owner named, each in its one spelling (proto.UsageProvider), whichever the saved
+// setting has.
+func usageProviders(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = proto.UsageProvider(name)
+	}
+	return uniqueSorted(out)
+}
+
+// hideUsageProviders drops the accounts of the providers the owner chose to hide from the usage bars (#11753). It
+// works on the answer, not on the poll: the scheduler's capacity view reads the same poll and keeps counting them.
+func hideUsageProviders(in []proto.UsageAccount, hidden []string) []proto.UsageAccount {
+	if len(hidden) == 0 || len(in) == 0 {
+		return in
+	}
+	out := make([]proto.UsageAccount, 0, len(in))
+	for _, a := range in {
+		if !slices.Contains(hidden, proto.UsageProvider(a.Provider)) {
+			out = append(out, a)
+		}
+	}
+	return out
+}

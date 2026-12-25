@@ -1,0 +1,17 @@
+{
+  "modifier_hint": "{name}: tap for the next key, double-tap to lock, or hold",
+  "take_control_first": "Take control of the terminal to use keys",
+  "title": "Key bar",
+  "send_ctrl_c": "Send Ctrl+C",
+  "shortcuts": "Shortcuts",
+  "copy_selection": "Copy selected text",
+  "paste": "Paste from clipboard",
+  "enter": "Return",
+  "line": "Type a hidden line",
+  "line_title": "Type a line, hidden",
+  "line_placeholder": "A password, a token, a code…",
+  "line_send": "Type it and press Return",
+  "line_show": "Show what you type",
+  "line_hide": "Hide what you type",
+  "line_hint": "Goes into the terminal as typed, then Return. Persona doesn't keep it."
+}

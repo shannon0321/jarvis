@@ -1,0 +1,99 @@
+// A ```mermaid block drawn as its diagram (lib/mermaid.ts), with the source a click away. While a reply is still
+// streaming the code changes: it is drawn once it has been still for a moment, keeping the last drawing until then.
+import { useContext, useEffect, useState } from "react";
+import { cachedMermaid, mermaidProblem, renderMermaid } from "../lib/mermaid";
+import { copyText, cx } from "./atoms";
+import { t } from "../i18n";
+import { Icon } from "./icons";
+import { CopyMark } from "./icons/IconTurn";
+import { ReplyStreaming } from "./ReplyBlocks";
+import { useDark } from "./use-dark";
+import { lazyOverlay } from "./LazyOverlay";
+
+const SETTLE_MS = 350;
+// A reply comes in bursts up to 2 s apart: half a diagram is not drawn between two of them, nor called an error.
+const STREAMING_SETTLE_MS = 2000;
+
+// The zoomed view only opens on a click: its pan and pinch code loads then, from a chunk of its own, not with every
+// first screen that can draw a reply (LazyOverlay.tsx).
+export const MermaidViewer = lazyOverlay(() => import("./MermaidViewer").then((m) => m.MermaidViewer));
+// Reaching "Enlarge" (the pointer, the focus) starts the chunk, so the click opens it at once.
+const preloadViewer = () => void MermaidViewer.preload().catch(() => {});
+
+export function MermaidBlock({ code }: { code: string }) {
+  const dark = useDark();
+  const streaming = useContext(ReplyStreaming);
+  const [svg, setSvg] = useState(() => (typeof document === "undefined" ? undefined : cachedMermaid(code, dark)));
+  const [error, setError] = useState<{ summary: string; detail: string } | null>(null);
+  const [source, setSource] = useState(false);
+  const [big, setBig] = useState(false);
+
+  useEffect(() => {
+    const hit = cachedMermaid(code, dark);
+    if (hit) {
+      setSvg(hit);
+      setError(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      renderMermaid(code, dark).then(
+        (s) => {
+          if (!live) return;
+          setSvg(s);
+          setError(null);
+        },
+        (e) => live && setError(mermaidProblem(e)),
+      );
+    }, streaming ? STREAMING_SETTLE_MS : SETTLE_MS);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [code, dark, streaming]);
+
+  const showSource = source || (!svg && !!error);
+  const tool = "flex size-6 touch-hit items-center justify-center rounded-[6px] bg-surface text-ink-3 shadow-btn hover:text-ink";
+  return (
+    <div className="group/code relative my-3" data-mermaid="">
+      {showSource || !svg ? (
+        <pre className={cx(!svg && !error && "opacity-60")}>
+          <code>{code}</code>
+        </pre>
+      ) : (
+        <div
+          onClick={() => setBig(true)}
+          onPointerEnter={preloadViewer}
+          data-mermaid-diagram=""
+          // its 16px words never go under 11px: a wider one scrolls here. Its labels were measured without the prose's word breaks.
+          style={{ "--least": `${Math.round(Number(/viewBox="\S+ \S+ ([\d.]+)/.exec(svg)?.[1] ?? 0) * 11 / 16)}px` } as React.CSSProperties}
+          className="cursor-zoom-in overflow-x-auto rounded-[10px] border border-line bg-surface p-3 [overflow-wrap:normal] [&_svg]:mx-auto [&_svg]:min-w-(--least) [&_svg]:h-auto [&_svg]:max-h-[460px] [&_svg]:max-w-full"
+          // Mermaid's strict mode has already sanitized this markup (DOMPurify)
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      )}
+      {error && !streaming && (
+        <details className="mt-1 text-[12px]">
+          <summary className="cursor-pointer text-red select-none">{error.summary}</summary>
+          <pre className="mt-1 overflow-x-auto rounded-[6px] bg-inset px-2 py-1.5 font-mono text-[11.5px] whitespace-pre text-ink-2">{error.detail}</pre>
+        </details>
+      )}
+      <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/code:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        {svg && (
+          <button type="button" aria-label={showSource ? t("ui-mermaid.show_diagram") : t("ui-mermaid.show_source")} title={showSource ? t("ui-mermaid.show_diagram") : t("ui-mermaid.show_source")} onClick={() => setSource(!source)} className={tool}>
+            <Icon name={showSource ? "image" : "terminal"} size={13} />
+          </button>
+        )}
+        {svg && !showSource && (
+          <button type="button" aria-label={t("ui-mermaid.zoom")} title={t("ui-mermaid.zoom")} onClick={() => setBig(true)} onPointerEnter={preloadViewer} onFocus={preloadViewer} className={tool}>
+            <Icon name="expand" size={13} />
+          </button>
+        )}
+        <button type="button" aria-label={t("ui-mermaid.copy_code")} title={t("ui-mermaid.copy")} onClick={() => copyText(code)} className={tool}>
+          <CopyMark size={13} />
+        </button>
+      </div>
+      {big && svg && <MermaidViewer svg={svg} onClose={() => setBig(false)} />}
+    </div>
+  );
+}

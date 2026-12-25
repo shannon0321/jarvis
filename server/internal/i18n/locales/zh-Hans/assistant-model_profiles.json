@@ -1,0 +1,22 @@
+{
+  "name_performance": "性能",
+  "name_economy": "经济",
+  "about_performance": "从当前配置复制的模板。切换前可编辑模型选择。",
+  "about_economy": "从当前配置复制的模板。切换前可编辑模型选择。",
+  "err_atomic_store": "数据库不支持模型档位的原子更新。",
+  "err_value": "{where} 的 {field} 无效。",
+  "err_tiers": "每个档位最多可设 {max} 个层级。",
+  "err_tier_name": "层级名称无效：{tier}。",
+  "err_tier_launcher": "层级 {tier} 必须指定启动器。",
+  "err_effort": "{where} 的思考强度 {effort} 无效。可用值：{levels}。",
+  "err_tier_speed": "预设 {tier} 的速度 {speed} 无效。可用值：standard、fast、ultrafast。",
+  "err_active_profile_missing": "正在使用的模型档位（{profile}）已不存在：请不要指定 tier。",
+  "err_no_active_profile": "当前没有正在使用的模型档位：请不要指定 tier。",
+  "err_tier_not_found": "正在使用的模型档位（{profile}）没有层级 {tier}；可用层级：{tiers}。",
+  "err_tier_model": "预设 {tier}：{model} 不是模型 ID。须以字母或数字开头，之后只能用字母、数字和 . _ - / : @ [ ]。",
+  "err_tier_description": "预设 {tier} 的说明最多 {max} 个字，且只能一行。",
+  "err_tier_title": "预设 {tier} 的名字最多 {max} 个字，且只能一行。",
+  "tier_strong": "建这个档位时主对话用的模型：设计、审查和难题。",
+  "tier_standard": "建这个档位时新建 Agent 用的模型：日常编码。",
+  "err_permission_mode": "{where} 的权限模式 {mode} 无效。可用值：{modes}。"
+}

@@ -1,0 +1,6 @@
+<persona-envelope>{"v":1,"id":"env_a437cd758ba4f9c1084a5b6b44a2cd78","channel":"schedule","kind":"task_run","title":"巡检","state":"interval"}</persona-envelope>
+⏰ 巡检 (scheduled task, every 30 minutes)
+(It was due at 10-31 09:00, when Persona was not running, so it is 3 h late; check whether the original plan still makes sense.)
+(It is time again, in this task's own conversation: the earlier runs' results are above. Carry on, and say clearly what changed since last time.)
+
+巡检

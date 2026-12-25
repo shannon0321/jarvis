@@ -1,0 +1,10 @@
+{
+  "untitled": "New chat",
+  "origin_inbox": "Inbox",
+  "origin_task": "Scheduled",
+  "origin_lark_agent": "Lark /agent",
+  "origin_spawned": "From a chat",
+  "origin_extension": "Extensions",
+  "origin_other": "Other",
+  "from_extension": "From an extension"
+}

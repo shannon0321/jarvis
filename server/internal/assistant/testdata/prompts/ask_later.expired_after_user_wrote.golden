@@ -1,0 +1,10 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_ee10a2e6a7be33ae82c615d87a955450","channel":"system","kind":"ask_later","state":"ask_expired"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question (without waiting for the answer):
+- Merge the release PR now?
+
+The card ran out with no answer on it. The user wrote in this conversation meanwhile, so it did not become a to-do and the recommended options were not taken by default. Where those messages already answer the question, do as the user said (no need to mention it again if you already did); where they do not, act on none of the options, and ask again with your native question tool if you still need the decision.
+
+(This is a notice from Persona, not a message the user sent here.)

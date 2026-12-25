@@ -1,0 +1,22 @@
+{
+  "title": "个人 Agent",
+  "subtitle": "飞书网关里配对的个人 Agent",
+  "sources_unavailable": "部分个人 Agent 暂时列不出来",
+  "pin": "置顶",
+  "unpin": "取消置顶",
+  "send_failed": "发送失败",
+  "load_older": "加载更早的消息",
+  "no_messages": "还没有消息",
+  "sending": "发送中",
+  "sent": "已发送",
+  "retry": "重试",
+  "discard": "丢弃",
+  "cannot_send": "这个会话不能从 Persona 发消息",
+  "loading": "加载中…",
+  "reaction_title": "回应了你的消息",
+  "reacted": "回应了",
+  "no_detail": "没有更多细节",
+  "composer_placeholder": "发消息给这个 Agent（Enter 发送，Shift+Enter 换行）",
+  "send": "发送",
+  "restore": "恢复"
+}

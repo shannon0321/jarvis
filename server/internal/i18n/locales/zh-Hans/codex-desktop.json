@@ -1,0 +1,6 @@
+{
+  "turn_busy": "请在打开的 Codex 应用窗口中发送这条补充消息。",
+  "control_unavailable": "仅查看：Codex App 当前无法接收 Persona 的消息或停止请求。请在电脑上的 Codex App 中继续这个对话。",
+  "effort_unavailable": "这个会话的模型不支持设置思考强度",
+  "effort_unsupported": "这个会话的模型不支持思考强度 {effort}（可选：{levels}）"
+}

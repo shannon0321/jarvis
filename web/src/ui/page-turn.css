@@ -1,0 +1,14 @@
+/* A page of the phone turning (page-turn.ts): the new one comes in from the right over the old one, and goes back out there.
+   Nothing but transform, on the spring a large surface moves on; the browser's own cross-fade is off. The line is the edge of
+   the upper page. */
+::view-transition-old(root), ::view-transition-new(root) { animation: var(--dur-settle) var(--spring-settle) both; mix-blend-mode: normal; box-shadow: -1px 0 var(--color-line); }
+[data-turn="on"]::view-transition-new(root) { animation-name: page-in; }
+[data-turn="on"]::view-transition-old(root) { animation-name: page-under; }
+[data-turn="back"]::view-transition-old(root) { z-index: 1; animation-name: page-out; }
+[data-turn="back"]::view-transition-new(root) { animation-name: page-up; }
+@keyframes page-in { from { transform: translateX(100%); } }
+@keyframes page-under { to { transform: translateX(-24%); } }
+@keyframes page-out { to { transform: translateX(100%); } }
+@keyframes page-up { from { transform: translateX(-24%); } }
+/* the sidebar, which otherwise comes and goes from the left */
+[data-turn] [data-sidebar-column] { transition: none; }

@@ -1,0 +1,5 @@
+{
+  "title": "屏蔽的会话来源",
+  "block": "不再在 Agents 中显示来源为 {source} 的会话（Codex，文件不动）",
+  "unblock": "重新在 Agents 中显示来源为 {source} 的会话"
+}

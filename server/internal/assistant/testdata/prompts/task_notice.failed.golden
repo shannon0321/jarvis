@@ -1,0 +1,8 @@
+<persona-envelope>{"v":1,"id":"env_62da6edb4de85b8f92d617d0f426bd22","channel":"schedule","kind":"task_notice","title":"整理材料","machine":"box","state":"failed"}</persona-envelope>
+🔔 Task “整理材料” did not start (box)
+(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)
+
+Reason:
+box 现在离线
+
+You decide whether and how to tell the user: explain why the Agent failed to start. The user can retry from the task card. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice.

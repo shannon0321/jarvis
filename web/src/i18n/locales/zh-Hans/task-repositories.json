@@ -1,0 +1,13 @@
+{
+  "failed": "无法确认仓库关联的读取或保存结果。已保留输入，请重新读取后再重试。",
+  "identity_changed": "此仓库现在指向不同来源，当前任务仍保留原始来源。如需采用新来源，请先移除此仓库并保存，再重新选择。",
+  "catalog_removed": "已保存的仓库已移除，仍保留原始来源。",
+  "unlisted": "此仓库不在已保存的仓库列表中，来源取自 Agent 添加的链接。",
+  "retry": "重试",
+  "issue": "Issue",
+  "pull_request": "合并请求",
+  "legacy_note": "在支持仓库关联之前添加的链接。",
+  "unavailable": "不可用",
+  "provider_unavailable": "{provider} 不可用。已有链接仍可打开；添加新链接需要它。",
+  "another_source": "其他来源"
+}

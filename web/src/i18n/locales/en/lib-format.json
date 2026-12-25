@@ -1,0 +1,19 @@
+{
+  "source_codex_live": "Codex live",
+  "source_codex_history": "Codex history",
+  "source_identity_conflict": "Identity conflict",
+  "source_claude_background": "Claude background",
+  "source_claude_terminal": "Claude in a terminal",
+  "read_only": "{source} · View only: {reason}",
+  "read_only_default_reason": "This source doesn't allow sending yet",
+  "untitled_session": "Untitled session",
+  "just_now": "Just now",
+  "seconds": "{s} sec",
+  "minutes_seconds": "{m} min {s} sec",
+  "minutes": "{m} min",
+  "hours_minutes": "{h} hr {m} min",
+  "hours": "{h} hr",
+  "days_one": "{count} day",
+  "days_other": "{count} days",
+  "date_time": "{date}, {time}"
+}

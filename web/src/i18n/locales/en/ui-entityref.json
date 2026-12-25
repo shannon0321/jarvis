@@ -1,0 +1,16 @@
+{
+  "kind_todo": "To-do",
+  "kind_agent": "Agent",
+  "kind_decision": "Decision",
+  "kind_plan": "Plan",
+  "archived": "Archived",
+  "lookup_hint": "Click to look up and open",
+  "wrong_machine": "Computer not found: {machine}",
+  "multiple_matches": "{count} matches — click to choose",
+  "not_found_todo": "To-do not found.",
+  "not_found_agent": "Agent session not found.",
+  "not_found_agent_incomplete": "Agent session not found (some computers are offline).",
+  "not_found_decision": "Decision not found.",
+  "not_found_plan": "Plan not found.",
+  "lookup_failed": "Could not look up reference: {error}"
+}

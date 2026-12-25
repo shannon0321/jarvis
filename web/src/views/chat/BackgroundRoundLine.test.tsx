@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentLanguage, initI18n } from "../../i18n";
+import { chatLines } from "../../lib/chat-lines";
+import { mergeItems } from "../../lib/transcript-items";
+import { type ChatLine } from "../../lib/timeline-types";
+import { emptyTaskIndex } from "../../lib/tasks";
+import type { Item } from "../../lib/types";
+import { ChatContext } from "./chat-context";
+import { ChatLineView } from "./Lines";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+window.matchMedia ??= ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+
+// i18n-ignore: these exact markers are the supervision wire contract, not UI copy.
+const input = '📋 督办：你派出去的任务有 1 个要你处理\n<persona-supervision level="triage" />\n这是 Persona 的督办消息\nOriginal fictional input';
+const u: Item = { id: "input#0", seq: 1, role: "user", kind: "text", text: input };
+const thought: Item = { id: "thought#0", seq: 2, role: "assistant", kind: "thinking", text: "Inspecting fictional evidence" };
+const use: Item = { id: "read#0", seq: 3, role: "assistant", kind: "tool_use", tool_use_id: "read-call", tool_name: "Read", tool_input: { file_path: "/tmp/fictional-example.txt" } };
+const result: Item = { id: "read-result#0", seq: 4, role: "user", kind: "tool_result", tool_use_id: "read-call", text: "Fictional source text" };
+const finish: Item = { id: "finish#0", seq: 5, role: "assistant", kind: "tool_use", tool_use_id: "finish-call", tool_name: "Grep", tool_input: { pattern: "fictional-pattern" } };
+const receipt: Item = { id: "finish-result#0", seq: 6, role: "user", kind: "tool_result", tool_use_id: "finish-call", text: "Fictional match list" };
+const notifyUse: Item = { ...finish, id: "notify#0", tool_use_id: "notify-call", tool_name: "mcp__persona__notify_user", tool_input: { text: "A decision is needed" } };
+const notifyResult: Item = { ...receipt, id: "notify-result#0", tool_use_id: "notify-call", text: "Notification sent." };
+const answer: Item = { id: "answer#0", seq: 7, role: "assistant", kind: "text", text: "Fictional final reply" };
+const next: Item = { id: "next#0", seq: 8, role: "user", kind: "text", text: "A later real request", queued: true, client_msg_id: "fictional-next" };
+const initial = [u, thought, use, result, finish, receipt, answer];
+const language = currentLanguage();
+let host: HTMLDivElement;
+let root: Root;
+let scope: string;
+let n = 0;
+
+beforeEach(async () => {
+  await initI18n("zh-Hans");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  scope = `fictional-supervision-${++n}:`;
+});
+afterEach(async () => {
+  act(() => root.unmount());
+  host.remove();
+  await initI18n(language);
+});
+function draw(items: Item[], live = false, streaming?: string, expandFold: (f: Item) => Promise<void> = async () => {}) {
+  const lines = chatLines(items, { live, role: "assistant" });
+  act(() => root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope }}>
+    {lines.map((line) => <ChatLineView key={line.id} line={line} mid="fictional-machine" sid="fictional-chat" isMain={false} streaming={streaming} expandFold={expandFold} />)}
+  </ChatContext.Provider>));
+}
+const toggle = () => host.querySelector<HTMLButtonElement>("[data-supervision] > button")!;
+
+const openWork = async () => {
+  await act(() => vi.dynamicImportSettled()); // a report's line comes with a chunk of its own
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>("[data-work-group] > button")!.click();
+    await vi.dynamicImportSettled();
+  });
+};
+
+describe("quiet supervision rendering", () => {
+  it("defaults to one gray line, keeping a later queued user input in the open", () => {
+    draw([...initial, next]);
+    expect(toggle().textContent).toBe("督办记录");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(toggle().className).toContain("text-ink-3");
+    expect(toggle().className).toContain("whitespace-nowrap");
+    expect(host.textContent).not.toContain("Fictional final reply");
+    expect(host.textContent).not.toContain("Original fictional input");
+    expect(host.querySelector("[data-user-bubble]")?.textContent).toContain(next.text);
+  });
+
+  it("expands the original input, thoughts, tool input/result and reply through the real renderer", async () => {
+    draw(initial);
+    act(() => toggle().click());
+    expect(host.querySelector("[data-supervision-input] pre")?.textContent).toBe(input.replace(/<persona-supervision[^>]*\/>/, ""));
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+    expect(host.querySelector('[data-action-row="Grep"]')).toBeNull();
+    await openWork();
+    expect(host.querySelector('[data-action-row="Grep"]')).not.toBeNull();
+    expect(host.querySelector('[data-action-row="Read"]')).not.toBeNull();
+    expect(host.querySelector('[data-thinking="words"]')?.textContent).toContain(thought.text);
+    act(() => host.querySelector<HTMLButtonElement>('[data-action-row="Read"] > button')!.click());
+    expect(host.querySelector('[data-action-row="Read"] [data-inline-detail]')?.textContent).toContain(result.text);
+    expect(host.querySelector('[data-action-row="Read"] [data-inline-detail]')?.textContent).toContain('"file_path": "/tmp/fictional-example.txt"');
+    const finishButton = host.querySelector<HTMLButtonElement>('[data-action-row="Grep"] > button')!;
+    act(() => finishButton.click());
+    const detail = host.querySelector('[data-action-row="Grep"] [data-inline-detail]');
+    expect(detail?.textContent).toContain('"pattern": "fictional-pattern"');
+    expect(detail?.textContent).toContain(receipt.text);
+    expect(host.textContent).not.toContain("A later real request");
+    act(() => toggle().click());
+    expect(host.querySelector("[data-supervision-trace]")).toBeNull();
+  });
+
+  it("keeps the running line quiet while live prose changes, and shows that prose when opened", () => {
+    draw([u, thought], true, "Fictional streamed reply");
+    expect(toggle().textContent).toBe("督办记录 · 后台处理中…");
+    expect(host.textContent).not.toContain("Fictional streamed reply");
+    act(() => toggle().click());
+    expect(host.querySelector('[data-answer="streaming"]')?.textContent).toBe("Fictional streamed reply");
+    draw(initial);
+    expect(toggle().textContent).toBe("督办记录");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("expands a server fold without losing the opened trace or raw tool history", async () => {
+    const f: Item = { id: "fold:thought#0", seq: 2, role: "assistant", kind: "fold", fold: { items: 3, tools: 1, thoughts: 1, through_seq: 4 } };
+    let items = [u, f, finish, receipt, answer];
+    const expandFold = vi.fn(async () => {
+      items = mergeItems(items, [thought, use, result]);
+      draw(items, false, undefined, expandFold);
+    });
+    draw(items, false, undefined, expandFold);
+    act(() => toggle().click());
+    await openWork();
+    expect(expandFold).toHaveBeenCalledWith(f, expect.any(AbortSignal), expect.objectContaining({ resume: false }));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[data-action-row="Read"]')).not.toBeNull();
+    expect(host.querySelector("[data-supervision-input] pre")?.textContent).toBe(input.replace(/<persona-supervision[^>]*\/>/, ""));
+  });
+
+  it("promotes a user-visible round while its tool trace remains manually expandable", async () => {
+    draw(initial);
+    draw([u, thought, use, result, notifyUse, notifyResult, answer]);
+    expect(host.querySelector("[data-supervision]")).toBeNull();
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+    expect(host.querySelector('[data-action-row="Grep"]')).toBeNull();
+    await openWork();
+    const tool = host.querySelector('[data-action-row="mcp__persona__notify_user"]');
+    expect(tool).not.toBeNull();
+    expect(tool?.closest("[data-work-group]")).not.toBeNull();
+  });
+
+  it("shows a final reply after failed delivery and keeps the work collapsed", async () => {
+    draw([u, thought, use, result, notifyUse, { ...notifyResult, is_error: true, text: "Unavailable" }, answer]);
+    await act(() => vi.dynamicImportSettled());
+    expect(host.querySelector("[data-supervision]")).toBeNull();
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+    expect(host.querySelector("[data-work-group] > button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-work-detail]")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Supervision history"],
+    ["zh-Hans", "督办记录"],
+  ] as const)("localizes the %s compact line", async (lang, expected) => {
+    await initI18n(lang);
+    draw(initial);
+    expect(toggle().textContent).toBe(expected);
+  });
+
+  it("renders all child segments of a folded round without absorbing an unrelated sibling", () => {
+    const one = chatLines(initial, { role: "assistant" })[0];
+    if (one.kind !== "supervision") throw new Error("Expected supervision");
+    const extra = chatLines([{ ...u, id: "input-part#0" }, finish, receipt, { ...answer, id: "reply-part#0" }], { role: "assistant" })[0];
+    if (extra.kind !== "supervision") throw new Error("Expected supervision");
+    const line: ChatLine = { ...one, lines: [...one.lines, ...extra.lines] };
+    act(() => root.render(<ChatLineView line={line} mid="fictional-machine" sid="fictional-chat" isMain={false} expandFold={async () => {}} />));
+    act(() => toggle().click());
+    expect(host.querySelectorAll("[data-supervision-input]")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-answer]")).toHaveLength(2);
+  });
+
+  it("keeps finished and running Main supervision in the standard transcript", () => {
+    // A finished Main report and its reply stay visible.
+    const silentMain = chatLines(initial, { role: "main" });
+    act(() => root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope }}>
+      {silentMain.map((line) => <ChatLineView key={line.id} line={line} mid="fictional-machine" sid="fictional-chat" isMain={false} expandFold={async () => {}} />)}
+    </ChatContext.Provider>));
+    expect(host.querySelector("[data-supervision]")).toBeNull();
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+
+    // A live Main report uses the ordinary live segment.
+    const liveMain = chatLines([u, thought], { live: true, role: "main" });
+    act(() => root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope }}>
+      {liveMain.map((line) => <ChatLineView key={line.id} line={line} mid="fictional-machine" sid="fictional-chat" isMain={false} expandFold={async () => {}} />)}
+    </ChatContext.Provider>));
+    expect(host.querySelector("[data-supervision='running']")).toBeNull();
+    expect(liveMain[0]).toMatchObject({ kind: "segment", live: true });
+
+    // User-visible round in main chat -> promoted and shown
+    const visibleMain = chatLines([u, thought, use, result, notifyUse, notifyResult, answer], { role: "main" });
+    act(() => root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope }}>
+      {visibleMain.map((line) => <ChatLineView key={line.id} line={line} mid="fictional-machine" sid="fictional-chat" isMain={false} expandFold={async () => {}} />)}
+    </ChatContext.Provider>));
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+  });
+});

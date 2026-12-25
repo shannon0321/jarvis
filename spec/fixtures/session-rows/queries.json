@@ -1,0 +1,2403 @@
+{
+ "queries": [
+  {
+   "query": "",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s47\"]",
+    "[\"m1\",\"s45\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m2\",\"s40\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"mω\",\"s38\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s23\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"mω\",\"s17\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"m2\",\"s10\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"m1\",\"s03\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 3,
+    "background_waiting_working": 3,
+    "group": {
+     "": 12,
+     "g1": 11,
+     "g2": 11,
+     "g3": 11
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 15,
+     "m2": 15,
+     "mω": 15
+    },
+    "pane_source": {
+     "desktop": 10,
+     "feishu": 10,
+     "terminal": 9,
+     "unknown": 8
+    },
+    "project": {
+     "": 13,
+     "/srv/one": 18,
+     "/srv/two": 14
+    },
+    "state": {
+     "idle": 8,
+     "needs_you": 7,
+     "offline": 8,
+     "unknown": 7,
+     "unread": 8,
+     "working": 7
+    },
+    "supervisors": 4,
+    "todo": {
+     "": 35,
+     "todo_a": 5,
+     "todo_b": 5
+    },
+    "total": 45
+   }
+  },
+  {
+   "query": "roots=1",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s47\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 11,
+     "m2": 7,
+     "mω": 12
+    },
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "": 9,
+     "g1": 10,
+     "g2": 9,
+     "g3": 8
+    },
+    "just_finished": 3,
+    "machine": {
+     "m1": 12,
+     "m2": 12,
+     "mω": 12
+    },
+    "pane_source": {
+     "desktop": 9,
+     "feishu": 8,
+     "terminal": 6,
+     "unknown": 5
+    },
+    "project": {
+     "": 11,
+     "/srv/one": 15,
+     "/srv/two": 10
+    },
+    "state": {
+     "idle": 5,
+     "needs_you": 10,
+     "offline": 4,
+     "unknown": 3,
+     "unread": 5,
+     "working": 9
+    },
+    "supervisors": 4,
+    "todo": {
+     "": 28,
+     "todo_a": 4,
+     "todo_b": 4
+    },
+    "total": 36
+   }
+  },
+  {
+   "query": "agents_only=1",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"m1\",\"s45\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"mω\",\"s38\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s10\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s03\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 2,
+    "background_waiting_working": 2,
+    "group": {
+     "": 8,
+     "g1": 9,
+     "g2": 9,
+     "g3": 8
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 13,
+     "m2": 10,
+     "mω": 11
+    },
+    "pane_source": {
+     "desktop": 7,
+     "feishu": 8,
+     "terminal": 6,
+     "unknown": 6
+    },
+    "project": {
+     "": 9,
+     "/srv/one": 16,
+     "/srv/two": 9
+    },
+    "state": {
+     "idle": 8,
+     "needs_you": 5,
+     "offline": 5,
+     "unknown": 4,
+     "unread": 7,
+     "working": 5
+    },
+    "supervisors": 4,
+    "todo": {
+     "": 26,
+     "todo_a": 3,
+     "todo_b": 5
+    },
+    "total": 34
+   }
+  },
+  {
+   "query": "agents_only=1\u0026roots=1",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 11,
+     "m2": 5,
+     "mω": 10
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 6,
+     "g1": 9,
+     "g2": 8,
+     "g3": 6
+    },
+    "just_finished": 3,
+    "machine": {
+     "m1": 11,
+     "m2": 8,
+     "mω": 10
+    },
+    "pane_source": {
+     "desktop": 7,
+     "feishu": 7,
+     "terminal": 4,
+     "unknown": 4
+    },
+    "project": {
+     "": 9,
+     "/srv/one": 13,
+     "/srv/two": 7
+    },
+    "state": {
+     "idle": 5,
+     "needs_you": 8,
+     "offline": 3,
+     "unknown": 3,
+     "unread": 4,
+     "working": 6
+    },
+    "supervisors": 4,
+    "todo": {
+     "": 22,
+     "todo_a": 3,
+     "todo_b": 4
+    },
+    "total": 29
+   }
+  },
+  {
+   "query": "include_hidden=1",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s47\"]",
+    "[\"m1\",\"s45\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m2\",\"s43\"]",
+    "[\"m2\",\"s40\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"mω\",\"s38\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m1\",\"s24\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s23\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"mω\",\"s17\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"m2\",\"s10\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"mω\",\"s05\"]",
+    "[\"m1\",\"s03\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 4,
+    "background_waiting_working": 4,
+    "group": {
+     "": 12,
+     "g1": 12,
+     "g2": 12,
+     "g3": 12
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 16,
+     "m2": 16,
+     "mω": 16
+    },
+    "pane_source": {
+     "desktop": 10,
+     "feishu": 10,
+     "terminal": 10,
+     "unknown": 9
+    },
+    "project": {
+     "": 15,
+     "/srv/one": 18,
+     "/srv/two": 15
+    },
+    "state": {
+     "idle": 8,
+     "needs_you": 8,
+     "offline": 8,
+     "unknown": 8,
+     "unread": 8,
+     "working": 8
+    },
+    "supervisors": 5,
+    "todo": {
+     "": 38,
+     "todo_a": 5,
+     "todo_b": 5
+    },
+    "total": 48
+   }
+  },
+  {
+   "query": "state=needs_you",
+   "rows": [
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "": 4,
+     "g1": 3
+    },
+    "machine": {
+     "m1": 7
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 2,
+     "terminal": 2,
+     "unknown": 1
+    },
+    "project": {
+     "": 2,
+     "/srv/one": 3,
+     "/srv/two": 2
+    },
+    "state": {
+     "needs_you": 7
+    },
+    "todo": {
+     "": 5,
+     "todo_a": 2
+    },
+    "total": 7
+   }
+  },
+  {
+   "query": "state=needs_you\u0026roots=1",
+   "rows": [
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 5,
+     "m2": 1,
+     "mω": 2
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 3,
+     "g1": 7
+    },
+    "machine": {
+     "m1": 6,
+     "m2": 2,
+     "mω": 2
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 1,
+     "terminal": 3,
+     "unknown": 2
+    },
+    "project": {
+     "": 2,
+     "/srv/one": 5,
+     "/srv/two": 3
+    },
+    "state": {
+     "needs_you": 10
+    },
+    "todo": {
+     "": 9,
+     "todo_a": 1
+    },
+    "total": 10
+   }
+  },
+  {
+   "query": "state=working\u0026roots=1",
+   "rows": [
+    "[\"m2\",\"s37\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 1,
+     "m2": 6,
+     "mω": 2
+    },
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "g2": 4,
+     "g3": 5
+    },
+    "machine": {
+     "m1": 1,
+     "m2": 6,
+     "mω": 2
+    },
+    "pane_source": {
+     "desktop": 3,
+     "feishu": 2,
+     "terminal": 2,
+     "unknown": 1
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 5,
+     "/srv/two": 1
+    },
+    "state": {
+     "working": 9
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 7,
+     "todo_b": 2
+    },
+    "total": 9
+   }
+  },
+  {
+   "query": "agents_only=1\u0026roots=1\u0026state=needs_you",
+   "rows": [
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 5,
+     "m2": 1,
+     "mω": 2
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 2,
+     "g1": 6
+    },
+    "machine": {
+     "m1": 5,
+     "m2": 1,
+     "mω": 2
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 1,
+     "terminal": 2,
+     "unknown": 2
+    },
+    "project": {
+     "": 2,
+     "/srv/one": 5,
+     "/srv/two": 1
+    },
+    "state": {
+     "needs_you": 8
+    },
+    "todo": {
+     "": 7,
+     "todo_a": 1
+    },
+    "total": 8
+   }
+  },
+  {
+   "query": "agents_only=1\u0026roots=1\u0026state=idle\u0026just_finished=1",
+   "rows": [
+    "[\"m1\",\"s33\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"m1\",\"s09\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 3
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "g2": 3
+    },
+    "just_finished": 3,
+    "machine": {
+     "m1": 3
+    },
+    "pane_source": {
+     "feishu": 1,
+     "unknown": 1
+    },
+    "project": {
+     "": 1,
+     "/srv/one": 1,
+     "/srv/two": 1
+    },
+    "state": {
+     "idle": 3
+    },
+    "todo": {
+     "": 2,
+     "todo_b": 1
+    },
+    "total": 3
+   }
+  },
+  {
+   "query": "state=idle\u0026just_finished=0",
+   "rows": [
+    "[\"m1\",\"s39\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"m1\",\"s03\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "g3": 4
+    },
+    "machine": {
+     "m1": 4
+    },
+    "pane_source": {
+     "desktop": 1,
+     "terminal": 1,
+     "unknown": 1
+    },
+    "project": {
+     "": 1,
+     "/srv/one": 1,
+     "/srv/two": 2
+    },
+    "state": {
+     "idle": 4
+    },
+    "todo": {
+     "": 4
+    },
+    "total": 4
+   }
+  },
+  {
+   "query": "roots=1\u0026just_finished=1",
+   "rows": [
+    "[\"m1\",\"s33\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"m1\",\"s09\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 3
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "g2": 3
+    },
+    "just_finished": 3,
+    "machine": {
+     "m1": 3
+    },
+    "pane_source": {
+     "feishu": 1,
+     "unknown": 1
+    },
+    "project": {
+     "": 1,
+     "/srv/one": 1,
+     "/srv/two": 1
+    },
+    "state": {
+     "idle": 3
+    },
+    "todo": {
+     "": 2,
+     "todo_b": 1
+    },
+    "total": 3
+   }
+  },
+  {
+   "query": "state=working\u0026waiting=1",
+   "rows": [
+    "[\"m2\",\"s31\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s07\"]"
+   ],
+   "counts": {
+    "background_waiting": 3,
+    "background_waiting_working": 3,
+    "group": {
+     "g3": 3
+    },
+    "machine": {
+     "m2": 3
+    },
+    "pane_source": {
+     "desktop": 1,
+     "feishu": 1
+    },
+    "project": {
+     "": 1,
+     "/srv/one": 1,
+     "/srv/two": 1
+    },
+    "state": {
+     "working": 3
+    },
+    "todo": {
+     "": 2,
+     "todo_b": 1
+    },
+    "total": 3
+   }
+  },
+  {
+   "query": "state=working\u0026waiting=0\u0026roots=1",
+   "rows": [
+    "[\"m2\",\"s37\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 1,
+     "m2": 5,
+     "mω": 2
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "g2": 4,
+     "g3": 4
+    },
+    "machine": {
+     "m1": 1,
+     "m2": 5,
+     "mω": 2
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 2,
+     "terminal": 2,
+     "unknown": 1
+    },
+    "project": {
+     "": 2,
+     "/srv/one": 5,
+     "/srv/two": 1
+    },
+    "state": {
+     "working": 8
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 6,
+     "todo_b": 2
+    },
+    "total": 8
+   }
+  },
+  {
+   "query": "waiting=1\u0026roots=1",
+   "rows": [
+    "[\"m2\",\"s07\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m2": 1
+    },
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "g3": 1
+    },
+    "machine": {
+     "m2": 1
+    },
+    "pane_source": {
+     "desktop": 1
+    },
+    "project": {
+     "": 1
+    },
+    "state": {
+     "working": 1
+    },
+    "todo": {
+     "": 1
+    },
+    "total": 1
+   }
+  },
+  {
+   "query": "machine_id=m1",
+   "rows": [
+    "[\"m1\",\"s45\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m1\",\"s03\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "": 4,
+     "g1": 3,
+     "g2": 4,
+     "g3": 4
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 15
+    },
+    "pane_source": {
+     "desktop": 3,
+     "feishu": 3,
+     "terminal": 4,
+     "unknown": 3
+    },
+    "project": {
+     "": 4,
+     "/srv/one": 6,
+     "/srv/two": 5
+    },
+    "state": {
+     "idle": 8,
+     "needs_you": 7
+    },
+    "todo": {
+     "": 12,
+     "todo_a": 2,
+     "todo_b": 1
+    },
+    "total": 15
+   }
+  },
+  {
+   "query": "machine_id=m2\u0026roots=1\u0026agents_only=1",
+   "rows": [
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m2": 5
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 2,
+     "g1": 2,
+     "g2": 3,
+     "g3": 1
+    },
+    "machine": {
+     "m2": 8
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 2,
+     "terminal": 1,
+     "unknown": 1
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 4,
+     "/srv/two": 1
+    },
+    "state": {
+     "needs_you": 1,
+     "offline": 3,
+     "working": 4
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 6,
+     "todo_a": 1,
+     "todo_b": 1
+    },
+    "total": 8
+   }
+  },
+  {
+   "query": "project=%2Fsrv%2Fone\u0026roots=1",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s47\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 5,
+     "m2": 4,
+     "mω": 5
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 3,
+     "g1": 4,
+     "g2": 4,
+     "g3": 4
+    },
+    "just_finished": 1,
+    "machine": {
+     "m1": 5,
+     "m2": 5,
+     "mω": 5
+    },
+    "pane_source": {
+     "desktop": 4,
+     "feishu": 4,
+     "terminal": 2,
+     "unknown": 2
+    },
+    "project": {
+     "/srv/one": 15
+    },
+    "state": {
+     "idle": 1,
+     "needs_you": 5,
+     "offline": 1,
+     "unknown": 2,
+     "unread": 1,
+     "working": 5
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 11,
+     "todo_a": 2,
+     "todo_b": 2
+    },
+    "total": 15
+   }
+  },
+  {
+   "query": "group=g2",
+   "rows": [
+    "[\"m1\",\"s45\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s17\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "g2": 11
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 4,
+     "m2": 4,
+     "mω": 3
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 3,
+     "terminal": 2,
+     "unknown": 2
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 5,
+     "/srv/two": 3
+    },
+    "state": {
+     "idle": 4,
+     "unknown": 3,
+     "working": 4
+    },
+    "supervisors": 1,
+    "todo": {
+     "": 8,
+     "todo_b": 3
+    },
+    "total": 11
+   }
+  },
+  {
+   "query": "source=claude",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m2\",\"s40\"]",
+    "[\"mω\",\"s38\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s10\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "": 12,
+     "g1": 11
+    },
+    "machine": {
+     "m1": 7,
+     "m2": 8,
+     "mω": 8
+    },
+    "pane_source": {
+     "desktop": 5,
+     "feishu": 5,
+     "terminal": 5,
+     "unknown": 4
+    },
+    "project": {
+     "": 7,
+     "/srv/one": 9,
+     "/srv/two": 7
+    },
+    "state": {
+     "needs_you": 7,
+     "offline": 8,
+     "unread": 8
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 18,
+     "todo_a": 5
+    },
+    "total": 23
+   }
+  },
+  {
+   "query": "provider=agy\u0026roots=1",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"mω\",\"s02\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "mω": 12
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 3,
+     "g1": 4,
+     "g2": 2,
+     "g3": 3
+    },
+    "machine": {
+     "mω": 12
+    },
+    "pane_source": {
+     "desktop": 3,
+     "feishu": 3,
+     "terminal": 2,
+     "unknown": 1
+    },
+    "project": {
+     "": 4,
+     "/srv/one": 5,
+     "/srv/two": 3
+    },
+    "state": {
+     "needs_you": 2,
+     "unknown": 3,
+     "unread": 5,
+     "working": 2
+    },
+    "supervisors": 2,
+    "todo": {
+     "": 9,
+     "todo_a": 1,
+     "todo_b": 2
+    },
+    "total": 12
+   }
+  },
+  {
+   "query": "pane_source=feishu",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "": 3,
+     "g1": 2,
+     "g2": 3,
+     "g3": 2
+    },
+    "just_finished": 1,
+    "machine": {
+     "m1": 3,
+     "m2": 4,
+     "mω": 3
+    },
+    "pane_source": {
+     "feishu": 10
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 4,
+     "/srv/two": 3
+    },
+    "state": {
+     "idle": 1,
+     "needs_you": 2,
+     "offline": 2,
+     "unknown": 2,
+     "unread": 1,
+     "working": 2
+    },
+    "supervisors": 1,
+    "todo": {
+     "todo_a": 5,
+     "todo_b": 5
+    },
+    "total": 10
+   }
+  },
+  {
+   "query": "exclude_pane_source=feishu\u0026roots=1\u0026agents_only=1",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 9,
+     "m2": 4,
+     "mω": 7
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 5,
+     "g1": 7,
+     "g2": 5,
+     "g3": 5
+    },
+    "just_finished": 2,
+    "machine": {
+     "m1": 9,
+     "m2": 6,
+     "mω": 7
+    },
+    "pane_source": {
+     "desktop": 7,
+     "terminal": 4,
+     "unknown": 4
+    },
+    "project": {
+     "": 7,
+     "/srv/one": 10,
+     "/srv/two": 5
+    },
+    "state": {
+     "idle": 4,
+     "needs_you": 7,
+     "offline": 2,
+     "unknown": 2,
+     "unread": 3,
+     "working": 4
+    },
+    "supervisors": 3,
+    "todo": {
+     "": 22
+    },
+    "total": 22
+   }
+  },
+  {
+   "query": "todo=todo_a",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m1\",\"s06\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "": 3,
+     "g1": 2
+    },
+    "machine": {
+     "m1": 2,
+     "m2": 2,
+     "mω": 1
+    },
+    "pane_source": {
+     "feishu": 5
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 2
+    },
+    "state": {
+     "needs_you": 2,
+     "offline": 2,
+     "unread": 1
+    },
+    "supervisors": 1,
+    "todo": {
+     "todo_a": 5
+    },
+    "total": 5
+   }
+  },
+  {
+   "query": "todo=none\u0026roots=1\u0026agents_only=1",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"mω\",\"s02\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 9,
+     "m2": 5,
+     "mω": 9
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 6,
+     "g1": 7,
+     "g2": 6,
+     "g3": 6
+    },
+    "just_finished": 2,
+    "machine": {
+     "m1": 9,
+     "m2": 7,
+     "mω": 9
+    },
+    "pane_source": {
+     "desktop": 8,
+     "terminal": 5,
+     "unknown": 5
+    },
+    "project": {
+     "": 8,
+     "/srv/one": 11,
+     "/srv/two": 6
+    },
+    "state": {
+     "idle": 4,
+     "needs_you": 7,
+     "offline": 2,
+     "unknown": 2,
+     "unread": 4,
+     "working": 6
+    },
+    "supervisors": 3,
+    "todo": {
+     "": 25
+    },
+    "total": 25
+   }
+  },
+  {
+   "query": "supervisor=1\u0026agents_only=1\u0026roots=1",
+   "rows": [
+    "[\"m2\",\"s46\"]",
+    "[\"mω\",\"s35\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"mω\",\"s02\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m2": 1,
+     "mω": 2
+    },
+    "background_waiting_working": 0,
+    "group": {
+     "": 2,
+     "g2": 1,
+     "g3": 1
+    },
+    "machine": {
+     "m2": 2,
+     "mω": 2
+    },
+    "pane_source": {
+     "desktop": 1,
+     "feishu": 1,
+     "terminal": 1,
+     "unknown": 1
+    },
+    "project": {
+     "": 1,
+     "/srv/one": 2,
+     "/srv/two": 1
+    },
+    "state": {
+     "offline": 1,
+     "unread": 1,
+     "working": 2
+    },
+    "supervisors": 4,
+    "todo": {
+     "": 3,
+     "todo_a": 1
+    },
+    "total": 4
+   }
+  },
+  {
+   "query": "supervisor=0",
+   "rows": [
+    "[\"mω\",\"s47\"]",
+    "[\"m1\",\"s45\"]",
+    "[\"mω\",\"s44\"]",
+    "[\"m1\",\"s42\"]",
+    "[\"m2\",\"s40\"]",
+    "[\"mω\",\"s41\"]",
+    "[\"m1\",\"s39\"]",
+    "[\"mω\",\"s38\"]",
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m1\",\"s30\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"m2\",\"s28\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m2\",\"s22\"]",
+    "[\"mω\",\"s23\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"mω\",\"s17\"]",
+    "[\"m1\",\"s15\"]",
+    "[\"mω\",\"s14\"]",
+    "[\"m1\",\"s12\"]",
+    "[\"m2\",\"s10\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m1\",\"s06\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m2\",\"s04\"]",
+    "[\"m1\",\"s03\"]",
+    "[\"m1\",\"s00\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 3,
+    "background_waiting_working": 3,
+    "group": {
+     "": 10,
+     "g1": 11,
+     "g2": 10,
+     "g3": 10
+    },
+    "just_finished": 4,
+    "machine": {
+     "m1": 15,
+     "m2": 13,
+     "mω": 13
+    },
+    "pane_source": {
+     "desktop": 9,
+     "feishu": 9,
+     "terminal": 8,
+     "unknown": 7
+    },
+    "project": {
+     "": 12,
+     "/srv/one": 16,
+     "/srv/two": 13
+    },
+    "state": {
+     "idle": 8,
+     "needs_you": 7,
+     "offline": 7,
+     "unknown": 6,
+     "unread": 7,
+     "working": 6
+    },
+    "todo": {
+     "": 32,
+     "todo_a": 4,
+     "todo_b": 5
+    },
+    "total": 41
+   }
+  },
+  {
+   "query": "agents_only=1\u0026todo=todo_b",
+   "rows": [
+    "[\"mω\",\"s41\"]",
+    "[\"m2\",\"s31\"]",
+    "[\"m1\",\"s21\"]",
+    "[\"mω\",\"s11\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "g2": 3,
+     "g3": 2
+    },
+    "just_finished": 1,
+    "machine": {
+     "m1": 1,
+     "m2": 2,
+     "mω": 2
+    },
+    "pane_source": {
+     "feishu": 5
+    },
+    "project": {
+     "/srv/one": 2,
+     "/srv/two": 3
+    },
+    "state": {
+     "idle": 1,
+     "unknown": 2,
+     "working": 2
+    },
+    "todo": {
+     "todo_b": 5
+    },
+    "total": 5
+   }
+  },
+  {
+   "query": "parent_session_id=s00\u0026machine_id=m1",
+   "rows": [
+    "[\"m1\",\"s03\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "g3": 1
+    },
+    "machine": {
+     "m1": 1
+    },
+    "pane_source": {
+     "unknown": 1
+    },
+    "project": {
+     "/srv/two": 1
+    },
+    "state": {
+     "idle": 1
+    },
+    "todo": {
+     "": 1
+    },
+    "total": 1
+   }
+  },
+  {
+   "query": "parent_session_id=s07\u0026machine_id=m2\u0026agents_only=1",
+   "rows": [
+    "[\"m2\",\"s10\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "": 1
+    },
+    "machine": {
+     "m2": 1
+    },
+    "pane_source": {
+     "terminal": 1
+    },
+    "project": {
+     "/srv/one": 1
+    },
+    "state": {
+     "offline": 1
+    },
+    "todo": {
+     "": 1
+    },
+    "total": 1
+   }
+  },
+  {
+   "query": "roots=1\u0026place=%5B%22m1%22%2C%22%2Fsrv%2Fone%22%5D\u0026place=%5B%22m2%22%2C%22%22%5D",
+   "rows": [
+    "[\"m1\",\"s36\"]",
+    "[\"m2\",\"s34\"]",
+    "[\"m1\",\"s27\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"m1\",\"s18\"]",
+    "[\"m2\",\"s16\"]",
+    "[\"m1\",\"s09\"]",
+    "[\"m2\",\"s07\"]",
+    "[\"m1\",\"s00\"]"
+   ],
+   "counts": {
+    "active_agents_by_machine": {
+     "m1": 5,
+     "m2": 2
+    },
+    "background_waiting": 1,
+    "background_waiting_working": 1,
+    "group": {
+     "": 2,
+     "g1": 3,
+     "g2": 2,
+     "g3": 2
+    },
+    "just_finished": 1,
+    "machine": {
+     "m1": 5,
+     "m2": 4
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 2,
+     "terminal": 2,
+     "unknown": 1
+    },
+    "project": {
+     "": 4,
+     "/srv/one": 5
+    },
+    "state": {
+     "idle": 1,
+     "needs_you": 3,
+     "offline": 2,
+     "working": 3
+    },
+    "todo": {
+     "": 7,
+     "todo_a": 2
+    },
+    "total": 9
+   }
+  },
+  {
+   "query": "space=%5B%22m%CF%89%22%2C%22g1%22%5D\u0026space=%5B%22m2%22%2C%22g2%22%5D",
+   "rows": [
+    "[\"mω\",\"s44\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"mω\",\"s32\"]",
+    "[\"m2\",\"s25\"]",
+    "[\"mω\",\"s20\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"mω\",\"s08\"]",
+    "[\"m2\",\"s01\"]"
+   ],
+   "counts": {
+    "background_waiting_working": 0,
+    "group": {
+     "g1": 4,
+     "g2": 4
+    },
+    "machine": {
+     "m2": 4,
+     "mω": 4
+    },
+    "pane_source": {
+     "desktop": 2,
+     "feishu": 1,
+     "terminal": 2,
+     "unknown": 2
+    },
+    "project": {
+     "": 3,
+     "/srv/one": 3,
+     "/srv/two": 2
+    },
+    "state": {
+     "unread": 4,
+     "working": 4
+    },
+    "supervisors": 1,
+    "todo": {
+     "": 7,
+     "todo_b": 1
+    },
+    "total": 8
+   }
+  }
+ ],
+ "rows": [
+  {
+   "machine_id": "m1",
+   "session_id": "s00",
+   "updated_at": "2030-01-02T03:04:05Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g1",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "terminal"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s01",
+   "updated_at": "2030-01-02T03:04:05Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g2",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "feishu",
+    "todo": "todo_b"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s02",
+   "updated_at": "2030-01-02T03:05:05.000001Z",
+   "f": {
+    "project": "/srv/one",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "desktop",
+    "supervisor": true
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s03",
+   "updated_at": "2030-01-02T03:05:05.000001Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g3",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "unknown",
+    "root": "s00",
+    "roots_state": "working"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s04",
+   "updated_at": "2030-01-02T03:06:05.000002Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g1",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "roots_state": "needs_you",
+    "assistant": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s05",
+   "updated_at": "2030-01-02T03:06:05.000002Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g2",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "terminal",
+    "hidden": true
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s06",
+   "updated_at": "2030-01-02T03:07:05.000003Z",
+   "f": {
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "feishu",
+    "todo": "todo_a",
+    "child_only": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s07",
+   "updated_at": "2030-01-02T03:07:05.000003Z",
+   "f": {
+    "group": "g3",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "desktop",
+    "waiting": true,
+    "roots_waiting": true,
+    "private": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s08",
+   "updated_at": "2030-01-02T03:08:05.000004Z",
+   "f": {
+    "group": "g1",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "unknown"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s09",
+   "updated_at": "2030-01-02T03:08:05.000004Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g2",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "just_finished": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s10",
+   "updated_at": "2030-01-02T03:09:05.000005Z",
+   "f": {
+    "project": "/srv/one",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "terminal",
+    "root": "s07"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s11",
+   "updated_at": "2030-01-02T03:09:05.000005Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g3",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "feishu",
+    "todo": "todo_b",
+    "roots_state": "working"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s12",
+   "updated_at": "2030-01-02T03:10:05.000006Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g1",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "desktop"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s13",
+   "updated_at": "2030-01-02T03:10:05.000006Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g2",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "unknown",
+    "supervisor": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s14",
+   "updated_at": "2030-01-02T03:11:05.000007Z",
+   "f": {
+    "project": "/srv/two",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s15",
+   "updated_at": "2030-01-02T03:11:05.000007Z",
+   "f": {
+    "group": "g3",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "terminal"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s16",
+   "updated_at": "2030-01-02T03:12:05.000008Z",
+   "f": {
+    "group": "g1",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "feishu",
+    "todo": "todo_a"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s17",
+   "updated_at": "2030-01-02T03:12:05.000008Z",
+   "f": {
+    "group": "g2",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "desktop",
+    "root": "s14",
+    "assistant": true
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s18",
+   "updated_at": "2030-01-02T03:13:05.000009Z",
+   "f": {
+    "project": "/srv/one",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "unknown"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s19",
+   "updated_at": "2030-01-02T03:13:05.000009Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g3",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "waiting": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s20",
+   "updated_at": "2030-01-02T03:14:05.00001Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g1",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "terminal",
+    "roots_state": "needs_you"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s21",
+   "updated_at": "2030-01-02T03:14:05.00001Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g2",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "feishu",
+    "todo": "todo_b",
+    "just_finished": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s22",
+   "updated_at": "2030-01-02T03:15:05.000011Z",
+   "f": {
+    "project": "/srv/two",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "desktop"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s23",
+   "updated_at": "2030-01-02T03:15:05.000011Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g3",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "unknown",
+    "child_only": true
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s24",
+   "updated_at": "2030-01-02T03:16:05.000012Z",
+   "f": {
+    "group": "g1",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "root": "s21",
+    "hidden": true,
+    "supervisor": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s25",
+   "updated_at": "2030-01-02T03:16:05.000012Z",
+   "f": {
+    "group": "g2",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "terminal"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s26",
+   "updated_at": "2030-01-02T03:17:05.000013Z",
+   "f": {
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "feishu",
+    "todo": "todo_a"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s27",
+   "updated_at": "2030-01-02T03:17:05.000013Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g3",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "desktop",
+    "roots_state": "working"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s28",
+   "updated_at": "2030-01-02T03:18:05.000014Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g1",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "unknown",
+    "roots_state": "needs_you"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s29",
+   "updated_at": "2030-01-02T03:18:05.000014Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g2",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s30",
+   "updated_at": "2030-01-02T03:19:05.000015Z",
+   "f": {
+    "project": "/srv/two",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "terminal",
+    "private": true,
+    "assistant": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s31",
+   "updated_at": "2030-01-02T03:19:05.000015Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g3",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "feishu",
+    "todo": "todo_b",
+    "root": "s28",
+    "waiting": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s32",
+   "updated_at": "2030-01-02T03:20:05.000016Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g1",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "desktop"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s33",
+   "updated_at": "2030-01-02T03:20:05.000016Z",
+   "f": {
+    "group": "g2",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "unknown",
+    "just_finished": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s34",
+   "updated_at": "2030-01-02T03:21:05.000017Z",
+   "f": {
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s35",
+   "updated_at": "2030-01-02T03:21:05.000017Z",
+   "f": {
+    "group": "g3",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "terminal",
+    "roots_state": "working",
+    "supervisor": true
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s36",
+   "updated_at": "2030-01-02T03:22:05.000018Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g1",
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "feishu",
+    "todo": "todo_a"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s37",
+   "updated_at": "2030-01-02T03:22:05.000018Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g2",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "desktop"
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s38",
+   "updated_at": "2030-01-02T03:23:05.000019Z",
+   "f": {
+    "project": "/srv/one",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "pane": "unknown",
+    "root": "s35"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s39",
+   "updated_at": "2030-01-02T03:23:05.000019Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g3",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s40",
+   "updated_at": "2030-01-02T03:24:05.00002Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g1",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "terminal",
+    "child_only": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s41",
+   "updated_at": "2030-01-02T03:24:05.00002Z",
+   "f": {
+    "project": "/srv/two",
+    "group": "g2",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "feishu",
+    "todo": "todo_b"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s42",
+   "updated_at": "2030-01-02T03:25:05.000021Z",
+   "f": {
+    "state": "needs_you",
+    "source": "claude",
+    "provider": "claude",
+    "pane": "desktop"
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s43",
+   "updated_at": "2030-01-02T03:25:05.000021Z",
+   "f": {
+    "group": "g3",
+    "state": "working",
+    "source": "codex_app_server",
+    "provider": "codex",
+    "pane": "unknown",
+    "waiting": true,
+    "hidden": true,
+    "assistant": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s44",
+   "updated_at": "2030-01-02T03:26:05.000022Z",
+   "f": {
+    "group": "g1",
+    "state": "unread",
+    "source": "claude",
+    "provider": "agy",
+    "roots_state": "needs_you"
+   }
+  },
+  {
+   "machine_id": "m1",
+   "session_id": "s45",
+   "updated_at": "2030-01-02T03:26:05.000022Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g2",
+    "state": "idle",
+    "source": "codex_app_server",
+    "provider": "claude",
+    "pane": "terminal",
+    "root": "s42",
+    "just_finished": true
+   }
+  },
+  {
+   "machine_id": "m2",
+   "session_id": "s46",
+   "updated_at": "2030-01-02T03:27:05.000023Z",
+   "f": {
+    "project": "/srv/one",
+    "state": "offline",
+    "source": "claude",
+    "provider": "codex",
+    "pane": "feishu",
+    "todo": "todo_a",
+    "supervisor": true
+   }
+  },
+  {
+   "machine_id": "mω",
+   "session_id": "s47",
+   "updated_at": "2030-01-02T03:27:05.000023Z",
+   "f": {
+    "project": "/srv/one",
+    "group": "g3",
+    "state": "unknown",
+    "source": "codex_app_server",
+    "provider": "agy",
+    "pane": "desktop"
+   }
+  }
+ ]
+}

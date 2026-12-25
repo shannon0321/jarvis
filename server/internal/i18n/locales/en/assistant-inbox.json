@@ -1,0 +1,7 @@
+{
+  "by_rules": "By rules",
+  "muted": "Muted: {name}",
+  "source_lark": "Lark",
+  "source_mail": "Mail",
+  "by_policy": "Your rule: {name}"
+}

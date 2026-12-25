@@ -1,0 +1,10 @@
+<persona-envelope>{"v":1,"id":"env_5ab919dcf5fbce532265cd55c62224f1","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_example1"],"args":{"count":"1"}}</persona-envelope>
+📋 Supervision: 1 of the tasks you handed out need you
+(This is a supervision message from Persona, not a message from the user.)
+<persona-supervision level="triage" />
+
+1. Task “Fix the export” (todo_example1, signal=delivery_update, link https://persona.example.com/todos/todo_example1): (Pull or merge request https://code.example.com/team/repo/pull/9, delivered by this accepted to-do, now reports: open; review approved.)
+   Acceptance criteria: not recorded
+
+How to handle this signal:
+- `delivery_update`: a pull or merge request an accepted to-do delivered changed. Act only when it needs you: changes requested, failing checks, or something to do after the merge. Persona keeps watching it until it is merged or closed.

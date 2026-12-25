@@ -1,0 +1,7 @@
+All 2 part_of child to-dos are now done.
+   Completed children:
+   - "Implement API" (todo_child_1; PRs: https://github.com/example/app/pull/101)
+   - "Add UI tests" (todo_child_2; PRs: https://github.com/example/app/pull/102)
+   Parent notes:
+   Track API + UI rollout
+   Check the parent's own criteria. Accept supervised work with task_review and evidence for each criterion, or finish an unsupervised grouping item with todo_update state done. Summarize the result for the owner. Plan any missing work.

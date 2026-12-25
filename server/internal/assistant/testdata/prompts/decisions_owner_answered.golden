@@ -1,0 +1,3 @@
+<persona-decision-resumed />
+decision=odc_0123456789ab answer=Yes, Friday note=after the 4pm freeze
+The owner answered "Ship on Friday?"; it is kept as a decision of todo_1. Act on it now; don't ask again.

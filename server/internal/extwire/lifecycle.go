@@ -1,0 +1,16 @@
+package extwire
+
+import "github.com/shannon0321/jarvis/sdk/go/wire"
+
+func LifecycleHookPlane(event string) string {
+	switch event {
+	case wire.LifecycleHookEventSessionStart, wire.LifecycleHookEventUserInputSubmit, wire.LifecycleHookEventTurnStart,
+		wire.LifecycleHookEventPreToolCall, wire.LifecycleHookEventPostToolCall, wire.LifecycleHookEventInteractionRequested,
+		wire.LifecycleHookEventTurnEnd, wire.LifecycleHookEventSessionIdle:
+		return wire.LifecycleHookPlaneNode
+	case wire.LifecycleHookEventTaskPlanned, wire.LifecycleHookEventTaskSignalRaised, wire.LifecycleHookEventTaskReviewed,
+		wire.LifecycleHookEventOwnerEscalated:
+		return wire.LifecycleHookPlaneManager
+	}
+	return ""
+}

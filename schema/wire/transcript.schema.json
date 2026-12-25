@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "transcript.schema.json",
+  "title": "Transcript history",
+  "description": "HTTP history pages, socket item updates and live turn events sent by the hub.",
+  "x-out": {
+    "ts": "web/src/lib/transcript-wire.ts"
+  },
+  "$defs": {
+    "TranscriptPayloadWire": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "full_size": { "type": "integer" },
+        "stored": { "$ref": "core.schema.json#/$defs/StoredItemWire" },
+        "source_fingerprint": { "type": "string" }
+      }
+    },
+    "TranscriptWireItems": {
+      "description": "Transcript rows are decoded by the existing item reader. A nil Go slice can arrive as null.",
+      "x-untagged": true,
+      "x-json-value": true,
+      "oneOf": [
+        { "type": "array", "items": { "$ref": "core.schema.json#/$defs/ItemWire" } },
+        { "type": "null" }
+      ]
+    },
+    "ItemsPageWire": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "$ref": "#/$defs/TranscriptWireItems" },
+        "history": { "type": "string", "description": "Revision of the source transcript. Older sources may omit it." },
+        "from_seq": { "type": "integer" },
+        "to_seq": { "type": "integer" },
+        "has_more": { "type": "boolean", "description": "Older items remain before this page." },
+        "more_after": { "type": "boolean", "description": "More items remain in an after_seq read." },
+        "more": { "type": "boolean", "description": "More items remain inside the requested range." },
+        "folded_range": { "type": "boolean", "description": "The source applied folding within the requested range." },
+        "partial": { "type": "boolean", "description": "Position coverage or freshness is uncertain. A referenced or clipped payload alone never sets partial." },
+        "strict_read": { "type": "boolean", "description": "The source honored the strict read requested by the client." }
+      }
+    },
+    "ItemsEventWire": {
+      "type": "object",
+      "required": ["type", "machine_id", "session_id", "items"],
+      "properties": {
+        "type": { "const": "items" },
+        "machine_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "items": { "$ref": "#/$defs/TranscriptWireItems" },
+        "history": { "type": "string" },
+        "from_seq": { "type": "integer" },
+        "to_seq": { "type": "integer" },
+        "backlog": { "type": "boolean" },
+        "has_more": { "type": "boolean", "description": "On a replay from the end, older items remain." },
+        "more_after": { "type": "boolean", "description": "Catch-up reached its batch limit and the client can read more." },
+        "partial": { "type": "boolean", "description": "Position coverage or freshness is uncertain, independent of payload completeness." },
+        "item_cursor": { "type": "string", "description": "Opaque resume cursor for item upserts." },
+        "item_reset": { "type": "boolean", "description": "The cursor expired and the client needs a fresh page from the end." }
+      }
+    },
+    "SessionTextPatch": {
+      "type": "object",
+      "required": ["type", "machine_id", "session_id", "offset", "text"],
+      "properties": {
+        "type": { "const": "text_patch" },
+        "machine_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "offset": { "type": "integer", "description": "UTF-8 byte offset. Zero starts a new observation." },
+        "text": { "type": "string" },
+        "more": { "type": "boolean", "description": "Another fragment belongs to this observation." },
+        "phase": { "type": "string", "description": "Thinking is tagged; absent or unknown phases use the answer stream." },
+        "turn": { "type": "integer", "description": "Native turn sequence when known." },
+        "rev": { "type": "integer", "description": "Revision within the native turn when known." },
+        "native_input_id": { "type": "string" },
+        "client_msg_id": { "type": "string" },
+        "input_seq": { "type": "integer", "description": "Logical input position across native turns." }
+      }
+    },
+    "SessionTextDeltaWire": {
+      "description": "Full-text observation for a client without the patch feature.",
+      "type": "object",
+      "required": ["type", "machine_id", "session_id", "text"],
+      "properties": {
+        "type": { "const": "delta" },
+        "machine_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "text": { "type": "string" },
+        "phase": { "type": "string" }
+      }
+    },
+    "TurnBoundaryEventType": {
+      "type": "string",
+      "enum": ["turn.started", "turn.ended"]
+    },
+    "TurnBoundaryWire": {
+      "type": "object",
+      "required": ["type", "machine_id", "session_id", "turn"],
+      "properties": {
+        "type": { "$ref": "#/$defs/TurnBoundaryEventType" },
+        "machine_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "turn": { "type": "integer", "description": "Native turn sequence." },
+        "input_seq": { "type": "integer", "description": "Logical input position when known." },
+        "client_msg_id": { "type": "string" }
+      }
+    },
+    "ItemFragment": {
+      "type": "object",
+      "required": ["digest", "index", "total", "data"],
+      "properties": {
+        "digest": { "type": "string" },
+        "index": { "type": "integer" },
+        "total": { "type": "integer" },
+        "data": { "type": "string", "description": "Base64 encoded bytes of the JSON payload." }
+      }
+    },
+    "ItemPageFragment": {
+      "type": "object",
+      "required": ["item_fragment"],
+      "properties": {
+        "item_fragment": { "$ref": "#/$defs/ItemFragment" }
+      }
+    }
+  }
+}

@@ -1,0 +1,495 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
+	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/connector"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/readview"
+)
+
+func (s *Service) toolRegistry(shared, assistantOnly []proto.Tool) toolreg.Registry {
+	return newToolRegistry(shared, assistantOnly, s.bindTool, s.invokeExtension)
+}
+
+func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolManifest) toolreg.Handler, invoke toolreg.Handler) toolreg.Registry {
+	return toolreg.New(slices.Concat(
+		[]toolreg.ToolProvider{toolreg.Extensions(shared, "extension:shared", invoke)}, toolreg.BuiltinProviders(bind),
+		[]toolreg.ToolProvider{toolreg.Extensions(assistantOnly, "extension:assistant", invoke)},
+	)...)
+}
+
+func (s *Service) extensionCatalog(ctx context.Context, assistant bool) (shared, assistantOnly []proto.Tool) {
+	if s.ext != nil {
+		return s.ext.AgentTools(i18n.With(ctx, s.lang(ctx)), assistant)
+	}
+	return nil, nil
+}
+
+func (s *Service) mcpTools(ctx context.Context, assistant bool) []proto.Tool {
+	role := sessioncap.Worker
+	if assistant {
+		role = sessioncap.Assistant
+	}
+	return s.toolRegistry(s.extensionCatalog(ctx, assistant)).Catalog(
+		toolreg.Session{Policy: sessioncap.Builtin(role, nil), Knowledge: s.knowledge.Mounted()}, withoutA2A)
+}
+
+func (s *Service) toolSession(ctx context.Context, machine, session string, assistant, guestHint bool) (toolreg.ModelSession, error) {
+	allowed, guest, err := s.guestOf(ctx, machine, session)
+	if err != nil {
+		return toolreg.ModelSession{}, err
+	}
+	role, work := sessioncap.Worker, s.isWorkMachine(machine)
+	main := false
+	if assistant && !work {
+		main = s.fromMainConversation(ctx, ToolCall{MachineID: machine, SessionID: session})
+	}
+	switch {
+	case guest:
+		role = sessioncap.Guest
+	case guestHint:
+		role = ""
+	case main:
+		// A stale to-do link cannot turn the configured Main into a task leader.
+		role = sessioncap.Main
+	case s.isLeaderSession(machine, session) || supervision.PreparedCatalog(ctx):
+		role = sessioncap.Supervisor
+	case assistant && !work:
+		role = sessioncap.Assistant
+	}
+	var contributions func() []json.RawMessage
+	if source, ok := s.ext.(interface {
+		RoleProfiles(context.Context) []json.RawMessage
+	}); ok {
+		contributions = func() []json.RawMessage { return source.RoleProfiles(ctx) }
+	}
+	access, err := sessioncap.LoadToolAccess(identity.HomeDir(), sessioncap.Session{Machine: s.canonical(machine), ID: session},
+		role, allowed, assistant, work, contributions)
+	return toolreg.ModelSession{
+		Session: toolreg.Session{Policy: access.Policy, Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
+		Call:    toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},
+		Custom:  access.Custom(),
+	}, err
+}
+
+// Discovery with a cursor must distinguish a denied/empty list from a failed
+// state read. Otherwise the failed list is cached until an unrelated link changes.
+func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session string, assistant, guestHint bool) ([]proto.Tool, bool, error) {
+	if s.recordedInbox(ctx, machine, session) || s.sessionDeleted(ctx, machine, session) {
+		return []proto.Tool{}, false, nil
+	}
+	if session != "" {
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	if session != "" && !guestHint && !assistant && !s.isWorkMachine(machine) && !s.isLeaderSession(machine, session) {
+		var err error
+		ctx, err = supervision.WithPreparedCatalog(ctx, s.todoDB(), s.canonical(machine), session)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	meta, err := s.toolSession(ctx, machine, session, assistant && s.assistantDiscovery(ctx, machine, session), guestHint)
+	if err != nil {
+		return nil, false, err
+	}
+	var shared, own []proto.Tool
+	role := sessioncap.Role(meta.Call.Role)
+	if !meta.Session.WorkNode && role != "" && role != sessioncap.Supervisor {
+		shared, own = s.extensionCatalog(ctx, meta.Call.Assistant)
+	}
+	if role == sessioncap.Supervisor && !supervision.PreparedCatalog(ctx) {
+		if _, _, active := s.leaderTask(ctx, machine, session); !active {
+			return nil, false, nil
+		}
+	}
+	ranked := meta.Call.Assistant && role != sessioncap.Guest
+	a2a := role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Worker && !meta.Session.WorkNode && s.agents.Discoverable(ctx, agents.Ref{Machine: s.canonical(machine), Session: session})
+	var denied map[string]bool
+	if ranked && (machine != "" || session != "") {
+		denied = s.guardDeniedForDiscovery(ctx, machine, session)
+	}
+	tools := newToolRegistry(shared, own, nil, nil).Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
+		return !denied[m.Name] && (m.Domain != "a2a" || a2a)
+	})
+	return s.withToolLoading(ctx, session, tools, ranked, sessioncap.RoleEager(role)), ranked, nil
+}
+
+func withoutA2A(m toolreg.ToolManifest) bool { return m.Domain != "a2a" }
+
+// The existing node entry supplies the untrusted guest hint separately from mcpCall.
+func (s *Service) guestRefuses(ctx context.Context, machine, session, name string, guestHint bool) (proto.ToolResult, bool) {
+	_, guest, err := s.guestOf(ctx, machine, session)
+	if err != nil {
+		s.logf("mcp call %s: %v", name, err)
+		return proto.TextResult("tool unavailable for the moment: "+name, true), true
+	}
+	if !guest && guestHint {
+		return proto.TextResult(toolreg.Unknown(name).Error(), true), true
+	}
+	return proto.ToolResult{}, false
+}
+
+// mcpCall runs one: a connector's, Cua's or ego's at the hub (it says whether it is one of them), else the
+// assistant's own (for its conversations).
+func (s *Service) mcpCall(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
+	res := s.mcpCallRun(ctx, machine, session, name, args, assistant)
+	switch {
+	case assistant:
+		s.recordToolCall(ctx, compat.Tool(name), res)
+	case s.toolUse != nil:
+		s.toolUse.Record(tooluse.Call{Tool: compat.Tool(name), Runtime: tooluse.WorkerRuntime, OK: !res.IsError})
+	}
+	return res
+}
+
+func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
+	if s.recordedInbox(ctx, machine, session) || s.sessionDeleted(ctx, machine, session) {
+		return proto.TextResult(i18n.T(i18n.En, "rpc-errors.retired_inbox"), true)
+	}
+	if session != "" {
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return proto.TextResult(i18n.English(err), true)
+		}
+	}
+	meta, err := s.toolSession(ctx, machine, session, assistant, false)
+	if err != nil {
+		s.logf("mcp call %s: %v", name, err)
+		return proto.TextResult("tool unavailable for the moment: "+name, true)
+	}
+	ctx = readview.WithAccess(ctx, meta.Session.Policy.(sessioncap.Policy).ReadAccess())
+	role := sessioncap.Role(meta.Call.Role)
+	if assistant && role != sessioncap.Supervisor && !meta.Session.WorkNode && !s.assistantCaller(ctx, machine, session) {
+		return proto.TextResult(i18n.T(i18n.En, "assistant-privacy.assistant_denied"), true)
+	}
+	var shared, assistantOnly []proto.Tool
+	if meta.Custom && len(meta.Session.ExtensionTags) > 0 {
+		shared, assistantOnly = s.extensionCatalog(ctx, meta.Call.Assistant)
+		meta.Session.ExtensionTags = nil // custom tag rules use each live declaration's tags
+	}
+	registry := s.toolRegistry(shared, assistantOnly)
+	if meta.Session.WorkNode && role == sessioncap.Worker {
+		if _, allowed := registry.Resolve(meta.Session, name); !allowed {
+			return proto.TextResult(i18n.T(i18n.En, "assistant-privacy.tool_denied"), true)
+		}
+	}
+	var own toolreg.Handler
+	if meta.Call.Assistant {
+		own = s.invokeAssistant
+	}
+	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
+	return toolreg.Result(result, err)
+}
+
+func (s *Service) invokeExtension(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	if s.ext != nil {
+		if s.ext.ConnectorTool(name) {
+			ctx = connector.WithCallContext(ctx, s.connectorCallContext(ctx, call.SessionID))
+		}
+		if res, handled := s.ext.CallTool(ctx, call.MachineID, call.SessionID, name, args, call.Assistant); handled {
+			return res, nil
+		}
+	}
+	return proto.ToolResult{}, toolreg.ErrNotOffered
+}
+
+func (s *Service) invokeAssistant(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: call.MachineID, SessionID: call.SessionID}), nil
+}
+
+func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
+	switch m.Domain {
+	case "knowledge":
+		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			text, failed := s.knowledge.Session(call.MachineID+"\x00"+call.SessionID).Text(ctx, name, args)
+			return proto.TextResult(text, failed), nil
+		}
+	case "secrets":
+		return func(ctx context.Context, call toolreg.CallContext, _ string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.toolSecretStore(ctx, call.MachineID, call.SessionID, args), nil
+		}
+	case "conditions":
+		return s.conditionTool
+	case "inbox":
+		return func(ctx context.Context, _ toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.inboxView().Tool(ctx, name, args)
+		}
+	case "decisions":
+		return func(ctx context.Context, _ toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.decisions.Tool(ctx, name, args)
+		}
+	case "rollover":
+		return s.rolloverTool
+	case "a2a":
+		return s.invokeA2A
+	case "supervision":
+		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.agentTool(ctx, call.MachineID, call.SessionID, name, args), nil
+		}
+	case "settings":
+		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.toolPersonaSettings(ctx, ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID, Arguments: args}, args), nil
+		}
+	}
+	handler := assistantHandlers[m.Name]
+	return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+		machine, self := call.MachineID, call.SessionID
+		if call.Role == string(sessioncap.Supervisor) {
+			if name == "task_review" {
+				return s.leaderTaskReview(ctx, machine, self, args), nil
+			}
+			return s.leaderScopedTool(ctx, machine, self, name, args), nil
+		}
+		ctx = s.withTurn(ctx, self)
+		if name == "todo_get" {
+			return s.toolTodoGetResult(ctx, machine, self, args, true)
+		}
+		if m.TargetChannel == "schedule" {
+			return s.invokeSchedule(ctx, call, name, args, handler)
+		}
+		return handler(s, ctx, machine, self, args)
+	}
+}
+
+func (s *Service) invokeA2A(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	dispatch := channels.Dispatcher[channels.A2A, proto.ToolResult](func(ctx context.Context, m channels.A2A) (proto.ToolResult, error) {
+		return s.agents.Tool(ctx, agents.Ref{Machine: s.canonical(m.From.MachineID), Session: m.From.SessionID}, m.Name, m.Arguments), nil
+	})
+	return dispatch.Publish(ctx, channels.A2A{Command: channelCommand(call, name, args)})
+}
+
+func (s *Service) invokeSchedule(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage, handler assistantToolHandler) (proto.ToolResult, error) {
+	dispatch := channels.Dispatcher[channels.Schedule, proto.ToolResult](func(ctx context.Context, m channels.Schedule) (proto.ToolResult, error) {
+		return handler(s, ctx, m.From.MachineID, m.From.SessionID, m.Arguments)
+	})
+	return dispatch.Publish(ctx, channels.Schedule{Command: channelCommand(call, name, args)})
+}
+
+func channelCommand(call toolreg.CallContext, name string, args json.RawMessage) channels.Command {
+	return channels.Command{From: channels.Endpoint{MachineID: call.MachineID, SessionID: call.SessionID}, Name: name, Arguments: args}
+}
+
+func (s *Service) isOwnTool(_ context.Context, name string) bool {
+	return slices.Contains(prompts.KnowledgeTools, name) || slices.Contains(toolNames, name) || assistantwire.IsConditionTool(name) || name == rollover.ToolName
+}
+
+// assistantLark is what the assistant's machine gets for its skills' commands (proto.AssistantLark): lark-cli's
+// settings and rules, and the plugins' command gates (the hub's, app.call hub). The credentials go to the assistant's
+// machine only (its process runs them): another personal machine gets otherMachineLark, a work machine nothing.
+func (s *Service) assistantLark(ctx context.Context, machine string) (proto.AssistantLark, error) {
+	if s.isWorkMachine(machine) || s.ext == nil {
+		return proto.AssistantLark{}, nil
+	}
+	cfg, err := s.ext.AssistantLark(ctx)
+	if err != nil || s.sameMachine(machine, s.settings(ctx).MachineID) {
+		return cfg, err
+	}
+	return otherMachineLark(cfg), nil
+}
+
+// otherMachineLark is what another personal machine's gate gets for the assistant conversations the manager starts
+// there (a Lark /agent placed on it, #5479): the rules and lark-cli's name, so its lark-cli calls go by lark-cli's own
+// risk levels instead of all being confirmed. Not the command gates (their credentials) nor the extensions' MCP
+// servers, and not the profile, which names one in the manager computer's lark-cli: that machine uses its lark-cli's
+// default profile, and an absolute bin is looked up there by its base name.
+func otherMachineLark(cfg proto.AssistantLark) proto.AssistantLark {
+	out := proto.AssistantLark{Rules: cfg.Rules}
+	if cfg.CLI != nil {
+		out.CLI = &proto.LarkCLI{Bin: cfg.CLI.Bin}
+		if out.CLI.Bin != "" {
+			out.CLI.Bin = filepath.Base(out.CLI.Bin)
+		}
+	}
+	return out
+}
+
+// assistantSummary is the text a gated command's card shows, as its plugin names what the ids are; false: none.
+func (s *Service) assistantSummary(ctx context.Context, tool, summary string) (string, bool) {
+	if tool == "" {
+		return summary, false
+	}
+	if s.ext == nil {
+		return summary, false
+	}
+	return s.ext.AssistantSummary(ctx, tool, summary)
+}
+
+type conditionHost struct{ s *Service }
+
+func (s *Service) conditionTool(ctx context.Context, caller toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	if caller.SessionID == "" || caller.Role == string(sessioncap.Guest) {
+		return proto.ToolResult{}, errors.New("this session cannot manage conditions or leases")
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return proto.ToolResult{}, err
+	}
+	h := conditionHost{s}
+	owner := h.owner(caller.MachineID, caller.SessionID)
+	out, err := s.conditions.Tool(ctx, owner, name, args, conditions.AuthorizeOn(h, owner, caller.Assistant), func() string { return s.hello(ctx).PublicURL }, s.id)
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	raw, err := json.Marshal(out)
+	return proto.TextResult(string(raw), false), err
+}
+
+func (h conditionHost) owner(machine, session string) conditions.Ref {
+	ref := conditions.Ref{Machine: h.s.canonical(machine), Session: session}
+	if t, ok := h.s.openTodoOfAgent(ref.Machine, session); ok {
+		ref.Todo, ref.Round = t.ID, conditionRound(t, ref)
+	}
+	return ref
+}
+
+func conditionRound(t Todo, ref conditions.Ref) string {
+	for _, a := range t.Agents {
+		if a.MachineID == ref.Machine && a.SessionID == ref.Session && a.Active() {
+			return conditions.Round(a.LinkedAt, t.ReopenedAt)
+		}
+	}
+	return ""
+}
+
+func (h conditionHost) Canonical(machine string) string { return h.s.canonical(machine) }
+func (h conditionHost) Trusted(ctx context.Context, machine string) bool {
+	return agentMachines{h.s}.Trusted(ctx, machine)
+}
+func (h conditionHost) Announced(machine, capability string) bool {
+	nodes, ok := h.s.physicalDevices().(nodeAnnouncer)
+	return ok && nodes.NodeAnnounced(machine, capability)
+}
+
+func (h conditionHost) Probe(ctx context.Context, owner conditions.Ref, p conditions.Probe) (proto.ConditionSample, error) {
+	if p.Kind != "event" {
+		var sample proto.ConditionSample
+		err := h.s.call(ctx, p.Machine, proto.MethodConditionProbe, p.ConditionProbe, &sample)
+		return sample, err
+	}
+	status := "missing"
+	if p.Subject == "todo_id" {
+		t, ok, err := h.s.todo(ctx, p.ID)
+		if err != nil {
+			return proto.ConditionSample{}, err
+		}
+		if ok {
+			status = "open"
+			if t.Supervision != nil {
+				status = t.Supervision.ControlPhaseFor(t)
+			}
+			if t.DoneAt != nil {
+				status = "done"
+			}
+		}
+	} else {
+		row, ok, err := h.s.sessionNow(ctx, p.Machine, p.ID)
+		if err != nil {
+			return proto.ConditionSample{}, err
+		}
+		if ok {
+			status = row.Status
+			if row.Archived {
+				status = "archived"
+			}
+		}
+	}
+	return proto.ConditionSample{State: status, Matched: status == p.Target}, nil
+}
+
+func (h conditionHost) Alive(ctx context.Context, ref conditions.Ref) bool {
+	if h.s.sessionDeleted(ctx, ref.Machine, ref.Session) || h.s.reporterStopped(ctx, ref.Session) {
+		return false
+	}
+	if row, ok := h.s.nodeSession(ref.Machine, ref.Session); ok && (row.Archived || row.TurnErrorKind == proto.TurnErrorStopped) {
+		return false
+	}
+	if ref.Todo == "" {
+		return true
+	}
+	t, ok, err := h.s.todo(ctx, ref.Todo)
+	return err != nil || ok && t.DoneAt == nil && conditionRound(t, ref) == ref.Round
+}
+
+func (h conditionHost) Refresh(ctx context.Context) { h.s.todosChanged(ctx) }
+
+// GaveUp tells the owner of an Agent that still waits. One whose to-do is supervised is its supervisor's: that has gone on for days.
+func (h conditionHost) GaveUp(ctx context.Context, w conditions.Watch) {
+	if t, ok := h.s.todoNow(w.Owner.Todo); ok && t.Supervision != nil {
+		return
+	}
+	l := h.s.lang(ctx)
+	h.s.push(ctx, Notification{Subtitle: h.s.machineName(w.Owner.Machine), DeviceID: w.Owner.Machine, SessionID: w.Owner.Session,
+		Title: i18n.T(l, "assistant-tasks.wake_given_up"), Body: i18n.T(l, "assistant-tasks.wake_given_up_body"), Attention: assistantwire.AttentionFYI})
+}
+
+// Failed: ref's latest turn ended in an error no automatic retry takes up (a usage limit waits for its reset), and when.
+func (h conditionHost) Failed(_ context.Context, ref conditions.Ref) (time.Time, bool) {
+	row, ok := h.s.nodeSession(ref.Machine, ref.Session)
+	failed := ok && row.TurnError != "" && !working(row) && !turnErrorTransient(row) && row.TurnErrorKind != proto.TurnErrorUsageLimit
+	return supervision.WorkerOccurrenceAt(row), failed
+}
+
+// Observed tells the conversation that dispatched an accepted to-do of a change to a link it delivered (artifactwatch).
+// The watch ends once the link is merged or closed, or the to-do is gone.
+func (h conditionHost) Observed(ctx context.Context, w conditions.Watch, sample proto.ConditionSample) (bool, error) {
+	if err := h.s.ensureTodosLoaded(ctx); err != nil {
+		return false, err
+	}
+	t, found := h.s.todoNow(w.Owner.Todo)
+	u, ok := artifactwatch.Observe(w.Label, sample)
+	if found && ok {
+		h.s.signal(superviseSignal{Todo: t.ID, Kind: sigDeliveryUpdate, To: h.s.conversationAbove(ctx, t), Key: u.Key, Detail: u.Detail})
+	}
+	return !found || u.Terminal, nil
+}
+
+func (h conditionHost) Wake(ctx context.Context, w conditions.Watch) error {
+	ref := w.Owner
+	row, ok, err := h.s.sessionNow(ctx, ref.Machine, ref.Session)
+	if err != nil {
+		return err
+	}
+	if !ok || row.Archived || !h.Alive(ctx, ref) {
+		return nil
+	}
+	if working(row) {
+		return conditions.ErrTargetBusy
+	}
+	if t, ok := h.s.todoNow(ref.Todo); ok && t.Supervision != nil && t.Supervision.ControlPhaseFor(t) == supervision.WaitingHuman {
+		return conditions.ErrTargetBusy
+	}
+	err = h.s.sendOnce(ctx, ref.Machine, sendParamsWithInputID(ref.Session, conditions.WakeMessage(w), w.ID))
+	if refusedWith(err, proto.CodeAgentStopped) || refusedWith(err, assistantwire.CodeSendInDoubt) {
+		// It ended, or it may have the wake already: no later try goes through. Its to-do is supervised on from here.
+		h.s.logf("conditions: wake for %s not sent: %v", w.ID, err)
+		return nil
+	}
+	return err
+}
+
+func (s *Service) withConditions(ctx context.Context, t Todo) Todo {
+	if s.conditions != nil && t.DoneAt == nil {
+		t.Conditions = s.conditions.Task(ctx, t.ID)
+	}
+	return t
+}

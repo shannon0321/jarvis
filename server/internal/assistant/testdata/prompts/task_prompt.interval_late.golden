@@ -1,0 +1,6 @@
+<persona-envelope>{"v":1,"id":"env_d63c62a5e6e141c616540b63c4de9336","channel":"schedule","kind":"task_run","title":"巡检各台电脑上的 Agent，有卡住的告诉我","state":"interval"}</persona-envelope>
+⏰ 巡检各台电脑上的 Agent，有卡住的告诉我 (scheduled task, every 2 hours)
+(It was due at 10-31 09:00, when Persona was not running, so it is 3 h late; check whether the original plan still makes sense.)
+(Persona runs it again on time; do not schedule the next run with schedule_followup.)
+
+巡检各台电脑上的 Agent，有卡住的告诉我

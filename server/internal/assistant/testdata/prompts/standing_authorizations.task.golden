@@ -1,0 +1,4 @@
+Fix the login crash and run the affected tests.
+
+Standing authorizations: the user confirmed these actions ahead of time; do them without asking again, only within each one's computer, directory and conditions (check them first). They never override this task's limits or read-only mode, never grant tool permissions, and a later revocation wins. Anything else keeps the usual approvals; production changes, outward messages, deletion and spending need a grant marked reversible.
+- auth_example: merge, deploy-test on box in /code/app, if CI is green; No merge conflicts (reversible). The user's words: Merge this repository once its checks pass; no further review confirmation is needed.

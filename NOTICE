@@ -1,0 +1,80 @@
+Jarvis
+Copyright (c) 2026 shannon0321
+
+Jarvis is forked and derived from an original MIT-licensed project, Copyright (c) 2026 nwverse. The MIT terms in
+LICENSE apply to that work and to the changes made to it here.
+
+
+Cindy (Apache License, Version 2.0)
+-----------------------------------
+
+The files below are ported from Cindy (https://github.com/makecindy/cindy), licensed under the Apache License,
+Version 2.0 (LICENSES/Apache-2.0.txt), and have been modified by this project; each says so in its header:
+
+  web/src/lib/thinking-text.ts
+  web/src/lib/thinking-text.test.ts
+  web/src/views/chat/ThinkingText.tsx
+  web/src/views/chat/PlanCard.tsx
+  web/src/views/chat/TurnChanges.tsx
+  web/src/ui/ErrorNotice.tsx
+  web/src/views/chat/ReplyBar.tsx
+  web/src/lib/relative-time.ts
+  web/src/views/chat/TurnUsage.tsx
+  web/src/lib/turn-cost.ts
+  server/internal/node/handoffnote/build.go
+  server/internal/prompts/agents/engine_handoff.md
+  server/internal/prompts/agents/engine_handoff_command.md
+  server/internal/prompts/agents/engine_handoff_speaker.md
+
+server/internal/assistant/models_catalog.json is taken from Cindy's model registry and reformatted, and some of the
+reply bar's usage strings in web/src/i18n/locales are Cindy's. Several screens also follow Cindy's design without
+copying code; AGENTS/THIRD_PARTY_NOTICES.md says which.
+
+Cindy's NOTICE file:
+
+    Cindy
+    Copyright 2026 XD Inc.
+
+    This product includes software developed by XD Inc.
+
+    Third-party components distributed with this product retain their own
+    copyright and license terms. Their attribution notices and SPDX SBOMs are
+    collected under docs/legal/notices/, not in this file.
+
+
+Other third-party software
+--------------------------
+
+AGENTS/THIRD_PARTY_NOTICES.md gives the sources, copyright lines and license texts of what the repository holds or
+ports: Ovis (MIT), Lucide (ISC), Primer Octicons (MIT), Lobe Icons (MIT), BeautifulUI (MIT), KaTeX and Mermaid (MIT),
+SheetJS (Apache-2.0), the password login WebAssembly client's bytemare/opaque (MIT), and the brand marks, which are
+their owners' trademarks. The web build writes third-party-licenses.txt for every npm package it includes.
+
+The server is built from these Go modules (server/go.mod), each under its own license in its source:
+
+  github.com/anmitsu/go-shlex               MIT
+  github.com/bytemare/opaque                MIT
+  github.com/coder/websocket                ISC
+  github.com/creack/pty                     MIT
+  github.com/fsnotify/fsnotify              BSD-3-Clause
+  github.com/jackc/pgx/v5                   MIT
+  github.com/klauspost/compress             BSD-3-Clause, parts Apache-2.0 and MIT
+  github.com/lengzhao/jiebago               MIT
+  github.com/lnquy/cron                     MIT
+  github.com/mdp/qrterminal/v3              MIT
+  github.com/pelletier/go-toml/v2           MIT
+  github.com/robfig/cron/v3                 MIT
+  github.com/srwiley/oksvg                  BSD-3-Clause
+  github.com/srwiley/rasterx                BSD-3-Clause
+  github.com/tailscale/go-winio             MIT
+  github.com/tailscale/tailcat              BSD-3-Clause
+  github.com/tdewolff/parse/v2              MIT
+  github.com/yuin/goldmark                  MIT
+  golang.org/x/{crypto,image,net,sync,sys,term,text}  BSD-3-Clause
+  gopkg.in/yaml.v3                          MIT and Apache-2.0
+  modernc.org/sqlite                        BSD-3-Clause
+  mvdan.cc/sh/v3                            BSD-3-Clause
+  rsc.io/qr                                 BSD-3-Clause
+  tailscale.com                             BSD-3-Clause
+
+Their indirect dependencies are listed in server/go.sum.

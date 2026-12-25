@@ -1,0 +1,8 @@
+Facts Persona worked out (a snapshot taken when this run started; the numbers here are authoritative: do not change them or make up others):
+No Lark card is sent this time (the same entries are in Persona): after the one or two sentences of summary, list them one per line in the order below, saying what the user must do and where to click.
+- Waiting for the user: just restarted and not read yet; do not say “none”.
+- Not through in the past 12 hours: 0
+- Done in the past 12 hours: 0
+- Waiting for the user to verify: 1
+  - 1. 请验收：改设置页 · 已等 2 小时 · 来自某个 Agent
+- In progress: 0

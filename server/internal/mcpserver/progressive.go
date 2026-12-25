@@ -1,0 +1,323 @@
+package mcpserver
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// Selections belong to one MCP connection. The current node snapshot still
+// decides which tools that connection can discover and call.
+type progressiveCatalog struct {
+	mu       sync.Mutex
+	selected map[string]bool
+	notify   func()
+}
+
+const (
+	claudeAlwaysLoad = "anthropic/alwaysLoad"
+	agyAlwaysLoad    = "antigravity/alwaysLoad"
+)
+
+// declaration is one tool as tools/list sends it, its fields in the order of their wire names. rank places it, 1
+// first and 0 after every ranked tool; deferred keeps it behind persona_call. Neither is sent.
+type declaration struct {
+	Meta        map[string]bool `json:"_meta,omitempty"`
+	Description string          `json:"description"`
+	InputSchema any             `json:"inputSchema"`
+	Name        string          `json:"name"`
+	rank        int
+	deferred    bool
+}
+
+// definition is the tool alone, as persona_call describes it.
+func (d declaration) definition() declaration {
+	return declaration{Name: d.Name, Description: d.Description, InputSchema: d.InputSchema}
+}
+
+func (d declaration) order() int {
+	if d.rank == 0 {
+		return math.MaxInt
+	}
+	return d.rank
+}
+
+func progressiveDeclaration() declaration {
+	tool := prompts.Tool(prompts.PersonaCall)
+	return declaration{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+		Meta: map[string]bool{claudeAlwaysLoad: true}}
+}
+
+func (c *progressiveCatalog) declarations(s toolSnapshot, agy bool) ([]declaration, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.project(s, agy)
+}
+
+func (c *progressiveCatalog) project(s toolSnapshot, agy bool) ([]declaration, bool) {
+	tools := make([]declaration, 0, len(s.Tools)+1)
+	lazy := false
+	for _, tool := range s.Tools {
+		if tool.deferred {
+			lazy = true
+			if agy || !c.selected[tool.Name] {
+				continue
+			}
+			// Claude also loads the selected schema into the model's context.
+			tool.Meta = map[string]bool{claudeAlwaysLoad: true}
+		}
+		tools = append(tools, tool)
+	}
+	// The Manager pins ranks to a session. Preserve declaration order on ties.
+	slices.SortStableFunc(tools, func(a, b declaration) int { return cmp.Compare(a.order(), b.order()) })
+	if agy {
+		return agyDeclarations(tools, s.Progressive || lazy)
+	}
+	if lazy {
+		return append(tools, progressiveDeclaration()), true
+	}
+	return tools, false
+}
+
+type progressiveRequest struct {
+	Query     string          `json:"query"`
+	Cursor    string          `json:"cursor"`
+	Load      []string        `json:"load"`
+	Name      string          `json:"name"`
+	Describe  bool            `json:"describe"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy bool) (any, *rpcError) {
+	var p progressiveRequest
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&p); err != nil {
+		return nil, &rpcError{Code: -32602, Message: err.Error()}
+	}
+	p.Name = compat.MCPCallToolName(strings.TrimSpace(p.Name))
+	if (p.Name != "" || p.Load != nil) && (p.Query != "" || p.Cursor != "") ||
+		p.Load != nil && p.Name != "" || (p.Describe || p.Arguments != nil) && p.Name == "" ||
+		p.Describe && p.Arguments != nil {
+		return nil, &rpcError{Code: -32602, Message: "Use one operation: list or search, load exact names, describe a name, or call a name with arguments."}
+	}
+	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	s, err := listTools(listCtx)
+	cancel()
+	if err != nil {
+		return toolResult(proto.TextResult(err.Error(), true)), nil
+	}
+	declared, exposed := c.declarations(s, agy)
+	if !exposed {
+		return toolResult(proto.TextResult("persona_call is unavailable in this session.", true)), nil
+	}
+	if p.Load != nil {
+		return c.load(s, p.Load, agy), nil
+	}
+	if p.Name == "" {
+		return progressivePage(s, declared, p.Query, p.Cursor), nil
+	}
+	tool := findTool(s, p.Name)
+	if tool == nil {
+		return toolResult(proto.TextResult("This tool is unavailable in the current session: "+p.Name, true)), nil
+	}
+	if p.Describe {
+		return catalogResult(tool.definition(), false), nil
+	}
+	if err := checkCallParams(&p.Name, &p.Arguments); err != nil {
+		return nil, err
+	}
+	return callTool(ctx, p.Name, p.Arguments), nil
+}
+
+func findTool(s toolSnapshot, name string) *declaration {
+	if i := slices.IndexFunc(s.Tools, func(t declaration) bool { return t.Name == name }); i >= 0 {
+		return &s.Tools[i]
+	}
+	return nil
+}
+
+func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[string]any {
+	definitions := make([]declaration, 0, len(names))
+	var loaded, unknown, selected []string
+	seen := make(map[string]bool)
+	for _, name := range names {
+		name = compat.MCPCallToolName(name)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if tool := findTool(s, name); tool != nil {
+			loaded = append(loaded, name)
+			definitions = append(definitions, tool.definition())
+			if tool.deferred {
+				selected = append(selected, name)
+			}
+		} else {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(loaded)+len(unknown) == 0 {
+		return toolResult(proto.TextResult("Supply one or more exact tool names in load.", true))
+	}
+	if agy {
+		return catalogResult(struct {
+			Tools   []declaration `json:"tools"`
+			Unknown []string      `json:"unknown,omitempty"`
+		}{Tools: definitions, Unknown: unknown}, len(loaded) == 0)
+	}
+	var messages []string
+	if len(loaded) != 0 {
+		changed := false
+		c.mu.Lock()
+		if c.selected == nil {
+			c.selected = make(map[string]bool)
+		}
+		for _, name := range selected {
+			changed = changed || !c.selected[name]
+			c.selected[name] = true
+		}
+		c.mu.Unlock()
+		if changed && c.notify != nil {
+			c.notify()
+		}
+		messages = append(messages, "Loaded: "+strings.Join(loaded, ", ")+". Call them directly.")
+	}
+	if len(unknown) != 0 {
+		messages = append(messages, "Unknown tools: "+strings.Join(unknown, ", ")+".")
+	}
+	return toolResult(proto.TextResult(strings.Join(messages, " "), len(loaded) == 0))
+}
+
+func progressivePage(s toolSnapshot, declared []declaration, query, cursor string) map[string]any {
+	type entry struct {
+		Name    string `json:"name"`
+		Summary string `json:"summary"`
+		Loaded  bool   `json:"loaded"`
+	}
+	loaded := make(map[string]bool, len(declared))
+	for _, tool := range declared {
+		loaded[tool.Name] = true
+	}
+	keywords := strings.Fields(strings.ToLower(query))
+	type match struct {
+		entry
+		found, inName int // how many keywords the tool has, and how many of them in its name
+	}
+	hits := make([]match, 0, len(s.Tools))
+	for _, tool := range s.Tools {
+		sentence := firstSentence(tool.Description)
+		hit := match{entry: entry{Name: tool.Name, Summary: toolSummary(sentence), Loaded: loaded[tool.Name]}}
+		for _, word := range keywords {
+			if strings.Contains(strings.ToLower(tool.Name), word) {
+				hit.found, hit.inName = hit.found+1, hit.inName+1
+			} else if strings.Contains(strings.ToLower(sentence), word) {
+				hit.found++
+			}
+		}
+		if hit.found > 0 || len(keywords) == 0 {
+			hits = append(hits, hit)
+		}
+	}
+	// The tools with every keyword come first, in catalog order; those with some follow, the closest first.
+	slices.SortStableFunc(hits, func(a, b match) int {
+		if a.found == b.found && a.found == len(keywords) {
+			return 0
+		}
+		return cmp.Or(cmp.Compare(b.found, a.found), cmp.Compare(b.inName, a.inName))
+	})
+	matches := make([]entry, 0, len(hits))
+	for _, hit := range hits {
+		matches = append(matches, hit.entry)
+	}
+	start := 0
+	if cursor != "" {
+		offset, err := strconv.Atoi(cursor)
+		if err != nil || offset < 0 || offset > len(matches) {
+			return toolResult(proto.TextResult("Invalid tool catalog cursor. Start from the first page.", true))
+		}
+		start = offset
+	}
+	end := min(start+20, len(matches))
+	page := struct {
+		Tools      []entry `json:"tools"`
+		NextCursor string  `json:"next_cursor,omitempty"`
+		// Available names every tool of the caller's role when a search matches none, so it can still load one.
+		Available []string `json:"available,omitempty"`
+	}{Tools: matches[start:end]}
+	if end < len(matches) {
+		page.NextCursor = strconv.Itoa(end)
+	}
+	if len(keywords) != 0 && len(matches) == 0 {
+		for _, tool := range s.Tools {
+			page.Available = append(page.Available, tool.Name)
+		}
+	}
+	return catalogResult(page, false)
+}
+
+// summaryRunes bounds a catalog entry's summary, whatever harness reads the catalog; the search still reads the whole
+// first sentence, so a short summary loses no match.
+const summaryRunes = 40
+
+// toolSummary is a catalog entry's summary: the description's first sentence, cut to its first clause or its words
+// within summaryRunes.
+func toolSummary(sentence string) string {
+	s := []rune(sentence)
+	if len(s) <= summaryRunes {
+		return sentence
+	}
+	cut := 0
+	for i, c := range s[:summaryRunes] {
+		if strings.ContainsRune(":;,(—，：；（", c) && i >= 12 {
+			return strings.TrimSpace(string(s[:i]))
+		}
+		if c == ' ' {
+			cut = i
+		}
+	}
+	if cut == 0 {
+		cut = summaryRunes - 1
+	}
+	return strings.TrimRight(string(s[:cut]), " ,") + "…"
+}
+
+// firstSentence is the description's first sentence, on one line; an abbreviation does not end it.
+func firstSentence(description string) string {
+	line := strings.Join(strings.Fields(description), " ")
+	start := 0
+	for i, char := range line {
+		if char == ' ' {
+			start = i + 1
+		}
+		if !strings.ContainsRune(".!?", char) || i+1 < len(line) && line[i+1] != ' ' {
+			continue
+		}
+		word := strings.TrimLeft(strings.ToLower(line[start:i+1]), "([{\"'")
+		switch word {
+		case "e.g.", "i.e.", "cf.", "vs.", "mr.", "mrs.", "ms.", "dr.", "prof.":
+			continue
+		}
+		return line[:i+1]
+	}
+	return line
+}
+
+func catalogResult(value any, isError bool) map[string]any {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return toolResult(proto.TextResult(err.Error(), true))
+	}
+	return toolResult(proto.TextResult(string(body), isError))
+}

@@ -1,0 +1,9 @@
+{
+  "nothing_to_revert": "There is no earlier setup of the main chat that worked and differs from the current one.",
+  "rolled_back": "The main chat's new setup failed ({reason}), so Persona put it back on the last setup that worked: {setup}. Send your last message again.",
+  "reason_not_logged_in": "the Claude Code CLI isn't signed in",
+  "reason_auth_failed": "the model's key doesn't work",
+  "reason_model_route": "the model isn't available",
+  "reason_claude_missing": "Claude Code isn't installed on that computer",
+  "reason_launcher_missing": "the model entry isn't on that computer"
+}

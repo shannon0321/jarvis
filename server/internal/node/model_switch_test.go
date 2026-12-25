@@ -1,0 +1,342 @@
+package node
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+func TestModelCommand(t *testing.T) {
+	for in, want := range map[string]string{
+		"opus":                 "/model opus",
+		" sonnet ":             "/model sonnet",
+		"default":              "/model default",
+		"opus[1m]":             "/model opus[1m]",
+		"claude-opus-4-1":      "/model claude-opus-4-1",
+		"gateway/model-x:free": "/model gateway/model-x:free",
+		"gpt-5.1-codex":        "/model gpt-5.1-codex",
+		"claude-x@20250101":    "/model claude-x@20250101", // a typed id (#1644): the same rule as a start's
+		"qwen3:32b":            "/model qwen3:32b",
+		"~vendor/model-latest": "/model ~vendor/model-latest", // a gateway's latest alias
+	} {
+		got, err := modelCommand(in)
+		if err != nil || got != want {
+			t.Errorf("modelCommand(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	// Nothing that is more than one word, a flag, another command, or a bare /model (which opens the picker).
+	for _, bad := range []string{"", "  ", "-p", "--model", "/clear", "opus; rm -rf ~", "opus\n/clear", "a b", "opus\x1b[A", strings.Repeat("a", proto.MaxModelIDLen+1), "$(id)", "`id`", "~", "~/x"} {
+		if got, err := modelCommand(bad); err == nil {
+			t.Errorf("modelCommand(%q) = %q, want an error", bad, got)
+		}
+	}
+}
+
+func TestModelOutcome(t *testing.T) {
+	if err := modelOutcome("❯ /model opus\n  ⎿  Set model to Opus 4.1 (claude-opus-4-1)\n", "opus"); err != nil {
+		t.Errorf("set: %v", err)
+	}
+	// An earlier switch's line above the command we typed does not count.
+	old := "  ⎿  Set model to Sonnet 4\n❯ /model opus\n"
+	if err := modelOutcome(old, "opus"); err == nil || !strings.Contains(err.Error(), "可能没切到") {
+		t.Errorf("stale line: %v", err)
+	}
+	if err := modelOutcome("❯ /model nope\n  ⎿  Model 'nope' not found\n", "nope"); err == nil || !strings.Contains(err.Error(), "没接受") {
+		t.Errorf("not found: %v", err)
+	}
+	if err := modelOutcome("", "opus"); err == nil {
+		t.Error("empty screen claimed as done")
+	}
+}
+
+func TestModelPicker(t *testing.T) {
+	if !modelPicker("Select model\n ❯ 1. Default\n") {
+		t.Error("picker not recognised")
+	}
+	if modelPicker("❯ /model opus\n  ⎿  Set model to Opus\n") {
+		t.Error("a finished switch is not a picker")
+	}
+}
+
+func TestShownModelHoldsThePickUntilTheTranscriptMovesOn(t *testing.T) {
+	n := &Node{modes: map[string]sessionModes{}}
+	if got := n.shownModel("a", "claude-sonnet-4"); got != "claude-sonnet-4" {
+		t.Errorf("no pick: %q", got)
+	}
+	n.noteModel("a", "opus", "claude-sonnet-4")
+	if got := n.shownModel("a", "claude-sonnet-4"); got != "opus" {
+		t.Errorf("pick stands: %q", got)
+	}
+	// A reply wrote the model it really ran: the transcript wins.
+	if got := n.shownModel("a", "claude-opus-4-1"); got != "claude-opus-4-1" {
+		t.Errorf("transcript moved on: %q", got)
+	}
+	n.mu.Lock()
+	m := n.modes["a"]
+	m.Model.At = time.Now().Add(-2 * pendingModelTTL)
+	n.modes["a"] = m
+	n.mu.Unlock()
+	if got := n.shownModel("a", "claude-sonnet-4"); got != "claude-sonnet-4" {
+		t.Errorf("expired pick: %q", got)
+	}
+	// Efforts and modes set later keep the model note.
+	n.noteModel("b", "opus", "x")
+	n.noteModes("b", "plan", "high")
+	if got := n.shownModel("b", "x"); got != "opus" {
+		t.Errorf("modes dropped the model: %q", got)
+	}
+}
+
+func setModel(t *testing.T, n *Node, id, model string) error {
+	t.Helper()
+	_, err := request(t, n, "session.modes", map[string]any{"session_id": id, "model": model})
+	return err
+}
+
+// The switch types /model <id> after the same checks as a message, reads the screen again, and reports the pick.
+func TestHerdrSetModelTypesTheCommandAndChecksTheScreen(t *testing.T) {
+	n, f, _ := herdrNode(t)
+	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
+	empty, emptyANSI := screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi")
+	f.setScreens("w1:p1", empty, emptyANSI)
+	f.after(func(c herdrCall) {
+		if c.Method == "agent.prompt" {
+			f.setScreens("w1:p1", empty+"\n❯ /model opus\n  ⎿  Set model to Opus 4.1 (claude-opus-4-1)\n", emptyANSI)
+		}
+	})
+	if err := setModel(t, n, sidA, "opus"); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, squeeze(f.trace()), []string{
+		readANSI("w1:p1"), // the same box check as a message
+		call("agent.prompt", map[string]any{"target": "w1:p1", "text": "/model opus"}),
+		readVisible("w1:p1"),
+	})
+	if s := byID(listSessions(t, n))[sidA]; s.Model != "" && s.Model != "opus" {
+		t.Errorf("model shown: %q", s.Model)
+	}
+}
+
+// modelSwitchFixture is a Claude session in a pane whose screen shows the typed command and never the confirmation,
+// with a transcript that showed claude-sonnet-4 last; record(model) appends Claude Code's record of a /model switch.
+func modelSwitchFixture(t *testing.T, after string) (n *Node, record func(model string)) {
+	t.Helper()
+	old := modelLook
+	modelLook = time.Millisecond
+	t.Cleanup(func() { modelLook = old })
+	n, f, home := herdrNode(t)
+	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
+	path := writeTranscript(t, home, "/tmp/m", sidA, time.Now().Add(-time.Minute),
+		`{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"hi"}]}}`)
+	empty, emptyANSI := screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi")
+	f.setScreens("w1:p1", empty, emptyANSI)
+	record = func(model string) {
+		t.Helper()
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		lines := `{"type":"user","uuid":"u1","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>` + model + `</command-args>"}}` + "\n" +
+			`{"type":"user","uuid":"u2","message":{"role":"user","content":"<local-command-stdout>Set model to ` + "`A model`" + ` and saved as your default for new sessions</local-command-stdout>"}}` + "\n"
+		if _, err := file.WriteString(lines); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.after(func(c herdrCall) {
+		if c.Method == "agent.prompt" {
+			f.setScreens("w1:p1", empty+"\n❯ /model opus\n"+after, emptyANSI)
+			if after == "recorded at once" {
+				record("opus")
+			}
+		}
+	})
+	return n, record
+}
+
+func shownModelOf(t *testing.T, n *Node) string {
+	t.Helper()
+	return byID(listSessions(t, n))[sidA].Model
+}
+
+// What a transcript got since the typing records the switch only as that command's own output.
+func TestModelRecordIn(t *testing.T) {
+	cmd := func(model string) string {
+		return `{"content":"<command-name>/model</command-name>\n<command-args>` + model + `</command-args>"}` + "\n"
+	}
+	const set = `{"content":"<local-command-stdout>Set model to A</local-command-stdout>"}` + "\n"
+	const refused = `{"content":"<local-command-stderr>Model not found</local-command-stderr>"}` + "\n"
+	for _, tc := range []struct {
+		name, added string
+		want        bool
+	}{
+		{"made", cmd("opus") + set, true},
+		{"typed, not run yet", cmd("opus"), false},
+		{"refused", cmd("opus") + refused, false},
+		{"refused, then another switch made", cmd("opus") + refused + cmd("sonnet") + set, false},
+		{"no output, then another switch made", cmd("opus") + cmd("sonnet") + set, false},
+		{"another model's", cmd("sonnet") + set, false},
+		{"made, after an earlier try refused", cmd("opus") + refused + cmd("opus") + set, true},
+		{"a longer id is another model", cmd("opus[1m]") + set, false},
+	} {
+		if got := modelRecordIn([]byte(tc.added), "opus"); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Claude Code's own record of the switch confirms it while the screen does not show it (#10810).
+func TestHerdrSetModelConfirmsFromTheTranscript(t *testing.T) {
+	n, _ := modelSwitchFixture(t, "recorded at once")
+	if err := setModel(t, n, sidA, "opus"); err != nil {
+		t.Fatal(err)
+	}
+	if got := shownModelOf(t, n); got != "opus" {
+		t.Errorf("model shown: %q", got)
+	}
+}
+
+// Claude Code can take longer than the wait to run a typed command (twelve seconds were seen, #10810): the switch is
+// reported as unconfirmed, as before, and the pick shows once Claude Code recorded it; another switch's record, one
+// from before the typing, and one that comes too late do not count.
+func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
+	n, record := modelSwitchFixture(t, "")
+	record("opus") // an older switch to the same model: before the typing
+	if err := setModel(t, n, sidA, "opus"); err == nil || !strings.Contains(err.Error(), "可能没切到") {
+		t.Fatalf("unconfirmed in time: %v", err)
+	}
+	if got := shownModelOf(t, n); got != "claude-sonnet-4" {
+		t.Fatalf("shown before Claude Code ran it: %q", got)
+	}
+	record("sonnet") // another switch's record
+	if got := shownModelOf(t, n); got != "claude-sonnet-4" {
+		t.Fatalf("another switch's record was taken: %q", got)
+	}
+	record("opus") // Claude Code got to the command
+	if got := shownModelOf(t, n); got != "opus" {
+		t.Fatalf("shown once recorded: %q", got)
+	}
+	if got := n.ranExecution(sidA, sessions.Record{}).Model; got != "opus" {
+		t.Fatalf("the pick a later start goes on with: %q", got)
+	}
+	n.mu.Lock()
+	awaited := n.modes[sidA].Awaited
+	n.mu.Unlock()
+	if awaited != nil {
+		t.Fatal("still awaited after it was taken")
+	}
+
+	t.Run("too late", func(t *testing.T) {
+		n, record := modelSwitchFixture(t, "")
+		if err := setModel(t, n, sidA, "opus"); err == nil {
+			t.Fatal("confirmed with nothing to go by")
+		}
+		n.mu.Lock()
+		m := n.modes[sidA]
+		late := *m.Awaited
+		late.At = time.Now().Add(-2 * awaitedModelTTL)
+		m.Awaited = &late
+		n.modes[sidA] = m
+		n.mu.Unlock()
+		record("opus")
+		if got := shownModelOf(t, n); got != "claude-sonnet-4" {
+			t.Fatalf("a record after the wait was taken: %q", got)
+		}
+	})
+	t.Run("too much written since", func(t *testing.T) {
+		n, record := modelSwitchFixture(t, "")
+		if err := setModel(t, n, sidA, "opus"); err == nil {
+			t.Fatal("confirmed with nothing to go by")
+		}
+		n.mu.Lock()
+		path := n.modes[sidA].Awaited.Path
+		n.mu.Unlock()
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteString(`{"type":"summary","summary":"` + strings.Repeat("x", modelRecordMost) + `"}` + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		file.Close()
+		record("opus")
+		if got := shownModelOf(t, n); got == "opus" {
+			t.Fatalf("a record past the bound was taken: %q", got)
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.modes[sidA].Awaited != nil {
+			t.Fatal("still awaited past the bound")
+		}
+	})
+	t.Run("another launcher since", func(t *testing.T) {
+		n, record := modelSwitchFixture(t, "")
+		if err := setModel(t, n, sidA, "opus"); err == nil {
+			t.Fatal("confirmed with nothing to go by")
+		}
+		n.noteSwitchedModel(sidA, proto.PendingSwitch{}) // the session moved to another launcher's process
+		record("opus")
+		if got := shownModelOf(t, n); got == "opus" {
+			t.Fatalf("the old process's switch shows on the new launcher: %q", got)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		n, _ := modelSwitchFixture(t, "  ⎿  Unknown model: opus\n")
+		if err := setModel(t, n, sidA, "opus"); err == nil || !strings.Contains(err.Error(), "没接受") {
+			t.Fatalf("refused: %v", err)
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.modes[sidA].Awaited != nil {
+			t.Fatal("a refused switch is awaited")
+		}
+	})
+}
+
+func TestHerdrSetModelRefusals(t *testing.T) {
+	n, f, _ := herdrNode(t)
+	seedAgents(t, n, f,
+		claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""),
+		claudeAgent(sidB, proto.StatusWorking, "w1:p2", "w1:t2", "w1", "/tmp/m", ""),
+		claudeAgent(sidC, proto.StatusIdle, "w1:p3", "w1:t3", "w1", "/tmp/m", ""))
+
+	// A draft typed at the computer: input_draft, nothing typed.
+	f.setScreens("w1:p1", screenFixture(t, "claude-2.1.312-typed-162.txt"), screenFixture(t, "claude-2.1.312-typed-162.ansi"))
+	err := setModel(t, n, sidA, "opus")
+	if code, _ := refusalOf(t, err); code != "input_draft" {
+		t.Fatalf("over a draft: %v", err)
+	}
+	assertTrace(t, f.trace(), []string{readANSI("w1:p1")})
+
+	// A dialog with the keyboard: dialog_open, nothing typed.
+	f.reset()
+	f.setScreens("w1:p3", screenFixture(t, "claude-2.1.312-trust-162.txt"), screenFixture(t, "claude-2.1.312-trust-162.ansi"))
+	err = setModel(t, n, sidC, "opus")
+	if code, _ := refusalOf(t, err); code != "dialog_open" {
+		t.Fatalf("over a dialog: %v", err)
+	}
+	for _, c := range f.trace() {
+		if strings.Contains(c, "agent.prompt") || strings.Contains(c, "send_text") || strings.Contains(c, "send_keys") {
+			t.Fatalf("typed into a dialog: %s", c)
+		}
+	}
+
+	// Working: not switched, coded refusal (409), no herdr call at all.
+	f.reset()
+	err = setModel(t, n, sidB, "opus")
+	if code, data := refusalOf(t, err); code != proto.CodeModesModelBusy || data["delivered"] != deliveredNone || !strings.Contains(err.Error(), "正在工作") {
+		t.Fatalf("while working: %v (code=%q data=%v)", err, code, data)
+	}
+	assertTrace(t, f.trace(), nil)
+
+	// A model that is not one word never gets near the pane.
+	f.reset()
+	if err := setModel(t, n, sidA, "opus\n/clear"); err == nil {
+		t.Fatal("accepted a multi-line model")
+	}
+	assertTrace(t, f.trace(), nil)
+}

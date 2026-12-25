@@ -1,0 +1,581 @@
+[
+  {
+    "name": "todo_agent_lifecycle",
+    "description": "Agent activity uses a string revision cursor, carries a coverage gap without a business outcome, and a background run names its turn and activity class.",
+    "source": [
+      "server/internal/proto/work.go: LifecyclePage",
+      "server/internal/assistant/lifecycle/routes.go: Domain.serve"
+    ],
+    "derived": true,
+    "decoder": "todo_lifecycle",
+    "input": {
+      "events": [
+        {
+          "session_id": "",
+          "kind": "coverage.gap",
+          "occurred_at": "2026-01-02T03:04:05Z",
+          "source": "coverage",
+          "ref": "bc89c547d2eeceafa9e4495f34866e98",
+          "outcome": "queue_overflow",
+          "revision": "42",
+          "machine_id": "example-host",
+          "todo_id": "example-todo",
+          "received_at": "2026-01-02T03:04:05Z",
+          "confidence": "observed"
+        },
+        {
+          "session_id": "example-session",
+          "kind": "background.ended",
+          "occurred_at": "2026-01-02T03:04:05Z",
+          "source": "inventory",
+          "ref": "0b9eced05d551b0d11a5cba136191895",
+          "turn_id": "04ecf30a711dd75b01acb5a8d3b933b1",
+          "outcome": "failed",
+          "activity": "test",
+          "revision": "41",
+          "machine_id": "example-host",
+          "todo_id": "example-todo",
+          "received_at": "2026-01-02T03:04:05Z",
+          "confidence": "observed"
+        }
+      ],
+      "next": "41"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/events/0/kind": "coverage.gap",
+        "/events/0/revision": "42",
+        "/events/1/activity": "test",
+        "/events/1/turn_id": "04ecf30a711dd75b01acb5a8d3b933b1",
+        "/next": "41"
+      }
+    }
+  },
+  {
+    "name": "todo_dependency_view",
+    "description": "The view carries task dependencies in both directions and counts subtasks.",
+    "source": [
+      "server/internal/assistantwire/todo_view_gen.go: TodoSummary"
+    ],
+    "derived": true,
+    "decoder": "todo_dependencies",
+    "input": {
+      "phase": "waiting",
+      "section": "waiting",
+      "reason": "queued",
+      "rank": 0,
+      "next_actor": "system",
+      "waiting_on": [
+        {
+          "id": "todo_a",
+          "title": "Build",
+          "parent": "Example release"
+        }
+      ],
+      "unblocks": [
+        {
+          "id": "todo_c",
+          "title": "Verify rollout"
+        }
+      ],
+      "steps": {
+        "done": 1,
+        "total": 3,
+        "running": 1,
+        "queued": 1
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/steps/queued": 1,
+        "/unblocks/0/id": "todo_c",
+        "/waiting_on/0/id": "todo_a"
+      }
+    }
+  },
+  {
+    "name": "todo_rows_v1",
+    "description": "A manager identifies the ordered rows retained after a delta.",
+    "source": [
+      "server/internal/assistantwire/todo_rows.go: TodoRows"
+    ],
+    "derived": true,
+    "decoder": "todo_rows",
+    "input": {
+      "rows_v1": [
+        {
+          "manager": "assistant",
+          "base": "rev1",
+          "revision": "rev2",
+          "order": [
+            "todo_a"
+          ]
+        }
+      ],
+      "todos": []
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rows_v1/0/base": "rev1",
+        "/rows_v1/0/order/0": "todo_a"
+      }
+    }
+  },
+  {
+    "name": "todo_explicit_relations",
+    "description": "Explicit related to-dos carry reciprocal IDs and older rows can omit the field.",
+    "source": [
+      "server/internal/assistant/todos.go: Todo"
+    ],
+    "derived": true,
+    "decoder": "todo_relations",
+    "input": {
+      "todos": [
+        {
+          "id": "todo_a",
+          "title": "Example build",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "related_ids": [
+            "todo_b"
+          ]
+        },
+        {
+          "id": "todo_b",
+          "title": "Example rollout",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "related_ids": [
+            "todo_a"
+          ]
+        },
+        {
+          "id": "todo_c",
+          "title": "Independent work",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/related_ids": [
+          "todo_b"
+        ],
+        "/todos/1/related_ids": [
+          "todo_a"
+        ]
+      }
+    }
+  },
+  {
+    "name": "todo_prerequisite_launch",
+    "description": "A to-do waiting for dependencies carries their IDs, while a claimed launch is shown as starting only during a live attempt.",
+    "source": [
+      "server/internal/assistantwire/todo_launch.go: TodoLaunchProjection"
+    ],
+    "derived": true,
+    "decoder": "todo_launch",
+    "input": {
+      "todos": [
+        {
+          "id": "todo_verify",
+          "title": "Verify the build",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "after": [
+            "todo_build"
+          ],
+          "prerequisite_blockers": [
+            "todo_build"
+          ],
+          "launch_state": "waiting_prerequisites"
+        },
+        {
+          "id": "todo_package",
+          "title": "Package the build",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "after": [
+            "todo_build"
+          ],
+          "prerequisite_blockers": [],
+          "launch_state": "starting"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/launch_state": "waiting_prerequisites",
+        "/todos/0/prerequisite_blockers": [
+          "todo_build"
+        ],
+        "/todos/1/launch_state": "starting",
+        "/todos/1/prerequisite_blockers": []
+      }
+    }
+  },
+  {
+    "name": "todo_supervision_runs",
+    "description": "A pinned to-do shows completed supervision runs with a summary and the start of its current run.",
+    "source": [
+      "server/internal/assistant/supervise.go: Supervision"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision",
+    "input": {
+      "todos": [
+        {
+          "id": "example-todo",
+          "title": "Example to-do",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": "2026-01-02T03:04:05Z",
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "control_phase": "waiting_external",
+            "supervisor": "example-host/example-supervisor",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "runs": [
+              {
+                "at": "2026-01-02T03:04:05Z",
+                "duration_ms": 18400,
+                "signals": [
+                  "worker_stopped",
+                  "spec_updated"
+                ],
+                "summary": {
+                  "action": "scheduled_check",
+                  "detail": "Check the sample build."
+                }
+              }
+            ],
+            "run_started_at": "2026-01-02T03:05:05Z",
+            "run_started_signals": [
+              "check_due"
+            ],
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/pinned_at": "2026-01-02T03:04:05Z",
+        "/todos/0/supervision/control_phase": "waiting_external",
+        "/todos/0/supervision/run_started_at": "2026-01-02T03:05:05Z",
+        "/todos/0/supervision/run_started_signals/0": "check_due",
+        "/todos/0/supervision/runs/0/at": "2026-01-02T03:04:05Z",
+        "/todos/0/supervision/runs/0/duration_ms": 18400,
+        "/todos/0/supervision/runs/0/signals/1": "spec_updated",
+        "/todos/0/supervision/runs/0/summary/detail": "Check the sample build."
+      }
+    }
+  },
+  {
+    "name": "todo_execution_pause",
+    "description": "A task reports an owner-gated pause with its session and generation.",
+    "source": [
+      "server/internal/assistantwire/execution.go: ExecutionPause"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision",
+    "input": {
+      "todos": [
+        {
+          "id": "example-task",
+          "title": "",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "execution_pauses": [
+              {
+                "machine_id": "example-host",
+                "session_id": "example-worker",
+                "at": "2026-01-02T03:04:05Z",
+                "count": 8,
+                "limit": 8
+              }
+            ],
+            "control_phase": "waiting_human",
+            "supervisor": "",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/supervision/execution_pauses/0/count": 8,
+        "/todos/0/supervision/execution_pauses/0/session_id": "example-worker"
+      }
+    }
+  },
+  {
+    "name": "todo_conditions",
+    "description": "Task cards show safe observations and resource grants in FIFO order.",
+    "source": [
+      "server/internal/assistantwire/conditions.go: TaskConditions"
+    ],
+    "derived": true,
+    "decoder": "todo_conditions",
+    "input": {
+      "todos": [
+        {
+          "conditions": {
+            "watches": [
+              {
+                "id": "watch_build",
+                "kind": "event",
+                "state": "waiting",
+                "observation": "running",
+                "deadline": "2026-01-02T04:04:05Z"
+              }
+            ],
+            "leases": [
+              {
+                "id": "lease_tests",
+                "key": "test-output",
+                "mode": "shared",
+                "state": "held",
+                "session_id": "example-reader",
+                "expires_at": "2026-01-02T03:05:05Z",
+                "fence": 7
+              },
+              {
+                "id": "lease_build",
+                "key": "test-output",
+                "mode": "exclusive",
+                "state": "waiting",
+                "session_id": "example-builder",
+                "todo_id": "todo_build",
+                "position": 1
+              }
+            ]
+          },
+          "id": "todo_build",
+          "title": "Build the example",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "control_phase": "waiting_external",
+            "supervisor": "",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/conditions/leases/1/position": 1,
+        "/todos/0/conditions/watches/0/observation": "running"
+      }
+    }
+  },
+  {
+    "name": "todo_supervisor_pending",
+    "description": "A Main-routed task awaiting automatic supervision has an optional pending flag.",
+    "source": [
+      "server/internal/assistant/todos.go: Todo"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision",
+    "input": {
+      "todos": [
+        {
+          "id": "example-pending",
+          "title": "Example queued review",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-main",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          "supervisor_pending": true
+        },
+        {
+          "id": "example-explicit",
+          "title": "Example manual review",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-main",
+            "supervisor_source": "explicit",
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        },
+        {
+          "id": "example-asked",
+          "title": "Example supervised review",
+          "notes": "",
+          "done_at": null,
+          "created_at": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "supervision": {
+            "supervisor": "example-main",
+            "auto_supervisor": true,
+            "done_when": null,
+            "criteria": null,
+            "state": "",
+            "round": 0,
+            "reviews": null,
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/supervisor_pending": true,
+        "/todos/1/supervision/supervisor_source": "explicit",
+        "/todos/2/supervision/auto_supervisor": true
+      }
+    }
+  },
+  {
+    "name": "todo_decision_actors",
+    "description": "A historical agent row retains its source while the view names its supervisor actor.",
+    "source": [
+      "server/internal/assistant/todo_decisions.go: TodoDecisionView"
+    ],
+    "derived": true,
+    "decoder": "todo_decisions",
+    "input": {
+      "decisions": [
+        {
+          "id": "example-decision",
+          "todo_id": "example-todo",
+          "question": "",
+          "choice": "Wait",
+          "reason": "",
+          "source": "agent",
+          "source_machine": "",
+          "source_session": "example-supervisor",
+          "source_message": "",
+          "supersedes_id": "",
+          "superseded_by": "",
+          "created_at": "2026-01-02T03:04:05Z",
+          "actor": "supervisor"
+        },
+        {
+          "id": "example-answer",
+          "todo_id": "example-todo",
+          "question": "",
+          "choice": "Proceed",
+          "reason": "",
+          "source": "supervisor",
+          "source_machine": "",
+          "source_session": "example-supervisor",
+          "source_message": "",
+          "supersedes_id": "",
+          "superseded_by": "",
+          "created_at": "2026-01-02T03:04:05Z",
+          "actor": "supervisor"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/decisions/0/actor": "supervisor",
+        "/decisions/0/source": "agent",
+        "/decisions/1/source": "supervisor"
+      }
+    }
+  }
+]

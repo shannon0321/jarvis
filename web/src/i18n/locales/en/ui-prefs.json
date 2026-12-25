@@ -1,0 +1,6 @@
+{
+  "device_only": "This device only",
+  "device_only_hint": "Keep this browser's own theme, language and display choices instead of following your account on every device.",
+  "language_hint": "Your account's language: picking one changes it on every device that follows your account, and the hub's notifications and assistant replies too.",
+  "language_changed": "The language was changed for all your devices"
+}

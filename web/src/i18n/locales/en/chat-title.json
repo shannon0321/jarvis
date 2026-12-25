@@ -1,0 +1,11 @@
+{
+  "files": "Files and Git",
+  "terminal": "Terminal",
+  "back_to_chat": "Back to the chat",
+  "terminal_waits": "The terminal is waiting for you",
+  "search": "Find in chat",
+  "details": "Details…",
+  "compact": "Compact",
+  "clear": "Clear",
+  "background": "{count} in the background"
+}

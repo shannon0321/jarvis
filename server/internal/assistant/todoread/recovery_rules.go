@@ -1,0 +1,72 @@
+package todoread
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+)
+
+// RecoveryGrant carries one active standing authorization in a privacy-safe form for compaction recovery.
+type RecoveryGrant struct {
+	ID, MachineID, Directory string
+	Actions, Conditions      []string
+}
+
+// RecoveryRules assembles first-class non-negotiable rules for compaction recovery: active launch policy and
+// active standing authorizations (with private home paths abbreviated to ~). It never pulls general profile notes or
+// background text.
+func RecoveryRules(now time.Time, policy *launchpolicy.Rules, homes map[string]string, grants []RecoveryGrant) []prompts.RecoveryEntry {
+	var out []prompts.RecoveryEntry
+	if text := policy.RecoveryRuleText(now, homes); text != "" {
+		out = append(out, prompts.RecoveryEntry{Source: "settings/launch_policy", Text: text})
+	}
+	for _, g := range grants {
+		if g.ID == "" || len(g.Actions) == 0 {
+			continue
+		}
+		dir := launchpolicy.SanitizePath(g.Directory, homes[g.MachineID])
+		scope := dir
+		if g.MachineID != "" && dir != "" {
+			scope = g.MachineID + ":" + dir
+		} else if g.MachineID != "" {
+			scope = g.MachineID
+		}
+		text := fmt.Sprintf("actions=%s scope=%s", strings.Join(g.Actions, ","), scope)
+		if len(g.Conditions) > 0 {
+			text += " conditions=" + strings.Join(g.Conditions, "; ")
+		}
+		out = append(out, prompts.RecoveryEntry{Source: "standing_authorization/" + g.ID, Text: text})
+	}
+	return out
+}
+
+// RecoveryDecisionEntries sorts and filters todo decisions for a recovery, dropping superseded rows and built-in
+// turn-recovery card buttons. folded counts the older decisions of closed to-dos it leaves out (StaleDecision).
+func RecoveryDecisionEntries(decisions []db.TodoDecisionRow, scope map[string]*time.Time, now time.Time, turnButton func(string) bool) (out []prompts.RecoveryEntry, folded int) {
+	slices.SortFunc(decisions, func(a, b db.TodoDecisionRow) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	for _, r := range decisions {
+		if r.SupersededBy != "" || r.Source != db.DecisionManual && r.Source != db.DecisionThread && r.Source != db.DecisionCard ||
+			r.Source == db.DecisionCard && turnButton != nil && turnButton(r.Choice) {
+			continue
+		}
+		if StaleDecision(scope[r.TodoID], r.CreatedAt, now) {
+			folded++
+			continue
+		}
+		out = append(out, prompts.RecoveryEntry{
+			Source: fmt.Sprintf("todo/%s/decision/%s source=%s %s/%s/%s at=%s", r.TodoID, r.ID, r.Source, r.SourceMachine, r.SourceSession, r.SourceMessage, r.CreatedAt.Format(time.RFC3339)),
+			Text:   r.Choice,
+		})
+	}
+	return out, folded
+}

@@ -1,0 +1,6 @@
+{
+  "err_not_found": "That item isn't here any more.",
+  "err_not_pending": "This item no longer waits for you: it was decided or handled elsewhere.",
+  "err_state_changed": "This item changed since you saw it. Look at it again, then decide.",
+  "err_unavailable": "Items to decide on aren't available right now. Try again in a moment."
+}

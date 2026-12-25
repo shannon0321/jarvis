@@ -1,0 +1,225 @@
+package machine
+
+// A new agent in a Git worktree of its own (#6115): worktree.add makes one
+// of the repository a folder is in, under the directory the computer already puts this repository's checkouts in (#2431,
+// worktreesDir), on a branch of its own (persona/<the agent's name>), and opens nothing: the agent's start opens its
+// workspace. worktree.status tells whether a folder is such a worktree and what removing it would lose; worktree.remove
+// takes one of them away when the agent is closed and the user says so. Nothing is forced unless the user confirmed it
+// (force): uncommitted changes, or a branch with commits the main checkout's branch lacks, are refusals first.
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/gitworktree"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// agentBranchPrefix is the branch prefix of a new agent's worktree.
+const agentBranchPrefix = "persona/"
+
+// maxSlug bounds the part of a branch taken from the agent's name.
+const maxSlug = 40
+
+// agentBranch is the branch a new agent's worktree gets from its name: persona/<slug>, "agent" when the name has no
+// ASCII letters or digits.
+func agentBranch(nameHint string) string {
+	slug := gitworktree.WorktreeSlug(nameHint)
+	if len(slug) > maxSlug {
+		slug = strings.TrimRight(slug[:maxSlug], "-")
+	}
+	if slug == "" {
+		slug = "agent"
+	}
+	return agentBranchPrefix + slug
+}
+
+// AddAgentWorktree makes a worktree of the repository cwd is in, for a new agent. An empty branch is the agent's own
+// (agentBranch, made unique: -2, -3… while the branch or its folder is taken); a branch given is used as it is: an
+// existing one checked out, a new one made from the repository's HEAD.
+func (n *Service) AddAgentWorktree(ctx context.Context, kind, cwd, branch, nameHint string) (proto.WorktreeAdded, error) {
+	var res proto.WorktreeAdded
+	dir := proto.ExpandHome(strings.TrimSpace(cwd), n.home)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return res, operationRefusal("not_a_repository", "the folder is not in a Git repository", nil)
+	}
+	repo, err := n.repoAt(ctx, dir)
+	if err != nil {
+		return res, operationRefusal("not_a_repository", "the folder is not in a Git repository", nil)
+	}
+	h, _ := n.worktrees.Hosts.Host(kind) // the host's checkouts directory; without one, herdr's
+	base := n.worktreesDir(h, repo.name)
+	branch = strings.TrimSpace(branch)
+	candidates := []string{branch}
+	if branch == "" {
+		own := agentBranch(nameHint)
+		candidates = []string{own}
+		for i := 2; i <= 50; i++ {
+			candidates = append(candidates, own+"-"+strconv.Itoa(i))
+		}
+	}
+	for _, b := range candidates {
+		dest := filepath.Join(base, gitworktree.WorktreeDirName(b))
+		exists := n.branchExists(ctx, repo.root, b)
+		if len(candidates) > 1 && (exists || pathTaken(dest)) {
+			continue // the agent's own name is taken: the next
+		}
+		if err := n.checkBranch(ctx, repo.root, b); err != nil {
+			return res, err
+		}
+		if dest, err = n.checkoutPath(ctx, repo.root, dest); err != nil {
+			return res, err
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return res, err
+		}
+		args := []string{"worktree", "add", "-b", b, "--", dest}
+		if exists {
+			args = []string{"worktree", "add", "--", dest, b}
+		}
+		if err := n.addWorktree(ctx, repo.root, dest, args...); err != nil {
+			return res, operationRefusal("worktree_failed", GitFailure(err), nil)
+		}
+		return proto.WorktreeAdded{Path: dest, Branch: b, Root: repo.root}, nil
+	}
+	return res, noAgentBranch(ctx)
+}
+
+// noAgentBranch is the refusal when the agent's own branch name and the next 49 are all taken.
+func noAgentBranch(ctx context.Context) error {
+	return operationRefusal("worktree_failed", i18n.T(i18n.From(ctx), "worktree-composer.agent_branch_exhausted"), nil)
+}
+
+func (n *Service) branchExists(ctx context.Context, root, branch string) bool {
+	_, err := n.git(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+// pathTaken: something is there (an empty directory is not something).
+func pathTaken(p string) bool {
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		_, statErr := os.Stat(p)
+		return statErr == nil // a file
+	}
+	return len(entries) > 0
+}
+
+// WorktreeStatus says what cwd is: a linked worktree or not, Persona's or not, and what removing it would lose; and,
+// for any folder in a repository, where worktree.add would put a new agent's worktree. A folder outside any repository
+// is simply not a worktree.
+func (n *Service) WorktreeStatus(ctx context.Context, kind, cwd string) (proto.WorktreeStatus, error) {
+	var st proto.WorktreeStatus
+	dir := proto.ExpandHome(strings.TrimSpace(cwd), n.home)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return st, nil
+	}
+	top, err := n.git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil || strings.TrimSpace(top) == "" {
+		return st, nil
+	}
+	st.Path = strings.TrimSpace(top)
+	repo, err := n.repoAt(ctx, st.Path)
+	if err != nil {
+		return st, nil
+	}
+	st.Branch = repo.branch
+	h, _ := n.worktrees.Hosts.Host(kind)
+	st.Checkouts = n.worktreesDir(h, repo.name)
+	gitDir, err1 := n.absGit(ctx, st.Path, "--git-dir")
+	common, err2 := n.absGit(ctx, st.Path, "--git-common-dir")
+	if err1 != nil || err2 != nil || gitDir == common {
+		return st, nil // the main checkout, not a linked worktree
+	}
+	st.Worktree = true
+	st.Ours = within(pathutil.Real(st.Path), pathutil.Real(st.Checkouts))
+	out, err := n.git(ctx, st.Path, "status", "--porcelain")
+	st.Dirty = gitworktree.CountPorcelainDirty(out, err)
+	if out, err := n.git(ctx, st.Path, "worktree", "list", "--porcelain"); err == nil {
+		st.Root = gitworktree.MainWorktreeRoot(out)
+	}
+	if st.Root != "" {
+		if b, err := n.git(ctx, st.Root, "branch", "--show-current"); err == nil {
+			st.MainBranch = strings.TrimSpace(b)
+		}
+	}
+	if st.Branch != "" && st.MainBranch != "" && st.Branch != st.MainBranch {
+		out, err := n.git(ctx, st.Path, "rev-list", "--count", st.MainBranch+".."+st.Branch)
+		st.Unmerged = gitworktree.ParseRevListCount(out, err)
+	}
+	return st, nil
+}
+
+// absGit is a rev-parse path option's answer as an absolute, clean path (git before 2.31 has no --path-format).
+func (n *Service) absGit(ctx context.Context, dir, option string) (string, error) {
+	out, err := n.git(ctx, dir, "rev-parse", option)
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(out)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return pathutil.Real(filepath.Clean(p)), nil
+}
+
+// RemoveWorktree takes away one of Persona's worktrees, and its branch when asked. Refused: a folder that is not
+// one of them (the worktree's own folder, not one inside it), one an agent still runs in, uncommitted changes, and
+// deleting a branch with commits the main checkout's branch lacks, unless the user confirmed it (force).
+func (n *Service) RemoveWorktree(ctx context.Context, kind, path string, deleteBranch, force bool) (proto.WorktreeRemoved, error) {
+	var res proto.WorktreeRemoved
+	p := proto.ExpandHome(strings.TrimSpace(path), n.home)
+	st, err := n.WorktreeStatus(ctx, kind, p)
+	if err != nil {
+		return res, err
+	}
+	if !st.Worktree || !st.Ours || st.Root == "" || pathutil.Real(filepath.Clean(p)) != pathutil.Real(st.Path) {
+		return res, operationRefusal("not_our_worktree", "this folder is not a worktree Persona made", nil)
+	}
+	if n.AgentRunsIn(st.Path) {
+		return res, operationRefusal("worktree_in_use", "an agent still runs in this worktree", nil)
+	}
+	if st.Dirty != 0 && !force {
+		return res, operationRefusal("worktree_dirty", "the worktree has uncommitted changes", map[string]any{"dirty": st.Dirty})
+	}
+	if deleteBranch && st.Unmerged != 0 && !force {
+		return res, operationRefusal("worktree_unmerged", "the branch has commits that are not on the main branch",
+			map[string]any{"unmerged": st.Unmerged, "main_branch": st.MainBranch})
+	}
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	if _, err := n.gitTimed(ctx, st.Root, time.Minute, append(args, "--", st.Path)...); err != nil {
+		return res, operationRefusal("worktree_failed", GitFailure(err), nil)
+	}
+	res.Removed = true
+	if deleteBranch && st.Branch != "" {
+		flag := "-d"
+		if force {
+			flag = "-D"
+		}
+		if _, err := n.git(ctx, st.Root, "branch", flag, st.Branch); err != nil {
+			return res, operationRefusal("worktree_failed", GitFailure(err), map[string]any{"removed": true})
+		}
+		res.BranchDeleted = true
+	}
+	return res, nil
+}
+
+// AgentRunsIn: a live agent's folder is dir or inside it.
+func (n *Service) AgentRunsIn(dir string) bool {
+	d := pathutil.Real(filepath.Clean(dir))
+	for _, a := range n.worktrees.Agents.Snapshot() {
+		if a.Cwd != "" && within(pathutil.Real(filepath.Clean(a.Cwd)), d) && a.AgentStatus != proto.StatusOffline {
+			return true
+		}
+	}
+	return false
+}

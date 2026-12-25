@@ -1,0 +1,5 @@
+{
+  "title": "屏蔽的 Codex 主目录",
+  "block": "在 {machine} 上屏蔽 Codex 主目录 {path}（里面的会话不再出现在 Agents，Persona 不再读取它，文件不动）",
+  "unblock": "在 {machine} 上取消屏蔽 Codex 主目录 {path}（有 Codex 用它运行后，里面的会话重新出现在 Agents）"
+}

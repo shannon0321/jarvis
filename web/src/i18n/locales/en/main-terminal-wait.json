@@ -1,0 +1,11 @@
+{
+  "waiting": "{agent} is waiting for your input in a terminal on {machine}",
+  "running": "{agent} opened a terminal on {machine} that needs you",
+  "agent_fallback": "An Agent",
+  "open": "Open terminal",
+  "view_agent": "View the Agent",
+  "sheet_title": "Terminal input",
+  "safety": "What you type goes straight to the terminal process and is never written to the conversation",
+  "finished": "The command has ended and its terminal is closed.",
+  "close": "Close"
+}

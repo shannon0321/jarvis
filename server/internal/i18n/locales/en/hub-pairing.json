@@ -1,0 +1,13 @@
+{
+  "assistant_away": "This computer is with an assistant that’s offline right now, so it can’t be moved. Try again when that assistant is back",
+  "assistant_installing": "This assistant isn’t installed yet. Add the computer once it is",
+  "confirmed_computer": "This computer is already confirmed. To pair it again, make the code on the hub’s admin page or on the hub’s machine",
+  "invalid_os": "os must be mac, linux or windows",
+  "mesh_member": "This hub is a member of a hub group. Add the computer on the center hub",
+  "name_required": "Give this computer a name",
+  "no_assistant": "There’s no such assistant",
+  "no_computer": "There’s no such computer",
+  "tls_required": "The hub hasn’t turned on secure connections yet, so computers can’t connect",
+  "too_many_pending": "{count} computers you added aren’t set up yet (some may never have connected). Remove the ones you don’t need before adding another",
+  "unknown_machine": "There’s no computer “{id}” that connects to the hub"
+}

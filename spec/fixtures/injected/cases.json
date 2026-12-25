@@ -1,0 +1,701 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "task_done",
+      "description": "任务做完的通知：只留标题、电脑和一句话。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_ff29345728e2616c792b9d2feb99b76f\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"README 去掉扩展列表\",\"machine\":\"公司电脑\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “README 去掉扩展列表” finished (公司电脑)\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nThe Agent's last words:\n改好了，PR 在这里。\n\nYou decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "README 去掉扩展列表",
+        "machine": "公司电脑",
+        "line": "任务「README 去掉扩展列表」做完了"
+      }
+    },
+    {
+      "name": "task_needs",
+      "description": "任务在等用户：带着提问也只显示一句话。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_af0548d29ae520d8007425e9e7222a7c\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"升级依赖\",\"machine\":\"家里的 Mac\",\"state\":\"needs\"}\u003c/persona-envelope\u003e\n🔔 Task “升级依赖” is waiting for the user (家里的 Mac)\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nIt is asking:\n- 要不要一起升级测试框架？（选项：要 / 不要）\n\nYou decide whether and how to tell the user: say what it is asking and how the user should answer (the card is at the bottom of the main conversation, one click; when the user told you earlier how to answer, you may answer with interaction_answer and then tell the user). Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "needs",
+        "title": "升级依赖",
+        "machine": "家里的 Mac",
+        "line": "任务「升级依赖」在等你"
+      }
+    },
+    {
+      "name": "task_interrupted_after_needs",
+      "description": "先等过用户、后被打断：以最后的状态为准。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_29dcfef88cba3c2da94ef4881122cca2\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"修登录页\",\"state\":\"interrupted\"}\u003c/persona-envelope\u003e\n🔔 Task “修登录页” was interrupted by a model service error\n(Meanwhile it also: 等过用户; this notice is the latest.)\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nThe model service's error:\nAPI Error: overloaded\n\nYou decide whether and how to tell the user: say at which step and with what error; the user can click Continue on the card. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "interrupted",
+        "title": "修登录页",
+        "line": "任务「修登录页」被打断了"
+      }
+    },
+    {
+      "name": "task_done_reporting",
+      "description": "从 /agent 这类对话派出的任务做完：说法不同，也只显示一句话。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_f5e59df9083fa0fc8d97e441820cf2c1\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"提 MR 修掉它\",\"machine\":\"公司电脑\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “提 MR 修掉它” finished (公司电脑)\n(This is a Persona task notice, not a message from the user. The task was handed out from this conversation and its result is reported only here: the user gets no separate notification for it, so pass it on as this conversation's opening instructions say.)\n\nThe Agent's last words:\nMR 提好了。\n\nYou decide whether and how to pass it on, the way this conversation's opening instructions say (if they tell you to reply with a certain tool, use that tool). For finished work give the result (what changed, the PR / MR link, the conclusion); pass on only meaningful progress and results, do not repeat this notice, and say nothing when nothing is worth saying."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "提 MR 修掉它",
+        "machine": "公司电脑",
+        "line": "任务「提 MR 修掉它」做完了"
+      }
+    },
+    {
+      "name": "task_failed",
+      "description": "任务没开起来，没有电脑名。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_a676fe83015513a6916e9f715e06cd2d\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"整理周报\",\"state\":\"failed\"}\u003c/persona-envelope\u003e\n🔔 Task “整理周报” did not start\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nReason:\nrpc: connection closed\n\nYou decide whether and how to tell the user: explain why the Agent failed to start. The user can retry from the task card. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "failed",
+        "title": "整理周报",
+        "line": "任务「整理周报」没开起来"
+      }
+    },
+    {
+      "name": "task_title_with_brackets",
+      "description": "标题里有括号和书名号也能取对。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_9522aafd84d1f44f6fbd398eb06df02c\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"改「设置（外观）」页\",\"machine\":\"公司电脑\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “改「设置（外观）」页” finished (公司电脑)\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nYou decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "改「设置（外观）」页",
+        "machine": "公司电脑",
+        "line": "任务「改「设置（外观）」页」做完了"
+      }
+    },
+    {
+      "name": "followup_once_late",
+      "description": "晚到的一次性跟进：说明行不进 detail。",
+      "source": "server/internal/prompts/assistant/task_run.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_d92b6ca656f017f051aabe98f0daa8a3\",\"channel\":\"schedule\",\"kind\":\"task_run\",\"title\":\"看看 CI\",\"state\":\"once\"}\u003c/persona-envelope\u003e\n⏰ 看看 CI (a follow-up you scheduled)\n(It was due at 11-05 09:00, when Persona was not running, so it is 25 分钟 late; check whether the original plan still makes sense.)\n\n看一下 CI 有没有过，过了就合并。"
+      },
+      "expected": {
+        "kind": "followup",
+        "state": "once",
+        "title": "看看 CI",
+        "line": "跟进「看看 CI」到时间了",
+        "detail": "看一下 CI 有没有过，过了就合并。"
+      }
+    },
+    {
+      "name": "followup_daily",
+      "description": "每天的定时任务。",
+      "source": "server/internal/prompts/assistant/task_run.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_6e9c174eb21ee7b909f592d1dcbea674\",\"channel\":\"schedule\",\"kind\":\"task_run\",\"title\":\"早报\",\"state\":\"daily\"}\u003c/persona-envelope\u003e\n⏰ 早报 (scheduled task)\n\n整理今天的日程。\n\n再看看邮件。"
+      },
+      "expected": {
+        "kind": "followup",
+        "state": "daily",
+        "title": "早报",
+        "line": "定时任务「早报」开始运行",
+        "detail": "整理今天的日程。\n\n再看看邮件。"
+      }
+    },
+    {
+      "name": "followup_interval_continued",
+      "description": "按间隔运行、接着自己的对话。",
+      "source": "server/internal/prompts/assistant/task_run.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_cccf30ec693862531da1c035ec6dce51\",\"channel\":\"schedule\",\"kind\":\"task_run\",\"title\":\"盯部署\",\"state\":\"interval\"}\u003c/persona-envelope\u003e\n⏰ 盯部署 (scheduled task, every 30 分钟)\n(It is time again, in this task's own conversation: the earlier runs' results are above. Carry on, and say clearly what changed since last time.)\n\n看部署好了没有。"
+      },
+      "expected": {
+        "kind": "followup",
+        "state": "interval",
+        "title": "盯部署",
+        "line": "定时任务「盯部署」开始运行",
+        "detail": "看部署好了没有。"
+      }
+    },
+    {
+      "name": "followup_interval_push_asked",
+      "description": "只在它自己提醒时推送的任务：那句说明在首段，不进 detail（#2396）。",
+      "source": "server/internal/prompts/assistant/task_run.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_21c99907041362a3d9cea6080dd92974\",\"channel\":\"schedule\",\"kind\":\"task_run\",\"title\":\"新邮件\",\"state\":\"interval\"}\u003c/persona-envelope\u003e\n⏰ 新邮件 (scheduled task, every 5 分钟)\n(Persona runs it again on time; do not schedule the next run with schedule_followup.)\n\n看看邮箱有没有新邮件，有就告诉我。"
+      },
+      "expected": {
+        "kind": "followup",
+        "state": "interval",
+        "title": "新邮件",
+        "line": "定时任务「新邮件」开始运行",
+        "detail": "看看邮箱有没有新邮件，有就告诉我。"
+      }
+    },
+    {
+      "name": "followup_wake",
+      "description": "叫醒等待中的 Agent。",
+      "source": "server/internal/prompts/agents/wake.md",
+      "input": {
+        "text": "\u003cpersona-wake\u003e{\"title\":\"CI 跑完\"}\u003c/persona-wake\u003e\n⏰ (Persona is waking you, attempt 2.) At the end of your last turn, you said you were waiting for “CI 跑完” and would then “合并”.\nThe Agent you were waiting for, “构建”, has stopped. Its last report: 好了.\nCheck whether what you were waiting for is ready. If it is, continue the work. Otherwise, briefly explain what remains and roughly how long it will take (Persona will wake you again). Do not keep waiting in a loop.\nIf the next step pushes code, deploys or publishes, sends messages or comments to others, or merges or changes someone else's MR or PR, stop and ask the user first; do not act on your own.\n"
+      },
+      "expected": {
+        "kind": "followup",
+        "state": "wake",
+        "title": "CI 跑完",
+        "line": "Persona 叫醒了它：看看「CI 跑完」好了没有"
+      }
+    },
+    {
+      "name": "system_lost_tasks",
+      "description": "node 重启丢了后台任务：数出几个。",
+      "source": "schema/wire/envelope.schema.json",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_36ae57c6c33ee6a9c1e73fb47667fbe7\",\"channel\":\"system\",\"kind\":\"lost_tasks\",\"args\":{\"count\":\"2\"}}\u003c/persona-envelope\u003e\nTwo background tasks stopped."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "lost_tasks",
+        "line": "node 重启过，2 个后台任务停了"
+      }
+    },
+    {
+      "name": "supervision",
+      "description": "A supervision digest uses its envelope fields.",
+      "source": "server/internal/prompts/assistant/supervise.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_101ee91d2df4dd398320add1c2839530\",\"channel\":\"supervision\",\"kind\":\"supervise\",\"level\":\"info\",\"todo_ids\":[\"todo_1\",\"todo_2\"],\"args\":{\"count\":\"2\"}}\u003c/persona-envelope\u003e\n📋 Supervision: 2 of the tasks you handed out need you\n(This is a supervision message from Persona, not a message from the user.)\n\u003cpersona-supervision level=\"info\" /\u003e\n\n1. Task “” (todo_1, signal=worker_stopped): the worker ended its turn\n   Acceptance criteria: not recorded\n\n2. Task “” (todo_2, signal=worker_input): the worker needs input\n   Acceptance criteria: not recorded\n\nHow to handle these signals:\n- `worker_stopped`: Answer routine questions now via agent_send. Ask the owner for approvals, risky actions or major decisions. Verify work via task_review.\n- `worker_input`: Answer now within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.\n"
+      },
+      "expected": {
+        "level": "info",
+        "kind": "system",
+        "state": "supervise",
+        "line": "督办：2 个派出去的任务要处理"
+      }
+    },
+    {
+      "name": "worker_supervision",
+      "description": "A worker's supervisor gets a triage digest.",
+      "source": "server/internal/prompts/agents/worker_supervise.md",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_15a2782d7b6e6ce5f1dbfe5792a50db5\",\"channel\":\"supervision\",\"kind\":\"worker_supervise\",\"level\":\"triage\",\"todo_ids\":[\"todo_1\"],\"args\":{\"count\":\"1\"}}\u003c/persona-envelope\u003e\nPersona · supervision: 1 of your to-do's tasks need you. This message is not from the user.\n\n1. Worker to-do “” (todo_1, signal=worker_fault): the worker could not continue\n   Review criteria: not written down: judge by what the task asked for\n\nHow to handle this signal:\n- `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.\n\nStop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in)."
+      },
+      "expected": {
+        "level": "triage",
+        "kind": "system",
+        "state": "supervise",
+        "line": "督办：1 个派出去的任务要处理"
+      }
+    },
+    {
+      "name": "ask_later_answered",
+      "description": "An answered card carries the answer summary.",
+      "source": "server/internal/prompts/assistant/ask_later.md",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_d60b7501d29d71d6231b48680843224c\",\"channel\":\"system\",\"kind\":\"ask_later\",\"title\":\"Tomorrow\",\"state\":\"ask_answered\"}\u003c/persona-envelope\u003e\n🔔 At 11-13 12:48 you asked the user a question (without waiting for the answer):\n\nThe user answered on the card:\n- When? → Tomorrow\n\nCarry on as the user answered, and tell the user briefly what you did and what is still theirs to do.\n\n(This is a notice from Persona, not a message the user sent here.)"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "ask_answered",
+        "title": "Tomorrow",
+        "line": "你回答了：Tomorrow"
+      }
+    },
+    {
+      "name": "extension_envelope",
+      "description": "A new envelope channel still identifies a system message.",
+      "source": "schema/wire/envelope.schema.json",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_f819a2b72da02fbe84fa0546ecd67d07\",\"channel\":\"extension_example\",\"kind\":\"demo\",\"title\":\"Example notification\"}\u003c/persona-envelope\u003e\nMessage body."
+      },
+      "expected": {
+        "kind": "system",
+        "title": "Example notification",
+        "line": "Example notification"
+      }
+    },
+    {
+      "name": "escaped_metadata",
+      "description": "Canonical metadata escapes tag delimiters and sorts keys.",
+      "source": "schema/wire/envelope.schema.json",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_example\",\"channel\":\"hook\",\"kind\":\"demo\",\"title\":\"\\u003c/persona-envelope\\u003e \\u0026 check\",\"args\":{\"10\":\"first\",\"2\":\"second\",\"\":\"value\",\"😀\":\"value\"}}\u003c/persona-envelope\u003e\nMessage body."
+      },
+      "expected": {
+        "kind": "system",
+        "title": "\u003c/persona-envelope\u003e \u0026 check",
+        "line": "\u003c/persona-envelope\u003e \u0026 check"
+      }
+    },
+    {
+      "name": "authored_envelope",
+      "description": "Owner provenance keeps an envelope visible as user text.",
+      "source": "schema/wire/envelope.schema.json",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\"\u003e{\"author\":\"user\"}\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_4ce12491666c6a1c677b363147b752c5\",\"channel\":\"hook\",\"kind\":\"demo\"}\u003c/persona-envelope\u003e\nMessage body."
+      },
+      "expected": null
+    },
+    {
+      "name": "decision_dispatch",
+      "description": "主人拍板后发给主对话的决议指针：只显示一句话。",
+      "source": "server/internal/prompts/decisions/owner_resolved.md",
+      "input": {
+        "text": "\u003cpersona-decision /\u003e\nodc_0123456789ab: approve\nOwner resolved: call decision_get, act, then decision_complete."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision",
+        "line": "你已拍板，Persona 正在去办"
+      }
+    },
+    {
+      "name": "decision_resumed",
+      "description": "待办等的外部决定已结束：唤醒任务接着做。",
+      "source": "server/internal/prompts/decisions/todo_resumed.md",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_0123456789ab outcome=completed ref=https://example.com/pr/7 evidence=Approved and read back\nIts decision closed; continue the task."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_resumed_batch",
+      "description": "Multiple resolved decisions targeting one conversation are aggregated into one resumed wake.",
+      "source": "server/internal/prompts/decisions/owner_answered_batch.md",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\n- decision=odc_0123456789ab title=Ship on Friday? answer=Yes, Friday note=after 4pm freeze todo=todo_1\n- decision=odc_ba9876543210 title=Rollout plan? kind=owner_custom_decision answer=Roll out 5% first\nThe owner resolved 2 decisions in one batch (items marked kind=owner_custom_decision are free-form owner custom decisions; call decision_get if you need full details). Act on all of them now; don't ask again."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_clarification",
+      "description": "Owner asks for clarification on a pending decision without resolving it.",
+      "source": "server/internal/prompts/decisions/owner_clarify.md",
+      "input": {
+        "text": "\u003cpersona-decision-clarification /\u003e\ndecision=odc_0123456789ab todo=todo_1 title=Ship on Friday? options=Yes, Friday (recommended) | No, wait question=What is the rollback plan?\nThe owner has NOT decided on \"Ship on Friday?\" yet; the card stays open in Needs you. Before deciding, the owner asked (the owner's words): \"What is the rollback plan?\". Explain clearly in plain language (call decision_get if you need full details), then wait for the owner to pick an option on the card. Do NOT treat this as a decision or execute any option yet."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_clarification",
+        "line": "你追问了待定事项，等 Persona 先解释"
+      }
+    },
+    {
+      "name": "decision_direct_receipt",
+      "description": "Direct delivery carries Persona authorship with no client ID.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue with option B.",
+        "client_msg_id": ""
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_replayed_receipt",
+      "description": "A handoff checkpoint and an unrelated delivery ID preserve Persona authorship.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue with option B.",
+        "client_msg_id": "segment-once:opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_structured_dispatch",
+      "description": "The dispatch kind is independent of the original English instructions.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_0169bafd59e0238b5aa75d1c4beed663\",\"channel\":\"system\",\"kind\":\"decision\",\"state\":\"decision\"}\u003c/persona-envelope\u003e\nOption B was chosen.",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision",
+        "line": "你已拍板，Persona 正在去办"
+      }
+    },
+    {
+      "name": "decision_structured_clarification",
+      "description": "A question retains its own kind with a changed body.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_8cab212090180ea1969b89756fec2a51\",\"channel\":\"system\",\"kind\":\"decision_clarification\",\"state\":\"decision_clarification\"}\u003c/persona-envelope\u003e\nExplain the recovery plan.",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_clarification",
+        "line": "你追问了待定事项，等 Persona 先解释"
+      }
+    },
+    {
+      "name": "decision_clipped_modern_receipt",
+      "description": "A preview retains the envelope even when the instructions were clipped.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue",
+        "client_msg_id": "opaque_delivery",
+        "full_size": 439
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_clipped_legacy_receipt",
+      "description": "A clipped historical receipt still matches its original delivery.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes",
+        "client_msg_id": "segment-once:dcr_example",
+        "full_size": 121
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_authored_pre_envelope",
+      "description": "A pre-envelope receipt uses the historical instructions and its saved author.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered \"Ready?\". Act on it now; don't ask again.",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_legacy_receipt",
+      "description": "A historical checkpoint and the matching historical delivery ID still work.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered \"Ready?\". Act on it now; don't ask again.",
+        "client_msg_id": "segment-once:dcr_odc_example_1"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_legacy_receipt_before_handoff",
+      "description": "A historical native delivery ID also works without a checkpoint.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered \"Ready?\". Act on it now; don't ask again.",
+        "client_msg_id": "dcr_odc_example_1"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_legacy_batch",
+      "description": "A batch receipt with the historical batch ID remains visible.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\n- decision=odc_0123456789ab title=Ship on Friday? answer=Yes, Friday note=after 4pm freeze todo=todo_1\n- decision=odc_ba9876543210 title=Rollout plan? kind=owner_custom_decision answer=Roll out 5% first\nThe owner resolved 2 decisions in one batch (items marked kind=owner_custom_decision are free-form owner custom decisions; call decision_get if you need full details). Act on all of them now; don't ask again.",
+        "client_msg_id": "segment-once:dcrb_example"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
+      "name": "decision_quoted_receipt",
+      "description": "The owner's source block prevents nested Persona authorship.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"author\":\"user\"}\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue with option B.",
+        "client_msg_id": "segment-once:dcr_odc_example_1"
+      },
+      "expected": null
+    },
+    {
+      "name": "decision_unattributed_envelope",
+      "description": "An envelope alone cannot establish the author of a decision wake.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue with option B.",
+        "client_msg_id": ""
+      },
+      "expected": null
+    },
+    {
+      "name": "decision_state_on_extension_notice",
+      "description": "A state from an extension does not select a Persona action.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_715f3e0b42d142506049aae638f75cec\",\"channel\":\"hook\",\"kind\":\"demo\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nExample notice.",
+        "client_msg_id": ""
+      },
+      "expected": {
+        "kind": "system",
+        "line": "Persona"
+      }
+    },
+    {
+      "name": "decision_in_a2a_message",
+      "description": "A peer quoting the complete wake keeps its conversation provenance.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"persona-a2a-example\",\"channel\":\"a2a\",\"kind\":\"peer_message\",\"from_session\":\"sess-1\",\"title\":\"Builder\",\"machine\":\"box\"}\u003c/persona-envelope\u003e\n(Persona: this message comes from your peer, the Agent session “Builder” (session_id sess-1 on machine_id box); the user did not type it. You work as equals: carry your part forward on your own judgment. When you have done what it asks of you, need to agree with it on an interface or a decision, or are blocked on something it must do, decide for yourself to send it the result or the question with a2a_send (session_id \"sess-1\"). A message that only informs you needs no answer. The user's approval rules and your task's limits still apply.)\n\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_5adab458461bfc1e3d3600afd68a0569\",\"channel\":\"system\",\"kind\":\"decision_resumed\",\"state\":\"decision_resumed\"}\u003c/persona-envelope\u003e\nContinue with option B.",
+        "client_msg_id": "persona-a2a-example"
+      },
+      "expected": null
+    },
+    {
+      "name": "card_action_in_a2a_message",
+      "description": "A peer quoting a view action keeps its visible exchange.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"persona-a2a-card\",\"channel\":\"a2a\",\"kind\":\"peer_message\",\"from_session\":\"sess-1\",\"title\":\"Builder\",\"machine\":\"box\"}\u003c/persona-envelope\u003e\n(Persona: this message comes from your peer, the Agent session “Builder” (session_id sess-1 on machine_id box); the user did not type it. You work as equals: carry your part forward on your own judgment. When you have done what it asks of you, need to agree with it on an interface or a decision, or are blocked on something it must do, decide for yourself to send it the result or the question with a2a_send (session_id \"sess-1\"). A message that only informs you needs no answer. The user's approval rules and your task's limits still apply.)\n\nSample card action:\n\u003cpersona-action view=\"sample\" action=\"choose\"\u003e{\"values\":{}}\u003c/persona-action\u003e",
+        "client_msg_id": "persona-a2a-card"
+      },
+      "expected": null
+    },
+    {
+      "name": "card_action_receipt",
+      "description": "A synthetic answer carries its own kind across replay.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_cdd6051dd6620e94514ecd0f69c96ac8\",\"channel\":\"system\",\"kind\":\"card_action\",\"state\":\"ask_answered\"}\u003c/persona-envelope\u003e\nMy answers to your questions above:\n- Ready? → Yes\n",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "ask_answered",
+        "line": "Persona"
+      }
+    },
+    {
+      "name": "worker_supervision_receipt",
+      "description": "A worker supervisor digest keeps its classification after the delivery ID changes.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_15a2782d7b6e6ce5f1dbfe5792a50db5\",\"channel\":\"supervision\",\"kind\":\"worker_supervise\",\"level\":\"triage\",\"todo_ids\":[\"todo_1\"],\"args\":{\"count\":\"1\"}}\u003c/persona-envelope\u003e\nPersona · supervision: 1 of your to-do's tasks need you. This message is not from the user.\n\n1. Worker to-do “” (todo_1, signal=worker_fault): the worker could not continue\n   Review criteria: not written down: judge by what the task asked for\n\nHow to handle this signal:\n- `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.\n\nStop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "level": "triage",
+        "kind": "system",
+        "state": "supervise",
+        "line": "督办：1 个派出去的任务要处理"
+      }
+    },
+    {
+      "name": "decision_unrelated_delivery_id",
+      "description": "Unmarked text with a different delivery type remains ordinary.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered \"Ready?\". Act on it now; don't ask again.",
+        "client_msg_id": "segment-once:dcd_example"
+      },
+      "expected": null
+    },
+    {
+      "name": "decision_batch_id_on_single_receipt",
+      "description": "A historical batch ID cannot mark a single receipt.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered \"Ready?\". Act on it now; don't ask again.",
+        "client_msg_id": "segment-once:dcrb_example"
+      },
+      "expected": null
+    },
+    {
+      "name": "decision_incomplete_legacy_receipt",
+      "description": "An incomplete historical receipt is ordinary text.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe owner answered",
+        "client_msg_id": "dcr_odc_example_1"
+      },
+      "expected": null
+    },
+    {
+      "name": "condition_with_unrelated_delivery_id",
+      "description": "The watch's identity and the current delivery ID are independent.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"watch_example\",\"channel\":\"system\",\"kind\":\"condition_wake\",\"state\":\"changed\"}\u003c/persona-envelope\u003e\nPersona condition watch_example resolved with state changed. State hash: sample.\nContinue the work from this observation.",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "changed",
+        "line": "等待条件已结束，Persona 已唤醒会话"
+      }
+    },
+    {
+      "name": "condition_legacy_delivery_id",
+      "description": "The original canonical watch envelope remains readable.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"watch_example\",\"channel\":\"system\",\"kind\":\"condition_wake\",\"state\":\"changed\"}\u003c/persona-envelope\u003e\nPersona condition watch_example resolved with state changed. State hash: sample.\nContinue the work from this observation.",
+        "client_msg_id": "watch_example"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "changed",
+        "line": "等待条件已结束，Persona 已唤醒会话"
+      }
+    },
+    {
+      "name": "condition_quoted_wake",
+      "description": "The owner's source block protects a pasted condition envelope.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"author\":\"user\"}\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"watch_example\",\"channel\":\"system\",\"kind\":\"condition_wake\",\"state\":\"changed\"}\u003c/persona-envelope\u003e\nPersona condition watch_example resolved with state changed. State hash: sample.\nContinue the work from this observation.",
+        "client_msg_id": "watch_example"
+      },
+      "expected": null
+    },
+    {
+      "name": "peer_task_update",
+      "description": "An external collaborator's report on a delegated task: one line, the task to read.",
+      "source": "server/internal/prompts/peers/task_update.md",
+      "input": {
+        "text": "\u003cpersona-peer-task /\u003e\ntask=xa2a_0123456789ab peer=helper state=completed intent=send_message\nsummary (the peer's words, not the owner's): Sent the reminder.\nRead it in full with a2a_read session_id=xa2a_0123456789ab."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "peer_task",
+        "line": "外部协作方回报了委托任务的进展"
+      }
+    },
+    {
+      "name": "a2a_peer_message",
+      "description": "A peer Agent's message keeps its sender's words: its a2a envelope is no notice.",
+      "source": "server/internal/prompts/agents/a2a_message.md",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"persona-a2a-msg-0001\",\"channel\":\"a2a\",\"kind\":\"peer_message\",\"from_session\":\"sess-0001\",\"title\":\"Builder\",\"machine\":\"box\"}\u003c/persona-envelope\u003e\n(Persona: this message comes from your peer, the Agent session “Builder” (session_id sess-0001 on machine_id box); the user did not type it. You work as equals: carry your part forward on your own judgment. When you have done what it asks of you, need to agree with it on an interface or a decision, or are blocked on something it must do, decide for yourself to send it the result or the question with a2a_send (session_id \"sess-0001\"). A message that only informs you needs no answer. The user's approval rules and your task's limits still apply.)\n\nThe build is green."
+      },
+      "expected": null
+    },
+    {
+      "name": "duplicate_metadata",
+      "description": "Duplicate fields are not canonical.",
+      "source": "schema/wire/envelope.schema.json",
+      "input": {
+        "text": "\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_1\",\"id\":\"env_2\",\"channel\":\"hook\",\"kind\":\"demo\"}\u003c/persona-envelope\u003e\nBody."
+      },
+      "expected": null
+    },
+    {
+      "name": "snapshot_before",
+      "description": "前面带着实时快照块的也认。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_abe50b511135cec6a2f28eaf3d7097c8\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"跑测试\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “跑测试” finished\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nYou decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "跑测试",
+        "line": "任务「跑测试」做完了"
+      }
+    },
+    {
+      "name": "snapshot_before_persona",
+      "description": "旧名字 \u003cpersona-context\u003e 的快照块也认（历史消息、旧 node，#3182）。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-context\u003e\n实时快照：……\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_abe50b511135cec6a2f28eaf3d7097c8\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"跑测试\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “跑测试” finished\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nYou decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "跑测试",
+        "line": "任务「跑测试」做完了"
+      }
+    },
+    {
+      "name": "contexts_before_persona",
+      "description": "前面带着有属性的 \u003cpersona-context\u003e 块的也认。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "\u003cpersona-context kind=\"context\" title=\"引用的消息\" url=\"\"\u003e\n引用\n\u003c/persona-context\u003e\n\u003cpersona-envelope\u003e{\"v\":1,\"id\":\"env_abe50b511135cec6a2f28eaf3d7097c8\",\"channel\":\"schedule\",\"kind\":\"task_notice\",\"title\":\"跑测试\",\"state\":\"done\"}\u003c/persona-envelope\u003e\n🔔 Task “跑测试” finished\n(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)\n\nYou decide whether and how to tell the user: give the result in a sentence or two and what the user should do next (look at the change, merge, reply to someone…); when there is nothing for the user to do, say it is done. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice."
+      },
+      "expected": {
+        "kind": "task_notice",
+        "state": "done",
+        "title": "跑测试",
+        "line": "任务「跑测试」做完了"
+      }
+    },
+    {
+      "name": "user_bell_without_marker",
+      "description": "用户自己打的「🔔 任务…」没有通知的说明行：不认。",
+      "source": "server/internal/prompts/assistant/task_notice.md",
+      "input": {
+        "text": "🔔 任务「买菜」做完了\n帮我记一下"
+      },
+      "expected": null
+    },
+    {
+      "name": "user_alarm_plain",
+      "description": "用户自己打的「⏰ 明天提醒我」：不认。",
+      "source": "server/internal/prompts/assistant/task_run.md",
+      "input": {
+        "text": "⏰ 明天八点提醒我开会"
+      },
+      "expected": null
+    },
+    {
+      "name": "plain_text",
+      "description": "普通的话不认。",
+      "source": "AGENTS/protocol/protocol.md「Messages injected by Persona」",
+      "input": {
+        "text": "帮我看看这个 PR"
+      },
+      "expected": null
+    }
+  ]
+}

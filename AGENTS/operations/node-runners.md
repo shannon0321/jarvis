@@ -1,0 +1,169 @@
+# Node runners: reloading a node without cutting its turns
+
+A resident node (`personad node --service`) is a thin service that keeps the resident host
+(`personad node --attach --supervised`) running. The host is the node's controller: it serves the manager's
+connection, `runtime.sock`, `node.sock` and the hooks. A new build reaches the host by an in-place exec that keeps its
+listening socket (`nodecmd runResident`).
+
+On Linux and macOS, the service checks `node-attach.log` once a minute. Once it exceeds 10 MiB,
+the service keeps its newest 10 MiB in `node-attach.log.1` and truncates the active file in place.
+Existing append descriptors from the service manager and detached children keep writing to the active log.
+
+## What a host reload waits for
+
+`reload.HostWork` gates the exec. It counts only work the host process itself would cut:
+
+| Held back by | Not held back by |
+| --- | --- |
+| A busy headless conversation the host runs (`assistant_keep.go`) | A terminal Agent: it runs under its terminal engine |
+| A busy built-in companion still served inside the host | A driver in a runner (below) |
+| A start not finished, a launcher switch under way | A pending hook question: `nodeclient.Hook` re-asks it on the next host |
+| A node RPC or `node.sock` tool call in progress (admission) | A tool call that comes while the host drains: the node answers `retry` |
+
+The resident announces the exec to the manager (`EventRestarting`); the manager keeps the machine and its sessions
+listed for up to 30 s while it reconnects (`devices announcedReloadGrace`), so a working terminal Agent is never shown
+as gone.
+
+The next host serves a manager only once every runner alive in the registry has listed its sessions, 10 s at most
+(`runnergen.Rejoin`). Until then the standby has `node.sock`: it keeps hooks for the manager, and a tool call is asked
+again by its client. A host that answers before it has heard its runners tells their Agents as stopped and refuses their
+tool calls. A runner that ended with the old host is not waited for.
+
+A question that an Agent has open goes on too. Its runner asks the next host as the first thing on that connection and
+does not ask it again there, so the host keeps the question and puts it to each manager that comes, under the same id,
+until one answers.
+
+## Tool calls across a host swap
+
+`personad mcp` gives each tool call an attempt id. A call whose answer was lost after it was sent (the host was swapped
+or killed) is asked again with the same attempt, marked `resume`, for up to two minutes. The host answers a repeat from
+the run under way or its result (`node/mcpledger`). A journal file per attempt (`<home>/mcp-ledger`) is written before
+the call goes on: empty while it is out, then holding its answer, so the next host answers a repeat with that answer,
+or, with no answer yet, tells the manager the attempt was sent before (`prior`). An answer lost on the way (the
+manager's connection dropped, the host went away) is never kept as the answer: the journal stays empty and the next
+repeat asks again. The manager answers a repeated attempt from its own record of it (`assistant/mcpdedupe`, which
+keeps no answer whose call was cut off), or, when it has none, says the call may have run instead of running it again.
+
+A client learns that the node keeps a ledger from the node's answers (`call_ledger` on a tool list or a tool result),
+and its first call of a new process carries an attempt from the start, so the first call to be cut off is re-asked
+too. Older clients send no attempt and keep the single try; older nodes never say `call_ledger`, and a client does
+not re-ask them.
+
+## Runners
+
+The resident service runs every built-in driver that can move (`codex`, `claude`, `agy`) in a runner of its
+own. `PERSONA_NODE_RUNNERS=off` in the service's environment keeps them all in the host (the emergency switch); a
+comma-separated list keeps the others there. Windows keeps them in the host whatever it says, and so does a node with
+no service (`node --attach` or `--stdio` on its own): nothing would start its runners. A kind left in the host holds
+the host's reload back while it works.
+
+- The service starts a runner per kind with `personad node runner --kind <kind>`, from the installed build, which names
+  its own generation (its version), in a session of its own, so neither the host's exec nor the service's stop
+  reaches it.
+- A runner registers in `<data dir>/run/runners`: `<kind>-<gen>.json` (its instance secret, pid, process identity, and
+  the fingerprint of the build it runs) and `<kind>-<gen>.lock`, which it holds while it runs.
+  `<kind>-<gen>.epochs.json` keeps its managed sessions' tool catalog epochs, which the next host restores (never
+  lowering one), so a supervised session's tickets hold across host restarts too.
+- It dials `runtime.sock` as a runtime and again whenever the host goes away; its driver, its app-servers and their
+  turns go on meanwhile. The host adopts it as the built-in companion only when it proves to be the registered runner
+  (its instance, and the connection's peer process is the record's). Its session tool tickets are signed with the
+  runner's instance, so they stay valid across host restarts. A ticket of a runner that the host does not take for the
+  session's owner, as for a moment while a session changes over, lists no tools: the answer is an error, never an empty
+  catalog. The session's MCP server asks again, and goes on asking after an empty first list (`watchTools`).
+
+## Generations
+
+A new build installed over the program gets a runner of each kind at once, beside the old ones (the service starts
+it within a second). Two generations of a kind hold that start back, the current one and one draining, so a third build
+waits for the draining one to end, but only for `runnergen.DrainBound` (an hour from when the next runner registered):
+a generation that drains longer is pinned and no longer holds it back. At most `runnergen.MaxLive` (three) generations
+of a kind run, pinned ones included (`runnergen.Admit`). A pinned runner is never stopped: its sessions still move at a
+quiet boundary. A runner that never registers, or ends within a minute of its start, is started again after 10 seconds
+and then after twice as long each time, up to 10 minutes: registering is the proof of a build, and until one does the
+older generation serves. The host (`node/runnergen`) then:
+
+- makes the installed build's newest runner of each kind current, or the newest there is while none of it runs. Which
+  runner is newer is when it registered, so a host that starts again decides the same;
+- tells every other runner of the kind to drain (`runtime.drain`): it starts no session and writes no state file;
+- moves each of a draining runner's sessions to the current one when it is quiet (`runtime.release` gives the
+  session's record, `runtime.adopt` takes it at the next epoch): an idle one at once, a working one at its turn's end,
+  and one a message is about to wake before that message is delivered. A turn is never cut for a move. Until it has
+  moved, the older runner answers for it: a runner that starts beside another lists the sessions it restores as
+  offline and calls no turn of theirs lost, unless that one ends without handing them over (it crashed): then their
+  turns ended with it. Whatever brings an existing conversation a message asks who has it (`runtimeFor`); the
+  launcher's runner is the current one and only starts new ones. Where two draining runners both claim a session, the
+  newer build's has it. A session the current runner has at work already has moved, and its refusal to adopt the older
+  record ends the move. A runner that was passed over twice may still keep a copy of a session from before the last
+  one took it: a record older than the state file's row is dropped, in whatever order they come. For the same reason a
+  runner that drains hands on only what it served itself, and each row in the state file names the generation that
+  wrote it;
+- keeps each session's epoch (`run/runners/session-epochs.json`, the host its only writer) and a released record until
+  its adoption. The next host resumes an interrupted move. Transient failures back off. A record the runner cannot
+  list waits for rediscovery, a different generation or explicit recovery. An invalid record waits for explicit
+  recovery. These waits survive reconnects and do not count as moves in progress.
+
+Every row of a draining runner is one the host can move, one at work, or not the runner's to hold (a subagent goes with
+its conversation, and a row the host was never told of stays in the CLI's own files). How long a session was unused
+decides whether a restart lists it again, never whether it moves. An input nobody knows the CLI took holds its session
+for two minutes; its message ID then moves in the record, and a repeat is still answered as uncertain. So a drained
+runner ends once nothing of it works. A draining runner that keeps no session steps aside. The current runner resumes a moved session on its next message:
+Claude Code by its session, Codex by its thread, Antigravity on its conversation; a stored Claude session's items are
+read from its transcript until then.
+
+- A host that starts stops the runners of kinds no longer listed; it never stops a listed kind's runner, of any
+  generation.
+- The `claude` and `agy` runners ask the host what only it knows (launchers, transcripts, session tool tickets,
+  Antigravity's windows and database) over the same connection (`runner.*`), and while no host listens they use the
+  last answer they had.
+
+## What a machine shows
+
+Each session row the node lists says which of its processes drives the session: `controller_driven` (a headless
+conversation, a companion in the host, a start or switch it makes), `runner_driven` (a runner), and `runner_stale` (a
+runner of another build than the controller's). A terminal Agent says neither. `machines_list` counts the sessions at
+work by it:
+
+- `blocking_sessions`: what an outdated controller drives itself, which it finishes before it activates the new build.
+- `draining_sessions`: what runners of an old build still finish: a stale runner's, or, while the controller is
+  outdated, its build's runners'. A busy runner of the current build is in neither count.
+
+`runner_stale` compares a runner with the build installed on the node. Against the hub's build, a node that announces
+`runner_builds_v1` reports its installed build and each live runner's generation (`node.info` `runners`, again in a
+`node.runners` event when they change): `machines_list` shows `runner_builds` (`behind`: the kinds whose new sessions
+start on another build than the hub's; `pinned`: the generations drained past the bound), and a task that starts on
+such a runner gets the hub's build staged there or a warning on its card. An older node reports nothing, and nothing is
+claimed about it.
+
+## The assistant's settings
+
+A setting an assistant chat's process cannot take while it runs (its launcher or model, a larger context window, its
+tools, a start-only permission mode) waits for the turn's end: the chat's row says `pending_restart`, and the first
+message after the turn resumes the chat in a new process. The reply under way is never cut for it.
+
+## Headless conversations
+
+The controller still owns the headless assistant processes. A busy turn delays its reload. An idle
+conversation resumes in a new process on the next message. Recovery after a crash starts from durable
+input evidence. Changing a process setting during a turn leaves `pending_restart` on its row.
+
+Any change of process ownership must preserve permission checks, authenticated tool and hook routing,
+pending controls, model fallback, compaction, replay and recovery without repeating side effects.
+Keeping pipe descriptors across an exec cannot protect an in-flight turn from a controller crash.
+A runtime session can reuse generation fencing. A pipe-owning runner would need an ordered replay
+protocol. The choice of transport and any change to the command proxy available to scripts remain open.
+
+Check both engines under repeated generation swaps, an abrupt controller exit, guest and bypass modes,
+phone approval, automatic and manual compaction, and a setting change during a turn. Verify that
+the stream is continuous and that the new generation takes over without interrupting active work.
+
+## Checks
+
+- `scripts/test/live_deploy_e2e.py <personad fixture-v1> ... <fixture-v4>` deploys a node live in an isolated home,
+  runners on by default, while codex and claude turns stream: three generation swaps (the first with a long
+  tool call out, the last while the first-but-one still drains) and a host SIGKILL. It checks the controller serves
+  each build within 10 s, at most two generations of a kind run, each session's epoch counts its moves, no frame is
+  lost, no tool call's attempt runs twice, nothing is left draining, and no old runner or CLI is left over.
+- `scripts/test/hub_overlap_e2e.py` switches a real hub between two builds that change no schema while a long download
+  runs, then again with `PERSONA_HUB_OVERLAP=0` for contrast.
+- On Linux the node updater reads process start times with `ps`; where `ps` is missing, `node.update.begin` refuses, and
+  `scripts/test/node_restart_e2e.py` cannot run there. macOS answers from the kernel.

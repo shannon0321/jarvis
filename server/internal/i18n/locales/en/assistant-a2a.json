@@ -1,0 +1,23 @@
+{
+  "err_connection_changed": "This connection has changed or was revoked. Review it in Settings before continuing. For a new assistant, use a different ID.",
+  "err_invalid": "The request is incomplete or invalid: {detail}",
+  "err_not_found": "That delegated task isn't recorded any more.",
+  "err_peer_unknown": "No external Agent with that id is registered.",
+  "err_peer_disabled": "That external Agent is turned off. Turn it on before delegating to it.",
+  "err_peer_exists": "An external Agent with that id is already registered.",
+  "err_idempotency_conflict": "A different task was already delegated with the same key.",
+  "err_wrong_state": "This task can't do that in its current state: {detail}",
+  "err_rate_limited": "Too many tasks went to this external Agent recently. Wait a little and try again.",
+  "err_forbidden": "This device can't do that with external Agents.",
+  "err_unavailable": "External collaboration isn't available right now. Try again in a moment.",
+  "err_card_failed": "The external Agent's card couldn't be read: {detail}",
+  "err_card_changed": "The external Agent's card changed since you reviewed it. Review it again: {detail}",
+  "err_card_review": "This external Agent changed security-critical parts of its card. Review and approve the new card first.",
+  "err_egress_refused": "Persona won't connect to that address: {detail}",
+  "err_jws_failed": "The external Agent's card signature doesn't verify: {detail}",
+  "err_lease_mismatch": "That lease no longer holds this task: {detail}",
+  "err_scheme_unsupported": "Persona can't use this sign-in method of the external Agent: {detail}",
+  "err_token_url_unconfirmed": "The token address is on another site than the Agent. Confirm it before Persona sends the client secret there: {detail}",
+  "err_pairing_unknown": "That pairing request isn't waiting any more: it was handled or it expired.",
+  "err_pairing_limited": "Too many pairing requests right now. Wait a little and try again."
+}

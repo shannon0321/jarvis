@@ -1,0 +1,13 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_ccae92f6ec476b5c8e640a04bcfefa58","channel":"system","kind":"card_action","state":"ask_expired"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question; nobody answered in time and it became the to-do todo_ask_0a1b2c. You asked:
+- Merge the release PR now?
+
+The user had not answered by the deadline, 11-08 21:04. You said this could be undone, so your recommended options were taken by default and recorded on the to-do as decisions:
+- Merge the release PR now? → Merge
+
+The to-do is closed. Carry on with these defaults and tell the user briefly which ones were taken by default at the deadline and that they can change them at any time.
+
+(This is a notice from Persona, not a message the user sent here.)

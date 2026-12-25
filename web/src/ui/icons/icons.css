@@ -1,0 +1,81 @@
+/* What works in an icon moves while its work goes on, and nothing else of it (drawings.ts `move`, <Icon live>), in units of the 16
+   grid. A loop is transform and opacity, which the compositor runs while the page does nothing: a dash that ran round took a
+   sixth of the main thread. Every motion begins and ends at the drawing at rest, so that work that is over at once never shows half
+   an icon. With reduced motion none of this is declared: the drawing stands, and breathes (`.busy-motion` in styles.css). */
+[data-move] { overflow: visible; }
+.i-ghost { opacity: 0; }
+/* A folder that is open: its front tips about its lower edge and shows its upper one. */
+[data-folder] > :is(.i-part, .i-ghost) { transform-origin: 1.75px 12.75px; transition: transform var(--dur-layout) var(--ease-out-strong), opacity var(--dur-layout) var(--ease-out-strong); }
+[data-folder="open"] > :is(.i-part, .i-ghost) { transform: skewX(-20deg) scale(.86, .9); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { [data-folder] > :is(.i-part, .i-ghost) { transition: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-move] > * { transform-origin: 8px 8px; animation: 1.8s ease-in-out infinite; }
+  [data-move="type"] > :is(.i-part, .i-ghost), [data-move="write"] > .i-line { transform-box: fill-box; transform-origin: 0 50%; animation-name: i-type; animation-duration: 1.6s; }
+  [data-move="write"] > .i-part { animation-name: i-pen; animation-duration: 1.6s; }
+  [data-move="read"] > .i-part { animation-name: i-read; }
+  [data-move="seek"] > .i-part { animation-name: i-seek; animation-duration: 2.2s; }
+  [data-move="flow"] > .i-part { animation-name: i-flow; animation-duration: 2s; }
+  [data-move="flow"] > .i-part ~ .i-part { animation-delay: .3s; }
+  [data-move="flow"] > .i-part ~ .i-part ~ .i-part { animation-delay: .6s; }
+  [data-move="globe"] > .i-part { animation-name: i-globe; animation-duration: 2.4s; animation-timing-function: cubic-bezier(.37, 0, .63, 1); }
+  [data-move="globe"] > .i-ghost { animation-name: i-meridian; animation-duration: 2.4s; animation-timing-function: linear; }
+  [data-move="press"] > .i-part { animation-name: i-press; animation-duration: 1.6s; }
+  [data-move="hand"] > .i-part { animation-name: i-hand; animation-duration: 3.2s; animation-timing-function: var(--spring-land); }
+  [data-move="nut"] > .i-part { animation-name: i-nut; animation-timing-function: var(--spring-settle); }
+  [data-move="flip"] > .i-ghost { animation-name: i-flip; }
+  [data-move="look"] > .i-dot { transform-box: fill-box; transform-origin: 50% 50%; animation-name: i-look; animation-duration: 2.8s; }
+  [data-move="send"] > .i-part { animation-name: i-send; }
+  [data-move="rise"] > .i-dot { animation-name: i-rise; }
+  [data-move="drop"] > .i-ghost { animation-name: i-drop; }
+  [data-move="crank"] > .i-part { animation-name: i-crank; animation-duration: 1.5s; }
+  [data-move="ring"] > .i-part { animation-name: i-ring; }
+  [data-move="slide"] > .i-part { animation-name: i-slide; animation-duration: 1.6s; }
+  [data-move="lid"] > .i-part { animation-name: i-lid; }
+  [data-move="spark"] > :is(.i-part, .i-dot) { animation-name: i-spark; animation-duration: 1.2s; }
+}
+@keyframes i-type { 30% { opacity: 1; } 31%, 50% { opacity: 0; transform: none; } 51% { opacity: 1; transform: scaleX(0); } 80%, to { opacity: 1; transform: none; } }
+@keyframes i-pen { 50% { transform: none; } 58% { transform: translate(.6px, -.7px); } 66% { transform: translate(1.2px, 0); } 74% { transform: translate(1.8px, -.7px); } 82%, 88% { transform: translate(2.4px, 0); } }
+@keyframes i-read { 30% { opacity: 1; transform: none; } 55% { opacity: 0; transform: translateY(-3px); } 56% { opacity: 0; transform: translateY(3px); } 85%, to { opacity: 1; transform: none; } }
+@keyframes i-seek { 25% { transform: translate(1.2px, -.7px); } 50% { transform: translate(.3px, 1.1px); } 75% { transform: translate(-1.2px, 0); } }
+@keyframes i-flow { 20% { opacity: .2; } 45%, to { opacity: 1; } }
+@keyframes i-globe { to { transform: scaleX(-1); } }
+@keyframes i-meridian { 36% { opacity: 0; } 47%, 53% { opacity: 1; } 64%, to { opacity: 0; } }
+@keyframes i-press { 35% { transform: translateY(-1.4px); } 50%, 62% { transform: translateY(1.5px); } 85%, to { transform: none; } }
+@keyframes i-hand { 25% { transform: rotate(90deg); } 50% { transform: rotate(180deg); } 75% { transform: rotate(270deg); } to { transform: rotate(360deg); } }
+@keyframes i-nut { 15% { transform: none; } 75%, to { transform: rotate(60deg); } }
+@keyframes i-flip { 0%, 8% { opacity: 0; transform: none; } 20% { opacity: 1; } 80% { opacity: 1; } 92%, to { opacity: 0; transform: scaleX(-1); } }
+@keyframes i-look { 0%, 12%, 88%, to { transform: none; } 20%, 40% { transform: translateX(-1.1px); } 44% { transform: scaleY(.15); } 48%, 70% { transform: translateX(1.1px); } }
+@keyframes i-send { 35% { transform: translate(1.8px, -1.8px); } 55% { transform: translate(-.6px, .6px); } 70%, to { transform: none; } }
+@keyframes i-rise { 30% { opacity: 0; transform: translateY(-4px); } 31% { opacity: 0; transform: translateY(4px); } 70%, to { opacity: 1; transform: none; } }
+@keyframes i-drop { 35% { opacity: 1; transform: none; } 50% { opacity: 0; transform: none; } 51% { opacity: 0; transform: translateY(-4px); } 80%, to { opacity: 1; transform: none; } }
+@keyframes i-crank { 40% { transform: rotate(-20deg); } 60% { transform: rotate(5deg); } 75% { transform: none; } }
+@keyframes i-ring { 10% { transform: rotate(13deg); } 22% { transform: rotate(-11deg); } 34% { transform: rotate(8deg); } 46% { transform: rotate(-5deg); } 58%, to { transform: none; } }
+@keyframes i-slide { 25% { transform: translateX(1px); } 75% { transform: translateX(-1px); } }
+@keyframes i-lid { 30%, 60% { transform: rotate(-13deg); } }
+@keyframes i-spark { 50% { opacity: .15; } }
+
+/* ── Where work stands (StateGlyph.tsx). The ink says how much it matters now; the one colour is the owner's, and red a failure's. ── */
+@layer components {
+  .state-glyph { flex: none; color: var(--ink-3); }
+  .state-glyph:is([data-glyph="idle"], [data-share]) { color: var(--ink-2); }
+  .state-glyph[data-glyph="needs"]:not([data-share]), .state-you { color: var(--amber); }
+  .state-glyph:is([data-glyph="live"], [data-glyph="unseen"]) { color: var(--ink); }
+  .state-glyph[data-glyph="failed"] { color: var(--red); }
+  .state-glyph[data-plain] { color: inherit; }
+}
+.state-share { transition: stroke-dashoffset var(--dur-settle) var(--spring-settle); }
+/* Work goes round once in 1.5 s, on the page's one clock (lib/busy-motion.ts `inStep`), and a hundred times in a cycle: a loop sends an
+   event every cycle, which React listens for at the root, so each turn of each mark cost the page a style recalc (8 marks: 8% of an
+   idle main thread). A wait that stands alone sways where it hangs; in a list it hangs still. A state that comes while it is looked
+   at says so once: what needs the owner calls three times and then waits, what is done closes its ring and draws its tick. */
+.state-turns { will-change: transform; animation: spin-long 150s linear infinite; }
+@keyframes spin-long { to { transform: rotate(100turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .state-glyph[data-sways] { animation: state-sway 3.6s ease-in-out infinite; }
+  .state-glyph[data-fresh] > .state-call { transform-origin: 8px 8px; animation: state-call 1.8s var(--ease-out-strong) 3; }
+  .state-glyph[data-fresh] > .state-close { stroke-dasharray: 1; animation: state-draw 320ms var(--ease-out-strong); }
+  .state-glyph[data-fresh] > .state-tick { stroke-dasharray: 1 2; animation: state-draw 260ms 200ms var(--ease-out-strong) backwards; }
+}
+@keyframes state-sway { 0%, to { transform: rotate(-13deg); } 50% { transform: rotate(13deg); } }
+@keyframes state-call { 0% { transform: scale(.45); opacity: 0; } 30% { opacity: .9; } 70%, to { transform: none; opacity: .45; } }
+@keyframes state-draw { from { stroke-dashoffset: 1.1; } }

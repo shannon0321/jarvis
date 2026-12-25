@@ -1,0 +1,21 @@
+{
+  "change": "「{title}」：{before} → {after}",
+  "title_assistant_reply_language": "模型的回复语言",
+  "title_assistant_closed_todo_idle_close_minutes": "已结束待办的空闲 Agent 多久后关闭（分钟）",
+  "title_assistant_idle_close_hours": "空闲 Agent 多久后关闭（小时）",
+  "title_assistant_archive_closed_days": "已关闭会话多久后归档（天）",
+  "title_assistant_inbox_post": "允许助手把对话放进收件箱",
+  "title_assistant_machine": "助手运行所在的电脑",
+  "title_assistant_machine_exec": "在电脑上运行 Shell 命令",
+  "title_agents_triage_enabled": "分诊停下来的 Agent 回合",
+  "title_agents_triage_wake": "唤醒等待已结束的 Agent",
+  "title_agents_triage_decide": "为需要你决定的事生成卡片",
+  "title_agents_triage_reply_reminder": "提醒我还有待回答的问题",
+  "title_agents_triage_reply_reminder_minutes": "提醒前等待（分钟）",
+  "title_assistant_saved_prompts": "常用提示词",
+  "on": "开",
+  "off": "关",
+  "prompt_add": "保存提示词 /{name}：{text}",
+  "prompt_set": "修改提示词 /{name}：{before} → {after}",
+  "prompt_remove": "删除提示词 /{name}"
+}

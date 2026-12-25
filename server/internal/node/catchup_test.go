@@ -1,0 +1,284 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/host"
+	"github.com/shannon0321/jarvis/server/internal/node/sessiondigest"
+	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
+)
+
+// hubEnd wires n.peer to a fake hub that records every session.items event.
+type hubEnd struct {
+	mu      sync.Mutex
+	items   []proto.Item
+	batches []pushed
+}
+
+type pushed struct {
+	n              int
+	history        string
+	fromSeq, toSeq int
+}
+
+func (h *hubEnd) spans() []pushed {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]pushed(nil), h.batches...)
+}
+
+func (h *hubEnd) got() []proto.Item {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]proto.Item(nil), h.items...)
+}
+
+func withHub(t *testing.T, n *Node) *hubEnd {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	n2hR, n2hW := io.Pipe()
+	h2nR, h2nW := io.Pipe()
+	n.peer = rpc.New("n", n2hW)
+	hub := rpc.New("h", h2nW)
+	end := &hubEnd{}
+	hub.OnEvent = func(event string, params json.RawMessage) {
+		if event != "session.items" {
+			return
+		}
+		var p struct {
+			Items   []proto.Item `json:"items"`
+			History string       `json:"history"`
+			FromSeq int          `json:"from_seq"`
+			ToSeq   int          `json:"to_seq"`
+		}
+		_ = json.Unmarshal(params, &p)
+		end.mu.Lock()
+		end.items = append(end.items, p.Items...)
+		end.batches = append(end.batches, pushed{len(p.Items), p.History, p.FromSeq, p.ToSeq})
+		end.mu.Unlock()
+	}
+	go func() { _ = hub.Serve(ctx, n2hR) }()
+	go func() { _ = n.peer.Serve(ctx, h2nR) }()
+	t.Cleanup(func() { cancel(); _ = n2hW.Close(); _ = h2nW.Close() })
+	return end
+}
+
+func testNode(t testing.TB) (*Node, string) {
+	t.Helper()
+	home := t.TempDir()
+	n := &Node{home: home, paths: map[string]string{}, files: map[string]*transcript.File{}, procs: map[string]*assistantProc{},
+		agents: map[string]host.Agent{}, state: newState(),
+		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
+		// observation with watchShell (shellsettle_test.go).
+		shellSettled: true, readyPoll: 20 * time.Millisecond}
+	t.Cleanup(n.starts.close)
+	// A list still being built when the test ends reads the package's variables, which the next test may replace.
+	t.Cleanup(func() {
+		waitFor(t, "the node's last list", func() bool {
+			building, _, _ := n.listPush.State()
+			return !building
+		})
+	})
+	return n, home
+}
+
+// writeCodexToolLines writes n Codex tool calls: two items (call + result) on every line.
+func writeCodexToolLines(t *testing.T, path string, from, n int) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for i := from; i < from+n; i++ {
+		fmt.Fprintf(f, `{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c%d","command":["ls"],"aggregated_output":"x","exit_code":0}}}`+"\n", i)
+	}
+}
+
+func waitFor(t testing.TB, what string, ok func() bool) {
+	t.Helper()
+	waitWithin(t, 5*time.Second, what, ok)
+}
+
+// waitWithin is waitFor with its own limit, for waits on real programs (the live tests) that take longer.
+func waitWithin(t testing.TB, d time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A watch that resumes after since must push everything appended since, not just the first 500 items; and never half
+// a line (the result of a tool call without its call).
+func TestWatchCatchUpSendsEverything(t *testing.T) {
+	n, home := testNode(t)
+	const id = "11111111-2222-3333-4444-555555555555"
+	dir := filepath.Join(home, ".claude", "projects", "-work")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, id+".jsonl")
+	writeCodexToolLines(t, path, 0, 10)
+	f, err := n.file(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Refresh(); err != nil { // the hub has seen these 10 lines
+		t.Fatal(err)
+	}
+	writeCodexToolLines(t, path, 10, 700) // 1400 items while nobody watched
+	hub := withHub(t, n)
+	if err := n.watch(id, 10); err != nil {
+		t.Fatal(err)
+	}
+	defer n.unwatch(id)
+	waitFor(t, "1400 items", func() bool { return len(hub.got()) >= 1400 })
+	got := hub.got()
+	if len(got) != 1400 {
+		t.Fatalf("got %d items, want 1400", len(got))
+	}
+	for i, it := range got {
+		if want := 11 + i/2; it.Seq != want {
+			t.Fatalf("item %d has seq %d, want %d", i, it.Seq, want)
+		}
+	}
+	covered := 10
+	for _, b := range hub.spans() {
+		if b.fromSeq != covered || b.history == "" {
+			t.Fatalf("batch %+v does not continue from %d", b, covered)
+		}
+		covered = b.toSeq
+	}
+	if covered != 710 {
+		t.Fatalf("batches cover through %d, want 710", covered)
+	}
+}
+
+// Lines without items (an ai-title after a turn) still go out as an empty batch: the apps learn they are complete
+// through it, and the next batch does not look like it skipped lines.
+func TestWatchPushesItemlessLines(t *testing.T) {
+	n, home := testNode(t)
+	const id = "11111111-2222-3333-4444-555555555557"
+	dir := filepath.Join(home, ".claude", "projects", "-work")
+	_ = os.MkdirAll(dir, 0o700)
+	path := filepath.Join(dir, id+".jsonl")
+	writeCodexToolLines(t, path, 0, 3)
+	hub := withHub(t, n)
+	if err := n.watch(id, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer n.unwatch(id)
+	fh, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = fh.WriteString(`{"type":"ai-title","aiTitle":"t"}` + "\n")
+	fh.Close()
+	waitFor(t, "an empty batch", func() bool { return len(hub.spans()) >= 1 })
+	if b := hub.spans()[0]; b.n != 0 || b.fromSeq != 3 || b.toSeq != 4 {
+		t.Fatalf("want an empty batch for line 4, got %+v", b)
+	}
+}
+
+func TestQuickMetaCountsBigToolResultsAsActivity(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	big := strings.Repeat("x", 20<<10)
+	lines := []string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:05Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:03:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"` + big + `"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(path)
+	m := readQuickMeta(path, st)
+	if want := time.Date(2026, 1, 1, 0, 3, 0, 0, time.UTC); !m.activity.Equal(want) {
+		t.Fatalf("activity %v, want %v (the big tool result)", m.activity, want)
+	}
+}
+
+// Parsed transcripts are kept for the 16 offline sessions used last; a watched one and a live one stay however old.
+func TestParsedTranscriptsAreEvicted(t *testing.T) {
+	n, home := testNode(t)
+	dir := filepath.Join(home, ".claude", "projects", "-work")
+	_ = os.MkdirAll(dir, 0o700)
+	id := func(i int) string { return fmt.Sprintf("11111111-2222-3333-4444-%012d", i) }
+	for i := 0; i < 20; i++ {
+		writeCodexToolLines(t, filepath.Join(dir, id(i)+".jsonl"), 0, 1)
+	}
+	withHub(t, n)
+	if err := n.watch(id(0), 0); err != nil {
+		t.Fatal(err)
+	}
+	defer n.unwatch(id(0))
+	n.mu.Lock()
+	n.agents[id(1)] = host.Agent{}
+	n.mu.Unlock()
+	for i := 1; i < 20; i++ {
+		if _, err := n.file(id(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.files) != maxFiles {
+		t.Fatalf("%d parsed transcripts kept, want %d", len(n.files), maxFiles)
+	}
+	if n.files[id(0)] == nil || n.files[id(1)] == nil || n.files[id(19)] == nil || n.files[id(2)] != nil {
+		t.Fatal("want the watched one, the live one and the newest kept, the oldest offline one dropped")
+	}
+}
+
+func TestLiveTranscriptCacheCannotPinTheWholeFleet(t *testing.T) {
+	n, _ := testNode(t)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i := range 4 * maxFiles {
+		id := fmt.Sprint(i)
+		n.agents[id] = host.Agent{}
+		n.files[id] = nil
+		n.used(id)
+		n.evictFiles()
+	}
+	if len(n.files) != maxFiles || len(n.fileUse) != maxFiles {
+		t.Fatalf("warm transcripts = %d, access records = %d", len(n.files), len(n.fileUse))
+	}
+	if _, ok := n.files[fmt.Sprint(4*maxFiles-1)]; !ok {
+		t.Fatal("lost most recent file")
+	}
+}
+
+func TestWatchReleaseTrimsPinnedTranscriptOverflow(t *testing.T) {
+	n, _ := testNode(t)
+	for i := range maxFiles + 1 {
+		id := fmt.Sprint(i)
+		if opened, err := n.sessionDomain().OpenWatch(t.Context(), id, false, func(ctx context.Context) sessions.WatchFeed {
+			return &watch{ctx: ctx, id: id, n: n}
+		}); err != nil || opened == nil {
+			t.Fatalf("watch %s: %v", id, err)
+		}
+		n.files[id] = nil
+		n.used(id)
+	}
+	n.unwatch("0")
+	if len(n.files) != maxFiles || len(n.fileUse) != maxFiles {
+		t.Fatal("released watch still pins history")
+	}
+}
+
+func listKey(list []proto.Session) string { return sessiondigest.Key(list, 0) }

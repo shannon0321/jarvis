@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "name": "session with diagnostics and an interactive terminal",
+      "definition": "SessionFacets",
+      "sample": {
+        "diagnostics": {
+          "unhandled_count": 1,
+          "last_event_kind": "example.event",
+          "last_reason": "Unknown event kind",
+          "last_at": "2026-01-02T03:04:05Z",
+          "log_path": "diagnostics/unhandled-events/example-session.jsonl",
+          "recent": [
+            {
+              "at": "2026-01-02T03:04:05Z",
+              "harness": "codex",
+              "turn_id": "t4",
+              "event_kind": "example.event",
+              "reason": "Unknown event kind",
+              "excerpt": "{}"
+            }
+          ]
+        },
+        "interactive_terminal": {
+          "id": "terminal-1",
+          "pane_id": "w1:p2",
+          "command": "example setup",
+          "title": "Setup confirmation",
+          "prompt_hint": "Confirm the setup in the terminal.",
+          "started_at": "2026-01-02T03:04:05Z"
+        }
+      }
+    }
+  ]
+}

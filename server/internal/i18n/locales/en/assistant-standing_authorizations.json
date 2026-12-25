@@ -1,0 +1,5 @@
+{
+  "change": "Change standing authorizations. These grants allow matching questions and plans to continue without another confirmation. Tool permissions always stay manual. Conditions must be independently verified.\n\nBefore:\n{before}\n\nAfter:\n{after}",
+  "continue": "Already authorized, continue.",
+  "basis": "Standing authorization {id}: “{quote}” (source: {source})."
+}

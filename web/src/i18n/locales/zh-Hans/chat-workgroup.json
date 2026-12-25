@@ -1,0 +1,10 @@
+{
+  "load_failed": "没能取回这段过程",
+  "retry": "重试",
+  "more_steps": "已加载部分步骤，还有更多步骤可加载。",
+  "load_more": "加载更多步骤",
+  "loading_steps_other": "正在取 {count} 条",
+  "starting_cli": "正在启动 CLI…",
+  "model_thinking": "模型思考中…",
+  "executing_tools": "正在执行工具…"
+}

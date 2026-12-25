@@ -1,0 +1,381 @@
+// @vitest-environment jsdom
+// A task as a page of the right column, with parts or without: its mark and its name, who is on it with the step they are at, its
+// parts as rows of the list it was opened from, what it must meet, and the box that talks to Main. A question it asks is answered
+// in the tray, which the word beside its name leads to. The store is real, the hub faked, the data made up.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+});
+import { t } from "../../i18n";
+import { clock, shortDuration } from "../../lib/format";
+import { getCockpit, setWhole } from "../../lib/cockpit";
+import { column } from "../../lib/entry";
+import { openTask, useDispatchMessageJump } from "../../lib/handoff";
+import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
+import { setRoster } from "../../lib/managers";
+import { stateName } from "../../lib/state-labels";
+import { getState, putTodo, reset, upsertSession } from "../../lib/store";
+import type { Todo, TodoAgent } from "../../lib/todos";
+import type { Interaction, Session } from "../../lib/types";
+import { todoView } from "../../test-support/todo-view";
+import { MissionProvider } from "./mission-context";
+import { TaskPage } from "./TaskBrief";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const at = new Date().toISOString(), ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const link = (id: string, patch: Partial<TodoAgent> = {}): TodoAgent => ({ machine_id: "mac", session_id: id, linked_at: at, ...patch }) as TodoAgent;
+const lead = link("lead", { source: "leader" });
+const session = (id: string, state: string, patch: Partial<Session> = {}): Session => ({ machine_id: "mac", session_id: id, title: `Title of ${id}`, cwd: "/w", status: state, state, updated_at: at, last_text: "said this", ...patch }) as Session;
+const task = (id: string, patch: Partial<Todo> = {}): Todo => ({ id, title: `Task ${id}`, origin: "main", created_at: at, updated_at: at, view: todoView("agent_running"), ...patch }) as Todo;
+const supervised = (state: string, round = 0) => ({ supervision: { supervisor: "mac/lead", state, round, done_when: ["It ships"] } }) as Partial<Todo>;
+const question = (id: string, sid: string) => ({ id, kind: "question", machine_id: "mac", session_id: sid, created_at: at, questions: [{ question: `Question ${id}?` }] }) as Interaction;
+
+let host: HTMLDivElement, root: Root;
+const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await vi.dynamicImportSettled(); }); };
+const load = (todos: Todo[], sessions: Session[], interactions: Interaction[] = []) => Object.assign(getState(), { assistant: { machine_id: "mac", main: "main", conversations: [] }, todos, todosLoaded: true, todosSupported: true, todosError: null, conn: "online", loaded: true,
+  machines: [{ id: "mac", name: "MacBook", online: true }], sessions: { mac: sessions }, interactions });
+const draw = async (id: string, agent?: string, title = "") => {
+  await act(async () => root.render(<MissionProvider><TaskPage key={id} id={id} title={title} agent={agent ? { mid: "mac", sid: agent } : undefined} /></MissionProvider>));
+  await settle();
+};
+const open = async (todos: Todo[], sessions: Session[] = [], interactions: Interaction[] = [], agent?: string) => { load(todos, sessions, interactions); await draw(todos[0].id, agent); };
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
+const heading = () => q("[data-task-heading]")!;
+const mark = (el: Element | null | undefined) => el?.querySelector<HTMLElement>("[data-mark]")?.dataset.mark;
+const row = (id: string) => q<HTMLButtonElement>(`[data-rail-task="${id}"]`);
+const end = (id: string) => row(id)!.querySelector(".ck-end")!.textContent;
+const parts = () => [...host.querySelectorAll<HTMLElement>("[data-task-parts] [data-rail-stop]")].map((el) => el.dataset.railTask ?? el.dataset.agentRow);
+const people = () => [...host.querySelectorAll<HTMLElement>("[data-task-people] [data-agent-row]")];
+/** The line of whoever checks the task. */
+const checks = () => q<HTMLButtonElement>("[data-supervisor]");
+/** What turns on the page, by the Agent it is on. */
+const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-agent-row], [data-supervisor]"); return row?.dataset.agentRow ?? row?.dataset.supervisor ?? ""; });
+const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
+const fold = (testId: string) => q<HTMLButtonElement>(`[data-testid=${testId}] [data-detail-fold]`);
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/repositories") ? { schema_version: 1, manager: "assistant", todo_id: url.split("/").at(-2), revision: 1, repositories: [] } : {})));
+  history.replaceState(null, "", "/");
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  for (const name of getCockpit().whole) setWhole(name, false);
+  setRoster(null);
+  resetManagerChoice();
+  reset();
+  vi.unstubAllGlobals();
+});
+
+describe("a task without parts", () => {
+  const building = task("t", { agents: [link("work"), lead], ...supervised("") });
+
+  it("is its name, what its Agent runs on and the step it is at, what it must meet, a record behind a line, and one box; nothing an Agent said", async () => {
+    await open([{ ...building, notes: "Mind the old clients" }], [session("work", "working", { activity: "npm run build" }), session("lead", "idle")]);
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent)).toEqual(["Task t"]);
+    expect([checks()!.textContent, people().map((el) => el.textContent)]).toEqual([t("todos.verdict_by_agent"), ["MacBook · wnpm run build"]]);
+    expect(host.innerHTML).not.toContain("said this");
+    // what it must meet stands open, what was written down is a click away
+    expect(fold("todo-section-criteria")!.textContent).toBe(t("todos.detail_criteria") + t("todos.criteria_checked", { count: "0/1" }));
+    expect(host.textContent).toContain("It ships");
+    expect(host.textContent).not.toContain("Mind the old clients");
+    await click(fold("todo-record"));
+    await click(fold("todo-order"));
+    expect(host.textContent).toContain("Mind the old clients");
+    expect(host.querySelectorAll("textarea")).toHaveLength(1);
+    expect(q("[data-task-parts], [role=tablist], header [aria-label]")).toBeNull();
+  });
+
+  it("never says the title of the one that does the work, which its tip has, and tells several apart by theirs", async () => {
+    await open([building], [session("work", "working", { title: "Task  t", activity: "npm run build" }), session("lead", "idle")]);
+    expect([people()[0].textContent, people()[0].title]).toEqual(["MacBook · wnpm run build", "Task t\n/w"]);
+    await open([task("t", { agents: [link("bare"), link("gone", { title: "Collector retries" })] })], [session("bare", "working", { title: "", cwd: "/code/collector" })]);
+    expect(people().map((el) => el.querySelector("[data-agent-name]")!.textContent)).toEqual(["collector", "Collector retries"]);
+  });
+
+  it.each<[string, Todo, string[], string[]]>([
+    ["the worker while it builds", building, ["work"], ["mac/work"]],
+    ["the supervisor while it checks, the worker being through", task("t", { agents: [link("work"), lead], ...supervised("pending_review") }), ["lead"], ["mac/lead"]],
+    ["nobody once Main has it", task("t", { agents: [link("work"), lead], ...supervised("ready_for_main_closeout") }), [], []],
+  ])("one thing turns: %s", async (_, todo, busy, want) => {
+    await open([todo], ["work", "lead"].map((id) => session(id, busy.includes(id) ? "working" : "idle")));
+    expect(turning()).toEqual(want);
+  });
+
+  it("a click on an Agent gives it the middle, the column stays on the task, and going between two of them moves no word", async () => {
+    const pair = task("t", { agents: [link("helper", { source: "spawned", linked_at: ago(5) }), link("work", { linked_at: ago(50) })] });
+    const busy = [session("work", "working", { activity: "Running the tests" }), session("helper", "working", { activity: "Reading" })];
+    await open([pair], busy);
+    const before = people().map((el) => el.textContent);
+    expect(before).toEqual(["MacBook · wRunning the tests", "Title of helperReading"]);
+    for (const sid of ["helper", "work"]) {
+      await click(q(`[data-agent-row="mac/${sid}"]`));
+      expect([location.pathname, column().task]).toEqual([`/s/mac/${sid}`, null]);
+      await draw("t", sid);
+      expect(people().filter((el) => el.getAttribute("aria-current")).map((el) => el.dataset.agentRow)).toEqual([`mac/${sid}`]);
+      expect(people().map((el) => el.textContent)).toEqual(before);
+    }
+  });
+
+  it("marks where it stands and says at the end what is wrong, and what else the mark leaves open", async () => {
+    const says = () => [mark(heading()), q("[data-task-end]")?.textContent];
+    await open([task("t", { view: todoView("rest"), launch_state: "queued" })]);
+    expect(says()).toEqual(["next", undefined]);
+    await open([task("t", { start_error: "The port is taken", view: todoView("failed_start") })]);
+    expect([says(), q("[data-testid=todo-detail-start-failed]") !== null]).toEqual([["failed", stateName("failed")], true]);
+    await open([task("t", { done_at: at, cancelled_at: at, done_by: "cancelled", view: todoView("canceled") })]);
+    expect(says()).toEqual(["undone", expect.stringMatching(new RegExp(`^${t("lib-todos.review_cancelled")} · \\d\\d:\\d\\d$`))]);
+    // the mark says that it is done; the end, when
+    await open([task("t", { done_at: at, view: todoView("completed") })]);
+    expect(says()).toEqual(["done", expect.stringMatching(/^\d\d:\d\d$/)]);
+    // a wait outside stands in the page with all there is to it
+    const gate = { label: "PR review", summary: "Merge once it is approved", actor: "@reviewer", link: "https://github.com/example/app/pull/530", until: ago(180) };
+    await open([task("t", { view: todoView("parked", { since: ago(300), gate }) })]);
+    expect(says()).toEqual(["quiet", undefined]);
+    for (const said of [gate.label, gate.summary, gate.actor]) expect(q("[data-task-evidence]")!.textContent).toContain(said);
+    expect(q("[data-task-evidence] a")!.getAttribute("href")).toBe(gate.link);
+  });
+
+  it("asks nothing here: one that somebody checks has the question as its first line, any other says that it needs the owner, and both lead to it in the tray", async () => {
+    const ends = () => q("[data-task-end]")?.textContent, needs = [session("work", "needs_you"), session("lead", "idle")];
+    await open([{ ...building, supervision_log: { log: [] } }], needs, [question("one", "work"), question("two", "work")]);
+    expect([mark(heading()), ends()]).toEqual(["needs", undefined]);
+    expect(q("[data-verdict-line]")!.textContent).toBe(t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Question one?" }));
+    expect(q("[data-verdict-meta]")!.textContent).toBe([t("todos.verdict_asked", { time: clock(at) }), t("todos.verdict_questions", { count: 2 })].join(" · "));
+    await click(checks());
+    expect(getCockpit()).toMatchObject({ openNeed: expect.stringContaining("one"), summoned: true, trayFolded: false });
+    await open([task("t", { agents: [link("work")] })], needs, [question("three", "work")]);
+    expect([mark(heading()), ends(), checks()]).toEqual(["needs", stateName("needs_you"), null]);
+    expect(host.textContent).not.toContain("Question three?");
+    await click(q("[data-task-end] [data-ask]"));
+    expect(getCockpit().openNeed).toContain("three");
+    expect(q("[data-need], [data-card-frame]")).toBeNull();
+  });
+
+  it("once it is over it keeps who did it, has what it had to meet behind a line, and still has the box", async () => {
+    await open([task("t", { done_at: at, agents: [link("work", { released_at: at })], view: todoView("completed"), ...supervised("accepted") })], [session("work", "idle")]);
+    expect([mark(heading()), people().map((el) => el.dataset.agentRow)]).toEqual(["done", ["mac/work"]]);
+    expect(fold("todo-section-criteria")!.getAttribute("aria-expanded")).toBe("false");
+    expect(q<HTMLTextAreaElement>("[data-task-composer] textarea")!.placeholder).toContain(t("cockpit.arrange_next"));
+  });
+
+  it("leads from when it was given out to the place in Main where that was said, beside an Agent and beside Main, and stays where it is", async () => {
+    let asked: string | undefined;
+    const Asked = () => { asked = useDispatchMessageJump()?.todoId; return null; };
+    for (const from of ["/s/mac/work", "/"]) {
+      await open([building], [session("work", "working"), session("lead", "idle")]);
+      history.pushState(null, "", from);
+      openTask("t");
+      await act(async () => root.render(<MissionProvider><TaskPage id="t" title="" /><Asked /></MissionProvider>));
+      await settle();
+      if (fold("todo-record")!.getAttribute("aria-expanded") === "false") await click(fold("todo-record"));
+      await click(q("[data-testid=todo-record] p button"));
+      expect([location.pathname, column().task?.id, asked]).toEqual(["/", "t", "t"]);
+    }
+    // one that Main did not give out has no such place
+    await open([{ ...building, origin: "another" }], [session("work", "working"), session("lead", "idle")]);
+    expect(q("[data-testid=todo-record] p button")).toBeNull();
+  });
+
+  it("lists what it must meet two lines each, the rest of a long one a click away", async () => {
+    const cut = (name: "scrollHeight" | "clientHeight", value: (el: HTMLElement) => number) => Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get(this: HTMLElement) { return value(this); } });
+    const long = "Check it read only, then raise the change for the staging cluster. ".repeat(4).trim();
+    cut("scrollHeight", (el) => (el.textContent ?? "").length > 100 ? 80 : 40);
+    cut("clientHeight", () => 40);
+    try {
+      await open([task("t", { agents: [link("work")], brief: { done_when: ["It ships", long] } } as Partial<Todo>)], [session("work", "working")]);
+      const rows = [...host.querySelectorAll<HTMLElement>("[data-testid=todo-brief-criteria] li")];
+      const toggle = () => rows[1].querySelector<HTMLButtonElement>("[data-criterion-toggle]")!, words = () => rows[1].querySelector<HTMLElement>(".select-text")!;
+      expect(rows.map((el) => el.querySelectorAll("[data-criterion-toggle]").length)).toEqual([0, 1]);
+      expect(words().className).toContain("line-clamp-2");
+      await click(toggle());
+      expect([toggle().getAttribute("aria-expanded"), words().className.includes("line-clamp-2")]).toEqual(["true", false]);
+    } finally {
+      for (const name of ["scrollHeight", "clientHeight"]) Reflect.deleteProperty(HTMLElement.prototype, name);
+    }
+  });
+});
+
+describe("a goal", () => {
+  const goal = task("p", { title: "Collector", view: todoView("agent_running", { steps: { done: 1, total: 5, running: 2 } }), ...supervised("") });
+  const past = task("past", { part_of: "p", done_at: at, view: todoView("completed"), agents: [link("early", { released_at: at })] });
+  const busy = task("busy", { part_of: "p", agents: [link("work"), lead], ...supervised("") });
+  const asks = task("asks", { part_of: "p", agents: [link("asker")], view: todoView("agent_asks") });
+  const next = task("next", { part_of: "p", launch_state: "queued", view: todoView("rest", { reason: "queued", next_actor: "system" }) });
+  const still = task("still", { part_of: "p", agents: [link("quiet")], updated_at: ago(44), view: todoView("rest") });
+  const sessions = [session("work", "working", { activity: "npm run build" }), session("lead", "idle"), session("early", "idle"), session("asker", "needs_you"), session("quiet", "idle", { updated_at: ago(44) })];
+
+  it("lists its parts as the list it was opened from does: who needs the owner, who is at work with the step, who waits; what is over is one line that opens downwards", async () => {
+    await open([goal, past, still, next, busy, asks], sessions, [question("one", "asker")]);
+    expect([heading().querySelector("h2")!.textContent, q("[data-task-end]")!.textContent]).toEqual(["Collector", stateName("needs_you")]);
+    // a dot for each part under its name, and what they count to
+    expect([[...host.querySelectorAll<HTMLElement>("[data-task-heading] [data-part]")].map((dot) => dot.dataset.part), q("[data-task-parts-line]")!.textContent]).toEqual([["done", "live", "needs", "rest", "rest"],
+      ["done", "at", "needs", "waiting", "next"].map((kind) => t(`cockpit.parts_${kind}`, { count: 1 })).join(" · ")]);
+    expect(parts()).toEqual(["asks", "busy", "next", "still"]);
+    // what asks or is under way stands on a ground of its own, what waits on the page
+    expect(["asks", "busy", "next", "still"].map((id) => row(id)!.closest(".ck-ground") !== null)).toEqual([true, true, false, false]);
+    expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["npm run build", "Title of work"]);
+    expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "quiet", "next"]);
+    expect([end("busy"), row("still")!.parentElement!.querySelector(".ck-words")!.textContent]).toEqual(["", `w · ${shortDuration(44 * 60_000)}`]);
+    // neither the goal's mark nor a part's turns: whoever is at it does
+    expect(turning()).toEqual(["mac/work"]);
+    const over = q<HTMLButtonElement>("[data-rail-more=over]")!;
+    expect([over.textContent, over.getAttribute("aria-expanded"), row("past")]).toEqual([t("cockpit.subtasks_done", { count: 1 }), "false", null]);
+    await click(over);
+    expect(over.compareDocumentPosition(row("past")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([mark(row("past")), end("past")]).toEqual(["done", expect.stringMatching(/^\d\d:\d\d$/)]);
+    // it stays so while the column has been on a part
+    await draw("busy");
+    await draw("p");
+    expect(row("past")).not.toBeNull();
+    // what the goal itself must meet waits under its parts
+    expect(fold("todo-section-criteria")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says that it needs the owner while a part does, and leads to that question", async () => {
+    await open([goal, busy, asks], sessions, [question("one", "asker")]);
+    expect(mark(heading())).toBe("needs");
+    await click(q("[data-task-end] [data-ask]"));
+    expect(getCockpit().openNeed).toContain("one");
+  });
+
+  it("says who has a part for as long as they are at it, by their last step while they write", async () => {
+    await open([goal, busy], sessions);
+    await act(async () => { upsertSession(session("work", "working", { updated_at: new Date(Date.now() + 1).toISOString(), activity: undefined })); });
+    await settle();
+    expect(q("[data-task-parts] .ck-holder")!.textContent).toBe("npm run build");
+  });
+
+  it("a part's row opens the part, and the line under it goes to its Agent", async () => {
+    await open([goal, busy], sessions);
+    await click(q(".ck-holder"));
+    expect([location.pathname, column().task]).toEqual(["/s/mac/work", null]);
+    await click(row("busy"));
+    expect(column().task).toEqual({ id: "busy", title: "Task busy" });
+  });
+
+  it("an Agent that goes on after its part was closed stands among those at work, whenever that is known", async () => {
+    const motion = { ...past, id: "motion", title: "Task motion", agents: [link("early")] } as Todo;
+    await open([goal, motion, busy, next], sessions);
+    expect(parts()).toEqual(["busy", "next"]);
+    await act(async () => { upsertSession(session("early", "working", { updated_at: new Date(Date.now() + 1).toISOString(), activity: "Last words" })); });
+    await settle();
+    expect(parts()).toEqual(["busy", "mac/early", "next"]);
+  });
+
+  it("a part that finishes meanwhile goes to the others that are over, and once all are they are simply there", async () => {
+    await open([goal, past, busy], sessions);
+    const later = new Date(Date.now() + 1).toISOString();
+    await act(async () => { putTodo({ ...busy, updated_at: later, done_at: later, agents: [], view: todoView("completed") }); });
+    await settle();
+    expect([parts(), q("[data-rail-more]"), [...host.querySelectorAll<HTMLElement>("[data-task-over] [data-rail-task]")].map((el) => el.dataset.railTask).sort()]).toEqual([[], null, ["busy", "past"]]);
+  });
+
+  it("a part that waits for others says for which, in the list and with links on its own page", async () => {
+    const after = task("after", { part_of: "p", title: "③ Release", view: todoView("parked", { reason: "queued", next_actor: "system", waiting_on: [{ id: "busy", title: "① Build" }, { id: "far", title: "Rollout", parent: "Another goal" }] }) });
+    await open([goal, busy, after], sessions);
+    expect(end("after")).toBe(`${t("cockpit.waits_for")} ① ${t("cockpit.subtask_path", { parent: "Another goal", title: "Rollout" })}`);
+    await draw("after");
+    await click(q('[data-task-link="busy"]'));
+    expect(column().task).toMatchObject({ id: "busy" });
+  });
+
+  it("a wait of its own is said once, where a part has it on that part", async () => {
+    const gate = { label: "Approval", actor: "Release desk" }, since = ago(10);
+    const parked = { ...goal, view: todoView("parked", { since, gate, steps: { done: 0, total: 1 } }) };
+    await open([parked, { ...next, launch_state: undefined, view: todoView("parked", { since, gate }) } as Todo], []);
+    expect(row("next")!.parentElement!.querySelector(".ck-words")!.textContent).toContain("Release desk");
+    expect(q("[data-task-evidence]")).toBeNull();
+    await open([parked, past], []);
+    expect(q("[data-task-evidence]")!.textContent).toContain("Release desk");
+  });
+});
+
+describe("a reminder", () => {
+  const memo = (patch: Partial<Todo> = {}): Todo => ({ id: "memo", title: "Collect the parcel", created_at: at, updated_at: at, remind_at: new Date(Date.now() + 86_400_000).toISOString(),
+    view: todoView("rest", { next_actor: "owner", action_policy_version: 1, attention: { state: "actionable", reason: "unassigned", revision: at, primary_action_id: "complete" }, actions: [{ id: "complete", kind: "complete_plain_todo", requires_confirm: true }] }), ...patch });
+  const completes = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === t("todos.action_complete") || b.textContent === t("assistant-tasks.personal_complete"));
+
+  it.each<[string, Partial<Todo>]>([["not due", {}], ["due", { remind_at: ago(1) }]])("%s offers Complete once, at the top, and keeps what else its details can do", async (_, patch) => {
+    await open([memo(patch)]);
+    expect(completes()).toHaveLength(1);
+    expect(completes()[0].closest("[data-task-evidence]")).not.toBeNull();
+    expect(host.textContent).toContain(t("cockpit.reminder_defer"));
+    expect(q("[data-testid=todo-section-actions] [data-testid=todo-action-edit]")).not.toBeNull();
+    expect(q("[data-testid=todo-add-note]")).not.toBeNull();
+  });
+
+  it("with parts is a task: only its details complete it, once", async () => {
+    await open([memo(), task("part", { part_of: "memo" })]);
+    expect(parts()).toEqual(["part"]);
+    expect(completes().map((b) => b.closest("[data-testid=todo-section-actions]") !== null)).toEqual([true]);
+    expect(host.textContent).not.toContain(t("cockpit.reminder_defer"));
+  });
+
+  it("is completed against the version shown, and can be opened again", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "PATCH") return Response.json({});
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json({ todo: { ...memo({ done_at: at }), view: undefined } });
+    }));
+    await open([memo()]);
+    await click(completes()[0]);
+    expect([sent, completes(), q("[data-testid=todo-action-reopen]") !== null]).toEqual([[{ done: true, expected_updated_at: at }], [], true]);
+  });
+});
+
+describe("a task the list does not have", () => {
+  const gone = () => host.textContent!.includes(t("assistant-taskpanel.gone"));
+
+  it("is called gone only once the list can tell, and the list can be read again when it could not be", async () => {
+    load([], []);
+    await draw("nope");
+    expect(gone()).toBe(true);
+    Object.assign(getState(), { todosLoaded: false });
+    await draw("later");
+    expect(gone()).toBe(false);
+    Object.assign(getState(), { todosLoaded: true, todosError: "hub down" });
+    await draw("unread");
+    expect([gone(), host.textContent!.includes("hub down")]).toEqual([false, true]);
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent === t("app.retry")));
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => new URL(String(url), "http://x").pathname.endsWith("/todos"))).toBe(true);
+  });
+
+  it("names the assistant that is offline instead, and says it once that is back", async () => {
+    const roster = (online: boolean) => ({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true }, { id: "m-home", name: "Home", online, last_seen: at }] });
+    load([], []);
+    setRoster(roster(false));
+    act(() => chooseManager("m-home"));
+    await draw("nope");
+    expect([gone(), host.textContent!.includes(t("settings-managers.offline_page_title", { name: "Home" }))]).toEqual([false, true]);
+    await act(async () => setRoster(roster(true)));
+    expect(gone()).toBe(true);
+  });
+
+  it("but another names it: it is read the way details are, once, however often other Agents move meanwhile", async () => {
+    const reads: { aborted: boolean }[] = [];
+    let answer!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (!url.endsWith("/todos/older")) return Promise.resolve(Response.json({}));
+      const read = { aborted: false };
+      reads.push(read);
+      init?.signal?.addEventListener("abort", () => { read.aborted = true; });
+      return new Promise<Response>((done) => { answer = done; });
+    }));
+    load([], [session("other", "working")]);
+    await draw("older", undefined, "An older task");
+    for (let i = 1; i <= 20; i++) await act(async () => { upsertSession(session("other", "working", { updated_at: new Date(Date.now() + i).toISOString() })); });
+    expect(reads).toEqual([{ aborted: false }]);
+    await act(async () => answer(Response.json({ todo: task("older", { title: "An older task", notes: "What was agreed" }) })));
+    await settle();
+    expect(heading().textContent).toContain("An older task");
+    expect(q("[data-testid=todo-detail-pending]")).toBeNull();
+  });
+});

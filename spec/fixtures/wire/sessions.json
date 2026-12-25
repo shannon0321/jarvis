@@ -1,0 +1,1167 @@
+[
+  {
+    "name": "sessions_list",
+    "description": "会话列表保留状态、模式和后台任务信息。",
+    "source": [
+      "server/internal/proto/session.go: Session",
+      "server/internal/hub/http.go: Hub.listSessions"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s1",
+          "started_by_persona": true,
+          "assistant": false,
+          "title": "示例任务",
+          "cwd": "/home/user/project",
+          "status": "blocked",
+          "pane_id": "w1:p1",
+          "tab_id": "w1:t1",
+          "workspace_id": "w1",
+          "agent": "claude",
+          "launcher": "example",
+          "model": "example-model",
+          "permission_mode": "plan",
+          "effort": "high",
+          "space_kind": "herdr",
+          "space_id": "w1",
+          "space_name": "示例空间",
+          "space_index": 1,
+          "slot_index": 1,
+          "slot_id": "t1",
+          "slot_name": "示例任务",
+          "pane_index": 0,
+          "state": "needs_you",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "queued": [
+            "请补充示例。"
+          ],
+          "background": [
+            {
+              "id": "task_example",
+              "kind": "shell",
+              "description": "检查示例",
+              "command": "pwd",
+              "started_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "subagents": [
+            {
+              "id": "agent_example",
+              "session_id": "s1@agent_example",
+              "type": "Explore",
+              "running": true,
+              "started_at": "2026-01-02T03:04:05Z",
+              "updated_at": "0001-01-01T00:00:00Z"
+            }
+          ],
+          "loop": {
+            "kind": "wakeup",
+            "prompt": "检查示例状态",
+            "next_at": "2026-01-02T04:04:05Z",
+            "ticks": 1
+          },
+          "updated_at": "2026-01-02T03:04:05Z",
+          "rev": 120,
+          "pending_interactions": 1,
+          "suggestion": "继续检查示例",
+          "started_by_jarvis": true
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s2",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "离线示例",
+          "cwd": "/home/user/project",
+          "status": "offline",
+          "state": "offline",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "main",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "Persona",
+          "cwd": "",
+          "status": "",
+          "owner_needs_you": true,
+          "state": "needs_you",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/background/0/kind": "shell",
+        "/sessions/0/permission_mode": "plan",
+        "/sessions/0/rev": 120,
+        "/sessions/0/state": "needs_you",
+        "/sessions/1/state": "offline",
+        "/sessions/2/owner_needs_you": true
+      }
+    }
+  },
+  {
+    "name": "sessions_event",
+    "description": "会话事件以信封中的机器标识为准。",
+    "source": [
+      "server/internal/hub/http.go: Hub.serveWS"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "machine_id": "m1",
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s1",
+          "started_by_persona": true,
+          "assistant": false,
+          "title": "示例任务",
+          "cwd": "/home/user/project",
+          "status": "blocked",
+          "pane_id": "w1:p1",
+          "tab_id": "w1:t1",
+          "workspace_id": "w1",
+          "agent": "claude",
+          "launcher": "example",
+          "model": "example-model",
+          "permission_mode": "plan",
+          "effort": "high",
+          "space_kind": "herdr",
+          "space_id": "w1",
+          "space_name": "示例空间",
+          "space_index": 1,
+          "slot_index": 1,
+          "slot_id": "t1",
+          "slot_name": "示例任务",
+          "pane_index": 0,
+          "state": "needs_you",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "queued": [
+            "请补充示例。"
+          ],
+          "background": [
+            {
+              "id": "task_example",
+              "kind": "shell",
+              "description": "检查示例",
+              "command": "pwd",
+              "started_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "subagents": [
+            {
+              "id": "agent_example",
+              "session_id": "s1@agent_example",
+              "type": "Explore",
+              "running": true,
+              "started_at": "2026-01-02T03:04:05Z",
+              "updated_at": "0001-01-01T00:00:00Z"
+            }
+          ],
+          "loop": {
+            "kind": "wakeup",
+            "prompt": "检查示例状态",
+            "next_at": "2026-01-02T04:04:05Z",
+            "ticks": 1
+          },
+          "updated_at": "2026-01-02T03:04:05Z",
+          "rev": 120,
+          "pending_interactions": 1,
+          "suggestion": "继续检查示例",
+          "started_by_jarvis": true
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s2",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "离线示例",
+          "cwd": "/home/user/project",
+          "status": "offline",
+          "state": "offline",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "main",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "Persona",
+          "cwd": "",
+          "status": "",
+          "owner_needs_you": true,
+          "state": "needs_you",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ],
+      "type": "sessions"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/machine_id": "m1",
+        "/sessions/0/machine_id": "m1",
+        "/sessions/1/status": "offline",
+        "/type": "sessions"
+      }
+    }
+  },
+  {
+    "name": "interactive_terminals_event",
+    "description": "The assistant replaces the list of personad tty-exec terminals that wait for the owner, on every computer.",
+    "source": [
+      "server/internal/assistant/terminalwait/terminalwait.go: Terminal",
+      "server/internal/assistantwire/interactive_terminals.go"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "terminals": [
+        {
+          "id": "run-1",
+          "machine_id": "m1",
+          "machine_name": "Example laptop",
+          "session_id": "s1",
+          "session_title": "Release worker",
+          "todo_id": "td-1",
+          "todo_title": "Ship the release",
+          "title": "Sign in to the VPN",
+          "hint": "one-time code",
+          "waiting": true,
+          "started_at": "2026-01-02T03:04:05Z",
+          "terminal_url": "/s/m1/s1?view=term"
+        }
+      ],
+      "type": "interactive_terminals"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/terminals/0/hint": "one-time code",
+        "/terminals/0/machine_id": "m1",
+        "/terminals/0/terminal_url": "/s/m1/s1?view=term",
+        "/terminals/0/waiting": true,
+        "/type": "interactive_terminals"
+      }
+    }
+  },
+  {
+    "name": "session_turn_facets",
+    "description": "Sessions relay their foreground turn phases, typed checklist, context meter, and subagent state.",
+    "source": [
+      "server/internal/proto/session.go: Session",
+      "server/internal/proto/turnmodel_gen.go: SessionFacets"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "typed",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "state": "",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "subagents": [
+            {
+              "id": "example-child",
+              "session_id": "",
+              "running": false,
+              "started_at": "0001-01-01T00:00:00Z",
+              "updated_at": "0001-01-01T00:00:00Z",
+              "status": "completed"
+            }
+          ],
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "facets": {
+            "turn_phase": "thinking",
+            "turn_thinking_preview": "Reviewing the example",
+            "plan": {
+              "entries": [
+                {
+                  "id": "check",
+                  "title": "Review the example",
+                  "status": "completed"
+                }
+              ],
+              "at": "2026-01-02T03:04:05Z"
+            },
+            "context": {
+              "used": 250,
+              "window": 1000,
+              "auto_compact_at": 900,
+              "input_tokens": 210,
+              "output_tokens": 12,
+              "cache_read_tokens": 40,
+              "compacting": true,
+              "source": "reported"
+            },
+            "context_telemetry": {
+              "used_tokens": 250,
+              "context_window": 1000,
+              "compact_threshold_tokens": 900,
+              "limit_tokens": 900,
+              "input_tokens": 210,
+              "cached_input_tokens": 30,
+              "cache_write_tokens": 10,
+              "output_tokens": 12,
+              "reasoning_tokens": 0,
+              "segments": [
+                {
+                  "key": "prompt",
+                  "label_kind": "system_prompt",
+                  "tokens": 100,
+                  "exact": true
+                },
+                {
+                  "key": "mcp_tools_deferred",
+                  "label_kind": "mcp_tools_deferred",
+                  "tokens": 65,
+                  "exact": false,
+                  "allocation": "deferred",
+                  "item_count": 1,
+                  "items": [
+                    "example__lookup"
+                  ]
+                }
+              ]
+            },
+            "background_tasks": {
+              "items": [
+                {
+                  "id": "task-example",
+                  "kind": "async_command",
+                  "title": "Run example checks",
+                  "detail_command": "go test ./...",
+                  "status": "running",
+                  "started_at": "2026-01-02T03:04:05Z",
+                  "can_stop": true
+                }
+              ]
+            }
+          },
+          "started_by_jarvis": false
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "responding",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "state": "",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "facets": {
+            "turn_phase": "responding"
+          },
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/facets/background_tasks/items/0/can_stop": true,
+        "/sessions/0/facets/context/cache_read_tokens": 40,
+        "/sessions/0/facets/context/compacting": true,
+        "/sessions/0/facets/context/used": 250,
+        "/sessions/0/facets/context_telemetry/reasoning_tokens": 0,
+        "/sessions/0/facets/context_telemetry/segments/0/exact": true,
+        "/sessions/0/facets/context_telemetry/segments/1/allocation": "deferred",
+        "/sessions/0/facets/context_telemetry/segments/1/item_count": 1,
+        "/sessions/0/facets/plan/entries/0/status": "completed",
+        "/sessions/0/facets/turn_phase": "thinking",
+        "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
+        "/sessions/0/subagents/0/status": "completed",
+        "/sessions/1/facets/turn_phase": "responding"
+      }
+    }
+  },
+  {
+    "name": "session_native_slash_commands",
+    "description": "A terminal-backed Codex session advertises native slash-command routing.",
+    "source": [
+      "server/internal/proto/codex.go: SessionCapabilities"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "cli",
+          "capabilities": {
+            "read": true,
+            "send": true,
+            "interrupt": false,
+            "approve": false,
+            "terminal": true,
+            "attach": false,
+            "sandbox": "read-only",
+            "native_slash_commands": true,
+            "harness": {
+              "send_while_busy": "native_steer",
+              "slash_commands": true,
+              "model_switch_policy": "next_turn"
+            }
+          },
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "pane_id": "w1:p2",
+          "agent": "codex",
+          "state": "",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/capabilities/harness/send_while_busy": "native_steer",
+        "/sessions/0/capabilities/harness/slash_commands": true,
+        "/sessions/0/capabilities/native_slash_commands": true,
+        "/sessions/0/capabilities/sandbox": "read-only"
+      }
+    }
+  },
+  {
+    "name": "session_resume_by",
+    "description": "A stopped Agent says who may bring it back, so that apps need not derive it.",
+    "source": [
+      "server/internal/proto/stop_cause.go: ResumeActors"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "stopped",
+          "capabilities": {
+            "read": true,
+            "send": true,
+            "interrupt": false,
+            "approve": false,
+            "terminal": true,
+            "attach": false,
+            "resume_by": [
+              "owner",
+              "assistant"
+            ],
+            "stop_cause": "exit",
+            "delegated_resume": true
+          },
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "offline",
+          "agent": "claude",
+          "state": "",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "0001-01-01T00:00:00Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/capabilities/resume_by/0": "owner",
+        "/sessions/0/capabilities/resume_by/1": "assistant"
+      }
+    }
+  },
+  {
+    "name": "cli_slash_commands",
+    "description": "The computer returns native commands with source and description.",
+    "source": [
+      "server/internal/devices/slashcommands/routes.go: Serve"
+    ],
+    "derived": true,
+    "decoder": "cli_slash_commands",
+    "input": {
+      "commands": [
+        {
+          "name": "/compact",
+          "description": "Summarize the conversation",
+          "source": "builtin",
+          "execution": "prompt"
+        },
+        {
+          "name": "/example-skill",
+          "description": "Run the example workflow",
+          "source": "skill",
+          "argument_hint": "\u003cpath\u003e",
+          "execution": "prompt"
+        },
+        {
+          "name": "/example-terminal",
+          "description": "Run on the native terminal",
+          "source": "builtin",
+          "execution": "terminal"
+        },
+        {
+          "name": "/example-unavailable",
+          "description": "Unavailable on this surface",
+          "source": "builtin",
+          "execution": "unavailable"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/commands/0/execution": "prompt",
+        "/commands/0/name": "/compact",
+        "/commands/1/argument_hint": "\u003cpath\u003e",
+        "/commands/1/execution": "prompt",
+        "/commands/1/source": "skill",
+        "/commands/2/execution": "terminal",
+        "/commands/3/execution": "unavailable"
+      }
+    }
+  },
+  {
+    "name": "sessions_assistant_queue",
+    "description": "Persona 对话的队列先列用户自己的消息，最后 queued_relayed 条来自其他对话或系统。",
+    "source": [
+      "server/internal/proto/session.go: Session.QueuedRelayed",
+      "server/internal/assistant/fleet_sessions.go: Service.decorateInventory"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "a1",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "Persona",
+          "cwd": "/home/user/persona",
+          "status": "working",
+          "state": "working",
+          "queued_relayed": 1,
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "queued": [
+            "请补充示例。",
+            "再检查一遍。",
+            "来自「示例对话」：示例结果已整理好。"
+          ],
+          "undelivered": [
+            {
+              "id": "example-input",
+              "text": "Follow up",
+              "at": "2026-01-02T03:04:05Z",
+              "state": "waiting",
+              "computer": "Laptop",
+              "held_for_interaction": true
+            }
+          ],
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/assistant": true,
+        "/sessions/0/queued/0": "请补充示例。",
+        "/sessions/0/queued/2": "来自「示例对话」：示例结果已整理好。",
+        "/sessions/0/queued_relayed": 1
+      }
+    }
+  },
+  {
+    "name": "sessions_model_switch",
+    "description": "完整会话行携带等待下一条消息的服务商切换和 Persona 对话自己选的模型。",
+    "source": [
+      "server/internal/proto/session.go: PendingSwitch, ModelPick",
+      "AGENTS/protocol/protocol.md: Switching a running Agent to another provider"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s3",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "示例切换",
+          "cwd": "/home/user/project",
+          "status": "idle",
+          "pane_id": "w1:p2",
+          "agent": "claude",
+          "launcher": "example",
+          "model": "example-model",
+          "effort": "high",
+          "pending_switch": {
+            "launcher": "work",
+            "model": "work-model",
+            "effort": "max",
+            "at": "2026-01-02T03:04:05Z"
+          },
+          "state": "idle",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "a1",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "示例对话",
+          "cwd": "",
+          "status": "idle",
+          "agent": "claude",
+          "launcher": "claude",
+          "model": "example-model",
+          "model_pick": {
+            "launcher": "work",
+            "model": "work-model",
+            "effort": "high"
+          },
+          "state": "idle",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/launcher": "example",
+        "/sessions/0/pending_switch/effort": "max",
+        "/sessions/0/pending_switch/launcher": "work",
+        "/sessions/0/pending_switch/model": "work-model",
+        "/sessions/1/model_pick/effort": "high",
+        "/sessions/1/model_pick/launcher": "work",
+        "/sessions/1/model_pick/model": "work-model",
+        "/sessions/1/pending_switch": null
+      }
+    }
+  },
+  {
+    "name": "sessions_summary_model_pick",
+    "description": "摘要行保留 model_pick，省略启动器和等待中的切换。",
+    "source": [
+      "server/internal/hub/sessions_list.go: runtimeSummary",
+      "AGENTS/protocol/protocol.md: Summary rows"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s3",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "示例切换",
+          "cwd": "/home/user/project",
+          "status": "idle",
+          "pane_id": "w1:p2",
+          "agent": "claude",
+          "model": "example-model",
+          "effort": "high",
+          "state": "idle",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false,
+          "pane_source": "terminal",
+          "waiting": false,
+          "background_tasks_count": 0
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "a1",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "示例对话",
+          "cwd": "",
+          "status": "idle",
+          "agent": "claude",
+          "model": "example-model",
+          "model_pick": {
+            "launcher": "work",
+            "model": "work-model",
+            "effort": "high"
+          },
+          "state": "idle",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/launcher": null,
+        "/sessions/0/model": "example-model",
+        "/sessions/0/pending_switch": null,
+        "/sessions/0/waiting": false,
+        "/sessions/1/launcher": null,
+        "/sessions/1/model_pick/effort": "high",
+        "/sessions/1/model_pick/launcher": "work"
+      }
+    }
+  },
+  {
+    "name": "sessions_completed_unread",
+    "description": "The summary retains the foreground completion and its read cursor.",
+    "source": [
+      "server/internal/hub/sessions_list.go: runtimeSummary",
+      "AGENTS/protocol/agent-states.md: Seen"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "complete",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "idle",
+          "state": "unread",
+          "background_working": true,
+          "seen_at": "2026-01-02T03:04:04.999999Z",
+          "completed_at": "2026-01-02T03:04:05Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/background_working": true,
+        "/sessions/0/completed_at": "2026-01-02T03:04:05Z",
+        "/sessions/0/seen_at": "2026-01-02T03:04:04.999999Z",
+        "/sessions/0/state": "unread",
+        "/sessions/0/status": "idle"
+      }
+    }
+  },
+  {
+    "name": "sessions_summary_state",
+    "description": "Compact rows carry list-owned state, associations and bounded workflow progress.",
+    "source": [
+      "server/internal/hub/sessions_list.go: runtimeSummary"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s_summary",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "Example",
+          "cwd": "",
+          "status": "working",
+          "state": "working",
+          "background_working": true,
+          "background_waiting": true,
+          "quiet": true,
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "rev": 10,
+          "pending_interactions": 0,
+          "todo": {
+            "id": "example-todo",
+            "title": "Review"
+          },
+          "todo_role": "leader",
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": true,
+          "background_count": 2,
+          "running_subagents": 1,
+          "running_workflows": 1,
+          "background_tasks_count": 1,
+          "workflow_progress": {
+            "task_id": "example-workflow",
+            "name": "Review",
+            "summary": "Check examples",
+            "status": "running",
+            "running": true,
+            "phase": "Read",
+            "phase_index": 1,
+            "phase_count": 2,
+            "agents_started": 1,
+            "agents_done": 0,
+            "agents_running": 1,
+            "started_at": "2026-01-02T03:04:05Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s_question",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "owner_needs_you": true,
+          "state": "needs_you",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "awaits_reply": true,
+          "bypass_pending": true,
+          "pending_interactions": 1,
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s_starting",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "state": "",
+          "starting": true,
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "start_error": "Example start issue",
+          "start_error_code": "unavailable",
+          "start_error_args": {
+            "launcher": "example"
+          },
+          "facets": {
+            "turn_phase": "starting"
+          },
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s_failed",
+          "started_by_persona": false,
+          "assistant": false,
+          "archived": true,
+          "title": "",
+          "cwd": "",
+          "status": "",
+          "state": "unread",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "turn_error_resumes": true,
+          "turn_error": "Example rate limit",
+          "turn_error_kind": "usage_limit",
+          "turn_error_resets_at": "2026-01-02T04:04:05Z",
+          "turn_error_code": "rate_limited",
+          "pending_interactions": 0,
+          "completed_todo": {
+            "id": "example-completed",
+            "title": "Check results"
+          },
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/background": null,
+        "/sessions/0/background_count": 2,
+        "/sessions/0/background_tasks_count": 1,
+        "/sessions/0/running_subagents": 1,
+        "/sessions/0/running_workflows": 1,
+        "/sessions/0/todo/id": "example-todo",
+        "/sessions/0/workflow_progress/agents_done": 0,
+        "/sessions/0/workflow_progress/phases": null,
+        "/sessions/1/pending_interactions": 1,
+        "/sessions/2/facets/start_phase": null,
+        "/sessions/2/facets/turn_phase": "starting",
+        "/sessions/2/start_error_code": "unavailable",
+        "/sessions/3/completed_todo/id": "example-completed"
+      }
+    }
+  },
+  {
+    "name": "sessions_summary_cleared",
+    "description": "The next summary explicitly carries zero counts and omits the task link and old progress.",
+    "source": [
+      "server/internal/hub/sessions_list.go: runtimeSummary"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s_summary",
+          "started_by_persona": false,
+          "assistant": true,
+          "title": "Example",
+          "cwd": "",
+          "status": "idle",
+          "state": "idle",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "rev": 11,
+          "pending_interactions": 0,
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/background_count": null,
+        "/sessions/0/background_tasks_count": 0,
+        "/sessions/0/pending_interactions": 0,
+        "/sessions/0/running_subagents": null,
+        "/sessions/0/running_workflows": null,
+        "/sessions/0/todo": null,
+        "/sessions/0/todo_role": null,
+        "/sessions/0/waiting": false,
+        "/sessions/0/workflow_progress": null
+      }
+    }
+  },
+  {
+    "name": "sessions_summary_ownership",
+    "description": "Populated and sparse compact rows expose the state the chat refresh owns.",
+    "source": [
+      "server/internal/hub/sessions_list.go: runtimeSummary"
+    ],
+    "derived": true,
+    "decoder": "sessions",
+    "input": {
+      "sessions": [
+        {
+          "machine_id": "m1",
+          "session_id": "s_ownership",
+          "parent_session_id": "parent",
+          "root_session_id": "root",
+          "capabilities": {
+            "read": true,
+            "send": false,
+            "interrupt": false,
+            "approve": false,
+            "terminal": false,
+            "attach": false
+          },
+          "is_subagent": true,
+          "attached": true,
+          "can_fork": true,
+          "started_by_persona": false,
+          "assistant": true,
+          "archived": true,
+          "title": "Review",
+          "cwd": "",
+          "status": "idle",
+          "owner_needs_you": true,
+          "model_pick": {
+            "launcher": "example",
+            "model": "example-model"
+          },
+          "state": "working",
+          "background_working": true,
+          "background_waiting": true,
+          "starting": true,
+          "quiet": true,
+          "seen_at": "2026-01-02T03:04:05Z",
+          "completed_at": "2026-01-02T03:04:05Z",
+          "state_since": "2026-01-02T03:04:05Z",
+          "loop": {
+            "kind": "wakeup",
+            "interval_seconds": 120,
+            "next_at": "0001-01-01T00:00:00Z"
+          },
+          "goal": {
+            "objective": "Review changes",
+            "status": "active",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          "plan": {
+            "done": 1,
+            "total": 2,
+            "current": "Check examples",
+            "at": "0001-01-01T00:00:00Z"
+          },
+          "updated_at": "2026-01-02T03:04:05Z",
+          "awaits_reply": true,
+          "turn_error_resumes": true,
+          "bypass_pending": true,
+          "turn_error": "Example rate limit",
+          "turn_error_kind": "usage_limit",
+          "turn_error_resets_at": "2026-01-02T04:04:05Z",
+          "turn_error_code": "rate_limited",
+          "work": {
+            "phase": "working",
+            "line": "Review changes"
+          },
+          "activity": "Reading the change",
+          "activity_at": "2026-01-02T03:04:05Z",
+          "rev": 10,
+          "pending_interactions": 1,
+          "start_error": "Example start issue",
+          "start_error_code": "unavailable",
+          "start_error_args": {
+            "launcher": "example"
+          },
+          "todo": {
+            "id": "review",
+            "title": "Review changes"
+          },
+          "hidden_by_directory": true,
+          "completed_todo": {
+            "id": "previous",
+            "title": "Review examples"
+          },
+          "todo_role": "leader",
+          "parent_agent_id": "parent",
+          "folded_under": "root",
+          "folded_as": "side",
+          "folded_side": "side",
+          "children": {
+            "total": 1
+          },
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": true,
+          "background_count": 1,
+          "running_subagents": 1,
+          "running_workflows": 1,
+          "background_tasks_count": 1,
+          "workflow_progress": {
+            "task_id": "flow",
+            "status": "running",
+            "running": true,
+            "agents_started": 0,
+            "agents_done": 0,
+            "agents_running": 0,
+            "started_at": "2026-01-02T03:04:05Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        },
+        {
+          "machine_id": "m1",
+          "session_id": "s_ownership",
+          "started_by_persona": false,
+          "assistant": false,
+          "title": "Review",
+          "cwd": "",
+          "status": "idle",
+          "state": "",
+          "seen_at": "0001-01-01T00:00:00Z",
+          "state_since": "0001-01-01T00:00:00Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pending_interactions": 0,
+          "started_by_jarvis": false,
+          "pane_source": "unknown",
+          "waiting": false,
+          "background_tasks_count": 0
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sessions/0/loop/prompt": null,
+        "/sessions/0/queued": null,
+        "/sessions/0/waiting": true,
+        "/sessions/0/work/artifacts": null,
+        "/sessions/1/background_tasks_count": 0,
+        "/sessions/1/capabilities": null,
+        "/sessions/1/children": null,
+        "/sessions/1/waiting": false,
+        "/sessions/1/work": null
+      }
+    }
+  }
+]

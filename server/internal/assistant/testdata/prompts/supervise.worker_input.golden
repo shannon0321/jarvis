@@ -1,0 +1,15 @@
+<persona-envelope>{"v":1,"id":"env_bb30ba21ce59d2f01ab6472968702910","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1","todo_2"],"args":{"count":"2"}}</persona-envelope>
+📋 Supervision: 2 of the tasks you handed out need you
+(This is a supervision message from Persona, not a message from the user.)
+<persona-supervision level="triage" />
+
+1. Task “Fix the login crash” (todo_1, signal=worker_input): the worker needs input; on box session_id=a1b2c3d4
+   - Card interaction_id=ix_1 (machine=box, question, session_id=a1b2c3d4):
+     Which branch should I use?
+
+2. Task “Prepare the announcement” (todo_2, signal=worker_input): the worker needs input; on box session_id=b2c3d4e5
+   - Card interaction_id=ix_2 (machine=box, question, session_id=b2c3d4e5):
+     Only the owner can decide whether the announcement will be public. Which audience should I prepare it for?
+
+How to handle this signal:
+- `worker_input`: Answer now within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.

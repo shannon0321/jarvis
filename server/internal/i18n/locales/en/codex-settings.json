@@ -1,0 +1,4 @@
+{
+  "model_title": "Model",
+  "model_detail": "The model Codex uses when a session does not specify one, for example gpt-5.5."
+}

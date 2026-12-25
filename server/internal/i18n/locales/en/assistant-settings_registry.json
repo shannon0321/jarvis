@@ -1,0 +1,21 @@
+{
+  "change": "“{title}”: {before} → {after}",
+  "title_assistant_reply_language": "Reply language for models",
+  "title_assistant_closed_todo_idle_close_minutes": "Close idle Agents of closed to-dos after (minutes)",
+  "title_assistant_idle_close_hours": "Close idle Agents after (hours)",
+  "title_assistant_archive_closed_days": "Archive closed sessions after (days)",
+  "title_assistant_inbox_post": "Let the assistant post to the Inbox",
+  "title_assistant_machine": "The computer the assistant runs on",
+  "title_assistant_machine_exec": "Shell commands on computers",
+  "title_agents_triage_enabled": "Triage stopped Agent turns",
+  "title_agents_triage_wake": "Wake Agents whose wait is over",
+  "title_agents_triage_decide": "Make cards for what you decide",
+  "title_agents_triage_reply_reminder": "Remind me of a pending answer",
+  "title_agents_triage_reply_reminder_minutes": "Reminder delay (minutes)",
+  "title_assistant_saved_prompts": "Saved prompts",
+  "on": "on",
+  "off": "off",
+  "prompt_add": "Save the prompt /{name}: {text}",
+  "prompt_set": "Change the prompt /{name}: {before} → {after}",
+  "prompt_remove": "Delete the prompt /{name}"
+}

@@ -1,0 +1,1171 @@
+// @vitest-environment jsdom
+// The tray over Main's message box, beside the real rail and over the real store and queue: nothing while nothing waits, one
+// question sent by its choice, several as a deck of one card that slides on and sent together, and the keyboard left to who is typing.
+// The hub is faked; the data made up.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  window.matchMedia = ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+});
+
+import { t } from "../../i18n";
+import { stateName } from "../../lib/state-labels";
+import { A2A_PAIRING_CHANGED } from "../../lib/a2a-pairing";
+import { foldTray, setOpenNeed } from "../../lib/cockpit";
+import { clearEchoes } from "../../lib/decision-echo";
+import { resetDecisionDrafts } from "../../lib/decision-drafts";
+import { DECISIONS_CHANGED, resetCachedDecisions } from "../../lib/decisions";
+import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "../../lib/entity-reference-live";
+import { column } from "../../lib/entry";
+import { clearInteractionDrafts } from "../../lib/interaction-drafts";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { SEAL_MS } from "../../lib/seal";
+import { applyCompleteSessions, getState, refresh, reset } from "../../lib/store";
+import type { Todo } from "../../lib/todos";
+import type { A2APairingRequest, ExternalDecision, Interaction, Session } from "../../lib/types";
+import { Toasts } from "../../ui/atoms";
+import { ChatDockCards, DecisionTail } from "../chat/ChatDock";
+import { SEEN_MS } from "../chat/receipt-arrival";
+import { DecisionFocus } from "./DecisionFocus";
+import { MissionProvider } from "./mission-context";
+import { MissionRail } from "./MissionRail";
+import "./DecisionDock"; // it comes late, and reading its modules is not on the first test's time
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const at = "2026-11-10T08:00:00Z";
+const revision = "2026-11-10T08:00:01.123456Z";
+const question = (id: string, card: Partial<ExternalDecision["card"]> = {}, patch: Partial<ExternalDecision> = {}): ExternalDecision => ({
+  id, source: "persona.internal", dedupe_key: `main/${id}`, state_hash: "v1", state: "pending", resume_policy: "wake_main", created_at: at, updated_at: at, ...patch,
+  card: { title: `Pick a day for ${id}`, summary: "Two sites are waiting", actions: [{ id: "o1", label: "Today", on_pick: "answer" }, { id: "o2", label: "Tomorrow", on_pick: "answer" }], ...card },
+});
+const personal: Todo = {
+  id: "errand", title: "Pick up the parcel", manager: "example", created_at: at, updated_at: revision, remind_at: at, agents: [],
+  view: { phase: "todo", section: "todo", reason: "rest", rank: 0, next_actor: "owner", action_policy_version: 1,
+    attention: { reason: "unassigned", state: "actionable", revision, primary_action_id: "complete" },
+    actions: [{ id: "complete", kind: "complete_plain_todo", requires_confirm: true }] },
+};
+const work = (id: string, title: string, patch: Partial<Todo> = {}): Todo => ({ id, title, origin: "main", created_at: at, updated_at: at, agents: [{ machine_id: "mac", session_id: "s1", linked_at: at }],
+  view: { phase: "working", section: "working", reason: "agent_running", rank: 0, since: at, next_actor: "system", action_policy_version: 1 }, ...patch } as Todo);
+/** An Agent's question that nobody answered in time: it waits on a to-do of its own. */
+const ranOut = (id: string, question: string, { final = false, options = ["Canary", "Everywhere"] } = {}, round = at): Todo => ({
+  id: `todo_ask_${id}`, title: question, created_at: at, updated_at: at, agents: [],
+  ask: { outcome: "decide", verdict: question, question, asked_at: round, questions: [{ question, options: options.map((label) => ({ label })) }], ...final && { default: "never" } },
+  view: { section: "needs_you", phase: "needs_you", reason: "owner_decides", rank: 0, since: at, next_actor: "owner", action_policy_version: 1,
+    attention: { reason: "expired_question", state: "actionable", revision, primary_action_id: "answer" }, asks: [{ id: "a1", home: "todo", round, kind: "question" }],
+    actions: [{ id: "answer", ask_id: "a1", kind: "answer_question", round, form_ref: "ask.questions", requires_confirm: final }] },
+} as unknown as Todo);
+const agent: Session = { machine_id: "mac", session_id: "s1", title: "Worker", cwd: "/w", status: "working", state: "working", updated_at: at };
+const asked = (id: string, patch: Partial<Interaction> = {}) => ({ id, machine_id: "mac", session_id: "s1", kind: "question", created_at: at,
+  questions: [{ question: "Which port?", options: [{ label: "8080 (Recommended)" }, { label: "9090" }] }], ...patch }) as Interaction;
+
+let host: HTMLDivElement;
+let root: Root;
+let todos: Todo[];
+let decisions: ExternalDecision[];
+let pairings: A2APairingRequest[];
+let writes: { method: string; path: string; manager: string | null; body: any }[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+/** Why the hub refuses an answer, by the id of its question. */
+let refused: Record<string, string>;
+let answer: ((path: string) => Response | Promise<Response> | undefined) | undefined;
+let readDecisions: () => Response | Promise<Response>;
+let clock = 0;
+
+const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await vi.dynamicImportSettled(); await new Promise((r) => setImmediate(r)); }); };
+/** The questions stand long enough that no digit is taken for one meant for something else. */
+const wait = (ms = 1000) => { clock += ms; };
+/** The chat is opened anew with each. */
+let opening = 0;
+const draw = async (keyboard = false) => {
+  await act(async () => root.render(<><MissionProvider>
+    <div data-chat-scroll><div data-tail><div data-line="1" /><DecisionTail tail={1} /></div></div>
+    <div key={opening} data-chat-dock>
+      <div data-over-box><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={{ compactDock: false, short: false, keyboard, cardField: false, dismissKeyboard: () => {} }} /></div>
+      <textarea data-composer-input />
+    </div>
+    <MissionRail /><DecisionFocus />
+  </MissionProvider><Toasts /></>));
+  await settle();
+};
+const show = async (interactions: Interaction[] = []) => {
+  await refresh();
+  act(() => { Object.assign(getState(), { interactions, conn: "online" }); applyCompleteSessions([agent]); });
+  await draw();
+  wait();
+};
+const changed = async () => { await act(async () => { window.dispatchEvent(new Event(DECISIONS_CHANGED)); }); await settle(); };
+
+const dock = () => host.querySelector<HTMLElement>("[data-decision-dock]");
+const mode = () => dock()?.dataset.decisionDock;
+const rail = () => host.querySelector<HTMLElement>("[data-mission-rail]")!;
+const composer = () => host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+const segments = () => [...dock()!.querySelectorAll<HTMLButtonElement>("[data-seg]")];
+const states = () => segments().map((seg) => `${seg.getAttribute("aria-current") ? "*" : ""}${seg.dataset.seg}`);
+const count = () => dock()!.querySelector("[data-tray-count]")!.textContent;
+const card = () => dock()!.querySelector<HTMLElement>("[data-open-need]");
+const shown = () => card()?.querySelector("[data-card-frame-title]")?.textContent;
+const choice = (label: string, within: Element = card()!) => [...within.querySelectorAll<HTMLButtonElement>("[data-card-frame] button[aria-pressed]")].find((b) => b.textContent!.includes(label))!;
+const byId = (id: string) => dock()!.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+const send = () => byId("tray-send")!;
+/** The buttons of the open card itself, by their words. */
+const buttons = () => [...card()!.querySelectorAll<HTMLButtonElement>("[data-card-frame-actions] button")].flatMap((b) => b.textContent || []);
+const ownWords = () => byId("decision-custom-input") as unknown as HTMLTextAreaElement;
+const click = async (el: Element | null | undefined) => { await act(async () => { (el as HTMLElement).focus(); (el as HTMLElement).click(); }); await settle(); };
+/** A choice is seen on its card for a moment before the next question comes. */
+const choose = async (label: string) => { await click(choice(label)); await goOn(); };
+const goOn = async () => { await act(async () => { vi.advanceTimersByTime(120); }); await settle(); };
+const press = async (key: string, on: Element = document.activeElement ?? document.body, init: KeyboardEventInit = {}) => {
+  await act(async () => {
+    const free = on.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+    if (free && key === "Enter" && on instanceof HTMLButtonElement) on.click();
+  });
+  await settle();
+};
+const type = async (field: HTMLTextAreaElement | HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const sealSeen = async () => { await act(async () => { vi.advanceTimersByTime(SEAL_MS); }); await settle(); };
+/** The answers as Main shows them at once: what was asked and what was chosen, of each. */
+const echo = () => [...host.querySelectorAll("[data-tail] [data-decision-receipt]")].flatMap((card) => {
+  const lines = card.querySelectorAll("[data-decision-lines] li");
+  return [...lines.length ? lines : card.querySelectorAll("[data-decision]")].map((line) => line.textContent);
+});
+const sent = () => writes.map(({ path, body }) => [path.replace("/api/v1", ""), body]);
+const items = () => writes.find(({ path }) => path.endsWith("/batch-resolve"))?.body.items;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  const now = performance.now.bind(performance);
+  clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now() + clock);
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+  localStorage.clear();
+  sessionStorage.clear();
+  resetCachedDecisions();
+  todos = [];
+  decisions = [];
+  pairings = [];
+  writes = [];
+  refused = {};
+  answer = undefined;
+  readDecisions = () => Response.json({ decisions });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const path = new URL(url, location.href).pathname;
+    if (init?.method && init.method !== "GET") {
+      const body = init.body && JSON.parse(String(init.body));
+      writes.push({ method: init.method, path, manager: new Headers(init.headers).get(MANAGER_HEADER), body });
+      const special = answer?.(path);
+      if (special) return special;
+      const take = (id: string) => {
+        if (refused[id]) return refused[id];
+        decisions = decisions.filter((d) => d.id !== id);
+      };
+      if (path.endsWith("/batch-resolve")) return Response.json({ results: body.items.map(({ id }: { id: string }) => { const code = take(id); return { id, ok: !code, code }; }) });
+      const code = path.endsWith("/resolve") ? take(path.split("/").at(-2)!) : undefined;
+      return code ? Response.json({ error: code, code }, { status: 409 }) : Response.json({});
+    }
+    if (path.endsWith("/todos")) return Response.json({ todos });
+    if (path.endsWith("/todos/errand")) return Response.json({ todo: todos[0] });
+    if (path.endsWith("/assistant")) return Response.json({ machine_id: "mac", main: "main", conversations: [] });
+    if (path.endsWith("/decisions")) return readDecisions();
+    if (path.endsWith("/a2a/pairing-requests")) return Response.json({ requests: pairings });
+    return Response.json({});
+  });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  act(() => { foldTray(false); setOpenNeed(undefined); clearEchoes(); });
+  reset();
+  resetDecisionDrafts();
+  clearInteractionDrafts();
+  resetManagerChoice();
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("nothing waits", () => {
+  it("takes no room at all, and comes and goes with the questions", async () => {
+    await show();
+    const over = () => host.querySelector("[data-over-box]")!;
+    expect(over().childNodes).toHaveLength(0);
+    decisions = [question("one")];
+    await changed();
+    expect(mode()).toBe("one");
+    decisions = [];
+    await changed();
+    expect(over().childNodes).toHaveLength(0);
+  });
+});
+
+it("asks everything over the message box and nothing in the right sidebar, where the tasks say that they wait", async () => {
+  todos = [work("held", "Ship it"), personal, work("broken", "Archive the logs", { start_error: "No such folder", agents: [],
+    view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0, since: at, next_actor: "owner", action_policy_version: 1, asks: [{ id: "a", kind: "retry" }] } } as unknown as Partial<Todo>)];
+  decisions = [question("one", {}, { todo_id: "held" }), question("two")];
+  pairings = [{ peer_id: "p", name: "Partner", state: "pending_approval", requested_at: at, expires_at: "2099-01-01T00:00:00Z" } as A2APairingRequest];
+  await show();
+  expect(segments()).toHaveLength(5);
+  expect(rail().querySelector("[data-need], [data-card-frame], [data-decision], [data-open-need], [data-later], [data-rail-zone=needs]")).toBeNull();
+  for (const words of ["Pick a day for two", "Partner"]) expect(rail().textContent).not.toContain(words);
+  const line = (id: string) => rail().querySelector(`[data-rail-zone=active] [data-rail-task="${id}"]`)!;
+  // by their marks, and under them by what is asked, which leads to the tray; work that did not start says that
+  const says = (id: string) => [line(id).querySelector("[data-mark]")!.getAttribute("data-mark"), line(id).querySelector(".ck-end")!.textContent, line(id).parentElement!.querySelector(".ck-holder")?.textContent];
+  expect(["held", "broken"].map(says)).toEqual([["needs", "", t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Pick a day for one" })], ["failed", "", stateName("failed")]]);
+  // a reminder that is due stands where it stood
+  expect(rail().querySelector('[data-rail-zone=reminders] [data-rail-task="errand"] [data-mark]')!.getAttribute("data-mark")).toBe("needs");
+});
+
+describe("one question", () => {
+  it("is sent by the click on its answer and is in Main at once, no more in the tray; its task moves on once the hub has it", async () => {
+    todos = [work("held", "Ship it")];
+    decisions = [question("one", { recommend: "o1" }, { todo_id: "held" })];
+    await show();
+    expect(mode()).toBe("one");
+    expect(dock()!.querySelector("[data-tray-foot], [data-seg], [data-tray-count]")).toBeNull();
+    expect(choice("Today").dataset.recommended).toBe("true");
+    const waits = () => rail().querySelector('[data-rail-task="held"] [data-mark]')!.getAttribute("data-mark");
+    let finish!: (response: Response) => void;
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    await click(choice("Tomorrow"));
+    expect(sent()).toEqual([["/decisions/one/resolve", { action_id: "o2", expected_state_hash: "v1" }]]);
+    // the question is never in both places
+    const state = () => host.querySelector('[data-tail] [role=status] [aria-hidden="false"]')?.textContent;
+    expect([echo(), state(), dock()]).toEqual([["Pick a day for oneTomorrow"], t("decisions.echo_sending"), null]);
+    // the news that the question is gone can outrun the reply to the answer itself
+    decisions = [];
+    await changed();
+    expect([dock(), state(), waits()]).toEqual([null, t("decisions.echo_sending"), "needs"]);
+    await act(async () => finish(Response.json({})));
+    await act(async () => { vi.advanceTimersByTime(SEEN_MS); });
+    expect(state()).toBe(t("decisions.echo_sent"));
+    expect(document.querySelector("[data-toast-tone]")).toBeNull();
+    expect([dock(), waits()]).toEqual([null, "live"]);
+  });
+
+  it("takes a digit wherever nothing is typed, and none that was meant for what stood there before", async () => {
+    decisions = [question("one")];
+    await show();
+    composer().focus();
+    await press("2", composer());
+    expect(writes).toEqual([]);
+    act(() => composer().blur());
+    decisions = [question("two")];
+    await changed();
+    await press("2", document.body);
+    expect(writes).toEqual([]);
+    wait();
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { isComposing: true }, { repeat: true }]) await press("2", document.body, init);
+    expect(writes).toEqual([]);
+    await press("2", document.body);
+    expect(sent()).toEqual([["/decisions/two/resolve", { action_id: "o2", expected_state_hash: "v1" }]]);
+  });
+
+  it("asks once more before what is dangerous or wants a confirmation", async () => {
+    decisions = [question("one", { risk_level: "high", recommend: "o1" })];
+    await show();
+    await press("1", document.body);
+    expect(writes).toEqual([]);
+    await click(byId("decision-submit"));
+    expect(writes).toHaveLength(1);
+  });
+
+  it("names its task, which the badge opens, and an Agent's own question goes out by its click too", async () => {
+    todos = [work("held", "Ship it")];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    await click(dock()!.querySelector('[data-need-source="held"]'));
+    expect(column().task).toMatchObject({ id: "held" });
+    decisions = [];
+    act(() => { Object.assign(getState(), { interactions: [asked("q1")] }); applyCompleteSessions([{ ...agent }]); });
+    await changed();
+    await click(choice("9090"));
+    expect(sent()).toMatchObject([["/interactions/q1/resolve", { answers: { "Which port?": "9090" } }]]);
+    expect([echo(), dock()]).toEqual([["Which port?9090"], null]);
+  });
+
+  it("goes the same way with an answer in the owner's own words, and has the button that sends it once they are there", async () => {
+    await show([asked("q1")]);
+    const field = card()!.querySelector<HTMLInputElement>("[data-own-answer]")!, row = () => card()!.querySelector("[data-card-frame-actions]");
+    expect(row()).toBeNull();
+    await type(field, "7070");
+    expect(buttons()).toEqual([t("chat-interactions.send_answer")]);
+    await type(field, " ");
+    expect(row()).toBeNull();
+    await type(field, "7070");
+    await click(row()!.querySelector("button"));
+    expect(sent()).toMatchObject([["/interactions/q1/resolve", { answers: { "Which port?": "7070" } }]]);
+    expect([echo(), dock()]).toEqual([["Which port?7070"], null]);
+  });
+
+  it("asks an Agent's several questions one after another, with a button only for ticks and own words: a choice goes on by itself", async () => {
+    const [port, parts] = [{ question: "Which port?", options: [{ label: "8080" }, { label: "9090" }] }, { question: "Which parts?", multi_select: true, options: [{ label: "Pages" }, { label: "Retries" }] }];
+    await show([asked("q1", { questions: [port, parts, { ...port, question: "And then?" }] })]);
+    const on = async () => { await act(async () => { vi.advanceTimersByTime(380); }); await settle(); };
+    await click(choice("9090"));
+    expect([shown(), buttons()]).toEqual(["Which port?", []]);
+    await on();
+    expect([shown(), buttons()]).toEqual(["Which parts?", []]);
+    await click(choice("Pages"));
+    expect(buttons()).toEqual([t("chat-interactions.next_question")]);
+    await click([...card()!.querySelectorAll("button")].find((b) => b.textContent === t("chat-interactions.next_question")));
+    expect([shown(), buttons()]).toEqual(["And then?", []]);
+    // the last of them does not send the others along unasked
+    await click(choice("8080"));
+    expect([buttons(), writes]).toEqual([[t("chat-interactions.send_answer")], []]);
+  });
+
+  it("has no button for a terminal's question either before one of its answers is chosen", async () => {
+    await show([asked("screen", { kind: "screen", questions: undefined, dialog: { question: "Go on?", rev: "r1", options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } } as Partial<Interaction>)]);
+    expect([shown(), buttons()]).toEqual(["Go on?", []]);
+    await click(choice("Yes"));
+    expect(buttons()).toEqual([t("chat-interactions.send_answer")]);
+  });
+
+  it("folds to one line on Esc or its button, gives the message box the keyboard, and keeps the words half written", async () => {
+    decisions = [question("one")];
+    await show();
+    await click(byId("decision-custom-option"));
+    expect(byId("decision-submit")).toBeNull();
+    await type(ownWords(), "After lunch");
+    await press("Escape");
+    expect(mode()).toBe("folded");
+    expect(dock()!.textContent).toBe(t("decisions.waiting", { count: 1 }));
+    expect(document.activeElement).toBe(composer());
+    // folded, it takes no key
+    act(() => composer().blur());
+    await press("1", document.body);
+    expect(writes).toEqual([]);
+    await click(dock());
+    expect(ownWords().value).toBe("After lunch");
+    await click(byId("decision-submit"));
+    expect(sent()).toEqual([["/decisions/one/resolve", { action_id: "__custom__", custom_text: "After lunch", expected_state_hash: "v1" }]]);
+    await sealSeen();
+    // the next question is not folded for this one
+    decisions = [question("two")];
+    await changed();
+    await click(dock()!.querySelector(`[aria-label="${t("decisions.fold")}"]`));
+    expect(mode()).toBe("folded");
+    decisions = [];
+    await changed();
+    decisions = [question("three")];
+    await changed();
+    expect(mode()).toBe("one");
+  });
+
+  it("is one line while a phone's keyboard is up", async () => {
+    decisions = [question("one")];
+    await show();
+    await draw(true);
+    expect(mode()).toBe("folded");
+    await draw(false);
+    expect(mode()).toBe("one");
+  });
+
+  it("comes back to the tray with its choice and the reason where the hub refuses the answer, and goes again", async () => {
+    decisions = [question("one")];
+    let finish!: (response: Response) => void;
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    await show();
+    await click(choice("Tomorrow"));
+    expect([dock(), echo()]).toEqual([null, ["Pick a day for oneTomorrow"]]);
+    await act(async () => finish(Response.json({ error: "changed", code: "decision_state_changed" }, { status: 409 })));
+    await settle();
+    expect(dock()!.querySelector("[data-decision-item-error]")!.textContent).toBe(t("decisions.changed"));
+    expect([choice("Tomorrow").getAttribute("aria-pressed"), echo()]).toEqual(["true", []]);
+    answer = undefined;
+    await click(byId("decision-submit"));
+    expect([dock(), echo(), sent().length]).toEqual([null, ["Pick a day for oneTomorrow"], 2]);
+  });
+
+  // One more Enter, or one held down, is the likeliest key after an answer: whatever comes next must not take it as its own.
+  const stuck = (reason: "interrupted" | "failed_start") => work("stuck", "Archive the logs", { start_error: reason === "failed_start" ? "No such folder" : undefined,
+    view: { phase: "needs_you", section: "needs_you", reason, rank: 0, since: at, next_actor: "owner", action_policy_version: 1, asks: [{ id: "a", kind: "retry" }] } } as unknown as Partial<Todo>);
+  it.each<[string, () => void]>([
+    ["another decision", () => { decisions = [question("next")]; }],
+    ["work that was interrupted", () => { todos = [stuck("interrupted")]; }],
+    ["work that did not start", () => { todos = [stuck("failed_start")]; }],
+    ["an assistant that asks to be paired", () => { pairings = [{ peer_id: "p", name: "Partner", state: "pending_approval", requested_at: at, expires_at: "2099-01-01T00:00:00Z" } as A2APairingRequest]; }],
+    ["an Agent that asks for permission", () => { act(() => { Object.assign(getState(), { interactions: [asked("allow", { kind: "permission", questions: undefined, tool_name: "Bash", tool_input: { command: "make" } } as Partial<Interaction>)] }); applyCompleteSessions([{ ...agent }]); }); }],
+  ])("answered by key, gives the keyboard to the next one, where one more Enter does nothing: %s", async (_, next) => {
+    decisions = [question("one")];
+    await show();
+    act(() => choice("Today").focus());
+    answer = () => { decisions = []; next(); return Response.json({}); };
+    await press("Enter");
+    await press("Enter");
+    await press("Enter", document.activeElement!, { repeat: true });
+    expect(writes).toHaveLength(1);
+    if (todos.length) await act(() => refresh());
+    await act(async () => { window.dispatchEvent(new Event(A2A_PAIRING_CHANGED)); });
+    await sealSeen();
+    expect(card()!.querySelector("[data-card-frame]")).not.toBeNull();
+    expect(shown()).not.toContain("for one");
+    const sofar = writes.length;
+    await press("Enter");
+    await press("Enter", document.activeElement!, { repeat: true });
+    expect(writes).toHaveLength(sofar);
+  });
+});
+
+describe("a question that ran out", () => {
+  const late = () => card()!.textContent!.includes(t("chat-interactions.late"));
+  const accepted = (id: string, answers: Record<string, string>) => [`/todos/todo_ask_${id}/accept`, { asked_at: at, answers }];
+
+  it("is a question like any other: numbered, sent by a click or its digit, and in Main at once. It says that nobody waits any more", async () => {
+    todos = [ranOut("a", "Which way?")];
+    await show();
+    expect([shown(), late(), [...card()!.querySelectorAll("[data-choice-mark]")].map((mark) => mark.textContent), buttons()]).toEqual(["Which way?", true, ["1", "2", "3"], []]);
+    // its to-do is named by the question, which stands right under it
+    expect(dock()!.querySelector("[data-need-source]")).toBeNull();
+    todos = [];
+    await press("2", document.body);
+    expect(sent()).toEqual([accepted("a", { "Which way?": "Everywhere" })]);
+    expect([echo(), dock()]).toEqual([["Which way?Everywhere"], null]);
+  });
+
+  it("takes one more press where the answer cannot be undone", async () => {
+    todos = [ranOut("a", "Which way?", { final: true })];
+    await show();
+    expect(card()!.textContent).toContain(t("chat-interactions.late_final"));
+    await click(choice("Canary"));
+    expect([writes, buttons()]).toEqual([[], [t("decisions.send_confirm")]]);
+    todos = [];
+    await click(card()!.querySelector("[data-card-frame-actions] button"));
+    expect(sent()).toEqual([accepted("a", { "Which way?": "Canary" })]);
+    expect(dock()).toBeNull();
+  });
+
+  it("is sent with the others from the foot", async () => {
+    todos = [ranOut("a", "Which way?")];
+    decisions = [question("one")];
+    await show();
+    for (const seg of [0, 1]) { await click(segments()[seg]); await choose(shown() === "Which way?" ? "Canary" : "Today"); }
+    expect(send().textContent).toBe(t("decisions.send_all", { count: 2 }));
+    todos = [];
+    await click(send());
+    expect(sent().map(([path]) => path).sort()).toEqual(["/decisions/batch-resolve", "/todos/todo_ask_a/accept"]);
+    expect(echo().sort()).toEqual(["Pick a day for oneToday", "Which way?Canary"]);
+  });
+
+  it("comes back with its choice and the reason where the answer does not get through, and goes again", async () => {
+    todos = [ranOut("a", "Which way?")];
+    answer = (path) => path.endsWith("/accept") ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined;
+    await show();
+    await click(choice("Canary"));
+    expect([choice("Canary").getAttribute("aria-pressed"), card()!.querySelector("[data-answer-failed]")!.textContent, echo()])
+      .toEqual(["true", t("chat-interactions.not_delivered") + t("app.retry"), []]);
+    answer = undefined;
+    todos = [];
+    await click(byId("answer-retry"));
+    expect(sent()).toHaveLength(2);
+    expect(dock()).toBeNull();
+  });
+
+  it("leaves where somebody else has answered it meanwhile", async () => {
+    todos = [ranOut("a", "Which way?")];
+    await show();
+    answer = (path) => path.endsWith("/accept") ? Response.json({ error: "handled" }, { status: 409 }) : undefined;
+    const open = todos[0];
+    vi.stubGlobal("fetch", ((real) => async (url: string, init?: RequestInit) => new URL(url, location.href).pathname.endsWith("/todos/todo_ask_a")
+      ? Response.json({ todo: { ...open, done_at: at, answer_status: "recorded", ask: undefined, view: undefined } }) : real(url, init))(fetch));
+    await click(choice("Canary"));
+    await settle();
+    expect([dock(), echo(), document.querySelector("[data-toast-tone]")?.textContent]).toEqual([null, [], expect.stringContaining(t("chat-interactions.already_answered"))]);
+  });
+});
+
+describe("several, one at a time", () => {
+  const three = () => { decisions = [question("one", { recommend: "o1" }), question("two", { recommend: "o1" }), question("three", { recommend: "o1" })]; };
+
+  it("shows one card, chooses without sending, goes on to the next with no answer, and sends all of them in one request", async () => {
+    three();
+    await show();
+    expect(mode()).toBe("deck");
+    expect(dock()!.querySelectorAll("[data-decision]")).toHaveLength(1);
+    expect(states()).toEqual(["*waits", "waits", "waits"]);
+    await click(choice("Tomorrow"));
+    // seen on its card first
+    expect([shown(), choice("Tomorrow").getAttribute("aria-pressed"), ...states()]).toEqual(["Pick a day for one", "true", "*chosen", "waits", "waits"]);
+    await goOn();
+    expect([shown(), ...states()]).toEqual(["Pick a day for two", "chosen", "*waits", "waits"]);
+    expect(send().textContent).toBe(t("decisions.send_chosen", { count: 1 }));
+    // two digits in one go are for two questions
+    await press("1", document.body);
+    await press("2", document.body);
+    expect(writes).toEqual([]);
+    expect(states()).toEqual(["chosen", "chosen", "*chosen"]);
+    expect([send().textContent, count()]).toEqual([t("decisions.send_all", { count: 3 }), t("decisions.chosen_of", { chosen: 3, total: 3 })]);
+    // the button that sends has the keyboard: one Enter confirms, one held down since the last choice does not
+    expect(document.activeElement).toBe(send());
+    await press("Enter", send(), { repeat: true });
+    expect(writes).toEqual([]);
+    await press("Enter");
+    await sealSeen();
+    expect(sent()).toEqual([["/decisions/batch-resolve", { items: [
+      { id: "one", action_id: "o2", expected_state_hash: "v1" }, { id: "two", action_id: "o1", expected_state_hash: "v1" }, { id: "three", action_id: "o2", expected_state_hash: "v1" }] }]]);
+    expect(dock()).toBeNull();
+  });
+
+  it("goes back to any of them by its piece of the line or the arrows, and takes one choice back or all", async () => {
+    three();
+    await show();
+    await choose("Tomorrow");
+    await click(segments()[0]);
+    expect(choice("Tomorrow").getAttribute("aria-pressed")).toBe("true");
+    await choose("Tomorrow");
+    expect(states()).toEqual(["*waits", "waits", "waits"]);
+    await press("ArrowRight", document.body);
+    expect(shown()).toBe("Pick a day for two");
+    await press("ArrowLeft", document.body);
+    await press("ArrowLeft", document.body);
+    expect(shown()).toBe("Pick a day for three");
+    // changed later, it goes on to what still has no answer
+    await choose("Today");
+    expect(shown()).toBe("Pick a day for one");
+    composer().focus();
+    await press("ArrowRight", composer());
+    expect(shown()).toBe("Pick a day for one");
+    // where one stands is in the line itself, and in words for who cannot see it
+    expect([count(), dock()!.querySelector("[data-tray-count]")!.className]).toEqual([t("decisions.chosen_of", { chosen: 1, total: 3 }), "sr-only"]);
+    await click(byId("tray-clear"));
+    expect([states(), count()]).toEqual([["*waits", "waits", "waits"], "1 / 3"]);
+    expect(writes).toEqual([]);
+  });
+
+  it("has a foot from the first choice to the last one taken back, and never a button that cannot be used", async () => {
+    three();
+    await show();
+    const foot = () => dock()!.querySelector("[data-tray-foot]"), dead = () => [...dock()!.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.disabled);
+    expect([foot(), dead()]).toEqual([null, []]);
+    await choose("Today");
+    expect([...foot()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([t("decisions.clear"), t("decisions.send_chosen", { count: 1 })]);
+    await click(segments()[0]);
+    await choose("Today");
+    expect([foot(), dead()]).toEqual([null, []]);
+  });
+
+  /** A finger that goes down on the open card, moves by `x` and `y` and lets go. */
+  const drag = async (x: number, y = 0, { ms = 400, pointerType = "touch" } = {}) => {
+    const on = choice("Today"), start = performance.now();
+    const at = (type: string, cx: number, cy: number, after: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+      Object.defineProperties(e, { pointerType: { value: pointerType }, pointerId: { value: 1 }, isPrimary: { value: true }, timeStamp: { value: start + after } });
+      return on.dispatchEvent(e);
+    };
+    await act(async () => { at("pointerdown", 200, 200, 0); at("pointermove", 200 + x / 2, 200 + y / 2, ms / 2); at("pointermove", 200 + x, 200 + y, ms); });
+    const aside = card()!.style.transform;
+    await act(async () => { at("pointerup", 200 + x, 200 + y, ms + 10); at("click", 200 + x, 200 + y, ms + 12); });
+    await settle();
+    return aside;
+  };
+
+  it("follows a finger to the next question and back, and presses nothing as it is let go", async () => {
+    three();
+    await show();
+    // the first ten pixels tell a swipe from a press
+    expect([await drag(-120), shown()]).toEqual(["translateX(-110px)", "Pick a day for two"]);
+    await drag(120);
+    expect(shown()).toBe("Pick a day for one");
+    // a short one that is fast goes too, a short slow one is back in its place
+    await drag(-30, 0, { ms: 20 });
+    expect(shown()).toBe("Pick a day for two");
+    await drag(-30);
+    expect([shown(), card()!.style.transform, states()]).toEqual(["Pick a day for two", "", ["waits", "*waits", "waits"]]);
+    // up and down is the card's own way to scroll, and a mouse has the segments
+    expect([await drag(-120, 160), shown()]).toEqual(["", "Pick a day for two"]);
+    expect([await drag(-120, 0, { pointerType: "mouse" }), shown()]).toEqual(["", "Pick a day for two"]);
+    expect(writes).toEqual([]);
+  });
+
+  it("is one card in one line of controls: no list, no mode to switch, nothing that answers for the owner", async () => {
+    decisions = [question("one", { recommend: "o1" }), question("two", { recommend: "o1", risk_level: "high" }), question("three")];
+    await show();
+    expect(dock()!.querySelectorAll("[data-card-frame]")).toHaveLength(1);
+    expect(dock()!.querySelector("ul, [role=list], input[type=checkbox], select, [role=radiogroup], [role=tablist]")).toBeNull();
+    expect([...dock()!.querySelectorAll("header button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+      ...[1, 2, 3].map((n) => t("decisions.seg_waits", { n, title: `Pick a day for ${["one", "two", "three"][n - 1]}` })), t("decisions.fold")]);
+    // what is recommended, or risky, is said in words and is never chosen by itself
+    expect(states()).toEqual(["*waits", "waits", "waits"]);
+    await click(segments()[1]);
+    expect([choice("Today").dataset.recommended, choice("Today").getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+    expect(card()!.textContent).toContain(t("decisions.risk_high"));
+  });
+
+  it("sends the answered ones whenever asked, and the rest go on waiting", async () => {
+    three();
+    await show();
+    await click(segments()[1]);
+    await click(choice("Today"));
+    await click(send());
+    await sealSeen();
+    expect(items().map(({ id }: { id: string }) => id)).toEqual(["two"]);
+    expect(states()).toHaveLength(2);
+    expect(decisions.map(({ id }) => id)).toEqual(["one", "three"]);
+  });
+
+  it("does not run on while an answer is written, and takes it with ⌘↩", async () => {
+    three();
+    await show();
+    await click(byId("decision-custom-option"));
+    const field = ownWords();
+    await type(field, "Next week");
+    expect([shown(), states()[0]]).toEqual(["Pick a day for one", "*chosen"]);
+    await press("1", field);
+    expect(field.value).toBe("Next week");
+    await press("Enter", field, { metaKey: true });
+    await goOn();
+    expect(shown()).toBe("Pick a day for two");
+    await click(send());
+    expect(items()).toEqual([{ id: "one", action_id: "__custom__", custom_text: "Next week", expected_state_hash: "v1" }]);
+  });
+
+  it("leaves an approval to its own buttons, and is not through while one waits", async () => {
+    decisions = [question("one")];
+    await show([asked("allow", { kind: "permission", questions: undefined, tool_name: "Bash", tool_input: { command: "make" } } as Partial<Interaction>)]);
+    expect(segments()).toHaveLength(2);
+    await click(segments().find((seg) => seg.title.startsWith("Pick a day")));
+    await choose("Today");
+    // it is not one of those the foot sends
+    expect(send().textContent).toBe(t("decisions.send_chosen", { count: 1 }));
+    await click(segments().find((seg) => !seg.title.startsWith("Pick a day")));
+    await click([...card()!.querySelectorAll("button")].find((b) => b.textContent === t("chat-interactions.allow")));
+    expect(sent()).toMatchObject([["/interactions/allow/resolve", { allow: true }]]);
+  });
+
+  it("numbers the answers to an Agent's question like Main's own, and the owner's own words after them", async () => {
+    decisions = [question("one")];
+    await show([asked("q1")]);
+    if (shown() !== "Which port?") await press("ArrowRight", document.body);
+    const marks = () => [...card()!.querySelectorAll("[data-choice-mark]")].map((mark) => mark.textContent);
+    expect(marks()).toEqual(["1", "2", "3"]);
+    wait();
+    await press("3", document.body);
+    const own = card()!.querySelector<HTMLInputElement>("[data-own-answer]")!;
+    expect(document.activeElement).toBe(own);
+    await type(own, "7070");
+    // chosen: its digit is a tick now
+    expect([marks(), send().textContent]).toEqual([["1", "2", ""], t("decisions.send_chosen", { count: 1 })]);
+  });
+
+  it("sends an Agent's question beside the decisions", async () => {
+    decisions = [question("one")];
+    await show([asked("q1")]);
+    for (const seg of [0, 1]) { await click(segments()[seg]); await choose(shown() === "Which port?" ? "9090" : "Today"); }
+    await click(send());
+    expect(sent().map(([path]) => path).sort()).toEqual(["/decisions/batch-resolve", "/interactions/q1/resolve"]);
+  });
+});
+
+describe("one card slides to the next", () => {
+  let moves: { el: HTMLElement; frames: Keyframe[]; ms: unknown; done: () => void }[];
+  beforeEach(() => {
+    moves = [];
+    Element.prototype.animate = function (this: HTMLElement, frames, options) {
+      let done!: () => void;
+      const finished = new Promise<void>((resolve) => { done = resolve; });
+      moves.push({ el: this, frames: frames as Keyframe[], ms: (options as KeyframeAnimationOptions).duration, done });
+      return { finished } as unknown as Animation;
+    };
+    decisions = [question("one"), question("two"), question("three")];
+  });
+  afterEach(() => { delete (Element.prototype as Partial<Element>).animate; });
+  const leaving = () => dock()!.querySelector<HTMLElement>(".ck-gone");
+  /** Which way the two cards went: from where the new one came, and to where the old one goes. */
+  const way = () => ({ came: moves.find(({ el }) => el === card())?.frames[0].transform, went: moves.find(({ el }) => el === leaving())?.frames.at(-1)!.transform });
+
+  it("on by itself once a choice was seen, the old one out to the left as the new one comes from the right, and back the other way round", async () => {
+    await show();
+    // the first one is simply there
+    expect(moves).toEqual([]);
+    await click(choice("Tomorrow"));
+    expect([moves, shown()]).toEqual([[], "Pick a day for one"]);
+    await goOn();
+    expect([shown(), way()]).toEqual(["Pick a day for two", { came: "translateX(24px)", went: "translateX(-24px)" }]);
+    expect(new Set(moves.map(({ ms }) => ms))).toEqual(new Set([220]));
+    // the cards move by transform and opacity alone; the deck takes the height of the new one meanwhile
+    const cards = moves.filter(({ el }) => !el.matches(".ck-deck"));
+    expect(new Set(cards.flatMap(({ frames }) => frames.flatMap((frame) => Object.keys(frame))))).toEqual(new Set(["opacity", "transform"]));
+    // the one that leaves is a picture: not pressed, not read, not found, and gone at the end
+    const old = leaving()!;
+    expect([old.inert, old.getAttribute("aria-hidden"), old.textContent!.includes("for one"), dock()!.querySelectorAll("[data-open-need]").length]).toEqual([true, "true", true, 1]);
+    await act(async () => moves.find(({ el }) => el === old)!.done());
+    expect(leaving()).toBeNull();
+    for (const [step, came] of [[() => press("ArrowLeft", document.body), "translateX(-24px)"], [() => click(segments()[2]), "translateX(24px)"], [() => click(segments()[0]), "translateX(-24px)"]] as const) {
+      await act(async () => moves.forEach(({ done }) => done()));
+      moves = [];
+      await step();
+      expect(way().came).toBe(came);
+    }
+  });
+
+  it("answers the card that shows, whatever is still on its way out", async () => {
+    await show();
+    await press("1", document.body);
+    await press("2", document.body);
+    await goOn();
+    expect(shown()).toBe("Pick a day for three");
+    await press("1", document.body);
+    await click(send());
+    expect(items().map(({ action_id }: { action_id: string }) => action_id)).toEqual(["o1", "o2", "o1"]);
+  });
+
+  it("does not slide out of the fold, nor where motion is reduced", async () => {
+    await show();
+    await press("Escape", document.body);
+    await click(dock());
+    expect([leaving(), moves]).toEqual([null, []]);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: /fine|reduced-motion/.test(query), media: query, addEventListener() {}, removeEventListener() {} }));
+    await press("ArrowRight", document.body);
+    expect([shown(), leaving(), moves]).toEqual(["Pick a day for two", null, []]);
+  });
+});
+
+describe("under words that are being read", () => {
+  let moves: { el: HTMLElement; frames: Keyframe[]; done: () => void }[], watched: { el: Element; told: () => void; by: object }[];
+  beforeEach(() => {
+    moves = [];
+    watched = [];
+    Element.prototype.animate = function (this: HTMLElement, frames) {
+      let done!: () => void;
+      const finished = new Promise<void>((resolve) => { done = resolve; });
+      moves.push({ el: this, frames: frames as Keyframe[], done });
+      return { finished, cancel() {} } as unknown as Animation;
+    };
+    vi.stubGlobal("ResizeObserver", class {
+      told: () => void;
+      constructor(told: () => void) { this.told = told; }
+      observe(el: Element) { watched.push({ el, told: this.told, by: this }); }
+      unobserve() {}
+      disconnect() { watched = watched.filter(({ by }) => by !== this); }
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return new DOMRect(0, 0, 700, this.matches(".ck-tray") ? this.localName === "button" ? 36 : 240 + 44 * this.querySelectorAll(".ck-write").length + 40 * this.querySelectorAll("[data-card-frame-actions]").length : 0); });
+  });
+  afterEach(() => { delete (Element.prototype as Partial<Element>).animate; });
+  /** The heights the tray goes through. */
+  const heights = () => moves.filter(({ el }) => el.matches("[data-decision-dock]")).map(({ frames }) => frames.map(({ height }) => height));
+  const landed = async () => { for (let i = 0; i < 3; i++) await act(async () => { moves.forEach(({ done }) => done()); vi.advanceTimersByTime(500); resized(dock()); }); };
+  const resized = (el: Element | null) => watched.filter((one) => one.el === el).forEach(({ told }) => told());
+  const frame = () => act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+
+  it("what waited as the chat was opened stands, what comes later comes from nothing, and it folds to its one line", async () => {
+    decisions = [question("one")];
+    await show();
+    expect(heights()).toEqual([["0px", "240px"]]);
+    await landed();
+    moves = [];
+    // back from another page the question is there with the chat
+    opening++;
+    await draw();
+    expect([shown(), heights()]).toEqual(["Pick a day for one", []]);
+    await press("Escape", document.body);
+    expect(heights()).toEqual([["240px", "36px"]]);
+    await landed();
+    await click(dock());
+    expect(heights().at(-1)).toEqual(["36px", "240px"]);
+    decisions = [];
+    await changed();
+    await frame();
+    await landed();
+    moves = [];
+    decisions = [question("two")];
+    await changed();
+    expect(heights()).toEqual([["0px", "240px"]]);
+  });
+
+  it("keeps the title and the buttons of a card taller than the tray where they are, each on the card's own ground, with a line where something is behind it", async () => {
+    const style = document.head.appendChild(document.createElement("style"));
+    onTestFinished(() => style.remove());
+    style.textContent = readFileSync(join(__dirname, "cockpit.css"), "utf8");
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches("[data-card-frame-head]") ? 28 : this.matches("[data-card-frame-actions]") ? 52 : 100; });
+    decisions = [question("one", { risk_level: "high" })];
+    await show([asked("allow", { kind: "permission", questions: undefined, tool_name: "Bash", tool_input: { command: "make\n".repeat(40) } } as Partial<Interaction>)]);
+    for (const title of [t("chat-interactions.permission_title", { tool: "Bash" }), "Pick a day for one"]) {
+      if (shown() !== title) await press("ArrowRight", document.body);
+      if (title.startsWith("Pick")) { decisions = [question("one", { risk_level: "high" })]; act(() => { Object.assign(getState(), { interactions: [] }); applyCompleteSessions([{ ...agent }]); }); await changed(); await click(choice("Today")); }
+      const [head, row] = ["head", "actions"].map((part) => card()!.querySelector<HTMLElement>(`[data-card-frame-${part}]`)!);
+      for (const part of [head, row]) expect([title, getComputedStyle(part).position, getComputedStyle(part).background]).toEqual([title, "sticky", "var(--card)"]);
+      expect([shown(), card()!.style.getPropertyValue("--head"), card()!.style.getPropertyValue("--row")]).toEqual([title, "28px", "52px"]);
+      Object.defineProperties(card()!, { scrollHeight: { value: 900 }, clientHeight: { value: 342 } });
+      const lines = [];
+      for (const top of [0, 200, 558]) {
+        card()!.scrollTop = top;
+        card()!.dispatchEvent(new Event("scroll"));
+        lines.push([card()!.hasAttribute("data-over"), card()!.hasAttribute("data-under")]);
+      }
+      expect(lines).toEqual([[false, true], [true, true], [true, false]]);
+      // at its end there is nothing more, whatever a card on an Agent's page would measure of its own
+      row.toggleAttribute("data-cut", true);
+      expect(getComputedStyle(row).boxShadow).toBe("");
+      card()!.toggleAttribute("data-under", true);
+      expect(getComputedStyle(row).boxShadow).toBe("inset 0 1px 0 var(--line)");
+    }
+  });
+
+  it("glides as the field for the owner's own words opens and as the button comes with the first of them, and is simply higher with a line more", async () => {
+    decisions = [question("one")];
+    await show();
+    await landed();
+    moves = [];
+    await click(byId("decision-custom-option"));
+    await landed();
+    await type(ownWords(), "Next week");
+    await landed();
+    await type(ownWords(), "Next week, or the one after");
+    await type(ownWords(), "");
+    expect([byId("decision-submit"), heights()]).toEqual([null, [["240px", "284px"], ["284px", "324px"], ["324px", "284px"]]]);
+  });
+
+  it("keeps the words being written in sight as they grow, and as a phone's keyboard takes the room", async () => {
+    decisions = [question("one")];
+    await show();
+    await click(byId("decision-custom-option"));
+    ownWords().focus();
+    Object.defineProperty(card(), "scrollHeight", { value: 400 });
+    for (const el of [card(), card()!.querySelector("[data-card-frame]")]) {
+      card()!.scrollTop = 0;
+      resized(el);
+      expect(card()!.scrollTop).toBe(400);
+    }
+    // an Agent's question has its line for them at the end too, and a form a field anywhere
+    decisions = [];
+    act(() => { Object.assign(getState(), { interactions: [asked("q1")] }); applyCompleteSessions([{ ...agent }]); });
+    await changed();
+    card()!.querySelector<HTMLInputElement>("[data-own-answer]")!.focus();
+    Object.defineProperty(card(), "scrollHeight", { value: 400 });
+    resized(card());
+    expect(card()!.scrollTop).toBe(400);
+    const field = card()!.querySelector("[data-card-frame]")!.appendChild(document.createElement("input")), brought = vi.fn();
+    field.scrollIntoView = brought;
+    field.focus();
+    card()!.scrollTop = 0;
+    resized(card());
+    expect([card()!.scrollTop, brought.mock.calls]).toEqual([0, [[{ block: "nearest" }]]]);
+    field.remove();
+    // read, not written, it stays where the owner has scrolled it
+    card()!.scrollTop = 0;
+    resized(card());
+    expect(card()!.scrollTop).toBe(0);
+  });
+
+  it("goes on to the next of an Agent's own questions as it does to the next one", async () => {
+    await show([asked("q1", { questions: [{ question: "Which port?", options: [{ label: "8080" }] }, { question: "Which parts?", multi_select: true, options: [{ label: "Pages" }] }] })]);
+    await landed();
+    moves = [];
+    // as high as it is wide open: only another question makes it glide
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) { return new DOMRect(0, 0, 700, this.matches(".ck-tray") ? this.textContent!.includes("Which parts?") ? 300 : 280 : 0); });
+    resized(dock());
+    await click(choice("8080"));
+    expect(heights()).toEqual([]);
+    await act(async () => { vi.advanceTimersByTime(380); });
+    await settle();
+    expect([shown(), heights()]).toEqual(["Which parts?", [["280px", "300px"]]]);
+  });
+
+  it("one that comes while the answer before it is still on its way waits until that card has landed", async () => {
+    decisions = [question("one")];
+    await show();
+    await click(choice("Tomorrow"));
+    expect([dock(), document.querySelectorAll(".ck-fly").length]).toEqual([null, 1]);
+    moves = moves.filter(({ el }) => el.matches(".ck-fly, [data-chat-dock]"));
+    decisions = [question("two")];
+    await changed();
+    expect(dock()).toBeNull();
+    await landed();
+    await settle();
+    expect([shown(), document.querySelector(".ck-fly"), heights()]).toEqual(["Pick a day for two", null, [["0px", "240px"]]]);
+  });
+
+  it("one that the list takes away lifts off where it shows, alone or beside others, and Main shows no receipt", async () => {
+    const plates = () => [...document.querySelectorAll(".ck-fly")].map((plate) => [plate.textContent!.match(/Pick a day for (one|two|three)/)?.[0], moves.find(({ el }) => el === plate)?.frames.at(-1)]);
+    const gone = { opacity: 0, transform: "translateY(-16px) scale(.96)" };
+    decisions = [question("one"), question("two"), question("three")];
+    await show();
+    await landed();
+    // one that does not show has nothing to lift
+    decisions = [question("one"), question("three")];
+    await changed();
+    expect([shown(), plates()]).toEqual(["Pick a day for one", []]);
+    decisions = [question("three")];
+    await changed();
+    expect([shown(), plates()]).toEqual(["Pick a day for three", [["Pick a day for one", gone]]]);
+    await landed();
+    moves = [];
+    decisions = [];
+    await changed();
+    await frame();
+    expect([dock(), plates(), echo()]).toEqual([null, [["Pick a day for three", gone]], []]);
+  });
+
+  it("one that comes while others wait joins them at once, whatever is on its way", async () => {
+    decisions = [question("one"), question("two")];
+    await show();
+    await click(segments()[0]);
+    await click(choice("Today"));
+    await click(send());
+    expect(shown()).toBe("Pick a day for two");
+    decisions = [question("two"), question("three")];
+    await changed();
+    expect(segments()).toHaveLength(2);
+  });
+});
+
+describe("a part of them does not arrive", () => {
+  it("the ones that did leave, the others stay with their choice and the reason", async () => {
+    decisions = ["sent", "moved", "late", "rest"].map((id) => question(id, { recommend: "o1" }));
+    refused = { moved: "decision_state_changed", late: "decision_not_pending" };
+    await show();
+    for (let i = 0; i < 4; i++) await press("1", document.body);
+    const before = decisions.filter(({ id }) => id !== "late");
+    answer = () => { decisions = before.map((d) => d.id === "moved" ? { ...d, state_hash: "v2" } : d); return undefined; };
+    await click(send());
+    await sealSeen();
+    expect(items()).toHaveLength(4);
+    expect(echo()).toEqual(["Pick a day for sentToday", "Pick a day for restToday"]);
+    const told = async (words: string) => {
+      await click(segments().find((seg) => seg.title.includes(words)));
+      return card()!.querySelector("[data-decision-item-error]")?.textContent;
+    };
+    expect(segments().map((seg) => seg.title.replace("Pick a day for ", ""))).toEqual(["moved", "late"]);
+    // the one that failed first is in front
+    expect(shown()).toBe("Pick a day for moved");
+    expect(await told("moved")).toBe(t("decisions.changed"));
+    expect(choice("Today").getAttribute("aria-pressed")).toBe("true");
+    // asked anew it is chosen anew: the old choice is shown and not sent by itself
+    expect(send()).toBeNull();
+    await click(choice("Today"));
+    expect(await told("late")).toBe(t("decisions.not_pending"));
+    expect(choice("Today").getAttribute("aria-pressed")).toBe("true");
+    expect(choice("Today").disabled).toBe(true);
+    expect(send().textContent).toBe(t("decisions.send_chosen", { count: 1 }));
+    await click(card()!.querySelector("[data-testid=decision-dismiss]"));
+    expect(mode()).toBe("one");
+    expect(shown()).toBe("Pick a day for moved");
+  });
+
+  it("a request that does not get through wipes nothing: every choice waits for the next press", async () => {
+    decisions = [question("one"), question("two")];
+    await show();
+    await press("1", document.body);
+    await press("2", document.body);
+    answer = () => Response.json({ error: "boom" }, { status: 500 });
+    await click(send());
+    await sealSeen();
+    expect(states()).toEqual(["*chosen", "chosen"]);
+    expect(card()!.querySelector("[data-decision-item-error]")!.textContent).toBe(t("decisions.not_delivered"));
+    answer = undefined;
+    writes = [];
+    await click(send());
+    await sealSeen();
+    expect(items()).toHaveLength(2);
+    expect(dock()).toBeNull();
+  });
+});
+
+describe("the keyboard", () => {
+  it("stays in the message box while questions come, change and go", async () => {
+    await show();
+    const box = composer();
+    act(() => box.focus());
+    await type(box, "While we wait");
+    act(() => box.setSelectionRange(3, 5));
+    for (const next of [["one"], ["one", "two"], ["two"], ["two", "three", "four"], []]) {
+      decisions = next.map((id) => question(id));
+      await changed();
+      expect(Boolean(dock())).toBe(next.length > 0);
+      expect([document.activeElement, box.value, box.selectionStart, box.selectionEnd]).toEqual([box, "While we wait", 3, 5]);
+    }
+  });
+
+  it("goes to a decision named elsewhere, out of the fold too, and leaves one that no longer waits to who asked", async () => {
+    decisions = [question("one"), question("two")];
+    await show();
+    const name = async (id: string) => {
+      const detail: FocusDecisionDetail = { id };
+      await act(async () => { window.dispatchEvent(new CustomEvent(FOCUS_DECISION_EVENT, { detail })); });
+      await settle();
+      return detail.handled;
+    };
+    act(() => foldTray(true));
+    await settle();
+    expect(await name("two")).toBe(true);
+    expect(shown()).toBe("Pick a day for two");
+    expect(document.activeElement).toBe(card());
+    expect(await name("odc_000000000000")).toBeUndefined();
+    expect(await name("one")).toBe(true);
+    expect([shown(), document.activeElement]).toEqual(["Pick a day for one", card()]);
+  });
+});
+
+describe("the queue", () => {
+  it.each([[0, "Pick a day for one", "comes in as the page loads: it is the one that opens"], [1000, "Pick up the parcel", "comes in later: the one that stood open keeps its place"]])("a more pressing question after %i ms", async (ms, opened) => {
+    todos = [personal];
+    await show();
+    act(() => { vi.advanceTimersByTime(ms); });
+    decisions = [question("one")];
+    await changed();
+    expect(segments().map((seg) => seg.title)).toEqual(["Pick a day for one", "Pick up the parcel"]);
+    expect(segments().find((seg) => seg.getAttribute("aria-current"))!.title).toBe(opened);
+  });
+
+  it("keeps a half-typed answer to a task's question when another one comes in, and when another is opened", async () => {
+    const round = new Date(Date.now() - 600_000).toISOString();
+    todos = [ranOut("rollout", "Which way?", {}, round)];
+    await show();
+    const field = () => card()!.querySelector<HTMLInputElement>("[data-own-answer]");
+    act(() => field()!.focus());
+    await type(field()!, "one site first");
+    act(() => { vi.advanceTimersByTime(1000); });
+    pairings = [{ peer_id: "p1", name: "Desk", state: "pending_approval", requested_at: at, expires_at: new Date(Date.now() + 600_000).toISOString() } as unknown as A2APairingRequest];
+    await act(async () => { window.dispatchEvent(new Event(A2A_PAIRING_CHANGED)); });
+    await settle();
+    expect(segments()).toHaveLength(2);
+    expect([field()?.value, document.activeElement]).toEqual(["one site first", field()]);
+    await click(segments()[0]);
+    expect(field()).toBeNull();
+    await click(segments()[1]);
+    expect(field()?.value).toBe("one site first");
+  });
+
+  it("does not let a late empty response hide a newer question", async () => {
+    await show();
+    let finish!: (response: Response) => void;
+    readDecisions = () => new Promise((resolve) => { finish = resolve; });
+    await changed();
+    readDecisions = () => Response.json({ decisions: [question("new")] });
+    await changed();
+    expect(shown()).toBe("Pick a day for new");
+    await act(async () => finish(Response.json({ decisions: [] })));
+    expect(shown()).toBe("Pick a day for new");
+  });
+
+  it("recovers a missed decision when the page becomes visible without a focus event", async () => {
+    await show();
+    decisions = [question("visible")];
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle();
+    expect(shown()).toBe("Pick a day for visible");
+  });
+
+  it("drops the previous manager's cards while loading and answers several on the selected manager", async () => {
+    decisions = [question("one")];
+    await show();
+    let finish!: (response: Response) => void;
+    readDecisions = () => new Promise((resolve) => { finish = resolve; });
+    await act(async () => chooseManager("alternate"));
+    expect(dock()).toBeNull();
+    decisions = [question("other"), question("more")];
+    await act(async () => finish(Response.json({ decisions })));
+    await settle();
+    wait();
+    await press("1", document.body);
+    await press("1", document.body);
+    await click(send());
+    expect(writes).toMatchObject([{ path: "/api/v1/decisions/batch-resolve", manager: "alternate" }]);
+  });
+
+  it("keeps the last good question on a read error, and the rail offers to read again", async () => {
+    decisions = [question("one")];
+    await show();
+    readDecisions = () => Response.json({ error: "Queue unavailable" }, { status: 409 });
+    await changed();
+    expect(shown()).toBe("Pick a day for one");
+    const error = rail().querySelector("[data-error-notice]")!;
+    expect(error.textContent).toContain("Queue unavailable");
+    expect(rail().textContent).not.toContain(t("cockpit.nothing_running"));
+    readDecisions = () => Response.json({ decisions: [question("new")] });
+    await click([...error.querySelectorAll("button")].find((b) => b.textContent === t("app.retry")));
+    expect(rail().querySelector("[data-error-notice]")).toBeNull();
+    expect(shown()).toBe("Pick a day for new");
+  });
+
+  it("asks nothing until every list it is made of was read, or had its time", async () => {
+    let finish!: (response: Response) => void;
+    todos = [personal];
+    readDecisions = () => new Promise((resolve) => { finish = resolve; });
+    await show();
+    expect(dock()).toBeNull();
+    await act(async () => { finish(Response.json({ decisions: [question("one")] })); });
+    await settle();
+    expect(segments()).toHaveLength(2);
+  });
+
+  it("connects or turns away a paired assistant where its request stands", async () => {
+    pairings = [{ peer_id: "build-bot", name: "Build Helper", state: "pending_approval", requested_at: at, expires_at: "2099-01-01T00:00:00Z" } as A2APairingRequest];
+    answer = () => { pairings = []; return Response.json({ id: "build-bot" }); };
+    await show();
+    expect(card()!.textContent).toContain(t("cockpit.need_pairing", { name: "Build Helper" }));
+    await click(byId("needs-a2a-pairing-approve-build-bot"));
+    expect(sent().map(([path]) => path)).toEqual(["/a2a/pairing-requests/build-bot/approve"]);
+    expect(dock()).toBeNull();
+  });
+
+  it("counts one question once however many tasks list its Agent, and leaves out what is read-only or supervised", async () => {
+    todos = [work("release", "Ship the release"), work("notes", "Write the notes"),
+      { ...personal, view: { ...personal.view!, actions: undefined, attention: { state: "unavailable", reason: "unassigned", reason_code: "read_only", revision } } },
+      { ...personal, id: "managed", origin: "main", supervision: { supervisor: "main" }, agents: [{ machine_id: "example", session_id: "worker", linked_at: at }] }];
+    await show([asked("q1")]);
+    expect([mode(), shown()]).toEqual(["one", "Which port?"]);
+  });
+});
+
+describe("a reminder that is due", () => {
+  const errand = () => dock()?.querySelector<HTMLElement>('[data-owner-task-action="errand"]') ?? null;
+  const button = (scope: Element, text: string) => [...scope.querySelectorAll("button")].find((b) => b.textContent === text)!;
+  const footer = () => document.querySelector("[data-dialog-footer]")!;
+
+  it.each(["dismiss", "complete"] as const)("confirms %s, blocks another submit, and leaves the tray before the list returns", async (action) => {
+    todos = [personal];
+    await show();
+    const dismiss = action === "dismiss", label = t(dismiss ? "assistant-tasks.personal_dismiss" : "assistant-tasks.personal_complete"), confirm = dismiss ? t("assistant-tasks.personal_delete") : label;
+    await click(button(errand()!, label));
+    expect(document.querySelector("[data-dialog-body]")?.textContent).toContain(personal.title);
+    let finish!: (response: Response) => void;
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    const submit = button(footer(), confirm);
+    await click(submit);
+    await click(submit);
+    expect(writes).toHaveLength(1);
+    const why = `Refused to ${action}`;
+    await act(async () => finish(Response.json({ error: why }, { status: 409 })));
+    await settle();
+    expect(document.body.textContent).toContain(why);
+    if (!document.querySelector("[data-dialog-footer]")) await click(button(errand()!, label));
+    const done = { ...personal, view: undefined, done_at: revision };
+    answer = () => Response.json(dismiss ? { ok: true } : { todo: done });
+    todos = dismiss ? [] : [done];
+    await click(button(footer(), confirm));
+    expect(writes.at(-1)).toMatchObject({ method: dismiss ? "DELETE" : "PATCH", path: "/api/v1/todos/errand", manager: personal.manager });
+    expect(dock()).toBeNull();
+  });
+
+  it("joins the tray at its time and leaves it once put later, in its place on the rail all the while", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const now = new Date("2026-11-10T09:00:00Z");
+    vi.setSystemTime(now);
+    const soon = new Date(+now + 1_000).toISOString();
+    todos = [{ ...personal, remind_at: soon }];
+    await show();
+    const mark = () => rail().querySelector('[data-rail-zone=reminders] [data-rail-task="errand"] [data-mark]')?.getAttribute("data-mark");
+    expect([dock(), mark()]).toEqual([null, "reminder"]);
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    await settle();
+    expect([errand() !== null, mark()]).toEqual([true, "needs"]);
+    answer = () => { const { view: _view, ...stored } = todos[0]; return Response.json({ todo: { ...stored, remind_at: writes.at(-1)!.body.remind_at, updated_at: soon } }); };
+    await click(button(dock()!, t("cockpit.reminder_defer")));
+    await click(button(document.body, t("cockpit.reminder_tomorrow")));
+    expect(writes.at(-1)!.body).toEqual({ remind_at: new Date(2026, 10, 11, 9).toISOString() });
+    expect([dock(), mark()]).toEqual([null, "reminder"]);
+  });
+});

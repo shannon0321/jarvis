@@ -1,0 +1,6 @@
+{
+  "title": "Knowledge store",
+  "config_invalid": "Check the checkout, branch, and Git remote settings.",
+  "config_changed": "The knowledge store changed. Reload its settings and try again.",
+  "store_unavailable": "The knowledge store is unavailable."
+}

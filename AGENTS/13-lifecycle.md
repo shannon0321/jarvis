@@ -1,0 +1,85 @@
+# Lifecycle management and upgrades
+
+## State ownership and transitions
+
+The Hub owns the active route generation. The Manager owns durable intent, supervision, and review state. The Node owns admission leases and the session incarnation. An adapter owns its native process, thread, turn, and cursor. Each state has one writer. Inventory, route reachability, and tool readiness are separate observations.
+
+A deployment progresses through Serving, Staged, Quiescing, Switching, Verifying, and Serving on the successor. Staging verifies the candidate digest and compatibility. Quiescing fences only work in the deployment scope and marks each lease as complete, transferable, or still blocking. The switch commits through a compare-and-swap on the predecessor generation and the verified candidate. A pre-commit abort reopens the predecessor. A post-commit rollback fences the successor before reopening a verified image. Every readiness acknowledgement names the process identity, generation, and digest it proves.
+
+## Lock order and drain protocol
+
+The local lock order is coordinator metadata, admission, runtime registry, then session state. Use a short snapshot or reservation before releasing the locks. Database, transport, and executable locks are independent of that order. Release lifecycle locks before performing I/O, calling a peer or adapter callback, waiting for a child, or publishing a completion. A durable epoch check at the write boundary protects authorization after the snapshot is released.
+
+Fence preparation follows ownership from Hub toward Agent within the affected scope. Completion, checkpoint, and handover receipts flow back up as messages. Retain those paths throughout the drain. Keep health, interaction answers, MCP completions, and owner admission available. An operation that requests activation returns after staging. Its own request or tool lease cannot be required to complete while it waits for activation.
+
+## Owner input
+
+Authenticate owner input before assigning it priority. Persist the intent and its client message ID before scheduling it. Preserve order among owner inputs for one logical session and reserve capacity across the scheduler, transport, and Node admission. Yield new automatic work while owner input waits. Invoke only the adapter's negotiated steer or checkpoint operation and address the verified native turn. Within three seconds of admission, return the observed application, deferral, or uncertain disposition and its reason. Measure first output separately. A native acceptance reply and a transcript application receipt are separate events. Authorize a turn to act for the owner only after the native receipt proves that the turn received the authenticated input.
+
+## Resident Node activation
+
+Observe locally installed images independently of the conversation that requested the update. Bound each drain to 120 seconds and the final handover acknowledgement to one second. Record a blocked candidate as Deferred and reopen admission until the next idle boundary. Coalesce requests for the same image. Treat a superseding digest as a new candidate. An expiring preparation leaves the verified running process serving and keeps a valid candidate eligible at the next idle boundary. Preserve active work, including its input and receipts, through any allowed transfer. Use the existing listener and process identity fences for handover. Verify the successor executable and its Manager handshake, inventory, and tool readiness. A watchdog acts only on the process generation and candidate owned by its transaction.
+
+On Linux and macOS the installed Node service supervises a detached resident runtime host. The host owns the `node-attach.sock` lease, CLI stdin/stdout, the session registry, local MCP socket, and event cursors. The service may exit and be replaced while the host keeps the Manager connection open. A successor service observes the listener lease before starting a host. Linux units use `KillMode=process`. macOS jobs use `AbandonProcessGroup=true`. The host starts in its own process session.
+
+### Restart boundaries
+
+| Entry point | Work that must survive |
+| --- | --- |
+| Hub blue-green switch | The edge changes Hub generations. The independent Manager owns its Node transport and outbox through the switch. |
+| Manager executable watcher | The Manager checks its own work and all connected temporary Nodes before reload. Resident Nodes retain their sessions while the new Manager reconnects. |
+| Linux systemd and macOS launchd | The service may be re-executed or stopped and started while its detached host serves. A legacy one-process service needs a one-time idle migration. A service definition change that retires its current host must acquire the retirement lease after the host drains. |
+| SSH, machine redeploy, Node RPC, and the executable watcher | Verify the artifact and replace it atomically. Stage while work is active when the resident advertises support. Defer host activation while a turn, interaction, background task, or in-flight admission would be cut. Report the installed candidate separately from the version served by the host. |
+
+Under the Linux or macOS node service the built-in drivers (Codex app-servers, Claude stream-json and its launcher wrappers, Antigravity's `agy acp` servers) run in runners of their own (`AGENTS/operations/node-runners.md`): their pipes stay with the runner while the host is replaced, and a new build's runner takes each session over only at a quiet boundary through release and adopt, so no turn is cut. A generation that has drained past the node's bound stops holding back the installed build's runner, within a fixed maximum of live generations, and is reported as pinned. Headless conversations, drivers kept in the host (Windows, `PERSONA_NODE_RUNNERS`, a node without its service) and other in-process adapters keep their pipes with the resident host and drain before the host executable changes. Herdr and terminal sessions retain their independent host. A temporary stdio Node ties in-process adapters to its transport, so an SSH fallback may stage a binary but must leave that transport intact. An older resident without a compatible watcher requires a later safe activation.
+
+An accepted update can remain at `pending_reload` across Manager replacement. A staged watchdog can restore its own verified file while leaving the predecessor alive. It gains authority to retire the recorded generation only after the drain and restart barrier are acknowledged. A freshly connected target confirms activation. Machine counts describe the last complete live inventory and remain unavailable when it has not been observed. A host crash, machine reboot, logout that closes the OS login session, or explicit termination of an Agent falls outside live-process continuity.
+
+## Recovery, tools, and supervision
+
+Persist the stable public session ID, native identity, launcher configuration revision, incarnation, stop provenance, and last confirmed cursor. Admission serializes recovery and mutation by the public session ID. A restart may restore the same session. An uncertain input remains uncertain until a native receipt or a durable record resolves it. Absence in a partial inventory has no terminal meaning. A resident host that starts therefore serves no manager until its live runners have listed what they run, within a fixed bound. Preserve unadopted records across host reconnects. A runner that cannot list a record waits for a fresh inventory claim, a generation change or explicit recovery. A mismatched record requires explicit recovery.
+
+Keep the local MCP endpoint stable across controller replacement. Authenticate the current session and runtime owner on every call. Scope the tool catalog and capability to the current Manager authority epoch. Refresh the binding for each surviving session before declaring its tools ready. A temporary transport failure produces a temporary status. Retry read operations and proven unadmitted writes within a bounded budget. Reconcile an ambiguous mutation by operation ID.
+
+Persist the supervision event identity separately from its presentation envelope. Allocate one delivery ID for the event and target binding. A retry preserves this ID. A review commits its effect, processed-event records, and next check atomically. A repeated observation of the same native occurrence preserves its time and event identity. Only authoritative terminal evidence can release or reassign a supervisor. A supervisor keeps its role when the last worker leaves. Worker stops and faults cannot target their sender. Suppress a repeated quiet turn only after confirmed delivery to the same binding with unchanged input and review facts.
+
+### To-do lifecycle
+
+A to-do is open or closed. Accepted and cancelled are ways to be closed, never positions of an open one. Every close is
+one transaction (`db.Close`): the row, the verdict, the ledger without a position, check or hold, the dependents of a
+superseded to-do and the decisions nobody could act on any more. A reply says closed only when that transaction closed
+it. Reopening always starts at work. An acceptance is needed only when there is work to accept; a ledger alone is none.
+
+Read a hold (a question, card, watch, lease wait or pause) from the one place that owns it. It counts only while the
+to-do is open, its Agent is still assigned, and it began after that assignment and the last reopen. Never copy one into
+the ledger (`assistant/todo/holds.go`).
+
+A message to a supervisor Agent has one path, the outbox. Its ID is saved with the signals it carries before the first
+send, and every try is rendered from current facts under that ID. A try that is refused or not confirmed goes back to the
+outbox with a back-off for that Agent, and nobody else is told; the stall watch tells Main once when five minutes pass.
+Only an Agent that has stopped for good hands its signals to the conversation above at once.
+
+A prerequisite that is cancelled or deleted never completes. Tell the dependent's owner once and let them decide.
+
+### Scheduled runs
+
+The Assistant's schedule owns a scheduled run from admission to outcome on one history record. Consume the occurrence
+and admit the run in one write before sending. Keep what the run still owes on its record: delivery, outcome, retry and
+the state for the next run. Only the scheduler's loop starts scheduled work, retries included. After a restart, settle a
+run whose delivery is unknown without sending it again and watch a delivered run until its own prompt has been answered.
+Bind saved state to the run ID and the conversation the run went into. The latest run sent owns it, an owner's edit
+wins, and a run that failed saves nothing.
+
+### Closing worker interactions
+
+When a task is cancelled or superseded, end requests owned by the closed assignment and stop its workers. Any other
+close ends those requests too, as not given, and lets the workers finish.
+Recheck ownership before cleanup and keep later requests and reassigned workers intact. Send authorized interrupts
+on the control path while text delivery is held. The Node may withdraw the cancellable requests of the interrupted
+turn after it accepts the interrupt. Forced archive may close a verified blocked session and deny or cancel its
+captured requests. Preserve owner-only permission, approval, plan and terminal decisions. Authorized supervisors
+may answer an ordinary question with text when it supplies no options.
+
+## Compatibility and verification
+
+Negotiate additive wire changes through capabilities. Retain legacy readers for recoverable persisted state. A component must prove the safety properties its upgrade path requires. When a legacy peer cannot provide a native acceptance or application receipt, retain the uncertain disposition and reconcile it without an automatic repeat. Verify mixed-generation recovery, reply loss, owner admission under backlog, and safe activation with deterministic fixtures.

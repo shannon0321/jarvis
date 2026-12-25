@@ -1,0 +1,19 @@
+{
+  "auto_done": "自动完成",
+  "model_request_failed": "模型请求失败",
+  "review_done": "已验收",
+  "review_cancelled": "已取消",
+  "orphaned": "没人在做",
+  "orphaned_error": "出错后关闭",
+  "orphaned_closed": "已关闭",
+  "orphaned_offline": "电脑离线",
+  "stalled": "异常搁置",
+  "stalled_lost": "已失联",
+  "stalled_worker_offline": "执行 Agent 离线了",
+  "stalled_worker_interrupted": "执行 Agent 中断了",
+  "stalled_no_worker": "没有 Agent 在做",
+  "stalled_supervisor_idle": "督办没在跟进",
+  "stalled_supervisor_gone": "督办 Agent 已不在",
+  "stalled_wait_overdue": "等待已超时",
+  "stalled_supervision_stopped": "督办连续多次没有进展，已暂停"
+}

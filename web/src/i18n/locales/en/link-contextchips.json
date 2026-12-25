@@ -1,0 +1,13 @@
+{
+  "label": "Goes with the message",
+  "edit_title": "To edit",
+  "quote": "Quote",
+  "edit": "Edit",
+  "quoted": "“{text}”",
+  "remove_label": "Remove from this message",
+  "remove": "Remove",
+  "workspace": "Workspace",
+  "repository": "Repository",
+  "skill": "Skill",
+  "file": "File"
+}

@@ -1,0 +1,17 @@
+{
+  "rename_main": "The main chat has no title to change",
+  "main_changed": "The main chat has already changed. Refresh and try again.",
+  "instruction_file_conflict": "Persona preserved the local instructions at {file} on {machine}. Review the changed or missing file before syncing instructions again.",
+  "instruction_notes_diverged": "The local notes at {file} on {machine} and About me in Persona changed independently. Both versions were preserved. Compare and merge the notes to resume syncing them.",
+  "main_busy": "The main chat is answering or compacting. Start a new one once it stops.",
+  "compacting": "The conversation is still compacting.",
+  "guest_node_too_old": "The personad on this computer is too old for guest conversations; update it and try again.",
+  "work_machine": "Assistant conversations cannot run on a work computer. Choose a personal computer.",
+  "launcher_not_main_chat": "{launcher} can start Agents on {machine} but can’t run assistant chats, so this message wasn’t sent. Pick another launcher in the menu and send again.",
+  "launcher_not_main_chat_instead": "{launcher} can start Agents on {machine} but can’t run assistant chats, so this message wasn’t sent. Choose {instead} in the menu and send again.",
+  "launcher_other_kind": "{launcher} runs {launcher_agent}, but this conversation runs on {conversation_agent} and can't change it, so this message wasn't sent. Pick a {conversation_agent} launcher, or start a new conversation on {launcher}.",
+  "launcher_no_substitute": "{launcher} is unavailable on {machine}, and no configured substitute can run this assistant chat there, so this message wasn’t sent. Choose a launcher in Model configuration › Main chat.",
+  "launcher_swapped": "{launcher} can’t run assistant chats on {machine}, so this runs on {to}",
+  "launcher_swapped_model": "{launcher} can’t run assistant chats on {machine}, so this runs on {to} with its default model ({model} isn’t in its list)",
+  "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model"
+}

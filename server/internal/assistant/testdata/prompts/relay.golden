@@ -1,0 +1,5 @@
+<persona-context kind="context" title="From the conversation “1101 | 研究 | &quot;示例&quot;&lt;主题&gt;”" url="">
+The user did not send this message: another Persona conversation (b2e4d6f8-0000-4000-8000-000000000002) sent it with agent_send, hop 2 of at most 3.
+Do what it says. To tell that conversation the result, send it back to b2e4d6f8-0000-4000-8000-000000000002 with agent_send; do not reply just to acknowledge, so the two conversations do not message back and forth.
+</persona-context>
+示例消息：把结果整理一下

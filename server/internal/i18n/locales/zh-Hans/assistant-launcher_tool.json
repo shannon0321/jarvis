@@ -1,0 +1,22 @@
+{
+  "reference": "请在下方输入密钥引用，由认领该引用的供应商扩展提供密钥。",
+  "field_reference": "密钥引用",
+  "field_header": "请求头 {name} 的值",
+  "field_env": "环境变量 {name} 的值",
+  "field_machine_key": "电脑 {machine} 的 API 密钥",
+  "field_machine_reference": "电脑 {machine} 的密钥引用",
+  "headers": "请求头 {names}：请在下方逐一输入值。",
+  "headers_clear": "移除全部请求头。",
+  "env": "环境变量 {names}：请在下方逐一输入值。",
+  "env_clear": "移除全部附加环境变量。",
+  "machine_keys": "电脑 {machines} 的专用密钥：请在下方逐一输入。",
+  "machine_keys_clear": "电脑 {machines} 改回使用供应商的密钥。",
+  "import_new": "将电脑 {machine} 上的 shell 别名 {alias} 导入为新的供应商 {name}（{url}，模型 {model}）。",
+  "import_existing": "将电脑 {machine} 上的 shell 别名 {alias} 导入已保存的供应商 {name}（{url}），并添加其模型。",
+  "import_key": "密钥从该电脑上的别名读取。",
+  "import_no_key": "该别名没有设置密钥，请稍后添加。",
+  "import_hide": "之后 Persona 会在选择器中隐藏该别名，以后可以重新显示。",
+  "proxy": "请求经由代理 {proxy} 发送。",
+  "proxy_clear": "请求不再经由代理发送。",
+  "no_proxy": "不经代理的主机：{hosts}。"
+}

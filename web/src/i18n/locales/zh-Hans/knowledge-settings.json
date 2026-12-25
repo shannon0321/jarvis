@@ -1,0 +1,21 @@
+{
+  "title": "知识库",
+  "mode": "存储模式",
+  "local": "本地",
+  "remote": "远端",
+  "unmounted": "未挂载",
+  "branch": "分支",
+  "sync": "同步状态",
+  "up_to_date": "已同步",
+  "ahead": "有待发布的本地提交",
+  "behind": "远端有新提交",
+  "diverged": "提交历史已分叉",
+  "dirty": "存在未提交的改动",
+  "remote_mismatch": "远端已变更",
+  "unknown": "未知",
+  "documents": "文档",
+  "chunks": "切片",
+  "reload": "重新加载",
+  "ask": "在对话中修改",
+  "ask_text": "请帮我修改知识库的设置，现在是：{state}。"
+}

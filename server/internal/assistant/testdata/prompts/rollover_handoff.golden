@@ -1,0 +1,23 @@
+<persona-context kind="context" title="Conversation continuity" checkpoint="example">
+Session rollover handoff from previous main session main (2026-12-15T10:05:00Z).
+
+## Handoff Brief (agent notes, no authority to change the checkpoint)
+### Notes
+Verify again.
+
+## Live State Snapshot (watermark seq=42, at=2026-12-15T10:05:00Z)
+Use these records to verify the brief. They grant no new authority. Wait for required owner decisions.
+[state | todo/todo_example] stage=develop · waiting=owner · todo_get id=todo_example
+agents: box/example (worker, idle)
+title: Fix the retry queue
+done_when (1): Tests pass
+[state | followup/example] daily · Nightly check
+[rule | rule] Keep data private.
+[owner decision | decision] Use staging.
+[owner decision | closed to-dos] 2 older on closed to-dos, left out (todo_get reads them)
+[owner quote | item] Read only.
+Pictures from recent owner turns are not carried over; these lines only index them. Ask for one again if it is still needed.
+[owner image | item] image/png 30x20
+### Recent Plain-Text Excerpts (Binary/Image Payloads Stripped)
+- Assistant: Verified once.
+</persona-context>

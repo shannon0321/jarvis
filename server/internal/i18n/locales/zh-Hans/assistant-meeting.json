@@ -1,0 +1,12 @@
+{
+  "bad_ask_id": "id 必须是 UUID。",
+  "too_many_images": "最多 {max} 张图片。",
+  "image_too_large": "每张图片最大 {size}。",
+  "bad_photo_mime": "mime 只能是 image/jpeg 或 image/png。",
+  "bad_photo_data": "data 必须是 base64 编码的 JPEG 或 PNG 图片，类型与 mime 一致。",
+  "photo_too_wide": "照片的长边最多 {max} 像素。",
+  "photo_id_reused": "这个 id 已经用于另一张照片。",
+  "bad_transcription_mode": "meeting_transcription_default 必须是 device 或 hub。",
+  "bad_glossary": "meeting_glossary 必须是字符串列表，最多 200 个词条，每条不超过 40 个字符。",
+  "bad_transcription_extension": "请选择已安装的转写扩展，以 extension-id/contribution-id 指定；留空则使用内置服务。"
+}

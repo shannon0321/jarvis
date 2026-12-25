@@ -1,0 +1,9 @@
+{
+  "checkout_changed": "{path} 中的检出已不再对应此仓库的分支 {branch}",
+  "checkout_unverified": "无法确认 {path} 中的分支 {branch} 是否可安全复用：{reason}",
+  "checkout_in_use": "分支 {branch} 已在 {path} 检出，正在被 Agent {owner} 使用",
+  "checkout_dirty": "分支 {branch} 已在 {path} 检出，且有未提交的改动；请明确选择该工作区，或保存改动后重试",
+  "path_taken": "检出路径 {path} 已存在且不是空目录；Persona 不会复用或覆盖它",
+  "no_commits": "{path} 还没有任何提交，无法从它新建工作树；先提交一次，或直接在这个文件夹里工作",
+  "agent_branch_exhausted": "Agent 的工作树没有可用的分支名：它的名字和后面 49 个都已被占用"
+}

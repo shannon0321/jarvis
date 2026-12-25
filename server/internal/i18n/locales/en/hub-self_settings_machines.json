@@ -1,0 +1,7 @@
+{
+  "title_machines_name": "Computer name",
+  "title_machines_manager": "Which manager carries a computer",
+  "no_change": "{machine}: no change",
+  "name_change": "Rename the computer {before} → {after}",
+  "manager_change": "Move the computer {machine} from {before} to {after}"
+}

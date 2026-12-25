@@ -1,0 +1,9 @@
+{
+  "quote": "Quote",
+  "summary_edit": "To edit · {label}",
+  "summary_many_one": "{count} item attached",
+  "summary_many_other": "{count} items attached",
+  "empty": "Empty",
+  "no_content": "No content",
+  "open_url": "Open {url}"
+}

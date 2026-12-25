@@ -1,0 +1,5 @@
+<persona-envelope>{"v":1,"id":"env_480e8ee2b2e8a2dae517441ca88c13d6","channel":"schedule","kind":"task_run","title":"新邮件","state":"interval"}</persona-envelope>
+⏰ 新邮件 (scheduled task, every 5 minutes)
+(Persona runs it again on time; do not schedule the next run with schedule_followup.)
+
+看看邮箱有没有新邮件，有就告诉我

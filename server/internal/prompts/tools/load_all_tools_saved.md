@@ -1,0 +1,1 @@
+assistant.load_all_tools is %v. Conversations with tool refresh receive an updated list now. Older clients receive it when they restart. When this setting is on, the work guide's tools are included up front. Antigravity declares the most-used tools first and fills the remaining budget with other tools when this setting is on. Use persona_call for any tools left over.

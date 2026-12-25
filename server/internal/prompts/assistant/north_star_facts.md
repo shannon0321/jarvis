@@ -1,0 +1,2 @@
+North-star metrics already computed by Persona (a snapshot from when this run started; these numbers are authoritative, do not change them or make up others). Open this daily report with these lines first, in the user's language: today's interruption count and availability, the change compared with the same time period yesterday, and the data source; then continue with the content below. Keep the numbers as they are; if one is unknown, say it is unknown:{{range .}}
+- {{.}}{{end}}

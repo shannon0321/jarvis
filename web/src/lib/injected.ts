@@ -1,0 +1,51 @@
+import { decodeLegacyItemInjection, decodeLegacyScheduledInjection, isLegacyWorkerDigest } from "./injected-compat";
+import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
+import { blocksSyntheticInput, sourceMetadata, userSourceSentinel } from "./message-source";
+import type { Injected, Item } from "./types";
+
+export { parseInjected, taskOfInjected } from "./injected-compat";
+export { formatPersonaEnvelope, parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
+
+/** Whether the supervisor Agent received a worker digest (`agents/worker_supervise`). */
+export function isWorkerSuperviseDigest(input: string | Item): boolean {
+  const item = typeof input === "string" ? undefined : input;
+  if (item && (item.role !== "user" || item.kind !== "text" || item.from)) return false;
+  const structuredSupervision = item?.injected ? item.injected.state === "supervise" : item?.source?.kind === "supervision";
+  if (!structuredSupervision && (item?.injected || item?.source || item?.facets)) return false;
+  const raw = typeof input === "string" ? input : input.text ?? "";
+  const metadata = sourceMetadata(raw);
+  if (blocksSyntheticInput(metadata)) return false;
+  if (item?.client_msg_id && !structuredSupervision && metadata.source?.kind !== "supervision") return false;
+  const trimmed = stripLeadingContexts(raw).trim();
+  if (!trimmed) return false;
+  const envelope = parsePersonaEnvelope(trimmed);
+  if (envelope) return envelope.meta.channel === "supervision" && envelope.meta.kind === "worker_supervise";
+  return !item?.facets && isLegacyWorkerDigest(trimmed);
+}
+
+/** A peer Agent's message as A2A delivers it: after the leading context blocks, a canonical envelope of channel a2a,
+ *  one "(Persona: …)" paragraph for the receiving model and a blank line, then the sender's words. The text without
+ *  that envelope and paragraph, so the chat shows only the sender's words; any other text as it is. */
+export function withoutA2AHead(raw: string): string {
+  if (!raw.includes("<persona-envelope>") || userSourceSentinel(raw)) return raw;
+  const rest = stripLeadingContexts(raw);
+  const envelope = parsePersonaEnvelope(rest.trim());
+  const body = envelope?.meta.channel === "a2a" ? envelope.body : "";
+  const blank = body.indexOf("\n\n");
+  if (blank < 0) return raw;
+  const note = body.slice(0, blank);
+  const words = body.slice(blank + 2);
+  if (!note.startsWith("(Persona: ") || !note.endsWith(")") || !words.trim()) return raw;
+  return `${raw.slice(0, raw.length - rest.length)}\n${words}`;
+}
+
+/** Structured injection owns classification. Earlier marked supervision defaults to triage. */
+export function injectedOf(item: Item): Injected | null {
+  if (item.role !== "user" || item.kind !== "text") return null;
+  if (item.injected) {
+    const injected = item.injected;
+    return injected.state === "supervise" && injected.level === undefined ? { ...injected, level: "triage" } : injected;
+  }
+  if (item.from || item.facets) return null;
+  return item.source ? decodeLegacyScheduledInjection(item) : decodeLegacyItemInjection(item);
+}

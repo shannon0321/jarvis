@@ -1,0 +1,1 @@
+[New] 3 supervision report(s) waiting: to-do todo_example1 "Fix the login crash" was accepted; to-do todo_example2 "Update the release notes" has a worker that stopped; to-do todo_example3 has a worker that asks you. Each comes in full no later than the end of this turn; read one now with todo_get if it bears on what you are doing.

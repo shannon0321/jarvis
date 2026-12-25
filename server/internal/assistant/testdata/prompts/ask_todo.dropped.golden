@@ -1,0 +1,10 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_6ed36e176214d62f405a781e48cdfbde","channel":"system","kind":"card_action","state":"ask_answered"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question; nobody answered in time and it became the to-do todo_ask_0a1b2c. You asked:
+- Merge the release PR now?
+
+The user closed this to-do without giving an answer in it. Where the user already answered in the conversation, follow that answer; otherwise act on none of the options and do not ask the same question again; if things are still stuck here, tell the user briefly where.
+
+(This is a notice from Persona, not a message the user sent here.)

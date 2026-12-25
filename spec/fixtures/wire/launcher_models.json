@@ -1,0 +1,53 @@
+[
+  {
+    "name": "normalized_effort_catalog",
+    "description": "A node advertises an ordered model catalog with effort choices and compatible native IDs.",
+    "source": [
+      "server/internal/proto/launcher.go: LauncherModels"
+    ],
+    "derived": true,
+    "decoder": "launcher_models",
+    "input": {
+      "agent": "example",
+      "display_name": "Example launcher",
+      "models": [
+        {
+          "id": "example-low",
+          "name": "Example model",
+          "compact_name": "Example",
+          "efforts": [
+            "low",
+            "high"
+          ],
+          "default_effort": "low",
+          "aliases": [
+            "example-high"
+          ],
+          "family": "example",
+          "variants": {
+            "high": "example-high",
+            "low": "example-low"
+          }
+        },
+        {
+          "id": "secondary",
+          "name": "Secondary",
+          "secondary": true
+        }
+      ],
+      "supports_start_effort": true,
+      "catalog_order": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/catalog_order": true,
+        "/display_name": "Example launcher",
+        "/models/0/compact_name": "Example",
+        "/models/0/family": "example",
+        "/models/0/variants/high": "example-high",
+        "/models/1/secondary": true
+      }
+    }
+  }
+]

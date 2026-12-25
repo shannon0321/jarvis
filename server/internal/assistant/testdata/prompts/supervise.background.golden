@@ -1,0 +1,16 @@
+<persona-envelope>{"v":1,"id":"env_973cb90a8a021103e79c6fb65093c685","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["t1","t2"],"args":{"count":"2"}}</persona-envelope>
+📋 Supervision: 2 of the tasks you handed out need you
+(This is a supervision message from Persona, not a message from the user.)
+<persona-supervision level="triage" />
+
+1. Task “Fix the login crash” (t1, signal=worker_stopped): the worker ended its turn; on box session_id=a1b2c3d4
+   What the Agent said last (a part, agent_read session_id=a1b2c3d4 mode=final_reply full=true has all of it):
+   Finished. PR #12 is merged.
+
+2. Task “Add tests” (t2, signal=worker_input): the worker needs input; on box session_id=b2c3d4e5
+   - Card interaction_id=ix1 (machine=box, question, session_id=b2c3d4e5):
+     Which branch should I use?
+
+How to handle these signals:
+- `worker_stopped`: Answer routine questions now via agent_send. Ask the owner for approvals, risky actions or major decisions. Verify work via task_review.
+- `worker_input`: Answer now within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.

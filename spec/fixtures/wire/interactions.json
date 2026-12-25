@@ -1,0 +1,847 @@
+[
+  {
+    "name": "interaction_question",
+    "description": "交互卡携带对应类型的提问、计划、权限或屏幕信息。",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction",
+      "server/internal/hub/http.go: Hub.serveWS",
+      "AGENTS/protocol/protocol.md: 终端对话框（screen 交互）"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_question",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "示例任务",
+        "cwd": "/home/user/project",
+        "kind": "question",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "AskUserQuestion",
+        "questions": [
+          {
+            "question": "选择示例颜色",
+            "header": "颜色",
+            "multi_select": false,
+            "options": [
+              {
+                "label": "蓝色",
+                "description": "示例选项"
+              },
+              {
+                "label": "绿色"
+              }
+            ]
+          },
+          {
+            "question": "选择检查项",
+            "multi_select": true,
+            "options": [
+              {
+                "label": "格式"
+              },
+              {
+                "label": "内容"
+              }
+            ]
+          }
+        ],
+        "resumable": true
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/id": "ix_question",
+        "/interaction/kind": "question",
+        "/type": "interaction"
+      }
+    }
+  },
+  {
+    "name": "interaction_plan",
+    "description": "交互卡携带对应类型的提问、计划、权限或屏幕信息。",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction",
+      "server/internal/hub/http.go: Hub.serveWS",
+      "AGENTS/protocol/protocol.md: 终端对话框（screen 交互）"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_plan",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "示例任务",
+        "cwd": "/home/user/project",
+        "kind": "plan",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "ExitPlanMode",
+        "plan": "## 示例计划\n\n读取文件后汇报结果。"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/id": "ix_plan",
+        "/interaction/kind": "plan",
+        "/type": "interaction"
+      }
+    }
+  },
+  {
+    "name": "interaction_permission",
+    "description": "交互卡携带对应类型的提问、计划、权限或屏幕信息。",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction",
+      "server/internal/hub/http.go: Hub.serveWS",
+      "AGENTS/protocol/protocol.md: 终端对话框（screen 交互）"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_permission",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "示例任务",
+        "cwd": "/home/user/project",
+        "kind": "permission",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "Bash",
+        "tool_use_id": "call_permission",
+        "tool_input": {
+          "command": "pwd"
+        },
+        "summary": "查看当前目录"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/id": "ix_permission",
+        "/interaction/kind": "permission",
+        "/type": "interaction"
+      }
+    }
+  },
+  {
+    "name": "interaction_screen",
+    "description": "交互卡携带对应类型的提问、计划、权限或屏幕信息。",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction",
+      "server/internal/hub/http.go: Hub.serveWS",
+      "AGENTS/protocol/protocol.md: 终端对话框（screen 交互）"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_screen",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "示例任务",
+        "cwd": "/home/user/project",
+        "kind": "screen",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "screen": "请选择示例操作\n❯ 1. Continue\n  2. Type something.\nEnter to confirm · Esc to cancel",
+        "dialog": {
+          "question": "请选择示例操作",
+          "options": [
+            {
+              "key": "1",
+              "label": "Continue",
+              "keys": [
+                "1"
+              ]
+            },
+            {
+              "key": "2",
+              "label": "Type something.",
+              "kind": "type_something",
+              "keys": [
+                "2"
+              ]
+            }
+          ],
+          "rev": "bef3a66e8000"
+        }
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/dialog/options/0/key": "1",
+        "/interaction/dialog/options/1/kind": "type_something",
+        "/interaction/id": "ix_screen",
+        "/interaction/kind": "screen",
+        "/type": "interaction"
+      }
+    }
+  },
+  {
+    "name": "interaction_supervisor_pending",
+    "description": "A worker question is visible in its chat while its supervisor decides.",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_supervised",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "question",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "delegating": true,
+        "supervisor_pending": true
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/supervisor_pending": true
+      }
+    }
+  },
+  {
+    "name": "interaction_hook_approval",
+    "description": "A hook approval waits with the worker's supervisor before escalating to the owner.",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_hook_approval",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "permission",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "delegating": true,
+        "supervisor_pending": true,
+        "hook_route": "ask_supervisor"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/hook_route": "ask_supervisor"
+      }
+    }
+  },
+  {
+    "name": "interaction_connection",
+    "description": "Only the full native card can approve this connection.",
+    "source": [
+      "server/internal/proto/interaction.go: ConnectionApproval"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "connection": {
+          "operation": "pair_1",
+          "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "issuer": "hub",
+          "manager": "assistant",
+          "action": "register",
+          "peer": "docs",
+          "name": "Docs",
+          "binding": "reverse-pull-lease",
+          "trust": "paired",
+          "credential": "existing",
+          "open": 0
+        },
+        "id": "ix_pair",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "permission",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T03:14:05Z",
+        "tool_name": "connection_approval"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/connection/peer": "docs"
+      }
+    }
+  },
+  {
+    "name": "interaction_assistant_question",
+    "description": "The answer to a detached native question returns in a new turn.",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_assistant_question",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "question",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "request_user_input",
+        "questions": [
+          {
+            "question": "Which option?",
+            "multi_select": false,
+            "options": null
+          }
+        ],
+        "assistant_question": "later",
+        "resumable": true,
+        "agent": "codex"
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/assistant_question": "later"
+      }
+    }
+  },
+  {
+    "name": "interaction_question_decision",
+    "description": "助手的提问卡带截止时间、能否撤回和每题的建议项；客户端不认识这几个键，照常读其余字段。",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction.Deadline, Interaction.Reversible, Question.Recommend"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_decision",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "Persona",
+        "kind": "question",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "ask_user",
+        "questions": [
+          {
+            "question": "现在合并示例分支吗",
+            "header": "合并",
+            "multi_select": false,
+            "options": [
+              {
+                "label": "合并",
+                "description": "推荐"
+              },
+              {
+                "label": "等一等"
+              }
+            ],
+            "recommend": "合并"
+          }
+        ],
+        "deadline": "2026-01-02T09:04:05Z",
+        "reversible": true
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/id": "ix_decision",
+        "/interaction/kind": "question",
+        "/interaction/questions/0/options/0/label": "合并",
+        "/type": "interaction"
+      }
+    }
+  },
+  {
+    "name": "interaction_folded_decision",
+    "description": "A folded assistant question retains its address, deadline, and explicit irreversible choice.",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction.Deadline, Interaction.Reversible, Question.Recommend"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "manager": "example-manager",
+        "id": "ix_folded_decision",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "Persona",
+        "kind": "question",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "tool_name": "ask_user",
+        "questions": [
+          {
+            "question": "现在合并示例分支吗",
+            "header": "合并",
+            "multi_select": false,
+            "options": [
+              {
+                "label": "合并",
+                "description": "推荐"
+              },
+              {
+                "label": "等一等"
+              }
+            ],
+            "recommend": "合并"
+          }
+        ],
+        "folded_under": "s_root",
+        "folded_as": "side",
+        "folded_side": "s_side",
+        "deadline": "2026-01-02T09:04:05Z",
+        "reversible": false
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/deadline": "2026-01-02T09:04:05Z",
+        "/interaction/folded_side": "s_side",
+        "/interaction/folded_under": "s_root",
+        "/interaction/id": "ix_folded_decision",
+        "/interaction/manager": "example-manager",
+        "/interaction/reversible": false
+      }
+    }
+  },
+  {
+    "name": "interaction_elicitation_form",
+    "description": "仅向声明 elicitation 能力的连接下发，旧 iOS 不接收此样本。",
+    "source": [
+      "server/internal/hub/http.go: Hub.broadcast",
+      "server/internal/proto/interaction.go: Elicitation"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 1,
+      "interaction": {
+        "id": "ix_elicitation_form",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "elicitation",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "agent_id": "agent_example",
+        "agent_type": "worker",
+        "mcp_server_name": "example-mcp",
+        "elicitation": {
+          "mode": "form",
+          "message": "请确认示例请求",
+          "requested_schema": {
+            "type": "object",
+            "properties": {
+              "choice": {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no"
+                ]
+              }
+            },
+            "required": [
+              "choice"
+            ]
+          }
+        }
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/elicitation/mode": "form",
+        "/interaction/elicitation/requested_schema/properties/choice/type": "string",
+        "/interaction/kind": "elicitation",
+        "/interaction/mcp_server_name": "example-mcp",
+        "/interaction/tool_use_id": null
+      }
+    }
+  },
+  {
+    "name": "interaction_elicitation_url",
+    "description": "仅向声明 elicitation 能力的连接下发，旧 iOS 不接收此样本。",
+    "source": [
+      "server/internal/hub/http.go: Hub.broadcast",
+      "server/internal/proto/interaction.go: Elicitation"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 1,
+      "interaction": {
+        "id": "ix_elicitation_url",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "elicitation",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "agent_id": "agent_example",
+        "agent_type": "worker",
+        "mcp_server_name": "example-mcp",
+        "elicitation": {
+          "mode": "url",
+          "message": "请确认示例请求",
+          "url": "https://example.com/confirm",
+          "elicitation_id": "request_example"
+        }
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/elicitation/elicitation_id": "request_example",
+        "/interaction/elicitation/mode": "url",
+        "/interaction/elicitation/url": "https://example.com/confirm",
+        "/interaction/kind": "elicitation",
+        "/interaction/mcp_server_name": "example-mcp",
+        "/interaction/tool_use_id": null
+      }
+    }
+  },
+  {
+    "name": "interaction_secret",
+    "description": "密码提示只携带密码框标记，不携带用户输入。",
+    "source": [
+      "server/internal/screen/secret.go: SecretPrompt"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "ix_secret",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "session_title": "示例任务",
+        "cwd": "/home/user/project",
+        "kind": "screen",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "screen": "Password:",
+        "secret": true
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/dialog": null,
+        "/interaction/kind": "screen",
+        "/interaction/secret": true
+      }
+    }
+  },
+  {
+    "name": "interaction_temporary_terminal",
+    "description": "A screen card identifies one temporary terminal independent of the prompt rendering.",
+    "source": [
+      "server/internal/proto/interaction.go: Interaction"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "interaction": {
+        "id": "scr_fixture",
+        "machine_id": "m1",
+        "session_id": "s1",
+        "kind": "screen",
+        "created_at": "2026-01-02T03:04:05Z",
+        "expires_at": "2026-01-02T04:04:05Z",
+        "screen": "Continue?",
+        "interactive_terminal_id": "terminal-fixture",
+        "secret": true
+      },
+      "type": "interaction"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interaction/interactive_terminal_id": "terminal-fixture"
+      }
+    }
+  },
+  {
+    "name": "interactions_list",
+    "description": "待处理列表使用与事件相同的交互类型。",
+    "source": [
+      "server/internal/hub/http.go: Hub.routes"
+    ],
+    "derived": true,
+    "decoder": "interactions",
+    "input": {
+      "interactions": [
+        {
+          "id": "ix_question",
+          "machine_id": "m1",
+          "session_id": "s1",
+          "session_title": "示例任务",
+          "cwd": "/home/user/project",
+          "kind": "question",
+          "created_at": "2026-01-02T03:04:05Z",
+          "expires_at": "2026-01-02T04:04:05Z",
+          "tool_name": "AskUserQuestion",
+          "questions": [
+            {
+              "question": "选择示例颜色",
+              "header": "颜色",
+              "multi_select": false,
+              "options": [
+                {
+                  "label": "蓝色",
+                  "description": "示例选项"
+                },
+                {
+                  "label": "绿色"
+                }
+              ]
+            },
+            {
+              "question": "选择检查项",
+              "multi_select": true,
+              "options": [
+                {
+                  "label": "格式"
+                },
+                {
+                  "label": "内容"
+                }
+              ]
+            }
+          ],
+          "resumable": true
+        },
+        {
+          "id": "ix_plan",
+          "machine_id": "m1",
+          "session_id": "s1",
+          "session_title": "示例任务",
+          "cwd": "/home/user/project",
+          "kind": "plan",
+          "created_at": "2026-01-02T03:04:05Z",
+          "expires_at": "2026-01-02T04:04:05Z",
+          "tool_name": "ExitPlanMode",
+          "plan": "## 示例计划\n\n读取文件后汇报结果。"
+        },
+        {
+          "id": "ix_permission",
+          "machine_id": "m1",
+          "session_id": "s1",
+          "session_title": "示例任务",
+          "cwd": "/home/user/project",
+          "kind": "permission",
+          "created_at": "2026-01-02T03:04:05Z",
+          "expires_at": "2026-01-02T04:04:05Z",
+          "tool_name": "Bash",
+          "tool_use_id": "call_permission",
+          "tool_input": {
+            "command": "pwd"
+          },
+          "summary": "查看当前目录"
+        },
+        {
+          "id": "ix_screen",
+          "machine_id": "m1",
+          "session_id": "s1",
+          "session_title": "示例任务",
+          "cwd": "/home/user/project",
+          "kind": "screen",
+          "created_at": "2026-01-02T03:04:05Z",
+          "expires_at": "2026-01-02T04:04:05Z",
+          "screen": "请选择示例操作\n❯ 1. Continue\n  2. Type something.\nEnter to confirm · Esc to cancel",
+          "dialog": {
+            "question": "请选择示例操作",
+            "options": [
+              {
+                "key": "1",
+                "label": "Continue",
+                "keys": [
+                  "1"
+                ]
+              },
+              {
+                "key": "2",
+                "label": "Type something.",
+                "kind": "type_something",
+                "keys": [
+                  "2"
+                ]
+              }
+            ],
+            "rev": "bef3a66e8000"
+          }
+        },
+        {
+          "id": "ix_secret",
+          "machine_id": "m1",
+          "session_id": "s1",
+          "session_title": "示例任务",
+          "cwd": "/home/user/project",
+          "kind": "screen",
+          "created_at": "2026-01-02T03:04:05Z",
+          "expires_at": "2026-01-02T04:04:05Z",
+          "screen": "Password:",
+          "secret": true
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/interactions/0/kind": "question",
+        "/interactions/0/questions/1/multi_select": true,
+        "/interactions/4/secret": true
+      }
+    }
+  },
+  {
+    "name": "interaction_resolved",
+    "description": "已处理事件仅用交互标识撤回卡片。",
+    "source": [
+      "server/internal/hub/hub.go: Hub.resolve"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "id": "ix_question",
+      "type": "interaction_resolved"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/id": "ix_question",
+        "/type": "interaction_resolved"
+      }
+    }
+  },
+  {
+    "name": "interaction_resolved_assistant",
+    "description": "助手代答的问题撤回时带上答案和理由。",
+    "source": [
+      "server/internal/hub/fleet_link.go: EventFleetResolved",
+      "AGENTS/protocol/protocol.md: interaction_resolved"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 1,
+      "answered_by": "assistant",
+      "answers": {
+        "选择检查项": "格式, 内容",
+        "选择示例颜色": "蓝色"
+      },
+      "id": "ix_question",
+      "reason": "示例代码只用蓝色",
+      "type": "interaction_resolved"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/answered_by": "assistant",
+        "/answers/选择检查项": "格式, 内容",
+        "/answers/选择示例颜色": "蓝色",
+        "/id": "ix_question",
+        "/reason": "示例代码只用蓝色",
+        "/type": "interaction_resolved"
+      }
+    }
+  },
+  {
+    "name": "external_decision_references",
+    "description": "A decision list distinguishes its source key, task, external reference and inbox item.",
+    "source": [
+      "server/internal/assistant/decisions/http.go: RegisterRoutes"
+    ],
+    "derived": true,
+    "decoder": "external_decisions",
+    "input": {
+      "decisions": [
+        {
+          "id": "example-decision",
+          "source": "example-source",
+          "dedupe_key": "example-change",
+          "state_hash": "example-revision",
+          "state": "pending",
+          "card": {
+            "title": "Review the example",
+            "actions": [
+              {
+                "id": "review",
+                "label": "Review",
+                "on_pick": "relay_main"
+              }
+            ]
+          },
+          "todo_id": "example-todo",
+          "external_ref": "https://example.com/changes/1",
+          "resume_policy": "auto",
+          "inbox_item_id": "example-inbox",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "id": "example-unlinked",
+          "source": "example-source",
+          "dedupe_key": "example-independent",
+          "state_hash": "example-revision",
+          "state": "pending",
+          "card": {
+            "title": "Review the example",
+            "actions": [
+              {
+                "id": "review",
+                "label": "Review",
+                "on_pick": "relay_main"
+              }
+            ]
+          },
+          "resume_policy": "auto",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:04Z"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/decisions/0/dedupe_key": "example-change",
+        "/decisions/0/external_ref": "https://example.com/changes/1",
+        "/decisions/0/id": "example-decision",
+        "/decisions/0/inbox_item_id": "example-inbox",
+        "/decisions/0/payload": null,
+        "/decisions/0/source": "example-source",
+        "/decisions/0/state_hash": "example-revision",
+        "/decisions/0/todo_id": "example-todo",
+        "/decisions/1/external_ref": null,
+        "/decisions/1/id": "example-unlinked",
+        "/decisions/1/inbox_item_id": null,
+        "/decisions/1/todo_id": null
+      }
+    }
+  }
+]

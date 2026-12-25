@@ -1,0 +1,10 @@
+{
+  "interaction_wait": "Will send automatically when the current operation finishes",
+  "cancel_send": "Cancel send",
+  "waiting": "Not delivered: {reason}. It will be sent automatically.",
+  "failed": "Not delivered: {reason}",
+  "images": "Pictures: {count}",
+  "action_failed": "That did not work: {error}",
+  "held_waiting": "Will send when {computer} is back",
+  "held_failed": "Not sent"
+}

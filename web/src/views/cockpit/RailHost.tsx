@@ -1,0 +1,117 @@
+// The right column: every task, or one of them, and what stands on that. It stands beside the page, floats at its right edge where
+// there is no room for it, and is a page of its own on a phone, always on the ground of the sides. What it shows is the history
+// entry's to say (lib/entry.ts).
+import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { t } from "../../i18n";
+import { getCockpit } from "../../lib/cockpit";
+import { goBack, overlayDepth } from "../../lib/back-close";
+import { useAway } from "../../lib/decision-echo";
+import { address, type Column } from "../../lib/entry";
+import { lazyPage } from "../../lib/lazy-page";
+import type { MissionNeed } from "../../lib/mission";
+import { panelLabel } from "../../lib/page-name";
+import { backTo, leaveColumn } from "../../lib/panel";
+import { registerShortcut } from "../../lib/shortcuts";
+import { cx, Loading } from "../../ui/atoms";
+import { returnFocus, useEscapeClose } from "../../ui/overlay";
+import { CLEAR_OF_EDGE, EmptyHead, PageBar, PHONE_PAGE, type Bar } from "../../ui/PageHead";
+import { RailResize } from "../ColumnResize";
+import { PageBoundary } from "../PageBoundary";
+import { PanelBody, panelName, PanelPage } from "../SidePanel";
+import { ColumnTurn, enter } from "./ColumnTurn";
+import { useMissionPart } from "./mission-context";
+import { leaveRail, MissionRail } from "./MissionRail";
+import { DEPTH, play } from "./motion";
+import type { AgentRef } from "./rail-context";
+import { revealNeed } from "./reveal-need";
+
+const TaskPage = lazyPage(() => import("./TaskBrief").then((m) => m.TaskPage), { routes: ["todos"] });
+const nears = { onPointerEnter: () => void TaskPage.preload().catch(() => {}), onFocus: () => void TaskPage.preload().catch(() => {}) };
+
+/** The key that goes to the open question, and from there to the next one, round and round; it does nothing while none
+ *  waits. It reads the mission here, so that a count that moves draws nothing else. */
+export function NeedShortcut() {
+  const waiting = useRef<readonly MissionNeed[]>([]), away = useAway();
+  waiting.current = useMissionPart((mission) => mission.needs).filter(({ action }) => !away(action));
+  useEffect(() => registerShortcut("next-need", () => {
+    const keys = waiting.current.map((need) => need.key);
+    // the floating column gives way to the question; a dialog and the palette are answered or left first
+    if (!keys.length || document.querySelector("[role=dialog][aria-modal=true]:not([data-rail]), [data-shortcut-layer]")) return false;
+    const open = Math.max(0, keys.indexOf(getCockpit().openNeed ?? ""));
+    const onIt = document.activeElement?.closest("[data-decision-dock]");
+    revealNeed(keys[onIt ? (open + 1) % keys.length : open]);
+  }), []);
+  return null;
+}
+
+/** What the column's own bar says: from a file to what it stands on, from a part to its goal, from a task to the list of all. */
+function useBar({ task, panel }: Column): Bar {
+  const [title, goal] = useMissionPart(({ tasks }) => {
+    const todo = tasks.get(task?.id ?? "")?.todo;
+    return [todo?.title ?? task?.title, todo?.part_of === todo?.id ? undefined : tasks.get(todo?.part_of ?? "")?.todo] as const;
+  });
+  const all = t("cockpit.palette_tasks");
+  if (panel) return { name: panelLabel(panel), under: task ? title || t("assistant-tasks.task_fallback") : all, back: () => backTo({ task }) };
+  if (!task) return { name: all };
+  return { name: title ?? "", under: goal?.title ?? all, back: () => backTo({ task: goal ? { id: goal.id, title: goal.title } : null }) };
+}
+
+interface RailProps { column: Column; agent?: AgentRef }
+
+/** One page of the column. `bar`: a phone's, which leads where the history does. `hidden`: it is there, out of sight. */
+export function ColumnPage({ column, agent, bar, hidden }: RailProps & { bar?: Bar | null; hidden?: boolean }) {
+  const own = useBar(column), { task, panel, over = 0, at } = column, page = panel ? panelName(panel) : task?.id ?? "list";
+  const body = (
+    <PageBoundary bar page={page}>
+      <Suspense fallback={<><EmptyHead /><div className="flex flex-1 items-center justify-center"><Loading /></div></>}>
+        {panel ? <PanelBody panel={panel} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
+      </Suspense>
+    </PageBoundary>
+  );
+  return (
+    <PageBar.Provider value={bar ?? own}>
+      <ColumnTurn page={page} depth={over} at={at} beside={bar ? null : address()}>{panel ? <PanelPage hidden={hidden}>{body}</PanelPage> : body}</ColumnTurn>
+    </PageBar.Provider>
+  );
+}
+
+/** Beside the page, as wide as its left edge was dragged and no wider than leaves the page its least (lib/layout.ts). */
+export function StandingRail({ column, agent }: RailProps) {
+  const id = useId();
+  return <div {...nears} id={id} data-rail="standing" data-task={column.task?.id} onKeyDown={leaveRail} className="relative flex w-[var(--column-w,372px)] min-w-75 flex-col border-l border-line bg-canvas">
+    <ColumnPage column={column} agent={agent} />
+    <RailResize column={id} />
+  </div>;
+}
+
+/** Over the page for now: at its right edge, or on a phone all of the screen (`bar`: its), where the page under it takes no input.
+ *  It takes the keyboard with it and gives it back. Esc is the way the history goes. */
+export function FloatingRail({ column, agent, bar }: RailProps & { bar: Bar | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [opener] = useState(() => document.activeElement);
+  const { panel } = column, phone = bar !== null;
+  useEscapeClose(!panel, () => goBack(1 + overlayDepth()));
+  useEffect(() => {
+    const el = box.current!;
+    enter(el.querySelector<HTMLElement>("[data-column-page]") ?? el);
+    return () => returnFocus(el, opener, () => document.querySelector<HTMLElement>("[data-strip-message]")?.focus({ preventScroll: true }));
+  }, [opener]);
+  useEffect(() => {
+    if (phone) return;
+    play(box.current, [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, offset: .4 }, { opacity: 1, transform: "none" }], DEPTH);
+    const down = (e: PointerEvent) => {
+      const at = e.target as Element;
+      // a dialog or a menu opened from it stands over it: a press there leaves it where it is
+      if (!box.current?.contains(at) && !at.closest("[data-rail-toggle], [role=dialog], [role=menu]")) leaveColumn();
+    };
+    document.addEventListener("pointerdown", down);
+    return () => document.removeEventListener("pointerdown", down);
+  }, [phone]);
+  return (
+    <div {...nears} ref={box} data-rail={phone ? "page" : "floating"} data-task={column.task?.id} role="dialog" aria-modal={phone || undefined} aria-label={panel ? panelLabel(panel) : t("cockpit.rail")} tabIndex={-1}
+      className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task) && CLEAR_OF_EDGE)
+        : cx("absolute top-14 right-3 bottom-3 z-20 flex max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] bg-canvas shadow-sheet outline-none", panel ? "w-130" : "w-93")}>
+      <ColumnPage column={column} agent={agent} bar={bar} />
+    </div>
+  );
+}

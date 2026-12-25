@@ -1,0 +1,828 @@
+package assistant
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
+	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// The assistant's tools on Persona's todos (#1683): list, read,
+// create personal items and concerns, edit metadata or supervised scope, and manage state. A task starts through
+// task_plan and closes through task_review while supervised. A health conversation confirms outbound changes.
+
+// The tools' descriptions and arguments are in prompts/mcp/todo (todo_list … todo_update; tools.go lists them).
+
+func (s *Service) toolTodo(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return "", fmt.Errorf("the todos can't be read now (%v): try again later", err)
+	}
+	switch name {
+	case "todo_list":
+		return s.listToolTodos(ctx, args, self)
+	case "todo_get":
+		return s.toolTodoGet(ctx, machine, self, args)
+	case "todo_create":
+		return s.toolTodoCreate(ctx, machine, self, args)
+	case "todo_update":
+		return s.toolTodoUpdate(ctx, machine, self, args)
+	}
+	return "", fmt.Errorf("unknown tool %s", name)
+}
+
+// ---- reading ----
+
+func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self string) (string, error) {
+	loc := s.location(ctx)
+	a, err := todoread.DecodeList(args, time.Now(), loc)
+	if err != nil {
+		return "", err
+	}
+	project := ""
+	if p := strings.TrimSpace(a.Project); p != "" {
+		slug, err := s.todoProject(ctx, p)
+		if err != nil {
+			return "", err
+		}
+		project = slug
+	}
+	for i, p := range a.Exclude {
+		if a.Exclude[i], err = s.todoProject(ctx, p); err != nil {
+			return "", err
+		}
+	}
+
+	var list []Todo
+	todoRead := s.todos.Read()
+	for _, t := range todoRead.Entries() {
+		if a.MatchesMetadata(t.Project, project, t.DoneAt != nil, t.PinnedAt != nil, t.IsConcern()) {
+			list = append(list, copyTodoLocked(t))
+		}
+	}
+	todoRead.Close()
+	if a.Query != "" {
+		list = slices.DeleteFunc(list, func(t Todo) bool { return !strings.Contains(strings.ToLower(t.Title+"\n"+t.Notes), a.Query) })
+	}
+	// Only the returned page needs formatting unless visible agents determine membership.
+	visible := func(t Todo) Todo { return s.visibleTodoReferences(formatTodo(t)) }
+	if a.WithAgents != nil {
+		for i := range list {
+			list[i] = visible(list[i])
+		}
+		list = slices.DeleteFunc(list, func(t Todo) bool { return *a.WithAgents != todoHasAgents(t) })
+	}
+	views := s.openTodoViews(ctx, list)
+	facts := s.todoListFactsWithViews(ctx, list, views)
+	children := map[string][]Todo{}
+	if a.Sort == todoread.SortDefault {
+		match := map[string]bool{}
+		for _, t := range list {
+			match[t.ID] = true
+		}
+		if a.Query == "" && a.HasRepos == nil && a.NeedsOwner == nil && a.From.IsZero() && a.To.IsZero() {
+			list = slices.DeleteFunc(list, func(t Todo) bool {
+				if !match[t.PartOf] {
+					return false
+				}
+				if next := views[t.ID].NextActor; next == assistantwire.TodoNextActorMain || next == assistantwire.TodoNextActorOwner {
+					children[t.PartOf] = append(children[t.PartOf], t)
+				}
+				return true
+			})
+		}
+	}
+	page, total := todoread.Select(a, list, func(t Todo) todoread.Facts { return facts[t.ID] })
+	return todoread.RenderPage(a, page, total, loc, func(t Todo) string {
+		if a.WithAgents == nil {
+			t = visible(t)
+		}
+		line := todoread.ListLine(s.todoLineData(t), facts[t.ID], loc, toolTimeLayout) + s.taskLinksText(t, views[t.ID])
+		subs := children[t.ID]
+		slices.SortFunc(subs, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+		for _, sub := range subs {
+			line += "\n  - " + s.todoLine(sub, loc) + s.taskLinksText(sub, views[sub.ID])
+		}
+		return line
+	}, func(t Todo) string { return t.Notes })
+}
+
+// todoListFacts are what todo_list filters on and adds to each line: dates, stage, PR and delivery, the linked
+// repositories, and why the owner is needed (pending queue decisions, cards waiting on them, a decision asked on the
+// to-do, an open supervisor question, finished work held for them, or a to-do of their own).
+func (s *Service) todoListFacts(ctx context.Context, list []Todo) map[string]todoread.Facts {
+	return s.todoListFactsWithViews(ctx, list, s.openTodoViews(ctx, list))
+}
+
+func (s *Service) todoListFactsWithViews(ctx context.Context, list []Todo, views map[string]assistantwire.TodoSummary) map[string]todoread.Facts {
+	ids := make([]string, len(list))
+	for i, t := range list {
+		ids[i] = t.ID
+	}
+	repos, queued, cards := s.loadOpenTodoRepositories(ctx, ids), s.decisions.PendingTodos(ctx), s.ownerCards()
+	out := make(map[string]todoread.Facts, len(list))
+	for _, t := range list {
+		f := todoread.Facts{Created: t.CreatedAt, Updated: t.UpdatedAt, Done: t.DoneAt, Pinned: t.PinnedAt, Repos: len(repos[t.ID]),
+			Stage: t.Stage, PR: todoread.PR{URL: t.PRURL}, MorePRs: len(t.OtherPRs)}
+		if p := t.PRStatus; p != nil {
+			f.PR = todoread.PR{URL: cmp.Or(t.PRURL, p.URL), State: p.State, Review: p.Review, Checks: p.Checks, Draft: p.Draft, Conflicts: p.Conflicts}
+		}
+		d := currentDelivery(t)
+		if d != nil {
+			f.Delivery, f.Gate = d.State, d.Gate
+		}
+		ask, asked := s.askCopy(t.ID)
+		esc, _ := openTodoEscalation(t)
+		v := views[t.ID]
+		personal := !todoHasWork(t) && !t.IsConcern()
+		actor := v.NextActor
+		if personal && (v.Section == assistantwire.TodoListSectionSomeday ||
+			v.Section == assistantwire.TodoListSectionTodo && v.Reason == assistantwire.TodoReasonRest) {
+			// A memo still belongs to the owner, but only its due reminder asks for attention.
+			actor = ""
+		}
+		f.Needs = todoread.NeedsOwner(todoread.NeedsFacts{Done: t.DoneAt != nil, Actor: actor, Why: v.Reason, Decisions: queued[t.ID], Cards: cards[t.ID],
+			Ask: asked && outsideDecisionOpen(&ask, t), Question: esc != nil, Held: d.Held() && d.Unblock == unblockUser,
+			Personal: personal && v.Reason == assistantwire.TodoReasonRest && v.Section == assistantwire.TodoListSectionNeedsYou && v.Steps == nil})
+		out[t.ID] = f
+	}
+	return out
+}
+
+// openTodoViews are the views of list's open to-dos (with the steps and parents they read), by id: whose move each is,
+// as the owner's Needs you reads it. None when they cannot be read.
+func (s *Service) openTodoViews(ctx context.Context, list []Todo, each ...func(projection.Facts)) map[string]assistantwire.TodoSummary {
+	heads, out := map[string]bool{}, map[string]assistantwire.TodoSummary{}
+	for _, t := range list {
+		heads[t.ID] = true
+	}
+	todoRead := s.todos.Read()
+	ids := todosAround(todoRead, heads)
+	todoRead.Close()
+	if len(ids) == 0 {
+		return out // nil ids would read every to-do
+	}
+	if p, err := s.todoViewsOf(ctx, ids, s.todoViewNow()); err == nil {
+		for i, f := range p.facts {
+			out[f.ID] = p.views[i]
+			for _, fn := range each {
+				fn(f)
+			}
+		}
+	}
+	return out
+}
+
+// ownerCards counts, by to-do, the cards waiting on the owner: those rung to them after routing, and those of a
+// to-do's agent that no supervisor holds.
+func (s *Service) ownerCards() map[string]int {
+	out, bySession := map[string]int{}, map[[2]string]int{}
+	s.fleet.mu.Lock()
+	for _, p := range s.fleet.interactions {
+		switch {
+		case p.claimed:
+		case p.route != nil && p.told:
+			out[p.route.todo]++
+		case p.route == nil:
+			bySession[[2]string{p.ix.MachineID, p.ix.SessionID}]++
+		}
+	}
+	s.fleet.mu.Unlock()
+	todoRead := s.todos.Read()
+	for k, n := range bySession {
+		if id := todoRead.ActiveOwner(k); id != "" {
+			out[id] += n
+		}
+	}
+	todoRead.Close()
+	return out
+}
+
+func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+	result, err := s.toolTodoGetResult(ctx, machine, self, args, true)
+	return result.Content[0].Text, err
+}
+
+func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, args json.RawMessage, recordRead bool) (proto.ToolResult, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return proto.TextResult("", false), err
+	}
+	t, err := s.toolTodoArg(args)
+	if err != nil {
+		return proto.TextResult("", false), err
+	}
+	var cursor related.Cursor
+	if err := json.Unmarshal(args, &cursor); err != nil {
+		return proto.TextResult("", false), err
+	}
+	loc := s.location(ctx)
+	view, err := s.todoGetSnapshot(ctx, machine, self, t, loc)
+	if err != nil {
+		return proto.TextResult("", false), err
+	}
+	reviewer, sessionKey := supervision.SpecReader(supervisorOf(t), leaderRef(s.canonical(machine), self), self), ""
+	if self != "" {
+		sessionKey = s.canonical(machine) + "\x00" + self
+	}
+	forceFull := t.Supervision != nil && t.Supervision.Supervisor == reviewer && t.Supervision.Control.SpecNews(t.Supervision.SpecRev, t.Supervision.SeenSpecRev)
+	marks, _ := s.store().(todoread.ReadStore)
+	view.NotesMode = s.todoReads.Mode(ctx, marks, todoread.NotesRead{Session: sessionKey, TodoID: t.ID, SpecRev: view.SpecRevision, Notes: t.Notes, Include: cursor.IncludeNotes, ForceFull: forceFull})
+	view.FullEvidence, view.AllDecisions = cursor.IncludeEvidence, cursor.IncludeNotes
+	if forceFull {
+		cursor.Brief = false
+		cursor.Criterion = nil
+		cursor.ReportCursor = ""
+	}
+	if n := cursor.Criterion; n != nil && (*n < 1 || *n > len(view.Criteria)) {
+		return proto.TextResult("", false), fmt.Errorf("criterion must be 1..%d", len(view.Criteria))
+	}
+	view.Brief, view.Criterion = cursor.Brief, cursor.Criterion
+	scope := s.readViews.Bind(ctx, sessionKey, "todo", t.ID, supervisorOf(t), recordRead, view.SpecRevision, s.isMain(ctx, self), s.isLeaderSession(machine, self))
+	opts := related.ResultOptions{Scope: scope, Force: forceFull, FullEvidence: cursor.IncludeEvidence}
+	latest, err := s.feedByRef(ctx, t.ID, []string{feedReport}, 1)
+	if err != nil {
+		return proto.TextResult("", false), err
+	}
+	opts.ReportHead = scope.Sign("latest", latest)
+	if cursor.IncludeReports || cursor.ReportCursor != "" {
+		view.Reports, opts.NextReport, err = todoread.ReportsPage(ctx, s.store(), func(n int) ([]db.FeedRow, error) { return s.feedByRef(ctx, t.ID, []string{feedReport}, n) }, t.ID, feedReport, cursor.ReportCursor, scope)
+		if err != nil {
+			return proto.TextResult("", false), err
+		}
+	}
+	ids, total := s.relatedTodoReadIDs(t, cursor.History)
+	var evidence []assistantwire.CriterionEvidenceView
+	opts.TotalReachable = total
+	if cursor.Brief && !cursor.History {
+		ids = nil
+	}
+	if cursor.Brief && !cursor.IncludeNotes {
+		view.Agents = nil
+		view.Decisions = nil
+		view.CanonicalRepository = false
+	}
+	closed := t.ClosedForGood()
+	if t.Supervision != nil && len(t.Supervision.CriterionEvidence) > 0 && (!closed || cursor.IncludeNotes || cursor.IncludeEvidence || !s.isMain(ctx, self)) {
+		evidence = criteria.ReadEvidence(t.Supervision.CriterionEvidence, time.Now(), s.independentVerifier(t))
+		opts.CriterionIDs = t.Supervision.DoneWhen
+		if n := cursor.Criterion; n != nil {
+			evidence = slices.DeleteFunc(evidence, func(e assistantwire.CriterionEvidenceView) bool {
+				return e.CriterionID != view.Criteria[*n-1].Criterion
+			})
+		}
+		opts.InlineProofs = todoread.InlineCriterionProofs(view.Criteria)
+	}
+	result, unchanged := cursor.ResultWithOptions(view, s.relatedTodoSummaries(ctx, ids, cursor.History), evidence, opts, func() string { return view.Render(loc) })
+	if !unchanged && view.NotesMode == todoread.NotesFull {
+		s.todoReads.Record(ctx, marks, sessionKey, t.ID, view.SpecRevision, t.Notes, time.Now())
+	}
+	if self == "" || !recordRead {
+		return result, nil
+	}
+	return result, s.rememberSpecRead(ctx, t, reviewer)
+}
+
+func (s *Service) relatedTodoReadIDs(t Todo, history bool) ([]string, int) {
+	ids := s.relatedTodoIDs(t.ID)
+	if history {
+		return ids, len(ids)
+	}
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	return related.Compact(t.RelatedIDs, ids, func(id string) bool {
+		peer := todoRead.Item(id)
+		return peer != nil && peer.DoneAt == nil
+	}), len(ids)
+}
+
+func (s *Service) relatedTodoSummaries(ctx context.Context, ids []string, history bool) []related.Summary {
+	titleCap := 80
+	if history {
+		titleCap = 160
+	}
+	var out []related.Summary
+	for _, peer := range ids {
+		t, ok := s.todoNow(peer)
+		if !ok {
+			continue
+		}
+		r := related.Summary{TodoID: t.ID, Title: clip(oneLine(t.Title), titleCap), Status: "open"}
+		if history {
+			r.Stage = t.Stage
+		}
+		switch {
+		case t.Cancelled():
+			r.Status = "cancelled"
+		case t.FailedStart():
+			r.Status = "start_failed"
+		case t.DoneAt != nil:
+			r.Status = "done"
+		case t.Supervision != nil && t.Supervision.State != "":
+			r.Status = t.Supervision.State
+		}
+		for _, a := range s.visibleTodoReferences(t).Agents {
+			if a.SessionID == "" || a.DismissedAt != nil || s.isWorkMachine(a.MachineID) || !history && !a.Active() {
+				continue
+			}
+			ref := related.Session{MachineID: a.MachineID, SessionID: a.SessionID}
+			if a.Source == sourceLeader && (r.Supervisor == nil || a.Active()) {
+				r.Supervisor = &ref
+			} else if a.Source != sourceLeader {
+				r.Workers = append(r.Workers, ref)
+				if c, ok := s.session(ctx, a.MachineID, a.SessionID); ok && c.Status == proto.StatusWorking && r.Status == "open" {
+					r.Status = "working"
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t Todo, loc *time.Location) (todoread.Snapshot, error) {
+	t = s.visibleTodoReferences(t)
+	_, canonical := s.store().(todoRepositoryStore)
+	view := todoread.Snapshot{Zone: loc.String(), Layout: toolTimeLayout, Overview: todoread.Overview{Line: todoread.Line(s.todoLineData(t), loc, toolTimeLayout) + s.taskLinksText(t, s.openTodoViews(ctx, []Todo{t})[t.ID]), Title: t.Title, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, DoneAt: t.DoneAt,
+		DoneBy: t.DoneBy, DoneReason: t.DoneReason, StartError: t.StartError, RemindAt: t.RemindAt, RemindedAt: t.RemindedAt,
+		Concern: t.IsConcern(), StartFailedAt: t.StartFailedAt, Origin: t.Origin, PlanID: t.PlanID,
+		CanonicalRepository: canonical, Stage: t.Stage, PRURL: t.PRURL, Notes: t.Notes, Managed: t.Supervision != nil}}
+	if t.Supervision != nil {
+		view.Criteria, view.SpecRevision, view.Phase = t.Supervision.Criteria, t.Supervision.SpecRev, t.Supervision.ControlPhaseFor(t)
+		if t.AwaitingMain() {
+			view.Phase = sigMainCloseout
+		}
+	}
+	if t.Responsible != nil {
+		view.Responsible = fmt.Sprintf("responsible: %s %q", t.Responsible.Kind, clip(oneLine(t.Responsible.Name), 120))
+		if hints := responsible.Hints(t.Responsible); hints != "" {
+			view.Responsible += " (" + hints + ")"
+		}
+	}
+	root := s.escalationTask(ctx, t)
+	if e, from := openTodoEscalation(root); e != nil && (from == leaderRef(s.canonical(machine), self) || (s.isMain(ctx, self) || s.ownsTodo(ctx, self, root, false)) && s.conversationAbove(ctx, root) == self) {
+		view.Escalation = e.ToolLine(root.ID, from)
+	}
+	if ask, open := s.askCopy(t.ID); open && outsideDecisionOpen(&ask, t) {
+		view.DecisionID = projection.DecisionAskID(ask.AskedAt)
+	}
+	for _, ag := range t.Agents {
+		state := "no longer works on it"
+		if ag.ReleasedAt == nil {
+			state = "works on it"
+			if c, ok := s.session(ctx, ag.MachineID, ag.SessionID); ok && c.Status != "" {
+				state += ", " + string(c.Status)
+			}
+		}
+		view.Agents = append(view.Agents, todoread.AgentReading{Machine: ag.MachineID, Session: ag.SessionID, Title: clip(oneLine(memberTitle(t, ag.SessionID)), 80), State: state})
+	}
+	if st := s.todoDB(); st != nil {
+		if ds, err := st.ListTodoDecisions(ctx, t.ID, false); err == nil {
+			for _, d := range ds {
+				_, earlierOutcome := earlierOutcomeSummary(t, d)
+				at, _ := completionOfDecision(d)
+				_, prior := earlierPhase(t, d)
+				view.Decisions = append(view.Decisions, todoread.DecisionReading{Row: d, EarlierOutcome: earlierOutcome, Prior: prior, At: at})
+			}
+		}
+	}
+	if canonical {
+		var err error
+		view.Repositories, err = s.readTodoRepositoriesForTool(ctx, machine, self, t.ID)
+		if err != nil {
+			return view, err
+		}
+	}
+	return view, nil
+}
+
+// ---- writing ----
+
+var errRelatedMain = errors.New("only the main conversation can change related_to")
+
+func (s *Service) toolRelated(ctx context.Context, self, id string, raw json.RawMessage) (*[]string, error) {
+	ids, err := related.Decode(raw)
+	if ids == nil || err != nil {
+		return ids, err
+	}
+	if !s.isMain(ctx, self) {
+		return nil, errRelatedMain
+	}
+	resolved, err := s.resolveRelated(id, *ids, nil)
+	return &resolved, err
+}
+
+func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+	fields, err := toolFields("todo_create", args)
+	if err != nil {
+		return "", err
+	}
+	if fields["part_of"] != nil || fields["after"] != nil {
+		return "", errors.New("todo_create records personal items or concerns. Plan pieces and dependencies with task_plan and part_of or after")
+	}
+	var a struct {
+		Title   string `json:"title"`
+		Notes   string `json:"notes"`
+		Remind  string `json:"remind"`
+		Project string `json:"project"`
+		Kind    string `json:"kind"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "", fmt.Errorf("arguments: %w", err)
+	}
+	title := strings.TrimSpace(a.Title)
+	if title == "" {
+		return "", errors.New("title is required")
+	}
+	kind, err := todoKind(a.Kind)
+	if err != nil {
+		return "", err
+	}
+	if kind == db.KindConcern && !s.isMain(ctx, self) {
+		return "", errConcernMain
+	}
+	now, loc := time.Now(), s.location(ctx)
+	var plan db.TodoEdit
+	if plan.RelatedTo, err = s.toolRelated(ctx, self, "", fields["related_to"]); err != nil {
+		return "", err
+	}
+	if err := todoread.SetRemind(&plan, a.Remind, now, loc, toolTimeLayout, parseWhen); err != nil {
+		return "", err
+	}
+	if err := s.setTodoProject(ctx, &a.Project, &plan); err != nil {
+		return "", err
+	}
+	if t, ok := s.openTodoLike(title, kind, plan); ok {
+		return "Already there, not created again: " + s.todoLine(t, loc), nil
+	}
+	if kind == db.KindConcern {
+		t, err := s.createConcern(ctx, title, strings.TrimSpace(a.Notes), plan)
+		if err != nil {
+			return "", fmt.Errorf("the concern could not be saved, nothing changed: %w", err)
+		}
+		return "Concern recorded (it stays open until you report its outcome with todo_update state done and a report): " + s.todoLine(t, loc), nil
+	}
+	if ok, err := s.confirmOutbound(ctx, machine, self, "todo_create", "", title, args); err != nil || !ok {
+		return todoNotAllowed(err)
+	}
+	t, err := s.createPlainTodo(ctx, title, strings.TrimSpace(a.Notes), plan)
+	if err != nil {
+		return "", fmt.Errorf("the to-do could not be saved, nothing changed: %w", err)
+	}
+	return "Created: " + s.todoLine(t, loc), nil
+}
+
+// toolTodoUpdate is todo_update: with state it changes the to-do's state alone (done, open or deleted; done with a report
+// closes a concern), else it edits metadata and supervised scope.
+func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+	fields, err := toolFields("todo_update", args)
+	if err != nil {
+		return "", err
+	}
+	_, report := fields["report"]
+	if _, given := fields["state"]; given {
+		return s.toolTodoState(ctx, machine, self, fields, args, report)
+	}
+	if report {
+		return "", errors.New("todo_update: report goes with state done, for a concern")
+	}
+	t, err := s.toolTodoArg(args)
+	if err != nil {
+		return "", err
+	}
+	return s.editToolTodo(ctx, machine, self, t, fields, args)
+}
+
+func (s *Service) editToolTodo(ctx context.Context, machine, self string, t Todo, fields map[string]json.RawMessage, args json.RawMessage) (_ string, err error) {
+	now, loc := time.Now(), s.location(ctx)
+	defer func() { // its own edit is no news to the reader that made it: its next todo_get folds the notes it has
+		if out, ok := s.todoNow(t.ID); ok && err == nil && self != "" {
+			marks, _ := s.store().(todoread.ReadStore)
+			wrote := fields["notes"] != nil && strings.TrimSpace(fieldString(fields, "notes")) == strings.TrimSpace(out.Notes) // saved, not declined
+			s.todoReads.Refresh(ctx, marks, s.canonical(machine)+"\x00"+self, t.ID, t.Notes, out.Supervision.SpecRevision(), out.Notes, wrote, now)
+		}
+	}()
+	ctx = supervision.WithSpecEditor(ctx, supervision.SpecReader(supervisorOf(t), leaderRef(s.canonical(machine), self), self)) // no news to itself
+	var e db.TodoEdit
+	for _, f := range []struct {
+		name string
+		raw  json.RawMessage
+		set  func(string) error
+	}{
+		{"title", fields["title"], func(v string) error {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return errors.New("title can't be empty")
+			}
+			e.Title = &v
+			return nil
+		}},
+		{"notes", fields["notes"], func(v string) error { v = strings.TrimSpace(v); e.Notes = &v; return nil }},
+		{"remind", fields["remind"], func(v string) error {
+			e.SetRemind = true
+			return todoread.SetRemind(&e, v, now, loc, toolTimeLayout, parseWhen)
+		}},
+		{"project", fields["project"], func(v string) error { return s.setTodoProject(ctx, &v, &e) }},
+	} {
+		v, set, err := todoread.OptionalText(f.raw, f.name)
+		if err == nil && set {
+			err = f.set(v)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	pieces, err := pieceArgs(fields["part_of"], fields["after"])
+	if err != nil {
+		return "", err
+	}
+	if pieces.set() && t.IsConcern() {
+		return "", errors.New("a concern is no piece of a request: leave part_of and after out")
+	}
+	links, err := s.checkPieces(ctx, t.ID, pieces)
+	if err != nil {
+		return "", err
+	}
+	e.PartOf, e.After = links.PartOf, links.After
+	if e.RelatedTo, err = s.toolRelated(ctx, self, t.ID, fields["related_to"]); err != nil {
+		return "", err
+	}
+	otherEdit := e.RelatedTo != nil || e.SetRemind || e.Project != nil || !pieces.empty()
+	changed := otherEdit || e.Title != nil || e.Notes != nil
+	scope, err := s.todoScopeChange(ctx, self, t, fields)
+	if err != nil {
+		return "", err
+	}
+	if !changed && scope == nil {
+		return "", errors.New("nothing to change: give metadata, related_to, done_when or checks")
+	}
+	if changed {
+		if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
+			return todoNotAllowed(err)
+		}
+	}
+	var result string
+	if scope != nil {
+		scope.Title, scope.Notes = e.Title, e.Notes
+		var savedSpec bool
+		result, savedSpec, err = s.scopeTask(ctx, t, *scope)
+		if err != nil {
+			return "", err
+		}
+		if savedSpec {
+			if !otherEdit {
+				out, ok := s.todoNow(t.ID)
+				if !ok {
+					return result, nil // it was deleted after its specification was saved
+				}
+				return result + "\nUpdated: " + s.todoLine(out, loc), nil
+			}
+			e.Title, e.Notes = nil, nil
+		}
+	}
+	if !changed {
+		return result, nil
+	}
+	if result != "" {
+		result += "\n"
+	}
+	out, err := s.editTodo(ctx, t.ID, e)
+	if err != nil {
+		return "", fmt.Errorf("%sthe metadata could not be saved: %w", result, err)
+	}
+	if e.Notes != nil && out.Notes != t.Notes {
+		s.mainAdvancedTask(ctx, self, t, now)
+	}
+	return result + "Updated: " + s.todoLine(out, loc), nil
+}
+
+// todoScopeChange decodes the scope fields and preserves the scope authority of each caller.
+func (s *Service) todoScopeChange(ctx context.Context, self string, t Todo, fields map[string]json.RawMessage) (*scopeChange, error) {
+	done, checks, why := fields["done_when"], fields["checks"], fieldString(fields, "why")
+	if fields["effects"] != nil && done == nil {
+		return nil, errors.New("todo_update: effects goes with done_when")
+	}
+	if done == nil && checks == nil {
+		if _, given := fields["why"]; given {
+			return nil, errors.New("todo_update: why goes with done_when or checks")
+		}
+		return nil, nil
+	}
+	if why = strings.TrimSpace(why); why == "" || strings.ContainsAny(why, "\r\n") {
+		return nil, errors.New("todo_update: changing done_when or checks requires why in one sentence")
+	}
+	if t.Supervision == nil || t.Origin == "" {
+		return nil, fmt.Errorf("%s has no supervised task to update", t.ID)
+	}
+	c := &scopeChange{By: self, Why: why, SpecEdit: true}
+	if cmp.Or(t.Supervision.Supervisor, t.Origin) != self && t.Supervision.Above != self && !s.isMain(ctx, self) {
+		return nil, fmt.Errorf("task %s is supervised by another conversation: only its supervisor changes its scope", t.ID)
+	}
+	if done != nil {
+		if err := json.Unmarshal(done, &c.DoneWhen); err != nil || len(c.DoneWhen) < 1 || len(c.DoneWhen) > criteria.MostCount {
+			return nil, fmt.Errorf("done_when: give the whole list of 1 to %d criteria", criteria.MostCount)
+		}
+	}
+	if raw := fields["effects"]; raw != nil {
+		var effects []string
+		if err := json.Unmarshal(raw, &effects); err != nil || slices.ContainsFunc(effects, func(a string) bool { return !effectgate.IsEffect(a) }) {
+			return nil, errors.New("todo_update: effects lists merge, push, deploy-test, deploy-production, send, delete or spend")
+		}
+		c.Effects = append([]string{}, slices.Compact(slices.Sorted(slices.Values(effects)))...) // [] is said, unlike nil
+	}
+	if checks != nil {
+		if err := json.Unmarshal(checks, &c.Checks); err != nil || c.Checks == nil {
+			return nil, errors.New("checks must be an array of check objects")
+		}
+	}
+	return c, nil
+}
+
+// toolTodoState is todo_update with state: done, open or deleted, alone in its call; done with a report is a
+// concern's report, which closes it (concerns.go).
+func (s *Service) toolTodoState(ctx context.Context, machine, self string, fields map[string]json.RawMessage, args json.RawMessage, report bool) (string, error) {
+	state := fieldString(fields, "state")
+	if state != "done" && state != "open" && state != "deleted" {
+		return "", errors.New("todo_update: state must be done, open or deleted")
+	}
+	for k := range fields {
+		if k != "id" && k != "state" && k != "report" {
+			return "", fmt.Errorf("todo_update: a state change goes alone; change %s in another call", k)
+		}
+	}
+	if report && state != "done" {
+		return "", errors.New("todo_update: report goes with state done, for a concern")
+	}
+	switch {
+	case report:
+		return s.toolConcernReport(ctx, machine, self, args) // concerns.go
+	case state == "deleted":
+		return s.toolTodoDelete(ctx, machine, self, args)
+	}
+	return s.toolTodoDone(ctx, machine, self, state == "done", args)
+}
+
+func (s *Service) toolTodoDone(ctx context.Context, machine, self string, complete bool, args json.RawMessage) (string, error) {
+	t, err := s.toolTodoArg(args)
+	if err != nil {
+		return "", err
+	}
+	loc := s.location(ctx)
+	if complete == (t.DoneAt != nil) {
+		return "Nothing to do, it already is: " + s.todoLine(t, loc), nil
+	}
+	if complete && t.IsConcern() {
+		return "", concernOpen(t.ID)
+	}
+	var guard func(Todo) error
+	if complete {
+		guard = todoToolCompletion
+		if err := guard(t); err != nil {
+			return "", err
+		}
+	}
+	if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
+		return todoNotAllowed(err)
+	}
+	out, err := s.editTodoGuarded(ctx, t.ID, db.TodoEdit{Done: &complete}, guard)
+	if err != nil {
+		return "", fmt.Errorf("the change could not be saved, nothing changed: %w", err)
+	}
+	if complete {
+		return "Completed: " + s.todoLine(out, loc), nil
+	}
+	return "Reopened: " + s.todoLine(out, loc), nil
+}
+
+func todoToolCompletion(t Todo) error {
+	if t.NeedsAcceptance() {
+		return fmt.Errorf("task %s is under supervision: use task_review to accept with proof per criterion, or close with outcome \"cannot\" or \"unwanted\"", t.ID)
+	}
+	return nil
+}
+
+func (s *Service) toolTodoDelete(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
+	t, err := s.toolTodoArg(args)
+	if err != nil {
+		return "", err
+	}
+	if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
+		return todoNotAllowed(err)
+	}
+	if err := s.deleteTodo(ctx, t.ID); err != nil {
+		if errors.Is(err, db.ErrTodoNotFound) {
+			return "It was already gone.", nil
+		}
+		return "", fmt.Errorf("the to-do could not be deleted, nothing changed: %w", err)
+	}
+	return fmt.Sprintf("Deleted %s %q.", t.ID, t.Title), nil
+}
+
+// todoNotAllowed is what a health conversation is told when the user did not let a change out of the space.
+func todoNotAllowed(err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	return "The user did not allow it on the phone: nothing changed.", nil
+}
+
+// ---- helpers ----
+
+// toolTodoArg is the todo the arguments' id names.
+func (s *Service) toolTodoArg(args json.RawMessage) (Todo, error) {
+	var a struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return Todo{}, fmt.Errorf("arguments: %w", err)
+	}
+	t, ok := s.todoNow(strings.TrimSpace(a.ID))
+	if !ok {
+		return Todo{}, fmt.Errorf("no to-do %q: todo_list has their ids", a.ID)
+	}
+	return formatTodo(t), nil
+}
+
+// openTodoLike is an open todo with this title, kind and plan's project: a create retried (or a list of to-dos handed
+// in twice) is not made twice.
+func (s *Service) openTodoLike(title, kind string, plan db.TodoEdit) (Todo, bool) {
+	project := ""
+	if plan.Project != nil {
+		project = *plan.Project
+	}
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	for _, t := range todoRead.Entries() {
+		if t.DoneAt != nil || t.Kind != kind || strings.TrimSpace(t.Title) != title || t.Project != project {
+			continue
+		}
+		if kind != db.KindConcern && (t.PartOf != "" || todoHasWork(*t)) {
+			continue
+		}
+		return formatTodo(copyTodoLocked(t)), true
+	}
+	return Todo{}, false
+}
+
+// todoHasAgents: agents work or worked on t (the ones the user dismissed do not count).
+func todoHasAgents(t Todo) bool {
+	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.DismissedAt == nil })
+}
+
+// todoHasWork: t is a task or agents work on it, so completing it closes them (tasks_close.go).
+func todoHasWork(t Todo) bool {
+	return t.Origin != "" || t.Supervision != nil || todoHasAgents(t)
+}
+
+// toolTimeLayout is how the tools write a moment for the model: the year and the weekday, so neither is guessed.
+const toolTimeLayout = "2006-01-02 Mon 15:04"
+
+// todoLine is one todo for the model: id, title, state, project, pieces, reminder, live workers, a stall, and who is
+// responsible.
+func (s *Service) todoLine(t Todo, loc *time.Location) string {
+	return todoread.Line(s.todoLineData(t), loc, toolTimeLayout)
+}
+
+func (s *Service) todoLineData(t Todo) todoread.LineData {
+	var kind, name string
+	if t.Responsible != nil {
+		kind, name = t.Responsible.Kind, t.Responsible.Name
+	}
+	live, known := s.supervise.stalls.Live(t.ID) // as the supervision watch found its workers, not its bindings
+	return todoread.LineData{ID: t.ID, Title: t.Title, Failed: t.StartError != "", Done: t.DoneAt != nil,
+		Concern: t.IsConcern(), Task: t.Origin != "" || t.Supervision != nil, Project: t.Project, Piece: pieceLine(t), Pinned: t.PinnedAt != nil,
+		RemindAt: t.RemindAt, Reminded: t.RemindedAt != nil, Live: live, LiveKnown: known, Stalled: s.supervise.stalls.Words(t.ID, time.Now()),
+		ResponsibleKind: kind, ResponsibleName: name}
+}
+
+func (s *Service) taskLinksText(t Todo, view assistantwire.TodoSummary) string {
+	if t.PartOf == "" && view.Steps == nil && len(view.WaitingOn) == 0 && len(view.Unblocks) == 0 && view.Reason != assistantwire.TodoReasonQueued {
+		return ""
+	}
+	parent, _ := s.todoNow(t.PartOf)
+	out := prompts.TaskLinks{ParentID: parent.ID, ParentTitle: parent.Title, NextActor: view.NextActor, Phase: view.Phase}
+	if steps := view.Steps; steps != nil {
+		out.Steps = prompts.TaskProgress{Done: steps.Done, Total: steps.Total, Running: steps.Running, Queued: steps.Queued}
+	}
+	for _, dep := range view.WaitingOn {
+		out.WaitingOn = append(out.WaitingOn, prompts.TaskLink(dep))
+	}
+	for _, dep := range view.Unblocks {
+		out.Unblocks = append(out.Unblocks, prompts.TaskLink(dep))
+	}
+	return prompts.RenderTaskLinks(out)
+}

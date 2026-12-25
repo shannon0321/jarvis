@@ -1,0 +1,7 @@
+{
+  "title_machines_name": "电脑名称",
+  "title_machines_manager": "电脑归哪个助手管",
+  "no_change": "{machine}：没有变化",
+  "name_change": "电脑改名：{before} → {after}",
+  "manager_change": "把电脑「{machine}」从「{before}」移到「{after}」"
+}

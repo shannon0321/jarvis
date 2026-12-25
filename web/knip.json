@@ -1,0 +1,36 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx!",
+    "src/sw.ts!",
+    "src/admin/main.tsx!",
+    "src/showcase/*.tsx!",
+    "vite.config.ts",
+    "src/**/*.test.{ts,tsx}",
+    "*.test.ts",
+    "scripts/*.mjs",
+    "e2e/*.mjs"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}!",
+    "*.ts",
+    "scripts/*.mjs",
+    "e2e/*.mjs"
+  ],
+  "ignoreDependencies": [
+    "hast"
+  ],
+  "ignore": [
+    "src/lib/extension-wire.ts",
+    "src/lib/todo-view-wire.ts",
+    "src/screen/video-wire.ts",
+    "src/startup-preload.ts",
+    "src/showcase/snapshots.ts",
+    "src/i18n/locales/flatten.ts",
+    "src/i18n/startup-keys.ts",
+    "src/sw-entry-check.ts",
+    "src/lib/new-agent.ts",
+    "src/lib/drafts.ts",
+    "src/lib/agents.ts"
+  ]
+}

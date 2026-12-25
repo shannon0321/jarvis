@@ -1,0 +1,13 @@
+{
+  "failed": "Couldn't confirm repository links were loaded or saved. Your input is kept. Reload before retrying.",
+  "identity_changed": "This saved repository now has a different source. This task keeps its original source. To use the new source, remove this repository, save, then select it again.",
+  "catalog_removed": "The saved repository was removed. Its original source is kept.",
+  "unlisted": "This repository is not in the saved repository list. Its source comes from the links your agent added.",
+  "retry": "Retry",
+  "issue": "Issue",
+  "pull_request": "Pull request",
+  "legacy_note": "Linked before repositories were stored here.",
+  "unavailable": "Unavailable",
+  "provider_unavailable": "{provider} is unavailable. Its links still open; adding a new one needs it.",
+  "another_source": "Another source"
+}

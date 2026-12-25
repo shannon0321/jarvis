@@ -1,0 +1,1274 @@
+// Package devices is the manager's side of the user's computers: it connects each one —
+// the hub machine's own node as a child process, ssh, tailcat, a Persona Link that dialed the hub (relayed to the
+// manager as it is), a connector of kind service, a member hub's computer through that hub — keeps it connected, and
+// holds what is known of it: online, node.info, its sessions and their revs, warm start across restarts, the engine,
+// herdr autostart, the Claude config directories, the sessions it keeps listing, its node updates. The hub never sees
+// a computer: it relays the apps' calls and streams here (devices.call / devices.notify), and shows what this package
+// reports (devices.state, devices.event). It runs in `personad assistant`, the chief manager; it does not import the
+// hub.
+package devices
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/link"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// Host is the manager's connection to the hub (a bus.Client): Call and Notify answer bus.ErrOffline while it is
+// down.
+type Host interface {
+	Call(ctx context.Context, method string, params, out any) error
+	Notify(event string, params any) error
+}
+
+// Store is what the package keeps in the hub's Postgres (db.DB): settings, and each node's sessions' state.
+type Store interface {
+	Setting(ctx context.Context, key string, out any) (bool, error)
+	PutSetting(ctx context.Context, key string, v any) error
+	TakeSetting(ctx context.Context, key string, out any) (bool, error)
+}
+
+// nodeStateStore keeps what a node puts aside of its sessions (state.put / state.load, db.DB); a store without it
+// keeps nothing.
+type nodeStateStore interface {
+	PutNodeSession(ctx context.Context, machine, id string, s db.NodeSession) error
+	NodeSessions(ctx context.Context, machine string) (map[string]db.NodeSession, error)
+}
+
+// Options are what Devices needs from the manager it runs in.
+type Options struct {
+	// ProjectState lets the owning manager retain transport identities independently of computers.
+	ProjectState func(devicewire.States) devicewire.States
+	Hub          Host
+	Store        Store // nil: nothing is kept (tests)
+	Logf         func(format string, args ...any)
+	// ManagerID is the manager these devices are ("" and "assistant": the built-in one).
+	ManagerID string
+	// Answer answers a node's request that is the manager's own (assistant.model, assistant.context); handled false:
+	// not one, it goes to the hub.
+	Answer func(ctx context.Context, machine, method string, params json.RawMessage) (out any, handled bool, err error)
+	// NodeCalls are the manager's own calls to a node right after the hub's part of its connection (the launchers
+	// added in Persona, with their keys: the assistant holds those); nil: none.
+	NodeCalls func(ctx context.Context, machine string) []devicewire.NodeCall
+	// DialRelay opens the hub's relay channel (devicewire.RelayPath) with query.
+	DialRelay func(ctx context.Context, query string) (Relay, error)
+	// Connected says whether the connection to the hub is up now (nil: always).
+	Connected func() bool
+	// Own is the manager's own part of a node's new connection (the extensions' agent filters, internal/extmgr):
+	// added to node.configure beside the hub's, given whether the hub is there or not. OnConnected is told once the
+	// node is configured and listed (the extensions' programs, Cua and the connectors start their work there);
+	// OnEvent sees each of the node's events before the hub does (handled: not passed on).
+	Own         func(ctx context.Context, machine string) map[string]json.RawMessage
+	OnConnected func(machine string)
+	OnEvent     func(machine, event string, params json.RawMessage) (handled bool)
+	// DialNode replaces every way to a machine's node with a connection to an in-process one (tests; nil for a
+	// machine: its own ways).
+	DialNode func(machine string) func(context.Context) (net.Conn, error)
+	// Event takes a node's event (and a session list the manager passes on again) before the hub would: what is the
+	// manager's of it (the interactions, the sessions' states, the pushes: docs/server/machines.md "Who handles computer events"); false:
+	// the hub does not get it. nil: every event goes to the hub.
+	Event func(machine, event string, params json.RawMessage) (forward bool)
+	// Detached: a machine's node connection ended (not for another one taking over): what waited on it ends.
+	Detached func(machine string)
+	// HiddenAgentDirsChanged is told after a machine's hidden Agent folders changed (agentdirs.go), outside every
+	// lock of the devices: the assistant shows the sessions again by the new rules.
+	HiddenAgentDirsChanged func(machine string)
+	// Location is the user's time zone ("today" of the token usage); nil: the machine's.
+	Location func() *time.Location
+	// UpdateHandoffGrace bounds how long a node update waits for natural idle before refusing new headless turns.
+	// Nil uses the shared default; zero preserves the indefinite natural-idle wait.
+	UpdateHandoffGrace func() time.Duration
+	// PromptLanguage is the owner language for newly generated node-side prompt wrappers.
+	// Nil retains legacy Chinese; it is display policy, never an authority input.
+	PromptLanguage func() string
+	// ConfigFile is the manager's manager.json (internal/managerconf): its usage section (the account-pool gateways
+	// and their keys, usagegateways.go) is read and written there. "": none (tests).
+	ConfigFile string
+	// LauncherBalances reads the prepaid balances of the provider launchers the manager holds keys for (#11825,
+	// usagebalance.go). The assistant owns it, since it owns the launchers and their sealed keys. known false: the
+	// launcher list could not be read, so the last samples stay. nil: no balance source.
+	LauncherBalances func(ctx context.Context) (accounts []proto.UsageAccount, known bool)
+	// UsageExtension asks an extension (contributes.usage) about a launcher's gateway: usage.query, whose answer is the
+	// accounts to draw (usagesource.ExtensionAnswer). The extensions are the manager's, so it owns this; it holds the
+	// launcher's key and sends the extension's requests with it. nil: extension sources cannot be read.
+	UsageExtension func(ctx context.Context, extension, launcher string) (json.RawMessage, error)
+	// TailcatKey is the identity file the computers reached over tailcat trust (tunnel.LoadOrCreateHubKey); "": this
+	// machine's data directory's (tunnel.HubKeyPath).
+	TailcatKey string
+	// HeldChanged: what is held for a machine's Agents changed (held.go): its rows are published again, with
+	// HeldMessages' read anew (the assistant's publishSessions). nil: nobody draws them.
+	HeldChanged        func(machine string)
+	InteractionPending func(machine, session string) bool
+}
+
+// Devices is every computer the manager carries.
+type Devices struct {
+	opts Options
+	logf func(format string, args ...any)
+
+	inputGate inputdelivery.Gate
+	held      heldBook // the owner's messages held for Agents whose computer is away (held.go)
+
+	mu    sync.Mutex
+	cfg   devicewire.Config
+	got   bool          // a config came from the hub
+	gotCh chan struct{} // closed when the first one came
+	// early: the machines were started from the manager's own list before the hub's first config (ownlist.go); that
+	// one then changes them as any later one does. ownMu keeps the writes of that list one at a time, each the config
+	// as it is then.
+	early   bool
+	ownMu   sync.Mutex
+	ownSaid string // the last trouble keeping the list said (ownMu)
+	// ownHeld: the list running is the own list, held as its own in manager.json (reported: States.OwnList).
+	ownHeld bool
+	ownWait time.Duration // ownListWait as New found it
+	// ready is closed once the machines of the first config are made (the hub's, or the own list's: ownlist.go):
+	// nothing is reported before (an empty list would have the hub forget them). The hello's config is taken before
+	// BusUp reports, so the hub is reported its own list.
+	ready     chan struct{}
+	readyOnce sync.Once
+	ctx       context.Context
+	entries   []*Machine // hub.json's, in order
+	byID      map[string]*Machine
+	warm      *savedWarm // taken at start, for the machines when they come
+
+	fleet   fleet
+	tailcat tailcatDialer
+	// clipboard: the machines the user turned clipboard sharing on for (clipboard.go).
+	clipboard clipboardSwitches
+	links     linkSet
+	stopping  atomic.Bool
+	workers   sync.WaitGroup
+
+	// attention: the assistant's latest "Needs you" summary for Persona Link (attention.go); nil before the first.
+	attention atomic.Pointer[link.Attention]
+
+	cfgChanged chan struct{} // closed when the hub's handover changes (meshWait)
+
+	// keep: the sessions each machine's node lists however quiet (the assistant's profile, SetKeep); nil before it
+	// said. keepMu: one node.configure keep_sessions at a time.
+	keep   map[string][]string
+	keepMu sync.Mutex
+
+	reportMu  sync.Mutex
+	reportDue chan struct{}
+	lastSent  string // the last devices.state sent (stateKey), to send only changes
+	// desktopsRep is the desktops reporter (presence.go); ring is closed at the next delivery or confirmation, for
+	// LinkRang.
+	desktopsRep desktopsReporter
+	ringMu      sync.Mutex
+	ring        chan struct{}
+
+	packages nodePackages // the node builds for the machines' platforms (packages.go)
+	switches linkSwitches // the switches of ssh computers to Persona Link (link_switch.go)
+
+	metrics metricsBook // the machines' monitoring (metrics.go)
+	usage   usageBook   // their token usage (metrics.go)
+	// usageWrites: the usage notifications to store, in order (usage.go's usageLoop); usageWait: how long it takes the
+	// ones that come after one to store them together (usageGather as New found it).
+	usageWrites chan usageWrite
+	usageWait   time.Duration
+	// metricWrites: the samples to store (metrics.go's writeMetrics); metricsWait: how long it waits for a tick's other
+	// samples (metricsGather as New found it).
+	metricWrites chan db.MachineSample
+	metricsWait  time.Duration
+
+	usageWin usageWindowsHub // subscription rate-limit windows across machines (usagewindows.go, #2432)
+	usageGW  usageGateways   // the account-pool gateways that add accounts to it (usagegateways.go, #2595)
+	usageBal usageBalances   // the launchers' prepaid balances that add accounts to it (usagebalance.go, #11825)
+
+	// reqPrefix and reqSeq make the nodes' requests' keys for the hub (devices.request), unique across managers.
+	reqPrefix string
+	reqSeq    atomic.Uint64
+}
+
+// New makes the manager's devices; Run connects them once the hub handed over its config.
+func New(o Options) *Devices {
+	if o.Logf == nil {
+		o.Logf = func(string, ...any) {}
+	}
+	d := &Devices{opts: o, logf: o.Logf, gotCh: make(chan struct{}), ready: make(chan struct{}), byID: map[string]*Machine{}, ownWait: ownListWait,
+		reportDue: make(chan struct{}, 1), usageWrites: make(chan usageWrite, 1024), usageWait: usageGather,
+		metricWrites: make(chan db.MachineSample, metricsQueue), metricsWait: metricsGather, reqPrefix: strconv.FormatInt(time.Now().UnixNano(), 36)}
+	// The account-pool gateways' usage windows (usagegateways.go, #2595): manager.json's usage section as it is now.
+	var usage UsageConfig
+	if o.ConfigFile != "" {
+		if u, err := d.diskUsage(); err == nil {
+			usage = u
+		} else if !os.IsNotExist(err) {
+			d.logf("manager.json usage: %v", err)
+		}
+	}
+	d.usageWin.gateways = d.usageGW.accounts
+	d.usageGW.init(usage, d.usageWin.invalidate, d.logf)
+	d.usageWin.balances = d.usageBal.accounts
+	d.usageGW.fetchExtension = o.UsageExtension
+	d.usageBal.init(o.LauncherBalances, d.usageWin.invalidate, d.logf)
+	return d
+}
+
+// requestKey names a node's request to the hub.
+func (d *Devices) requestKey() string {
+	return d.reqPrefix + "-" + strconv.FormatUint(d.reqSeq.Add(1), 36)
+}
+
+// Run keeps the machines connected until ctx ends; then hands their state to the next manager (warm.go) and lets
+// them go.
+func (d *Devices) Run(ctx context.Context) error {
+	// The machines' connections end only after their state is handed over: ctx ending first would show them offline.
+	mctx, stopMachines := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopMachines()
+	// What the machines start from is read first: with d.ctx set, the hub's hand-over makes them at once (Configure).
+	d.loadWarm(ctx)
+	d.loadPathUIDs(ctx)
+	d.mu.Lock()
+	d.ctx = mctx
+	d.mu.Unlock()
+	d.restoreRuntimeUsage(ctx, time.Now())
+	go d.reportLoop(mctx)
+	go d.probeServices(mctx)
+	go d.measureLoop(mctx)
+	go d.metricsLoop(mctx)
+	if st := d.metricsStore(); st != nil {
+		d.workers.Add(1) // waited for below: what came before the machines stopped is stored
+		go func() {
+			defer d.workers.Done()
+			d.writeMetrics(mctx, st)
+		}()
+	}
+	d.workers.Add(1)
+	go func() { defer d.workers.Done(); d.usageLoop(mctx) }()
+	// The messages held while their computers were away (held.go).
+	d.workers.Add(1)
+	go func() { defer d.workers.Done(); d.heldLoop(mctx) }()
+	go d.usageGW.run(ctx)   // the account-pool gateways (usagegateways.go)
+	go d.usageBal.run(mctx) // the launchers' prepaid balances (usagebalance.go, #11825)
+	// A switch to Persona Link a restart left (link_switch.go).
+	go d.resumeLinkSwitches(mctx)
+	// The hub's hand-over, or after ownListWait the manager's own list (ownlist.go) until it comes.
+	wait := time.NewTimer(d.ownWait)
+	select {
+	case <-d.gotCh:
+	case <-wait.C:
+		d.startOwnList(mctx)
+	case <-ctx.Done():
+	}
+	wait.Stop()
+	select {
+	case <-d.gotCh:
+		d.startMachines(mctx)
+	case <-ctx.Done():
+	}
+	<-ctx.Done()
+	d.stopping.Store(true)
+	sctx, cancel := context.WithTimeout(mctx, 5*time.Second)
+	d.saveWarm(sctx)
+	cancel()
+	d.links.closeAll("manager stopping")
+	drain, cancelDrain := context.WithTimeout(mctx, nodeStoreWait)
+	for _, m := range d.cfgMachines() {
+		if err := m.waitNodeState(drain, false); err != nil {
+			d.logf("[%s] node state persistence did not drain before shutdown", m.cfg.ID)
+		}
+	}
+	cancelDrain()
+	stopMachines()
+	d.workers.Wait()
+	d.closeTailcat()
+	return ctx.Err()
+}
+
+// Configure takes the hub's handover: hello's devices section, devices.config. Entries new to it start connecting;
+// those gone stop.
+func (d *Devices) Configure(cfg devicewire.Config) {
+	d.ownMu.Lock()
+	cfg = d.withOwnList(cfg) // a manager that keeps its own list: that one (ownlist.go)
+	d.mu.Lock()
+	first, early := !d.got, d.early
+	wasMember := d.cfg.Mesh != nil && d.cfg.Mesh.Member
+	old := d.cfg
+	d.cfg, d.got = cfg, true
+	ctx := d.ctx
+	if d.cfgChanged != nil {
+		close(d.cfgChanged)
+		d.cfgChanged = nil
+	}
+	d.mu.Unlock()
+	d.keepOwnListLocked() // in manager.json, for a start without the hub (ownlist.go)
+	d.ownMu.Unlock()
+	if first {
+		close(d.gotCh) // Run starts them, if it is not running yet
+	}
+	if first && !early {
+		if ctx != nil {
+			d.startMachines(ctx)
+		}
+		return
+	}
+	if ctx != nil {
+		d.startMachines(ctx)
+		if first { // after a start from the own list: what its connections could not do without the hub
+			d.afterOwnList(ctx)
+		}
+		if old.HubVersion != cfg.HubVersion {
+			d.hubSwitched(ctx)
+		}
+	}
+	d.fleetRegroup()
+	// Where the hub is, what it is called, whether the computer waits to be confirmed: Persona Link shows them.
+	if was := linkSays(old); was != linkSays(cfg) {
+		d.links.sendEndpoints(d.linkEndpoints)
+	}
+	// The summary carries the web address, and a computer gets it only once confirmed and not a work computer
+	// (attentionFor: pending, machines[].trust, a member's records), an empty one otherwise. A computer that has
+	// the latest gets nothing.
+	d.spreadAttention()
+	if member := cfg.Mesh != nil && cfg.Mesh.Member; member != wasMember {
+		// The hub joined a group (its computers are the center's to connect now: let them go at once) or became its
+		// center (connect them again, its own and the members').
+		for _, m := range d.fleetAll() {
+			if member {
+				m.reconnect()
+			} else {
+				m.wake()
+			}
+		}
+	}
+	d.changed()
+}
+
+// hubSwitched: the hub came back on another build. Its own machine's resident stages that build (updateOnConnect), as
+// a hub that updated itself has it do; the other machines follow the hub's update, a deploy, or their next connection.
+func (d *Devices) hubSwitched(ctx context.Context) {
+	for _, m := range d.machinesNow() {
+		if m.cfg.Kind == "local" {
+			go m.updateOnConnect(ctx)
+		}
+	}
+}
+
+// linkSays is what the links are told of the hub in cfg (linkEndpoints): with its heartbeat, which they follow, and
+// what it calls each computer.
+func linkSays(cfg devicewire.Config) string {
+	b, _ := json.Marshal([]any{cfg.HubName, cfg.MeshHubs, cfg.Endpoints, cfg.LinkPingMS, cfg.LinkPingTimeoutMS, cfg.Pending,
+		entryNames(cfg)})
+	return string(b)
+}
+
+// entryNames is what cfg's entries call each computer, by id (an entry that names it nothing: its id).
+func entryNames(cfg devicewire.Config) map[string]string {
+	out := map[string]string{}
+	for _, raw := range cfg.Machines {
+		var mc struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &mc) == nil && mc.ID != "" {
+			out[mc.ID] = cmp.Or(mc.Name, mc.ID)
+		}
+	}
+	return out
+}
+
+// config is the hub's handover as it is now.
+func (d *Devices) config() devicewire.Config {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cfg
+}
+
+func (d *Devices) hubVersion() string { return d.config().HubVersion }
+
+// errPendingUnknown: the hub has not said which machines wait to be confirmed.
+var errPendingUnknown = errors.New("the hub has not said which computers wait to be confirmed")
+
+// PendingMachineIDs are the machines waiting for the user to confirm them, as the hub's handover has them (the hub
+// keeps machine_trust); errPendingUnknown before the first handover and while the hub cannot read its list.
+func (d *Devices) PendingMachineIDs(context.Context) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.got || d.cfg.PendingUnknown {
+		return nil, errPendingUnknown
+	}
+	return slices.Clone(d.cfg.Pending), nil
+}
+
+// startMachines makes a machine for every hub.json entry it has none for and starts its run loop; an entry no
+// longer there stops.
+func (d *Devices) startMachines(ctx context.Context) {
+	var started, replaced, renamed []*Machine
+	d.mu.Lock()
+	cfg := d.cfg // read with the machines it is laid over: an edit meanwhile is never undone by an older list
+	seen := map[string]bool{}
+	var keep []*Machine
+	for _, raw := range cfg.Machines {
+		var mc MachineConfig
+		if json.Unmarshal(raw, &mc) != nil || mc.ID == "" || seen[mc.ID] {
+			continue
+		}
+		seen[mc.ID] = true
+		old := d.byID[mc.ID]
+		if old != nil && sameConfig(old.cfg, mc) {
+			old.mu.Lock()
+			old.raw = raw // keys it does not read may have changed: reported as the hub has them (states)
+			old.mu.Unlock()
+			if old.setName(mc.Name) { // renamed: the same machine, connected as it is
+				renamed = append(renamed, old)
+			}
+			keep = append(keep, old)
+			continue
+		}
+		// New, or its entry changed (a hub restarted with hub.json edited): a machine of its own, connected afresh
+		// (its entry is read without m.mu everywhere, so it never changes under a running machine).
+		m := newMachine(d, mc)
+		m.raw = raw
+		if old != nil {
+			replaced = append(replaced, old)
+			m.stateWrites = old.nodeStateWriter()
+			old.mu.Lock()
+			for id := range old.watched { // what the hub watches is watched again on the new connection
+				m.watched[id] = true
+				m.noteSeqLocked(id, old.lastSeq[id], old.lastHistory[id])
+			}
+			// So are the manager's own follows (Follow: a channel's turn), and a follow the old node did not take
+			// stays unsettled: the assistant keeps its mark and never asks again.
+			for id := range old.followed {
+				if m.followed == nil {
+					m.followed = map[string]bool{}
+				}
+				m.followed[id] = true
+				m.noteSeqLocked(id, old.lastSeq[id], old.lastHistory[id])
+				if old.unsettled[id] {
+					if m.unsettled == nil {
+						m.unsettled = map[string]bool{}
+					}
+					m.unsettled[id] = true
+				}
+			}
+			old.mu.Unlock()
+		} else {
+			d.applyWarmLocked(m)
+		}
+		m.ctx, m.stop = context.WithCancel(ctx)
+		d.byID[mc.ID] = m
+		keep = append(keep, m)
+		started = append(started, m)
+	}
+	var gone []*Machine
+	for _, m := range d.entries {
+		if !seen[m.cfg.ID] {
+			gone = append(gone, m)
+			delete(d.byID, m.cfg.ID)
+		}
+	}
+	d.entries = keep
+	d.mu.Unlock()
+	for _, m := range gone {
+		d.logf("[%s] no longer in the list: let go", m.cfg.ID)
+		m.stop()
+		m.closeLink("no longer in the list") // acceptLink refuses it when it comes back
+		d.forgetMachine(m.cfg.ID)
+	}
+	for _, m := range renamed {
+		d.logf("[%s] renamed", m.cfg.ID)
+	}
+	for _, m := range replaced {
+		d.logf("[%s] its entry changed: connected again with it", m.cfg.ID)
+		m.stop()
+		m.closeLink("its entry changed") // Persona Link comes back to the new machine
+	}
+	if len(started) > 0 || len(gone) > 0 {
+		d.fleetRegroup()
+	}
+	for _, m := range started {
+		d.workers.Add(1)
+		go func() {
+			defer d.workers.Done()
+			m.run(m.ctx)
+		}()
+		if m.cfg.Kind == kindService {
+			d.workers.Add(1)
+			go func() {
+				defer d.workers.Done()
+				m.attentionLoop(m.ctx)
+			}()
+		}
+	}
+	d.readyOnce.Do(func() { close(d.ready) })
+	d.changed()
+}
+
+// cfgMachines is every hub.json entry.
+func (d *Devices) cfgMachines() []*Machine {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.entries)
+}
+
+// cfgMachine is the hub.json entry with this id.
+func (d *Devices) cfgMachine(id string) *Machine {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.byID[id]
+}
+
+// changed: what the hub shows of the machines may have changed; a devices.state goes out shortly.
+func (d *Devices) changed() {
+	select {
+	case d.reportDue <- struct{}{}:
+	default:
+	}
+}
+
+// reportLoop sends devices.state when something changed, at most every 50 ms (a run of changes is one message).
+func (d *Devices) reportLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.reportDue:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		d.report(false)
+	}
+}
+
+// report sends the hub every machine as it is now: only when it changed, unless all.
+func (d *Devices) report(all bool) {
+	if d.stopping.Load() {
+		return // the next manager says it (warm.go); the machines going away now is not news
+	}
+	select {
+	case <-d.ready:
+	default:
+		return // the machines are not made yet; the first report follows when they are (startMachines)
+	}
+	defer d.requestDesktops(all) // a change of computers or of who may count goes with it, after it (presence.go)
+	d.reportMu.Lock()
+	defer d.reportMu.Unlock()
+	st := d.states()
+	if d.opts.ProjectState != nil {
+		st = d.opts.ProjectState(st)
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return
+	}
+	// When a machine was last seen moves with every session list (the hub sees those itself): not news alone.
+	key := stateKey(st)
+	if !all && key == d.lastSent {
+		return
+	}
+	if err := d.opts.Hub.Notify(devicewire.EventState, json.RawMessage(b)); err == nil {
+		d.lastSent = key
+	}
+}
+
+// stateKey is a report without what changes all the time (last seen), to tell whether it is news.
+func stateKey(st devicewire.States) string {
+	for i := range st.Machines {
+		st.Machines[i].Machine.LastSeen = time.Time{}
+	}
+	b, _ := json.Marshal(st)
+	return string(b)
+}
+
+// reportNow sends the state at once (a node just connected: the hub must have it before devices.connected).
+func (d *Devices) reportNow() { d.report(false) }
+
+// states is devices.state's params.
+func (d *Devices) states() devicewire.States {
+	out := devicewire.States{Machines: []devicewire.State{}}
+	for _, m := range d.machinesNow() {
+		out.Machines = append(out.Machines, m.state())
+	}
+	d.fleet.mu.Lock()
+	for from, to := range d.fleet.absorbed {
+		if out.Absorbed == nil {
+			out.Absorbed = map[string]string{}
+		}
+		out.Absorbed[from.cfg.ID] = to.cfg.ID
+	}
+	d.fleet.mu.Unlock()
+	d.mu.Lock()
+	out.OwnList = d.ownHeld
+	d.mu.Unlock()
+	for _, m := range d.cfgMachines() {
+		avail, rtt := m.reachableHere()
+		// Its entry too, an absorbed one's included: the hub keeps what each manager has (hub machine_entries.go).
+		m.mu.Lock()
+		raw := m.raw
+		m.mu.Unlock()
+		out.Entries = append(out.Entries, devicewire.RecMachine{ID: m.cfg.ID, Cfg: raw, Kind: kindOf(m.cfg), Avail: avail, RTTMS: rtt})
+	}
+	return out
+}
+
+// busUp: the connection to the hub is up now.
+func (d *Devices) busUp() bool { return d.opts.Connected == nil || d.opts.Connected() }
+
+// BusUp is told once the connection to the hub is up (after every handshake): the hub gets every machine and every
+// session list again (it may have restarted and know nothing), and does its part of every live connection again.
+func (d *Devices) BusUp() {
+	select { // the machines of the first config first (the hello's is taken before this): their report is the hub's list
+	case <-d.ready:
+	case <-time.After(10 * time.Second):
+	}
+	d.report(true)
+	d.mu.Lock()
+	ctx := d.ctx
+	d.mu.Unlock()
+	if ctx != nil {
+		d.rehook(ctx)
+	}
+	for _, m := range d.machinesNow() {
+		m.mu.Lock()
+		list := slices.Clone(m.sessions)
+		has := m.online || m.warmLocked(time.Now()) || len(list) > 0
+		unknown := list == nil && !m.sessionsListed
+		m.mu.Unlock()
+		if unknown {
+			// No snapshot has arrived on the current connection: nil is unknown, not an empty snapshot.
+			// The initial forward or an existing refresh path publishes the real list once a call succeeds.
+			continue
+		}
+		if has {
+			if list == nil {
+				list = []proto.Session{}
+			}
+			d.forward(m.cfg.ID, "sessions.changed", map[string]any{"sessions": list})
+		}
+	}
+}
+
+// maxForward bounds one node message passed on to the hub: the bus takes 64 MiB a line, the wrapper included, and a
+// line it cannot take would drop the whole connection. The node's own lines have the same limit, so this only cuts
+// the last bytes; what is big on purpose (downloads, uploads, node updates, a port's bytes) comes in pieces of 1 MiB
+// at most. A var so tests change it.
+var maxForward = 60 << 20
+
+var errTooLarge = &rpc.Error{Code: "too_large", Message: "the node's answer is too large to pass on"}
+
+// forward passes a node's event on to the hub, after the manager took what is its own of it (Options.Event).
+func (d *Devices) forward(machine, event string, params any) {
+	raw, ok := params.(json.RawMessage)
+	if !ok {
+		raw, _ = json.Marshal(params)
+	}
+	if f := d.opts.Event; f != nil && !f(machine, event, raw) {
+		return
+	}
+	if len(raw) > maxForward {
+		d.logf("[%s] %s of %d bytes not passed on to the hub: too large", machine, event, len(raw))
+		return
+	}
+	if err := d.opts.Hub.Notify(devicewire.EventNode, devicewire.NodeEvent{MachineID: machine, Event: event, Params: raw}); err != nil &&
+		d.busUp() {
+		d.logf("[%s] %s to the hub: %v", machine, event, err)
+	}
+}
+
+// Call is devices.call: a call to a machine's node, coded for the hub (no_device, machine_offline, node_closed;
+// the node's own coded errors as they are; held for a session.send that may be, held.go).
+func (d *Devices) Call(ctx context.Context, p devicewire.NodeCall) (json.RawMessage, error) {
+	out, err := d.callNode(ctx, p)
+	if err != nil {
+		return nil, wireError(err)
+	}
+	return out, nil
+}
+
+// callNode is Call with its errors as they are: a held message's delivery tells what wrote nothing apart (held.go).
+func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.RawMessage, error) {
+	if inputdelivery.ReservedOwnerControl(p.Method) {
+		return nil, inputdelivery.ErrReservedOwnerControl
+	}
+	if p.Method == proto.MethodSessionSendUnseen {
+		return nil, &rpc.Error{Code: "forbidden", Message: "session.send_unseen is reserved for held-message delivery"}
+	}
+	if strings.HasPrefix(p.Method, "session.codex.takeover.") {
+		return nil, &rpc.Error{Code: "user_confirmation_required", Message: i18n.Err("codex-takeover.user_only").Error()}
+	}
+	m := d.machineByID(p.MachineID)
+	if m == nil {
+		return nil, &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("no machine %q", p.MachineID)}
+	}
+	return d.interactionDelivery(ctx, m, p, func() (json.RawMessage, error) {
+		return d.callNodeAdmitted(ctx, m, p)
+	})
+}
+
+func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire.NodeCall) (json.RawMessage, error) {
+	held := d.heldCallOf(ctx, m, p) // the owner's message to an Agent, kept in order or held for its computer (held.go)
+	if held != nil {
+		if err := d.holdBehind(ctx, held); err != nil {
+			return nil, err
+		}
+	}
+	if p.TimeoutMS > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	params := p.Params
+	if len(params) == 0 {
+		params = json.RawMessage(`{}`)
+	}
+	if p.Method == "session.send" || p.Method == "session.send_once" {
+		var err error
+		if p.Method == "session.send" {
+			params, err = d.prepareSessionSkills(params)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if params, err = inputdelivery.OwnerInputParams(p, params); err != nil {
+			return nil, err
+		}
+	} else if inputdelivery.CarriesOwnerInput(p.Method) {
+		var err error
+		params, err = inputdelivery.RewriteOwnerInput(params, inputdelivery.TrustedHumanInput(p) && p.Method != "session.interrupt" && p.Method != "codex.answer")
+		if err != nil {
+			return nil, err
+		}
+		if p.Method == "session.interrupt" && inputdelivery.TrustedHumanInput(p) {
+			ctx = inputdelivery.WithOwnerControl(ctx, p.Method)
+		}
+	}
+	var languageErr error
+	params, languageErr = d.promptLanguageParams(p.Method, params)
+	if languageErr != nil {
+		return nil, languageErr
+	}
+	m.noteWatch(p.Method, params)
+	if p.Method == "session.unwatch" && m.follows(params) {
+		return json.RawMessage(`{}`), nil // the manager still follows it: the node keeps sending its items
+	}
+	var snapshot *sessionSnapshot
+	if p.Method == "sessions.list" {
+		snapshot = new(sessionSnapshot)
+	}
+	modeSID, modeFrom, modeTo, recordMode := m.modeSetFrom(p, params) // the record of mode changes (mode_changes.go)
+	var nodeParams any = params
+	if p.Method == devicewire.MethodPortDial {
+		var dial devicewire.PortDial
+		if err := json.Unmarshal(params, &dial); err != nil {
+			return nil, &rpc.Error{Code: "invalid_params", Message: "port.dial: " + err.Error()}
+		}
+		dial.StreamVersion = 0
+		if p.StreamVersion == devicewire.PortStreamHalfCloseV1 {
+			dial.StreamVersion = p.StreamVersion
+		}
+		nodeParams = dial
+	}
+	var out json.RawMessage
+	err := m.callWithSnapshot(ctx, p.Method, nodeParams, &out, snapshot)
+	if try, ok := ctx.Value(heldDeliveryKey{}).(*heldTry); ok {
+		try.called, try.err = true, err // a held delivery is judged on this call alone (held.go)
+	}
+	if recordMode && err == nil {
+		m.recordModeSet(p.Actor, modeSID, modeFrom, modeTo, out)
+	}
+	if err != nil && held != nil && held.hold && heldMayHold(err) {
+		// Nothing was written: held until the node is back.
+		if herr := d.hold(ctx, held); herr != nil {
+			return nil, herr
+		}
+	}
+	m.noteOpened(p.Method, params, err)
+	if err != nil {
+		return nil, err
+	}
+	if p.Method == "sessions.list" { // the hub had the node list them again (its agent filters): the manager's list
+		var list struct {
+			Sessions []proto.Session `json:"sessions"`
+		}
+		if json.Unmarshal(out, &list) == nil && list.Sessions != nil {
+			m.acceptSessionsList(snapshot, list.Sessions, true)
+		}
+	}
+	if out == nil {
+		out = json.RawMessage(`{}`)
+	}
+	if len(out) > maxForward {
+		return nil, errTooLarge
+	}
+	if enriched := m.annotateTurnTelemetry(ctx, p.Method, params, out); len(enriched) <= maxForward {
+		out = enriched
+	}
+	return out, nil
+}
+
+// wireError codes an error for the bus: what the hub turns back into its own. What may have reached the node (its
+// connection dropped with the call out, the time ran out) is coded apart from what never left (offline).
+func wireError(err error) error {
+	var re *rpc.Error
+	switch {
+	case errors.As(err, &re):
+		return re
+	case errors.Is(err, rpc.ErrDropped), errors.Is(err, context.Canceled): // the request had gone out (cut short: the
+		// manager stopping, its bus connection going)
+		return &rpc.Error{Code: devicewire.CodeNodeClosed, Message: err.Error()}
+	case errors.Is(err, errOffline), errors.Is(err, rpc.ErrClosed): // closed before it went out
+		return &rpc.Error{Code: devicewire.CodeMachineOffline, Message: err.Error()}
+	case errors.Is(err, context.DeadlineExceeded):
+		return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
+	}
+	return err
+}
+
+// Notify is devices.notify: a one-way event to a machine's node, queued for it (notes.go): the bus's read loop goes
+// on at once.
+func (d *Devices) Notify(p devicewire.NodeEvent) {
+	if p.Event == proto.EventMCPWait {
+		var update proto.MCPWaitEvent
+		if json.Unmarshal(p.Params, &update) != nil || !proto.ValidMCPWaitCallID(update.CallID) {
+			return // correlation is optional, but an invalid id must never consume the machine's note budget
+		}
+	}
+	if strings.HasPrefix(p.Event, "session.codex.takeover.") {
+		return
+	}
+	m := d.machineByID(p.MachineID)
+	if m == nil {
+		return
+	}
+	params := p.Params
+	if len(params) == 0 {
+		params = json.RawMessage(`{}`)
+	}
+	m.noteClosed(p.Event, params)
+	m.queueNote(p.Event, params)
+}
+
+// Reconnect is devices.reconnect / POST …/reconnect.
+func (d *Devices) Reconnect(id string) error {
+	m := d.machineByID(id)
+	if m == nil {
+		return &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("no machine %q", id)}
+	}
+	m.reconnect()
+	return nil
+}
+
+// List is the machines as the assistant's devices.list has them, and whether each takes calls now.
+func (d *Devices) List() []Summary {
+	out := []Summary{}
+	for _, m := range d.machinesNow() {
+		out = append(out, d.summaryOf(m))
+	}
+	return out
+}
+
+// summaryOf is one machine as List has it.
+func (d *Devices) summaryOf(m *Machine) Summary {
+	m.mu.Lock()
+	s := Summary{ID: m.cfg.ID, Name: m.name(), Kind: m.cfg.Kind, SSHHost: m.cfg.SSHHost, Home: m.info.Home,
+		HomeReal: m.info.HomeReal, DataDir: m.info.DataDir, Executable: m.info.Executable,
+		Online: m.online || m.warmLocked(time.Now())}
+	m.mu.Unlock()
+	s.Trust = d.machineTrust(m)
+	s.Reachable = m.reachable()
+	return s
+}
+
+// Summary is List's entry for the machine id names (an entry another one absorbed: that one's), false when List has
+// none: the first listed machine with Canonical(id) as its id, found without the summaries of the others (their trust
+// reads every path's configuration). The fleet asks for one machine on every list a node sends.
+func (d *Devices) Summary(id string) (Summary, bool) {
+	m := d.listed(d.Canonical(id))
+	if m == nil {
+		return Summary{}, false
+	}
+	return d.summaryOf(m), true
+}
+
+// listed is the first of machinesNow with this id, read in place rather than from a copy of the list; nil when none
+// has it.
+func (d *Devices) listed(id string) *Machine {
+	f := &d.fleet
+	f.mu.Lock()
+	order := f.order // replaced whole by a regroup, never written into
+	f.mu.Unlock()
+	if order == nil {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		order = d.entries
+	}
+	for _, m := range order {
+		if m.cfg.ID == id {
+			return m
+		}
+	}
+	return nil
+}
+
+// View is one machine with what its node said of itself (node.info). Its sessions are not in it: the extensions'
+// code looks one up on every node event it takes (each port stream's data, ack and close), and copying every
+// machine's list for that was 6.3 MB a lookup at 20 machines of 200 sessions (#3197); FindSession reads them.
+type View struct {
+	Summary
+	Info proto.NodeInfo
+}
+
+// Views are the machines with their node.info (the extensions' code reads the computers' OS, programs, capabilities).
+func (d *Devices) Views() []View {
+	machines := d.machinesNow()
+	out := make([]View, 0, len(machines))
+	for _, m := range machines {
+		m.mu.Lock()
+		v := View{Summary: Summary{ID: m.cfg.ID, Name: m.name(), Kind: m.cfg.Kind, SSHHost: m.cfg.SSHHost, Home: m.info.Home,
+			DataDir: m.info.DataDir, Online: m.online || m.warmLocked(time.Now())}, Info: m.info}
+		m.mu.Unlock()
+		v.Trust = d.machineTrust(m)
+		v.Reachable = m.reachable()
+		out = append(out, v)
+	}
+	return out
+}
+
+// FindSession reports whether match accepts one of the sessions of the machine Views lists as id, as its node listed
+// them, stopping at the first it accepts; false when Views lists none. match reads each session in place, under the
+// machine's lock: it must not change or keep it, nor call the devices.
+func (d *Devices) FindSession(id string, match func(*proto.Session) bool) bool {
+	m := d.listed(id)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.sessions { // by index: a range value copies every (large) session it passes
+		if match(&m.sessions[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Summary is one machine for the assistant (assistantwire.Device).
+type Summary struct {
+	ID, Name, Kind, SSHHost, Home, DataDir, Trust string
+	// HomeReal is Home with its links followed, when the node says it is another path (proto.NodeInfo.HomeReal).
+	HomeReal string
+	// Executable is the file its node runs from (proto.NodeInfo.Executable), as the node.info its connection began with
+	// said: the same for as long as that connection lasts. "" from a node that does not say. The assistant names it to
+	// the Agents there without asking the node again (assistant/task_handoff.go, nodeExecutable).
+	Executable        string
+	Online, Reachable bool
+}
+
+// Shown is how a machine's sessions are shown now, for a reader that takes them as the computer's word (the assistant's
+// direction sessions). Listed: the list is one its node gave, on this connection or kept from before it (nil and none
+// given on this connection is not known, as report has it). Until: until when the machine is shown as before while
+// its node is away (the reconnect grace, a warm start after a restart, a resident's reload); zero when it is not.
+type Shown struct {
+	Listed bool
+	Until  time.Time
+}
+
+// Shown is machine id's Shown; false when there is no such machine.
+func (d *Devices) Shown(id string) (Shown, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return Shown{}, false
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := Shown{Listed: m.sessions != nil || m.sessionsListed}
+	if m.warmLocked(now) {
+		s.Until = m.warmUntil
+	}
+	if now.Before(m.reloadUntil) && m.reloadUntil.After(s.Until) {
+		s.Until = m.reloadUntil
+	}
+	return s, true
+}
+
+// Has reports whether id is one of the machines (an entry another one absorbed included).
+func (d *Devices) Has(id string) bool { return d.machineByID(id) != nil }
+
+// Resident reports whether the node can keep its running processes across a Manager disconnect.
+func (d *Devices) Resident(id string) bool {
+	m := d.machineByID(id)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.online && slices.Contains(m.info.Capabilities, nodeproto.NodeResume)
+}
+
+// NodeAnnounced reports whether machine id's node is connected and announced capability in its handshake, never
+// assumed for an older node.
+func (d *Devices) NodeAnnounced(id, capability string) bool {
+	m := d.machineByID(id)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	info, connected := m.info, m.peer != nil
+	m.mu.Unlock()
+	return connected && info.Protocol > 0 && slices.Contains(info.Capabilities, capability)
+}
+
+// CallNode is a call to a machine's node from the manager itself (the assistant's device.call): errors as the
+// hub's were (apierr.ErrOffline, rpc.ErrClosed, the node's *rpc.Error).
+func (d *Devices) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	if inputdelivery.ReservedOwnerControl(method) {
+		return nil, inputdelivery.ErrReservedOwnerControl
+	}
+	m := d.machineByID(id)
+	if m == nil {
+		return nil, ErrNoMachine
+	}
+	if len(params) == 0 {
+		params = json.RawMessage(`{}`)
+	}
+	out, err := d.interactionDelivery(ctx, m, devicewire.NodeCall{MachineID: id, Method: method, Params: params}, func() (json.RawMessage, error) {
+		return d.callNodeFromManager(ctx, m, method, params)
+	})
+	var held *rpc.Error
+	if errors.As(err, &held) && held.Code == devicewire.CodeHeld {
+		return json.RawMessage(`{"ok":true,"queued":true,"held_for_interaction":true}`), nil
+	}
+	return out, err
+}
+
+func (d *Devices) callNodeFromManager(ctx context.Context, m *Machine, method string, params json.RawMessage) (json.RawMessage, error) {
+	if inputdelivery.CarriesOwnerInput(method) {
+		var err error
+		params, err = inputdelivery.RewriteOwnerInput(params, false)
+		if err != nil {
+			return nil, err
+		}
+		if method == "codex.answer" && devicewire.IsOwnerAnswer(ctx) {
+			ctx = inputdelivery.WithOwnerControl(ctx, method)
+		}
+	}
+	var languageErr error
+	params, languageErr = d.promptLanguageParams(method, params)
+	if languageErr != nil {
+		return nil, languageErr
+	}
+	actor := devicewire.ModeActorOf(ctx)
+	sid, from, to, record := m.modeSetFrom(devicewire.NodeCall{Method: method, Actor: actor}, params)
+	var out json.RawMessage
+	if err := m.call(ctx, method, params, &out); err != nil {
+		return nil, err
+	}
+	if record {
+		m.recordModeSet(actor, sid, from, to, out)
+	}
+	return m.annotateTurnTelemetry(ctx, method, params, out), nil
+}
+
+// ErrNoMachine: no machine has the id.
+var ErrNoMachine = errors.New("no such machine")
+
+// Session is one session as its node listed it.
+func (d *Devices) Session(id, session string) (proto.Session, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return proto.Session{}, false
+	}
+	return m.session(session)
+}
+
+// Watched says whether the hub watches a machine's session for its apps (session.watch): an app has it open.
+func (d *Devices) Watched(id, session string) bool {
+	m := d.machineByID(id)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.watched[session]
+}
+
+// Sessions are a machine's sessions as its node listed them; false when there is no such machine.
+func (d *Devices) Sessions(id string) ([]proto.Session, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return nil, false
+	}
+	return m.sessionList(), true
+}
+
+// AppendSessions is Sessions appended to dst, the rows copied under the machine's lock; false, and dst as it came,
+// when there is no such machine. A reader that copies the same machine's list again and again passes its last copy
+// as dst[:0] and keeps one array, allocating only when the list outgrew it.
+func (d *Devices) AppendSessions(dst []proto.Session, id string) ([]proto.Session, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return dst, false
+	}
+	return m.appendSessions(dst), true
+}
+
+// SessionsWhere are those of a machine's sessions keep accepts, copied out without the rest; false when there is no
+// such machine. keep reads each session in place, under the machine's lock: it must not change or keep it, nor call
+// the devices.
+func (d *Devices) SessionsWhere(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return nil, false
+	}
+	return m.sessionsWhere(keep), true
+}
+
+// Canonical is the id of the machine id names (an entry another one absorbed: that one's); id itself when there is
+// none.
+func (d *Devices) Canonical(id string) string {
+	if m := d.machineByID(id); m != nil {
+		return m.cfg.ID
+	}
+	return id
+}
+
+// PhysicalAliases returns the configured identities currently naming the same
+// computer. It reads the fleet directly, before projected transport identities.
+func (d *Devices) PhysicalAliases(id string) []string {
+	m := d.machineByID(id)
+	if m == nil {
+		return []string{id}
+	}
+	out := []string{id, m.cfg.ID}
+	d.fleet.mu.Lock()
+	for from, to := range d.fleet.absorbed {
+		if to == m {
+			out = append(out, from.cfg.ID)
+		}
+	}
+	d.fleet.mu.Unlock()
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// SessionInventoryCurrent reports whether a fresh connection supplied an inventory beyond its reconnect grace.
+func (d *Devices) SessionInventoryCurrent(id string, grace time.Duration) bool {
+	m := d.machineByID(id)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	return m.peer != nil && m.online && m.sessionsListed && !m.connectedAt.IsZero() &&
+		now.Sub(m.connectedAt) >= grace && !now.Before(m.reloadUntil)
+}
+
+// ConnectedAt is when the machine's node's current connection began (zero: none).
+func (d *Devices) ConnectedAt(id string) time.Time {
+	m := d.machineByID(id)
+	if m == nil {
+		return time.Time{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.connectedAt
+}
+
+// follows: the session params names is one the manager follows itself.
+func (m *Machine) follows(params json.RawMessage) bool {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.followed[p.SessionID]
+}
+
+// Follow has the manager follow a session itself (on: its items and the text it writes come to the manager as they
+// are made, a channel's turn) or stop: the node watches it while the hub or the manager does.
+func (d *Devices) Follow(ctx context.Context, machine, session string, on bool) error {
+	m := d.machineByID(machine)
+	if m == nil {
+		return ErrNoMachine
+	}
+	m.mu.Lock()
+	if m.followed == nil {
+		m.followed = map[string]bool{}
+	}
+	had, hub, unsettled := m.followed[session], m.watched[session], m.unsettled[session]
+	since := m.lastSeq[session]
+	// The mark is what the manager wants, whatever the node answers: a new connection watches every followed session
+	// again (conn.go), so a follow that failed while the node was away is still repaired there.
+	if on {
+		m.followed[session] = true
+	} else {
+		delete(m.followed, session)
+		m.forgetSeqLocked(session)
+	}
+	m.mu.Unlock()
+	var err error
+	switch {
+	case on && (!had || unsettled) && !hub:
+		err = m.call(ctx, "session.watch", map[string]any{"session_id": session, "since_seq": since}, nil)
+	case !on && (had || unsettled) && !hub:
+		err = m.call(ctx, "session.unwatch", map[string]any{"session_id": session}, nil)
+	default:
+		return nil
+	}
+	m.settleFollow(session, on, err)
+	return err
+}
+
+// settleFollow notes whether the node took Follow's watch / unwatch: one it did not take is unsettled, and the next
+// Follow of the session asks the node again even when the mark already says so. A later Follow that changed the mark
+// meanwhile settles it itself.
+func (m *Machine) settleFollow(session string, on bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.followed[session] != on {
+		return
+	}
+	if err == nil {
+		delete(m.unsettled, session)
+		return
+	}
+	if m.unsettled == nil {
+		m.unsettled = map[string]bool{}
+	}
+	m.unsettled[session] = true
+}
+
+// wrapped preserves a catalog message and its cause, including node RPC codes used for retries.
+type wrapped struct {
+	message error
+	err     error
+}
+
+func (w *wrapped) Error() string   { return w.message.Error() }
+func (w *wrapped) Unwrap() []error { return []error{w.message, w.err} }
+
+func explain(message, err error) error { return &wrapped{message: message, err: err} }
+
+// ReportState republishes manager-owned transport aliases after a routing change.
+func (d *Devices) ReportState() { d.report(true) }

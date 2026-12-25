@@ -1,0 +1,71 @@
+package db
+
+import (
+	"context"
+	"time"
+)
+
+type SessionCompletion struct {
+	CompletedAt time.Time
+	SeenAt      time.Time
+}
+
+// RecordSessionCompletion advances the foreground watermark without advancing the owner's read cursor.
+func (d *DB) RecordSessionCompletion(ctx context.Context, machine, session string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `INSERT INTO session_views (machine_id, session_id, seen_at, completed_at)
+		VALUES ($1, $2, $4, $3)
+		ON CONFLICT (machine_id, session_id) DO UPDATE SET completed_at = max(coalesce(session_views.completed_at, $3), $3)`,
+		machine, session, at, time.Unix(0, 0).UTC())
+	return err
+}
+
+// SessionCompletions includes the corresponding cursor even if it predates the recent-views window.
+func (d *DB) SessionCompletions(ctx context.Context) (map[[2]string]SessionCompletion, error) {
+	rows, err := d.pool.Query(ctx, `SELECT machine_id, session_id, completed_at, seen_at
+		FROM session_views WHERE completed_at IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[[2]string]SessionCompletion{}
+	for rows.Next() {
+		var m, s string
+		var v SessionCompletion
+		if err := rows.Scan(&m, &s, &v.CompletedAt, &v.SeenAt); err != nil {
+			return nil, err
+		}
+		out[[2]string{m, s}] = v
+	}
+	return out, rows.Err()
+}
+
+// ---- session views ----
+
+// MarkSeen records that the user looked at a session now.
+func (d *DB) MarkSeen(ctx context.Context, machine, session string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `INSERT INTO session_views (machine_id, session_id, seen_at) VALUES ($1, $2, $3)
+		ON CONFLICT (machine_id, session_id) DO UPDATE SET seen_at = max(coalesce(session_views.seen_at, $3), $3)`, machine, session, at)
+	return err
+}
+
+// seenTimesSQL reads the recent views through session_views_seen; the table keeps every session ever viewed.
+const seenTimesSQL = `SELECT machine_id, session_id, seen_at FROM session_views WHERE seen_at > persona_shift(persona_now(), -2.592e+06)`
+
+// SeenTimes returns when each session was last looked at (last 30 days).
+func (d *DB) SeenTimes(ctx context.Context) (map[[2]string]time.Time, error) {
+	rows, err := d.pool.Query(ctx, seenTimesSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[[2]string]time.Time{}
+	for rows.Next() {
+		var m, s string
+		var t time.Time
+		if err := rows.Scan(&m, &s, &t); err != nil {
+			return nil, err
+		}
+		out[[2]string{m, s}] = t
+	}
+	return out, rows.Err()
+}

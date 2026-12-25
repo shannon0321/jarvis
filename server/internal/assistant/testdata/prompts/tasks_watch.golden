@@ -1,0 +1,3 @@
+<persona-context kind="tasks-watch">[Tasks Watch] stalled=4 (todo_example1: worker offline 17m; todo_example2: supervisor idle, no check set 3m; todo_example3: a wait overdue past its deadline… 2d; +1 more); todo_get <id> for details</persona-context>
+
+What is the status?

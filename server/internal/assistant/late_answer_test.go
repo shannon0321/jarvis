@@ -1,0 +1,126 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+// The card of an ask_user keeps what its arguments said of the decision (deadline, reversible, each question's
+// recommendation), and its history tells who answered: the user on the card, the user on the to-do after it expired,
+// or nobody, the recommendation taken at the deadline (late_answer.go).
+
+const lateAskQuestion = "Merge the release PR now?"
+
+func askRecord(t *testing.T, database *db.DB, id string) *db.InteractionRecord {
+	t.Helper()
+	rec, err := database.InteractionRecord(context.Background(), id)
+	if err != nil || rec == nil {
+		t.Fatalf("history of %s: %v %v", id, rec, err)
+	}
+	return rec
+}
+
+func askArgs(deadline string, reversible bool) string { return askWithDefault(deadline, reversible) }
+
+func expireRecorded(e *askTodoEnv, database *db.DB, args string) (proto.Interaction, string) {
+	e.t.Helper()
+	ix, text := e.expireWith(args)
+	askRecord(e.t, database, ix.ID)
+	return ix, text
+}
+
+func TestAskUserCardKeepsTheDecisionFields(t *testing.T) {
+	database := todoTestDB(t)
+	e := newAskTodoEnv(t, database)
+	ix, _ := expireRecorded(e, database, askArgs("6h", true))
+	if ix.Deadline == nil || ix.Reversible == nil || !*ix.Reversible || ix.Questions[0].Recommend != "Compact" {
+		t.Fatalf("the card: deadline %v reversible %v recommend %q", ix.Deadline, ix.Reversible, ix.Questions[0].Recommend)
+	}
+	rec := askRecord(t, database, ix.ID)
+	got := rec.Interaction
+	if got.Deadline == nil || !got.Deadline.Equal(*ix.Deadline) || got.Reversible == nil || !*got.Reversible || got.Questions[0].Recommend != "Compact" {
+		t.Fatalf("the history: deadline %v reversible %v recommend %q", got.Deadline, got.Reversible, got.Questions[0].Recommend)
+	}
+	if rec.Status != "expired" || rec.Resolution == nil || rec.Resolution.Late || len(rec.Resolution.Answers) != 0 {
+		t.Fatalf("before the deadline: %s %+v", rec.Status, rec.Resolution)
+	}
+
+	// Past the deadline the recommendation is taken by default: the history says so, the card still expired.
+	todo := e.onlyAskTodo()
+	e.s.sweepDecisionDeadlines(time.Now().Add(7 * time.Hour))
+	waitFor(t, "the default recorded", func() bool {
+		r := askRecord(t, database, ix.ID).Resolution
+		return r != nil && r.Late
+	})
+	waitFor(t, "the to-do closed", func() bool { cur := e.get(todo.ID); return cur != nil && cur.DoneAt != nil })
+	rec = askRecord(t, database, ix.ID)
+	r := rec.Resolution
+	if rec.Status != "expired" || r.AnsweredBy != proto.AnsweredByDefault || r.Answers[safeAskQuestion] != "Compact" || r.Reason == "" || r.Dismiss {
+		t.Fatalf("after the deadline: %s %+v", rec.Status, r)
+	}
+}
+
+// A question that cannot be undone is never taken by default: past its deadline the history still has no answer.
+func TestIrreversibleAskUserHistoryStaysUnanswered(t *testing.T) {
+	database := todoTestDB(t)
+	e := newAskTodoEnv(t, database)
+	ix, _ := expireRecorded(e, database, askArgs("6h", false))
+	e.s.sweepDecisionDeadlines(time.Now().Add(7 * time.Hour)) // a question that cannot be undone is handled within the sweep
+	rec := askRecord(t, database, ix.ID)
+	if rec.Interaction.Reversible == nil || *rec.Interaction.Reversible || rec.Resolution == nil || rec.Resolution.Late || len(rec.Resolution.Answers) != 0 {
+		t.Fatalf("history %+v %+v", rec.Interaction.Reversible, rec.Resolution)
+	}
+}
+
+// Without a deadline the card has none of the fields (nothing is guessed); the user's answer on its to-do afterwards is
+// the user's own in the history.
+func TestAskUserAnsweredOnItsTodoIsTheUsers(t *testing.T) {
+	database := todoTestDB(t)
+	e := newAskTodoEnv(t, database)
+	ix, _ := expireRecorded(e, database, askTodoArgs)
+	rec := askRecord(t, database, ix.ID)
+	if rec.Interaction.Deadline != nil || rec.Interaction.Reversible != nil || rec.Interaction.Questions[0].Recommend != "" {
+		t.Fatalf("fields without a deadline: %+v", rec.Interaction)
+	}
+	raw, _ := json.Marshal(rec.Interaction)
+	for _, key := range []string{`"deadline"`, `"reversible"`, `"recommend"`} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("%s written without a value: %s", key, raw)
+		}
+	}
+	todo := e.onlyAskTodo()
+	e.must("POST", "/api/v1/todos/"+todo.ID+"/decisions", `{"question":"`+lateAskQuestion+`","choice":"Wait"}`)
+	waitFor(t, "the answer recorded", func() bool {
+		r := askRecord(t, database, ix.ID).Resolution
+		return r != nil && r.Late
+	})
+	rec = askRecord(t, database, ix.ID)
+	if r := rec.Resolution; rec.Status != "expired" || r.AnsweredBy != "" || r.Answers[lateAskQuestion] != "Wait" || r.Dismiss {
+		t.Fatalf("history %s %+v", rec.Status, r)
+	}
+}
+
+// LateAnswer only ever writes over a card that expired: one the user answered on the card keeps its answer.
+func TestLateAnswerLeavesAnsweredCards(t *testing.T) {
+	database := todoTestDB(t)
+	ctx := context.Background()
+	ix := proto.Interaction{ID: "ix_answered", MachineID: "server", SessionID: "c1", Kind: proto.IxQuestion, CreatedAt: time.Now().UTC()}
+	if err := database.InsertInteraction(ctx, ix); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.FinishInteraction(ctx, ix.ID, "resolved", &proto.Resolution{Answers: map[string]string{"Q": "A"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := database.LateAnswer(ctx, ix.ID, map[string]string{"Q": "B"}, proto.AnsweredByDefault, "late"); err != nil || ok {
+		t.Fatalf("late answer over an answered card: %v %v", ok, err)
+	}
+	if r := askRecord(t, database, ix.ID).Resolution; r.Late || r.AnsweredBy != "" || r.Answers["Q"] != "A" {
+		t.Fatalf("history %+v", r)
+	}
+}

@@ -1,0 +1,10 @@
+Facts Persona worked out (a snapshot taken when this run started; the numbers here are authoritative: do not change them or make up others):
+- North star metrics (open the report with these lines first: today's interruptions and availability, the change against yesterday at the same time, and where the data comes from; then continue with the rest; copy the numbers as they are, and say unknown for an unknown):
+  - Interruptions today: 1 (0 questions · 0 cards to act on · 1 notifications · 0 authorization cards); yesterday by this time 3, -2
+  - Availability today (main and leader conversations): 75% (3 of 4 starts and resumes worked); yesterday by this time 50%, +25 pp
+No Lark card is sent this time (the same entries are in Persona): after the one or two sentences of summary, list them one per line in the order below, saying what the user must do and where to click.
+- Waiting for the user: 0
+- Not through in the past 12 hours: 0
+- Done in the past 12 hours: 0
+- Waiting for the user to verify: 0
+- In progress: 0

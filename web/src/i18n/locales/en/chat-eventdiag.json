@@ -1,0 +1,10 @@
+{
+  "count": "Unhandled events ({count})",
+  "event": "Unhandled {harness} event ({event})",
+  "event_only": "Unhandled protocol event ({event})",
+  "interactive_event": "Unhandled {harness} request ({event})",
+  "interactive_event_only": "Unhandled interactive request ({event})",
+  "interactive_hint": "This request needed user or client input that is not supported yet.",
+  "log_path": "Log path on the computer",
+  "title": "Unhandled protocol events"
+}

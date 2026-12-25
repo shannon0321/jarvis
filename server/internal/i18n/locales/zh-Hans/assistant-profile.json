@@ -1,0 +1,11 @@
+{
+  "collaboration_title": "协作 {number}",
+  "launcher_agent": "{launcher} 跑的是 {agent}，助手只能用启动 Claude Code、Codex 或能当助手的 runtime 的启动器",
+  "manager_required": "请先选择助手，再修改设置。",
+  "other_manager": "请求指定了另一位助手，请重新读取目标助手的设置后再试。",
+  "manager_conflict": "请求头和网址指定了不同助手，请明确同一个目标后再试。",
+  "supervisor_session_title": "督办 · {title}",
+  "agent_names_unavailable": "无法读取保存的 Agent 名字，这次没有改名。请重试。",
+  "bad_idle_release_minutes": "idle_release_minutes 必须为 5 至 55 的整数分钟。",
+  "bad_supervision_batch_minutes": "supervision_batch_minutes 必须为 0 至 1440 的整数分钟。"
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Knowledge store",
+  "mode": "Mode",
+  "local": "Local",
+  "remote": "Remote",
+  "unmounted": "Unmounted",
+  "branch": "Branch",
+  "sync": "Sync status",
+  "up_to_date": "Up to date",
+  "ahead": "Local commits pending",
+  "behind": "Remote commits available",
+  "diverged": "Histories diverged",
+  "dirty": "Uncommitted changes",
+  "remote_mismatch": "Remote changed",
+  "unknown": "Unknown",
+  "documents": "Documents",
+  "chunks": "Sections",
+  "reload": "Reload",
+  "ask": "Change in chat",
+  "ask_text": "Please change the knowledge store's setup. It is now: {state}."
+}

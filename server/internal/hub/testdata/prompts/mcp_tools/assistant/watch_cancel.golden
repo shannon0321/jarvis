@@ -1,0 +1,16 @@
+{
+  "name": "watch_cancel",
+  "description": "Cancel one of this session's pending conditions without waking it.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "watch_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "watch_id"
+    ],
+    "additionalProperties": false
+  }
+}

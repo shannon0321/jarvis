@@ -1,0 +1,18 @@
+{
+  "title_theme": "外观",
+  "title_terminal_font_size": "终端字号",
+  "title_terminal_cursor_style": "终端光标形状",
+  "title_terminal_cursor_blink": "终端光标闪烁",
+  "title_terminal_wrap": "终端历史自动换行",
+  "title_terminal_appearance": "终端配色",
+  "title_terminal_key_bar": "终端按键栏",
+  "title_layout_sidebar_collapsed": "收起侧栏",
+  "title_layout_sidebar_width": "侧栏宽度",
+  "title_layout_panel_width": "侧边面板宽度",
+  "title_diff_mode": "差异布局",
+  "title_diff_whitespace": "隐藏空白改动",
+  "title_diff_code_wrap": "代码自动换行",
+  "title_lists_todos_grouping": "待办分组方式",
+  "title_lists_machines_view": "机器页视图",
+  "title_model_favorites": "收藏的模型配置"
+}

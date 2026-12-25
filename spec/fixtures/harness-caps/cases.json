@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "terminal harness",
+      "definition": "HarnessCapabilities",
+      "sample": {
+        "send_while_busy": "persona_fifo",
+        "model_switch_policy": "live",
+        "supported_permission_modes": [
+          "default",
+          "plan",
+          "bypassPermissions"
+        ],
+        "default_permission_mode": "bypassPermissions",
+        "live_permission_switch": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supports_terminal_view": true,
+        "supports_fork": true,
+        "supports_rewind_code": true,
+        "resumable_when_started": true,
+        "assistant_backend": true
+      }
+    },
+    {
+      "name": "native session",
+      "definition": "HarnessCapabilities",
+      "sample": {
+        "send_while_busy": "native_queue",
+        "model_switch_policy": "next_turn",
+        "launcher_switch_policy": "handoff",
+        "engine_handoff_target": "claude",
+        "supports_native_archive": true,
+        "inline_first_prompt": true,
+        "prompt_optional": true,
+        "effort_display_only": true,
+        "persona_mcp": true
+      }
+    },
+    {
+      "name": "unsupported harness",
+      "definition": "HarnessCapabilities",
+      "sample": {
+        "send_while_busy": "reject",
+        "model_switch_policy": "unsupported"
+      }
+    },
+    {
+      "name": "native slash command catalog",
+      "definition": "SlashCommandCatalog",
+      "sample": {
+        "commands": [
+          {
+            "name": "/context",
+            "description": "Inspect context usage",
+            "source": "builtin",
+            "execution": "terminal"
+          }
+        ]
+      }
+    }
+  ]
+}

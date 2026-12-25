@@ -1,0 +1,11 @@
+{
+  "collaboration_title": "Collaboration {number}",
+  "launcher_agent": "{launcher} runs {agent}. The assistant can only use a launcher that starts Claude Code, Codex, or a runtime that can act as the assistant.",
+  "manager_required": "Choose an assistant before changing its settings.",
+  "other_manager": "This request names a different assistant. Reload its settings and try again.",
+  "manager_conflict": "The header and URL name different assistants. Choose one target and try again.",
+  "supervisor_session_title": "Supervisor · {title}",
+  "agent_names_unavailable": "Couldn't read the saved Agent names. Your name hasn't been changed. Try again.",
+  "bad_idle_release_minutes": "idle_release_minutes must be a whole number from 5 to 55.",
+  "bad_supervision_batch_minutes": "supervision_batch_minutes must be a whole number from 0 to 1440."
+}

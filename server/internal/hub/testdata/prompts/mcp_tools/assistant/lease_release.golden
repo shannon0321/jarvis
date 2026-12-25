@@ -1,0 +1,16 @@
+{
+  "name": "lease_release",
+  "description": "Give up this session's grant or queue entry. The control plane attends to the next requests.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "lease_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "lease_id"
+    ],
+    "additionalProperties": false
+  }
+}

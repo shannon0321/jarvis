@@ -1,0 +1,5250 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "task_waiting_for_review_only_in_needs_you",
+      "description": "A task its supervisor judged finished (pending_review), from a hub that does not say since when (no pending_since): it is in Needs you and not in In progress, as before the supervisor's review had its own place. The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-review",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-review",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-review",
+            "title": "w-review",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-review"
+        ],
+        "running": [],
+        "shelved": [],
+        "web_review": [
+          "task:t-review"
+        ],
+        "next_actor": {
+          "t-review": "main"
+        }
+      }
+    },
+    {
+      "name": "task_waiting_for_decision_only_in_needs_you",
+      "description": "A task whose own decision has no action to answer it by yet is in In progress, not in Needs you, even while a related Agent works.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "todo_od_decide",
+            "title": "Choose the rollout",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-decide",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "ask": {
+              "outcome": "decide",
+              "verdict": "Choose the rollout",
+              "recommend": "Roll out to half",
+              "asked_at": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "decision",
+                "args": {
+                  "recommend": "Roll out to half"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "todo:decision@2026-11-10T08:00:00Z",
+                  "kind": "decision",
+                  "home": "todo",
+                  "round": "2026-11-10T08:00:00Z",
+                  "recommend": "Roll out to half",
+                  "risk": "open",
+                  "lockscreen": "open_only"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-decide",
+            "title": "w-decide",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-user",
+            "title": "w-user",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:todo_od_decide"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "todo_od_decide": "owner"
+        }
+      }
+    },
+    {
+      "name": "supervisor_review_in_progress",
+      "description": "A task judged finished waits for its supervisor's review, not the owner's: while the review is younger than an hour (pending_since) it is in In progress and not in Needs you. One second short of the hour still is; so is one the owner already looked at, because Seen neither accepts nor files supervised work (#5732). The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "docs/assistant/unified-entry.md Needs you and In progress"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-fresh",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-fresh",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:50:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-almost",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:30:00Z",
+            "updated_at": "2026-11-10T07:30:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-almost",
+                "linked_at": "2026-11-10T07:30:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:00:01Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:00:01Z",
+              "rank": 2,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-seen",
+            "title": "Rename the config key",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T07:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-seen",
+                "linked_at": "2026-11-10T07:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:30:00Z"
+            },
+            "seen_at": "2026-11-10T08:40:00Z",
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_recent",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:30:00Z",
+              "next_change_at": "2026-11-11T08:40:00Z",
+              "rank": 1,
+              "seen": true,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-fresh",
+            "title": "w-fresh",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-almost",
+            "title": "w-almost",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-seen",
+            "title": "w-seen",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-fresh",
+          "task:t-almost",
+          "task:t-seen"
+        ],
+        "shelved": [],
+        "supervisor_review": [
+          "task:t-fresh",
+          "task:t-almost",
+          "task:t-seen"
+        ],
+        "web_review": [
+          "task:t-fresh",
+          "task:t-almost",
+          "task:t-seen"
+        ],
+        "next_actor": {
+          "t-fresh": "main",
+          "t-almost": "main",
+          "t-seen": "main"
+        }
+      }
+    },
+    {
+      "name": "supervisor_review_with_open_pr",
+      "description": "A task whose fresh, open PR waits for a maintainer (the web's Waiting for merge, #7614) and whose supervisor's review is under way: the review is Persona's own work, so it is in In progress saying its supervisor is reviewing it, not Waiting for merge, even after the owner looked at it; Seen neither accepts the work nor moves it to Waiting for merge (#5732). Once the review is overdue it is the owner's: Needs you wins over the PR. Clients without the Waiting for merge group read the same split. The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "docs/assistant/unified-entry.md Needs you and In progress"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-review-pr",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T06:00:00Z",
+            "updated_at": "2026-11-10T06:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-review-pr",
+                "linked_at": "2026-11-10T06:00:00Z"
+              }
+            ],
+            "pr_url": "https://example.com/acme/app/pull/101",
+            "pr_status": {
+              "url": "https://example.com/acme/app/pull/101",
+              "state": "open",
+              "draft": false,
+              "review": "required",
+              "checks": "success",
+              "conflicts": false,
+              "checked_at": "2026-11-10T08:55:00Z"
+            },
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:30:00Z"
+            },
+            "seen_at": "2026-11-10T08:40:00Z",
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_recent",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:30:00Z",
+              "next_change_at": "2026-11-11T08:40:00Z",
+              "rank": 0,
+              "seen": true,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-overdue-pr",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T06:00:00Z",
+            "updated_at": "2026-11-10T06:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-overdue-pr",
+                "linked_at": "2026-11-10T06:00:00Z"
+              }
+            ],
+            "pr_url": "https://example.com/acme/app/pull/102",
+            "pr_status": {
+              "url": "https://example.com/acme/app/pull/102",
+              "state": "open",
+              "draft": false,
+              "review": "required",
+              "checks": "success",
+              "conflicts": false,
+              "checked_at": "2026-11-10T08:55:00Z"
+            },
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T07:00:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T07:00:00Z",
+              "rank": 1,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-review-pr",
+            "title": "w-review-pr",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-overdue-pr",
+            "title": "w-overdue-pr",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-overdue-pr"
+        ],
+        "running": [
+          "task:t-review-pr"
+        ],
+        "shelved": [],
+        "supervisor_review": [
+          "task:t-review-pr"
+        ],
+        "web_review": [
+          "task:t-overdue-pr",
+          "task:t-review-pr"
+        ],
+        "next_actor": {
+          "t-review-pr": "main",
+          "t-overdue-pr": "main"
+        }
+      }
+    },
+    {
+      "name": "overdue_supervisor_review_needs_you",
+      "description": "A review still waiting an hour after the task entered pending_review comes to the owner: at the hour exactly and after it the task is in Needs you, as before, so a stalled or missing supervisor never hides a finished task. The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "docs/assistant/unified-entry.md Needs you and In progress"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-hour",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:30:00Z",
+            "updated_at": "2026-11-10T07:30:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-hour",
+                "linked_at": "2026-11-10T07:30:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-late",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T06:00:00Z",
+            "updated_at": "2026-11-10T06:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-late",
+                "linked_at": "2026-11-10T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T06:30:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T06:30:00Z",
+              "rank": 1,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-hour",
+            "title": "w-hour",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-late",
+            "title": "w-late",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T06:30:00Z",
+            "state_since": "2026-11-10T06:30:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-hour",
+          "task:t-late"
+        ],
+        "running": [],
+        "shelved": [],
+        "web_review": [
+          "task:t-hour",
+          "task:t-late"
+        ],
+        "next_actor": {
+          "t-hour": "main",
+          "t-late": "main"
+        }
+      }
+    },
+    {
+      "name": "review_without_pending_since_needs_you",
+      "description": "A hub that does not send pending_since (or sends one that is no time) keeps the old rule: the task waiting for review is in Needs you. The ledger's updated_at is not read in its place. The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "docs/assistant/unified-entry.md Needs you and In progress"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-old-hub",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:30:00Z",
+            "updated_at": "2026-11-10T08:30:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-old-hub",
+                "linked_at": "2026-11-10T08:30:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "updated_at": "2026-11-10T08:55:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:55:00Z",
+              "rank": 1,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-no-time",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-no-time",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "updated_at": "2026-11-10T08:55:00Z",
+              "pending_since": "not a time"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:55:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-old-hub",
+            "title": "w-old-hub",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:55:00Z",
+            "state_since": "2026-11-10T08:55:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-no-time",
+            "title": "w-no-time",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:55:00Z",
+            "state_since": "2026-11-10T08:55:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-old-hub",
+          "task:t-no-time"
+        ],
+        "running": [],
+        "shelved": [],
+        "web_review": [
+          "task:t-old-hub",
+          "task:t-no-time"
+        ]
+      }
+    },
+    {
+      "name": "owner_decisions_stay_in_needs_you_during_a_fresh_review",
+      "description": "What is the owner's stays the owner's however young the review: a pending_review task whose agent asks something is in Needs you; the fresh review next to it is in In progress. The web lists the review rows under its Persona reviewing entry instead (web_review, #8678).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "docs/assistant/unified-entry.md Needs you and In progress"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-asks",
+            "title": "Set up the demo server",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-asks",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:50:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-asks"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-asks@2026-11-10T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-asks",
+                    "title": "w-asks"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-asks"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-verify",
+            "title": "Ship the export button",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:50:00Z",
+            "updated_at": "2026-11-10T07:50:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-verify",
+                "linked_at": "2026-11-10T07:50:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:50:00Z"
+            },
+            "ask": {
+              "verdict": "The export button is live; please check it on your phone",
+              "asked_at": "2026-11-10T08:50:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 1,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-fresh",
+            "title": "Fix the login redirect",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:30:00Z",
+            "updated_at": "2026-11-10T07:30:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-fresh",
+                "linked_at": "2026-11-10T07:30:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "pending_since": "2026-11-10T08:50:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-asks",
+            "title": "w-asks",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-verify",
+            "title": "w-verify",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-user",
+            "title": "w-user",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-fresh",
+            "title": "w-fresh",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-asks",
+            "machine_id": "mac",
+            "session_id": "w-asks",
+            "kind": "question",
+            "created_at": "2026-11-10T08:55:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-asks"
+        ],
+        "running": [],
+        "shelved": [],
+        "supervisor_review": [
+          "task:t-fresh"
+        ],
+        "web_review": [
+          "task:t-verify",
+          "task:t-fresh"
+        ],
+        "next_actor": {
+          "t-asks": "owner",
+          "t-verify": "main",
+          "t-fresh": "main"
+        }
+      }
+    },
+    {
+      "name": "running_task_once_without_its_agent",
+      "description": "A task whose agent works is one In progress row; its agent is not a row of its own, though the main conversation lists Agents opened by hand.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-run",
+            "title": "Add the export button",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-run",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-run"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-run",
+            "title": "w-run",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-run"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-run": "system"
+        }
+      }
+    },
+    {
+      "name": "task_agent_question_only_in_needs_you",
+      "description": "A task whose agent asks something is one Needs you row (the task, carrying the question); it leaves In progress, and its agent is no row of its own.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Set up the demo server",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-ask"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-ask@2026-11-10T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-ask",
+                    "title": "w-ask"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-ask"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-ask"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "t-ask": "owner"
+        }
+      }
+    },
+    {
+      "name": "answered_task_back_in_progress",
+      "description": "Once the question is answered (no card left, the agent works again) the same task is back in In progress.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Set up the demo server",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-ask"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-ask"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-ask": "system"
+        }
+      }
+    },
+    {
+      "name": "manual_agent_question_only_in_needs_you",
+      "description": "In the main conversation an Agent opened by hand (no task) that asks something is a Needs you row, not an In progress one.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "m-ask",
+            "title": "m-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-manual",
+            "machine_id": "mac",
+            "session_id": "m-ask",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:00:00Z",
+            "tool_name": "Bash",
+            "input": {
+              "command": "npm test"
+            }
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "agent:mac/m-ask"
+        ],
+        "running": [],
+        "shelved": []
+      }
+    },
+    {
+      "name": "manual_agent_working_only_in_progress",
+      "description": "In the main conversation a working Agent opened by hand is an In progress row; idle, unread and the assistant's own sessions are in neither.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "m-work",
+            "title": "m-work",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "m-idle",
+            "title": "m-idle",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "m-unread",
+            "title": "m-unread",
+            "cwd": "/home/user/project",
+            "state": "unread",
+            "status": "unread",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "persona",
+            "title": "persona",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "assistant": true
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "agent:mac/m-work"
+        ],
+        "shelved": []
+      }
+    },
+    {
+      "name": "manual_agents_only_in_the_main_conversation",
+      "description": "Another conversation lists only its own tasks: no Agents opened by hand, and no task of another conversation.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "side-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-side",
+            "title": "Draft the release notes",
+            "origin": "side-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-side",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-side"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 1,
+              "next_actor": "system"
+            }
+          },
+          {
+            "id": "t-main",
+            "title": "Main chat task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-main",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-main"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-side",
+            "title": "w-side",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-main",
+            "title": "w-main",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "m-ask",
+            "title": "m-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "m-work",
+            "title": "m-work",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-manual",
+            "machine_id": "mac",
+            "session_id": "m-ask",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-side"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-side": "system",
+          "t-main": "system"
+        }
+      }
+    },
+    {
+      "name": "main_conversation_watches_every_task",
+      "description": "The main conversation has a row for every task, whatever conversation dispatched it.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-side",
+            "title": "Draft the release notes",
+            "origin": "side-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-side",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-side"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-side",
+            "title": "w-side",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-side"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-side": "system"
+        }
+      }
+    },
+    {
+      "name": "finished_tasks_in_neither",
+      "description": "Done, cancelled and accepted tasks are in neither entry. The ones the conversation handed out that finished in the last 24 hours are under Finished (#10922), newest finished first and the same moment by id; nobody opened them yet, so all three are new. The board has every finished task.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387",
+        "issue #10922"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-done",
+            "title": "Shipped the fix",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-done",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "done_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 2
+            }
+          },
+          {
+            "id": "t-cancel",
+            "title": "Dropped idea",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-cancel",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "done_at": "2026-11-10T08:00:00Z",
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "cancelled"
+            },
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-accepted",
+            "title": "Accepted work",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-acc",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "accepted",
+              "reviews": [
+                {
+                  "verdict": "accepted",
+                  "note": "Looks good",
+                  "at": "2026-11-10T08:00:00Z"
+                }
+              ]
+            },
+            "done_at": "2026-11-10T08:00:00Z",
+            "done_by": "review",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed",
+                "args": {
+                  "by": "review"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-done",
+            "title": "w-done",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-cancel",
+            "title": "w-cancel",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-acc",
+            "title": "w-acc",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [],
+        "shelved": [],
+        "finished": [
+          "task:t-accepted",
+          "task:t-cancel",
+          "task:t-done"
+        ],
+        "finished_new": [
+          "task:t-accepted",
+          "task:t-cancel",
+          "task:t-done"
+        ],
+        "next_actor": {
+          "t-done": "",
+          "t-cancel": "",
+          "t-accepted": ""
+        }
+      }
+    },
+    {
+      "name": "finished_lists_the_last_day_seen_or_not",
+      "description": "Finished (#10922) lists the tasks handed out (by this or, in the main conversation, any conversation) that closed in the last 24 hours, seen or not, newest closed first. Seeing a task changes only whether it is new (finished_new: the To-dos page's Just finished). Exactly 24 hours ago is out (t-day), one second less is in (t-almost); older ones (t-old) and a to-do made by hand (t-by-hand) are not listed. Finished rows are not open work; a finished turn the owner has seen but nobody closed (t-read) still is, and a failed start (t-failed) needs the user however old it is.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "web/src/lib/todos.ts todoClosedAt",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "issue #10922"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-new",
+            "title": "Rename the settings tab",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T08:30:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:30:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:30:00Z",
+              "next_change_at": "2026-11-11T08:30:00Z",
+              "rank": 2
+            }
+          },
+          {
+            "id": "t-seen",
+            "title": "Fix the export button",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T06:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T06:00:00Z",
+            "seen_at": "2026-11-10T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "done",
+              "reason": "completed",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T06:00:00Z",
+              "rank": 0,
+              "seen": true
+            }
+          },
+          {
+            "id": "t-accepted",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T04:00:00Z",
+            "agents": [],
+            "seen_at": "2026-11-10T05:00:00Z",
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "accepted",
+              "reviews": [
+                {
+                  "verdict": "accepted",
+                  "note": "Looks good",
+                  "at": "2026-11-10T04:00:00Z"
+                }
+              ]
+            },
+            "done_at": "2026-11-10T04:00:00Z",
+            "done_by": "review",
+            "view": {
+              "phase": "done",
+              "section": "done",
+              "reason": "completed",
+              "line": {
+                "key": "completed",
+                "args": {
+                  "by": "review"
+                }
+              },
+              "since": "2026-11-10T04:00:00Z",
+              "rank": 1,
+              "seen": true
+            }
+          },
+          {
+            "id": "t-read",
+            "title": "Draft the release note",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T07:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-read",
+                "linked_at": "2026-11-10T06:00:00Z"
+              }
+            ],
+            "seen_at": "2026-11-10T07:30:00Z",
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_recent",
+              "line": {
+                "key": "finished",
+                "args": {
+                  "run": "w-read"
+                }
+              },
+              "since": "2026-11-10T07:00:00Z",
+              "next_change_at": "2026-11-11T07:30:00Z",
+              "rank": 3,
+              "seen": true,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-other",
+            "title": "Book the meeting room",
+            "origin": "side-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T08:45:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:45:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:45:00Z",
+              "next_change_at": "2026-11-11T08:45:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-almost",
+            "title": "Clean up old branches",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-09T09:00:01Z",
+            "agents": [],
+            "done_at": "2026-11-09T09:00:01Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-09T09:00:01Z",
+              "next_change_at": "2026-11-10T09:00:01Z",
+              "rank": 4
+            }
+          },
+          {
+            "id": "t-day",
+            "title": "Archive the old logs",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-09T09:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-09T09:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "done",
+              "reason": "completed",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-09T09:00:00Z",
+              "rank": 2
+            }
+          },
+          {
+            "id": "t-old",
+            "title": "Move the docs",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-08T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-08T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "done",
+              "reason": "completed",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-08T08:00:00Z",
+              "rank": 3
+            }
+          },
+          {
+            "id": "t-by-hand",
+            "title": "Buy printer paper",
+            "origin": "",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:40:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:40:00Z",
+              "next_change_at": "2026-11-11T08:40:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-failed",
+            "title": "Rotate the keys",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-08T08:00:00Z",
+            "agents": [],
+            "start_error": "machine offline",
+            "done_at": null,
+            "start_failed_at": "2026-11-08T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {
+                  "error": "machine offline"
+                }
+              },
+              "since": "2026-11-08T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "todo:retry@2026-11-08T08:00:00Z",
+                  "kind": "retry",
+                  "home": "todo",
+                  "risk": "safe",
+                  "lockscreen": "answer"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-read",
+            "title": "w-read",
+            "cwd": "/home/user/project",
+            "state": "unread",
+            "status": "idle",
+            "updated_at": "2026-11-10T07:00:00Z",
+            "state_since": "2026-11-10T07:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-failed"
+        ],
+        "running": [
+          "task:t-read"
+        ],
+        "shelved": [],
+        "finished": [
+          "task:t-other",
+          "task:t-new",
+          "task:t-seen",
+          "task:t-accepted",
+          "task:t-almost"
+        ],
+        "finished_new": [
+          "task:t-other",
+          "task:t-new",
+          "task:t-almost"
+        ],
+        "next_actor": {
+          "t-new": "",
+          "t-seen": "",
+          "t-accepted": "",
+          "t-read": "main",
+          "t-other": "",
+          "t-almost": "",
+          "t-day": "",
+          "t-old": "",
+          "t-by-hand": "",
+          "t-failed": "owner"
+        }
+      }
+    },
+    {
+      "name": "finished_only_the_conversations_own",
+      "description": "Another conversation's Finished lists only the tasks it handed out (origin), as its other entries do (#10922); the main conversation's work is the main conversation's.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "issue #10922"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "side-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-mine",
+            "title": "Book the meeting room",
+            "origin": "side-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-main",
+            "title": "Rename the settings tab",
+            "origin": "main-chat",
+            "created_at": "2026-11-08T07:00:00Z",
+            "updated_at": "2026-11-10T08:10:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:10:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:10:00Z",
+              "next_change_at": "2026-11-11T08:10:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [],
+        "shelved": [],
+        "finished": [
+          "task:t-mine"
+        ],
+        "finished_new": [
+          "task:t-mine"
+        ],
+        "next_actor": {
+          "t-mine": "",
+          "t-main": ""
+        }
+      }
+    },
+    {
+      "name": "plan_and_message_wait_for_the_user",
+      "description": "A plan waiting for Start is one Needs you row (whatever its task count), and so is a message card waiting for Send; a sent card and a started plan are in neither.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [],
+        "sessions": [],
+        "interactions": [],
+        "plans": {
+          "p-open": {
+            "id": "p-open",
+            "conversation": "main-chat",
+            "state": "open",
+            "created_at": "2026-11-10T08:00:00Z",
+            "tasks": [
+              {
+                "title": "Diet card",
+                "prompt": "Build it",
+                "cwd": "/home/user/project",
+                "machine": "mac"
+              },
+              {
+                "title": "Fix the supervisor",
+                "prompt": "Fix it",
+                "cwd": "/home/user/project",
+                "machine": "mac"
+              }
+            ]
+          },
+          "p-started": {
+            "id": "p-started",
+            "conversation": "main-chat",
+            "state": "started",
+            "created_at": "2026-11-10T08:00:00Z",
+            "tasks": [
+              {
+                "title": "Old plan",
+                "prompt": "Done",
+                "cwd": "/home/user/project",
+                "machine": "mac"
+              }
+            ]
+          }
+        },
+        "feed": [
+          {
+            "id": "msg-1",
+            "conversation": "main-chat",
+            "at": "2026-11-10T08:00:00Z",
+            "kind": "message",
+            "ref": "mail-1",
+            "body": {
+              "draft": "Thanks, see you at 3",
+              "text": "Can we meet at 3?"
+            }
+          },
+          {
+            "id": "msg-2",
+            "conversation": "main-chat",
+            "at": "2026-11-10T08:00:00Z",
+            "kind": "message",
+            "ref": "mail-2",
+            "body": {
+              "draft": "Done",
+              "text": "Ping",
+              "sent_at": "2026-11-10T08:00:00Z"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "needs_you": [
+          "message:msg-1"
+        ],
+        "running": [],
+        "shelved": []
+      }
+    },
+    {
+      "name": "interrupted_and_failed_tasks_need_you",
+      "description": "A task whose turn broke off on a model error, and one whose agent never started, wait for the user to continue or retry: Needs you.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-cut",
+            "title": "Migrate the settings",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-cut",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "w-cut"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-fail",
+            "title": "Start on an offline machine",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [],
+            "start_error": "machine offline",
+            "done_at": null,
+            "start_failed_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {
+                  "error": "machine offline"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 1,
+              "asks": [
+                {
+                  "id": "todo:retry@2026-11-10T08:00:00Z",
+                  "kind": "retry",
+                  "home": "todo",
+                  "risk": "safe",
+                  "lockscreen": "answer"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-cut",
+            "title": "w-cut",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "turn_error": "API Error: 529 overloaded"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-cut",
+          "task:t-fail"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "t-cut": "owner",
+          "t-fail": "owner"
+        }
+      }
+    },
+    {
+      "name": "superseded_failed_start_in_neither",
+      "description": "A task whose agent never started, in the same plan as a task that really finished (a review closed it): the work got done, so the failed start waits on nobody and is finished, in neither entry and not under Finished, as the To-dos page has it (#3713); the task that finished is under Finished (#10922). Another failed start with nothing finished beside it still needs the user.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "server/internal/assistant/todo/projection/facts.go Superseded",
+        "issue #3713"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-fail",
+            "title": "Deploy the panel",
+            "origin": "main-chat",
+            "brief": { "id": "p-panel" },
+            "plan_id": "p-panel",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [],
+            "start_error": "machine offline",
+            "done_at": null,
+            "start_failed_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "superseded"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-done",
+            "title": "Verify the panel",
+            "origin": "main-chat",
+            "brief": { "id": "p-panel" },
+            "plan_id": "p-panel",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T08:30:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T08:30:00Z",
+            "done_by": "review",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed",
+                "args": {
+                  "by": "review"
+                }
+              },
+              "since": "2026-11-10T08:30:00Z",
+              "next_change_at": "2026-11-11T08:30:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-retry",
+            "title": "Rotate the keys",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [],
+            "start_error": "machine offline",
+            "done_at": null,
+            "start_failed_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {
+                  "error": "machine offline"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "todo:retry@2026-11-10T08:00:00Z",
+                  "kind": "retry",
+                  "home": "todo",
+                  "risk": "safe",
+                  "lockscreen": "answer"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-retry"
+        ],
+        "running": [],
+        "shelved": [],
+        "finished": [
+          "task:t-done"
+        ],
+        "finished_new": [
+          "task:t-done"
+        ],
+        "next_actor": {
+          "t-fail": "",
+          "t-done": "",
+          "t-retry": "owner"
+        }
+      }
+    },
+    {
+      "name": "stale_task_folded_not_counted",
+      "description": "An open task with nothing running and no activity for 48 hours is folded under In progress (shelved) and not counted; a stopped task from today is an In progress row.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3387"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-stale",
+            "title": "Old exploration",
+            "origin": "main-chat",
+            "created_at": "2026-11-01T08:00:00Z",
+            "updated_at": "2026-11-01T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-stale",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "rank": 1,
+              "inactive": "2026-11-01T08:00:00Z",
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "t-stopped",
+            "title": "Stopped between rounds",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-stopped",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "next_change_at": "2026-11-12T08:00:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-stale",
+            "title": "w-stale",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-01T08:00:00Z",
+            "state_since": "2026-11-01T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-stopped",
+            "title": "w-stopped",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-stopped"
+        ],
+        "shelved": [
+          "task:t-stale"
+        ],
+        "next_actor": {
+          "t-stale": "main",
+          "t-stopped": "main"
+        }
+      }
+    },
+    {
+      "name": "manual_task_question_has_one_task_row",
+      "description": "A hand-made task carries its current agent question once, without a second Agent row.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3443"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Set up the demo server",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-ask"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-ask@2026-11-10T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-ask",
+                    "title": "w-ask"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-ask"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1,
+            "todo": {
+              "id": "t-ask",
+              "title": "Set up the demo server"
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-ask"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "t-ask": "owner"
+        }
+      }
+    },
+    {
+      "name": "manual_running_task_folds_current_agent",
+      "description": "A hand-made task whose agent works has one In progress row, regardless of its missing origin.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3443"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-run",
+            "title": "Add the export button",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-run",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-run"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-run",
+            "title": "w-run",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "todo": {
+              "id": "t-run",
+              "title": "Add the export button"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-run"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-run": "system"
+        }
+      }
+    },
+    {
+      "name": "done_manual_task_releases_running_agent",
+      "description": "A done hand-made task is no longer a row; its still-working agent is an independent In progress row.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3443"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-done",
+            "title": "Shipped the fix",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-done",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "done_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-done",
+            "title": "w-done",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "todo": {
+              "id": "t-done",
+              "title": "Shipped the fix"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "agent:mac/w-done"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-done": ""
+        }
+      }
+    },
+    {
+      "name": "released_manual_link_does_not_hide_agent",
+      "description": "A released historical link does not fold an independently asking Agent into the remaining hand-made task row.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3443"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Set up the demo server",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-11-10T08:00:00Z",
+                "released_at": "2026-11-10T08:30:00Z"
+              }
+            ],
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "next_change_at": "2026-11-12T08:00:00Z",
+              "rank": 0,
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1,
+            "todo": {
+              "id": "t-ask",
+              "title": "Set up the demo server"
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "agent:mac/w-ask"
+        ],
+        "running": [
+          "task:t-ask"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-ask": "owner"
+        }
+      }
+    },
+    {
+      "name": "background_commands_and_monitor_in_progress_use_working_mark",
+      "description": "background commands and monitor in progress use working mark",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_working": true,
+            "background_count": 2,
+            "background_tasks_count": 2
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": {
+            "tasks": 2,
+            "subagents": 0,
+            "workflows": 0
+          }
+        },
+        "next_actor": {
+          "activity-task": "system"
+        }
+      }
+    },
+    {
+      "name": "workflow_summary_in_progress_keeps_phase_and_progress",
+      "description": "workflow summary in progress keeps phase and progress",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_working": true,
+            "background_count": 1,
+            "background_tasks_count": 0,
+            "running_workflows": 1,
+            "workflow_progress": {
+              "task_id": "workflow-a",
+              "name": "review-checks",
+              "status": "running",
+              "running": true,
+              "phase": "Adversarial review",
+              "phase_index": 2,
+              "phase_count": 3,
+              "agents_done": 5,
+              "agents_started": 6,
+              "agents_running": 1,
+              "started_at": "2026-11-10T08:00:00Z"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": {
+            "tasks": 0,
+            "subagents": 0,
+            "workflows": 1,
+            "phase": "Adversarial review",
+            "progress": "5/6+"
+          }
+        },
+        "next_actor": {
+          "activity-task": "system"
+        }
+      }
+    },
+    {
+      "name": "subagent_detail_counts_once_in_its_task",
+      "description": "subagent detail counts once in its task",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "background_working": true,
+            "background": [
+              {
+                "id": "sub-a",
+                "kind": "agent"
+              }
+            ],
+            "subagents": [
+              {
+                "id": "sub-a",
+                "session_id": "worker@sub-a",
+                "running": true
+              },
+              {
+                "id": "sub-b",
+                "session_id": "worker@sub-b",
+                "running": true
+              }
+            ]
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": {
+            "tasks": 0,
+            "subagents": 2,
+            "workflows": 0
+          }
+        },
+        "next_actor": {
+          "activity-task": "system"
+        }
+      }
+    },
+    {
+      "name": "mixed_summary_has_independent_counts_not_raw_background_count",
+      "description": "mixed summary has independent counts not raw background count",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_working": true,
+            "background_count": 3,
+            "background_tasks_count": 2,
+            "running_subagents": 3,
+            "running_workflows": 1,
+            "workflow_progress": {
+              "task_id": "workflow-a",
+              "name": "review-checks",
+              "status": "running",
+              "running": true,
+              "phase": "Adversarial review",
+              "phase_index": 2,
+              "phase_count": 3,
+              "agents_done": 5,
+              "agents_started": 6,
+              "agents_running": 1,
+              "started_at": "2026-11-10T08:00:00Z"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": {
+            "tasks": 2,
+            "subagents": 3,
+            "workflows": 1,
+            "phase": "Adversarial review",
+            "progress": "5/6+"
+          }
+        },
+        "next_actor": {
+          "activity-task": "system"
+        }
+      }
+    },
+    {
+      "name": "external_wait_without_background_keeps_clock",
+      "description": "external wait without background keeps clock",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "someone_else",
+              "line": {
+                "key": "run_waits",
+                "args": {
+                  "on": "external",
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "external"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_tasks_count": 0,
+            "work": {
+              "phase": "blocked",
+              "on": "external",
+              "wait": "Waiting for deployment"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": null
+        },
+        "next_actor": {
+          "activity-task": "external"
+        }
+      }
+    },
+    {
+      "name": "user_question_wins_over_running_workflow",
+      "description": "user question wins over running workflow",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:fixture-device/worker@2026-11-10T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "fixture-device",
+                    "session_id": "worker",
+                    "title": "Fixture task"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "question-a"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "pending_interactions": 1,
+            "background_tasks_count": 0,
+            "running_workflows": 1,
+            "workflow_progress": {
+              "task_id": "workflow-a",
+              "name": "review-checks",
+              "status": "running",
+              "running": true,
+              "phase": "Adversarial review",
+              "phase_index": 2,
+              "phase_count": 3,
+              "agents_done": 5,
+              "agents_started": 6,
+              "agents_running": 1,
+              "started_at": "2026-11-10T08:00:00Z"
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "question-a",
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Choose a release window",
+                "options": []
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:activity-task"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "activity-task": "owner"
+        }
+      }
+    },
+    {
+      "name": "manual_agent_workflow_is_one_in_progress_row",
+      "description": "manual agent workflow is one in progress row",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "manual-worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_working": true,
+            "background_tasks_count": 0,
+            "running_workflows": 1,
+            "workflow_progress": {
+              "task_id": "workflow-a",
+              "name": "review-checks",
+              "status": "running",
+              "running": true,
+              "phase": "Adversarial review",
+              "phase_index": 2,
+              "phase_count": 3,
+              "agents_done": 5,
+              "agents_started": 6,
+              "agents_running": 1,
+              "started_at": "2026-11-10T08:00:00Z"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "agent:fixture-device/manual-worker"
+        ],
+        "shelved": [],
+        "activity": {
+          "agent:fixture-device/manual-worker": {
+            "tasks": 0,
+            "subagents": 0,
+            "workflows": 1,
+            "phase": "Adversarial review",
+            "progress": "5/6+"
+          }
+        }
+      }
+    },
+    {
+      "name": "non_lead_agent_background_work_counts_once",
+      "description": "non lead agent background work counts once",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "issue #3588"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "activity-task",
+            "title": "Fixture task",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "fixture-device",
+                "session_id": "worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              },
+              {
+                "machine_id": "fixture-device",
+                "session_id": "second-worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              },
+              {
+                "machine_id": "fixture-device",
+                "session_id": "second-worker",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Fixture task"
+                }
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "fixture-device",
+            "session_id": "worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "fixture-device",
+            "session_id": "second-worker",
+            "title": "Fixture task",
+            "cwd": "/demo/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "waiting": true,
+            "background_working": true,
+            "background_tasks_count": 2
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:activity-task"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:activity-task": {
+            "tasks": 2,
+            "subagents": 0,
+            "workflows": 0
+          }
+        },
+        "next_actor": {
+          "activity-task": "system"
+        }
+      }
+    },
+    {
+      "name": "shared_agent_asks_under_its_tied_task",
+      "description": "An Agent three tasks list asks for one approval; the hub ties its session to the middle task. That task is its one home: one Needs you row, counted once. The other two do not wait on the user for it and are In progress (newest first).",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "AGENTS/design/DESIGN_SYSTEM.md 4.8",
+        "issues #7490, #7531, #7532"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "plans": {},
+        "feed": [],
+        "todos": [
+          {
+            "id": "t-cache",
+            "title": "Warm the cache",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-shared",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-shared"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-shared@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-shared",
+                    "title": "w-shared"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-shared"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-release",
+            "title": "Cut the release",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:10:00Z",
+            "updated_at": "2026-11-10T08:10:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-shared",
+                "linked_at": "2026-11-10T08:10:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-shared"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 1,
+              "asks": [
+                {
+                  "id": "run:mac/w-shared@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-shared",
+                    "title": "w-shared"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-shared"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-tests",
+            "title": "Fix the flaky tests",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:20:00Z",
+            "updated_at": "2026-11-10T08:20:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-shared",
+                "linked_at": "2026-11-10T08:20:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-shared"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 2,
+              "asks": [
+                {
+                  "id": "run:mac/w-shared@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-shared",
+                    "title": "w-shared"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-shared"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-shared",
+            "title": "w-shared",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:50:00Z",
+            "state_since": "2026-11-10T08:50:00Z",
+            "todo": {
+              "id": "t-release",
+              "title": "t-release"
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "perm-shared",
+            "machine_id": "mac",
+            "session_id": "w-shared",
+            "kind": "permission",
+            "tool_name": "Bash",
+            "created_at": "2026-11-10T08:55:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-release"
+        ],
+        "running": [
+          "task:t-tests",
+          "task:t-cache"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-cache": "owner",
+          "t-release": "owner",
+          "t-tests": "owner"
+        }
+      }
+    },
+    {
+      "name": "shared_agent_untied_asks_under_its_first_task",
+      "description": "An Agent two tasks list asks for one approval and the hub ties its session to neither: the first task that lists it (the oldest card) is its home; the other is In progress.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "AGENTS/design/DESIGN_SYSTEM.md 4.8",
+        "issues #7490, #7531, #7532"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "plans": {},
+        "feed": [],
+        "todos": [
+          {
+            "id": "t-cache",
+            "title": "Warm the cache",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-shared",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-shared"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-shared@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-shared",
+                    "title": "w-shared"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-shared"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-tests",
+            "title": "Fix the flaky tests",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:20:00Z",
+            "updated_at": "2026-11-10T08:20:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-shared",
+                "linked_at": "2026-11-10T08:20:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-shared"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 1,
+              "asks": [
+                {
+                  "id": "run:mac/w-shared@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-shared",
+                    "title": "w-shared"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-shared"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-shared",
+            "title": "w-shared",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:50:00Z",
+            "state_since": "2026-11-10T08:50:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "perm-shared",
+            "machine_id": "mac",
+            "session_id": "w-shared",
+            "kind": "permission",
+            "tool_name": "Bash",
+            "created_at": "2026-11-10T08:55:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-cache"
+        ],
+        "running": [
+          "task:t-tests"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-cache": "owner",
+          "t-tests": "owner"
+        }
+      }
+    },
+    {
+      "name": "shared_agent_untied_asks_under_its_first_plan_task",
+      "description": "An Agent two tasks of one plan list asks for one approval and the hub ties its session to neither: both cards came with the plan, so its home is the first in the plan's order (the slot id plan:<plan>:<index>), not the to-do with the smaller id or the older to-do.",
+      "source": [
+        "web/src/lib/task-cards.ts taskCardSlots",
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "AGENTS/design/DESIGN_SYSTEM.md 4.8",
+        "issue #7532"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "plans": {
+          "p-split": {
+            "id": "p-split",
+            "conversation": "main-chat",
+            "state": "started",
+            "created_at": "2026-11-10T08:00:00Z",
+            "tasks": [
+              {
+                "title": "Update the docs",
+                "prompt": "Update them",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-zeta"
+              },
+              {
+                "title": "Add the migration",
+                "prompt": "Add it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-alpha"
+              }
+            ]
+          }
+        },
+        "feed": [],
+        "todos": [
+          {
+            "id": "t-zeta",
+            "title": "Update the docs",
+            "origin": "main-chat",
+            "plan_id": "p-split",
+            "created_at": "2026-11-10T08:01:00Z",
+            "updated_at": "2026-11-10T08:01:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-plan",
+                "linked_at": "2026-11-10T08:01:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-plan"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 1,
+              "asks": [
+                {
+                  "id": "run:mac/w-plan@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-plan",
+                    "title": "w-plan"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-plan"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          },
+          {
+            "id": "t-alpha",
+            "title": "Add the migration",
+            "origin": "main-chat",
+            "plan_id": "p-split",
+            "created_at": "2026-11-10T08:00:30Z",
+            "updated_at": "2026-11-10T08:00:30Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-plan",
+                "linked_at": "2026-11-10T08:00:30Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-plan"
+                }
+              },
+              "since": "2026-11-10T08:50:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-plan@2026-11-10T08:50:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-plan",
+                    "title": "w-plan"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "perm-plan"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-plan",
+            "title": "w-plan",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:50:00Z",
+            "state_since": "2026-11-10T08:50:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "perm-plan",
+            "machine_id": "mac",
+            "session_id": "w-plan",
+            "kind": "permission",
+            "tool_name": "Bash",
+            "created_at": "2026-11-10T08:55:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-zeta"
+        ],
+        "running": [
+          "task:t-alpha"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-zeta": "owner",
+          "t-alpha": "owner"
+        }
+      }
+    },
+    {
+      "name": "invalid_conversation_unfinished",
+      "description": "An account-sealed conversation remains an owner interruption even with stale transient retry work.",
+      "source": [
+        "issue #10399"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-18T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-invalid",
+            "title": "Fix the build",
+            "origin": "main-chat",
+            "created_at": "2026-11-18T09:00:00Z",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "box",
+                "session_id": "old",
+                "linked_at": "2026-11-18T09:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "Previous attempt"
+                }
+              },
+              "since": "2026-11-18T09:00:00Z",
+              "rank": 0,
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "box",
+            "session_id": "old",
+            "title": "Previous attempt",
+            "cwd": "/code/app",
+            "status": "done",
+            "state": "unread",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "turn_error": "This conversation was compacted natively by <account>: the compaction is sealed (encrypted) to that account and can't go to it now",
+            "turn_error_kind": "unrecoverable",
+            "turn_error_code": "compaction_sealed",
+            "work": {
+              "phase": "blocked",
+              "on": "transient",
+              "wait": "Stale retry"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-invalid"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "t-invalid": "owner"
+        }
+      }
+    },
+    {
+      "name": "invalid_conversation_replacement",
+      "description": "An account-sealed conversation is not a new owner interruption after replacement, parking, or closing.",
+      "source": [
+        "issue #10399"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-18T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-invalid",
+            "title": "Fix the build",
+            "origin": "main-chat",
+            "created_at": "2026-11-18T09:00:00Z",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "box",
+                "session_id": "old",
+                "linked_at": "2026-11-18T09:00:00Z"
+              },
+              {
+                "machine_id": "box",
+                "session_id": "new",
+                "linked_at": "2026-11-18T09:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "Current attempt"
+                }
+              },
+              "since": "2026-11-18T09:00:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "box",
+            "session_id": "old",
+            "title": "Previous attempt",
+            "cwd": "/code/app",
+            "status": "done",
+            "state": "unread",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "turn_error": "This conversation was compacted natively by <account>: the compaction is sealed (encrypted) to that account and can't go to it now",
+            "turn_error_kind": "unrecoverable",
+            "turn_error_code": "compaction_sealed"
+          },
+          {
+            "machine_id": "box",
+            "session_id": "new",
+            "title": "Current attempt",
+            "cwd": "/code/app",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-11-18T09:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-invalid"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-invalid": "system"
+        }
+      }
+    },
+    {
+      "name": "invalid_conversation_waiting_replacement",
+      "description": "A replacement waiting on transient work with its own recoverable turn_error keeps an old sealed interruption out of Needs you.",
+      "source": [
+        "issue #10399"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-18T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-invalid",
+            "title": "Fix the build",
+            "origin": "main-chat",
+            "created_at": "2026-11-18T08:00:00Z",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "box",
+                "session_id": "old",
+                "linked_at": "2026-11-18T08:00:00Z"
+              },
+              {
+                "machine_id": "box",
+                "session_id": "new",
+                "linked_at": "2026-11-18T08:30:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "background",
+              "line": {
+                "key": "background",
+                "args": {
+                  "run": "Current attempt"
+                }
+              },
+              "since": "2026-11-18T09:00:00Z",
+              "next_change_at": "2026-11-18T09:07:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "box",
+            "session_id": "old",
+            "title": "Previous attempt",
+            "cwd": "/code/app",
+            "status": "done",
+            "state": "unread",
+            "updated_at": "2026-11-18T08:59:00Z",
+            "turn_error": "opaque account transition 7A99",
+            "turn_error_kind": "unrecoverable",
+            "turn_error_code": "compaction_sealed"
+          },
+          {
+            "machine_id": "box",
+            "session_id": "new",
+            "title": "Current attempt",
+            "cwd": "/code/app",
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "turn_error": "API Error: 503 Service Unavailable",
+            "turn_error_kind": "transient",
+            "waiting": true,
+            "background_tasks_count": 0,
+            "work": {
+              "phase": "blocked",
+              "on": "transient",
+              "wait": "Retrying after a transient failure",
+              "wake_at": "2026-11-18T09:02:00Z"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-invalid"
+        ],
+        "shelved": [],
+        "activity": {
+          "task:t-invalid": null
+        },
+        "next_actor": {
+          "t-invalid": "system"
+        }
+      }
+    },
+    {
+      "name": "invalid_conversation_parked",
+      "description": "A permanently invalid conversation, cut off after its supervisor parked the task, is its supervisor's to recover: the task is in In progress, not in Needs you and no longer under the park.",
+      "source": [
+        "issue #10399"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-18T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-invalid",
+            "title": "Fix the build",
+            "origin": "main-chat",
+            "created_at": "2026-11-18T09:00:00Z",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "box",
+                "session_id": "old",
+                "linked_at": "2026-11-18T09:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "parked",
+              "updated_at": "2026-11-18T09:00:00Z",
+              "reviews": [],
+              "parked": {
+                "reason": "Waiting for review",
+                "waiting_on": "someone_else",
+                "count": 1,
+                "until": "2026-11-19T09:00:00Z"
+              }
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "Previous attempt"
+                }
+              },
+              "since": "2026-11-18T09:00:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "box",
+            "session_id": "old",
+            "title": "Previous attempt",
+            "cwd": "/code/app",
+            "status": "done",
+            "state": "unread",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "turn_error": "This conversation was compacted natively by <account>: the compaction is sealed (encrypted) to that account and can't go to it now",
+            "turn_error_kind": "unrecoverable",
+            "turn_error_code": "compaction_sealed"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-invalid"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-invalid": "main"
+        }
+      }
+    },
+    {
+      "name": "invalid_conversation_closed",
+      "description": "An account-sealed conversation is not a new owner interruption after replacement, parking, or closing.",
+      "source": [
+        "issue #10399"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-18T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-invalid",
+            "title": "Fix the build",
+            "origin": "main-chat",
+            "created_at": "2026-11-18T09:00:00Z",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "box",
+                "session_id": "old",
+                "linked_at": "2026-11-18T09:00:00Z"
+              }
+            ],
+            "done_at": "2026-11-18T09:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-18T09:00:00Z",
+              "next_change_at": "2026-11-19T09:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "box",
+            "session_id": "old",
+            "title": "Previous attempt",
+            "cwd": "/code/app",
+            "status": "done",
+            "state": "unread",
+            "updated_at": "2026-11-18T09:00:00Z",
+            "turn_error": "This conversation was compacted natively by <account>: the compaction is sealed (encrypted) to that account and can't go to it now",
+            "turn_error_kind": "unrecoverable",
+            "turn_error_code": "compaction_sealed"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [],
+        "shelved": [],
+        "finished": [
+          "task:t-invalid"
+        ],
+        "finished_new": [
+          "task:t-invalid"
+        ],
+        "next_actor": {
+          "t-invalid": ""
+        }
+      }
+    },
+    {
+      "name": "Only open delivery holds assigned to the owner need their attention",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T10:00:00Z",
+        "plans": {},
+        "feed": [],
+        "todos": [
+          {
+            "id": "approval",
+            "title": "Release the sample page",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "delivery": {
+              "state": "pr",
+              "gate": "Approve the release",
+              "unblock": "user",
+              "at": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "next_change_at": "2026-11-12T08:00:00Z",
+              "rank": 0,
+              "next_actor": "owner",
+              "line": {
+                "key": "decision",
+                "args": {
+                  "text": "Approve the release"
+                }
+              }
+            }
+          },
+          {
+            "id": "upstream",
+            "title": "Check the sample change",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "delivery": {
+              "state": "pr",
+              "gate": "Wait for checks",
+              "unblock": "other",
+              "at": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "next_change_at": "2026-11-12T08:00:00Z",
+              "rank": 1,
+              "next_actor": "main"
+            }
+          },
+          {
+            "id": "closed",
+            "title": "An accepted release",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "delivery": {
+              "state": "pr",
+              "gate": "Approve the release",
+              "unblock": "user",
+              "at": "2026-11-10T08:00:00Z"
+            },
+            "done_at": "2026-11-10T08:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T08:00:00Z",
+              "next_change_at": "2026-11-11T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:approval",
+          "task:upstream"
+        ],
+        "shelved": [],
+        "finished": [
+          "task:closed"
+        ],
+        "finished_new": [
+          "task:closed"
+        ]
+      }
+    },
+    {
+      "name": "supervised_delivery_hold_with_its_supervisor",
+      "description": "An Agent's closeout held a supervised task's delivery for the owner, but no review came since: the hub sends unblock supervisor (#13191). It is its supervisor's to turn into a real decision, park or send on, so it is in In progress with its supervisor reviewing, never in Needs you; the web lists it under Persona reviewing (web_review). A client that does not know the value treats it as not the owner's.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "server/internal/assistant/delivery.go currentDelivery",
+        "docs/assistant/agent-work.md"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-held",
+            "title": "Send the sample notice",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-held",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": ""
+            },
+            "delivery": {
+              "state": "pr",
+              "gate": "Approve the test send after the deploy",
+              "unblock": "supervisor",
+              "at": "2026-11-10T08:40:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "next_change_at": "2026-11-12T08:40:00Z",
+              "rank": 0,
+              "next_actor": "main"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-held",
+            "title": "w-held",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "state_since": "2026-11-10T08:40:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-decided",
+            "title": "w-decided",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "state_since": "2026-11-10T08:40:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [],
+        "shelved": [],
+        "supervisor_review": [
+          "task:t-held"
+        ],
+        "web_review": [
+          "task:t-held"
+        ],
+        "next_actor": {
+          "t-held": "main"
+        }
+      }
+    },
+    {
+      "name": "finished_tasks_with_leftover_asks_in_neither",
+      "description": "An ask makes a task the owner's only while the task is open, as the hub's To-dos triage has it (#12974). A task its supervisor's accepting review closed, whose \"please verify\" ask was left on it (t-verified), is under Finished like any other task that finished in the last day, not in Needs you; so is a closed task that still carries a decision or a cannot ask (t-old-decision is older than a day, t-cannot was made by hand: in no entry). Only the open task's decision (t-open-decision) waits on the owner. A withdrawn plan (p-withdrawn) is not a row; the open one (p-open) is. Every Needs you row is one the tray lists, so its count is these rows.",
+      "source": [
+        "web/src/lib/assistant-entries.ts taskAwaitsDecision",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt awaitsDecision",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.awaitsDecision",
+        "server/internal/assistant/todo_triage.go ruleOwnerDecides",
+        "issue #12974"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T12:00:00Z",
+        "todos": [
+          {
+            "id": "t-verified",
+            "title": "Ship the export fix",
+            "origin": "main-chat",
+            "created_at": "2026-11-09T08:00:00Z",
+            "updated_at": "2026-11-10T10:00:03Z",
+            "agents": [],
+            "done_at": "2026-11-10T10:00:00Z",
+            "done_by": "review",
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "accepted",
+              "reviews": [
+                {
+                  "verdict": "accepted",
+                  "note": "All criteria met",
+                  "at": "2026-11-10T10:00:00Z"
+                }
+              ]
+            },
+            "ask": {
+              "verdict": "Done: deployed, please verify",
+              "asked_at": "2026-11-10T10:00:03Z",
+              "risk": "safe"
+            },
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed",
+                "args": {
+                  "by": "review"
+                }
+              },
+              "since": "2026-11-10T10:00:00Z",
+              "next_change_at": "2026-11-11T10:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-old-decision",
+            "title": "Pick the backup window",
+            "origin": "main-chat",
+            "created_at": "2026-11-07T08:00:00Z",
+            "updated_at": "2026-11-08T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-08T08:00:00Z",
+            "ask": {
+              "verdict": "Night or morning?",
+              "asked_at": "2026-11-07T09:00:00Z",
+              "outcome": "decide"
+            },
+            "view": {
+              "phase": "done",
+              "section": "done",
+              "reason": "completed",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-08T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-cannot",
+            "title": "Renew the certificate",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T09:00:00Z",
+            "agents": [],
+            "done_at": "2026-11-10T09:00:00Z",
+            "ask": {
+              "verdict": "Cannot do it without the registrar login",
+              "asked_at": "2026-11-10T08:00:00Z",
+              "outcome": "cannot"
+            },
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "completed"
+              },
+              "since": "2026-11-10T09:00:00Z",
+              "next_change_at": "2026-11-11T09:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "todo_od_open_decision",
+            "title": "Choose the alert channel",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T11:00:00Z",
+            "agents": [],
+            "ask": {
+              "verdict": "Chat or mail?",
+              "asked_at": "2026-11-10T11:00:00Z",
+              "outcome": "decide"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "decision"
+              },
+              "since": "2026-11-10T11:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "todo:decision@2026-11-10T11:00:00Z",
+                  "kind": "decision",
+                  "home": "todo",
+                  "round": "2026-11-10T11:00:00Z",
+                  "risk": "open",
+                  "lockscreen": "open_only"
+                }
+              ],
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {
+          "p-open": {
+            "id": "p-open",
+            "conversation": "main-chat",
+            "state": "open",
+            "created_at": "2026-11-10T11:30:00Z",
+            "tasks": [
+              {
+                "title": "Rotate the logs",
+                "prompt": "Rotate them",
+                "cwd": "/home/user/project",
+                "machine": "mac"
+              }
+            ]
+          },
+          "p-withdrawn": {
+            "id": "p-withdrawn",
+            "conversation": "main-chat",
+            "state": "dismissed",
+            "created_at": "2026-11-10T09:30:00Z",
+            "tasks": [
+              {
+                "title": "Compare the two indexers",
+                "prompt": "Compare them",
+                "cwd": "/home/user/project",
+                "machine": "mac"
+              }
+            ]
+          }
+        },
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:todo_od_open_decision"
+        ],
+        "shelved": [],
+        "finished": [
+          "task:t-verified"
+        ],
+        "finished_new": [
+          "task:t-verified"
+        ],
+        "next_actor": {
+          "t-verified": "",
+          "t-old-decision": "",
+          "t-cannot": "",
+          "todo_od_open_decision": "owner"
+        }
+      }
+    },
+    {
+      "name": "interrupted_taken_over_by_main_and_parked",
+      "description": "Main supervises the task, its run was cut off by a model error, and Main parked it on the vendor's reply afterwards: the park, not the cut, says what it waits on. Its move is external (next_actor), so it is not in Needs you; the web lists it in its Parked tray.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "server/internal/assistant/todo/projection actor.go"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-parked",
+            "title": "Sync the vendor catalog",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:30:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-parked",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "parked",
+              "updated_at": "2026-11-10T08:30:00Z",
+              "reviews": [
+                {
+                  "at": "2026-11-10T08:30:00Z",
+                  "verdict": "parked",
+                  "note": "Waits for the vendor's reply"
+                }
+              ],
+              "parked": {
+                "reason": "Waits for the vendor's reply",
+                "waiting_on": "someone_else",
+                "until": "2026-11-11T09:00:00Z"
+              }
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "someone_else",
+              "line": {
+                "key": "parked",
+                "args": {
+                  "reason": "Waits for the vendor's reply",
+                  "until": "2026-11-11T09:00:00Z"
+                }
+              },
+              "since": "2026-11-10T08:30:00Z",
+              "rank": 0,
+              "next_actor": "external",
+              "gate": {
+                "summary": "Waits for the vendor's reply",
+                "until": "2026-11-11T09:00:00Z"
+              }
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-parked",
+            "title": "w-parked",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:10:00Z",
+            "state_since": "2026-11-10T08:10:00Z",
+            "turn_error": "API Error: 500 internal server error"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-parked"
+        ],
+        "shelved": [],
+        "web_parked": [
+          "task:t-parked"
+        ],
+        "next_actor": {
+          "t-parked": "external"
+        }
+      }
+    },
+    {
+      "name": "interrupted_replaced_by_a_new_todo",
+      "description": "A task cut off by a model error was replaced through task_plan by a new to-do with a different title: the old one is closed as superseded (done_by superseded, its Agent released) and is neither in Needs you nor under Finished; the new one runs.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "server/internal/assistant/todo/projection actor.go"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-old",
+            "title": "Export the report",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T07:00:00Z",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "done_at": "2026-11-10T08:40:00Z",
+            "done_by": "superseded",
+            "done_reason": "Replaced by t-new",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-old",
+                "linked_at": "2026-11-10T07:00:00Z",
+                "released_at": "2026-11-10T08:40:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "working",
+              "updated_at": "2026-11-10T08:40:00Z"
+            },
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "superseded"
+              },
+              "since": "2026-11-10T08:40:00Z",
+              "next_change_at": "2026-11-11T08:40:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-new",
+            "title": "Export the report as CSV",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:40:00Z",
+            "updated_at": "2026-11-10T08:40:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-new",
+                "linked_at": "2026-11-10T08:40:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "working",
+              "updated_at": "2026-11-10T08:40:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-new"
+                }
+              },
+              "since": "2026-11-10T08:45:00Z",
+              "rank": 0,
+              "next_actor": "system"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-old",
+            "title": "w-old",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:20:00Z",
+            "state_since": "2026-11-10T08:20:00Z",
+            "turn_error": "API Error: 500 internal server error"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-new",
+            "title": "w-new",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-11-10T08:45:00Z",
+            "state_since": "2026-11-10T08:45:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-new"
+        ],
+        "shelved": [],
+        "finished": [],
+        "next_actor": {
+          "t-old": "",
+          "t-new": "system"
+        }
+      }
+    },
+    {
+      "name": "interrupted_supervisor_gone",
+      "description": "A task whose supervisor Agent is gone (its computer no longer lists it) had its run cut off by a model error: nobody else can recover it, so the move falls back to the owner and it is in Needs you.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "server/internal/assistant/todo/projection actor.go"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-gone",
+            "title": "Rotate the signing key",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "lead-gone",
+                "linked_at": "2026-11-10T08:00:00Z",
+                "source": "leader"
+              },
+              {
+                "machine_id": "mac",
+                "session_id": "w-gone",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "mac/lead-gone",
+              "state": "working",
+              "updated_at": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "w-gone"
+                }
+              },
+              "since": "2026-11-10T08:20:00Z",
+              "rank": 0,
+              "next_actor": "owner"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-gone",
+            "title": "w-gone",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:20:00Z",
+            "state_since": "2026-11-10T08:20:00Z",
+            "turn_error": "API Error: 500 internal server error"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-gone"
+        ],
+        "running": [],
+        "shelved": [],
+        "next_actor": {
+          "t-gone": "owner"
+        }
+      }
+    },
+    {
+      "name": "interrupted_supervisor_alive",
+      "description": "The same cut-off run while its supervisor Agent is alive: the move is the supervisor's until it escalates, so the task is in progress, not in Needs you.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "server/internal/assistant/todo/projection actor.go"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-live",
+            "title": "Rotate the signing key",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "lead-live",
+                "linked_at": "2026-11-10T08:00:00Z",
+                "source": "leader"
+              },
+              {
+                "machine_id": "mac",
+                "session_id": "w-live",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "mac/lead-live",
+              "state": "working",
+              "updated_at": "2026-11-10T08:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "w-live"
+                }
+              },
+              "since": "2026-11-10T08:20:00Z",
+              "rank": 0,
+              "next_actor": "supervisor"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "lead-live",
+            "title": "lead-live",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:30:00Z",
+            "state_since": "2026-11-10T08:30:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-live",
+            "title": "w-live",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:20:00Z",
+            "state_since": "2026-11-10T08:20:00Z",
+            "turn_error": "API Error: 500 internal server error"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-live"
+        ],
+        "shelved": [],
+        "next_actor": {
+          "t-live": "supervisor"
+        }
+      }
+    }
+  ]
+}

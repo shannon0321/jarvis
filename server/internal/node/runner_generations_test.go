@@ -1,0 +1,250 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
+	"github.com/shannon0321/jarvis/server/internal/nodeclient"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// fakeDriver answers a runner's handover calls as a driver does (harness.Generation): it lets a quiet session go
+// with its record and adopts one.
+type fakeDriver struct {
+	mu       sync.Mutex
+	draining bool
+	busy     map[string]bool
+	calls    []string
+}
+
+func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
+	peer := rpc.New("runner", c)
+	peer.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+		var p struct {
+			ID       string `json:"session_id"`
+			Epoch    int64  `json:"epoch"`
+			Draining bool   `json:"draining"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, method+" "+p.ID)
+		switch method {
+		case "runtime.drain":
+			f.draining = p.Draining
+		case "runtime.release":
+			if f.busy[p.ID] {
+				return nil, &rpc.Error{Code: "agent_busy"}
+			}
+			return map[string]any{"epoch": p.Epoch, "record": map[string]string{"session": p.ID}}, nil
+		}
+		return map[string]any{}, nil
+	}
+	go func() { _ = peer.Serve(t.Context(), c) }()
+}
+
+// Two generations of a runner kind say hello side by side: the one of a build no longer installed drains, its quiet
+// sessions move to the installed build's runner at the next epoch, a working one stays until its turn ends, and a
+// message to it then moves it before its next turn starts.
+func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
+	shortHome(t)
+	t.Setenv(noderunner.Env, "codex")
+	socket := RuntimeSocketPath()
+	for _, d := range []string{filepath.Dir(socket), filepath.Dir(nodeclient.LaunchKeyPath())} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+		t.Fatal(err)
+	}
+	dir := noderunner.Dir(filepath.Dir(socket))
+	rh := NewRuntimeHost("fixture", socket)
+	rh.EnableAutoCompanions()
+	connect := func(gen, exe string, d *fakeDriver) *runtimeConn {
+		lease, err := noderunner.Register(dir, noderunner.Record{Kind: "codex", Gen: gen, Instance: "runner-" + gen, Exe: exe})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(lease.Close)
+		host, runner := net.Pipe()
+		t.Cleanup(func() { _ = host.Close(); _ = runner.Close() })
+		d.serve(t, runner)
+		peer := rpc.New("host", host)
+		go func() { _ = peer.Serve(t.Context(), host) }()
+		h := rh.reg.add(peer)
+		h.pid = os.Getpid()
+		if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: "codex", Instance: "runner-" + gen}); err != nil {
+			t.Fatalf("hello of %s: %v", gen, err)
+		}
+		return h
+	}
+	oldDriver, newDriver := &fakeDriver{busy: map[string]bool{"working": true}}, &fakeDriver{}
+	old := connect("v1", "an-older-build", oldDriver)
+	current := connect("v2", noderunner.Installed(), newDriver)
+	rh.reg.setSessions(old, []proto.Session{{SessionID: "idle", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true}},
+		{SessionID: "working", Status: proto.StatusWorking}})
+
+	rh.generationPass(t.Context())
+	if !old.isDraining() || current.isDraining() || !oldDriver.draining {
+		t.Fatalf("draining: old %v current %v", old.isDraining(), current.isDraining())
+	}
+	// node.info's runners: the installed build, which generation each runner runs, and which one drains.
+	if r := rh.runnerBuilds(); r == nil || r.Installed != "fixture" || len(r.Runners) != 2 || r.Runners[0].Gen != "v1" ||
+		r.Runners[0].DrainingSince == nil || r.Runners[0].Current || !r.Runners[1].Current || !r.Runners[1].Installed {
+		t.Fatalf("node.info's runners: %+v", r)
+	}
+	if h, _, _ := rh.reg.belongs("idle"); h != current || rh.coordinator().Moves.Epoch("idle") != 1 {
+		t.Fatalf("the idle session did not move: owner %v epoch %d", h == old, rh.coordinator().Moves.Epoch("idle"))
+	}
+	if row, _, ok := rh.reg.rowOf("idle"); !ok || row.Status != proto.StatusOffline || row.Capabilities.StopCause != proto.StopIdle {
+		t.Fatal("the handover lost its idle boundary")
+	}
+	if h, _, _ := rh.reg.belongs("working"); h != old || slices.Contains(oldDriver.calls, "runtime.release working") {
+		t.Fatal("the working session was asked to leave its runner mid-turn")
+	}
+	if owners := rh.reg.launcherOwners(); len(owners) > 0 {
+		for name, h := range owners {
+			if h == old {
+				t.Fatalf("the draining runner still offers %s", name)
+			}
+		}
+	}
+
+	// Its turn ends; a message moves it before the next one starts.
+	oldDriver.mu.Lock()
+	oldDriver.busy["working"] = false
+	oldDriver.mu.Unlock()
+	rh.reg.setSessions(old, []proto.Session{{SessionID: "working", Status: proto.StatusIdle}})
+	if !rh.moveNow(t.Context(), old, "working") {
+		t.Fatal("a message did not move the session off the draining runner")
+	}
+	if h, _, _ := rh.reg.belongs("working"); h != current || !slices.Contains(newDriver.calls, "runtime.adopt working") {
+		t.Fatal("the session's next turn would run on the draining runner")
+	}
+}
+
+func TestRunnerHandoverPreventsTransientOfflineGapBetweenReleaseAndAdopt(t *testing.T) {
+	shortHome(t)
+	t.Setenv(noderunner.Env, "claude")
+	socket := RuntimeSocketPath()
+	for _, d := range []string{filepath.Dir(socket), filepath.Dir(nodeclient.LaunchKeyPath())} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+		t.Fatal(err)
+	}
+	dir := noderunner.Dir(filepath.Dir(socket))
+	rh := NewRuntimeHost("fixture", socket)
+	rh.EnableAutoCompanions()
+	connect := func(gen, exe string) *runtimeConn {
+		lease, err := noderunner.Register(dir, noderunner.Record{Kind: "claude", Gen: gen, Instance: "runner-" + gen, Exe: exe})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(lease.Close)
+		host, runner := net.Pipe()
+		t.Cleanup(func() { _ = host.Close(); _ = runner.Close() })
+		peer := rpc.New("host", host)
+		go func() { _ = peer.Serve(t.Context(), host) }()
+		h := rh.reg.add(peer)
+		h.pid = os.Getpid()
+		if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: "claude", Instance: "runner-" + gen}); err != nil {
+			t.Fatalf("hello of %s: %v", gen, err)
+		}
+		return h
+	}
+	old := connect("v1", "older-build")
+	current := connect("v2", noderunner.Installed())
+	old.mu.Lock()
+	old.draining = true
+	old.mu.Unlock()
+	// Pre-populate: old owns "s1" idle, while current holds a stale offline copy loaded before turn completion.
+	rh.reg.setSessions(old, []proto.Session{{SessionID: "s1", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true}}})
+	rh.reg.setSessions(current, []proto.Session{{SessionID: "s1", Status: proto.StatusOffline, TurnError: "stale lost turn", Capabilities: &proto.SessionCapabilities{Read: true}}})
+	coord := rh.coordinator()
+	if _, ok := coord.Moves.Begin("s1"); !ok {
+		t.Fatal("could not begin move")
+	}
+	// While the move is in flight, old publishes an empty list right after Release before Adopt finishes.
+	rh.reg.setSessions(old, nil)
+	if row, owner, ok := rh.reg.rowOf("s1"); !ok || owner != old || row.Status != proto.StatusIdle || row.TurnError != "" {
+		t.Fatalf("mid-handover exposed stale/missing row: ok=%v ownerOld=%v status=%q err=%q", ok, owner == old, row.Status, row.TurnError)
+	}
+	// Once Adopt succeeds and OnMoved runs, ownership switches atomically with StopIdle and no duplicate row on current.
+	rh.reg.moved("s1", old, current)
+	_ = coord.Moves.End("s1", true)
+	if row, owner, ok := rh.reg.rowOf("s1"); !ok || owner != current || row.Status != proto.StatusOffline || row.Capabilities.StopCause != proto.StopIdle || row.TurnError != "" {
+		t.Fatalf("post-handover row = ok=%v ownerCur=%v status=%q cause=%q err=%q", ok, owner == current, row.Status, row.Capabilities.StopCause, row.TurnError)
+	}
+	current.mu.Lock()
+	count := len(current.sessions)
+	current.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("duplicate rows on current after handover: %d", count)
+	}
+}
+
+// While two generations of a runner list the same session, the one at work on it answers for it: a turn, an approval that
+// is open or a background command stays with the runner that has it, whatever the new one lists. The new one lists it
+// offline (its State's copy); a build from before that rule listed it idle. A quiet session is the current one's as soon
+// as it has it open, and one the current runner works on is never pushed back by the move that follows.
+func TestTheRunnerAtWorkOnASessionAnswersForIt(t *testing.T) {
+	t.Parallel()
+	two := func(older, newer proto.Session) (reg *runtimeRegistry, old, cur *runtimeConn) {
+		reg = newRuntimeRegistry()
+		conn := func(gen string) *runtimeConn {
+			h := reg.add(rpc.New(gen, nil))
+			h.mu.Lock()
+			h.ready, h.hello.Runtime, h.runner = true, "agy", &noderunner.Record{Kind: "agy", Gen: gen}
+			h.mu.Unlock()
+			return h
+		}
+		old, cur = conn("v1"), conn("v2")
+		old.draining = true
+		older.SessionID, newer.SessionID = "s", "s"
+		reg.setSessions(old, []proto.Session{older})
+		reg.setSessions(cur, []proto.Session{newer})
+		return reg, old, cur
+	}
+	lost := proto.Session{Status: proto.StatusIdle, TurnError: "lost the connection to the running turn"}
+	offline := proto.Session{Status: proto.StatusOffline}
+	for name, older := range map[string]proto.Session{
+		"a turn runs":                {Status: proto.StatusWorking},
+		"an approval is open":        {Status: proto.StatusBlocked},
+		"a question is pending":      {Status: proto.StatusIdle, PendingInteractions: 1},
+		"a background command runs":  {Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "b1"}}},
+		"a subagent runs":            {Status: proto.StatusIdle, Subagents: []proto.Subagent{{Running: true}}},
+		"a session is being started": {Status: proto.StatusIdle, Starting: true},
+	} {
+		for copied, newer := range map[string]proto.Session{"offline": offline, "idle with an error": lost} {
+			reg, old, _ := two(older, newer)
+			if row, owner, ok := reg.rowOf("s"); !ok || owner != old || row.TurnError != "" {
+				t.Errorf("%s on the older runner, %s on the new one: the older one answers %v, error %q", name, copied, owner == old, row.TurnError)
+			}
+		}
+	}
+	idle, working := proto.Session{Status: proto.StatusIdle}, proto.Session{Status: proto.StatusWorking}
+	if reg, old, _ := two(idle, offline); reg.ownerOf("s") != old {
+		t.Error("a quiet session left the older runner before it was moved")
+	}
+	reg, old, cur := two(idle, working)
+	if reg.ownerOf("s") != cur {
+		t.Error("the older runner answers for a session the current one works on")
+	}
+	reg.moved("s", old, cur)
+	if row, owner, ok := reg.rowOf("s"); !ok || owner != cur || row.Status != proto.StatusWorking {
+		t.Errorf("after the move: the current one answers %v, status %q; want its own word", owner == cur, row.Status)
+	}
+}

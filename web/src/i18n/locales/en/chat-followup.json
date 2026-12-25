@@ -1,0 +1,10 @@
+{
+  "task": "Scheduled task",
+  "once": "One-time follow-up",
+  "once_at": "One-time · {at}",
+  "repeating": "Recurring task",
+  "repeating_every": "Recurring · Every {every}",
+  "action_pending": "Updating schedule",
+  "action_failed": "Schedule update failed",
+  "cancelled": "Follow-up cancelled"
+}

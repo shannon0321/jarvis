@@ -1,0 +1,101 @@
+package todoread
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/repositorywire"
+)
+
+type AgentReading struct {
+	Machine, Session, Title, State string
+}
+
+type DecisionReading struct {
+	Row                   db.TodoDecisionRow
+	EarlierOutcome, Prior bool
+	At                    time.Time
+}
+
+// Snapshot holds the current read view before formatting. A conditional read
+// can compare this snapshot without building the detailed response.
+type Snapshot struct {
+	Overview
+	AllDecisions                  bool `json:"-"` // every decision in force, not the newest MaxDecisions
+	Zone, Layout                  string
+	Phase, Escalation, DecisionID string
+	Agents                        []AgentReading
+	Decisions                     []DecisionReading
+	Repositories                  repositorywire.TaskSet
+	Reports                       []Report `json:"-"` // include_reports=true (nil: not asked for)
+}
+
+func (s Snapshot) Render(loc *time.Location) string {
+	var b strings.Builder
+	WriteOverview(&b, s.Overview, loc, s.Layout)
+	if s.Phase != "" {
+		fmt.Fprintf(&b, "control_phase: %s\n", s.Phase)
+	}
+	b.WriteString(s.Escalation)
+	if s.DecisionID != "" {
+		fmt.Fprintf(&b, "decision_id: %s\n", s.DecisionID)
+	}
+	if len(s.Agents) > 0 {
+		b.WriteString("agents:\n")
+		for _, a := range s.Agents {
+			fmt.Fprintf(&b, "- %s/%s %q %s\n", a.Machine, a.Session, a.Title, a.State)
+		}
+	}
+	if len(s.Decisions) > 0 {
+		b.WriteString("decisions in force:\n")
+		shown := s.Decisions
+		if !s.AllDecisions {
+			shown = NewestDecisions(s.Decisions, MaxDecisions)
+		}
+		for _, d := range shown {
+			WriteDecision(&b, d.Row, d.EarlierOutcome, d.Prior, d.At, loc, s.Layout)
+		}
+		if n := len(s.Decisions) - len(shown); n > 0 {
+			fmt.Fprintf(&b, "(+%d earlier decisions; include_notes=true)\n", n)
+		}
+	}
+	if s.CanonicalRepository {
+		b.WriteString(FormatRepositories(s.Repositories))
+	}
+	WriteReports(&b, s.Reports, loc, s.Layout)
+	return b.String()
+}
+
+// MaxDecisions is how many decisions in force a read shows unless it asks for notes whole.
+const MaxDecisions = 5
+
+// NewestDecisions are the newest n of list (oldest first, as listed), with an earlier decision on the same question as
+// a newer one left out.
+func NewestDecisions(list []DecisionReading, n int) []DecisionReading {
+	seen := map[string]bool{}
+	var out []DecisionReading
+	for i := len(list) - 1; i >= 0 && len(out) < n; i-- {
+		d := list[i]
+		if q := strings.ToLower(strings.Join(strings.Fields(d.Row.Question), " ")); !d.EarlierOutcome && q != "" {
+			if seen[q] {
+				continue
+			}
+			seen[q] = true
+		}
+		out = append(out, d)
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// RecentDecision is how long a decision of a closed to-do stays in a compaction's recovery.
+const RecentDecision = 24 * time.Hour
+
+// StaleDecision reports whether a decision made at created on a to-do closed at doneAt (nil: open) is history a
+// compaction's recovery leaves out: the to-do closed and the decision is older than RecentDecision.
+func StaleDecision(doneAt *time.Time, created, now time.Time) bool {
+	return doneAt != nil && now.Sub(created) > RecentDecision
+}

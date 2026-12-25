@@ -1,0 +1,12 @@
+{
+  "message_count_one": "{count} message",
+  "message_count_other": "{count} messages",
+  "from": "From {name}",
+  "loop_tick": "Loop wake-up",
+  "source_conversation": "Conversation",
+  "source_patrol": "Scheduled agent check",
+  "source_followup": "Follow-up",
+  "source_scheduled_task": "Sent by a scheduled task",
+  "source_other": "Source",
+  "open_task": "{line}, open task"
+}

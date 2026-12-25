@@ -1,0 +1,20 @@
+{
+  "pick_title_todo": "Choose a to-do",
+  "pick_title_agent": "Choose an Agent",
+  "pick_subtitle": "Matches for {raw}",
+  "incomplete_notice": "Some computers or records are offline, so this list may be incomplete. Confirm the target before opening.",
+  "archived_badge": "Archived (stays archived)",
+  "done_badge": "Closed",
+  "decision_title": "Decision details",
+  "decision_answer": "Chosen: {answer}",
+  "decision_custom": "Custom instruction: {text}",
+  "decision_note": "Note: {note}",
+  "decision_open_todo": "Open linked to-do",
+  "decision_open_link": "Open external link",
+  "plan_title": "Plan tasks",
+  "plan_state_started": "Started",
+  "plan_state_dismissed": "Dismissed",
+  "plan_state_open": "Pending",
+  "plan_no_tasks": "No linked to-dos recorded for this plan.",
+  "untitled": "Untitled"
+}

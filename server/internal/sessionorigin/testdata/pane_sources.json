@@ -1,0 +1,15 @@
+[
+  {"name":"legacy Herdr pane", "want":"terminal", "session":{"pane_id":"w1:p2"}},
+  {"name":"bare Herdr pane", "want":"terminal", "session":{"pane_id":"p7", "source_kind":"runtime"}},
+  {"name":"unrecognized prefix is legacy Herdr", "want":"terminal", "session":{"pane_id":"custom:pane"}},
+  {"name":"explicit Herdr spelling remains legacy", "want":"terminal", "session":{"pane_id":"herdr:w1:p2"}},
+  {"name":"Codex App overrides botmux", "want":"desktop", "session":{"space_kind":"codex_app", "pane_id":"botmux:topic", "source_kind":"codex_app_server"}},
+  {"name":"Codex App without pane", "want":"desktop", "session":{"space_kind":"codex_app", "source_kind":"codex_history"}},
+  {"name":"unhosted runtime", "want":"unknown", "session":{"source_kind":"runtime", "source_instance_id":"example"}},
+  {"name":"unmarked history", "want":"unknown", "session":{"source_kind":"codex_history"}},
+  {"name":"transport alone is not an origin", "want":"unknown", "session":{"source_kind":"codex_app_server"}},
+  {"name":"host name alone is not a pane", "want":"unknown", "session":{"host":"herdr"}},
+  {"name":"no metadata", "want":"unknown", "session":{}},
+  {"name":"Feishu topic", "want":"feishu", "session":{"pane_id":"botmux:topic", "source_kind":"runtime"}},
+  {"name":"Feishu legacy transport", "want":"feishu", "session":{"pane_id":"botmux:other"}}
+]

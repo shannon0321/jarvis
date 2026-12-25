@@ -1,0 +1,2 @@
+<persona-context kind="gated-cli">Use the mapped tools with the CLI arguments. Direct shell calls have no credentials.
+`ex` → `example_api`</persona-context>

@@ -1,0 +1,4 @@
+{{- /* A turn of the bound Persona conversation that came from elsewhere is over (docs/assistant/voice.md「Per-round tracking」, voice/runs.go):
+a chat app's bot (.Channel: its name), or Persona's own (a scheduled task, a task reporting back; .Channel ""). Its
+answer went back there: the voice model only mentions it, once per channel a call, and never reads what it said. */ -}}{{- $to := or .To "The Persona main conversation" -}}
+{{$to}} has finished a turn that {{with .Channel}}came from {{.}}{{else}}began elsewhere (a scheduled task, a task reporting back){{end}}, not from the user in this call; its reply {{if .Channel}}went back there{{else}}is in the conversation{{end}}. Only mention it in one sentence ("{{if .Channel}}there's a new reply on {{.Channel}}{{else}}there's something new in the conversation{{end}}"), do not read it out, do not call any tools, and go on with what you were talking about.

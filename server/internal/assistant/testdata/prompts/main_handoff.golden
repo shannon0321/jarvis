@@ -1,0 +1,11 @@
+<persona-context kind="context" title="Continuing from the previous main conversation" url="">
+This is the new main conversation: the user archived the previous main conversation (a1b2c3d4-0000-4000-8000-000000000001) at 11月4日 21:30 and switched to this one. Below is the background the previous one left, for reference only; do what this message itself asks. To see more, read a1b2c3d4-0000-4000-8000-000000000001 with agent_read (conversation). Do not respond to this background specially.
+
+Summary from when the previous conversation was compacted:
+示例摘要：用户在整理周末出游计划，酒店已订好，还差火车票。
+
+The last few messages after the summary:
+User: 示例问题：火车票买了吗
+You: 示例回答：还没有，等你确认时间
+</persona-context>
+今天有什么安排

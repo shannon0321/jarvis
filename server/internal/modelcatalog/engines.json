@@ -1,0 +1,86 @@
+{
+  "agy": {
+    "display_name": "Antigravity",
+    "model_catalog": {
+      "collapse_named_aliases": true,
+      "compact_names": [
+        { "pattern": "(?i)^Gemini [0-9.]+ (.+)$", "label": "$1" },
+        { "pattern": "(?i)^Claude (.+)$", "label": "$1" },
+        { "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$", "label": "$1" }
+      ],
+      "effort_variant_suffixes": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "variant_separator": "-"
+    }
+  },
+  "claude": {
+    "display_name": "Claude Code",
+    "model_catalog": {
+      "default_efforts": ["low", "medium", "high", "max"],
+      "default_effort": "high",
+      "compact_names": [
+        { "pattern": "(?i)^Claude (.+)$", "label": "$1" }
+      ],
+      "series_rules": [
+        {
+          "pattern": "^claude-(?P<tier>[a-z]+)-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?(?:\\[[^]]+\\])?$",
+          "key": "claude:$tier",
+          "label": "Claude $tier",
+          "versioned_label": true,
+          "ranks": [
+            "claude:fable",
+            "claude:opus",
+            "claude:sonnet",
+            "claude:haiku"
+          ]
+        },
+        {
+          "pattern": "^claude-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)-(?P<tier>[a-z]+)(?:-[0-9]{8})?$",
+          "key": "claude:$tier",
+          "label": "Claude $tier",
+          "versioned_label": true,
+          "ranks": [
+            "claude:fable",
+            "claude:opus",
+            "claude:sonnet",
+            "claude:haiku"
+          ]
+        }
+      ]
+    }
+  },
+  "claude-desktop": {
+    "display_name": "Claude Desktop"
+  },
+  "codex": {
+    "display_name": "Codex",
+    "model_catalog": {
+      "compact_names": [
+        { "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$", "label": "$1" }
+      ],
+      "default_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "default_effort": "xhigh",
+      "series_rules": [
+        {
+          "pattern": "^gpt-(?P<version>[0-9]+(?:\\.[0-9]+)*)(?:-(?P<tier>[a-z][a-z0-9-]*))?$",
+          "key": "gpt:$tier",
+          "label": "GPT $tier"
+        }
+      ]
+    }
+  },
+  "codex-app": {
+    "display_name": "Codex App"
+  }
+}

@@ -1,0 +1,11 @@
+<persona-envelope>{"v":1,"id":"env_e9c70cba2870041e004dc2ccdd5d46d6","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1","todo_2"],"args":{"count":"2"}}</persona-envelope>
+📋 Supervision: 2 of the tasks you handed out need you
+(This is a supervision message from Persona, not a message from the user.)
+<persona-supervision level="triage" />
+
+1. Task “Redraw the toolbar icons” (todo_1, signal=check_due): the check you set is due (Check whether the design team supplied the icons. If it is still waiting, check again in an hour.); on box session_id=s1
+
+2. Task “Move reports to the new store” (todo_2, signal=check_due): the check you set is due (Check whether import finished.); since your last look 25m ago: 18 new transcript entries, last activity 1m ago, criteria moved: 1, 3; on box session_id=s2
+
+How to handle this signal:
+- `check_due`: follow up on the reason you set this check. If the task is still open, set its next check with `task_review(wait: {in, summary})`. The owner reads that summary as your conclusion: one sentence in their language, what you found and what comes next.

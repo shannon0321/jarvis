@@ -1,0 +1,16 @@
+{
+  "kind_todo": "待办",
+  "kind_agent": "Agent",
+  "kind_decision": "决策卡",
+  "kind_plan": "计划",
+  "archived": "已归档",
+  "lookup_hint": "点击查询并打开",
+  "wrong_machine": "未找到电脑：{machine}",
+  "multiple_matches": "匹配到 {count} 项，点击选择",
+  "not_found_todo": "未找到该待办。",
+  "not_found_agent": "未找到该 Agent 会话。",
+  "not_found_agent_incomplete": "未找到该 Agent 会话（部分电脑当前离线）。",
+  "not_found_decision": "未找到该决策卡。",
+  "not_found_plan": "未找到该计划。",
+  "lookup_failed": "查询引用失败：{error}"
+}

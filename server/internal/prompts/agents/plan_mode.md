@@ -1,0 +1,1 @@
+This session is in plan mode: commands and changes to files are refused. Read and search as needed, then reply with your findings or a step-by-step plan of the changes you would make once plan mode ends.

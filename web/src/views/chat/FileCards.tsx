@@ -1,0 +1,159 @@
+// Files a message carries as <persona-file> tags (AGENTS/protocol/protocol.md "Sending videos"; iOS draws the same cards), and files an
+// answer names by path that exist on the machine: videos and audio play in place, documents are cards with their first
+// page (iOS DocumentCards), other files open in the file viewer.
+import { useMemo, useRef, useState } from "react";
+import { fileThumbURL } from "../../lib/api";
+import { documentKind, isDarkPage, isDocument, MAX_DOCUMENT_CARDS } from "../../lib/documents";
+import { usePathLinks } from "../../lib/path-presence";
+import { bytes } from "../../lib/format";
+import { openPanel } from "../../lib/panel";
+import { formatDuration, mediaKindOf, replyPaths } from "../../lib/turn-labels";
+import { type AttachedFile } from "../../lib/timeline-types";
+import { Icon } from "../../ui/icons";
+import { Chevron } from "../../ui/icons/IconTurn";
+import { MediaPlayer } from "../../ui/Media";
+import { FileGlyph } from "../session/files/parts";
+import { edgeMask, useEdgeFade } from "./edge-fade";
+import { t } from "../../i18n";
+
+/** A message of yours with more files than this folds to `FOLDED` and a row that opens the rest (iOS AttachedFileCards). */
+const FOLD_AT = 4;
+const FOLDED = 3;
+
+export function FileCards({ files, mid, align = "end" }: { files: AttachedFile[]; mid: string; align?: "start" | "end" }) {
+  const [all, setAll] = useState(false);
+  if (!files.length) return null;
+  // the files sent with your message (#8361): past four, three and "N more files", opened and folded in place
+  const folds = align === "end" && files.length > FOLD_AT;
+  const shown = folds && !all ? files.slice(0, FOLDED) : files;
+  return (
+    <div className={align === "end" ? "flex max-w-full flex-col items-end gap-1.5" : "flex max-w-full flex-col items-start gap-1.5"}>
+      {shown.map((f) => (
+        <FileCard key={f.path} f={f} mid={mid} />
+      ))}
+      {folds && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll((v) => !v)}
+          className="flex max-w-[360px] min-w-0 items-center gap-1.5 rounded-[12px] bg-inset px-3 py-2 text-meta text-accent shadow-hairline hover:bg-hover"
+          data-testid="file-cards-more"
+        >
+          {all ? t("chat-attachedphotos.files_less") : t("chat-attachedphotos.files_more", { count: files.length - FOLDED })}
+          <Chevron open={all} from="down" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FileCard({ f, mid }: { f: AttachedFile; mid: string }) {
+  // the length the file really has wins over the one the message says (it may be rounded, or wrong)
+  const [real, setReal] = useState<number | undefined>(undefined);
+  const duration = real ?? f.duration;
+  const meta = [f.size ? bytes(f.size) : "", duration ? formatDuration(duration) : ""].filter(Boolean).join(" · ");
+  if (f.kind === "video" || f.kind === "audio")
+    return (
+      <figure className="m-0 flex w-[min(360px,100%)] flex-col gap-1">
+        <MediaPlayer mid={mid} path={f.path} kind={f.kind} className={f.kind === "video" ? "max-h-[420px] w-full" : undefined} compact onDuration={setReal} />
+        <figcaption className="flex min-w-0 items-center gap-1.5 px-1 text-[11.5px] text-ink-3">
+          <span className="min-w-0 truncate">{f.name}</span>
+          {meta && <span className="shrink-0 tabular-nums">{meta}</span>}
+        </figcaption>
+      </figure>
+    );
+  return (
+    <button
+      type="button"
+      onClick={() => openPanel({ kind: "file", mid, path: f.path })}
+      className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
+      title={f.path}
+    >
+      <Icon name={f.kind === "image" ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
+      <span className="min-w-0 truncate text-[13px] text-ink">{f.name}</span>
+      {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
+    </button>
+  );
+}
+
+/** The pictures, media and documents a text names by absolute path that are there on the machine. */
+export function useNamedFiles(text: string, mid: string | undefined, cwd?: string): AttachedFile[] {
+  const paths = useMemo(() => replyPaths(text), [text]);
+  const { stat, key } = usePathLinks(mid, cwd, paths);
+  return useMemo<AttachedFile[]>(
+    () =>
+      paths.flatMap((p) => {
+        const s = stat(p);
+        return s?.kind === "file" ? [{ kind: mediaKindOf(p), path: p, name: p.split("/").pop() || p, size: s.size }] : [];
+      }),
+    [paths, key], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+}
+
+/** Those an answer names, as cards under it (iOS links the same). */
+export function ReplyFiles({ text, mid, cwd }: { text: string; mid: string; cwd?: string }) {
+  const files = useNamedFiles(text, mid, cwd);
+  const docs = files.filter((f) => isDocument(f.path)).slice(0, MAX_DOCUMENT_CARDS);
+  const rest = files.filter((f) => !isDocument(f.path));
+  return files.length ? (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {rest.length > 0 && <FileCards files={rest} mid={mid} align="start" />}
+      {docs.length > 0 && <DocumentCards files={docs} mid={mid} cwd={cwd} />}
+    </div>
+  ) : null;
+}
+
+/** The documents an answer names, as cards with their first page, in a row that scrolls sideways (iOS DocumentCards). */
+export function DocumentCards({ files, mid, cwd }: { files: AttachedFile[]; mid: string; cwd?: string }) {
+  const row = useRef<HTMLDivElement>(null);
+  const { edges, measure } = useEdgeFade(row, [files.length]);
+  const mask = edgeMask(edges);
+  return (
+    <div
+      ref={row}
+      onScroll={measure}
+      className="flex max-w-full gap-2 overflow-x-auto overscroll-x-contain py-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      style={{ maskImage: mask, WebkitMaskImage: mask }}
+    >
+      {files.map((f) => (
+        <DocumentCard key={f.path} f={f} mid={mid} cwd={cwd} />
+      ))}
+    </div>
+  );
+}
+
+function DocumentCard({ f, mid, cwd }: { f: AttachedFile; mid: string; cwd?: string }) {
+  // no thumbnail (an old hub, a machine that cannot draw it, the file gone) or a dark page (Quick Look in dark mode):
+  // the file's glyph, as iOS falls back to its symbol
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => openPanel({ kind: "file", mid, path: f.path })}
+      title={f.path}
+      className="flex h-16 w-60 max-w-full shrink-0 items-center gap-3 rounded-[14px] bg-inset px-2 text-left shadow-hairline hover:bg-hover"
+      style={{ animation: "fade-in 220ms ease-out both" }}
+      data-testid="document-card"
+    >
+      <span className="flex h-12 w-9 shrink-0 items-center justify-center">
+        {failed ? (
+          <FileGlyph name={f.name} size={18} />
+        ) : (
+          <img
+            src={fileThumbURL(mid, f.path, cwd, 128)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={(e) => isDarkPage(e.currentTarget) && setFailed(true)}
+            onError={() => setFailed(true)}
+            className="max-h-full max-w-full rounded-[4px] bg-white object-contain shadow-hairline"
+          />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-[13px] font-medium text-ink">{f.name}</span>
+        <span className="truncate text-[11.5px] text-ink-3">{documentKind(f.path)}</span>
+      </span>
+    </button>
+  );
+}

@@ -1,0 +1,240 @@
+package node
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/nodeclient"
+	"github.com/shannon0321/jarvis/server/internal/testhome"
+)
+
+// fakeClaudeHome puts a fake claude on PATH, run through the interactive zsh the assistant starts in.
+func fakeClaudeHome(t *testing.T, script string) {
+	t.Helper()
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("no zsh")
+	}
+	fakeClaudeHomeFiles(t, zsh, script)
+}
+
+// fakeClaudeHomeBash uses the assistant's production bash fallback for a regression that must execute without zsh.
+func fakeClaudeHomeBash(t *testing.T, script string) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("no bash: %v", err)
+	}
+	fakeClaudeHomeFiles(t, bash, script)
+}
+
+func fakeClaudeHomeFiles(t *testing.T, shell, script string) {
+	t.Helper()
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, fakeClaudeRC(shell)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The fake claude is meant to work, so mark its first-run setup finished: the launcher check's onboarding gate
+	// (claudeonboarding.go) otherwise stops before it ever runs.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"hasCompletedOnboarding":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("ZDOTDIR", home)
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", strings.Join([]string{bin, filepath.Dir(shell), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	// The launcher assertions are about what the launcher declares, not what the developer's own shell exports (a
+	// gateway of its own included: tool search follows it, #10365).
+	for _, k := range []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ENABLE_TOOL_SEARCH", "ANTHROPIC_BASE_URL"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	// Nor the machine's managed Claude Code policy (claudeEndpoint reads its env first).
+	managed := claudeManagedSettingsFiles
+	claudeManagedSettingsFiles = func() []string { return nil }
+	t.Cleanup(func() { claudeManagedSettingsFiles = managed })
+}
+
+func fakeClaudeRC(shell string) string {
+	return "." + strings.TrimSuffix(filepath.Base(shell), ".exe") + "rc"
+}
+
+// useShellLauncherNames keeps command construction on the shell launcher path by hiding installed agents.
+func useShellLauncherNames(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", home)
+	t.Setenv("PERSONA_NODEJS", "")
+	hideMachineAgents(t)
+}
+
+// A launcher that exits before reading the message (its node socket gone: "no persona node") lost it: the send says
+// so with what it printed, instead of answering ok and leaving the message at "Delivering" for good.
+func TestAssistantSendFailsWhenTheLauncherDoesNotStart(t *testing.T) {
+	fakeClaudeHome(t, "printf '\\033[31mERROR\\033[0m: gitstatus failed\\n\\n' >&2\necho 'personad launch opus: no persona node: dial unix node.sock: connect: connection refused' >&2\nexit 1\n")
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	_, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	if err == nil {
+		t.Fatal("a launcher that did not start answered ok")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "没有启动起来") || !strings.Contains(msg, "no persona node") || strings.Contains(msg, "\x1b") {
+		t.Fatalf("error: %q", msg)
+	}
+	n.mu.Lock()
+	left := len(n.procs)
+	n.mu.Unlock()
+	if left != 0 {
+		t.Fatal("the dead process is still kept")
+	}
+}
+
+// One that starts answers as before, as soon as its first line comes out.
+func TestAssistantSendReturnsOnceTheProcessStarted(t *testing.T) {
+	fakeClaudeHome(t, `case " $* " in *" auth status "*) echo '{"loggedIn":true}'; exit 0 ;; esac
+read line
+echo '{"type":"system","subtype":"init"}'
+sleep 30
+`)
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	start := time.Now()
+	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) >= assistantStartWait {
+		t.Fatalf("waited the whole start wait (%v) for a process that started", time.Since(start))
+	}
+	n.stopAssistant(id)
+}
+
+// The node socket replaced by a file nothing answers on is re-created; one a newer node listens on is left alone.
+func TestSockGoneTellsADeadReplacementFromALiveOne(t *testing.T) {
+	dir := testhome.ShortDir(t)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	clearPersonaHome(t)
+	if err := os.MkdirAll(filepath.Dir(nodeclient.SocketPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := &Node{}
+	if _, err := n.listenOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if why := n.sockGone(); why != "" {
+		t.Fatalf("its own socket: %q", why)
+	}
+
+	// Another process listens on the path and exits without unlinking.
+	_ = os.Remove(nodeclient.SocketPath())
+	other, err := net.Listen("unix", nodeclient.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.(*net.UnixListener).SetUnlinkOnClose(false)
+	other.Close()
+	if why := n.sockGone(); !strings.Contains(why, "nothing answers") {
+		t.Fatalf("a dead replacement: %q", why)
+	}
+	if _, err := n.listenOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.Dial("unix", nodeclient.SocketPath()); err != nil {
+		t.Fatalf("not re-created: %v", err)
+	} else {
+		c.Close()
+	}
+
+	// A newer node's live socket stays its own.
+	_ = os.Remove(nodeclient.SocketPath())
+	newer, err := net.Listen("unix", nodeclient.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newer.Close()
+	go func() {
+		for {
+			c, err := newer.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	if why := n.sockGone(); why != "" {
+		t.Fatalf("a live newer socket: %q", why)
+	}
+
+	_ = os.Remove(nodeclient.SocketPath())
+	if why := n.sockGone(); why != "vanished" {
+		t.Fatalf("a removed socket: %q", why)
+	}
+}
+
+// An idle Claude process must reload changed AGENTS.md even when CLAUDE.md's import stays the same.
+func TestAssistantSendRestartsForNewInstructions(t *testing.T) {
+	fakeClaudeHomeBash(t, "echo '{\"type\":\"system\",\"subtype\":\"init\"}'\nwhile read line; do echo '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\"}'; done\n")
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	cwd := t.TempDir()
+	md := filepath.Join(cwd, "AGENTS.md")
+	if err := writeAssistantRules(cwd, "stacked_bar"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	id, err := n.assistantSend(ctx, "", cwd, "claude", "hello", nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { n.stopAssistant(id) }()
+	proc := func() *assistantProc {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.procs[id]
+	}
+	idle := func(p *assistantProc) {
+		t.Helper()
+		waitFor(t, "the turn to end", func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return !p.busy
+		})
+	}
+	first := proc()
+	idle(first)
+	if _, err := n.assistantSend(ctx, id, "", "", "again", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if proc() != first {
+		t.Fatal("restarted with the same AGENTS.md")
+	}
+	idle(first)
+	if err := os.WriteFile(md, []byte("ring"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.assistantSend(ctx, id, "", "", "today's calories", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := proc(); p == first || p == nil || p.instructions != instructionsDigest(cwd, "claude") {
+		t.Fatal("kept the process that read the old AGENTS.md")
+	}
+}

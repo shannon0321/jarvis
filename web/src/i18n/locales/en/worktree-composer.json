@@ -1,0 +1,23 @@
+{
+  "create": "Create worktree",
+  "check_result": "Check result",
+  "done": "Done",
+  "open": "Open worktree",
+  "machine": "Computer",
+  "current_machine": "Selected computer",
+  "project": "Project",
+  "git_source": "Git source workspace",
+  "generated": "Generate a name",
+  "start_agent": "Start agent in this worktree",
+  "created_help": "The worktree is ready. Starting an agent is optional and uses this existing checkout.",
+  "create_another": "Create another worktree",
+  "naming": "Naming",
+  "manual": "Choose branch and path",
+  "pending": "Creation is still in progress. You can close this dialog and check the same request later.",
+  "unsupported": "This engine does not support a selected option. Review the choices before creating.",
+  "storage_failed": "Could not save this creation request in the browser. Free browser storage and retry.",
+  "recovery_failed": "Could not restore the previous request safely. Keep this browser session and review its result before creating again.",
+  "not_ready": "Wait for repository options before creating.",
+  "offline": "This computer is offline. Reconnect it before creating.",
+  "retry": "Retry"
+}

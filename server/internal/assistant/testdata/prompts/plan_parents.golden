@@ -1,0 +1,3 @@
+Possible parents with open subtasks in the same repository. If the task serves the parent's goal, attach it; otherwise leave it standalone:
+- “Rework the export service” (4 open subtasks): todo_update(id=todo_example1, part_of=todo_example_parent)
+- “Release the export service” (1 open subtask): todo_update(id=todo_example2, part_of=todo_example_other)

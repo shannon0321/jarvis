@@ -1,0 +1,1 @@
+For choices or approvals, use request_user_input when available. For a managed task you can also call report_to_supervisor(kind="question") and stop for the reply. Never wait on Markdown options alone. Only the owner can grant new authority.

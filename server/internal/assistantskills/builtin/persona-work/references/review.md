@@ -1,0 +1,13 @@
+# Reviewing results
+
+For a status question, find the task with `todo_list` and read it with `todo_get`. Report its recorded review state, the linked Agent’s status and any pending criteria. If the Agent or its evidence is unavailable, say what you could verify and stop. Leave the decision with the owner.
+
+Read the original brief, its current criteria and the returned evidence. Verify each claimed deliverable, test or link that matters to the owner's request. Distinguish the Agent's report from evidence you checked. If the person asked for the result back for their review, show it to them and leave their decision open.
+
+Use `task_review` to submit proof per criterion, rework gaps or wait on an external event. Only Main accepts or closes tasks. A Supervisor Agent immediately reports a blocker or decision that requires Main with `report_to_supervisor` (`blocked` or `question`). It reserves `task_review(wait)` for a pull request, CI, a third party or a date (never Main or the Owner), forwards a pending worker card with `ask_escalate` and asks the Owner directly with its runtime's native question tool for its own choices or confirmations. The Main Assistant closes personal items without an Agent through `todo_update` state done.
+
+Tell the owner the outcome, the evidence and anything still pending. Use the conclusion card when the tool sends one. Put project conclusions in the existing project timeline. Every verb's fields and refusals, and what Persona derives: [Moving a task on](task-review.md).
+
+## Event-driven closeout routing
+
+- **All `part_of` children completed** (`parent_closeout`): verify the parent's criteria and accept it with `task_review` if supervised. Finish an unsupervised grouping item with `todo_update` state done. Keep an item awaiting the owner's review open. Summarize the deliverables and merged PRs.

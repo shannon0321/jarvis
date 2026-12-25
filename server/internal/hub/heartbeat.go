@@ -1,0 +1,124 @@
+package hub
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
+)
+
+// wsUpgrade captures the transport without depending on websocket's private connection fields.
+type wsUpgrade struct {
+	http.ResponseWriter
+	conn net.Conn
+}
+
+func (w *wsUpgrade) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	w.conn = conn
+	return conn, rw, err
+}
+
+func setHeartbeatKeepAlive(conn net.Conn, hb heartbeatConfig) error {
+	if !hb.negotiated {
+		return nil // Keep the transport defaults for legacy clients.
+	}
+	if wrapped, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = wrapped.NetConn() // TLS exposes its underlying transport.
+	}
+	if tcp, ok := conn.(interface {
+		SetKeepAliveConfig(net.KeepAliveConfig) error
+	}); ok {
+		return tcp.SetKeepAliveConfig(net.KeepAliveConfig{
+			Enable: true, Idle: time.Duration(hb.Interval) * time.Second,
+			Interval: time.Duration(hb.PongTimeout) * time.Second, Count: 3,
+		})
+	}
+	return nil
+}
+
+type wsWriter interface {
+	Write(context.Context, websocket.MessageType, []byte) error
+	Ping(context.Context) error
+}
+
+// writeWS keeps a pending protocol ping from blocking application replies or heartbeat changes.
+func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(heartbeatConfig)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hb := defaultHeartbeat()
+	ping := time.NewTicker(time.Duration(hb.Interval) * time.Second)
+	defer ping.Stop()
+	pong := time.NewTimer(time.Hour)
+	pong.Stop()
+	defer pong.Stop()
+	var pongDeadline <-chan time.Time
+	var pingStarted time.Time
+	result := make(chan error, 1)
+	c.mu.Lock()
+	updates := c.meta.updates
+	c.mu.Unlock()
+	var hints liveframes.ListHints
+	for {
+		var b []byte
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case hb = <-updates:
+			ping.Reset(time.Duration(hb.Interval) * time.Second)
+			if pongDeadline != nil {
+				pong.Reset(max(0, time.Duration(hb.PongTimeout)*time.Second-time.Since(pingStarted)))
+			}
+			keepAlive(hb)
+			c.helloAck(hb)
+		case b = <-c.out:
+			if hints.Hold(b) {
+				continue
+			}
+		case <-hints.Due:
+			b = hints.Flush()
+		case <-ping.C:
+			if pongDeadline != nil {
+				continue // Only one protocol ping may be outstanding.
+			}
+			pingStarted = time.Now()
+			c.recordSocketTraffic("websocket_ping", "started", 0, 0)
+			pong.Reset(time.Duration(hb.PongTimeout) * time.Second)
+			pongDeadline = pong.C
+			go func() { result <- conn.Ping(ctx) }()
+		case err := <-result:
+			if err != nil {
+				return err
+			}
+			pong.Stop()
+			c.recordSocketTraffic("websocket_pong", "received", 0, time.Since(pingStarted))
+			pongDeadline = nil
+		case <-pongDeadline:
+			return errDeviceSessionPongTimeout
+		}
+		if b == nil {
+			continue
+		}
+		if c.role == roleScoped {
+			b = c.scopedSocketFrame(b)
+			if b == nil {
+				continue
+			}
+		}
+		if c.dropped.Load() {
+			// Never advance a resume cursor past a gap while the slow socket closes.
+			continue
+		}
+		wctx, wcancel := context.WithTimeout(ctx, 20*time.Second)
+		err := conn.Write(wctx, websocket.MessageText, b)
+		wcancel()
+		if err != nil {
+			return err
+		}
+		c.recordSocketTraffic("websocket_frame", "written", int64(len(b)), 0)
+	}
+}

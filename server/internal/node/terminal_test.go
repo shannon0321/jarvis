@@ -1,0 +1,440 @@
+package node
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/herdr"
+	"github.com/shannon0321/jarvis/server/internal/host"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+// fakeObserveHerdr answers pane layout with an 80×24 pane and streams a whole frame and two diffs, then ends.
+func fakeObserveHerdr(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "herdr")
+	script := `#!/bin/sh
+case "$1 $2" in
+"pane layout") echo '{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"width":80,"height":24}}]}}}' ;;
+"terminal session")
+  [ "$4" = "--help" ] && exit 0
+  echo '{"type":"terminal.frame","seq":1,"full":true,"width":80,"height":24,"encoding":"ansi","bytes":"RlVMTA=="}'
+  echo '{"type":"terminal.frame","seq":2,"full":false,"width":80,"height":24,"encoding":"ansi","bytes":"ZDE="}'
+  echo '{"type":"terminal.frame","seq":3,"full":false,"width":80,"height":24,"encoding":"ansi","bytes":"ZDI="}'
+  sleep 0.3 ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+type termEvent struct {
+	Event     string `json:"-"`
+	SessionID string `json:"session_id"`
+	Epoch     string `json:"epoch"`
+	Seq       int    `json:"seq"`
+	Full      bool   `json:"full"`
+	Cols      int    `json:"cols"`
+	Data      string `json:"data"`
+	Error     string `json:"error"`
+	Control   bool   `json:"control"`
+	Taken     bool   `json:"taken"`
+}
+
+func TestTerminalWatchNeedsARunningSession(t *testing.T) {
+	n := &Node{agents: map[string]host.Agent{}, procs: map[string]*assistantProc{}, state: newState(),
+		hosts: herdrHosts(&herdr.Client{Bin: fakeObserveHerdr(t)})}
+	if _, err := n.terminalWatch(context.Background(), "gone", nil); err == nil {
+		t.Fatal("watched a session that is not running")
+	}
+}
+
+func TestFrameGateMergesBurstsOnly(t *testing.T) {
+	const minGap = 40 * time.Millisecond
+	var mu sync.Mutex
+	var sent []host.Frame
+	var at []time.Time
+	g := &frameGate{minGap: minGap, send: func(f host.Frame) { mu.Lock(); sent = append(sent, f); at = append(at, time.Now()); mu.Unlock() }}
+	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	start := time.Now()
+
+	// After a quiet spell: at once. Then a burst: held, merged.
+	g.put(host.Frame{Full: true, Data: b("F")})
+	g.put(host.Frame{Data: b("a")})
+	g.put(host.Frame{Data: b("b")})
+	// Quiet is counted from the last frame sent: wait for the burst to go out (late, on a loaded machine), then
+	// three gaps past it — not a fixed time from the start, which a slow timer eats into.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(at)
+		var last time.Time
+		if n > 0 {
+			last = at[n-1]
+		}
+		mu.Unlock()
+		if n >= 2 {
+			time.Sleep(time.Until(last.Add(3 * minGap)))
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the burst never went out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Quiet again: at once. Then held, and a whole frame replaces the diffs before it; the last size wins.
+	g.put(host.Frame{Data: b("c")})
+	g.put(host.Frame{Data: b("d")})
+	g.put(host.Frame{Full: true, Width: 90, Data: b("G")})
+	g.put(host.Frame{Width: 91, Data: b("e")})
+	g.flush() // the stream ended: what is held goes now
+
+	mu.Lock()
+	defer mu.Unlock()
+	var got []string
+	for _, f := range sent {
+		d, _ := base64.StdEncoding.DecodeString(f.Data)
+		got = append(got, fmt.Sprintf("%v:%s", f.Full, d))
+	}
+	if want := []string{"true:F", "false:ab", "false:c", "true:Ge"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("sent %v, want %v", got, want)
+	}
+	if at[0].Sub(start) > minGap/2 || at[2].Sub(at[1]) < 3*minGap {
+		t.Fatalf("first frames held: %v, then %v", at[0].Sub(start), at[2].Sub(at[1]))
+	}
+	if gap := at[1].Sub(at[0]); gap < 35*time.Millisecond {
+		t.Fatalf("burst went out %v after the frame before it", gap)
+	}
+	if sent[3].Width != 91 {
+		t.Fatalf("merged frame keeps the last size: %+v", sent[3])
+	}
+}
+
+// fakeControlHerdr is herdr's terminal session control: a whole frame at the size asked for, then what comes in on
+// stdin goes to log (a resize answers with a whole frame, "TAKE" plays someone taking the slot), and stdin closing is
+// the release. With busy present, a control without --takeover finds the slot held.
+func fakeControlHerdr(t *testing.T) (bin, log, busy string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin, log, busy = filepath.Join(dir, "herdr"), filepath.Join(dir, "log"), filepath.Join(dir, "busy")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1 $2" in
+"terminal session")
+  [ "$4" = "--help" ] && exit 0
+  case "$*" in *--takeover*) ;; *) if [ -f %[2]q ]; then
+    echo '{"type":"terminal.closed","reason":"terminal attach failed: terminal t1 already has an attached client; retry with --takeover"}'; exit 0; fi ;; esac
+  echo "start $*" >> %[1]q
+  echo '{"type":"terminal.frame","seq":1,"full":true,"width":44,"height":30,"encoding":"ansi","bytes":"RlVMTA=="}'
+  while read -r line; do
+    printf "%%s\n" "$line" >> %[1]q
+    case "$line" in
+    *terminal.resize*) echo '{"type":"terminal.frame","seq":2,"full":true,"width":40,"height":20,"encoding":"ansi","bytes":"RlVMTA=="}' ;;
+    *TAKE*) echo '{"type":"terminal.closed","reason":"terminal attach taken over"}'; exit 0 ;;
+    esac
+  done
+  echo released >> %[1]q
+  echo '{"type":"terminal.closed","reason":"detached"}' ;;
+*) exit 1 ;;
+esac
+`, log, busy)
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, log, busy
+}
+
+// controlNode is a node on a fake herdr, wired to a hub peer whose events are collected.
+func controlNode(t *testing.T, bin string) (*Node, *rpc.Peer, func() []termEvent) {
+	t.Helper()
+	n := &Node{agents: map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, procs: map[string]*assistantProc{}, state: newState(),
+		hosts: herdrHosts(&herdr.Client{Bin: bin})}
+	ctx, cancel := context.WithCancel(context.Background())
+	n2hR, n2hW := io.Pipe()
+	h2nR, h2nW := io.Pipe()
+	n.peer = rpc.New("n", n2hW)
+	n.peer.OnEvent = n.onTerminalEvent
+	hub := rpc.New("h", h2nW)
+	var mu sync.Mutex
+	var got []termEvent
+	hub.OnEvent = func(event string, params json.RawMessage) {
+		var e termEvent
+		_ = json.Unmarshal(params, &e)
+		e.Event = event
+		mu.Lock()
+		got = append(got, e)
+		mu.Unlock()
+	}
+	go func() { _ = hub.Serve(ctx, n2hR) }()
+	go func() { _ = n.peer.Serve(ctx, h2nR) }()
+	t.Cleanup(func() {
+		if s := n.termStreamOf("s1"); s != nil && s.ctl != nil {
+			n.terminalUnwatch("s1")
+			select { // the fake writes its log until it goes
+			case <-s.ctl.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+		cancel()
+		_ = n2hW.Close()
+		_ = h2nW.Close()
+	})
+	return n, hub, func() []termEvent { mu.Lock(); defer mu.Unlock(); return append([]termEvent(nil), got...) }
+}
+
+func readLog(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
+
+func TestTerminalControlTypesResizesAndLetsGo(t *testing.T) {
+	bin, log, _ := fakeControlHerdr(t)
+	n, hub, events := controlNode(t, bin)
+	res, err := n.terminalWatch(context.Background(), "s1", &termControl{Cols: 44, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["control"] != true || res["cols"] != 44 || res["rows"] != 30 {
+		t.Fatalf("watch = %v", res)
+	}
+	if l := readLog(log); !strings.Contains(l, "control w1:p1 --cols 44 --rows 30") || strings.Contains(l, "--takeover") {
+		t.Fatalf("herdr ran %q", l)
+	}
+	_ = hub.Notify("terminal.input", map[string]any{"session_id": "s1", "text": "ab\r"})
+	_ = hub.Notify("terminal.resize", map[string]any{"session_id": "s1", "cols": 40, "rows": 20})
+	_ = hub.Notify("terminal.scroll", map[string]any{"session_id": "s1", "lines": 3, "up": true})                         // an old hub: no cell
+	_ = hub.Notify("terminal.scroll", map[string]any{"session_id": "s1", "lines": 2, "up": false, "column": 7, "row": 9}) // under the finger
+	_ = hub.Notify("terminal.click", map[string]any{"session_id": "s1", "column": 5, "row": 7})
+	_ = hub.Notify("terminal.mouse", map[string]any{"session_id": "s1", "action": "drag", "button": "right", "column": 6, "row": 8, "modifiers": 5})
+	_ = hub.Notify("terminal.mouse", map[string]any{"session_id": "s1", "action": "bogus", "button": "left", "column": 6, "row": 8}) // herdr would not parse it: not sent
+	waitFor(t, "the resized frame", func() bool {
+		for _, e := range events() {
+			if e.Event == "terminal.frame" && e.Full && e.Cols == 40 {
+				return true
+			}
+		}
+		return false
+	})
+	waitFor(t, "the mouse events", func() bool { return strings.Contains(readLog(log), `"modifiers":5`) })
+	l := readLog(log)
+	// One wheel event a line (herdr gives a program one per command, whatever "lines" says), over a cell of the
+	// screen: the middle when the hub did not say (at 1;1 Codex's pinned prompt takes it and nothing scrolls).
+	if !strings.Contains(l, `{"text":"ab\r","type":"terminal.input"}`) || !strings.Contains(l, `{"cols":40,"rows":20,"type":"terminal.resize"}`) ||
+		strings.Count(l, `{"column":20,"direction":"up","lines":1,"row":10,"type":"terminal.scroll"}`) != 3 ||
+		strings.Count(l, `{"column":7,"direction":"down","lines":1,"row":9,"type":"terminal.scroll"}`) != 2 ||
+		!strings.Contains(l, `{"action":"down","button":"left","column":5,"row":7,"type":"terminal.mouse"}`) ||
+		!strings.Contains(l, `{"action":"up","button":"left","column":5,"row":7,"type":"terminal.mouse"}`) ||
+		!strings.Contains(l, `{"action":"drag","button":"right","column":6,"modifiers":5,"row":8,"type":"terminal.mouse"}`) ||
+		strings.Contains(l, "bogus") {
+		t.Fatalf("herdr got %q", l)
+	}
+	n.terminalUnwatch("s1")
+	waitFor(t, "the release", func() bool { return strings.Contains(readLog(log), "released") })
+	for _, e := range events() {
+		if e.Event == "terminal.end" {
+			t.Fatalf("letting go on the hub's word is not an end to report: %+v", e)
+		}
+	}
+}
+
+func TestTerminalControlAsksBeforeTakingOver(t *testing.T) {
+	bin, log, busy := fakeControlHerdr(t)
+	if err := os.WriteFile(busy, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, _, _ := controlNode(t, bin)
+	_, err := n.terminalWatch(context.Background(), "s1", &termControl{Cols: 44, Rows: 30})
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != "attach_busy" {
+		t.Fatalf("busy slot: %v", err)
+	}
+	if _, err := n.terminalWatch(context.Background(), "s1", &termControl{Cols: 44, Rows: 30, Takeover: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readLog(log), "--takeover") {
+		t.Fatal("did not take over")
+	}
+}
+
+func TestTerminalControlEndsWhenTakenOrForgotten(t *testing.T) {
+	bin, log, _ := fakeControlHerdr(t)
+	n, hub, events := controlNode(t, bin)
+	if _, err := n.terminalWatch(context.Background(), "s1", &termControl{Cols: 44, Rows: 30}); err != nil {
+		t.Fatal(err)
+	}
+	_ = hub.Notify("terminal.input", map[string]any{"session_id": "s1", "text": "TAKE"})
+	ended := func() *termEvent {
+		for _, e := range events() {
+			if e.Event == "terminal.end" {
+				return &e
+			}
+		}
+		return nil
+	}
+	waitFor(t, "terminal.end", func() bool { return ended() != nil })
+	if e := ended(); !e.Taken || !e.Control {
+		t.Fatalf("end = %+v", e)
+	}
+
+	old := termLease
+	termLease = 100 * time.Millisecond
+	t.Cleanup(func() { termLease = old })
+	n2, _, events2 := controlNode(t, bin)
+	if _, err := n2.terminalWatch(context.Background(), "s1", &termControl{Cols: 44, Rows: 30}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the lease to run out", func() bool {
+		for _, e := range events2() {
+			if e.Event == "terminal.end" && e.Control && !e.Taken {
+				return true
+			}
+		}
+		return false
+	})
+	// The node reports the end as it closes stdin; the fake herdr is still writing its log in the test's directory
+	// until it has said so (the directory cannot be removed under it).
+	waitFor(t, "the fake herdr to let go", func() bool { return strings.Contains(readLog(log), "released") })
+}
+
+// A slow link: while a frame is being written, herdr's reader is not held up; what comes meanwhile merges and goes
+// next, in order, and once it outgrows a whole screen a whole frame is asked for instead.
+func TestFrameGateWhileTheLinkIsBusy(t *testing.T) {
+	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var sent []string
+	refreshes := 0
+	g := &frameGate{minGap: time.Millisecond, send: func(f host.Frame) {
+		d, _ := base64.StdEncoding.DecodeString(f.Data)
+		mu.Lock()
+		first := len(sent) == 0
+		sent = append(sent, fmt.Sprintf("%v:%d:%.6s", f.Full, len(d), d))
+		mu.Unlock()
+		if first {
+			<-release // the link takes its time over the first one
+		}
+	}, refresh: func() { mu.Lock(); refreshes++; mu.Unlock() }}
+
+	g.put(host.Frame{Full: true, Data: b("FIRST")})
+	done := make(chan struct{})
+	go func() {
+		// None of these may wait for the link.
+		g.put(host.Frame{Data: b("ab")})
+		g.put(host.Frame{Data: b("cd")})
+		big := strings.Repeat("x", gateBudget)
+		g.put(host.Frame{Data: b(big)}) // past the budget: one refresh
+		g.put(host.Frame{Data: b(big)})
+		g.put(host.Frame{Full: true, Data: b("WHOLE")}) // herdr's answer drops the diffs it covers
+		g.put(host.Frame{Data: b("ef")})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("put waited for the link")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) { // refresh runs on its own goroutine
+		mu.Lock()
+		r := refreshes
+		mu.Unlock()
+		if r >= 1 || time.Now().After(deadline) {
+			break
+		}
+	}
+	close(release)
+	g.flush()
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"true:5:FIRST", "true:7:WHOLEe"}; fmt.Sprint(sent) != fmt.Sprint(want) {
+		t.Fatalf("sent %v, want %v", sent, want)
+	}
+	if refreshes != 1 {
+		t.Fatalf("refreshes = %d, want 1", refreshes)
+	}
+}
+
+// The stream's end waits for the frame on the wire and sends what is held before the caller says the stream ended.
+func TestFrameGateFlushWaitsForTheLink(t *testing.T) {
+	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var sent []string
+	g := &frameGate{minGap: time.Hour, send: func(f host.Frame) { // nothing goes out on a timer here
+		d, _ := base64.StdEncoding.DecodeString(f.Data)
+		mu.Lock()
+		first := len(sent) == 0
+		sent = append(sent, string(d))
+		mu.Unlock()
+		if first {
+			<-release
+		}
+	}}
+	g.put(host.Frame{Full: true, Data: b("A")})
+	g.put(host.Frame{Data: b("b")})
+	flushed := make(chan struct{})
+	go func() { g.flush(); close(flushed) }()
+	select {
+	case <-flushed:
+		t.Fatal("flush returned while a frame was still on the wire")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("flush never returned")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(sent) != fmt.Sprint([]string{"A", "b"}) {
+		t.Fatalf("sent %v", sent)
+	}
+}
+
+// streamHost gives an observer a whole frame and then diffs until it is told to stop.
+type streamHost struct {
+	bareHost
+	diffs int
+}
+
+func (h *streamHost) CanObserve() bool { return true }
+func (h *streamHost) PaneSize(context.Context, host.PaneRef) (int, int, error) {
+	return 80, 24, nil
+}
+func (h *streamHost) Observe(ctx context.Context, _ host.PaneRef, _, _ int, fn func(host.Frame)) error {
+	fn(host.Frame{Full: true, Data: "RlVMTA=="})
+	diff := base64.StdEncoding.EncodeToString(make([]byte, 3<<10))
+	for ctx.Err() == nil && h.diffs < 10_000 {
+		h.diffs++
+		fn(host.Frame{Data: diff})
+	}
+	return ctx.Err()
+}
+
+// A link that takes nothing holds the frames back. What waits is bounded all the same: past what the hub would keep
+// the stream starts over from a whole frame, instead of piling up diffs for as long as the link is stuck.
+func TestAnObservedTerminalStartsOverWhenTheLinkIsStuck(t *testing.T) {
+	stuck, release := io.Pipe()
+	h := &streamHost{bareHost: bareHost{kind: host.Herdr}}
+	n := &Node{agents: map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, procs: map[string]*assistantProc{}, state: newState(),
+		hosts: host.NewRegistry(h), peer: rpc.New("n", release)}
+	time.AfterFunc(50*time.Millisecond, func() { _ = stuck.Close() }) // the link breaks, which lets the last flush end
+	if _, err := n.observeOnce(context.Background(), "s1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ended with %v", err)
+	}
+	if most := termReplayLimit/(4<<10) + 1; h.diffs > most {
+		t.Fatalf("%d diffs were taken in, want at most %d", h.diffs, most)
+	}
+}

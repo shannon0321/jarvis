@@ -1,0 +1,217 @@
+# The routes the hub answers itself (registered here, not relayed to the manager). Kept by TestHubAnswersOnlyItsOwnRoutes
+# (hub/architecture_guard_test.go): only the hub's own belong here (connections, pairing / auth, admin, push delivery,
+# relays); business routes are the manager's, see docs/server/architecture.md「The hub is only a communication center」. Edit by hand, one pattern a line.
+/
+/api/
+/api/v1/admin/
+/api/v1/admin/cli/
+/api/v1/admin/plugins # legacy admin relay to the manager (before #1844)
+/api/v1/admin/plugins/ # legacy admin relay to the manager (before #1844)
+DELETE /api/v1/admin/devices/{id}
+DELETE /api/v1/admin/machines/{id}
+DELETE /api/v1/admin/peers/{hub_id}
+DELETE /api/v1/auth/tokens/{id}
+DELETE /api/v1/looks/uploads/{id} # the hub keeps the looks: personas/ is its own directory (look_uploads.go)
+DELETE /api/v1/machines/{mid}/files/entry
+DELETE /api/v1/managers/{id}
+DELETE /api/v1/sessions/{mid}/{sid}
+GET /api/v1/admin/devices
+GET /api/v1/admin/machines
+GET /api/v1/admin/mesh
+GET /api/v1/admin/network
+GET /api/v1/admin/overview
+GET /api/v1/admin/peers
+GET /api/v1/admin/state
+GET /api/v1/auth/tokens
+GET /api/v1/devices/push
+GET /api/v1/devices/{id}/prefs
+GET /api/v1/endpoints
+GET /api/v1/health
+GET /api/v1/hub/update
+GET /api/v1/hub/update/history
+GET /api/v1/interactions
+GET /api/v1/interactions/history
+GET /api/v1/looks
+GET /api/v1/machines
+GET /api/v1/machines/{mid}/dirs
+GET /api/v1/machines/{mid}/doctor
+GET /api/v1/machines/{mid}/file
+GET /api/v1/machines/{mid}/file/convert
+GET /api/v1/machines/{mid}/file/download
+GET /api/v1/machines/{mid}/file/thumb
+GET /api/v1/machines/{mid}/files/download
+GET /api/v1/machines/{mid}/files/list
+GET /api/v1/machines/{mid}/files/preview
+GET /api/v1/machines/{mid}/files/roots
+GET /api/v1/machines/{mid}/files/tail
+GET /api/v1/machines/{mid}/fs
+GET /api/v1/machines/{mid}/fs/find
+GET /api/v1/machines/{mid}/git/blob
+GET /api/v1/machines/{mid}/git/branches
+GET /api/v1/machines/{mid}/git/diff
+GET /api/v1/machines/{mid}/git/log
+GET /api/v1/machines/{mid}/git/pr
+GET /api/v1/machines/{mid}/git/review
+GET /api/v1/machines/{mid}/git/show
+GET /api/v1/machines/{mid}/git/status
+GET /api/v1/machines/{mid}/network
+GET /api/v1/machines/{mid}/panes
+GET /api/v1/machines/{mid}/ports
+GET /api/v1/machines/{mid}/ports/{port}
+GET /api/v1/machines/{mid}/ports/{port}/connect
+GET /api/v1/machines/{mid}/preview/connect
+GET /api/v1/machines/{mid}/preview/servers
+GET /api/v1/machines/{mid}/processes
+GET /api/v1/machines/{mid}/screen/video/connect
+GET /api/v1/machines/{mid}/services
+GET /api/v1/machines/{mid}/services/logs
+GET /api/v1/machines/{mid}/stat
+GET /api/v1/machines/{mid}/storage # machine storage relay (machine_storage.go)
+GET /api/v1/machines/{mid}/storage/hotspots # machine storage relay (machine_storage.go)
+GET /api/v1/machines/{mid}/toolchain # on-demand read-only node relay (machine_toolchain.go)
+GET /api/v1/managers
+GET /api/v1/mutes
+GET /api/v1/ops/{id}
+GET /api/v1/personas
+GET /api/v1/personas/{id}/{file...}
+GET /api/v1/pins
+GET /api/v1/rows # the changed rows the hub relays, whole sets of them (syncrows)
+GET /api/v1/sessions
+GET /api/v1/sessions/{mid}/{sid}/agent-messages
+GET /api/v1/sessions/{mid}/{sid}/info
+GET /api/v1/sessions/{mid}/{sid}/items
+GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full
+GET /api/v1/sessions/{mid}/{sid}/items/{iid}/image
+GET /api/v1/sessions/{mid}/{sid}/items/{iid}/visualization
+GET /api/v1/sessions/{mid}/{sid}/screen
+GET /api/v1/ws
+GET {bus.Path}
+GET {devicewire.RelayPath}
+GET {link.Path}
+GET {link.StreamPath}
+GET {peerPath}
+GET /i/{code}
+GET /i/{code}/docker
+PATCH /api/v1/machines/{mid}/files/entry
+PATCH /api/v1/managers/{id}
+POST /api/v1/admin/devices/pair
+POST /api/v1/admin/doctor
+POST /api/v1/admin/login
+POST /api/v1/admin/logout
+POST /api/v1/admin/machines
+POST /api/v1/admin/machines/{id}/connector
+POST /api/v1/admin/machines/{id}/link-pair
+POST /api/v1/admin/machines/{id}/reconnect
+POST /api/v1/admin/machines/{mid}/link-switch # admin relay to the computer's manager (link_switch.go)
+POST /api/v1/admin/password
+POST /api/v1/admin/peers
+POST /api/v1/admin/peers/code
+POST /api/v1/admin/peers/{hub_id}/center
+POST /api/v1/admin/peers/probe
+POST /api/v1/admin/reload
+POST /api/v1/admin/restart
+POST /api/v1/admin/setup
+POST /api/v1/admin/setup-code
+POST /api/v1/auth/pair-codes
+POST /api/v1/auth/tokens
+POST /api/v1/hub/update
+POST /api/v1/hub/update/check
+POST /api/v1/interactions/{id}/resolve
+POST /api/v1/looks/uploads # the hub keeps the looks: personas/ is its own directory (look_uploads.go)
+POST /api/v1/machines/{id}/confirm
+POST /api/v1/machines/{id}/reject
+POST /api/v1/machines/{mid}/doctor/fix
+POST /api/v1/machines/{mid}/files
+POST /api/v1/machines/{mid}/files/chmod
+POST /api/v1/machines/{mid}/files/copy
+POST /api/v1/machines/{mid}/files/create
+POST /api/v1/machines/{mid}/files/mkdir
+POST /api/v1/machines/{mid}/files/move
+POST /api/v1/machines/{mid}/files/rename
+POST /api/v1/machines/{mid}/files/restore
+POST /api/v1/machines/{mid}/files/trash
+POST /api/v1/machines/{mid}/files/upload
+POST /api/v1/machines/{mid}/files/write
+POST /api/v1/machines/{mid}/files/zip
+POST /api/v1/machines/{mid}/git/commit
+POST /api/v1/machines/{mid}/git/pr
+POST /api/v1/machines/{mid}/git/pull
+POST /api/v1/machines/{mid}/git/push
+POST /api/v1/machines/{mid}/git/stage
+POST /api/v1/machines/{mid}/git/stash
+POST /api/v1/machines/{mid}/git/switch
+POST /api/v1/machines/{mid}/node-update/{action}
+POST /api/v1/machines/{mid}/panes
+POST /api/v1/machines/{mid}/panes/agent
+POST /api/v1/machines/{mid}/panes/close
+POST /api/v1/machines/{mid}/panes/close_finished
+POST /api/v1/machines/{mid}/panes/git
+POST /api/v1/machines/{mid}/panes/split
+POST /api/v1/machines/{mid}/ports/{port}/open
+POST /api/v1/machines/{mid}/preview/start
+POST /api/v1/machines/{mid}/processes/{pid}/kill
+POST /api/v1/machines/{mid}/screen/permission # relay of the live screen's "Allow again" to its node (screen.go)
+POST /api/v1/machines/{mid}/services/action
+POST /api/v1/machines/{mid}/spaces/{wid}/rename
+POST /api/v1/machines/{mid}/storage/cleanup # machine storage relay (machine_storage.go)
+POST /api/v1/machines/{mid}/tabs/close
+POST /api/v1/machines/{mid}/tabs/rename
+POST /api/v1/machines/{mid}/worktree/add
+POST /api/v1/machines/{mid}/worktree/create
+POST /api/v1/machines/{mid}/worktree/prepare
+POST /api/v1/machines/{mid}/worktree/remove
+POST /api/v1/machines/{mid}/worktree/status
+POST /api/v1/managers
+POST /api/v1/managers/{id}/code
+POST /api/v1/managers/{id}/machines
+POST /api/v1/notify
+POST /api/v1/sessions
+POST /api/v1/sessions/{mid}/{sid}/agent-messages
+POST /api/v1/sessions/{mid}/{sid}/attach
+POST /api/v1/sessions/{mid}/{sid}/close
+POST /api/v1/sessions/{mid}/{sid}/continue-in-new-chat # starts a new chat from the computer's handoff, like POST /api/v1/sessions and .../fork (context_handoff.go, #12751)
+POST /api/v1/sessions/{mid}/{sid}/fork
+POST /api/v1/sessions/{mid}/{sid}/interrupt
+POST /api/v1/sessions/{mid}/{sid}/messages
+POST /api/v1/sessions/{mid}/{sid}/modes
+POST /api/v1/sessions/{mid}/{sid}/queue
+POST /api/v1/sessions/{mid}/{sid}/queue/send-now
+POST /api/v1/sessions/{mid}/{sid}/rename
+POST /api/v1/sessions/{mid}/{sid}/restore-model # a relay to the node (session.restore_model, #2528)
+POST /api/v1/sessions/{mid}/{sid}/rewind
+POST /api/v1/sessions/{mid}/{sid}/screen/before
+POST /api/v1/sessions/{mid}/{sid}/seen
+POST {bus.JoinPath}
+POST {peerPairPath}
+PUT /api/v1/admin/hub
+PUT /api/v1/admin/machines/{id}
+PUT /api/v1/admin/network/access
+PUT /api/v1/admin/network/public
+PUT /api/v1/devices/{id}/prefs
+PUT /api/v1/hub/update/settings
+PUT /api/v1/looks/current
+PUT /api/v1/machines/{id}/name
+PUT /api/v1/machines/{mid}/files/content
+PUT /api/v1/mutes
+PUT /api/v1/pins
+
+# Phone write delivery receipts (full credentials only).
+
+# The primary device phone calls go to first: the hub's phone transport and wake target, full credentials only (phone_primary.go).
+
+# Web Push to browsers (#7459): push delivery, the hub's own (hub/webpush_routes.go).
+DELETE /api/v1/push/web/{device}
+GET /api/v1/push/web
+GET /api/v1/push/web/{device}
+PUT /api/v1/push/web/{device}
+
+/api/v1/auth/password/
+GET /api/v1/auth/password/state
+POST /api/v1/auth/password/start
+POST /api/v1/auth/password/finish
+GET /api/v1/admin/password-login
+POST /api/v1/admin/password-login/register/start
+POST /api/v1/admin/password-login/register/finish
+PUT /api/v1/admin/password-login
+
+# Browser sign-in belongs to the hub authentication boundary.

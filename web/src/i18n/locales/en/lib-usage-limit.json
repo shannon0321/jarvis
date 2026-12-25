@@ -1,0 +1,7 @@
+{
+  "short": "Usage limit",
+  "back_at": "back {time}",
+  "resumes": "Usage limit · resumes {time}",
+  "resets": "Usage limit · resets {time}",
+  "resumes_later": "Usage limit · resumes after the reset"
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Archived agents",
+  "back": "Back to Agents",
+  "refresh": "Refresh",
+  "search_placeholder": "Search archived agents",
+  "clear_search": "Clear search",
+  "description": "Archiving only puts a conversation away: it stays on its computer, and an Agent that is still open is not closed. Restore one to return it to Agents; new activity brings it back too.",
+  "restore": "Restore",
+  "restore_label": "Restore “{title}”",
+  "empty_title": "No archived agents",
+  "empty_body": "Archive an agent from its ⋯ menu to keep it out of the Agents list.",
+  "no_results": "Nothing matches “{query}”",
+  "load_failed": "Couldn't load archived agents",
+  "retry": "Try again",
+  "unsupported_title": "Archives aren't available",
+  "unsupported_body": "Update the hub and its assistants to archive agents."
+}

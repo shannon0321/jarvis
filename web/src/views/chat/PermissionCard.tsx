@@ -1,0 +1,174 @@
+// Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
+// as CommandScreenCard does.
+import { useMemo, useRef, useState } from "react";
+import { t } from "../../i18n";
+import { alwaysScope, offersAlways } from "../../lib/always-scope";
+import { allowBody, denyBody } from "../../lib/quick-answers";
+import { cardToolName } from "../../lib/turn-labels";
+import type { Interaction } from "../../lib/types";
+import { Button, Kbd, SECRET_INPUT } from "../../ui/atoms";
+import { Chevron } from "../../ui/icons/IconTurn";
+import { Markdown } from "../../ui/Markdown";
+import { isLauncherApproval, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
+import { DIFF_TOOLS, DiffBlocks, editDiffs } from "./ActionRow";
+import { useChatCardTapGuard } from "./card-tap-guard";
+import { sessionCan } from "../../lib/format";
+import { getSession, useStore } from "../../lib/store";
+import { InteractionCardFrame } from "./InteractionCardFrame";
+import { resolve } from "./interaction-actions";
+import { permissionFrom } from "./interaction-attribution";
+import { useCardKeys } from "./use-card-keys";
+
+// in the tray the card itself scrolls, with nothing in it that scrolls by itself
+const CODE_BOX = "max-h-48 [.ck-card_&]:max-h-none overflow-auto rounded-[8px] bg-inset px-2.5 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap text-ink-2 shadow-hairline";
+
+export function PermissionCard({ ix }: { ix: Interaction }) {
+  const [busy, setBusy] = useState(false);
+  const launcher = isLauncherApproval(ix);
+  // The key, a header's or variable's value, a computer's key: each in its own protected input.
+  const secretFields = launcher ? (ix.fields ?? []).filter((f) => f.secret) : [];
+  // Credentials stay in the password controls until an explicit approval.
+  const passwords = useRef<Record<string, HTMLInputElement | null>>({});
+  const [filled, setFilled] = useState<Record<string, boolean>>({});
+  const handBack = useStore(() => {
+    const session = getSession(ix.machine_id, ix.session_id);
+    return !session || sessionCan(session, "terminal");
+  });
+  const go = async (body: Record<string, unknown>) => {
+    if (secretFields.length) {
+      if (body.allow) {
+        const values: Record<string, string> = {};
+        for (const f of secretFields) {
+          const value = passwords.current[f.key]?.value ?? "";
+          if (!value.trim()) return;
+          values[f.key] = value;
+        }
+        body = { ...body, values };
+      }
+      for (const f of secretFields) {
+        const input = passwords.current[f.key];
+        if (input) input.value = "";
+      }
+      setFilled({});
+    }
+    setBusy(true);
+    await resolve(ix, body);
+    setBusy(false);
+  };
+  // Enter allows (the Allow button). Deny is never a key away.
+  const keys = useCardKeys({
+    enter: () => {
+      if (busy || launcher) return false;
+      void go(allowBody());
+    },
+  });
+  const tapGuard = useChatCardTapGuard(ix);
+  return (
+    <InteractionCardFrame
+      kicker={t("chat-interactions.permission_kicker")}
+      waits
+      title={t("chat-interactions.permission_title", { tool: cardToolName(ix) })}
+      cardKeys={keys}
+      tapGuard={tapGuard}
+      note={launcher ? "" : alwaysScope(ix)}
+      onDismiss={handBack && !launcher ? () => go({ dismiss: true }) : undefined}
+      busy={busy}
+      footer={
+        <>
+          <span className="flex min-w-0 gap-1.5">
+            <Button size="sm" tone="quiet" disabled={busy} onClick={() => go(denyBody())}>
+              {t("chat-interactions.deny")}
+            </Button>
+          </span>
+          <span className="flex gap-1.5">
+            {/* Only where an Always is kept (offersAlways): never on the manager's own cards. */}
+            {!launcher && offersAlways(ix) && (
+              <Button size="sm" tone="secondary" disabled={busy} onClick={() => go({ allow: true, always: true })}>
+                {t("chat-interactions.always_allow")}
+              </Button>
+            )}
+            <Button size="sm" tone="primary" busy={busy} disabled={!secretFields.every((f) => filled[f.key])} onClick={() => go(allowBody())}>
+              {t("chat-interactions.allow")}
+              {!launcher && keys.focused && <Kbd>Enter</Kbd>}
+            </Button>
+          </span>
+        </>
+      }
+    >
+      <PermissionBody ix={ix} />
+      {secretFields.map((f) => (
+        <label key={f.key} className="mt-3 flex flex-col gap-1 text-label text-ink-2">
+          {f.label}
+          <input
+            ref={(input) => {
+              passwords.current[f.key] = input;
+            }}
+            type="password"
+            autoComplete="one-time-code"
+            autoCapitalize="off"
+            autoCorrect="off"
+            {...SECRET_INPUT}
+            required
+            onInput={(e) => {
+              const on = !!e.currentTarget.value.trim();
+              setFilled((was) => ({ ...was, [f.key]: on }));
+            }}
+            className="focus-ring h-11 min-w-0 rounded-control bg-surface px-3 text-base text-ink shadow-btn"
+          />
+        </label>
+      ))}
+    </InteractionCardFrame>
+  );
+}
+
+/** What the tool will do, field by field (Android PermissionRequestSummary): the agent's sentence, then the command,
+ *  file or address under a small label, an edit's changes; a tool it does not know shows the hub's summary. The raw
+ *  input stays one click away, open from the start only when nothing else says what the tool does. */
+function PermissionBody({ ix }: { ix: Interaction }) {
+  const launcher = isLauncherApproval(ix);
+  const input = ix.tool_input ?? {};
+  const hasInput = Object.keys(input).length > 0;
+  const detail = permissionDetail(ix.tool_name, input);
+  const compares = Boolean(detail) && DIFF_TOOLS.has(ix.tool_name ?? "");
+  // the hub sends an approval's input whole, however large
+  const diffs = useMemo(() => compares ? editDiffs({ id: ix.id, seq: 0, role: "assistant", kind: "tool_use", tool_name: ix.tool_name, tool_input: ix.tool_input ?? {} }) : null, [compares, ix.id, ix.tool_name, ix.tool_input]);
+  const reason = permissionReason(ix.agent, ix.reason);
+  const extra = detail ? summaryExtra(ix.summary, detail.fields) : "";
+  const extraShown = extra && extra !== detail?.note && extra !== reason && !detail?.fields.some((f) => f.value === extra);
+  const lead = detail ? undefined : ix.summary?.trim();
+  const [showInput, setShowInput] = useState(!detail && !lead);
+  // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
+  // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
+  const from = permissionFrom(ix);
+  return (
+    <div className="flex flex-col gap-2">
+      {from && <p data-permission-from title={from} className="whitespace-pre-wrap break-words text-[12px] leading-snug text-ink-3 [overflow-wrap:anywhere]">{from}</p>}
+      {reason && <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">{reason}</p>}
+      {detail?.note && <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink [overflow-wrap:anywhere]">{detail.note}</p>}
+      {detail?.fields.map((f) => (
+        <div key={f.label}>
+          <div className="mb-1 text-[11px] font-medium text-ink-3">{t(`chat-interactions.field_${f.label}`)}</div>
+          <pre className={CODE_BOX}>{f.value}</pre>
+        </div>
+      ))}
+      {diffs && diffs.length > 0 && (
+        <div>
+          <div className="mb-1 text-[11px] font-medium text-ink-3">{t(ix.tool_name === "Write" ? "chat-interactions.field_content" : "chat-interactions.field_changes")}</div>
+          <div className="flex max-h-48 [.ck-card_&]:max-h-none flex-col gap-2 overflow-auto">
+            <DiffBlocks diffs={diffs} />
+          </div>
+        </div>
+      )}
+      {extraShown && <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">{extra}</p>}
+      {lead && launcher && <p className="text-label whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{lead}</p>}
+      {lead && !launcher && (ix.format === "markdown" ? <Markdown text={lead} small compact /> : <pre className={CODE_BOX}>{lead}</pre>)}
+      {hasInput && (detail || lead) && (
+        <button type="button" aria-expanded={showInput} onClick={() => setShowInput((v) => !v)} className="touch-hit flex items-center gap-1 self-start text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:text-ink">
+          <Chevron open={showInput} size={11} />
+          {t(showInput ? "chat-interactions.hide_input" : "chat-interactions.show_input")}
+        </button>
+      )}
+      {showInput && <pre className={CODE_BOX}>{JSON.stringify(input, null, 2)}</pre>}
+    </div>
+  );
+}

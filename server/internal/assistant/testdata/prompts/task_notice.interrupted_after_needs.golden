@@ -1,0 +1,9 @@
+<persona-envelope>{"v":1,"id":"env_4a331001ce7ba6cc5bf6097680772bcd","channel":"schedule","kind":"task_notice","title":"整理材料","state":"interrupted"}</persona-envelope>
+🔔 Task “整理材料” was interrupted by a model service error
+(Meanwhile it also: 等过用户; this notice is the latest.)
+(This is a Persona task notice, not a message from the user. The task was handed out from the main conversation, and the user chose to be told about such tasks only there: there is no separate notification, so it is up to you to tell the user.)
+
+The model service's error:
+API Error: 529 overloaded
+
+You decide whether and how to tell the user: say at which step and with what error; the user can click Continue on the card. Your answer is sent to the user as a notification: say only what the user needs to know, and do not repeat this notice.

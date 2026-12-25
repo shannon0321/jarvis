@@ -1,0 +1,18 @@
+{
+  "details": "查看诊断信息",
+  "copy": "复制诊断信息",
+  "detail_name": "错误类型",
+  "detail_message": "错误说明",
+  "detail_exception_stack": "JavaScript 异常栈",
+  "detail_stack": "组件调用位置",
+  "detail_build": "网页版本",
+  "detail_unavailable": "暂无记录",
+  "detail_resource": "未能加载此页面所需的文件。",
+  "detail_missing_value": "页面尝试读取或写入不存在的数据。",
+  "detail_react_code": "React 报错，编号为 {code}。",
+  "detail_render": "这一页没显示出来，你输入的内容都还在。",
+  "detail_invalid_time": "页面遇到了无效的日期或时间。",
+  "detail_stack_limit": "页面超出了浏览器的调用栈上限。",
+  "detail_array_length": "页面尝试使用无效的列表长度。",
+  "detail_repeat_count": "页面尝试按无效的次数重复文本。"
+}

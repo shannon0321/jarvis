@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "continuity.schema.json",
+  "title": "Conversation continuity",
+  "description": "Manager snapshots preserved separately from the model input and its delivery identity.",
+  "x-out": {
+    "go": "server/internal/proto/continuity_gen.go",
+    "ts": "web/src/lib/continuity-wire.ts"
+  },
+  "$defs": {
+    "HandoffSection": {
+      "type": "object",
+      "required": [
+        "key",
+        "text"
+      ],
+      "properties": {
+        "key": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "SessionHandoff": {
+      "type": "object",
+      "required": [
+        "checkpoint",
+        "at",
+        "reason",
+        "from_segment",
+        "to_segment",
+        "watermark",
+        "sections"
+      ],
+      "properties": {
+        "checkpoint": { "type": "string" },
+        "at": { "type": "string" },
+        "reason": { "type": "string" },
+        "context_percent": { "type": "integer", "description": "How full the context was: 100 is where the conversation goes on in a fresh segment. Older records hold a share of the model's window." },
+        "from_segment": { "type": "string" },
+        "to_segment": { "type": "string" },
+        "watermark": { "type": "integer" },
+        "sections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/HandoffSection" }
+        }
+      }
+    },
+    "ResumedDecision": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "question": { "type": "string" },
+        "action_id": { "type": "string" },
+        "answer": { "type": "string" },
+        "note": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "todo_id": { "type": "string" },
+        "external_ref": { "type": "string" },
+        "status": { "type": "string" },
+        "resolved_at": { "type": "string" },
+        "closed_at": { "type": "string" }
+      }
+    },
+    "DecisionResumedWire": {
+      "type": "object",
+      "required": ["kind", "state", "line"],
+      "properties": {
+        "kind": { "const": "system" },
+        "state": { "const": "decision_resumed" },
+        "line": { "type": "string" },
+        "decisions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResumedDecision" }
+        }
+      }
+    },
+    "TranscriptReceipt": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "handoff": { "$ref": "#/$defs/SessionHandoff" },
+        "decisions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResumedDecision" }
+        }
+      }
+    },
+    "SessionRolloverWire": {
+      "type": "object",
+      "required": [
+        "type",
+        "rollover_id",
+        "machine_id",
+        "from_session_id",
+        "to_session_id",
+        "at"
+      ],
+      "properties": {
+        "type": { "const": "session_rollover" },
+        "rollover_id": { "type": "string" },
+        "machine_id": { "type": "string" },
+        "conversation": { "type": "string" },
+        "from_session_id": { "type": "string" },
+        "to_session_id": { "type": "string" },
+        "at": { "type": "string" },
+        "auto": { "type": "boolean" },
+        "transcript_ref": { "type": "string" },
+        "reason": { "type": "string" },
+        "replayed_messages": { "type": "integer" },
+        "segment_pending": { "type": "boolean" },
+        "handoff": { "$ref": "#/$defs/SessionHandoff" }
+      }
+    },
+    "UserInputPosition": {
+      "type": "object",
+      "required": ["id", "seq"],
+      "properties": {
+        "id": { "type": "string" },
+        "seq": { "type": "integer" }
+      }
+    },
+    "UserInputIndex": {
+      "type": "object",
+      "required": ["total", "inputs", "history"],
+      "properties": {
+        "total": { "type": "integer" },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/UserInputPosition" } },
+        "logical_segments": { "type": "integer", "description": "Visible segments in this complete logical index, including those without owner inputs." },
+        "history": { "type": "string" }
+      }
+    }
+  }
+}

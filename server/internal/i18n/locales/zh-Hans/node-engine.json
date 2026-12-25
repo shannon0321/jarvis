@@ -1,0 +1,3 @@
+{
+  "agy_pane_integration": "你仍可发送消息和使用终端。herdr 确认此窗格对应的对话后，Persona 就会显示该对话。如果尚未安装集成，请运行 herdr integration install antigravity-cli。"
+}

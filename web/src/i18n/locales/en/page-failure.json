@@ -1,0 +1,18 @@
+{
+  "details": "Diagnostic details",
+  "copy": "Copy diagnostic info",
+  "detail_name": "Error type",
+  "detail_message": "What failed",
+  "detail_exception_stack": "JavaScript exception stack",
+  "detail_stack": "Component stack (positions)",
+  "detail_build": "Web version",
+  "detail_unavailable": "Unavailable",
+  "detail_resource": "A file needed by this page could not load.",
+  "detail_missing_value": "The page tried to read or write a missing value.",
+  "detail_react_code": "React reported error #{code}.",
+  "detail_render": "This page didn't show up. Anything you typed is still safe.",
+  "detail_invalid_time": "The page encountered an invalid date or time.",
+  "detail_stack_limit": "The page exceeded the browser’s call stack limit.",
+  "detail_array_length": "The page tried to use an invalid list length.",
+  "detail_repeat_count": "The page tried to repeat text an invalid number of times."
+}

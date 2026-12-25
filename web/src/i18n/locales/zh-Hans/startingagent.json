@@ -1,0 +1,17 @@
+{
+  "resend_confirm": "不确定第一条消息是否已经送达。你已经查看会话，确认没有收到，要重新发送吗？",
+  "restart_confirm": "电脑上可能已经创建了 Agent。你已经查看列表，确认没有重复，要重新启动吗？",
+  "creating": "正在启动 Agent",
+  "uploading": "正在准备附件",
+  "sending": "正在发送第一条消息",
+  "title": "新建 Agent",
+  "uncertain": "结果尚不确定，先查看会话或列表，避免重复启动或发送。",
+  "kept": "消息和附件已保留，可以重试。",
+  "launcher_label": "启动器（留空跟随模型配置）",
+  "first_message": "第一条消息",
+  "clear_and_send": "清空并发送",
+  "retry": "重试",
+  "view_session": "查看会话",
+  "background": "已在本地打开，会在后台完成。你可以先看其他会话。",
+  "view_main": "回到主对话"
+}

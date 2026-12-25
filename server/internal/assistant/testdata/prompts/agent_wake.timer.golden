@@ -1,0 +1,4 @@
+<persona-wake>{"title":"部署跑完"}</persona-wake>
+⏰ (Persona is waking you, attempt 2.) At the end of your last turn, you said you were waiting for “部署跑完” and would then “跑线上测试”.
+Check whether what you were waiting for is ready. If it is, continue the work. Otherwise, briefly explain what remains and roughly how long it will take (Persona will wake you again). Do not keep waiting in a loop.
+If the next step pushes code, deploys or publishes, sends messages or comments to others, or merges or changes someone else's MR or PR, stop and ask the user first; do not act on your own.

@@ -1,0 +1,11 @@
+{
+  "ttft_ms": "{ms} ms",
+  "ttft_s": "{s} s",
+  "breakdown_tools_and_mcp": "MCP & tool definitions",
+  "breakdown_tool_outputs": "Tool outputs",
+  "step_tokens": "{tokens} tok",
+  "step_tokens_detail": "Input {input} · Output {output}",
+  "step_tokens_cache": "Cache read {read} · write {write}",
+  "step_ttft": "TTFT {ttft}",
+  "compacting": "Compacting…"
+}

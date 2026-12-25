@@ -1,0 +1,23 @@
+{
+  "unpin": "取消置顶",
+  "pin": "置顶",
+  "rename": "重命名…",
+  "unmute": "恢复通知",
+  "mute": "屏蔽通知",
+  "refer_in_main": "在主对话引用",
+  "jump_to_dispatch": "跳到派发它的那条消息",
+  "delete_chat": "删除对话…",
+  "rename_space": "重命名空间…",
+  "unpin_space": "取消置顶空间",
+  "pin_space": "置顶空间",
+  "unmute_space": "取消屏蔽空间",
+  "mute_space": "屏蔽这个空间",
+  "space_header": "空间 {name}",
+  "mark_all_seen_body_other": "把 {count} 个完成未看的会话标为已看？手机和其他浏览器也会一起变成已看。",
+  "open_space": "打开空间页",
+  "archive": "归档",
+  "archive_busy": "正忙：等它做完再归档",
+  "close_busy": "正忙：工作、等待、跑循环或跑服务时不能关闭",
+  "archived_agents": "已归档的 Agent",
+  "worktree_source_unavailable": "请先在支持工作树的终端引擎中打开此仓库。"
+}

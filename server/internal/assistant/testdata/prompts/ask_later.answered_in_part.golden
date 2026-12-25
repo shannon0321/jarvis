@@ -1,0 +1,14 @@
+<persona-context kind="message-source" title="">
+{"kind":"system","author":"persona"}
+</persona-context>
+<persona-envelope>{"v":1,"id":"env_658d0175f3406f74008e3099d291e883","channel":"system","kind":"ask_later","title":"No","state":"ask_answered"}</persona-envelope>
+🔔 At 11-08 15:04 you asked the user a question (without waiting for the answer):
+- Merge the release PR now?
+- Tag it?
+
+The user answered on the card:
+- Tag it? → No
+
+Carry on as the user answered, and tell the user briefly what you did and what is still theirs to do. You asked several questions then; the user did not answer the ones not listed above, so ask again with your native question tool if you need them.
+
+(This is a notice from Persona, not a message the user sent here.)

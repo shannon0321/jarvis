@@ -1,0 +1,1570 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "runs_that_said_nothing",
+      "description": "What the owner saw on 12-25: messages to the worker printed under \"no summary\", and rows without a change. The messages are in no verdict; the two waits keep their words.",
+      "source": "the owner's picture of 2026-12-25, words invented",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T13:28:29Z",
+            "duration_ms": 12000,
+            "signals": [
+              "worker_fault"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T13:59:57Z",
+            "duration_ms": 46400,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "scheduled_check",
+              "detail": "导出还在改时区，45 分钟后再看"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T15:29:46Z",
+            "duration_ms": 13500,
+            "signals": [
+              "worker_fault"
+            ],
+            "summary": {
+              "action": "scheduled_check",
+              "detail": "执行离线，等额度恢复"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T19:16:26Z",
+            "duration_ms": 28400,
+            "signals": [
+              "worker_fault"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T19:56:51Z",
+            "duration_ms": 31400,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T20:27:22Z",
+            "duration_ms": 8400,
+            "signals": [
+              "worker_fault"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T20:58:09Z",
+            "duration_ms": 30700,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T23:01:37Z",
+            "duration_ms": 116400,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "detail": "The quota is back. Please resume at once: land the export fix first, then the page."
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T23:31:37Z",
+            "duration_ms": 22300,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "detail": "Option A it is. End your turn so that the next one starts with all tools."
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T23:41:01Z",
+            "duration_ms": 47400,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "detail": "1. **YES**, the tools are back in this turn."
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T23:42:25Z",
+            "duration_ms": 97100,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "detail": "All three items done and verified: 1. **the box** is green again."
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T14:00:30Z",
+            "verdict": "parked",
+            "reviewer": "conv-main",
+            "reason": "导出还在改时区，45 分钟后再看",
+            "until": "2026-12-01T14:45:00Z",
+            "waiting_on": "date",
+            "parks": 1
+          },
+          {
+            "at": "2026-12-01T15:29:55Z",
+            "verdict": "parked",
+            "reviewer": "conv-main",
+            "reason": "执行离线，等额度恢复",
+            "until": "2026-12-01T20:03:00Z",
+            "waiting_on": "external_event",
+            "parks": 1,
+            "gate": {
+              "label": "额度恢复",
+              "summary": "执行离线，等额度恢复"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T23:42:25Z",
+            "kind": "steer",
+            "by": {
+              "kind": "persona"
+            },
+            "signals": [
+              "worker_input"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T23:42:25Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            },
+            {
+              "at": "2026-12-01T23:41:01Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            },
+            {
+              "at": "2026-12-01T23:31:37Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            },
+            {
+              "at": "2026-12-01T23:01:37Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T20:58:09Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T20:27:22Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_fault"
+              ]
+            },
+            {
+              "at": "2026-12-01T19:56:51Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T19:16:26Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_fault"
+              ]
+            },
+            {
+              "at": "2026-12-01T15:29:55Z",
+              "kind": "waiting",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "执行离线，等额度恢复",
+              "on": "额度恢复",
+              "until": "2026-12-01T20:03:00Z",
+              "signals": [
+                "worker_fault"
+              ]
+            },
+            {
+              "at": "2026-12-01T14:00:30Z",
+              "kind": "waiting",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "导出还在改时区，45 分钟后再看",
+              "until": "2026-12-01T14:45:00Z",
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T13:28:29Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_fault"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Answered its question",
+            "log": [
+              "Followed up｜Answered its question, 3 times",
+              "Followed up｜Sent it a message",
+              "｜Looked 4 times, no new conclusion",
+              "Waiting｜执行离线，等额度恢复",
+              "Waiting｜导出还在改时区，45 分钟后再看",
+              "｜Looked, no new conclusion"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "答复了提问",
+            "log": [
+              "跟进｜答复了提问，共 3 次",
+              "跟进｜发了消息",
+              "｜看过 4 次，没有新结论",
+              "等待｜执行离线，等额度恢复",
+              "等待｜导出还在改时区，45 分钟后再看",
+              "｜看过，没有新结论"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sent_back_in_an_ordinary_turn",
+      "description": "More than a quarter of all verdicts are given outside a supervision run. A run after it changed nothing, and the round still stands.",
+      "source": "supervision/log.go reviewed, gapsOf; supervision/verdict.go Rework.Note",
+      "input": {
+        "state": "rework",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 20000,
+            "signals": [
+              "worker_stopped"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T12:00:00Z",
+            "duration_ms": 9000,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "verdict": "rework",
+            "reviewer": "conv-main",
+            "round": 1,
+            "note": "The zone is missing in the CSV"
+          },
+          {
+            "at": "2026-12-01T11:10:00Z",
+            "verdict": "rework",
+            "reviewer": "conv-main",
+            "round": 2,
+            "note": "- 第 2 条缺 390 宽的图\n- 第 3 条没有量过\n再量一次",
+            "checks": [
+              {
+                "criterion": "Every export has the zone",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "Both themes are pictured",
+                "met": false,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "It loads in a second",
+                "met": false,
+                "evidence": "seen"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T11:10:00Z",
+            "kind": "rework",
+            "by": {
+              "kind": "persona"
+            },
+            "says": "第 2 条缺 390 宽的图",
+            "points": [
+              "第 2 条缺 390 宽的图",
+              "第 3 条没有量过 再量一次"
+            ],
+            "criteria": [
+              2,
+              3
+            ],
+            "round": 2
+          },
+          "log": [
+            {
+              "at": "2026-12-01T12:00:00Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T11:10:00Z",
+              "kind": "rework",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "第 2 条缺 390 宽的图",
+              "points": [
+                "第 2 条缺 390 宽的图",
+                "第 3 条没有量过 再量一次"
+              ],
+              "criteria": [
+                2,
+                3
+              ],
+              "round": 2
+            },
+            {
+              "at": "2026-12-01T10:00:00Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "worker_stopped"
+              ]
+            },
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "rework",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "The zone is missing in the CSV",
+              "round": 1
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Sent back, round 2: 第 2 条缺 390 宽的图, 2 in all",
+            "log": [
+              "｜Looked, no new conclusion",
+              "Sent back, round 2｜第 2 条缺 390 宽的图, 2 in all",
+              "｜Looked, no new conclusion",
+              "Sent back, round 1｜The zone is missing in the CSV"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "第 2 轮退回：第 2 条缺 390 宽的图，共 2 处",
+            "log": [
+              "｜看过，没有新结论",
+              "第 2 轮退回｜第 2 条缺 390 宽的图，共 2 处",
+              "｜看过，没有新结论",
+              "第 1 轮退回｜The zone is missing in the CSV"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "checked_then_accepted",
+      "description": "A supervisor Agent proves it, Main closes it. Each verdict takes the reason of the run it was given in.",
+      "source": "supervision/log.go gaveReview",
+      "input": {
+        "state": "accepted",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "agents": [
+          "box/lead"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 60000,
+            "signals": [
+              "worker_stopped"
+            ],
+            "summary": {
+              "action": "ready_for_main_closeout"
+            },
+            "actor": "box/lead"
+          },
+          {
+            "at": "2026-12-01T10:02:00Z",
+            "duration_ms": 30000,
+            "signals": [
+              "ready_for_main_closeout"
+            ],
+            "summary": {
+              "action": "accepted"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:50Z",
+            "verdict": "ready_for_main_closeout",
+            "reviewer": "box/lead",
+            "checks": [
+              {
+                "criterion": "Every export has the zone",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "Both themes are pictured",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "It loads in a second",
+                "met": true,
+                "evidence": "seen"
+              }
+            ]
+          },
+          {
+            "at": "2026-12-01T10:02:20Z",
+            "verdict": "accepted",
+            "reviewer": "conv-main",
+            "checks": [
+              {
+                "criterion": "Every export has the zone",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "Both themes are pictured",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "It loads in a second",
+                "met": true,
+                "evidence": "seen"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:02:20Z",
+            "kind": "verified",
+            "by": {
+              "kind": "persona"
+            },
+            "criteria": [
+              1,
+              2,
+              3
+            ],
+            "final": true,
+            "signals": [
+              "ready_for_main_closeout"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:02:20Z",
+              "kind": "verified",
+              "by": {
+                "kind": "persona"
+              },
+              "criteria": [
+                1,
+                2,
+                3
+              ],
+              "final": true,
+              "signals": [
+                "ready_for_main_closeout"
+              ]
+            },
+            {
+              "at": "2026-12-01T10:00:50Z",
+              "kind": "verified",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "criteria": [
+                1,
+                2,
+                3
+              ],
+              "signals": [
+                "worker_stopped"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Accepted",
+            "log": [
+              "Accepted｜",
+              "Checked｜"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "验收通过",
+            "log": [
+              "验收通过｜",
+              "已核实｜"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "checked_and_main_has_it",
+      "description": "What a supervisor Agent proved waits for Main to close it.",
+      "source": "supervision/log.go standing",
+      "input": {
+        "state": "ready_for_main_closeout",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "agents": [
+          "box/lead"
+        ],
+        "runs": [],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:50Z",
+            "verdict": "ready_for_main_closeout",
+            "reviewer": "box/lead",
+            "checks": [
+              {
+                "criterion": "Every export has the zone",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "Both themes are pictured",
+                "met": true,
+                "evidence": "seen"
+              },
+              {
+                "criterion": "It loads in a second",
+                "met": true,
+                "evidence": "seen"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:50Z",
+            "kind": "verified",
+            "by": {
+              "kind": "run",
+              "run": {
+                "machine_id": "box",
+                "session_id": "lead"
+              }
+            },
+            "criteria": [
+              1,
+              2,
+              3
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:50Z",
+              "kind": "verified",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "criteria": [
+                1,
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Checked",
+            "log": [
+              "Checked｜"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "已核实",
+            "log": [
+              "已核实｜"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "waits_for_somebody_outside",
+      "description": "Who holds it, what ends the wait, where to look and when.",
+      "source": "supervision/log.go reviewed; todorecord.Gate",
+      "input": {
+        "state": "parked",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 20000,
+            "signals": [
+              "worker_stopped"
+            ],
+            "summary": {
+              "action": "scheduled_check",
+              "detail": "批准索引变更"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:10Z",
+            "verdict": "parked",
+            "reviewer": "conv-main",
+            "reason": "批准索引变更",
+            "until": "2026-12-02T14:30:00Z",
+            "waiting_on": "external_event",
+            "parks": 1,
+            "gate": {
+              "label": "审批",
+              "summary": "批准索引变更",
+              "actor": "平台组",
+              "link": "https://example.com/change/12"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:10Z",
+            "kind": "waiting",
+            "by": {
+              "kind": "persona"
+            },
+            "says": "批准索引变更",
+            "on": "平台组",
+            "link": "https://example.com/change/12",
+            "until": "2026-12-02T14:30:00Z",
+            "signals": [
+              "worker_stopped"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:10Z",
+              "kind": "waiting",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "批准索引变更",
+              "on": "平台组",
+              "link": "https://example.com/change/12",
+              "until": "2026-12-02T14:30:00Z",
+              "signals": [
+                "worker_stopped"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Waiting: 批准索引变更 (平台组)",
+            "log": [
+              "Waiting｜批准索引变更 (平台组)"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "等待：批准索引变更（平台组）",
+            "log": [
+              "等待｜批准索引变更（平台组）"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "wait_that_is_over",
+      "description": "The state it set is gone, and what came before it does not come back.",
+      "source": "supervision/log.go standing",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "duration_ms": 5000,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "to": "box/work"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:10Z",
+            "verdict": "parked",
+            "reviewer": "conv-main",
+            "reason": "平台组批准索引变更",
+            "until": "2026-12-01T14:30:00Z",
+            "waiting_on": "external_event",
+            "parks": 1,
+            "park_ended_at": "2026-12-01T11:00:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "log": [
+            {
+              "at": "2026-12-01T10:00:10Z",
+              "kind": "waiting",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "平台组批准索引变更",
+              "until": "2026-12-01T14:30:00Z"
+            },
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "to": {
+                "machine_id": "box",
+                "session_id": "work"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "log": [
+              "Waiting｜平台组批准索引变更",
+              "Followed up｜Answered its question → work"
+            ]
+          },
+          "zh-Hans": {
+            "log": [
+              "等待｜平台组批准索引变更",
+              "跟进｜答复了提问 → work"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "question_to_the_conversation_above",
+      "description": "An open question holds the task whatever its state.",
+      "source": "supervision/log.go standing; todorecord.Escalation",
+      "input": {
+        "state": "rework",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "agents": [
+          "box/lead"
+        ],
+        "escalation": {
+          "kind": "question",
+          "text": "Two exports disagree. Which one is right?",
+          "at": "2026-12-01T11:00:20Z",
+          "from": "box/lead"
+        },
+        "runs": [
+          {
+            "at": "2026-12-01T11:00:00Z",
+            "duration_ms": 30000,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "question",
+              "detail": "Two exports disagree. Which one is right?"
+            },
+            "actor": "box/lead"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "verdict": "rework",
+            "reviewer": "box/lead",
+            "round": 1,
+            "note": "The zone is missing in the CSV"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T11:00:20Z",
+            "kind": "escalated",
+            "by": {
+              "kind": "run",
+              "run": {
+                "machine_id": "box",
+                "session_id": "lead"
+              }
+            },
+            "says": "Two exports disagree. Which one is right?"
+          },
+          "log": [
+            {
+              "at": "2026-12-01T11:00:00Z",
+              "kind": "escalated",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "says": "Two exports disagree. Which one is right?",
+              "signals": [
+                "worker_input"
+              ]
+            },
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "rework",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "says": "The zone is missing in the CSV",
+              "round": 1
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Asks Main: Two exports disagree. Which one is right?",
+            "log": [
+              "Asks Main｜Two exports disagree. Which one is right?",
+              "Sent back, round 1｜The zone is missing in the CSV"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "问主对话：Two exports disagree. Which one is right?",
+            "log": [
+              "问主对话｜Two exports disagree. Which one is right?",
+              "第 1 轮退回｜The zone is missing in the CSV"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "question_to_the_owner",
+      "description": "Main passed a card on. Once it is answered nothing here says so, so it does not stand.",
+      "source": "ask_route.go toolAskEscalate",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T11:00:00Z",
+            "duration_ms": 30000,
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "question",
+              "detail": "两份导出不一致，以哪份为准要你定"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": []
+      },
+      "expected": {
+        "supervision": {
+          "log": [
+            {
+              "at": "2026-12-01T11:00:00Z",
+              "kind": "escalated",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "两份导出不一致，以哪份为准要你定",
+              "signals": [
+                "worker_input"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "log": [
+              "Asks you｜两份导出不一致，以哪份为准要你定"
+            ]
+          },
+          "zh-Hans": {
+            "log": [
+              "请你定｜两份导出不一致，以哪份为准要你定"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "handed_in_again",
+      "description": "Nobody has ruled on what came in since, so no verdict stands.",
+      "source": "supervision/log.go standing",
+      "input": {
+        "state": "pending_review",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [],
+        "reviews": [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "verdict": "rework",
+            "reviewer": "conv-main",
+            "round": 1,
+            "note": "The zone is missing in the CSV"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "log": [
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "rework",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "The zone is missing in the CSV",
+              "round": 1
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "log": [
+              "Sent back, round 1｜The zone is missing in the CSV"
+            ]
+          },
+          "zh-Hans": {
+            "log": [
+              "第 1 轮退回｜The zone is missing in the CSV"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "looks_that_said_something",
+      "description": "A wait on an Agent at work is no review. Its sentence stays with the run, and the kind of the fault beside it.",
+      "source": "supervise_review.go review (running); supervise_queue.go runTargets",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 20000,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main",
+            "look": {
+              "says": "时区改完，在补图",
+              "until": "2026-12-01T10:45:00Z"
+            }
+          },
+          {
+            "at": "2026-12-01T10:45:10Z",
+            "duration_ms": 15000,
+            "signals": [
+              "worker_fault",
+              "worker_offline"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main",
+            "look": {
+              "says": "执行断线后自己接上了，继续补图",
+              "until": "2026-12-01T11:30:00Z"
+            }
+          },
+          {
+            "at": "2026-12-01T11:30:20Z",
+            "duration_ms": 9000,
+            "signals": [
+              "check_due"
+            ],
+            "summary": {
+              "action": "no_effect"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": []
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:45:10Z",
+            "kind": "heartbeat",
+            "by": {
+              "kind": "persona"
+            },
+            "says": "执行断线后自己接上了，继续补图",
+            "until": "2026-12-01T11:30:00Z",
+            "signals": [
+              "worker_fault",
+              "worker_offline"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T11:30:20Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            },
+            {
+              "at": "2026-12-01T10:45:10Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "执行断线后自己接上了，继续补图",
+              "until": "2026-12-01T11:30:00Z",
+              "signals": [
+                "worker_fault",
+                "worker_offline"
+              ]
+            },
+            {
+              "at": "2026-12-01T10:00:00Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "时区改完，在补图",
+              "until": "2026-12-01T10:45:00Z",
+              "signals": [
+                "check_due"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "执行断线后自己接上了，继续补图",
+            "log": [
+              "｜Looked 3 times, no new conclusion"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "执行断线后自己接上了，继续补图",
+            "log": [
+              "｜看过 3 次，没有新结论"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "message_and_the_next_look",
+      "description": "A supervisor Agent writes to one of two workers and says when it looks again.",
+      "source": "task_leader.go leaderAgentSend",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "agents": [
+          "box/lead"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 20000,
+            "signals": [
+              "worker_stopped"
+            ],
+            "summary": {
+              "action": "scheduled_check",
+              "to": "box/two"
+            },
+            "actor": "box/lead",
+            "look": {
+              "until": "2026-12-01T10:30:00Z"
+            }
+          }
+        ],
+        "reviews": []
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:00Z",
+            "kind": "steer",
+            "by": {
+              "kind": "run",
+              "run": {
+                "machine_id": "box",
+                "session_id": "lead"
+              }
+            },
+            "to": {
+              "machine_id": "box",
+              "session_id": "two"
+            },
+            "until": "2026-12-01T10:30:00Z",
+            "signals": [
+              "worker_stopped"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:00Z",
+              "kind": "steer",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "to": {
+                "machine_id": "box",
+                "session_id": "two"
+              },
+              "until": "2026-12-01T10:30:00Z",
+              "signals": [
+                "worker_stopped"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Sent it a message → two",
+            "log": [
+              "Followed up｜Sent it a message → two"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "发了消息 → two",
+            "log": [
+              "跟进｜发了消息 → two"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "called_off",
+      "description": "Why, in the words it was closed with.",
+      "source": "supervision/log.go reviewed",
+      "input": {
+        "state": "cancelled",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "duration_ms": 20000,
+            "signals": [
+              "worker_stopped"
+            ],
+            "summary": {
+              "action": "cancelled",
+              "detail": "另一条任务已经做了"
+            },
+            "actor": "server/conv-main"
+          }
+        ],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:10Z",
+            "verdict": "cancelled",
+            "reviewer": "conv-main",
+            "note": "另一条任务已经做了"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:10Z",
+            "kind": "closed",
+            "by": {
+              "kind": "persona"
+            },
+            "says": "另一条任务已经做了",
+            "signals": [
+              "worker_stopped"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:10Z",
+              "kind": "closed",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "另一条任务已经做了",
+              "signals": [
+                "worker_stopped"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Closed: 另一条任务已经做了",
+            "log": [
+              "Closed｜另一条任务已经做了"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "已关闭：另一条任务已经做了",
+            "log": [
+              "已关闭｜另一条任务已经做了"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "accepted_by_a_check_of_the_hub",
+      "description": "Nobody supervised it by hand.",
+      "source": "supervision/log.go reviewed",
+      "input": {
+        "state": "accepted",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [],
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:10Z",
+            "verdict": "accepted",
+            "by": "judge",
+            "note": "验收通过"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:10Z",
+            "kind": "verified",
+            "by": {
+              "kind": "hub"
+            },
+            "says": "验收通过",
+            "final": true
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:10Z",
+              "kind": "verified",
+              "by": {
+                "kind": "hub"
+              },
+              "says": "验收通过",
+              "final": true
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Accepted: 验收通过",
+            "log": [
+              "Accepted｜验收通过"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "验收通过：验收通过",
+            "log": [
+              "验收通过｜验收通过"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "runs_of_before",
+      "description": "The first builds kept a time and nothing else, not even who ran.",
+      "source": "todorecord.Run before summaries",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [
+          {
+            "at": "2026-12-01T08:00:00Z",
+            "duration_ms": 5000,
+            "signals": [
+              "check_due"
+            ]
+          },
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "duration_ms": 5000
+          }
+        ],
+        "reviews": []
+      },
+      "expected": {
+        "supervision": {
+          "log": [
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              }
+            },
+            {
+              "at": "2026-12-01T08:00:00Z",
+              "kind": "heartbeat",
+              "by": {
+                "kind": "persona"
+              },
+              "signals": [
+                "check_due"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "log": [
+              "｜Looked 2 times, no new conclusion"
+            ]
+          },
+          "zh-Hans": {
+            "log": [
+              "｜看过 2 次，没有新结论"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "nothing_yet",
+      "description": "It is supervised and nobody has looked.",
+      "source": "supervision/log.go ReadLog",
+      "input": {
+        "state": "",
+        "done_when": [
+          "Every export has the zone",
+          "Both themes are pictured",
+          "It loads in a second"
+        ],
+        "runs": [],
+        "reviews": []
+      },
+      "expected": {
+        "supervision": {
+          "log": []
+        },
+        "words": {
+          "en": {
+            "log": []
+          },
+          "zh-Hans": {
+            "log": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "lease_list",
+  "description": "Read resource holders and their FIFO queues. Filter by an exact resource name when it is known.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "key": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

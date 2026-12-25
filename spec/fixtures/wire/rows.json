@@ -1,0 +1,289 @@
+[
+  {
+    "name": "rows_hello_empty",
+    "description": "The hub just started: no set is complete yet, which says nothing about the rows the app has.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 40,
+      "event_stream": "example-stream",
+      "features": [
+        "rows_v1"
+      ],
+      "resumed": false,
+      "rows": {
+        "sets": [],
+        "legacy": []
+      },
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/event_seq": 40,
+        "/rows/legacy": [],
+        "/rows/sets": []
+      }
+    }
+  },
+  {
+    "name": "rows_ready",
+    "description": "A manager reported all of a set: the app compares digests and reads it when they differ.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 41,
+      "type": "rows",
+      "kind": "todo",
+      "scope": "assistant",
+      "digest": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+      "ready": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/digest": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+        "/kind": "todo",
+        "/ready": true,
+        "/rows": null,
+        "/scope": "assistant"
+      }
+    }
+  },
+  {
+    "name": "rows_page",
+    "description": "GET /api/v1/rows answers whole sets, as of the event number it names.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "rows_page",
+    "input": {
+      "event_stream": "example-stream",
+      "event_seq": 41,
+      "sets": [
+        {
+          "kind": "todo",
+          "scope": "assistant",
+          "digest": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+          "rows": [
+            {
+              "id": "todo_a",
+              "row": {
+                "created_at": "2026-01-02T03:04:05Z",
+                "id": "todo_a",
+                "title": "First"
+              }
+            },
+            {
+              "id": "todo_b",
+              "row": {
+                "created_at": "2026-01-02T03:04:05Z",
+                "id": "todo_b",
+                "title": "Second"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/event_seq": 41,
+        "/sets/0/digest": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+        "/sets/0/rows/0/id": "todo_a"
+      }
+    }
+  },
+  {
+    "name": "rows_change",
+    "description": "The changed rows themselves, from one digest to the next.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 42,
+      "type": "rows",
+      "kind": "todo",
+      "scope": "assistant",
+      "base": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+      "digest": "2f393a68252e7c56b384dfafbaf3d235",
+      "rows": [
+        {
+          "id": "todo_a",
+          "row": {
+            "created_at": "2026-01-02T03:04:05Z",
+            "id": "todo_a",
+            "title": "First, edited"
+          }
+        },
+        {
+          "id": "todo_c",
+          "row": {
+            "created_at": "2026-01-02T03:04:05Z",
+            "id": "todo_c",
+            "title": "Third"
+          }
+        }
+      ],
+      "gone": [
+        "todo_b"
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/base": "e333b85866f2bd5e3bbba8ea3a2e56d0",
+        "/digest": "2f393a68252e7c56b384dfafbaf3d235",
+        "/gone/0": "todo_b",
+        "/rows/1/row/title": "Third"
+      }
+    }
+  },
+  {
+    "name": "rows_hello_replay",
+    "description": "The app reconnects where it was: what it missed of the set follows.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 43,
+      "event_stream": "example-stream",
+      "features": [
+        "rows_v1"
+      ],
+      "resumed": true,
+      "rows": {
+        "sets": [
+          {
+            "kind": "todo",
+            "scope": "assistant",
+            "digest": "de7c28b33673320333e977c3cc13a945",
+            "replay": true
+          }
+        ],
+        "legacy": []
+      },
+      "type": "hello"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/event_seq": 43,
+        "/rows/sets/0/digest": "de7c28b33673320333e977c3cc13a945",
+        "/rows/sets/0/replay": true
+      }
+    }
+  },
+  {
+    "name": "rows_replay",
+    "description": "What the app missed, without an event number.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "type": "rows",
+      "kind": "todo",
+      "scope": "assistant",
+      "digest": "de7c28b33673320333e977c3cc13a945",
+      "replay": true,
+      "gone": [
+        "todo_c"
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/digest": "de7c28b33673320333e977c3cc13a945",
+        "/event_seq": null,
+        "/gone/0": "todo_c",
+        "/replay": true
+      }
+    }
+  },
+  {
+    "name": "rows_legacy",
+    "description": "A manager that sends no rows joined: these kinds are read the old way.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 44,
+      "type": "rows",
+      "legacy": [
+        "todo",
+        "decision",
+        "pairing"
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/legacy": [
+          "todo",
+          "decision",
+          "pairing"
+        ]
+      }
+    }
+  },
+  {
+    "name": "rows_legacy_over",
+    "description": "It left: every kind is pushed again.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 45,
+      "type": "rows",
+      "legacy": []
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/legacy": []
+      }
+    }
+  },
+  {
+    "name": "rows_off",
+    "description": "The owner is gone, and its rows with it.",
+    "source": [
+      "server/internal/hub/syncrows; AGENTS/protocol/protocol.md: Changed rows"
+    ],
+    "derived": true,
+    "decoder": "event",
+    "input": {
+      "event_seq": 46,
+      "type": "rows",
+      "kind": "todo",
+      "scope": "assistant",
+      "off": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/kind": "todo",
+        "/off": true,
+        "/scope": "assistant"
+      }
+    }
+  }
+]

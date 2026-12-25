@@ -1,0 +1,172 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+)
+
+func encodeDigestSignals(list []superviseSignal) string {
+	raw, _ := json.Marshal(list)
+	return string(raw)
+}
+
+func decodeDigestSignals(raw string) ([]superviseSignal, bool) {
+	return digestfmt.DecodeSignals[superviseSignal](raw)
+}
+
+func (s *Service) runTargets(signals []superviseSignal, reviewer string) supervision.Targets {
+	targets := make(supervision.Targets)
+	for _, signal := range signals {
+		specUpdated := s.withSpecNotices([]prompts.SuperviseEntry{{ID: signal.Todo, Kind: signal.Kind}}, reviewer)[0].SpecChange != nil
+		targets.AddSignal(signal.Todo, signal.Kind, specUpdated)
+		targets.Add(signal.Todo, signal.FaultKind) // what was wrong, beside that something was
+	}
+	return targets
+}
+
+// Keep the same rendering for initial dispatch and a queue that has waited while tasks changed.
+func (s *Service) renderQueuedDigest(ctx context.Context, to string, list []prompts.SuperviseEntry, dst ...*relayMsg) string {
+	entries := s.withSpecNotices(digestfmt.Sorted(slices.Clone(list)), to)
+	receipt := s.supervise.seenRules.Prepare(to, entries)
+	if len(dst) > 0 {
+		dst[0].reviewReceipt = receipt
+	}
+	return prompts.RenderSupervise(prompts.Supervise{Entries: entries, Level: supervisionTriage})
+}
+
+func (s *Service) recheckDigestTo(ctx context.Context, cfg Settings, g superviseSignal) string {
+	return supervision.ResolveDigestTarget(s.routeInput(ctx, cfg, g, true, nil))
+}
+
+// Recheck structured queue entries at the last delivery boundary. Unknown task state keeps the original queue.
+// Legacy text-only entries retain their behavior; their task facts cannot safely be reconstructed from prose.
+func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayMsg) (relayMsg, bool, bool) {
+	var signals []superviseSignal
+	if msg.Signals == "" {
+		return msg, false, false
+	}
+	if err := json.Unmarshal([]byte(msg.Signals), &signals); err != nil || len(signals) == 0 {
+		return msg, false, true
+	}
+	signals = slices.DeleteFunc(signals, func(g superviseSignal) bool { return !g.Deliverable() })
+	if len(signals) == 0 {
+		return msg, true, false
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return msg, false, true
+	}
+	here, web := s.settings(ctx), s.webBase(ctx)
+	groups, ready := supervision.RecheckQueued(signals, s.currentSupervisorSignal, func(g superviseSignal) (prompts.SuperviseEntry, bool, bool) {
+		if g.Kind == sigParentCloseout {
+			if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil {
+				if _, _, _, err := s.closeoutPrepare(ctx, t); err != nil {
+					return prompts.SuperviseEntry{}, false, true
+				}
+			}
+		}
+		e, ok := s.digestEntry(ctx, g, web)
+		return e, ok, false
+	}, func(g superviseSignal) string {
+		// A reassigned worker needs the ordinary dispatcher instead of its old conversation.
+		if _, handled, _ := s.leaderRoute(g); handled {
+			return ""
+		}
+		return s.recheckDigestTo(ctx, here, g)
+	})
+	if !ready {
+		return msg, false, true
+	}
+	if len(groups) == 0 {
+		return msg, true, false
+	}
+	next := msg
+	next.OnceID = relayMsgID(to, msg)
+	next.Signals, next.SentUp, next.MidTurn = encodeDigestSignals(groups[to].Signals), sentUp(groups[to].Signals), s.midTurnFor(ctx, to, groups[to].Signals)
+	if len(groups[to].Signals) > 0 {
+		next.Text = s.renderQueuedDigest(ctx, to, groups[to].Entries, &next)
+		next.Urgent = anyDecision(groups[to].Signals)
+	}
+	// Render before taking the queue lock: rendering may read other service state.
+	moved := map[string]relayMsg{}
+	for target, group := range groups {
+		list := group.Signals
+		if target == to {
+			continue
+		}
+		m := msg
+		m.OnceID = "" // another destination is a separate delivery
+		m.Text = s.renderQueuedDigest(ctx, target, group.Entries, &m)
+		m.Signals, m.Urgent, m.SentUp, m.MidTurn = encodeDigestSignals(list), anyDecision(list), sentUp(list), s.midTurnFor(ctx, target, list)
+		moved[target] = m
+	}
+	b := &s.relays
+	b.mu.Lock()
+	q := b.st.Queue[to]
+	if len(q) == 0 || q[0] != msg {
+		b.mu.Unlock()
+		return msg, false, true
+	}
+	// Do not change the identity or destination of a send that may already have landed.
+	if !msg.TriedAt.IsZero() && (next.Text != msg.Text || len(groups) > 1 || len(groups[to].Signals) == 0) {
+		b.mu.Unlock()
+		return msg, false, true
+	}
+	state := b.st
+	state.Queue = maps.Clone(b.st.Queue)
+	for target, m := range moved {
+		state.Queue[target] = append(slices.Clone(state.Queue[target]), m)
+	}
+	if len(groups[to].Signals) > 0 {
+		state.Queue[to] = slices.Clone(q)
+		state.Queue[to][0] = next
+	} else {
+		state.Queue[to] = slices.Clone(q[1:])
+		if len(state.Queue[to]) == 0 {
+			delete(state.Queue, to)
+		}
+	}
+	// Save moves and the corresponding source removal together, before anything can send the new payload.
+	if st := s.store(); st != nil {
+		if err := st.PutSetting(ctx, relayKey, state); err != nil {
+			b.mu.Unlock()
+			return msg, false, true
+		}
+	}
+	b.st = state
+	b.mu.Unlock()
+	return next, len(groups[to].Signals) == 0, false
+}
+
+// Read the payload that is actually queued, rather than the last in-memory digest (which may have drained).
+func (s *Service) queuedDigestSignals(to string) []superviseSignal {
+	// A pre-signals relay has no structured payload, so retain the legacy book's fallback without nesting the locks in
+	// the opposite order from signalReplacing (supervise.mu → relays.mu). The queue is still checked under relays.mu;
+	// if it changed meanwhile, its current structured payload wins and this snapshot is not used.
+	s.supervise.mu.Lock()
+	legacy := slices.Clone(s.supervise.Queued[to])
+	s.supervise.mu.Unlock()
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(context.Background()) {
+		return nil
+	}
+	for _, msg := range b.st.Queue[to] {
+		if msg.Tool != superviseTool {
+			continue
+		}
+		var list []superviseSignal
+		if msg.Signals != "" {
+			_ = json.Unmarshal([]byte(msg.Signals), &list)
+			return list
+		}
+		return legacy
+	}
+	return nil
+}

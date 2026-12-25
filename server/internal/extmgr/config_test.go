@@ -1,0 +1,144 @@
+package extmgr
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// The manager's sections come from its manager.json; hub.json's copies (kept for an older build) are not read, its
+// own keys are.
+func TestConfigReadsTheManagerSectionsFromManagerJSON(t *testing.T) {
+	dir := t.TempDir()
+	hub := `{"listen":":18999","token":"hub-token","public_url":"http://hub.example.com:18999",
+		"google":{"proxy":"http://stale-mail.example:3128"},"extensions":[{"id":"stale"}],"extension_market":{"proxy":"http://stale.example:3128"},"lark":{"account":7},"inbox":{"rules":"hub rules"}}`
+	if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(hub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "managers", "assistant", "manager.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mine := `{"token":"not-the-hub's","google":{"proxy":"socks5://mail.example:1080"},"bots":{"feishu":{"app_id":"cli_example"}},"extension_market":{"proxy":"socks5://proxy.example:1080","ca_file":"/etc/persona/market-ca.pem"},"inbox":{"rules":"my rules"}}`
+	if err := os.WriteFile(file, []byte(mine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(dir, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != ":18999" || cfg.Token != "hub-token" || cfg.PublicURL != "http://hub.example.com:18999" || cfg.Inbox.Rules != "my rules" {
+		t.Fatalf("hub.json's own keys: %+v", cfg)
+	}
+	if cfg.Google.Proxy != "socks5://mail.example:1080" || cfg.ExtensionMarket.Proxy != "socks5://proxy.example:1080" || cfg.ExtensionMarket.CAFile != "/etc/persona/market-ca.pem" {
+		t.Fatalf("manager.json's sections: %+v %+v", cfg.Google, cfg.ExtensionMarket)
+	}
+	if len(cfg.Extensions) != 0 || cfg.Lark.Account != 0 {
+		t.Fatalf("read hub.json's stale copies: %+v %+v", cfg.Extensions, cfg.Lark)
+	}
+	// Without a manager.json yet everything moved stays empty (the move runs before, at start).
+	cfg, err = loadConfig(dir, filepath.Join(t.TempDir(), "manager.json"))
+	if err != nil || cfg.Google.Proxy != "" || cfg.ExtensionMarket.Proxy != "" || cfg.ExtensionMarket.CAFile != "" || cfg.Token != "hub-token" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+}
+
+// An invalid lark section no longer stops anything: it is said, and not read.
+func TestConfigInvalidLarkIsAWarning(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	if err := os.WriteFile(file, []byte(`{"lark":{"account":-1},"google":{"proxy":"socks5://mail.example:1080"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(t.TempDir(), file)
+	if err != nil || cfg.Lark.Account != 0 || cfg.Google.Proxy != "socks5://mail.example:1080" || len(cfg.warnings) != 1 {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+}
+
+// A manager.json that does not read: its sections are left out and said, hub.json's part still holds; and
+// LoadConfig says why, so the manager does not start without them (assistant.moveConfig).
+func TestConfigUnreadableManagerJSONKeepsTheHubPart(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(`{"token":"hub-token","listen":":18999"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`{"google":`, `[1]`, `{"google":"not an object"}`} {
+		file := filepath.Join(t.TempDir(), "manager.json")
+		if err := os.WriteFile(file, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadConfig(dir, file)
+		if err != nil || cfg.Token != "hub-token" || cfg.Listen != ":18999" || cfg.Google.Proxy != "" || len(cfg.warnings) != 1 {
+			t.Fatalf("%s: %+v %v", bad, cfg, err)
+		}
+		if _, err := LoadConfig(dir, file); err == nil {
+			t.Fatalf("%s: LoadConfig let it start", bad)
+		}
+	}
+}
+
+// A gate rule the gate could not use, or hub.json's own part of the wrong shape: New would fall back to an empty
+// configuration, so LoadConfig stops the start.
+func TestLoadConfigRefusesWhatNewWouldDrop(t *testing.T) {
+	for _, c := range []struct{ hub, mine string }{
+		{`{"token":"t"}`, `{"connector_gate":[{"connector":"github","action":"*","decision":"denied"}]}`},
+		{`{"token":"t","public_url":5}`, `{"lark_gate":[{"method":"CLI","path":"/docs/**","action":"deny"}]}`},
+		{`{"token":"t"}`, `{"inbox":{"rules":["x"]}}`},
+		{`{"token":"t","listen":18660}`, `{}`},
+		{`{"token":"t"}`, ``},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(c.hub), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "manager.json")
+		if err := os.WriteFile(file, []byte(c.mine), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(dir, file); err == nil {
+			t.Fatalf("%s + %s: LoadConfig let it start", c.hub, c.mine)
+		}
+	}
+}
+
+// LoadConfig lets a manager start with a manager.json that reads, or none yet; an invalid lark section is only a
+// warning (lark-cli is off then, nothing opens up).
+func TestLoadConfigPassesAReadableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(`{"token":"hub-token"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, good := range []string{"", `{}`, `{"lark_gate":[{"method":"CLI","path":"/docs/**","action":"deny"}]}`, `{"lark":{"account":-1}}`} {
+		file := filepath.Join(t.TempDir(), "manager.json")
+		if good != "" {
+			if err := os.WriteFile(file, []byte(good), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if cfg, err := LoadConfig(dir, file); err != nil || cfg.Token != "hub-token" {
+			t.Fatalf("%q: %+v %v", good, cfg, err)
+		}
+	}
+}
+
+// The ledger's retention setting comes from manager.json.
+func TestConfigReadsTheLedgerRetentionFromManagerJSON(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(`{"token":"hub-token","sent_ledger_days":7}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "managers", "assistant", "manager.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"sent_ledger_days":30}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, load := range map[string]func(string, string) (*Config, error){"loadConfig": loadConfig, "LoadConfig": LoadConfig} {
+		cfg, err := load(dir, file)
+		if err != nil || cfg.SentLedgerDays != 30 {
+			t.Fatalf("%s: %+v %v", name, cfg, err)
+		}
+
+	}
+}

@@ -1,0 +1,10 @@
+{
+  "compacting": "Compacting context…",
+  "background_workflow": "Background workflow",
+  "background_task": "Background task",
+  "more_workflows_one": "{count} more",
+  "more_workflows_other": "{count} more",
+  "more_waits_one": "{count} more",
+  "more_waits_other": "{count} more",
+  "retrying": "Retrying {attempt}/{max} · {reason}…"
+}

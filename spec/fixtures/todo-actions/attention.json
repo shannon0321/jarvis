@@ -1,0 +1,297 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "expired three-option question",
+      "input": {
+        "view": {
+          "phase": "needs_you",
+          "section": "needs_you",
+          "reason": "owner_decides",
+          "rank": 0,
+          "asks": [
+            {
+              "id": "decision",
+              "kind": "decision",
+              "home": "todo",
+              "round": "2026-01-01T12:00:00Z",
+              "risk": "open"
+            }
+          ]
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "ExpiredQuestion": true,
+          "RequiresConfirm": true
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "needs_you",
+          "section": "needs_you",
+          "reason": "owner_decides",
+          "rank": 0,
+          "asks": [
+            {
+              "id": "decision",
+              "kind": "decision",
+              "home": "todo",
+              "round": "2026-01-01T12:00:00Z",
+              "risk": "open"
+            }
+          ],
+          "attention": {
+            "reason": "expired_question",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "answer"
+          },
+          "actions": [
+            {
+              "id": "answer",
+              "kind": "answer_question",
+              "ask_id": "decision",
+              "round": "2026-01-01T12:00:00Z",
+              "home": "todo",
+              "form_ref": "ask.questions",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unstarted project task",
+      "input": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 0
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "Plain": true,
+          "Unassigned": true
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 0,
+          "attention": {
+            "reason": "unassigned",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "delegate"
+          },
+          "actions": [
+            {
+              "id": "delegate",
+              "kind": "delegate_to_assistant"
+            },
+            {
+              "id": "assign",
+              "kind": "assign_agent"
+            },
+            {
+              "id": "complete",
+              "kind": "complete_plain_todo",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unstarted task with prior chat",
+      "input": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 1
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "Plain": true,
+          "Unassigned": true
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 1,
+          "attention": {
+            "reason": "unassigned",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "delegate"
+          },
+          "actions": [
+            {
+              "id": "delegate",
+              "kind": "delegate_to_assistant"
+            },
+            {
+              "id": "assign",
+              "kind": "assign_agent"
+            },
+            {
+              "id": "complete",
+              "kind": "complete_plain_todo",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unstarted follow-up",
+      "input": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 2
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "Plain": true,
+          "Unassigned": true
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 2,
+          "attention": {
+            "reason": "unassigned",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "delegate"
+          },
+          "actions": [
+            {
+              "id": "delegate",
+              "kind": "delegate_to_assistant"
+            },
+            {
+              "id": "assign",
+              "kind": "assign_agent"
+            },
+            {
+              "id": "complete",
+              "kind": "complete_plain_todo",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unstarted owner note",
+      "input": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 3
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "Plain": true,
+          "Unassigned": true
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "rank": 3,
+          "attention": {
+            "reason": "unassigned",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "delegate"
+          },
+          "actions": [
+            {
+              "id": "delegate",
+              "kind": "delegate_to_assistant"
+            },
+            {
+              "id": "assign",
+              "kind": "assign_agent"
+            },
+            {
+              "id": "complete",
+              "kind": "complete_plain_todo",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ordinary task on an offline machine",
+      "input": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "computer_offline",
+          "rank": 0
+        },
+        "facts": {
+          "CanWrite": true,
+          "Revision": "2026-01-01T12:00:00Z",
+          "Plain": true,
+          "Orphaned": true,
+          "Unavailable": "original_machine_offline"
+        }
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "computer_offline",
+          "rank": 0,
+          "attention": {
+            "reason": "orphaned",
+            "state": "actionable",
+            "revision": "2026-01-01T12:00:00Z",
+            "primary_action_id": "delegate",
+            "reason_code": "original_machine_offline"
+          },
+          "actions": [
+            {
+              "id": "delegate",
+              "kind": "delegate_to_assistant"
+            },
+            {
+              "id": "assign",
+              "kind": "assign_agent"
+            },
+            {
+              "id": "complete",
+              "kind": "complete_plain_todo",
+              "requires_confirm": true
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

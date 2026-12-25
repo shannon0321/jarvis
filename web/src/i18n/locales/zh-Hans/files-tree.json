@@ -1,0 +1,13 @@
+{
+  "tree": "文件",
+  "treeView": "树状视图",
+  "loading": "正在读取",
+  "emptyFolder": "空文件夹",
+  "hiddenOnly": "只有隐藏文件",
+  "showHidden": "显示隐藏文件",
+  "openFailed": "打不开这个文件夹",
+  "openFailedInline": "打不开：{error}",
+  "retry": "重试",
+  "tooMany": "文件太多，只列出了前 2000 个",
+  "gitIgnored": "{path}（Git 已忽略）"
+}

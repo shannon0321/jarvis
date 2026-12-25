@@ -1,0 +1,223 @@
+/* The cockpit's own shapes: the parts Tailwind's utilities cannot say (a row's grid, the ring of an event, glass, the light
+   between chat and row). Colours, durations and the curve are the tokens of styles.css. */
+
+/* ── One row for everything the right column lists: a mark, a name, what the end says, and on a branch from the mark whoever has it
+   now, or a goal's parts. The row is one target; what lies on it, the branch and a mark that asks, are targets of their own for a mouse. ── */
+.ck-row { position: relative; isolation: isolate; border-radius: 9px; }
+.ck-open { position: relative; display: grid; width: 100%; min-width: 0; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; text-align: start; font-size: 14px; line-height: 20px; color: var(--ink); transition: background-color var(--dur-touch) var(--ease-out-strong); }
+.ck-row[data-held] > .ck-open { padding-bottom: 29px; }
+.ck-row[data-faint] > .ck-open { color: var(--ink-3); }
+.ck-open:hover { background: var(--hover); }
+.ck-row[data-current] > .ck-open { background: var(--side-on); box-shadow: var(--side-on-edge); }
+.ck-row[data-lit] > .ck-open { background: var(--lit); }
+.ck-open:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
+.ck-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-more { margin-inline-start: 10px; font-size: 12.5px; color: var(--ink-3); }
+.ck-how { display: inline-flex; vertical-align: -1px; margin-inline-end: 6px; }
+/* inside a task somebody is a smaller line than its parts */
+.ck-end { justify-self: end; max-width: 168px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.ck-end.text-attention { font-weight: 500; color: var(--attention); }
+/* who has it, on the branch, over the width of the row: at its start whoever has it, at its end the other of the two. Each logo knows both
+   places, so that it goes from one to the other when the task is handed on. */
+.ck-holder { position: absolute; inset-block-end: 7px; inset-inline: 30px 4px; container-type: inline-size; height: 20px; border-radius: 6px; text-align: start; font-size: 12.5px; line-height: 20px; color: var(--ink-3); transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
+.ck-holder:hover { background: var(--hover-2); color: var(--ink); }
+.ck-holder:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
+.ck-side { position: absolute; inset-block: 0; inset-inline-start: 6px; display: flex; align-items: center; gap: 3px; color: var(--ink-2); transition: transform var(--dur-layout) var(--ease-out-strong), opacity var(--dur-layout) var(--ease-out-strong); }
+.ck-side:is([data-slot="right"], [data-slot="out"]) { transform: translateX(calc(100cqi - 12px - 100%)); opacity: .5; }
+.ck-side[data-slot="out"] { opacity: 0; }
+/* it has done its part: said beside it once it has come to its place */
+.ck-tick { position: absolute; inset-inline-end: calc(100% + 3px); animation: fade-in var(--dur-state) var(--ease-out-strong) var(--dur-layout) backwards; }
+.ck-turns { position: absolute; inset-block-start: 5px; inset-inline-start: 26px; display: flex; }
+.ck-words { display: block; margin-inline: calc(6px + var(--before)) calc(6px + var(--after)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-autospace: normal; }
+:is(.ck-words, .ck-turns)[data-fresh] { animation: fade-in var(--dur-state) var(--ease-out-strong) calc(var(--dur-layout) / 2) backwards; }
+.ck-row[data-held]::after { content: ""; position: absolute; inset-block-start: 27px; inset-inline-start: 17.5px; width: 9px; height: 12px; border: 0 solid var(--line-strong); border-block-end-width: 1px; border-inline-start-width: 1px; border-end-start-radius: 5px; pointer-events: none; }
+.ck-row[data-held="lit"]::after { border-color: color-mix(in srgb, var(--status-working) 70%, var(--line)); }
+/* a goal's parts, a dot for each */
+.ck-parts { display: flex; align-items: center; gap: 3px; height: 20px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ck-row > .ck-parts { position: absolute; inset-block-end: 7px; inset-inline-start: 36px; pointer-events: none; }
+/* over is green (the owner's ask, 2026-12-25) */
+.ck-parts > i { display: block; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--hue-green); transition: background-color var(--dur-state); }
+.ck-parts > i[data-part="bar"] { margin-inline-end: 1px; border-radius: 3px; transition: width var(--dur-layout) var(--ease-out-strong); }
+.ck-parts > i[data-part="live"] { background: var(--status-working); }
+.ck-parts > i[data-part="needs"] { background: var(--amber); }
+.ck-parts > i[data-part="failed"] { background: var(--red); }
+.ck-parts > i[data-part="rest"] { background: none; box-shadow: inset 0 0 0 1.2px var(--ink-3); }
+/* the mark of one that asks */
+.ck-ask { position: absolute; inset-block-start: 3px; inset-inline-start: 4px; width: 28px; height: 28px; border-radius: 50%; }
+.ck-ask:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+/* a finger has the one target, and the room of one */
+@media (hover: none), (pointer: coarse) {
+  .ck-open { min-height: 44px; }
+  .ck-row[data-held] > .ck-open { padding-block: 10px 32px; }
+  .ck-row[data-held]::after { inset-block-start: 31px; }
+  .ck-holder, .ck-row > .ck-parts { inset-block-end: 9px; }
+  .ck-holder, .ck-ask { pointer-events: none; }
+}
+
+/* the mark before a row */
+.ck-mark-cell { display: grid; width: 16px; height: 20px; place-items: center; }
+.ck-dot { position: relative; display: block; flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.3px var(--line-strong); transition: background-color var(--dur-state), box-shadow var(--dur-layout); }
+.ck-dot[data-s="live"] { background: var(--status-working); box-shadow: none; }
+/* with whoever checks it: work under way is blue */
+.ck-dot[data-s="handed"] { width: 9px; height: 9px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--status-working) 78%, var(--ink-3)); }
+.ck-dot[data-s="needs"] { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent); }
+/* it waits: the mark is hollow and still */
+.ck-dot[data-s="quiet"] { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+/* somebody */
+.ck-dot[data-s="agent"] { width: 5px; height: 5px; background: var(--ink-3); box-shadow: none; }
+/* among words it keeps to their size */
+.ck-mark-cell[data-inline] { width: 10px; height: 10px; flex: none; }
+.ck-mark-cell[data-inline] .ck-dot { width: 6px; height: 6px; }
+
+/* ── What is under way stands on a ground of its own, flat, with a hairline between two of its rows; what waits and what is over stand on
+   the column, each in a quieter ink. The ground is a layer, so that it can grow and shrink with its rows (Glide.tsx). ── */
+.ck-ground { position: relative; isolation: isolate; }
+.ck-ground::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 14px; background: var(--rail-tint); transform-origin: 50% 0; }
+.ck-ground[data-leaving="row"]::before { display: none; }
+/* the line begins where the names do, and there is none beside the row that is open, or under the pointer or the keyboard */
+.ck-ground > li + li { position: relative; }
+.ck-ground > li + li::before { content: ""; position: absolute; z-index: 1; inset: 0 10px auto 36px; height: 1px; background: var(--line); pointer-events: none; }
+.ck-ground > li:has(.ck-row[data-current], .ck-open:is(:hover, :focus-visible))::before, .ck-ground > li:has(.ck-row[data-current], .ck-open:is(:hover, :focus-visible)) + li::before { opacity: 0; }
+/* a row at an end of it has the ground's corners there */
+.ck-ground > li:first-child :is(.ck-row, .ck-open) { border-start-start-radius: 14px; border-start-end-radius: 14px; }
+.ck-ground > li:last-child :is(.ck-row, .ck-open) { border-end-start-radius: 14px; border-end-end-radius: 14px; }
+/* the one that is open lies inside the ground, clear of its edges */
+.ck-ground .ck-row[data-current]:not([data-lit]) > .ck-open { background: none; box-shadow: none; }
+.ck-ground .ck-row[data-current]::before { content: ""; position: absolute; z-index: -1; inset: 4px; border-radius: 8px; background: var(--side-on); box-shadow: var(--side-on-edge); }
+[data-rail-zone="outside"] .ck-open { color: var(--ink-2); }
+[data-rail-zone="reminders"] .ck-open { color: var(--ink-3); }
+
+/* a row on its way out of a list. It does not come in once more: put where it closes up, it would run its entrance again */
+[data-leaving] { position: absolute; z-index: 1; pointer-events: none; }
+[data-leaving] * { animation: none !important; }
+
+/* ── A question: the shared cards give up their own frame, the tray is the frame ── */
+.ck-need [data-card-frame] { margin: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+.ck-need [data-card-frame] > :first-child { padding: 0; }
+.ck-need [data-card-frame-actions] { justify-content: flex-start; margin-top: 12px; padding: 0; border: 0; background: none; }
+/* A card can be taller than what shows of it, and its buttons stay at the lower edge then. They are never printed over what they answer:
+   they lie on the card's own ground, out to its edges, with a line over them while there is more behind it. */
+.ck-need { --side: 12px; }
+.ck-need [data-card-actions], .ck-card [data-card-frame-actions] { position: sticky; z-index: 1; bottom: -12px; margin: 0 calc(var(--side) * -1) -12px; padding: 12px var(--side); border-radius: 0 0 14px 14px; background: var(--card); }
+.ck-need:not(.ck-card) [data-cut], .ck-card[data-under] [data-card-frame-actions] { box-shadow: inset 0 1px 0 var(--line); }
+/* a row whose button has not come yet */
+.ck-need [data-card-frame-actions]:not(:has(> :not(:empty))) { display: none; }
+.ck-need [data-card-frame-title] { font-size: 15px; font-weight: 600; line-height: 22px; }
+/* the owner's own answer: the option opens into the field, in one frame that takes the accent while they write. There is one line at
+   any time, so none can touch another: with the keyboard on the option itself, its ring stands alone */
+.ck-write { margin-inline: -6px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
+.ck-write:has(> textarea:focus) { box-shadow: inset 0 0 0 1px var(--accent); }
+.ck-write:has(> button:focus-visible) { box-shadow: none; }
+.ck-write > button[aria-pressed="true"] { --focus-ring-offset: calc(var(--focus-ring-width) * -1); width: 100%; margin: 0; background: none; box-shadow: none; }
+/* on the dark card the shared colour of a hovered row is darker than the card, and the one of a tag cannot be told from it */
+.dark :is(.ck-need, .ck-tray) { --hover: color-mix(in srgb, var(--ink) 7%, var(--card)); --field: var(--hover); }
+/* the mark before the first line says it */
+.ck-need .status-mark[data-state="needs_you"] { display: none; }
+
+/* ── The tray over Main's message box: the questions that wait (DecisionDock.tsx). It has one colour, the theme's orange, for what
+   the owner has done and where they are; everything else is grey. A card that says something in another colour elsewhere says it
+   in words alone here. ── */
+.ck-tray {
+  --amber: var(--accent); --attention: var(--ink-2); --accent-ink: var(--ink-3); --accent-tint: var(--field);
+  --red: var(--ink); --red-tint: var(--field); --danger-wash: var(--field); --danger-fill: color-mix(in srgb, var(--ink-3) 60%, #000);
+  --green: var(--ink-2); --green-tint: var(--field); --orange: var(--ink-2); --orange-tint: var(--field);
+  background: var(--card); box-shadow: 0 0 0 1px var(--line);
+}
+button.ck-tray { transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
+button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.ck-tray:has([data-open-need]:focus-visible) { box-shadow: 0 0 0 1px var(--ink-3); }
+/* the card on its way between the tray and Main (carry.ts): one plate, on it the look it had and the one it will have, and one dot over both */
+.ck-fly { position: fixed; z-index: 30; contain: strict; overflow: hidden; border-radius: var(--radius-card); background: var(--card); box-shadow: 0 0 0 1px var(--line); pointer-events: none; }
+.ck-fly > :is(.ck-tray, .dr) { position: absolute; inset: 0 auto auto 0; min-width: 0; max-width: none; max-height: none; margin: 0; background: none; box-shadow: none; transform-origin: 0 0; }
+.ck-fly * { animation: none !important; transition: none !important; }
+/* a page that turns leaves it behind */
+[data-turn] .ck-fly { display: none; }
+.ck-lead { position: absolute; border-radius: 50%; background: var(--accent); }
+.ck-lead::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+/* meanwhile the dock stands over the words that make room for it, and over a card that comes out from behind it */
+.ck-over { position: relative; z-index: 1; }
+/* the deck: one card, and over it for a moment the one that leaves. The room of a focus ring at its top is taken from the head */
+.ck-deck { position: relative; display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; margin-top: calc(var(--spacing-ring) * -1); overflow: clip; }
+/* the conversation above stays readable; on a small phone a question with four answers is still seen whole, and the dock gives it the room */
+.ck-card { max-height: calc(var(--kb-h) * .38); }
+@media (width < 400px) {
+  .ck-card { max-height: calc(var(--kb-h) * .44); }
+  [data-chat-dock]:has(.ck-deck) { max-height: calc(var(--kb-h) * .6); }
+}
+/* on the way to its height the tray uncovers its card or covers it: squeezed, the card would scroll under the words */
+.ck-grows .ck-need { flex-shrink: 0; }
+/* What a card asks and what answers it are always there: only what stands between them scrolls. Of a title that is higher than `--stays`, five
+   lines or so, the last ones stay, where the question is. `--head`, `--row`: how high the two are (DeckCard, with px-3.5 pt-ring pb-3).
+   Sideways a finger takes the card itself (use-swipe.ts). */
+.ck-card { --side: 14px; --stays: calc(var(--kb-h) * .18); scroll-padding-block: min(var(--head, 0px), var(--stays)) var(--row, 0px); touch-action: pan-y; }
+.ck-card [data-card-frame-head] { position: sticky; z-index: 1; top: min(calc(var(--spacing-ring) * -1), calc(var(--stays) - var(--head, 0px))); margin: calc(var(--spacing-ring) * -1) calc(var(--side) * -1) -6px; padding: var(--spacing-ring) var(--side) 6px; background: var(--card); }
+.ck-card[data-over] [data-card-frame-head] { box-shadow: 0 1px 0 var(--line); }
+.ck-card [data-card-frame-actions] { flex-wrap: wrap; }
+.ck-card input { scroll-margin-block: 8px; }
+/* with no buttons at its end what goes on below fades out */
+.ck-card[data-under]:not(:has([data-card-frame-actions])) { mask-image: linear-gradient(to top, transparent, #000 24px); }
+.ck-deck:has(> .ck-gone) > * { overflow: hidden; }
+.ck-gone { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.ck-gone * { animation: none !important; }
+/* a question's place in the run: a piece of one thin line, filled once it has its answer; the open one is longer and dark */
+.ck-seg { position: relative; min-width: 0; height: 40px; flex: 1 1 0; transition: flex-grow 220ms var(--ease-out-strong); }
+.ck-seg::before, .ck-seg::after { content: ""; position: absolute; inset: 18.5px 2px; border-radius: 2px; }
+.ck-seg::before { background: var(--line-strong); transition: background-color 220ms var(--ease-out-strong); }
+.ck-seg:hover::before { background: var(--ink-3); }
+.ck-seg::after { background: var(--accent); opacity: 0; transform: scaleX(0); transform-origin: 0 50%; transition: transform 220ms var(--ease-out-strong), opacity 120ms; }
+.ck-seg[data-seg="chosen"]::after { opacity: 1; transform: none; }
+.ck-seg[aria-current] { flex-grow: 2; }
+.ck-seg[aria-current]::before { background: var(--ink-2); }
+/* an answer: a key, and once it is chosen the tray's own dot with a tick */
+.ck-tray [data-key-hint] { border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color 120ms, color 120ms, border-radius 120ms; }
+.ck-tray :is(button[aria-pressed="true"], [data-written]):not(.ck-write > *) { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ck-tray :is(button[aria-pressed="true"], [data-written]) > [data-choice-mark] { background: var(--accent); color: var(--card); box-shadow: none; }
+.ck-tray :is(button[aria-pressed="true"], [data-written]) > [data-key-hint][data-choice-mark] { border-radius: 50%; }
+/* an Agent's question has the line to write in from the start: it takes the frame of the field that opens (.ck-write) */
+.ck-tray label:has(> [data-own-answer]:focus) { background: none; box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* what the tray's head and foot say changes in place */
+.ck-swap { animation: ck-swap 160ms var(--ease-out-strong); }
+@keyframes ck-swap { from { opacity: 0; } }
+
+/* ── A task named in the chat ── */
+[data-task-anchor] { transition: background-color var(--dur-state) var(--ease-out-strong), box-shadow var(--dur-state) var(--ease-out-strong); border-radius: var(--radius-control); }
+[data-task-anchor][data-lit="work"] { background: var(--lit); box-shadow: 0 0 0 4px var(--lit), 0 0 0 5px var(--lit-ring); }
+[data-task-anchor][data-lit="needs"] { background: var(--lit-needs); box-shadow: 0 0 0 4px var(--lit-needs), 0 0 0 5px var(--lit-needs-ring); }
+
+/* ── The task a message is about: one quiet line in the bubble, and in the box it was typed in. The width is a plain
+   length: a percentage would stop capping the bubble's natural width. ── */
+.ck-ref { display: flex; align-items: center; gap: 6px; width: fit-content; min-width: 0; max-width: min(336px, 100% + 16px); margin: -4px -8px 2px; padding: 4px 8px; border-radius: var(--radius-control); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; color: var(--ink-3); text-align: start; }
+button.ck-ref { transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
+button.ck-ref:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+/* the name of the subtask is the useful half: its parent gives way first */
+.ck-ref-parent { flex: 0 99 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.ck-ref-go { flex: none; opacity: .55; transition: opacity var(--dur-touch), transform var(--dur-touch) var(--ease-out-strong); }
+.ck-ref:hover .ck-ref-go { opacity: 1; transform: translateX(1px); }
+.ck-ref[data-short] { flex: none; height: 24px; margin: 0 -2px 0 -8px; }
+/* inside a bubble the anchor's shared ring would spill over the words */
+.ck-ref[data-task-anchor][data-lit] { background: color-mix(in srgb, var(--status-working) 14%, transparent); box-shadow: none; color: var(--ink); }
+.ck-ref[data-task-anchor][data-lit="needs"] { background: color-mix(in srgb, var(--amber) 16%, transparent); }
+
+/* ── The box at a task's foot: a field, with a hairline round it. Its padding and type are those of the bubble its words become. ── */
+.ck-note { position: relative; padding: 10px 48px 10px 16px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
+.ck-note:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ck-note[data-sent] > :not(button) { visibility: hidden; }
+
+/* ── The same words on their way to the chat ── */
+.ck-pull { position: fixed; z-index: 40; pointer-events: none; }
+.ck-pull-shade { position: absolute; inset: 0; border-radius: 16px; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-float); }
+
+/* ── A tip over the chat ── */
+.ck-glass { background: var(--glass); -webkit-backdrop-filter: blur(32px) saturate(1.6); backdrop-filter: blur(32px) saturate(1.6); }
+@media (prefers-reduced-transparency: reduce) { .ck-glass { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ck-tick, :is(.ck-words, .ck-turns)[data-fresh] { animation: none; }
+  .ck-dot, .ck-open, .ck-holder, .ck-side, .ck-parts > i, [data-task-anchor], button.ck-ref, .ck-ref-go { transition-duration: 1ms; }
+  .ck-swap { animation: none; }
+  .ck-seg, .ck-seg::before, .ck-seg::after { transition-duration: 1ms; }
+}
+
+/* over a phone's keyboard the words need the room more than the folded rail does (lib/viewport.ts) */
+:root[data-kb] [data-strip] { display: none; }

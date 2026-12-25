@@ -1,0 +1,101 @@
+/* How one drawing becomes the other (IconTurn.tsx), in units of the 16 grid. The lines travel by transform and opacity; one of them is
+   drawn once, the sheet that is copied. They take the settling spring: on the page's ease-out the way is over in five frames, and nobody
+   sees that it is the same line. Pressed again on the way, they turn round where they are. With reduced motion the other drawing is
+   simply there. */
+[data-turn], [data-icon] { overflow: visible; }
+[data-turn] * { transform-origin: 8px 8px; }
+/* by `transform`: the compositor takes no `rotate` from an SVG, and the arrow would stand still while a long list is made under it */
+.i-chevron { transform: rotate(var(--turn, 0deg)); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-turn] * { transition: var(--dur-settle) var(--spring-settle); transition-property: transform, opacity, stroke-dasharray, stroke-dashoffset; }
+  /* the way back from the press is a whole round, to where it stood */
+  .i-refresh > * { transition: transform 640ms var(--spring-settle); }
+  :active > .i-refresh:not(.i-round) > * { transform: rotate(-360deg); transition: none; }
+  .i-round > * { transition: none; }
+  .i-chevron { transition: transform var(--dur-layout) var(--ease-out-strong), color var(--dur-touch), opacity var(--dur-touch); }
+}
+
+/* What a refresh loads is on its way: round after round, and a slow one for who asked for less motion (lib/busy-motion.ts). */
+.i-round { animation: i-round 900ms cubic-bezier(.45, .1, .55, .95) infinite; }
+@keyframes i-round { to { rotate: 360deg; } }
+
+/* the line is 51.86 long: the sheet is its first 30.14, the tick its last 14.87 */
+[data-turn="copy-check"] > .line { stroke-dasharray: 30.14 99; }
+[data-turn="copy-check"][data-on] > .line { stroke-dasharray: 14.88 99; stroke-dashoffset: -36.98; }
+[data-turn="copy-check"][data-on] > .back { opacity: 0; transform: translate(3.5px, 3.5px); }
+
+/* the square is the stop button's: 10 px at 16, about the middle */
+[data-turn="send-stop"] > g { transform-origin: 8px 7.25px; }
+[data-turn="send-stop"] .shaft { transform-origin: 8px 2.75px; }
+[data-turn="send-stop"] .rest { stroke-dasharray: 0 99; }
+[data-turn="send-stop"] .fill { opacity: 0; }
+[data-turn="send-stop"][data-on] > g { transform: translateY(.75px) rotate(-45deg) scale(1.27); }
+[data-turn="send-stop"][data-on] .shaft { transform: scaleY(0); }
+[data-turn="send-stop"][data-on] .rest { stroke-dasharray: 13 99; }
+[data-turn="send-stop"][data-on] .fill { opacity: 1; }
+
+/* The button of a column: the edge in it stands where the column ends, wide or folded to its strip, and goes over with it. It has no hint: with
+   the pointer still on it after the press, that would take away what tells the two apart. */
+[aria-expanded="false"] > [data-icon="sidebar"] > .i-part { transform: translateX(-2px); }
+[aria-expanded="false"] > [data-icon="rail"] > .i-part { transform: translateX(2px); }
+
+[data-turn="fold-unfold"][data-on] > .down { transform: translateY(7.75px); }
+[data-turn="fold-unfold"][data-on] > .up { transform: translateY(-7.75px); }
+
+/* What a press will do is hinted at under the pointer, and held there: the icon that says it sets out, no further. A press takes it a
+   little on, and letting go brings it back (`--hold`: 1, 1.6). Only the icon of what is pressed, and only where the way it moves says
+   something; the keyboard's focus changes the colour alone. */
+@media (prefers-reduced-motion: no-preference) {
+  @layer components {
+    [data-icon], [data-icon] > .i-part, [data-turn] { transition: transform var(--dur-state) var(--ease-out-strong); }
+    [data-icon="gear"] > .i-part, [data-icon="plus"] { transition: transform var(--dur-settle) var(--spring-settle); }
+  }
+  /* beside the tone of its lines (styles.css `.nav-icon`) */
+  .nav-icon:is([data-icon="sidebar"], [data-icon="rail"]) > .i-part { transition: transform var(--dur-settle) var(--spring-settle), fill-opacity var(--dur-state) var(--ease-out-strong); }
+  :is(button, a, summary):active:not(:disabled) { --hold: 1.6; }
+  @media (hover: hover) {
+    :is(button, a, summary):hover:not(:active, :disabled) { --hold: 1; }
+  }
+  /* not one at work (icons.css): it has a motion of its own */
+  :is(button, a, summary):is(:hover, :active) > :is([data-icon], [data-turn]):not([data-move]), :is(button, a, summary):is(:hover, :active) > span > :is([data-icon], [data-turn]):not([data-move]) {
+    /* along the way it goes, by whole pixels: it may be looked at for long */
+    &:is([data-icon="external"], [data-icon="arrowUpRight"], [data-icon="send"]) { transform: translate(calc(var(--hold, 0) * 1px), calc(var(--hold, 0) * -1px)); }
+    &:is([data-icon="arrowRight"], [data-icon="chevronRight"]):not(.i-chevron) { transform: translateX(calc(var(--hold, 0) * 1px)); }
+    &:is([data-icon="arrowLeft"], [data-icon="chevronLeft"]) { transform: translateX(calc(var(--hold, 0) * -1px)); }
+    &:is([data-icon="up"], [data-icon="arrowUp"], [data-icon="upload"], [data-icon="share"], [data-turn="send-stop"]:not([data-on])) { transform: translateY(calc(var(--hold, 0) * -1px)); }
+    &:is([data-icon="arrowDown"], [data-icon="download"]) { transform: translateY(calc(var(--hold, 0) * 1px)); }
+    &[data-icon="search"] { transform: translate(calc(var(--hold, 0) * -1px), calc(var(--hold, 0) * -1px)); }
+    /* round its middle; a plus and a nut by as much as brings them to the same drawing again */
+    &[data-icon="plus"] { transform: rotate(calc(min(var(--hold, 0), 1) * 90deg)); }
+    &[data-icon="undo"] { transform: rotate(calc(var(--hold, 0) * -14deg)); }
+    &[data-icon="pin"] { transform: rotate(calc(var(--hold, 0) * -10deg)); }
+    &[data-icon="sun"] { transform: rotate(calc(var(--hold, 0) * 22deg)); }
+    &[data-icon="moon"] { transform: rotate(calc(var(--hold, 0) * -12deg)); }
+    &[data-icon="expand"] { transform: scale(calc(1 + var(--hold, 0) * .08)); }
+    &[data-icon="collapse"] { transform: scale(calc(1 - var(--hold, 0) * .08)); }
+    /* the part of it that does the work */
+    &[data-icon="gear"] > .i-part { transform-origin: 8px 8px; transform: rotate(calc(min(var(--hold, 0), 1) * 60deg)); }
+    &:is([data-icon="archive"], [data-icon="trash"]) > .i-part { transform-origin: 2px 4.5px; transform: rotate(calc(var(--hold, 0) * -9deg)); }
+    &[data-icon="pencil"] > .i-part { transform-origin: 2.25px 13.75px; transform: rotate(calc(var(--hold, 0) * -7deg)); }
+    &[data-icon="bell"] > .i-part { transform-origin: 8px 2px; transform: rotate(calc(var(--hold, 0) * 9deg)); }
+    &[data-icon="terminal"] > .i-part { animation: i-caret 420ms step-end 2; }
+    /* the left column: the bubble nods once about the tip of its tail (the pointer rests there often, and a tilted one would look crooked), a shut
+       folder gives a little and an open one closes a little, a lid tips, a light blinks once */
+    &[data-icon="main"] { transform-origin: 26% 88%; animation: i-nod 480ms; }
+    &[data-folder="shut"] > :is(.i-part, .i-ghost) { transform: skewX(calc(var(--hold, 0) * -4deg)) scale(calc(1 - var(--hold, 0) * .025), calc(1 - var(--hold, 0) * .02)); }
+    &[data-folder="shut"] > .i-ghost { opacity: calc(var(--hold, 0) * .3); }
+    &[data-folder="open"] > :is(.i-part, .i-ghost) { transform: skewX(calc(var(--hold, 0) * 3deg - 20deg)) scale(calc(.86 + var(--hold, 0) * .02), calc(.9 + var(--hold, 0) * .015)); }
+    &[data-icon="laptop"] > .i-part { transform-origin: 8px 10px; transform: scaleY(calc(1 - var(--hold, 0) * .1)); }
+    &:is([data-icon="server"], [data-icon="macMini"]) > .i-dot { animation: i-caret 360ms step-end; }
+    &[data-icon="server"] > .i-dot ~ .i-dot { animation-delay: 140ms; }
+    &[data-turn="copy-check"]:not([data-on]) > .line { transform: translate(calc(var(--hold, 0) * .7px), calc(var(--hold, 0) * .7px)); }
+    &[data-turn="fold-unfold"]:not([data-on]) > .down { transform: translateY(calc(var(--hold, 0) * 1px)); }
+    &[data-turn="fold-unfold"]:not([data-on]) > .up { transform: translateY(calc(var(--hold, 0) * -1px)); }
+    &[data-turn="fold-unfold"][data-on] > .down { transform: translateY(calc(7.75px + var(--hold, 0) * 1px)); }
+    &[data-turn="fold-unfold"][data-on] > .up { transform: translateY(calc(-7.75px - var(--hold, 0) * 1px)); }
+  }
+  /* the arrow that loads again sets out on its round */
+  @media (hover: hover) { :is(button, a):hover:not(:disabled) > .i-refresh > * { transform: rotate(15deg); } }
+}
+@keyframes i-caret { 50% { opacity: 0; } }
+@keyframes i-nod { 0% { animation-timing-function: var(--ease-out-strong); } 40% { transform: rotate(-7deg); animation-timing-function: cubic-bezier(.5, 0, .2, 1); } }

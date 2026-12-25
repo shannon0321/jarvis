@@ -1,0 +1,299 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/streams"
+)
+
+// Forwarding a machine's port to the apps: the app listens on the phone's loopback and opens
+// one WebSocket here for each TCP connection the in-app browser makes; the hub carries its bytes as a stream on the
+// connection it already has to the node (streams.Mux), and the node connects to the port on its own addresses. Bytes
+// pass untouched, so the page, its WebSocket (HMR), redirects and cookies work as they do on the machine itself.
+//
+// Only ports one of the machine's agents listens on (Session.Ports) or that the user opened in the app (POST …/open,
+// remembered for portOpenedFor) can be connected to, with a full device token: this is not a way into anything
+// else on the network, nor a way to reach other ports on the machine.
+
+const (
+	portOpenedFor = 24 * time.Hour
+	// maxPortStreams per machine: a page opens a handful of connections; far more is something else.
+	maxPortStreams = 64
+)
+
+type portOpens struct {
+	mu sync.Mutex
+	m  map[string]time.Time // "mid:port" -> when the user opened it
+}
+
+func (o *portOpens) note(mid string, port int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = map[string]time.Time{}
+	}
+	for k, at := range o.m {
+		if time.Since(at) > portOpenedFor {
+			delete(o.m, k)
+		}
+	}
+	o.m[mid+":"+strconv.Itoa(port)] = time.Now()
+}
+
+func (o *portOpens) has(mid string, port int) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	at, ok := o.m[mid+":"+strconv.Itoa(port)]
+	return ok && time.Since(at) < portOpenedFor
+}
+
+// streamIDs names the hub's streams to nodes (forwarded ports "p", previews "v"). A node's Mux belongs to its
+// connection with the manager and outlives a hub restart, and it refuses for a while an id it heard closed before
+// it opened (streams.Mux.Open): so the ids carry a token of this hub process and are never used twice.
+type streamIDs struct {
+	token string
+	seq   atomic.Int64
+}
+
+func newStreamIDs() *streamIDs { return &streamIDs{token: randomHex(6)} }
+
+// next is a new id starting with kind.
+func (s *streamIDs) next(kind string) string {
+	return kind + s.token + "-" + strconv.FormatInt(s.seq.Add(1), 10)
+}
+
+var hubStreamIDs = newStreamIDs()
+
+func (h *Hub) portRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/v1/machines/{mid}/ports/{port}", h.withMachine(h.probePort))
+	api.HandleFunc("POST /api/v1/machines/{mid}/ports/{port}/open", h.withMachine(h.openPort))
+	api.HandleFunc("GET /api/v1/machines/{mid}/ports/{port}/connect", h.withMachine(h.connectPort))
+	api.HandleFunc("GET /api/v1/machines/{mid}/screen/video/connect", h.withMachine(h.screenVideoConnect)) // #3954
+	api.HandleFunc("POST /api/v1/machines/{mid}/screen/permission", h.withMachine(h.screenPermission))
+}
+
+func pathPort(r *http.Request) (int, error) {
+	p, err := strconv.Atoi(r.PathValue("port"))
+	if err != nil || p <= 0 || p > 65535 {
+		return 0, errors.New("bad port")
+	}
+	return p, nil
+}
+
+type portProbe struct {
+	Port      int    `json:"port"`
+	Listening bool   `json:"listening"`
+	HTTP      bool   `json:"http"`
+	Title     string `json:"title,omitempty"`
+}
+
+func (m *Machine) probe(ctx context.Context, port int) (portProbe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var res portProbe
+	err := m.call(ctx, "port.probe", map[string]any{"port": port}, &res)
+	return res, err
+}
+
+// probePort is GET …/ports/{port}: whether something listens there, and its page's title. Nothing is opened.
+func (h *Hub) probePort(w http.ResponseWriter, r *http.Request, m *Machine) {
+	port, err := pathPort(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := m.probe(r.Context(), port)
+	if err != nil {
+		callErr(w, err)
+		return
+	}
+	writeJSON(w, res)
+}
+
+// openPort is POST …/ports/{port}/open: the user tapped a link to a port no agent is known to listen on (a server
+// they started themselves). If something answers there, it may be connected to from now on.
+func (h *Hub) openPort(w http.ResponseWriter, r *http.Request, m *Machine) {
+	port, err := pathPort(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := m.probe(r.Context(), port)
+	if err != nil {
+		callErr(w, err)
+		return
+	}
+	if !res.Listening {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("nothing is listening on port %d", port))
+		return
+	}
+	h.ports.note(m.cfg.ID, port)
+	writeJSON(w, res)
+}
+
+// screenPort is macOS's Screen Sharing (VNC): the live screen of a Mac the plugin cua is on for
+const screenPort = 5900
+
+// portAllowed: an agent on the machine listens on port, or the user opened it, or it is the screen of a Mac the
+// plugin cua or ego is on for (ego's first-run setup is done over it, #1507). An agent is any row of the manager's
+// list, an archived one too: told apart from the list (Machine.archived, #6836) it allows what it allowed in it.
+func (h *Hub) portAllowed(m *Machine, port int) bool {
+	if port == screenPort && h.screenAllowed(m) { // the manager's report: cua or ego is on for it
+		return true
+	}
+	list, archived := m.keptWhole()
+	return listensOn(list, port) || listensOn(archived, port) || h.ports.has(m.cfg.ID, port)
+}
+
+// listensOn reports whether a session of list listens on port.
+func listensOn(list []proto.Session, port int) bool {
+	for i := range list { // by index: a range value copies every (large) session it passes
+		for _, p := range list[i].Ports {
+			if p.Port == port {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// connectPort is GET …/ports/{port}/connect: a WebSocket whose binary messages are one TCP connection's bytes to
+// the port on the machine. It is refused before the upgrade (403 not allowed, 404 nothing listening).
+func (h *Hub) connectPort(w http.ResponseWriter, r *http.Request, m *Machine) {
+	port, err := pathPort(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !h.portAllowed(m, port) {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("port %d is not an agent's and was not opened", port))
+		return
+	}
+	mux := m.portStreams()
+	if mux == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("%s: %w", m.name(), errOffline))
+		return
+	}
+	if mux.Len() >= maxPortStreams {
+		writeErr(w, http.StatusTooManyRequests, errors.New("too many connections to this machine's ports"))
+		return
+	}
+	r, untrack := h.trackRelayed(r)
+	defer untrack()
+	if err := r.Context().Err(); err != nil {
+		callErr(w, err)
+		return
+	}
+	id := hubStreamIDs.next("p")
+	if err := mux.Open(id); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	dctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	dial := devicewire.PortDial{ID: id, Port: port}
+	if port == screenPort && h.extReport().ScreenKeepAwake {
+		dial.KeepAwake = true
+	}
+	if port == screenPort {
+		if pair := r.URL.Query().Get("pair"); pair != "" {
+			dial.Pair = pair
+		}
+	}
+	_, err = m.dialPortStream(dctx, mux, dial, nil)
+	cancel()
+	if err != nil {
+		var re *rpc.Error
+		if errors.As(err, &re) && re.Code == "port_gone" {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		callErr(w, err)
+		return
+	}
+	h.bridgeStream(w, r, mux, id)
+}
+
+// dialPortStream dials an already registered stream and starts pumping a TCP endpoint if supplied.
+// A WebSocket caller supplies nil and starts its own pump after upgrading.
+func (m *Machine) dialPortStream(ctx context.Context, mux *streams.Mux, dial devicewire.PortDial, tcp streams.HalfCloseConn) (devicewire.PortDialReply, error) {
+	dial.StreamVersion = 0
+	if tcp != nil {
+		dial.StreamVersion = devicewire.PortStreamHalfCloseV1
+	}
+	var res devicewire.PortDialReply
+	if err := m.call(ctx, devicewire.MethodPortDial, dial, &res); err != nil {
+		if tcp != nil {
+			_ = tcp.Close()
+		}
+		mux.Abort(dial.ID, err)
+		return res, err
+	}
+	if tcp != nil {
+		if res.StreamVersion == devicewire.PortStreamHalfCloseV1 {
+			mux.StartHalfClose(dial.ID, tcp, false)
+		} else {
+			mux.Start(dial.ID, tcp)
+		}
+	}
+	return res, nil
+}
+
+// bridgeStream upgrades the request to a binary WebSocket and pumps it against stream `id` on `mux` until it ends.
+// The stream must already be Open on the mux and dialed on the node. Shared by the port relay and the live-screen
+// video relay (#3954). noVNC may ask for the "binary" subprotocol (its frames are binary either way).
+func (h *Hub) bridgeStream(w http.ResponseWriter, r *http.Request, mux *streams.Mux, id string) {
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, Subprotocols: []string{"binary"}})
+	if err != nil {
+		mux.Abort(id, err)
+		return
+	}
+	c.SetReadLimit(1 << 20)
+	// The handler holds the request (its context is the connection's) until the stream ends.
+	ctx, done := context.WithCancel(r.Context())
+	defer done()
+	conn := &endConn{Conn: websocket.NetConn(ctx, c, websocket.MessageBinary), end: done}
+	defer conn.Close()
+	mux.Start(id, conn)
+	<-ctx.Done()
+	if err := r.Context().Err(); err != nil {
+		_ = c.CloseNow()
+		// A stream waiting for acknowledgements cannot notice the closed connection itself.
+		mux.Abort(id, err)
+	}
+}
+
+// endConn calls end when it is closed (the stream finished with it).
+type endConn struct {
+	net.Conn
+	end  func()
+	once sync.Once
+}
+
+func (c *endConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.end)
+	return err
+}
+
+// portStreams is the stream Mux of the machine's connection now; nil while it is offline.
+func (m *Machine) portStreams() *streams.Mux {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.online {
+		return nil
+	}
+	return m.streams
+}
