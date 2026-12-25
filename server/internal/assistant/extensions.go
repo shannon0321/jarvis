@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
@@ -135,12 +136,23 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 
 func (s *Service) wireLifecycleHooks(ext hookengine.ExtensionSource) {
 	d := hookengine.Dependencies{Home: identity.HomeDir(), Logf: s.logf,
-		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH"))}, HTTP: eval.Webhook{}, Extensions: ext,
+		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH")), Dir: s.hookDir}, HTTP: eval.Webhook{}, Extensions: ext,
 		Store: s.hookRules, Tripped: s.hookRules.Trip}
 	if ext != nil {
 		d.Rules = ext.HookRules
 	}
 	s.lifecycleHooks = hookengine.New(d)
+}
+
+// hookDir is where a hook command of the manager's runs: the conversation's folder when the conversation is on the
+// manager's own computer. Another computer's path names a different folder here, or none.
+func (s *Service) hookDir(ctx context.Context, in hookwire.Invocation) string {
+	if in.Session.Cwd == "" || !slices.ContainsFunc(s.devices(ctx), func(d Device) bool {
+		return d.Kind == "local" && s.sameMachine(d.ID, in.Session.MachineID)
+	}) {
+		return ""
+	}
+	return in.Session.Cwd
 }
 
 // newHookRules is persona_settings' hooks, the stored rules the lifecycle hooks run.
@@ -179,6 +191,13 @@ func (s *Service) ownedToolNames(ctx context.Context) func(string) bool {
 	names := map[string]bool{prompts.PersonaCall: true}
 	for _, name := range s.toolRegistry(s.extensionCatalog(ctx, true)).Names() {
 		names[name] = true
+	}
+	brokered, err := s.mcpSources.Catalog(ctx)
+	if err != nil {
+		s.logf("hooks: the brokered tools: %v", err)
+	}
+	for _, t := range brokered {
+		names[t.Name] = true
 	}
 	return func(name string) bool {
 		bare, persona := compat.PersonaTool(name)

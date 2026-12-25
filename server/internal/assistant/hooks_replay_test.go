@@ -276,3 +276,15 @@ func (f commandHook) RunCommand(_ context.Context, _ hookwire.HandlerConfig, in 
 	f(in)
 	return eval.CommandResult{}, nil
 }
+
+// A hook command of the manager's runs in a conversation's folder only when the conversation is on this computer.
+func TestHookCommandsRunOnlyInFoldersHere(t *testing.T) {
+	s := managerWithNodes(t)
+	s.hub.(*fakeHub).devices = []Device{{ID: "server", Kind: "local"}, {ID: "box", Kind: "ssh"}}
+	for machine, want := range map[string]string{"server": "/w", "box": "", "": ""} {
+		in := hookwire.Invocation{Session: hookwire.SessionContext{MachineID: machine, Cwd: "/w"}}
+		if got := s.hookDir(t.Context(), in); got != want {
+			t.Errorf("%q: %q, want %q", machine, got, want)
+		}
+	}
+}

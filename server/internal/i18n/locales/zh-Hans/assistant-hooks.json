@@ -20,6 +20,6 @@
   "and": "，并",
   "off": "停用（{effects}）",
   "watches": "只观察：{effects}",
-  "computers": "Agent 事件的命令在事件发生的那台电脑上运行。",
+  "computers": "Agent 事件的命令在事件发生的那台电脑上运行；调用 Persona 自带或接入的工具时，则在运行 Persona 的那台电脑上运行。",
   "digest": "改动版本 {digest}"
 }

@@ -32,11 +32,10 @@ const (
 // pendingRule is one change of a stored rule, with what it is weighed against.
 type pendingRule struct {
 	hookChange
-	brick    db.ExtensionBrick
-	prior    *hookwire.RuleConfig
-	why      []string
-	resume   bool // lifts the breaker's pause of the very definition in force
-	withdraw bool // drops a waiting change, by setting what is in force
+	brick db.ExtensionBrick
+	prior *hookwire.RuleConfig
+	why   []string
+	same  bool // saves what is in force again
 }
 
 type hookReason struct {

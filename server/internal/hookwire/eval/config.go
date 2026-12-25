@@ -10,11 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
 const maxConfigBytes = 256 << 10
@@ -113,7 +113,7 @@ func knownMode(mode hookwire.Mode) bool {
 }
 
 // ruleID is the id of a rule kept by the store: extension rules alone have a slash.
-var ruleID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var ruleID = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // CheckRule reads a rule the owner is asked to approve: every key is known and the evaluator runs all of it as written.
 func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
@@ -170,6 +170,10 @@ func checkHandler(rule hookwire.RuleConfig) error {
 	case hookwire.Command:
 		if len(h.Command) == 0 || strings.TrimSpace(h.Command[0]) == "" || h.URL != "" || h.ExtensionID != "" {
 			return errors.New("a command handler takes a command, its program first")
+		}
+		// Anything else is looked for in the folder a call comes from, where whoever wrote that folder names the program.
+		if program := h.Command[0]; !fullPath(program) && (strings.ContainsAny(program, `/\`) || strings.HasPrefix(program, "~")) {
+			return fmt.Errorf("command %q: name the program by its full path, or by a name found on PATH", program)
 		}
 	case hookwire.HTTP:
 		at, err := url.Parse(h.URL)

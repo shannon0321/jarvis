@@ -103,6 +103,30 @@ func TestWhatANodeIsSent(t *testing.T) {
 	}
 }
 
+// Persona's tools are taken out of every branch of a matcher, and a rule no native tool can meet is not sent.
+func TestWhatANodeIsSentOfBranches(t *testing.T) {
+	t.Parallel()
+	relay := Relay{Store: stored{
+		ruleOf(t, `{"id":"persona-only","event":"PreToolCall","match":{"any":[{"tool_names":["task_plan"]},{"any":[{"tool_names":["agent_send"]}]}]},"handler":{"type":"declarative","action":"deny"}}`),
+		ruleOf(t, `{"id":"mixed","event":"PostToolCall","match":{"any":[{"tool_names":["task_plan"]},{"tool_names":["agent_send","Bash"]},{"command_regex":"rm"}]},"handler":{"type":"declarative","action":"deny"}}`),
+	}, Owned: func() func(string) bool {
+		return func(name string) bool { return name == "task_plan" || name == "agent_send" }
+	}}
+	for event, want := range map[hookwire.Event]string{hookwire.PreToolCall: "[]", hookwire.PostToolCall: `[{"any":[{"tool_names":["Bash"]},{"command_regex":"rm"}]}]`} {
+		out, _, err := FromNode(t.Context(), relay, "box", hookwire.MethodRules, json.RawMessage(`{"session_id":"s","event":"`+string(event)+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := []hookwire.Matcher{}
+		for _, r := range out.([]hookwire.RuleConfig) {
+			matches = append(matches, r.Match)
+		}
+		if got, _ := json.Marshal(matches); string(got) != want {
+			t.Errorf("%s: %s, want %s", event, got, want)
+		}
+	}
+}
+
 // The tool gate: a denial and a refused question stop the call, a rewrite changes its arguments, notes reach its result,
 // and a floor tool is held back by no rule.
 func TestTheToolGate(t *testing.T) {

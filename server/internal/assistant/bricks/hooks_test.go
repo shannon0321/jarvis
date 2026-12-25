@@ -206,6 +206,42 @@ func TestAMixedChangeNarrowsBeforeTheCard(t *testing.T) {
 	}
 }
 
+// The way back a waiting write answers with undoes what it saved, whatever the owner then says about the rest.
+func TestADeclinedMixedChangeStillReverts(t *testing.T) {
+	r := newHookRig(t)
+	res := r.call(`{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + denyRule + `,` + commandRule + `]}}`)
+	first, _, _ := strings.Cut(res.Content[0].Text, "\n")
+	var got hookReport
+	if json.Unmarshal([]byte(strings.TrimPrefix(first, "receipt: ")), &got) != nil || got.RevertToken == "" {
+		t.Fatalf("%s", res.Content[0].Text)
+	}
+	r.answer(false)
+	// Removing the refusal it added takes a guard away, so the way back waits on a card of its own.
+	if back := r.call(`{"action":"revert","value":"` + got.RevertToken + `"}`); back.IsError || len(r.cards) != 2 ||
+		!strings.Contains(r.cards[1].ix.Summary, "Remove no-push") || strings.Contains(r.cards[1].ix.Summary, "audit") {
+		t.Fatalf("revert: %s, %d cards", back.Content[0].Text, len(r.cards))
+	}
+	if out, err := r.answer(true); err != nil || len(r.rules()) != 0 {
+		t.Fatalf("%s %v %v", out, err, r.rules())
+	}
+}
+
+// A card whose rules one changed meanwhile saves none of them.
+func TestAStaleCardSavesNothing(t *testing.T) {
+	r := newHookRig(t)
+	other := strings.Replace(commandRule, `"id":"audit"`, `"id":"audit-2"`, 1)
+	if res := r.call(`{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + other + `,` + commandRule + `]}}`); res.IsError {
+		t.Fatal(res.Content[0].Text)
+	}
+	r.set(`{"id":"audit","event":"PreToolCall","handler":{"type":"declarative","action":"deny"}}`)
+	if _, err := r.answer(true); !errors.Is(err, approvalops.ErrStale) {
+		t.Fatalf("a stale card: %v", err)
+	}
+	if got := r.rules(); len(got) != 1 || got["audit"].Rule.Handler.Type != hookwire.Declarative {
+		t.Fatalf("half a card was saved: %v", got)
+	}
+}
+
 // What a rule may not hold, and who may write.
 func TestHooksRefuseSecretsAndOtherConversations(t *testing.T) {
 	r := newHookRig(t)
@@ -287,7 +323,8 @@ func TestATrippedStoredHook(t *testing.T) {
 		t.Fatalf("set again: %+v %+v", got, r.rules()["no-push"])
 	}
 	// An owner's pause takes the rule out altogether.
-	if ok, err := r.store.PauseExtensionBrick(t.Context(), db.BrickHook, "no-push", "owner", "", 1); !ok || err != nil {
+	paused := r.rules()["no-push"].Revision
+	if ok, err := r.store.PauseExtensionBrick(t.Context(), db.BrickHook, "no-push", "owner", "", paused); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	r.h.moved()

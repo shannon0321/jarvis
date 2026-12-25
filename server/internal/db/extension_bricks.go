@@ -316,19 +316,46 @@ func (d *DB) DiscardExtensionSources(ctx context.Context, card string) error {
 	})
 }
 
-// ResumeExtensionBrick lifts the pause by put on the brick kind/id; false when it had none.
-func (d *DB) ResumeExtensionBrick(ctx context.Context, kind, id, by string) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE extension_bricks SET paused = 0, paused_by = '', paused_reason = '',
-		updated_at = persona_now() WHERE kind = $1 AND id = $2 AND paused = 1 AND paused_by = $3`, kind, id, by)
-	return err == nil && tag.RowsAffected() != 0, err
+// BrickChange is one definition's change in a write that happens whole or not at all. Body becomes the active,
+// approved definition; with Card it must still be the candidate that card showed. Remove deletes the brick instead.
+// Revision is the active one the change was made against.
+type BrickChange struct {
+	ID, Body, Card string
+	Revision       int64
+	Remove         bool
 }
 
-// DeleteExtensionBrick removes the brick kind/id while its active revision is the one expected.
-func (d *DB) DeleteExtensionBrick(ctx context.Context, kind, id string, revision int64) error {
-	tag, err := d.pool.Exec(ctx, `DELETE FROM extension_bricks WHERE kind = $1 AND id = $2 AND revision = $3`,
-		kind, id, revision)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrBrickChanged
+// ApplyExtensionBricks makes every change of kind, or none: one made against a definition or a candidate that changed
+// meanwhile fails them all with ErrBrickChanged.
+func (d *DB) ApplyExtensionBricks(ctx context.Context, kind string, changes []BrickChange) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		for _, c := range changes {
+			if err := applyBrick(ctx, tx, kind, c); err != nil {
+				return fmt.Errorf("%s: %w", c.ID, err)
+			}
+		}
+		return nil
+	})
+}
+
+func applyBrick(ctx context.Context, tx *Tx, kind string, c BrickChange) error {
+	if c.Remove {
+		tag, err := tx.Exec(ctx, `DELETE FROM extension_bricks WHERE kind = $1 AND id = $2 AND revision = $3`,
+			kind, c.ID, c.Revision)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = ErrBrickChanged
+		}
+		return err
 	}
+	digest := BrickDigest(c.Body)
+	_, err := writeBrickIn(ctx, tx, kind, c.ID, c.Body, c.Revision, func(tx *Tx, cur ExtensionBrick) error {
+		if c.Card != "" && (cur.PendingCardID != c.Card || cur.PendingDigest != digest || BrickDigest(cur.PendingBody) != digest) {
+			return ErrBrickChanged
+		}
+		_, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $3, digest = $4, approved_digest = $4,
+			revision = revision + 1, pending_body = '', pending_digest = '', pending_card_id = '', `+freshBreaker+`,
+			updated_at = persona_now() WHERE kind = $1 AND id = $2`, kind, c.ID, c.Body, digest)
+		return err
+	})
 	return err
 }

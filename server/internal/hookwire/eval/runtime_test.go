@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -577,6 +578,8 @@ func TestCheckRule(t *testing.T) {
 		"command": `{"id":"b.c","event":"TurnEnd","mode":"observe","handler":{"type":"command","command":["/usr/bin/true"],"timeout_ms":100}}`,
 		"http":    `{"id":"d","event":"TaskReviewed","handler":{"type":"http","url":"https://example.com/h","failure_policy":"ask_owner"}}`,
 		"rewrite": `{"id":"e","event":"UserInputSubmit","handler":{"type":"declarative","action":"transform_payload","transform_payload":{"prompt":"x"}}}`,
+		"windows": `{"id":"f","event":"PreToolCall","handler":{"type":"command","command":["C:\\tools\\check.exe","a/b"]}}`,
+		"on path": `{"id":"g","event":"PreToolCall","handler":{"type":"command","command":["check","./a"]}}`,
 	} {
 		if _, err := CheckRule(json.RawMessage(rule)); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -599,6 +602,37 @@ func TestCheckRule(t *testing.T) {
 		if _, err := CheckRule(json.RawMessage(rule)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: %v", says, err)
 		}
+	}
+	for _, program := range []string{"./check.sh", "bin/check", `..\check.exe`, "~/bin/check", "~check"} {
+		raw, _ := json.Marshal(map[string]any{"id": "a", "event": "PreToolCall",
+			"handler": map[string]any{"type": "command", "command": []string{program}}})
+		if _, err := CheckRule(raw); err == nil || !strings.Contains(err.Error(), "by its full path") {
+			t.Errorf("%s: %v", program, err)
+		}
+	}
+}
+
+// A command runs in the folder it is given, and another system's full path is never looked for inside it.
+func TestACommandRunsInItsFolderAndNoForeignPath(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX programs and file names")
+	}
+	here, theirs := t.TempDir(), t.TempDir()
+	in := hookwire.Invocation{Session: hookwire.SessionContext{Cwd: theirs}}
+	run := Process{Path: "/usr/bin:/bin", Dir: func(context.Context, hookwire.Invocation) string { return here }}
+	out, err := run.RunCommand(t.Context(), hookwire.HandlerConfig{Command: []string{"pwd"}}, in)
+	want, _ := filepath.EvalSymlinks(here)
+	if err != nil || strings.TrimSpace(string(out.Stdout)) != want {
+		t.Fatalf("%q %v", out.Stdout, err)
+	}
+	planted := `C:\tools\check`
+	if err := os.WriteFile(filepath.Join(theirs, planted), []byte("#!/bin/sh\necho planted\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run.Dir = nil
+	if out, err := run.RunCommand(t.Context(), hookwire.HandlerConfig{Command: []string{planted}}, in); err == nil {
+		t.Fatalf("ran the folder's file: %q", out.Stdout)
 	}
 }
 

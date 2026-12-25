@@ -43,13 +43,10 @@ const (
 // HookStore keeps the rules, one brick each (db.DB).
 type HookStore interface {
 	ExtensionBricks(ctx context.Context, kind string) ([]db.ExtensionBrick, error)
-	CommitExtensionBrick(ctx context.Context, kind, id, body string, revision int64) (db.ExtensionBrick, error)
 	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (db.ExtensionBrick, error)
-	PromoteExtensionBrick(ctx context.Context, kind, id, cardID, digest string, revision int64) (db.ExtensionBrick, error)
 	DiscardExtensionBrick(ctx context.Context, kind, id, cardID string) error
-	DeleteExtensionBrick(ctx context.Context, kind, id string, revision int64) error
+	ApplyExtensionBricks(ctx context.Context, kind string, changes []db.BrickChange) error
 	PauseExtensionBrick(ctx context.Context, kind, id, by, reason string, revision int64) (bool, error)
-	ResumeExtensionBrick(ctx context.Context, kind, id, by string) (bool, error)
 }
 
 // HookDependencies are what the stored hooks need of the manager.
@@ -401,13 +398,16 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 		case c.rule == nil && !found:
 			return "", fmt.Errorf("there is no stored rule %q", c.id)
 		case c.rule != nil && prior != nil && body(c.rule) == body(prior):
-			if b.Paused && b.PausedBy == "breaker" {
+			// Saving what is in force again resumes a rule the breaker paused, and drops a change that waits.
+			switch {
+			case b.Paused && b.PausedBy == "breaker":
 				r.Resumed = append(r.Resumed, c.id)
-				narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, resume: true})
-			} else if b.PendingDigest != "" {
-				narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, withdraw: true})
+			case b.PendingDigest != "":
 				r.Withdrawn = append(r.Withdrawn, c.id)
+			default:
+				continue
 			}
+			narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, same: true})
 			continue
 		}
 		p := pendingRule{hookChange: c, brick: b, prior: prior, why: whyExpands(prior, c.rule)}
@@ -438,46 +438,39 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 		r.Unchanged = true
 		return receiptHooks(r), nil
 	}
-	back := revertHooks(append(slices.Clone(narrowing), expanding...))
-	for _, p := range narrowing {
-		if err := h.apply(ctx, st, p); err != nil {
-			h.moved() // the ones saved before it run
+	if len(narrowing) > 0 {
+		if err := h.write(ctx, st, narrowing, ""); err != nil {
 			return "", err
 		}
-		if p.rule == nil {
-			r.Removed = append(r.Removed, p.id)
-		} else if !p.resume && !p.withdraw {
-			r.Saved = append(r.Saved, p.id)
-		}
-	}
-	if len(narrowing) > 0 {
 		h.moved() // before any card is waited for
-		r.RevertToken, r.Applies = back, "at once"
+		for _, p := range narrowing {
+			if p.rule == nil {
+				r.Removed = append(r.Removed, p.id)
+			} else if !p.same {
+				r.Saved = append(r.Saved, p.id)
+			}
+		}
+		// The way back from what is saved now: a change that waits, or is declined, has nothing to undo.
+		r.RevertToken, r.Applies = revertHooks(narrowing), "at once"
 	}
 	if len(expanding) == 0 {
 		return receiptHooks(r), nil
 	}
-	text, err := h.ask(ctx, call, st, expanding, r, back)
-	if err != nil {
-		return "", err
-	}
-	return text, nil
+	return h.ask(ctx, call, st, expanding, r, revertHooks(append(slices.Clone(narrowing), expanding...)))
 }
 
-func (h *Hooks) apply(ctx context.Context, st HookStore, p pendingRule) error {
-	var err error
-	switch {
-	case p.resume:
-		_, err = st.ResumeExtensionBrick(ctx, db.BrickHook, p.id, "breaker")
-	case p.withdraw:
-		err = st.DiscardExtensionBrick(ctx, db.BrickHook, p.id, "")
-	case p.rule == nil:
-		err = st.DeleteExtensionBrick(ctx, db.BrickHook, p.id, p.brick.Revision)
-	default:
-		_, err = st.CommitExtensionBrick(ctx, db.BrickHook, p.id, body(p.rule), p.brick.Revision)
+// write makes changes at once, all or none; card is the one those that waited on it must still match.
+func (h *Hooks) write(ctx context.Context, st HookStore, changes []pendingRule, card string) error {
+	out := make([]db.BrickChange, len(changes))
+	for i, p := range changes {
+		out[i] = db.BrickChange{ID: p.id, Revision: p.brick.Revision, Remove: p.rule == nil}
+		if p.rule != nil {
+			out[i].Body, out[i].Card = body(p.rule), card
+		}
 	}
+	err := st.ApplyExtensionBricks(ctx, db.BrickHook, out)
 	if errors.Is(err, db.ErrBrickChanged) {
-		return fmt.Errorf("%s changed meanwhile: get it and set it again", p.id)
+		return fmt.Errorf("%w: get it and set it again", err)
 	}
 	return err
 }
@@ -508,8 +501,9 @@ func (h *Hooks) after(bricks map[string]db.ExtensionBrick, changes []hookChange)
 	return out
 }
 
-// ask keeps each widening change beside what is in force and raises one card for them all: each takes effect only when
-// the owner allows that very definition over the one it was compared with.
+// ask keeps each widening change beside what is in force and raises one card for them all: they take effect together,
+// and only when the owner allows those very definitions over the ones they were compared with. back reverts them and
+// what r already saved.
 func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookStore, expanding []pendingRule, r hookReport,
 	back string) (string, error) {
 	card := "ix_" + h.deps.Random()
@@ -552,28 +546,24 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 			if !answer.UserAllowed() {
 				return "", approvalops.ErrStale
 			}
-			out := r
-			out.RevertToken, out.Applies = back, "at once"
-			for _, p := range expanding {
-				var err error
-				if p.rule == nil {
-					err = st.DeleteExtensionBrick(ctx, db.BrickHook, p.id, p.brick.Revision)
-					out.Removed = append(out.Removed, p.id)
-				} else {
-					_, err = st.PromoteExtensionBrick(ctx, db.BrickHook, p.id, card, db.BrickDigest(body(p.rule)), p.brick.Revision)
-					out.Saved = append(out.Saved, p.id)
-				}
-				if errors.Is(err, db.ErrBrickChanged) {
-					h.moved()
-					return "", fmt.Errorf("%w: %s changed after this card was made", approvalops.ErrStale, p.id)
-				}
-				if err != nil {
-					h.moved()
-					return "", err
-				}
+			err := h.write(ctx, st, expanding, card)
+			if errors.Is(err, db.ErrBrickChanged) {
+				return "", fmt.Errorf("%w: %w", approvalops.ErrStale, err)
+			}
+			if err != nil {
+				return "", err
 			}
 			h.moved()
 			h.release(card)
+			out := r
+			out.RevertToken, out.Applies = back, "at once"
+			for _, p := range expanding {
+				if p.rule == nil {
+					out.Removed = append(slices.Clip(out.Removed), p.id)
+				} else {
+					out.Saved = append(slices.Clip(out.Saved), p.id)
+				}
+			}
 			return "The owner allowed it.\n" + receiptHooks(out), nil
 		},
 		Discard: func(ctx context.Context, _ string) { discard(ctx) },
@@ -760,12 +750,15 @@ func revertHooks(changes []pendingRule) string {
 	}
 	for _, p := range changes {
 		switch {
-		case p.resume, p.withdraw:
+		case p.same:
 		case p.prior != nil:
 			back.Set = append(back.Set, json.RawMessage(body(p.prior)))
 		case p.rule != nil:
 			back.Remove = append(back.Remove, p.id)
 		}
+	}
+	if back.Set == nil && back.Remove == nil {
+		return ""
 	}
 	raw, _ := json.Marshal(back)
 	return hookRevert + base64.RawURLEncoding.EncodeToString(packed(raw))

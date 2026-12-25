@@ -28,13 +28,19 @@ const maxResponse = 64 << 10
 // Process runs owner-authorized hook commands with a small, explicitly selected environment.
 type Process struct {
 	Path string
+	// Dir is the folder a command runs in, the session's when nil: who judges other computers' calls has no such folder.
+	Dir func(context.Context, hookwire.Invocation) string
 }
 
 func (p Process) RunCommand(ctx context.Context, h hookwire.HandlerConfig, in hookwire.Invocation) (CommandResult, error) {
 	if len(h.Command) == 0 {
 		return CommandResult{}, errors.New("hook command is empty")
 	}
-	bin, err := hookExecutable(h.Command[0], in.Session.Cwd, p.Path)
+	cwd := in.Session.Cwd
+	if p.Dir != nil {
+		cwd = p.Dir(ctx, in)
+	}
+	bin, err := hookExecutable(h.Command[0], cwd, p.Path)
 	if err != nil {
 		return CommandResult{}, err
 	}
@@ -43,7 +49,7 @@ func (p Process) RunCommand(ctx context.Context, h hookwire.HandlerConfig, in ho
 		return CommandResult{}, err
 	}
 	cmd := exec.CommandContext(ctx, bin, h.Command[1:]...)
-	cmd.Dir = in.Session.Cwd
+	cmd.Dir = cwd
 	cmd.Env = p.env()
 	cmd.SysProcAttr = osproc.GroupAttr()
 	cmd.Cancel = func() error { return osproc.StopGroup(cmd.Process.Pid, true) }
@@ -91,6 +97,9 @@ func hookExecutable(name, cwd, path string) (string, error) {
 	if filepath.IsAbs(name) {
 		return exec.LookPath(name)
 	}
+	if fullPath(name) { // another system's: joined to the folder, it would name a file the folder holds
+		return "", errors.New("hook executable not found")
+	}
 	if strings.ContainsAny(name, `/\`) && filepath.IsAbs(cwd) {
 		return exec.LookPath(filepath.Join(cwd, name))
 	}
@@ -102,6 +111,12 @@ func hookExecutable(name, cwd, path string) (string, error) {
 		}
 	}
 	return "", errors.New("hook executable not found")
+}
+
+// fullPath says whether name is a whole path, on this system or another.
+func fullPath(name string) bool {
+	return strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\\`) ||
+		len(name) > 2 && name[1] == ':' && (name[2] == '/' || name[2] == '\\') && 'a' <= name[0]|0x20 && name[0]|0x20 <= 'z'
 }
 
 type boundedBuffer struct {

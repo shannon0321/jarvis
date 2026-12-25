@@ -20,6 +20,6 @@
   "and": " and ",
   "off": "is off ({effects})",
   "watches": "only watches: {effects}",
-  "computers": "A command of an Agent's event runs on the computer where the event happens.",
+  "computers": "A command of an Agent's event runs on the computer where the event happens; for a call of Persona's or a connected tool, on the computer Persona runs on.",
   "digest": "Change {digest}"
 }

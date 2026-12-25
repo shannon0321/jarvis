@@ -118,24 +118,53 @@ func (r Relay) forNode(s eval.Stored, event hookwire.Event) (hookwire.RuleConfig
 	return rule, true
 }
 
-// withoutOwned drops the names of Persona's tools from rules, and a rule left with none of the names it had.
+// withoutOwned drops the names of Persona's tools from rules, in every branch, and a rule that can then match nothing.
 func (r Relay) withoutOwned(rules []hookwire.RuleConfig) []hookwire.RuleConfig {
+	if r.Owned == nil {
+		return rules
+	}
 	var owned func(string) bool
+	name := func(tool string) bool {
+		if owned == nil {
+			owned = r.Owned()
+		}
+		return owned(tool)
+	}
 	out := rules[:0:0]
 	for _, rule := range rules {
-		if len(rule.Match.ToolNames) > 0 && r.Owned != nil {
-			if owned == nil {
-				owned = r.Owned()
-			}
-			names := slices.DeleteFunc(slices.Clone(rule.Match.ToolNames), owned)
-			if len(names) == 0 {
-				continue
-			}
-			rule.Match.ToolNames = names
+		match, ok := nativeMatch(rule.Match, name)
+		if !ok {
+			continue
 		}
+		rule.Match = match
 		out = append(out, rule)
 	}
 	return out
+}
+
+// nativeMatch is m without the tool names owned, false when nothing can match it then: its names, or each branch of its
+// any, were all owned. An emptied list is never left in place, where it would match every tool.
+func nativeMatch(m hookwire.Matcher, owned func(string) bool) (hookwire.Matcher, bool) {
+	if len(m.ToolNames) > 0 {
+		names := slices.DeleteFunc(slices.Clone(m.ToolNames), owned)
+		if len(names) == 0 {
+			return m, false
+		}
+		m.ToolNames = names
+	}
+	if len(m.Any) > 0 {
+		var branches []hookwire.Matcher
+		for _, branch := range m.Any {
+			if branch, ok := nativeMatch(branch, owned); ok {
+				branches = append(branches, branch)
+			}
+		}
+		if len(branches) == 0 {
+			return m, false
+		}
+		m.Any = branches
+	}
+	return m, true
 }
 
 func New(d Dependencies) *Engine {

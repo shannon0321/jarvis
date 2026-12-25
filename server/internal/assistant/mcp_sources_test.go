@@ -156,4 +156,13 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 		!strings.Contains(preview.Content[0].Text, `"role":"supervisor","removed":["demo_get_item"]`) {
 		t.Fatalf("dry run did not show role changes: %+v", preview)
 	}
+	// A hook judges a brokered call ahead of the broker, and its rule is the manager's alone.
+	added := settings(`{"action":"add","key":"hooks","value":{"id":"no-items","event":"PreToolCall","match":{"tool_names":["demo_get_item"]},` +
+		`"handler":{"type":"declarative","action":"deny","reason":"not today"}}}`)
+	if out := invoke(); added.IsError || !out.IsError || !strings.Contains(out.Content[0].Text, "not today") || calls.Load() != 2 {
+		t.Fatalf("a denied brokered call: %+v %+v, %d calls", added, out, calls.Load())
+	}
+	if !s.ownedToolNames(t.Context())(name) || s.ownedToolNames(t.Context())("Bash") {
+		t.Fatal("which tools are the manager's to judge")
+	}
 }
