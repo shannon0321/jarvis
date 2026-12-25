@@ -12,6 +12,7 @@
   "earlier": "更早",
   "earlier_projects": "更早的项目",
   "agents": "Agents",
+  "no_agents": "没有 Agent，点 + 新建。",
   "row_menu": "{title} 的更多操作",
   "list_view": "Agent 列表选项",
   "list_by_folder": "按目录",

@@ -481,7 +481,22 @@ describe("before the hub has answered", () => {
     await draw();
     expect(host.querySelector('[role="status"]')!.textContent).toBe(t("sidebar.loading"));
     await show([]);
-    expect(host.textContent).toBe("");
+    expect([host.textContent, host.querySelector("[data-agents-view]")]).toEqual([t("sidebar.no_agents"), null]);
+  });
+
+  it("keeps the line over the list and its way to the archived Agents when the last one is gone, and says that nobody is here", async () => {
+    await show([agent("1")], { features: ["agent_session_archives"] });
+    expect(host.textContent).not.toContain(t("sidebar.no_agents"));
+    act(() => set({ sessions: {} }));
+    await settle();
+    expect(read()).toEqual([]);
+    expect([host.querySelector("[data-agents-view]")!.textContent, host.querySelector("[data-fold-all]"), host.querySelector("[data-sidebar-agents]")!.textContent]).toEqual([t("sidebar.agents"), null, t("sidebar.no_agents")]);
+    expect((await options()).map((b) => b.textContent)).toContain("已归档的 Agent");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-agents-view] [aria-haspopup=menu]")!.click(); });
+    await settle();
+    await choose("已归档的 Agent");
+    expect(location.pathname).toContain("archive");
+    act(() => { history.replaceState(null, "", "/"); });
   });
 });
 

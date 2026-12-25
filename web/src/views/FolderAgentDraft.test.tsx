@@ -77,6 +77,7 @@ describe("FolderAgentDraft New Session layout", () => {
             { id: "w3", machine_id: "box-1", source: "herdr", source_id: "sp3", cwd: "/trees/one", workspace_kind: "worktree", branch: "one" },
           ] }));
         }
+        if (url.includes("/dirs?")) return new Response(JSON.stringify({ path: "/workspace", entries: [] }));
         if (url.includes("/launchers/codex/models")) {
           return new Response(JSON.stringify({
             agent: "codex",
@@ -147,6 +148,28 @@ describe("FolderAgentDraft New Session layout", () => {
     vi.restoreAllMocks();
   });
 
+  it("says under the box where the words go, follows the choice, and opens the folder's choice from there", async () => {
+    state.machines[1] = { ...state.machines[1], os: "linux" };
+    await draw();
+    const place = () => host.querySelector<HTMLElement>("[data-composer-bar] [data-composer-place] button")!;
+    const marks = () => [...place().querySelectorAll("svg")].map((mark) => mark.getAttribute("data-icon"));
+    expect([place().textContent, place().title, marks()]).toEqual(["dev-boxalpha", "dev-box\n/workspace/alpha", ["machine", "folder"]]);
+    act(() => host.querySelector<HTMLButtonElement>("[data-testid=card-choose-device]")!.click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((item) => item.textContent?.includes("laptop"))!.click());
+    // a computer is drawn as what it is, in the card as under the box
+    expect([place().textContent?.startsWith("laptop"), marks()[0], host.querySelector("[data-testid=card-choose-device] svg")!.getAttribute("data-icon")]).toEqual([true, "server", "server"]);
+    act(() => place().click());
+    await flush();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain(t("newagent.folder"));
+  });
+
+  it("gives a finger 44 px on every choice in the card", async () => {
+    await draw();
+    const rows = [...host.querySelectorAll<HTMLButtonElement>("[data-testid=new-session-projects] button")];
+    expect(rows.length).toBeGreaterThan(3);
+    for (const row of rows) expect(row.className.split(/\s+/)).toContain("[@media(pointer:coarse)]:min-h-11");
+  });
+
   it("says of two folders of one name which folder each is in", async () => {
     state.sessions["box-1"] = ["/workspace/alpha", "/code/client/web", "/code/admin/web"].map((cwd, i) => ({ session_id: `s${i}`, machine_id: "box-1", cwd, status: "idle" }));
     await draw();
@@ -154,7 +177,7 @@ describe("FolderAgentDraft New Session layout", () => {
     expect(names).toEqual(expect.arrayContaining(["alpha", "webclient", "webadmin"]));
   });
 
-  it("asks one question: what it is for in a line, the folder and the computer once each, and the model's choices", async () => {
+  it("asks one question: what it is for in a line, the folder and the computer to choose once each and said under the box, and the model's choices", async () => {
     await draw();
 
     const box = host.querySelector("[data-composer-box]")!;
@@ -166,10 +189,13 @@ describe("FolderAgentDraft New Session layout", () => {
 
     expect(host.querySelector("h1")?.textContent).toBe(t("newagent.title"));
     expect(host.querySelector("[data-testid=new-session-purpose] a")?.getAttribute("href")).toBe("/");
-    expect(host.textContent?.split("dev-box")).toHaveLength(2);
-    expect(host.textContent?.split("alpha")).toHaveLength(2);
-
     const choices = host.querySelector("[data-composer-bar]")!;
+    const card = host.querySelector("[data-testid=new-session-projects]")!, place = choices.querySelector("[data-composer-place]")!;
+    for (const word of ["dev-box", "alpha"]) {
+      // once to be chosen, once where the words go (the row under every message box), and nowhere else
+      expect([card.textContent!.split(word).length - 1, place.textContent!.split(word).length - 1, host.textContent!.split(word).length - 1]).toEqual([1, 1, 2]);
+    }
+
     expect(choices.querySelector("[data-model-pill]")?.textContent).toContain("6.2 Sol");
     expect(choices.querySelector("[data-testid=new-agent-mode]")?.getAttribute("aria-label")).toContain("完全访问");
 
@@ -178,6 +204,7 @@ describe("FolderAgentDraft New Session layout", () => {
     expect(recentButtons.map((b) => b.textContent)).toEqual(["alpha", "beta", "workspace"]);
     act(() => recentButtons[1].click());
     expect(projects.querySelector("[data-recent-folder].font-medium")?.textContent).toBe("beta");
+    expect(place.textContent).toBe("dev-boxbeta");
 
     await act(async () => choices.querySelector<HTMLButtonElement>("[data-model-pill]")!.click());
     await act(async () => vi.dynamicImportSettled());

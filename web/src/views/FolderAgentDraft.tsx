@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../i18n";
 import { api, ApiError, credentialOwner, errorText } from "../lib/api";
+import { computerIcon } from "../lib/computer-icon";
 import { launcherStartBehavior } from "../lib/harness-capabilities";
 import { launchSlashTarget } from "../lib/cli-slash-commands";
 import { agentId } from "../lib/agent-kind";
@@ -21,7 +22,7 @@ import { keepChoice } from "../lib/compatibility";
 import { whenStarted } from "../lib/new-agent-started";
 import { href, navigate, onLinkClick } from "../lib/router";
 import { startModes } from "../lib/session-actions";
-import { folderAbove, folderName } from "../lib/session-place";
+import { folderAbove, folderName, projectName } from "../lib/session-place";
 import { agentsOn, useFullAgentSessions } from "../lib/sessions";
 import { getState, useStore } from "../lib/store";
 import { type HostWorkspace, type WorkspaceCatalogList, workspaceTarget } from "../lib/workspace-catalog";
@@ -30,7 +31,7 @@ import { Button, cx, Dialog, Menu, toast, useMenu } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { PageHead } from "../ui/PageHead";
 import { Composer, type Outgoing } from "./chat/Composer";
-import { ComposerBar } from "./chat/ComposerBar";
+import { BarPlace, ComposerBar } from "./chat/ComposerBar";
 import { NewAgentFolder } from "./NewAgentFolder";
 import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { NewAgentMode } from "./NewAgentMode";
@@ -273,7 +274,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
   const deviceItems = machines.map((m) => ({
     key: m.id,
     label: m.name || m.id,
-    icon: "machine" as const,
+    icon: computerIcon(m),
     radio: true,
     checked: m.id === mid,
     disabled: !m.online,
@@ -303,7 +304,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
                       title={item.path}
                       onClick={() => selectFolder(item.path, item.workspace)}
                       className={cx(
-                        "flex h-9 w-full items-center gap-2.5 px-3.5 text-left text-meta transition-colors duration-100 hover:bg-hover",
+                        "flex h-9 w-full items-center gap-2.5 px-3.5 text-left text-meta transition-colors duration-100 hover:bg-hover [@media(pointer:coarse)]:min-h-11",
                         selected ? "font-medium text-ink" : "text-ink-2 hover:text-ink",
                       )}
                     >
@@ -320,7 +321,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
                 type="button"
                 data-testid="card-choose-folder"
                 onClick={() => setFolderDialogOpen(true)}
-                className="flex h-9 w-full items-center gap-2 px-3.5 text-left text-label text-ink-2 transition-colors duration-100 hover:bg-hover hover:text-ink"
+                className="flex h-9 w-full items-center gap-2 px-3.5 text-left text-label text-ink-2 transition-colors duration-100 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11"
               >
                 <span className="min-w-0 flex-1 truncate">{t("newagent.choose_folder_more")}</span>
                 <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
@@ -332,9 +333,9 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
                   aria-haspopup="menu"
                   aria-expanded={Boolean(deviceMenu.anchor)}
                   onClick={deviceMenu.open}
-                  className="flex h-9 w-full items-center gap-2 px-3.5 text-left text-label text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink"
+                  className="flex h-9 w-full items-center gap-2 px-3.5 text-left text-label text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11"
                 >
-                  <Icon name="machine" size={13} className="shrink-0 text-ink-3" />
+                  <Icon name={computerIcon(machine)} size={13} className="shrink-0 text-ink-3" />
                   <span className="min-w-0 flex-1 truncate">{machineLabel}</span>
                   <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
                 </button>
@@ -351,7 +352,9 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
           mention={{ cwd, self: draftKey, fileManager: manager, files: () => [] }}
           blocked={blocked}
           onSend={send}
-          bar={<ComposerBar>{modelControl}{permissionControl}</ComposerBar>} />
+          // where the words go, as under every message box; a press chooses the folder again
+          bar={<ComposerBar place={<BarPlace computer={machineLabel} computerMark={computerIcon(machine)} directory={cwd ? projectName({ cwd }) : undefined}
+            title={[machineLabel, cwd].filter(Boolean).join("\n")} onOpen={() => setFolderDialogOpen(true)} />}>{modelControl}{permissionControl}</ComposerBar>} />
       </div>
 
       {deviceMenu.anchor && (

@@ -15,12 +15,15 @@ import { Icon, type IconName } from "../../ui/icons";
 /** The row, 28 px high whatever it says, so that the box over it never moves with a word. The values stand whole, and the place takes what
  *  they leave: at least the 15 rem a computer and a directory need, which a very long model name gives up. A narrow box (a phone) has no
  *  arrows and no branch, and while its words do not fit (`useTight`) they are smaller and closer. Past that the directory ends in "…", then
- *  the computer, and last a very long model name. `--pad`: half the room between two parts. */
+ *  the computer, and last a very long model name. `--pad`: half the room between two parts.
+ *  To a finger the last value's field reaches past it towards the edge of the screen. So for one the row's own box runs 16 px into the
+ *  page's margin and pads that back, and no field is outside the row. In a narrow box it pads a pixel more: the smaller the type, the
+ *  narrower that value and the further its field reaches, to 20.65 px. */
 export function ComposerBar({ place, children }: { place?: ReactNode; children?: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   useTight(row);
   return (
-    <div ref={row} data-composer-bar className="mt-1.5 flex min-w-0 items-center gap-x-4.5 pr-1.5 pl-5 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:gap-x-[calc(2*var(--pad))] @max-[520px]/composer:pr-1 @max-[520px]/composer:pl-3 @max-[520px]/composer:[--pad:.42em] @max-[520px]/composer:data-tight:text-[11px] @max-[520px]/composer:data-tight:[--pad:.35em] @max-[320px]/composer:data-tight:text-[10.5px]">
+    <div ref={row} data-composer-bar className="mt-1.5 flex min-w-0 items-center gap-x-4.5 pr-1.5 pl-5 text-label text-ink-3 [--pad:.5em] pointer-coarse:-mr-4 pointer-coarse:pr-5.5 @max-[520px]/composer:gap-x-[calc(2*var(--pad))] @max-[520px]/composer:pr-1 @max-[520px]/composer:pl-3 @max-[520px]/composer:[--pad:.42em] @max-[520px]/composer:data-tight:text-[11px] @max-[520px]/composer:data-tight:[--pad:.35em] @max-[320px]/composer:data-tight:text-[10.5px] pointer-coarse:@max-[520px]/composer:pr-5.25">
       {place}
       <div data-composer-setup className="-ml-(--pad) flex min-h-7 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
     </div>

@@ -178,7 +178,8 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
     {old.length > 0 && <Earlier label={t("sidebar.earlier_projects")} count={old.length} open={open.has(id)} onToggle={() => toggle(id)}>{() => old.map((project) => earlier(project, nameOf(project)))}</Earlier>}
   </>;
   return <>
-    {rows.length > 0 && <div data-agents-view={byTime ? "time" : "folder"} className="mt-3 flex h-7 items-center pr-2.5 pl-5 [@media(pointer:coarse)]:h-11">
+    {/* the line stays for the archived ones: their one way in, when the last Agent here has been archived */}
+    {(rows.length > 0 || archives) && <div data-agents-view={byTime ? "time" : "folder"} className="mt-3 flex h-7 items-center pr-2.5 pl-5 [@media(pointer:coarse)]:h-11">
       <span className="min-w-0 flex-1 truncate text-label font-medium text-ink-3">{t("sidebar.agents")}</span>
       {groups.length > 0 && <span data-fold-all className="relative flex h-full"><FoldAllButton label={t(anyOpen ? "sidebar.fold_all" : "sidebar.open_all")} expand={!anyOpen} size={14} onClick={() => foldAll(anyOpen)} className={OVER} /></span>}
       <button type="button" aria-label={t("sidebar.list_view")} title={t("sidebar.list_view")} aria-haspopup="menu" aria-expanded={listMenu !== null} onClick={(e) => { const at = e.currentTarget; setListMenu((was) => was ? null : at); }} className={OVER}><Icon name="more" size={16} /></button>
@@ -189,6 +190,7 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
       <PersonalAgents activeKey={activeKey} go={go} />
       <div ref={list} data-sidebar-agents onPointerEnter={leave} onFocus={leave} className="[section+&]:mt-3.5">
         <ListNotices />
+        {loaded && !rows.length && !error && !lost && <p className="px-2.5 pt-2 text-label text-ink-3">{t("sidebar.no_agents")}</p>}
         {rows.length || loaded ? byTime ? times.map(({ time, rows }) => (
           <Section key={time} data-session-group={`time:${time}`} icon={TIME_ICON[time]} title={t(`sidebar.time_${time}`)} {...heading(timeFold(time), rows)}>
             {() => <Rows of={rows} isOpen={isOpen} draw={(s) => draw(s, time === "week" || time === "earlier")} />}
