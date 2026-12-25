@@ -13,7 +13,6 @@ import (
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
-	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
@@ -414,7 +413,9 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 	case "rollover":
 		return s.rolloverTool
 	case "a2a":
-		return s.invokeA2A
+		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.agents.Tool(ctx, agents.Ref{Machine: s.canonical(call.MachineID), Session: call.SessionID}, name, args), nil
+		}
 	case "supervision":
 		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
 			return s.agentTool(ctx, call.MachineID, call.SessionID, name, args), nil
@@ -436,9 +437,6 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 		ctx = s.withTurn(ctx, self)
 		if name == "todo_get" {
 			return s.toolTodoGetResult(ctx, machine, self, args, true)
-		}
-		if m.TargetChannel == "schedule" {
-			return s.invokeSchedule(ctx, call, name, args, handler)
 		}
 		return handler(s, ctx, machine, self, args)
 	}
@@ -622,24 +620,6 @@ func (k knowledgeMemory) OwnerWordsSince(ctx context.Context, since time.Time) (
 		return st.OwnerWordsSince(ctx, since)
 	}
 	return nil, nil
-}
-
-func (s *Service) invokeA2A(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-	dispatch := channels.Dispatcher[channels.A2A, proto.ToolResult](func(ctx context.Context, m channels.A2A) (proto.ToolResult, error) {
-		return s.agents.Tool(ctx, agents.Ref{Machine: s.canonical(m.From.MachineID), Session: m.From.SessionID}, m.Name, m.Arguments), nil
-	})
-	return dispatch.Publish(ctx, channels.A2A{Command: channelCommand(call, name, args)})
-}
-
-func (s *Service) invokeSchedule(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage, handler assistantToolHandler) (proto.ToolResult, error) {
-	dispatch := channels.Dispatcher[channels.Schedule, proto.ToolResult](func(ctx context.Context, m channels.Schedule) (proto.ToolResult, error) {
-		return handler(s, ctx, m.From.MachineID, m.From.SessionID, m.Arguments)
-	})
-	return dispatch.Publish(ctx, channels.Schedule{Command: channelCommand(call, name, args)})
-}
-
-func channelCommand(call toolreg.CallContext, name string, args json.RawMessage) channels.Command {
-	return channels.Command{From: channels.Endpoint{MachineID: call.MachineID, SessionID: call.SessionID}, Name: name, Arguments: args}
 }
 
 func (s *Service) isOwnTool(_ context.Context, name string) bool {

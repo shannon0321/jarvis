@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
-	"github.com/shannon0321/jarvis/server/internal/assistant/todo/timeline"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -235,7 +235,7 @@ func answeredIn(t *testing.T, s *Service, conversation string) (items []FeedItem
 }
 
 // The owner answers one question of a to-do's supervisor and one of Main's in one go. Main hears of its own alone, and its chat keeps
-// both at once, before the message, in the words the domain keeps: one record, of no single to-do, whose timeline has its answer already.
+// both at once, before the message, in the words the domain keeps: one record, of no single to-do.
 func TestWhatTheOwnerAnswersIsKeptInMainWhoeverItGoesTo(t *testing.T) {
 	s, f, root, _ := escalatingLeader(t)
 	ctx := t.Context()
@@ -274,9 +274,18 @@ func TestWhatTheOwnerAnswersIsKeptInMainWhoeverItGoesTo(t *testing.T) {
 	if again, _ := answeredIn(t, s, root.Origin); len(again) != 1 {
 		t.Fatalf("records after delivery: %d", len(again))
 	}
-	if rows, err := s.todoFeed(ctx, root.ID, false); err != nil || slices.ContainsFunc(rows, func(r timeline.FeedItem) bool { return r.Kind == feedAnswered }) {
-		t.Fatalf("the to-do's timeline has the answer twice: %+v %v", rows, err)
+	if rows, err := s.todoFeed(ctx, root.ID, false); err != nil || slices.ContainsFunc(rows, func(r db.FeedRow) bool { return r.Kind == feedAnswered }) {
+		t.Fatalf("the to-do's feed has the answer twice: %+v %v", rows, err)
 	}
+}
+
+// todoFeed reads the to-do's audit items for the answer and inbox forward tests.
+func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]db.FeedRow, error) {
+	kinds := todoScopeFeedKinds
+	if ext {
+		kinds = slices.DeleteFunc(slices.Clone(kinds), func(kind string) bool { return kind == feedAnswered })
+	}
+	return s.feedByRef(ctx, id, kinds, 1000)
 }
 
 // A card of a task's Agent keeps its id with each of its answers, by which the page that sent them knows its own.

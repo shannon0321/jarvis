@@ -1,15 +1,16 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/events"
-	"github.com/shannon0321/jarvis/server/internal/assistant/todo/timeline"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -259,17 +260,66 @@ func (s *Service) unshownConversations(ctx context.Context, conversations []stri
 	return out
 }
 
+// supervisorOf is the conversation that follows to-do t up ("" none).
+func supervisorOf(t Todo) string {
+	if t.Supervision == nil {
+		return ""
+	}
+	return t.Supervision.Supervisor
+}
+
+// conversationSpace is the space of the conversation a to-do names, id ("" the assistant's own, as for no
+// conversation), and whether it could be told, as conversationSpaces tells it.
+func (s *Service) conversationSpace(ctx context.Context, id string) (string, bool) {
+	t := s.conversationSpaces(ctx, []string{id})[id]
+	return t.space, t.known
+}
+
+// leaderSpace is the space of task leader agent machine/sid, and whether it could be told: a space's when any of its
+// links keeps a directory there (identity.SpaceAt: a subfolder counts, this only hides), else outside any when one
+// keeps a directory, else as its computer lists it (runSpace).
+func (s *Service) leaderSpace(ctx context.Context, machine, sid string) (string, bool) {
+	todoRead := s.todos.Read()
+	space, kept := "", false
+	for _, t := range todoRead.Entries() {
+		for _, a := range t.Agents {
+			if a.MachineID == machine && a.SessionID == sid && a.Cwd != "" {
+				if space == "" {
+					space = identity.SpaceAt(a.Cwd)
+				}
+				kept = true
+			}
+		}
+	}
+	todoRead.Close()
+	if space != "" {
+		return space, true
+	} else if kept {
+		return "", true
+	}
+	list, err := s.todoRunSessions(ctx, machine, map[string]bool{sid: true})
+	if err != nil {
+		return "", false
+	}
+	for _, c := range list {
+		if c.SessionID == sid {
+			return runSpace(c), true
+		}
+	}
+	return "", false
+}
+
+var todoScopeFeedKinds = []string{feedRouted, feedReceipt, feedAnswered, feedTask, feedReport, feedReview}
+
 // todoFeedConversations are the conversations the feed's items about each of to-dos ids were written in, by to-do
-// (every item of the kinds the timeline reads, not only the newest todoTimelineFeedCap): from the store in one query,
-// else from memory. An error when the store cannot tell.
+// (every item of todoScopeFeedKinds): from the store in one query, else from memory. An error when the store cannot tell.
 func (s *Service) todoFeedConversations(ctx context.Context, ids []string) (map[string][]string, error) {
-	kinds := timeline.FeedKinds()
 	if st := s.store(); st != nil {
 		fc, ok := st.(feedConversationStore)
 		if !ok {
 			return nil, errNoFeedConversations
 		}
-		return fc.FeedConversations(ctx, ids, kinds)
+		return fc.FeedConversations(ctx, ids, todoScopeFeedKinds)
 	}
 	want := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -279,13 +329,33 @@ func (s *Service) todoFeedConversations(ctx context.Context, ids []string) (map[
 	s.tasks.mu.Lock()
 	for _, list := range s.tasks.feed {
 		for _, it := range list {
-			if want[it.Ref] && slices.Contains(kinds, it.Kind) && !slices.Contains(out[it.Ref], it.Conversation) {
+			if want[it.Ref] && slices.Contains(todoScopeFeedKinds, it.Kind) && !slices.Contains(out[it.Ref], it.Conversation) {
 				out[it.Ref] = append(out[it.Ref], it.Conversation)
 			}
 		}
 	}
 	s.tasks.mu.Unlock()
 	return out, nil
+}
+
+// feedByRef are the feed's items of kinds about ref in every conversation (the origin's, a supervisor's, "" for a
+// hand-written to-do's relays), the newest limit of them, newest first: from the store (FeedByRef), else from memory.
+func (s *Service) feedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]db.FeedRow, error) {
+	if st := s.store(); st != nil {
+		return st.FeedByRef(ctx, ref, kinds, limit)
+	}
+	var rows []db.FeedRow
+	s.tasks.mu.Lock()
+	for _, list := range s.tasks.feed {
+		for _, it := range list {
+			if it.Ref == ref && slices.Contains(kinds, it.Kind) {
+				rows = append(rows, db.FeedRow{ID: it.ID, Conversation: it.Conversation, At: it.At, Kind: it.Kind, Ref: it.Ref, Body: it.Body})
+			}
+		}
+	}
+	s.tasks.mu.Unlock()
+	slices.SortFunc(rows, func(a, b db.FeedRow) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.ID, a.ID)) })
+	return rows[:min(len(rows), limit)], nil
 }
 
 // extensionRows are the rows of list (GET /api/v1/todos, p its projection) an extension's token is shown: those of

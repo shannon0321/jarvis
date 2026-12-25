@@ -4,15 +4,13 @@ Fixture directory `spec/fixtures/todo-rounds/`.
 
 A to-do's conversation (#10465): its history grouped into rounds, what
 its work produced, and what changed since the owner last looked. The shapes are `TodoTimeline` (its `TodoRound`s and
-their `TodoTimelineEntry`s), `TodoResult` and `TodoRecap` in `schema/wire/todo-view.schema.json`. The manager's timeline
-(`server/internal/assistant/todo/timeline`) answers every case exactly, whatever order the rows come in
-(`server/internal/assistant/todo/timeline/fixtures_test.go`); `scripts/test/test_wire_schema.py` holds every expected
-value to the schema, and the generated Go type reads each one back unchanged
+their `TodoTimelineEntry`s), `TodoResult` and `TodoRecap` in `schema/wire/todo-view.schema.json`.
+`scripts/test/test_wire_schema.py` validates each expected value against the schema, and the generated Go type reads
+each one back unchanged
 (`server/internal/assistantwire/todo_view_gen_test.go`).
 
-The manager reads the timeline from its existing stores. On `GET /api/v1/todos/{id}`, `TodoItemDetail` gives
-the case's `latest` rounds, how many rounds it has, its `recap` and its `results`. The wire tests build that
-response from each case.
+The wire tests build the `TodoItemDetail` payload served by managers that announce `todo_timeline` on
+`GET /api/v1/todos/{id}`. The current manager serves the to-do row and its supervision log.
 
 | File | What it pins | Cases |
 | --- | --- | --- |
@@ -36,7 +34,7 @@ response from each case.
 - `expected.timeline`: the `TodoTimeline`, every round oldest first (`more` is the route's, for paging; absent here).
 - `expected.results`: the `TodoResult`s, newest first, at most 3; absent when the work produced nothing.
 - `expected.recap`: the `TodoRecap`; absent when the owner never looked, or nothing but their own acts came since.
-- `expected.latest`: the ids of the rounds the paper shows (`timeline.Latest` with `PaperRounds`, R7); absent when
+- `expected.latest`: the ids of the rounds the paper shows (R7); absent when
   there are no rounds.
 
 Compare as JSON values: a field that is absent must stay absent. Every time is UTC, RFC 3339 as Go writes it.

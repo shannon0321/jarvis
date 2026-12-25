@@ -41,6 +41,6 @@ type Store interface {
 	// FeedItem is one item by its id; nil when there is none.
 	FeedItem(ctx context.Context, id string) (*db.FeedRow, error)
 	// FeedByRef lists the items of kinds about ref in every conversation, newest first, at most limit: a to-do's
-	// history (todo_timeline.go). It refuses message cards (db.ErrFeedByRefMessage).
+	// history. It refuses message cards (db.ErrFeedByRefMessage).
 	FeedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]db.FeedRow, error)
 }

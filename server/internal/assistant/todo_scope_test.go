@@ -68,6 +68,24 @@ func noneOf(t *testing.T, what string, body []byte, words ...string) {
 	}
 }
 
+// rowsAs is every row of GET /api/v1/todos as role reads it ("" a device), by id, as JSON values, and the answer's
+// bytes.
+func rowsAs(t *testing.T, e *todoEnv, role string) (map[string]map[string]any, []byte) {
+	t.Helper()
+	w := e.doAs(role, "GET", "/api/v1/todos", "")
+	var list struct {
+		Todos []map[string]any `json:"todos"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("the list as %q: %d %s", role, w.Code, w.Body)
+	}
+	out := map[string]map[string]any{}
+	for _, r := range list.Todos {
+		out[r["id"].(string)] = r
+	}
+	return out, w.Body.Bytes()
+}
+
 // The probes of #10941 and of its review: an extension's list and items carry nothing of a to-do whose run works in
 // the health space (its run's question, title, directory, words and report to its supervisor, the decision line its
 // supervisor's review stands on), of a task a health conversation handed out (its title, notes and the owner's

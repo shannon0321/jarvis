@@ -143,15 +143,13 @@ func (s *Service) todosViewed(ctx context.Context, briefs bool) ([]listedTodo, t
 	return list, p, nil
 }
 
-// todoItem is GET /api/v1/todos/{id}'s answer: the to-do's row, and beside it the paper's rounds, results and recap
-// (todo_timeline.go, #10465).
+// todoItem is GET /api/v1/todos/{id}'s answer: the to-do's row and its supervision log.
 type todoItem struct {
 	Todo json.RawMessage `json:"todo"`
 	assistantwire.TodoItemDetail
 }
 
-// viewedTodoRuns is viewedTodo with the sessions of the to-do's active runs as its view read them (todoFactsOf),
-// which its timeline reads rather than ask the computers again (todo_timeline.go).
+// viewedTodoRuns returns the to-do's row and the sessions read by its view for the action projection.
 func (s *Service) viewedTodoRuns(ctx context.Context, id string) (listedTodo, []proto.Session, bool, error) {
 	list, p, err := s.todosViewed(ctx, false)
 	if err != nil {
@@ -203,10 +201,8 @@ func plainTodoCompletion(t Todo) bool {
 }
 
 func (s *Service) todoViewRoutes() {
-	// GET /api/v1/todos/{id}: one to-do as GET /api/v1/todos lists it, its view included, and what the paper shows of
-	// its history (todoItemDetail; an extension's token as todoTimelineOf reads it) and of its supervision
-	// (supervisionLog) → {"todo": row, "rounds", "rounds_total", "recap"?, "results"?, "supervision"?}; an unknown id 404
-	// todo_not_found, as is one an extension is not shown (todoScoped).
+	// GET /api/v1/todos/{id}: one to-do as GET /api/v1/todos lists it, with its supervision log.
+	// An unknown or hidden id answers 404 todo_not_found (todoScoped).
 	s.handle("GET /api/v1/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := s.ensureTodosLoaded(r.Context()); err != nil {
@@ -238,10 +234,7 @@ func (s *Service) todoViewRoutes() {
 				apierr.Write(w, http.StatusInternalServerError, err)
 				return
 			}
-			// Its runs' sessions as its view read them: the timeline asks no computer again.
-			ext := r.Header.Get(RoleHeader) == roleExtension
-			detail := s.todoItemDetail(r.Context(), t.Todo, raw, sessions, ext)
-			detail.Supervision = s.supervisionLog(t.Todo)
+			detail := assistantwire.TodoItemDetail{Supervision: s.supervisionLog(t.Todo)}
 			apierr.WriteJSON(w, todoItem{Todo: raw, TodoItemDetail: detail})
 		}
 	})

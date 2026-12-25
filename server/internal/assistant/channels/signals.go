@@ -19,6 +19,32 @@ type Signal struct {
 	SupervisorUp, HasCards bool
 }
 
+type Supervision[P any] struct {
+	Signal  Signal
+	Payload P
+}
+
+type Inbox[P any] struct {
+	Signal  Signal
+	Payload P
+}
+
+type SignalEnvelope[P any] interface {
+	Body() P
+}
+
+func (m Supervision[P]) Body() P { return m.Payload }
+func (m Inbox[P]) Body() P       { return m.Payload }
+
+// PublishSignal sends the typed envelope to the shared supervision queue.
+func PublishSignal[P any](signal Signal, payload P, receive func(SignalEnvelope[P])) {
+	if signal.Kind == "inbox" {
+		receive(Inbox[P]{Signal: signal, Payload: payload})
+		return
+	}
+	receive(Supervision[P]{Signal: signal, Payload: payload})
+}
+
 type SignalDescriptor struct {
 	Kind               string
 	KeyBuilder         func(Signal) string

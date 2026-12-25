@@ -18,15 +18,18 @@ import (
 // The To-dos view on the wire (todo_view_routes.go, #10226): every row of the list carries its view and the list its
 // counts, one to-do reads as its row, and the places come with the same counts.
 
-// The manager tells the hub it serves the view, the places and a to-do's timeline (todo_timeline.go).
+// The manager tells the hub which to-do views it serves.
 func TestTodoViewBusHelloCapabilities(t *testing.T) {
 	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t"})
 	p, _ := b.client.HelloParams().(map[string]any)
 	caps, _ := p["capabilities"].([]string)
-	for _, c := range []string{assistantwire.CapabilityTodoView, assistantwire.CapabilityTodoTimeline, "todo_images"} {
+	for _, c := range []string{assistantwire.CapabilityTodoView, assistantwire.CapabilityTodoImages} {
 		if !slices.Contains(caps, c) {
 			t.Errorf("the manager does not name %s: %v", c, caps)
 		}
+	}
+	if slices.Contains(caps, assistantwire.CapabilityTodoTimeline) {
+		t.Errorf("the manager still names %s: %v", assistantwire.CapabilityTodoTimeline, caps)
 	}
 }
 
@@ -133,8 +136,18 @@ func TestTodoRowsRetainLegacyDetailAndResync(t *testing.T) {
 	notes := strings.Repeat("detail ", 4096)
 	e.must("PATCH", "/api/v1/todos/"+a.ID, `{"notes":"`+notes+`"}`)
 	full := e.must("GET", "/api/v1/todos", "").Body.String()
-	if !strings.Contains(full, notes) || strings.Contains(full, "rows_v1") || !strings.Contains(e.must("GET", "/api/v1/todos/"+a.ID, "").Body.String(), notes) {
+	item := e.must("GET", "/api/v1/todos/"+a.ID, "").Body.Bytes()
+	if !strings.Contains(full, notes) || strings.Contains(full, "rows_v1") || !strings.Contains(string(item), notes) {
 		t.Fatal("legacy list or detail lost notes")
+	}
+	var detail map[string]json.RawMessage
+	if err := json.Unmarshal(item, &detail); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"rounds", "rounds_total", "recap", "results"} {
+		if _, ok := detail[key]; ok {
+			t.Errorf("detail carries unannounced field %q", key)
+		}
 	}
 	type answer struct {
 		Todos  []listedTodo
