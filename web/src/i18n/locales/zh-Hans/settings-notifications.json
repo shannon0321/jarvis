@@ -25,8 +25,8 @@
   "webpush_insecure": "需要 HTTPS（或本机地址）。",
   "webpush_home_screen": "在 iPhone 和 iPad 上，请先把 Persona 添加到主屏幕，再从主屏幕打开。",
   "webpush_unsupported": "这个浏览器无法在 Persona 关闭时接收通知。",
-  "webpush_old_hub": "hub 版本太旧，不支持这个功能。请在“设置 › Hub”里更新。",
+  "webpush_old_hub": "hub 版本太旧，不支持这个功能，请先更新 hub。",
   "webpush_no_worker": "Persona 的 Service Worker 没有在这个浏览器里运行。请刷新页面后重试。",
   "webpush_toggle_failed": "没能更改：{error}",
-  "webpush_footer": "默认关闭，每个浏览器单独设置。下面的选项同样适用，和页面打开时一样。通知经由这个浏览器的推送服务传送，全程加密，只有这个浏览器能读。如果这台电脑上的 Persona Link 或桌面应用已经会通知你，请保持关闭。"
+  "webpush_footer": "默认关闭，每个浏览器单独设置。通知经由这个浏览器的推送服务传送，全程加密，只有这个浏览器能读。如果这台电脑上的 Persona Link 或桌面应用已经会通知你，请保持关闭。"
 }

@@ -281,7 +281,7 @@ function RoutinesPage({ scope }: { scope: number }) {
                 <SectionTitle>{t("assistant-routines.section_scheduled")}</SectionTitle>
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                   {repeating.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
+                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} noHover={noHover} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
                   ))}
                 </div>
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">
@@ -298,7 +298,7 @@ function RoutinesPage({ scope }: { scope: number }) {
                 <SectionTitle>{t("assistant-routines.section_follow_ups")}</SectionTitle>
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                   {oneOff.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
+                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} noHover={noHover} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
                   ))}
                 </div>
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{noHover ? t("assistant-routines.follow_ups_footer") : t("assistant-routines.follow_ups_footer_pointer")}</p>
@@ -396,7 +396,7 @@ const OUTCOME_LOOK: Record<RunOutcome, { icon: IconName; tone: string; mark?: st
 };
 
 /** One task: its mark, title, rule in words, next and last run, what it runs with when not the default, a switch. */
-function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { task: Task; launchers?: MachineLaunchers["launchers"]; now: Date; chats: (TaskChat & { title?: string })[]; onOpen: () => void; onMenu: (at: MenuAt) => void; onToggle: (on: boolean) => void }) {
+function TaskRow({ task, launchers, now, noHover, chats, onOpen, onMenu, onToggle }: { task: Task; launchers?: MachineLaunchers["launchers"]; now: Date; noHover: boolean; chats: (TaskChat & { title?: string })[]; onOpen: () => void; onMenu: (at: MenuAt) => void; onToggle: (on: boolean) => void }) {
   const providers = useProviderNames(useChosenManager() ?? "");
   const machines = useStore((s) => s.machines);
   const storeSessions = useStore((s) => s.sessions);
@@ -447,7 +447,8 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
           <span className="truncate text-[13.5px] font-medium text-ink">{taskTitle(task)}</span>
           {task.created_by === "assistant" && task.repeat !== "once" && <span className="shrink-0 text-label whitespace-nowrap text-ink-3">{t("assistant-routines.created_by_persona")}</span>}
         </div>
-        <div className="mt-0.5 truncate text-[12px] text-ink-2">
+        {/* a phone's row is narrow: the rule in words wraps there rather than losing its days */}
+        <div className="mt-0.5 truncate text-[12px] text-ink-2 max-sm:line-clamp-3 max-sm:break-keep max-sm:whitespace-normal">
           {ruleText(task)}
           {/* "Push when done" on the rule's line, not as a pill: two pills squeezed the title away on a phone */}
           {task.agent_target && task.push === "asked" && ` · ${t("assistant-routines.push_asked")}`}
@@ -479,7 +480,9 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
       <span className="mt-1.5">
         <Switch checked={task.enabled} label={task.enabled ? t("assistant-routines.turn_off", { title: taskTitle(task) }) : t("assistant-routines.turn_on", { title: taskTitle(task) })} onChange={onToggle} />
       </span>
-      {skipNextTarget(task) && <IconButton icon="more" label={t("assistant-routines.menu_actions", { title: taskTitle(task) })}
+      {/* a touch screen sends no right click, so every row there has its menu on a button; elsewhere only a row that can
+          skip its next run shows one */}
+      {(noHover || skipNextTarget(task)) && <IconButton icon="more" label={t("assistant-routines.menu_actions", { title: taskTitle(task) })} className="mt-0.75"
         onClick={(event) => onMenu({ anchor: event.currentTarget })} />}
     </div>
       {boundAgent && (
@@ -488,7 +491,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
             href={href({ name: "session", mid: boundAgent.mid, sid: boundAgent.sid })}
             onClick={(e) => onLinkClick(e, { name: "session", mid: boundAgent.mid, sid: boundAgent.sid })}
             title={agentLabel}
-            className="inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-full bg-inset px-2 text-[11.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
+            className="touch-hit inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-full bg-inset px-2 text-[11.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
           >
             <Icon name="agent" size={11} className="shrink-0" />
             <span className="truncate">{t("assistant-routines.open_bound_agent", { name: boundAgentName })}</span>
@@ -508,7 +511,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
                 href={href(to)}
                 onClick={(e) => onLinkClick(e, to)}
                 title={c.title || label}
-                className="inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-full bg-inset px-2 text-[11.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
+                className="touch-hit inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-full bg-inset px-2 text-[11.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
               >
                 <Icon name="chat" size={11} className="shrink-0" />
                 <span className="truncate tabular-nums">{label}</span>

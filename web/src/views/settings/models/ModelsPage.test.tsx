@@ -157,6 +157,15 @@ describe("Settings › Models", () => {
     expect(host.textContent).toContain(t("settings-models.none"));
   });
 
+  it("names each window of an account's short quota whole: its slot grows with the name, up to a limit", async () => {
+    hub.accounts[0].windows = [win("5 小时额度", 58), win("每周额度", 37)];
+    await show();
+    const names = [...card("Claude").querySelector("button")!.querySelectorAll<HTMLElement>("span.truncate.text-ink-3")].filter((el) => el.textContent?.includes("额度"));
+    expect(names.map((el) => el.textContent)).toEqual(["5 小时额度", "每周额度"]);
+    // a fixed 40 px cut "每周额度" to "每周…"; the slot is at least 56 px and takes what the name needs up to 80 px
+    for (const el of names) expect([el.classList.contains("min-w-14"), el.classList.contains("max-w-20"), el.classList.contains("w-10")]).toEqual([true, true, false]);
+  });
+
   it("tries a card that failed again, and tries an account on each of its computers", async () => {
     hub.records = [{ machine: "mini", launcher: "codex", state: "failing", kind: "timeout" }];
     await show();

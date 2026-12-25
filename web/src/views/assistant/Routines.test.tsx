@@ -9,9 +9,11 @@ import { forgetProviderNames } from "../../lib/provider-names";
 import type { Run, Task } from "../../lib/routines";
 import { Routines } from "./Routines";
 
-vi.hoisted(() => {
-  const g = globalThis as Record<string, unknown>;
-  g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+const media = vi.hoisted(() => {
+  const state = { noHover: false };
+  (globalThis as Record<string, unknown>).matchMedia = (query: string) =>
+    ({ get matches() { return query === "(hover: none)" && state.noHover; }, addEventListener() {}, removeEventListener() {} });
+  return state;
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -82,6 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  media.noHover = false;
   resetManagerChoice();
   setToken("");
   vi.unstubAllGlobals();
@@ -403,6 +406,44 @@ describe("what a task runs with (#5029)", () => {
     const line = (title: string) => [...host.querySelectorAll<HTMLElement>('[role="button"]')].find((el) => el.textContent?.includes(title))!.querySelector<HTMLElement>("div.truncate > span.truncate")!;
     expect([line("Daily summary").textContent, line("Daily summary").title]).toEqual(["我的中转 站", "relay-example-com"]);
     expect([line("Weekly review").textContent, line("Weekly review").hasAttribute("title")]).toEqual(["cc_glm", false]);
+  });
+});
+
+describe("on a touch screen, which sends no right click", () => {
+  const once: Task = { id: "once-1", title: "Call the bank", prompt: "Remind me to call the bank", repeat: "once", at: "2099-01-01T09:00:00Z", enabled: true };
+  const menuButton = (x: Task) => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("assistant-routines.menu_actions", { title: x.title })}"]`);
+
+  it("has every row's menu on a button, one press from Run now, Edit and Delete", async () => {
+    tasksReply = () => json({ tasks: [task, once] });
+    runsReply = () => json({ runs: [] });
+    await render();
+    // with a pointer the right click is the way in, and a row that cannot skip draws no button
+    expect([menuButton(task), menuButton(once)]).toEqual([null, null]);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    media.noHover = true;
+    await render();
+    for (const x of [task, once]) {
+      await act(async () => menuButton(x)!.click());
+      // the delete item ends with its key's glyph, so each is matched by its start
+      expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([
+        expect.stringMatching(t("assistant-routines.menu_run")), expect.stringMatching(t("assistant-routines.menu_edit")), expect.stringMatching(t("assistant-routines.menu_delete")),
+      ]);
+      await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    }
+  });
+
+  it("gives the pills under a row a 44 px touch target", async () => {
+    tasksReply = () => json({ tasks: [
+      { ...task, run_session_id: "chat-3", run_machine_id: "box" },
+      { ...task, id: "bound", title: "Bound check", agent_target: { mode: "reuse_agent", machine_id: "box", session_id: "agent-1" } },
+    ] });
+    runsReply = () => json({ runs: [{ ...run, machine_id: "box", session_id: "chat-3" }] });
+    await render();
+    const pills = [...host.querySelectorAll<HTMLAnchorElement>('a[href^="/s/"]')];
+    expect(pills.map((a) => a.getAttribute("href"))).toEqual(["/s/box/chat-3", "/s/box/agent-1"]);
+    for (const a of pills) expect(a.classList.contains("touch-hit")).toBe(true);
   });
 });
 

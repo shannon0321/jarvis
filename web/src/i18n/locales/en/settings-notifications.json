@@ -25,8 +25,8 @@
   "webpush_insecure": "Needs HTTPS (or this computer’s own address).",
   "webpush_home_screen": "On iPhone and iPad, add Persona to the Home Screen and open it from there.",
   "webpush_unsupported": "This browser can’t receive notifications while Persona is closed.",
-  "webpush_old_hub": "The hub is too old for this. Update it in Settings › Hub.",
+  "webpush_old_hub": "This hub is too old for this. Update the hub first.",
   "webpush_no_worker": "Persona’s service worker isn’t running in this browser. Reload the page and try again.",
   "webpush_toggle_failed": "Couldn’t change it: {error}",
-  "webpush_footer": "Off by default and kept per browser. Your choices below apply, as they do while a page is open. Notifications travel through this browser’s push service, encrypted so only this browser can read them. On a computer where Persona Link or the desktop app already notifies you, leave this off."
+  "webpush_footer": "Off by default and kept per browser. Notifications travel through this browser’s push service, encrypted so only this browser can read them. On a computer where Persona Link or the desktop app already notifies you, leave this off."
 }

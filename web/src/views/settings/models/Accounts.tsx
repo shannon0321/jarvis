@@ -65,7 +65,7 @@ function Quota({ account, line: q, wide }: { account: string; line: QuotaLine; w
   const percent = `${Math.round(q.used)}%`, name = q.model ? t("settings-models.window_of_model", { window: q.name, model: q.model }) : q.name;
   return (
     <span className={cx("flex min-w-0 items-center gap-2 text-label", wide && "max-sm:flex-wrap max-sm:gap-y-1.5")}>
-      <span className={cx("shrink-0 truncate text-ink-3", wide ? "w-24 max-sm:flex-1" : "w-10")}>{name}</span>
+      <span className={cx("shrink-0 truncate text-ink-3", wide ? "w-24 max-sm:flex-1" : "min-w-14 max-w-20")}>{name}</span>
       <span className={cx("min-w-8 flex-1", wide && "max-sm:order-last max-sm:basis-full")}><Meter used={q.used} label={t("settings-models.window_used", { account, window: name, percent })} /></span>
       <span className={cx("shrink-0 font-medium tabular-nums", wide && "w-9 text-right", isCritical(q.used) ? "text-red" : isWarn(q.used) ? "text-attention" : "text-green")}>{percent}</span>
       {(q.back || wide) && <span className={cx("shrink-0 text-ink-3 tabular-nums", wide && "sm:w-28")}>{q.back && t("settings-models.resets_at", { time: q.back })}</span>}

@@ -119,6 +119,9 @@ describe("Persona 关闭时 (#7459)", () => {
     state = { loaded: true, working: false, hubMissing: true };
     await render();
     expect(text()).toContain("hub 版本太旧");
+    expect(text()).toContain("请先更新 hub");
+    // Settings has no "Hub" page to send anyone to
+    expect(text()).not.toContain("设置 ›");
     expect(toggle().disabled).toBe(true);
   });
 });

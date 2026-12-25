@@ -132,7 +132,7 @@ describe("Archived agents", () => {
     expect(el.textContent).toContain(t("agents-archives.unsupported_title"));
   });
 
-  it("goes back to the Agents page from its header; on a phone every page's bar does", async () => {
+  it("goes back to the main conversation from its header, never to the gateway's Agents; on a phone every page's bar does", async () => {
     history.replaceState(null, "", "/agents/archived");
     act(() => root.render(<AgentArchives />));
     await flush();
@@ -140,7 +140,15 @@ describe("Archived agents", () => {
     expect(back).not.toBeNull();
     expect(back!.className.match(/\S*hidden\b/g)).toEqual(["max-sm:hidden"]);
     act(() => back!.click());
-    expect(location.pathname).toBe("/a");
+    expect(location.pathname).toBe("/");
+  });
+
+  it("gives its search box a 44 px touch target", async () => {
+    act(() => root.render(<AgentArchives />));
+    await flush();
+    const input = el.querySelector("input")!;
+    expect(input.closest("label")!.classList.contains("pointer-coarse:h-11")).toBe(true);
+    expect(input.classList.contains("h-full")).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@ import { useDeviceOnly } from "../../lib/ui-prefs";
 import { cx } from "../../ui/atoms";
 import { Row } from "./SettingsParts";
 
-const controlClass = "h-8 rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]";
+const controlClass = "h-8 rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)] pointer-coarse:min-h-11";
 
 export function LanguageRow() {
   const [pref, setPref] = useState<LangPreference>(languagePreference);

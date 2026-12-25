@@ -35,6 +35,8 @@ describe("设置 › 通知", () => {
     expect(switches()).toHaveLength(2);
     expect(host.querySelector('[role="radio"]')).toBeNull();
     expect(host.querySelector('input[type="time"]')).toBeNull();
+    // and the page points at no choice it does not have
+    expect(host.textContent).not.toContain("下面的选项");
   });
 
   it("turns system notifications on after the browser allows them", async () => {

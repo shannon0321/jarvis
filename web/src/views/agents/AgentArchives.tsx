@@ -80,9 +80,9 @@ export function AgentArchives() {
   return (
     <div className="flex h-full flex-col">
       <PageHead>
-        {/* a page under the Agents list: back to it, as a request's page and the settings' pages go back to theirs; the
-            list keeps its grouping and filter (stored in this browser) */}
-        <IconButton icon="chevronLeft" label={t("agents-archives.back")} onClick={() => navigate({ name: "agents" })} className="max-sm:hidden" />
+        {/* opened from the Agents list's menu and from search, so back is Main, as a request's page goes: the Agents list
+            itself is the sidebar, and `/a` is a different list */}
+        <IconButton icon="chevronLeft" label={t("agents-archives.back")} onClick={() => navigate({ name: "persona" })} className="max-sm:hidden" />
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">
           {t("agents-archives.title")}
           {rows && rows.length > 0 && <span className="ml-2 text-[12px] font-normal text-ink-3 tabular-nums">{rows.length}</span>}
@@ -98,7 +98,7 @@ export function AgentArchives() {
             </Empty>
           ) : (
             <>
-              <label className="mb-2 flex h-9 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+              <label className="mb-2 flex h-9 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)] pointer-coarse:h-11">
                 <Icon name="search" size={13} className="text-ink-3" />
                 <input
                   value={query}
@@ -106,7 +106,7 @@ export function AgentArchives() {
                   onKeyDown={(e) => e.key === "Escape" && setQuery("")}
                   placeholder={t("agents-archives.search_placeholder")}
                   aria-label={t("agents-archives.search_placeholder")}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+                  className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
                 />
                 {query && <IconButton icon="x" label={t("agents-archives.clear_search")} size={22} iconSize={12} onClick={() => setQuery("")} />}
               </label>

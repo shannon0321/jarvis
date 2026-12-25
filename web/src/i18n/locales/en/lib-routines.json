@@ -71,7 +71,7 @@
   "template_patrol_prompt": "Check the agents on my computers: which are waiting for me, which are stuck or hit errors, and which finished with nobody looking. List anything I need to handle (one per line, saying which computer and what it's waiting for). If all is well, just reply \"All good\".",
   "template_wrapup_title": "End-of-day review",
   "template_wrapup_prompt": "End-of-day review: messages I haven't replied to today, things I promised people but haven't done, agents on my computers still running or waiting for me, and meetings tomorrow morning that need prep. List them by urgency, then ask which ones I want reminders for.",
-  "rule_cron_text": "{cron} · {text}",
+  "rule_cron_text": "{text} · {cron}",
   "rule_cron": "Cron {cron}",
   "error_cron": "Write a cron expression, like 0 9 * * 1-5",
   "cron_example_work_hours": "Work hours, every 30 min",
