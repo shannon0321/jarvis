@@ -1,0 +1,1367 @@
+{
+ "open": {
+  "todos": [
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/Standalone Slice",
+      "linked_at": "2026-12-25T21:15:23.456567947Z",
+      "machine_id": "box",
+      "session_id": "s6",
+      "source": "manual",
+      "title": "Standalone Slice"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.451762475Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_a96130a6a031004f",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.450817522Z",
+    "done_at": null,
+    "id": "todo_54e72a54297b6b27",
+    "notes": "Do Standalone Slice",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "plan_id": "plan_3b6c05e51f14",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "Standalone Slice done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "Standalone Slice done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.452024649Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.454256846Z"
+    },
+    "title": "Standalone Slice",
+    "updated_at": "2026-12-25T21:15:23.456567947Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "Standalone Slice"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770450764Z"
+    }
+   },
+   {
+    "after": [
+     "todo_11ad93c8a2333d73"
+    ],
+    "agents": [],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.431865655Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_c278cbb40a3f30db",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.430366093Z",
+    "done_at": null,
+    "id": "todo_66a103fa4b20a10d",
+    "launch_state": "waiting_prerequisites",
+    "notes": "Do PR2",
+    "origin": "conv1",
+    "part_of": "todo_3abed352c91ecac8",
+    "pinned_at": null,
+    "plan_id": "plan_6692c53e9110",
+    "prerequisite_blockers": [
+     "todo_11ad93c8a2333d73"
+    ],
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "PR2 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "PR2 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.432236459Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.446366199Z"
+    },
+    "title": "PR2",
+    "updated_at": "2026-12-25T21:15:23.430366093Z",
+    "view": {
+     "action_policy_version": 1,
+     "next_actor": "system",
+     "phase": "waiting",
+     "rank": 0,
+     "reason": "queued",
+     "section": "waiting",
+     "since": "2026-12-25T21:15:23.430366093Z",
+     "wait": {
+      "kind": "task",
+      "since": "2026-12-25T21:15:23.430366093Z",
+      "what": "PR1"
+     },
+     "waiting_on": [
+      {
+       "id": "todo_11ad93c8a2333d73",
+       "title": "PR1"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/PR1",
+      "linked_at": "2026-12-25T21:15:23.440147099Z",
+      "machine_id": "box",
+      "session_id": "s4",
+      "source": "manual",
+      "title": "PR1"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.42917145Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_6b9be9d03842c1ad",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.428104029Z",
+    "done_at": null,
+    "id": "todo_11ad93c8a2333d73",
+    "notes": "Do PR1",
+    "origin": "conv1",
+    "part_of": "todo_3abed352c91ecac8",
+    "pinned_at": null,
+    "plan_id": "plan_6692c53e9110",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "PR1 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "PR1 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.429534577Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.446001732Z"
+    },
+    "title": "PR1",
+    "updated_at": "2026-12-25T21:15:23.440147099Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "PR1"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770451784Z",
+     "unblocks": [
+      {
+       "id": "todo_66a103fa4b20a10d",
+       "title": "PR2"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [],
+    "created_at": "2026-12-25T21:15:23.426893251Z",
+    "done_at": null,
+    "id": "todo_3abed352c91ecac8",
+    "notes": "",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "title": "Inbox",
+    "updated_at": "2026-12-25T21:15:23.426893251Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "PR1",
+       "step": "PR1"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770451784Z",
+     "steps": {
+      "done": 0,
+      "queued": 1,
+      "running": 1,
+      "total": 2
+     }
+    }
+   },
+   {
+    "after": [
+     "todo_dc7c660bdb9250df"
+    ],
+    "agents": [],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.390512353Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_a97921f8c7f6aea5",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.387320614Z",
+    "done_at": null,
+    "id": "todo_fe427dea28cb6265",
+    "launch_state": "waiting_prerequisites",
+    "notes": "Do VC-4",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "prerequisite_blockers": [
+     "todo_dc7c660bdb9250df"
+    ],
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "VC-4 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-4 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.390977885Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.445679495Z"
+    },
+    "title": "VC-4",
+    "updated_at": "2026-12-25T21:15:23.387320614Z",
+    "view": {
+     "action_policy_version": 1,
+     "next_actor": "system",
+     "phase": "waiting",
+     "rank": 0,
+     "reason": "queued",
+     "section": "waiting",
+     "since": "2026-12-25T21:15:23.387320614Z",
+     "wait": {
+      "kind": "task",
+      "since": "2026-12-25T21:15:23.387320614Z",
+      "what": "VC-2"
+     },
+     "waiting_on": [
+      {
+       "id": "todo_dc7c660bdb9250df",
+       "title": "VC-2"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-3",
+      "linked_at": "2026-12-25T21:15:23.414347386Z",
+      "machine_id": "box",
+      "session_id": "s3",
+      "source": "manual",
+      "title": "VC-3"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.386414364Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_e76c02f12ccd4e11",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.3857071Z",
+    "done_at": null,
+    "id": "todo_95b38b2069b58b7b",
+    "notes": "Do VC-3",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "waiting_human",
+     "criteria": [
+      {
+       "criterion": "VC-3 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-3 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.38664385Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.44539222Z"
+    },
+    "title": "VC-3",
+    "updated_at": "2026-12-25T21:15:23.414347386Z",
+    "view": {
+     "action_policy_version": 1,
+     "asks": [
+      {
+       "home": "run",
+       "id": "run:box/s3@2026-12-25T16:15:23.770451443-05:00",
+       "interaction": "ix_vc3",
+       "kind": "question",
+       "lockscreen": "answer",
+       "risk": "safe",
+       "run": {
+        "machine_id": "box",
+        "session_id": "s3",
+        "title": "VC-3"
+       }
+      }
+     ],
+     "line": {
+      "args": {
+       "run": "VC-3"
+      },
+      "key": "agent_asks"
+     },
+     "next_actor": "owner",
+     "phase": "needs_you",
+     "rank": 0,
+     "reason": "agent_asks",
+     "section": "needs_you",
+     "since": "2026-12-25T21:15:23.770451443Z"
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-2",
+      "linked_at": "2026-12-25T21:15:23.413162421Z",
+      "machine_id": "box",
+      "session_id": "s2",
+      "source": "manual",
+      "title": "VC-2"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.384833497Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_b2e9fd0253e5f454",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.383827815Z",
+    "done_at": null,
+    "id": "todo_dc7c660bdb9250df",
+    "notes": "Do VC-2",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "VC-2 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-2 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.385074282Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.444974892Z"
+    },
+    "title": "VC-2",
+    "updated_at": "2026-12-25T21:15:23.413162421Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "VC-2"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770455833Z",
+     "unblocks": [
+      {
+       "id": "todo_fe427dea28cb6265",
+       "title": "VC-4"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-1",
+      "linked_at": "2026-12-25T21:15:23.403638604Z",
+      "machine_id": "box",
+      "session_id": "s1",
+      "source": "manual",
+      "title": "VC-1"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.382572791Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_bc315c0372d4bb14",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.38211657Z",
+    "delivery": {
+     "at": "0001-01-01T00:00:00Z",
+     "state": "live"
+    },
+    "done_at": "2026-12-25T21:15:23.76625905Z",
+    "id": "todo_e641a3ae54f27da0",
+    "notes": "Do VC-1",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "done",
+     "criteria": [
+      {
+       "criterion": "VC-1 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-1 done"
+     ],
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.444416175Z"
+    },
+    "title": "VC-1",
+    "updated_at": "2026-12-25T21:15:23.76625905Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:23.76625905Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:23.76625905Z"
+    }
+   },
+   {
+    "agents": [],
+    "created_at": "2026-12-25T21:15:23.381586527Z",
+    "done_at": null,
+    "id": "todo_d56a60929db61257",
+    "notes": "",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "title": "Visual Polish",
+    "updated_at": "2026-12-25T21:15:23.381586527Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "VC-2",
+       "step": "VC-2"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770455833Z",
+     "steps": {
+      "done": 1,
+      "queued": 1,
+      "running": 1,
+      "total": 4
+     }
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-1",
+      "linked_at": "2026-12-25T21:15:23.442593319Z",
+      "machine_id": "box",
+      "session_id": "s5",
+      "source": "leader",
+      "title": "Release train"
+     }
+    ],
+    "created_at": "2026-12-25T21:15:23.371477824Z",
+    "done_at": null,
+    "id": "todo_0063f663d8cdb464",
+    "notes": "Ship the next release",
+    "pinned_at": null,
+    "quiet": false,
+    "spaces": [],
+    "supervisor_choice": "agent",
+    "title": "Release train",
+    "updated_at": "2026-12-25T21:15:23.442593319Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "VC-2",
+       "step": "VC-2"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:23.770455833Z",
+     "steps": {
+      "done": 1,
+      "queued": 2,
+      "running": 3,
+      "total": 7
+     }
+    }
+   }
+  ],
+  "counts": {
+   "in_progress": 1,
+   "needs_you": 0,
+   "open": 2,
+   "sections": {
+    "can_wait": 0,
+    "done": 0,
+    "just_finished": 0,
+    "needs_you": 1,
+    "someday": 0,
+    "todo": 0,
+    "waiting": 0,
+    "working": 1
+   }
+  },
+  "rows_v1": {
+   "order": [
+    "todo_54e72a54297b6b27",
+    "todo_66a103fa4b20a10d",
+    "todo_11ad93c8a2333d73",
+    "todo_3abed352c91ecac8",
+    "todo_fe427dea28cb6265",
+    "todo_95b38b2069b58b7b",
+    "todo_dc7c660bdb9250df",
+    "todo_e641a3ae54f27da0",
+    "todo_d56a60929db61257",
+    "todo_0063f663d8cdb464"
+   ],
+   "revision": "9af35ddbdde4b5f10022dade9ffca2f2"
+  }
+ },
+ "closed": {
+  "todos": [
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/Standalone Slice",
+      "linked_at": "2026-12-25T21:15:23.456567947Z",
+      "machine_id": "box",
+      "session_id": "s6",
+      "source": "manual",
+      "title": "Standalone Slice"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.451762475Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_a96130a6a031004f",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.450817522Z",
+    "done_at": null,
+    "id": "todo_54e72a54297b6b27",
+    "notes": "Do Standalone Slice",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "plan_id": "plan_3b6c05e51f14",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "Standalone Slice done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "Standalone Slice done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.452024649Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.454256846Z"
+    },
+    "title": "Standalone Slice",
+    "updated_at": "2026-12-25T21:15:23.456567947Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "Standalone Slice"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:24.604334723Z"
+    }
+   },
+   {
+    "after": [
+     "todo_11ad93c8a2333d73"
+    ],
+    "agents": [],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.431865655Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_c278cbb40a3f30db",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.430366093Z",
+    "done_at": null,
+    "id": "todo_66a103fa4b20a10d",
+    "launch_state": "waiting_prerequisites",
+    "notes": "Do PR2",
+    "origin": "conv1",
+    "part_of": "todo_3abed352c91ecac8",
+    "pinned_at": null,
+    "plan_id": "plan_6692c53e9110",
+    "prerequisite_blockers": [
+     "todo_11ad93c8a2333d73"
+    ],
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "PR2 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "PR2 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.432236459Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.446366199Z"
+    },
+    "title": "PR2",
+    "updated_at": "2026-12-25T21:15:23.430366093Z",
+    "view": {
+     "action_policy_version": 1,
+     "next_actor": "system",
+     "phase": "waiting",
+     "rank": 0,
+     "reason": "queued",
+     "section": "waiting",
+     "since": "2026-12-25T21:15:23.430366093Z",
+     "wait": {
+      "kind": "task",
+      "since": "2026-12-25T21:15:23.430366093Z",
+      "what": "PR1"
+     },
+     "waiting_on": [
+      {
+       "id": "todo_11ad93c8a2333d73",
+       "title": "PR1"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/PR1",
+      "linked_at": "2026-12-25T21:15:23.440147099Z",
+      "machine_id": "box",
+      "session_id": "s4",
+      "source": "manual",
+      "title": "PR1"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.42917145Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_6b9be9d03842c1ad",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.428104029Z",
+    "done_at": null,
+    "id": "todo_11ad93c8a2333d73",
+    "notes": "Do PR1",
+    "origin": "conv1",
+    "part_of": "todo_3abed352c91ecac8",
+    "pinned_at": null,
+    "plan_id": "plan_6692c53e9110",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "running",
+     "criteria": [
+      {
+       "criterion": "PR1 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "PR1 done"
+     ],
+     "next_check_at": "2026-12-25T21:35:23.429534577Z",
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.446001732Z"
+    },
+    "title": "PR1",
+    "updated_at": "2026-12-25T21:15:23.440147099Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "PR1"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:24.604326336Z",
+     "unblocks": [
+      {
+       "id": "todo_66a103fa4b20a10d",
+       "title": "PR2"
+      }
+     ]
+    }
+   },
+   {
+    "agents": [],
+    "created_at": "2026-12-25T21:15:23.426893251Z",
+    "done_at": null,
+    "id": "todo_3abed352c91ecac8",
+    "notes": "",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "title": "Inbox",
+    "updated_at": "2026-12-25T21:15:23.426893251Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "PR1",
+       "step": "PR1"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:24.604326336Z",
+     "steps": {
+      "done": 0,
+      "queued": 1,
+      "running": 1,
+      "total": 2
+     }
+    }
+   },
+   {
+    "after": [
+     "todo_dc7c660bdb9250df"
+    ],
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-4",
+      "linked_at": "2026-12-25T21:15:24.091819213Z",
+      "machine_id": "box",
+      "session_id": "s7",
+      "source": "manual",
+      "title": "VC-4"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.390512353Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_a97921f8c7f6aea5",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.387320614Z",
+    "delivery": {
+     "at": "0001-01-01T00:00:00Z",
+     "state": "live"
+    },
+    "done_at": "2026-12-25T21:15:24.294879224Z",
+    "id": "todo_fe427dea28cb6265",
+    "notes": "Do VC-4",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "done",
+     "criteria": [
+      {
+       "criterion": "VC-4 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-4 done"
+     ],
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:24.094582411Z"
+    },
+    "title": "VC-4",
+    "updated_at": "2026-12-25T21:15:24.294879224Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:24.294879224Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:24.294879224Z"
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-3",
+      "linked_at": "2026-12-25T21:15:23.414347386Z",
+      "machine_id": "box",
+      "session_id": "s3",
+      "source": "manual",
+      "title": "VC-3"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.386414364Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_e76c02f12ccd4e11",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.3857071Z",
+    "delivery": {
+     "at": "0001-01-01T00:00:00Z",
+     "state": "live"
+    },
+    "done_at": "2026-12-25T21:15:24.190093599Z",
+    "id": "todo_95b38b2069b58b7b",
+    "notes": "Do VC-3",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "done",
+     "criteria": [
+      {
+       "criterion": "VC-3 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-3 done"
+     ],
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.44539222Z"
+    },
+    "title": "VC-3",
+    "updated_at": "2026-12-25T21:15:24.190093599Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:24.190093599Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:24.190093599Z"
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-2",
+      "linked_at": "2026-12-25T21:15:23.413162421Z",
+      "machine_id": "box",
+      "session_id": "s2",
+      "source": "manual",
+      "title": "VC-2"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.384833497Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_b2e9fd0253e5f454",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.383827815Z",
+    "delivery": {
+     "at": "0001-01-01T00:00:00Z",
+     "state": "live"
+    },
+    "done_at": "2026-12-25T21:15:24.084769331Z",
+    "id": "todo_dc7c660bdb9250df",
+    "notes": "Do VC-2",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "done",
+     "criteria": [
+      {
+       "criterion": "VC-2 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-2 done"
+     ],
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.444974892Z"
+    },
+    "title": "VC-2",
+    "updated_at": "2026-12-25T21:15:24.084769331Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:24.084769331Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:24.084769331Z"
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-1",
+      "linked_at": "2026-12-25T21:15:23.403638604Z",
+      "machine_id": "box",
+      "session_id": "s1",
+      "source": "manual",
+      "title": "VC-1"
+     }
+    ],
+    "brief": {
+     "clock_at": "0001-01-01T00:00:00Z",
+     "created_at": "2026-12-25T21:15:23.382572791Z",
+     "criteria": null,
+     "done_when": null,
+     "due_at": "0001-01-01T00:00:00Z",
+     "goal": "",
+     "id": "brief_bc315c0372d4bb14",
+     "log": null,
+     "started_by": ""
+    },
+    "created_at": "2026-12-25T21:15:23.38211657Z",
+    "delivery": {
+     "at": "0001-01-01T00:00:00Z",
+     "state": "live"
+    },
+    "done_at": "2026-12-25T21:15:23.76625905Z",
+    "id": "todo_e641a3ae54f27da0",
+    "notes": "Do VC-1",
+    "origin": "conv1",
+    "part_of": "todo_d56a60929db61257",
+    "pinned_at": null,
+    "plan_id": "plan_12aec69c9a24",
+    "quiet": true,
+    "spaces": [],
+    "stage_kind": "general",
+    "supervision": {
+     "above": "conv1",
+     "auto_supervisor": true,
+     "control_phase": "done",
+     "criteria": [
+      {
+       "criterion": "VC-1 done",
+       "state": "pending"
+      }
+     ],
+     "done_when": [
+      "VC-1 done"
+     ],
+     "reviews": [],
+     "round": 0,
+     "state": "",
+     "supervisor": "box/s5",
+     "supervisor_source": "auto",
+     "updated_at": "2026-12-25T21:15:23.444416175Z"
+    },
+    "title": "VC-1",
+    "updated_at": "2026-12-25T21:15:23.76625905Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:23.76625905Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:23.76625905Z"
+    }
+   },
+   {
+    "agents": [],
+    "created_at": "2026-12-25T21:15:23.381586527Z",
+    "done_at": "2026-12-25T21:15:24.400196441Z",
+    "done_by": "auto",
+    "done_reason": "已自动关闭：所有分项均已结束（4 项通过，0 项取消）。\n- VC-1：已通过，达成 0/1 条验收标准\n- VC-2：已通过，达成 0/1 条验收标准\n- VC-3：已通过，达成 0/1 条验收标准\n- VC-4：已通过，达成 0/1 条验收标准",
+    "id": "todo_d56a60929db61257",
+    "notes": "",
+    "origin": "conv1",
+    "part_of": "todo_0063f663d8cdb464",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "title": "Visual Polish",
+    "updated_at": "2026-12-25T21:15:24.400196441Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "by": "auto"
+      },
+      "key": "completed"
+     },
+     "next_change_at": "2026-12-26T21:15:24.400196441Z",
+     "phase": "done",
+     "rank": 0,
+     "reason": "closed_unseen",
+     "section": "just_finished",
+     "since": "2026-12-25T21:15:24.400196441Z",
+     "steps": {
+      "done": 4,
+      "total": 4
+     }
+    }
+   },
+   {
+    "agents": [
+     {
+      "agent": "claude",
+      "cwd": "/code/VC-1",
+      "linked_at": "2026-12-25T21:15:23.442593319Z",
+      "machine_id": "box",
+      "session_id": "s5",
+      "source": "leader",
+      "title": "Release train"
+     }
+    ],
+    "created_at": "2026-12-25T21:15:23.371477824Z",
+    "done_at": null,
+    "id": "todo_0063f663d8cdb464",
+    "notes": "Ship the next release",
+    "pinned_at": null,
+    "quiet": false,
+    "spaces": [],
+    "supervisor_choice": "agent",
+    "title": "Release train",
+    "updated_at": "2026-12-25T21:15:23.442593319Z",
+    "view": {
+     "action_policy_version": 1,
+     "line": {
+      "args": {
+       "run": "PR1",
+       "step": "PR1"
+      },
+      "key": "working"
+     },
+     "next_actor": "system",
+     "phase": "working",
+     "rank": 0,
+     "reason": "agent_running",
+     "section": "working",
+     "since": "2026-12-25T21:15:24.604326336Z",
+     "steps": {
+      "done": 4,
+      "queued": 1,
+      "running": 2,
+      "total": 7
+     }
+    }
+   }
+  ],
+  "counts": {
+   "in_progress": 1,
+   "needs_you": 0,
+   "open": 1,
+   "sections": {
+    "can_wait": 0,
+    "done": 0,
+    "just_finished": 4,
+    "needs_you": 0,
+    "someday": 0,
+    "todo": 0,
+    "waiting": 0,
+    "working": 1
+   }
+  },
+  "rows_v1": {
+   "order": [
+    "todo_54e72a54297b6b27",
+    "todo_66a103fa4b20a10d",
+    "todo_11ad93c8a2333d73",
+    "todo_3abed352c91ecac8",
+    "todo_fe427dea28cb6265",
+    "todo_95b38b2069b58b7b",
+    "todo_dc7c660bdb9250df",
+    "todo_e641a3ae54f27da0",
+    "todo_d56a60929db61257",
+    "todo_0063f663d8cdb464"
+   ],
+   "revision": "4637516580ca72cae4426911d4baefc7"
+  }
+ }
+}

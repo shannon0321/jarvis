@@ -70,7 +70,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const now = useRailClock(), minute = useTodoMinute();
   const mission = tasks.get(todo.id), row = mission ?? rowAlone(todo, lookup, minute);
   const { group } = row, place = row.place!, { state, word } = taskLook(row, online);
-  const own = needs.filter((need) => need.todo?.id === todo.id), asks = own.length > 0, ask = askOf(todo.id, needs);
+  const own = needs.filter((need) => need.todo?.id === todo.id), asks = own.length > 0, ask = askOf(todo.id, needs, tasks);
   // that it did not start, or broke off, is said beside its name
   const asked = own.filter(({ action }) => action.kind !== "task_action" || action.action.kind === "question");
   // a reminder's own actions stand over it, due or not; one with subtasks is a task (projection/view.go personalReminder)

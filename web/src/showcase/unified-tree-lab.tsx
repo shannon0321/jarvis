@@ -1,27 +1,33 @@
 // Dev-only interactive mock-data lab for the real production Unified Single Tree (`TaskPage` + `MissionProvider` +
 // `UnifiedGoalTree` + `UnifiedSingleTree` + `Glide tree`). Not shipped in production builds.
-// Covers all 5 boundary scenarios + live state transition stress tests + Dark/Light + responsive widths.
+// Covers all 5 boundary scenarios + goals of topics at 5, 20 and 100 subtasks + live state transition stress tests +
+// Dark/Light + responsive widths. `?bare` leaves the column alone on the page, as wide as `width` and no wider than it.
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initI18n } from "../i18n";
 import "../styles.css";
 import type { Todo, TodoAgent } from "../lib/todos";
-import type { Machine, Session } from "../lib/types";
+import type { Interaction, Machine, Session } from "../lib/types";
 import { todoView } from "../test-support/todo-view";
 
 // Whatever says t() at load waits for the catalog: imported before it, its words would be their keys.
 await initI18n();
-const [{ setWhole }, { getState, putTodo, upsertSession }, { MissionProvider }, { TaskPage }] = await Promise.all([
+const [{ getCockpit, setWhole }, { getState, putTodo, upsertSession }, { rowsHello }, { MissionProvider }, { TaskPage }] = await Promise.all([
   import("../lib/cockpit"),
   import("../lib/store"),
+  import("../lib/rows/store"),
   import("../views/cockpit/mission-context"),
   import("../views/cockpit/TaskBrief"),
 ]);
 
+// What the hub would push of each computer's sessions: with it, an Agent whose row is missing reads as gone.
+let pushed: { kind: string; scope: string; digest: string; rows: unknown[] }[] = [];
+
 // Stub fetch so useTodoDetail / repositories never hit a real network during mock-lab runs.
 window.fetch = async (input) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (url.includes("/repositories")) return Response.json({ schema_version: 1, manager: "assistant", todo_id: "goal", revision: 1, repositories: [] });
+  if (url.includes("/repositories")) return Response.json({ schema_version: 1, manager: "assistant", todo_id: decodeURIComponent(url.split("/").at(-2)!), revision: 1, repositories: [] });
+  if (url.includes("/rows")) return Response.json({ event_stream: "lab", event_seq: 1, sets: pushed });
   if (url.includes("/todos/")) {
     const id = decodeURIComponent(url.split("/todos/")[1]!.split("?")[0]!);
     const todo = getState().todos.find((x) => x.id === id);
@@ -30,7 +36,10 @@ window.fetch = async (input) => {
   return Response.json({});
 };
 
-type ScenarioId = "s1_large" | "s2_no_sup" | "s3_single" | "s5_extreme";
+type ScenarioId = "s1_large" | "s2_no_sup" | "s3_single" | "s5_extreme" | "swarm_5" | "swarm_20" | "swarm_100";
+const SCENARIOS: readonly ScenarioId[] = ["s1_large", "s2_no_sup", "s3_single", "s5_extreme", "swarm_5", "swarm_20", "swarm_100"];
+
+interface Built { taskId: string; todos: Todo[]; sessions: Session[]; interactions?: Interaction[]; agent?: { mid: string; sid: string } }
 
 const MACHINES: Machine[] = [
   { id: "box", name: "dev-linux-01", online: true },
@@ -45,7 +54,81 @@ const PROFILES = [
   { agent: "agy", model: "model-reason-3", effort: "xhigh", agent_surface: undefined },
 ] as const;
 
-function makeScenario(id: ScenarioId): { taskId: string; todos: Todo[]; sessions: Session[] } {
+/** How one subtask of a topic stands. `gone`: its Agent's row left the hub; `off`: its computer is offline. */
+type Stand = "run" | "rework" | "ask" | "fail" | "wait" | "queued" | "done" | "gone" | "off";
+
+/** A goal of topics, each with its subtasks, and a subtask of its own: "swarm_5" is two topics, "swarm_20" four of five,
+ *  "swarm_100" ten of ten. `focus` puts the Agent of one subtask in the middle. */
+function makeSwarm(id: "swarm_5" | "swarm_20" | "swarm_100", focus: boolean): Built {
+  const now = Date.now();
+  const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
+  const [p0, p1] = PROFILES;
+  const topics: [string, [string, Stand][]][] = id === "swarm_5"
+    ? [["Visual polish", [["Contrast of the status marks", "run"], ["Spacing of the composer row", "rework"], ["Icon weight in the sidebar", "ask"]]],
+      ["Inbox", [["Delivery ledger", "done"], ["Sender names", "gone"]]]]
+    : id === "swarm_20"
+    ? [["Visual polish", [["Contrast of the status marks", "run"], ["Spacing of the composer row", "rework"], ["Icon weight in the sidebar", "ask"], ["Chip corners", "done"], ["Focus rings", "queued"]]],
+      ["Inbox", [["Delivery ledger", "done"], ["Sender names", "fail"], ["Merging repeats", "run"], ["Digest times", "wait"], ["Archive search", "queued"]]],
+      ["Extensions", [["Manifest checks", "run"], ["Settings pages", "run"], ["Install flow", "done"], ["Update notices", "wait"], ["Sandbox limits", "off"]]],
+      ["Docs", [["Getting started", "done"], ["Upgrade guide", "done"], ["API reference", "wait"], ["Screenshots", "wait"], ["Changelog", "queued"]]]]
+    : ["Visual polish", "Inbox", "Extensions", "Docs", "Terminals", "Voice", "Search", "Sharing", "Usage", "Backups"].map((name, at): [string, [string, Stand][]] => [name, Array.from({ length: 10 }, (_, i): [string, Stand] => [
+      `${name} step ${i + 1}`,
+      at === 0 && i === 2 ? "ask" : i < 4 ? "done" : at < 3 && i < 6 ? "run" : i < 7 ? "wait" : "queued",
+    ])]);
+
+  const lead: TodoAgent = { machine_id: "box", session_id: "lead", linked_at: iso(300), source: "leader", agent: p0.agent, cwd: "/work/example-app", title: "Supervisor · Release" } as TodoAgent;
+  const sessions: Session[] = [
+    { machine_id: "box", session_id: "main", title: "Main", cwd: "/work/example-app", state: "idle", status: "idle", assistant: true, updated_at: iso(2) } as Session,
+    { machine_id: "box", session_id: "lead", title: "Supervisor · Release", cwd: "/work/example-app", agent: p0.agent, model: p0.model, effort: p0.effort, state: "idle", status: "idle", todo_role: "leader", updated_at: iso(1) } as Session,
+  ];
+  const supervised = (state: string, round = 0) => ({ supervisor: "box/lead", state, round, done_when: ["Verified"] });
+  const goal: Todo = {
+    id: "goal_lab", title: "Release train", origin: "main", created_at: iso(900), updated_at: iso(1), agents: [lead],
+    supervision: supervised(""), view: todoView("agent_running"),
+  } as Todo;
+  const todos: Todo[] = [goal];
+  const interactions: Interaction[] = [];
+  let agent: Built["agent"], made = 0;
+  topics.forEach(([title, parts], t) => {
+    const busy = parts.some(([, stand]) => stand === "run" || stand === "rework" || stand === "gone" || stand === "off");
+    todos.push({ id: `topic${t}`, title, part_of: "goal_lab", origin: "main", created_at: iso(800 - t), updated_at: iso(1), view: todoView(busy ? "agent_running" : "parked") } as Todo);
+    parts.forEach(([name, stand], i) => {
+      const tid = `t${t}s${i}`, sid = `s${t}_${i}`, prof = PROFILES[made++ % PROFILES.length]!, machine = stand === "off" ? "off" : "box";
+      const done = stand === "done", queued = stand === "queued";
+      const state = stand === "ask" ? "needs_you" : stand === "run" || stand === "rework" || stand === "off" ? "working" : "idle";
+      todos.push({
+        id: tid, title: name, part_of: `topic${t}`, origin: "main", created_at: iso(700 - made), updated_at: iso(1 + i),
+        done_at: done ? iso(20 + i) : undefined,
+        agents: queued ? [] : [{ machine_id: machine, session_id: sid, linked_at: iso(200 - i), agent: prof.agent, cwd: "/work/example-app", title: name } as TodoAgent],
+        start_error: stand === "fail" ? "The folder is not on this computer" : undefined,
+        launch_state: queued ? "queued" : undefined,
+        supervision: supervised(done ? "accepted" : stand === "rework" ? "rework" : stand === "wait" ? "parked" : "", stand === "rework" ? 1 : 0),
+        view: done ? todoView("completed")
+          : stand === "ask" ? todoView("agent_asks")
+          : stand === "fail" ? todoView("failed_start")
+          : stand === "wait" ? todoView("parked", { next_actor: "external", gate: { label: "Release window" } })
+          : queued ? todoView("rest", { reason: "queued", next_actor: "system" })
+          : todoView("agent_running"),
+      } as Todo);
+      // one whose row left the hub is never spinning, and says that it is out of reach
+      if (!queued && stand !== "gone" && stand !== "fail") {
+        sessions.push({ machine_id: machine, session_id: sid, title: name, cwd: "/work/example-app", agent: prof.agent, model: prof.model, effort: prof.effort, agent_surface: prof.agent_surface, state, status: state === "working" ? "working" : "idle", updated_at: iso(1 + i) } as Session);
+      }
+      if (stand === "ask") interactions.push({ id: `ix_${tid}`, kind: "question", machine_id: machine, session_id: sid, created_at: iso(3), questions: [{ question: "Which accent should the status marks use?" }] } as Interaction);
+      if (focus && !agent && t === Math.min(2, topics.length - 1) && stand === "run") agent = { mid: machine, sid };
+    });
+  });
+  todos.push({
+    id: "solo", title: "Release notes", part_of: "goal_lab", origin: "main", created_at: iso(100), updated_at: iso(1),
+    agents: [{ machine_id: "box", session_id: "solo", linked_at: iso(90), agent: p1.agent, cwd: "/work/example-app", title: "Release notes" } as TodoAgent],
+    supervision: supervised(""), view: todoView("agent_running"),
+  } as Todo);
+  sessions.push({ machine_id: "box", session_id: "solo", title: "Release notes", cwd: "/work/example-app", agent: p1.agent, model: p1.model, effort: p1.effort, state: "working", status: "working", updated_at: iso(1) } as Session);
+  return { taskId: "goal_lab", todos, sessions, interactions, agent };
+}
+
+function makeScenario(id: ScenarioId, focus = false): Built {
+  if (id === "swarm_5" || id === "swarm_20" || id === "swarm_100") return makeSwarm(id, focus);
   const now = Date.now();
   const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
   const [p0, p1, p2] = PROFILES;
@@ -208,14 +291,17 @@ function makeScenario(id: ScenarioId): { taskId: string; todos: Todo[]; sessions
   return { taskId: "goal_lab", todos, sessions };
 }
 
-function loadIntoStore(data: { todos: Todo[]; sessions: Session[] }) {
+function loadIntoStore(data: Built) {
   const byMachine: Record<string, Session[]> = { box: [], mac: [], off: [] };
   for (const s of data.sessions) (byMachine[s.machine_id] ??= []).push(s);
   Object.assign(getState(), {
     assistant: { machine_id: "box", main: "main", conversations: [data.sessions[0]] },
     todos: data.todos, todosLoaded: true, todosSupported: true, todosError: null,
-    conn: "online", loaded: true, machines: MACHINES, sessions: byMachine, interactions: [],
+    conn: "online", loaded: true, machines: MACHINES, sessions: byMachine, interactions: data.interactions ?? [],
   });
+  const digest = `d${Date.now()}`;
+  pushed = Object.entries(byMachine).map(([scope, list]) => ({ kind: "session", scope, digest, rows: list.map((row) => ({ id: row.session_id, row: { s: row, f: { state: row.state, project: row.cwd } } })) }));
+  rowsHello({ sets: pushed.map(({ kind, scope }) => ({ kind, scope, digest })), legacy: [] });
 }
 
 function Lab() {
@@ -224,18 +310,20 @@ function Lab() {
   const [theme, setTheme] = useState<"dark" | "light">(params.get("theme") === "light" ? "light" : "dark");
   const [width, setWidth] = useState<number>(Number(params.get("width")) || 372);
   const [taskId, setTaskId] = useState<string>("goal_lab");
+  const [agent, setAgent] = useState<Built["agent"]>();
   const [rev, setRev] = useState(0);
+  const bare = params.has("bare");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
   useEffect(() => {
-    const built = makeScenario(scenario);
+    const built = makeScenario(scenario, params.has("focus"));
     loadIntoStore(built);
-    setWhole("goal_lab", false);
-    setWhole("wait:goal_lab", false);
+    for (const name of getCockpit().whole) setWhole(name, false);
     setTaskId(built.taskId);
+    setAgent(built.agent);
     setRev((n) => n + 1);
   }, [scenario]);
 
@@ -257,18 +345,44 @@ function Lab() {
     });
   };
 
+  // The first running subtask of the first topic with one finishes where it stands, to watch its tick.
+  const finishInTopic = () => {
+    const todos = getState().todos;
+    const candidate = todos.find((x) => x.part_of?.startsWith("topic") && !x.done_at && x.view?.reason === "agent_running");
+    if (!candidate) return;
+    const now = new Date().toISOString(), sid = candidate.agents?.[0]?.session_id;
+    const session = Object.values(getState().sessions).flat().find((x) => x.session_id === sid);
+    if (session) upsertSession({ ...session, state: "idle", status: "idle", updated_at: now });
+    putTodo({ ...candidate, updated_at: now, done_at: now, supervision: candidate.supervision && { ...candidate.supervision, state: "accepted" }, view: todoView("completed") });
+  };
+
   const mutateThree = () => {
     mutateOne("working", "done");
     mutateOne("working", "done");
     mutateOne("waiting", "working");
   };
 
+  const rail = (
+    <div data-rail="standing" style={{ width: bare ? `min(100vw, ${width}px)` : width, height: bare ? "100dvh" : 840 }} className={`flex flex-col overflow-hidden bg-canvas ${bare ? "border-l border-line" : "rounded-[16px] border border-line shadow-raised"}`}>
+      <MissionProvider key={rev}>
+        <TaskPage id={taskId} title="" agent={agent} />
+      </MissionProvider>
+    </div>
+  );
+  if (bare) {
+    return (
+      <div className="flex min-h-dvh justify-end bg-page text-ink">
+        {rail}
+        <button type="button" data-sim="topic-done" onClick={finishInTopic} aria-label="Finish a subtask in a topic" className="fixed top-0 left-0 size-2 opacity-0" />
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-dvh flex-wrap items-start justify-center gap-6 bg-page p-5 text-ink">
       <div className="flex w-72 flex-col gap-3 rounded-card border border-line bg-canvas p-3 text-meta">
         <h1 className="text-card-title font-semibold">Unified Single Tree Lab</h1>
         <div className="flex flex-wrap gap-1.5">
-          {(["s1_large", "s2_no_sup", "s3_single", "s5_extreme"] as const).map((id) => (
+          {SCENARIOS.map((id) => (
             <button key={id} type="button" onClick={() => setScenario(id)} className={`rounded-chip border border-line px-2 py-1 text-label ${scenario === id ? "bg-side-on font-semibold" : "bg-inset text-ink-2"}`}>{id}</button>
           ))}
         </div>
@@ -287,14 +401,11 @@ function Lab() {
           <button type="button" data-sim="wait-run" onClick={() => mutateOne("waiting", "working")} className="rounded-control border border-line bg-surface px-2 py-1.5 text-label">Wait → Run</button>
           <button type="button" data-sim="run-done" onClick={() => mutateOne("working", "done")} className="rounded-control border border-line bg-surface px-2 py-1.5 text-label">Run → Done ✓</button>
           <button type="button" data-sim="three" onClick={mutateThree} className="rounded-control border border-line bg-surface px-2 py-1.5 text-label">3 at once</button>
+          <button type="button" data-sim="topic-done" onClick={finishInTopic} className="col-span-2 rounded-control border border-line bg-surface px-2 py-1.5 text-label">Topic subtask → Done ✓</button>
         </div>
       </div>
 
-      <div data-rail="standing" style={{ width, height: 840 }} className="flex flex-col overflow-hidden rounded-[16px] border border-line bg-canvas shadow-raised">
-        <MissionProvider key={rev}>
-          <TaskPage id={taskId} title="" />
-        </MissionProvider>
-      </div>
+      {rail}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { t } from "../i18n";
 import { agentKey, agentPlace } from "./agent-role";
 import { taskOfAgent } from "./agent-tasks";
 import { byPart, isSupervisorAgent, ownerAgent } from "./todo-members";
+import { descendantsOf } from "./todo-parts";
 import type { TodoPlace } from "./todo-place";
 import { handedIn, latestSupervisorOf, turnTaking, workerDoes, type TurnPart } from "./todo-supervisor";
 import { byTime } from "./times";
@@ -25,16 +26,17 @@ export function agentNodes(todo: Todo, todos: readonly Todo[], { asking, live, l
     if (did) put(did, "", "handed");
     if (checked) put(checked, sup?.state === "accepted" ? t("cockpit.turn_passed") : "", "handed");
   } else {
-    const parts = todos.filter((part) => part.part_of === todo.id && !part.done_at);
-    // whose work is with the one who checks it: the task itself, or a part of it
-    const inCheck = [todo, ...parts].find((task) => handedIn(task) && task.supervision?.state !== "ready_for_main_closeout");
+    const parts = descendantsOf(todo.id, todos).filter((part) => !part.done_at);
+    // whose work is with the one who checks it: the task itself, or a part of it, or of a topic's
+    const inCheck = [todo, ...parts].filter((task) => handedIn(task) && task.supervision?.state !== "ready_for_main_closeout");
+    const checkedBy = (agent: TodoAgent) => inCheck.find((task) => task === todo || task.supervision?.supervisor === agentKey(agent));
     const session = (agent: TodoAgent) => lookup(agent.machine_id, agent.session_id);
     const at = (agent: TodoAgent): AgentPart["at"] => {
       if (asking) return "waits";
       const working = session(agent) && session(agent)!.state === "working";
       // one that is not there any more is at nothing, whatever its task says
       const gone = lookup.gone?.(agent.machine_id, agent.session_id);
-      if (checks(agent)) return sup?.state === "ready_for_main_closeout" ? "handed" : !gone && inCheck && (inCheck === todo || inCheck.supervision?.supervisor === agentKey(agent)) && (live || working) ? "works" : "waits";
+      if (checks(agent)) return sup?.state === "ready_for_main_closeout" ? "handed" : !gone && checkedBy(agent) && (live || working) ? "works" : "waits";
       if (handedIn(todo) || agent.assignment?.state === "done") return "handed";
       // whoever leads the parts is at work only while it is seen to be: their work makes the task live
       return !gone && live && (parts.length ? working : working !== false) ? "works" : "waits";
@@ -45,9 +47,9 @@ export function agentNodes(todo: Todo, todos: readonly Todo[], { asking, live, l
       put(agent, checks(agent) || !live ? "" : agent.assignment?.state === "done" ? t("todos.member_part_done") : now === "works" ? workerDoes(todo) : "", now);
     }
     for (const { agent, does } of turnTaking(todo, todos, asking) ?? []) {
-      const now = at(agent);
+      const now = at(agent), checking = checkedBy(agent) ?? inCheck[0];
       // nobody is said to be at work who is not seen to be
-      put(agent, now === "works" && inCheck && inCheck !== todo ? t("cockpit.turn_checking", { round: (inCheck.supervision?.round ?? 0) + 1 }) : now === "waits" && does === workerDoes(todo) ? "" : does, now);
+      put(agent, now === "works" && checking && checking !== todo ? t("cockpit.turn_checking", { round: (checking.supervision?.round ?? 0) + 1 }) : now === "waits" && does === workerDoes(todo) ? "" : does, now);
     }
   }
   for (const agent of todo.agents ?? []) {

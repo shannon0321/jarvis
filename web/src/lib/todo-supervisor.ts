@@ -8,6 +8,7 @@
 import { t } from "../i18n";
 import { controlWaitLabel, reviewState } from "./supervision";
 import { memberAgents } from "./todo-members";
+import { ancestorsOf } from "./todo-parts";
 import { isCancelled, type Todo, type TodoAgent } from "./todos";
 import type { Interaction, Session } from "./types";
 
@@ -29,8 +30,8 @@ export function workerSupervision(
   if (!todo || !sup?.supervisor || todo.done_at || isCancelled(todo)) return undefined;
   const member = todo.agents?.find((a) => ref(a) === ref(session) && onIt(a) && a.source !== "review");
   if (!member) return undefined;
-  const root = rootOf(todo, todos);
-  if (main && [todo, root].some((item) => item?.view?.asks?.some((ask) =>
+  const root = rootOf(todo, todos), over = ancestorsOf(todo, todos);
+  if (main && [todo, root, ...over].some((item) => item?.view?.asks?.some((ask) =>
     interactions.some((ix) => ix.id === ask.interaction && ix.session_id === main && !ix.supervisor_pending && !ix.delegating)))) {
     return { todo, state: "owner" };
   }
@@ -41,10 +42,12 @@ export function workerSupervision(
   if (sup.state === "ready_for_main_closeout" || sup.escalation || todo.view?.reason === "persona_working") return { todo, state: "main" };
   if (member.source === "leader" || ref(session) === sup.supervisor) return undefined;
   const supervisorPending = own.some((ix) => ix.supervisor_pending && ix.kind === "question"); // the one kind it can answer
+  // whoever leads what it is part of: the goal it works for, and a topic or goal over it with a supervisor Agent of its own
+  const leading = [root, ...over.filter((item) => item.id !== root?.id && supervisorOf(item))];
   if (main && (
     sup.supervisor === main && supervisorPending ||
-    root && !root.done_at && (root.view?.reason === "persona_working" ||
-      root.supervision?.escalation && (root.supervision.above || root.origin) === main)
+    leading.some((item) => item && !item.done_at && (item.view?.reason === "persona_working" ||
+      item.supervision?.escalation && (item.supervision.above || item.origin) === main))
   )) return { todo, state: "main" };
   if (!parseSupervisorRef(sup.supervisor)) return undefined;
   if (sup.run_started_at || supervisorPending) return { todo, state: "processing" };
@@ -116,12 +119,17 @@ export function subtasksOf(todo: Todo, todos: readonly Todo[], role: Supervision
   return [...byId.values()].sort((a, b) => (ms(a.created_at) ?? 0) - (ms(b.created_at) ?? 0) || a.id.localeCompare(b.id));
 }
 
-/** The root a worker works for: the to-do its worker row names, else the one whose supervisor its ledger names. */
+/** The root a worker works for: the to-do its worker row names, else the one whose supervisor its ledger names. A row
+ *  may name a topic, whose supervisor Agent is on the goal over it: then that goal is the root. */
 export function rootOf(todo: Todo, todos: readonly Todo[]): Todo | undefined {
   const via = (todo.agents ?? []).find((a) => a.source === "worker" && a.via && a.via !== todo.id)?.via;
   const named = via ? todos.find((x) => x.id === via) : undefined;
-  if (named) return named;
   const supervisor = todo.supervision?.supervisor;
+  if (named) {
+    const chain = [named, ...ancestorsOf(named, todos)];
+    const leads = (x: Todo, by?: string) => (x.agents ?? []).some((a) => a.source === "leader" && (!by || ref(a) === by));
+    return (supervisor ? chain.find((x) => leads(x, supervisor)) : undefined) ?? chain.find((x) => leads(x)) ?? named;
+  }
   return supervisor ? todos.find((x) => x.id !== todo.id && (x.agents ?? []).some((a) => a.source === "leader" && ref(a) === supervisor)) : undefined;
 }
 

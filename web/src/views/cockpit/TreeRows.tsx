@@ -1,23 +1,23 @@
 // Presentational rows for the unified single work tree (UnifiedTree.tsx): the Root (Supervisor Agent or Main
 // Conversation) with its optional `⋯` menu, and under it one node for every subtask and Agent, whatever brought it there:
 // its one state mark on the trunk's axis and its name, and flush under the name what it runs on (static `folder · model ·
-// effort`) or what holds it. A branch is drawn only to what a node owns: collaborating sub-agents, in the 3-tier gravity
-// order (Running -> Waiting collapsible -> Completed collapsible).
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+// effort`) or what holds it. A branch is drawn only to what a node owns: a topic's own subtasks and a node's collaborating
+// sub-agents, both in the 3-tier gravity order (Running -> Waiting collapsible -> Completed collapsible).
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentLook } from "../../lib/agent-look";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
 import { ownTitle, sameTitle, useAgentTitle, useTeamNames } from "../../lib/agent-title";
-import { batonOf } from "../../lib/baton";
+import { batonOf, type PartCounts } from "../../lib/baton";
 import { foldedState } from "../../lib/child-sessions";
 import { isMainSession } from "../../lib/conversation-role";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { clock, shortDuration } from "../../lib/format";
 import type { GoalCheck } from "../../lib/goal-check";
 import { openAgentBeside, openTask, showMain } from "../../lib/handoff";
-import { litBy, useIsLit } from "../../lib/lit";
-import { mainHasIt, taskAnchorIds, type MissionNeed, type MissionRow } from "../../lib/mission";
+import { litBy, setLit, useIsLit } from "../../lib/lit";
+import { mainHasIt, needAt, taskAnchorIds, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { safeHref } from "../../lib/peer-a2a";
 import { placeOf, placePaths } from "../../lib/session-place";
 import { stateName } from "../../lib/state-labels";
@@ -39,6 +39,7 @@ import { cx, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { VerdictMark } from "../todos/VerdictMark";
+import { PartsStrip, partWords } from "./BatonLine";
 import { DrawnTick } from "./Glide";
 import { useLookOf, useMission, useMissionPart } from "./mission-context";
 import { HEAD_ANSWER_DELAY_MS } from "./motion";
@@ -205,14 +206,14 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   freshDone: boolean;
   hasChildBranch: boolean;
 }) {
-  const { needs, online } = useMission();
+  const { needs, online, tasks } = useMission();
   const todos = useScopedTodos();
   const machines = useStore((s) => s.machines);
   const look = useLookOf()(part);
   const { state } = look;
   const baton = batonOf(part, state, todos);
-  const need = needs.find(({ todo }) => todo?.id === part.id) ?? needs.find(({ todo }) => todo?.part_of === part.id);
-  const ids = taskAnchorIds(part);
+  const need = needAt(part.id, needs, tasks);
+  const ids = taskAnchorIds(part, tasks);
   const lit = useIsLit(ids);
 
   // Restrained single --lit wash when supervision state changes on this subtask (Motion Director §6: 480ms opacity only).
@@ -348,6 +349,123 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
         </button>
       ) : null)}
     </div>
+  );
+}
+
+/** A topic, a subtask with subtasks of its own: one node that opens and shuts them where it stands, with its own page a
+ *  button away. Its mark stands still whatever it says, since only what is at work turns. Shut, its second line counts its
+ *  parts; open, they are there to be read. */
+export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onToggle }: {
+  part: MissionRow;
+  open: boolean;
+  tier: "run" | "wait" | "done";
+  counts: PartCounts;
+  agent?: AgentRef;
+  freshDone: boolean;
+  onToggle: () => void;
+}) {
+  const { needs, tasks } = useMission();
+  const { state, why } = useLookOf()(part);
+  const titled = useId();
+  const over = !freshDone && (state === "done" || state === "undone");
+  const drawn = state !== "needs" && !over && counts.failed ? "failed" : state;
+  const markWords = drawn === "live" ? stateName("working") : drawn === "needs" ? stateName("needs_you") : drawn === "failed" ? stateName("failed") : drawn === "away" ? t("sidebar.offline") : undefined;
+  // shut, a question of a part is reached from here; open, it is on the part's own row
+  const need = open ? needs.find(({ todo }) => todo?.id === part.id) : needAt(part.id, needs, tasks);
+  // open, its parts stand for themselves; shut, it stands for them too, in the chat and under the pointer
+  const ids = open ? [part.id] : taskAnchorIds(part, tasks);
+  const lit = useIsLit(ids);
+  const total = counts.done + counts.live + counts.needs + counts.failed + counts.waits;
+  const end = over ? closedEnd(part) : total > 0 ? `${counts.done}/${total}` : "";
+  const status = state === "needs" || counts.needs ? stateName("needs_you") : counts.failed ? t("cockpit.parts_failed", { count: counts.failed })
+    : counts.live ? t("cockpit.parts_live", { count: counts.live }) : state === "away" ? t("sidebar.offline")
+    // under the Waiting head only what it waits for is left to say
+    : why || tier !== "wait" && stateName("waiting");
+  const shut = !open && !over;
+  return (
+    <div
+      className="ut-node"
+      data-group-node=""
+      data-two-line={shut ? "" : undefined}
+      data-faint={over ? "" : undefined}
+      data-waiting={tier === "wait" ? "" : undefined}
+      data-current={isOn(part, agent) ? "" : undefined}
+      data-lit={lit ? "" : undefined}
+    >
+      <button
+        type="button"
+        data-rail-stop
+        data-branch-head={`grp:${part.id}`}
+        aria-expanded={open}
+        title={[part.title, partWords(counts)].filter(Boolean).join("\n")}
+        // what was lit while it stood for its parts goes out: open, they are their own rows
+        onClick={() => { setLit(null); onToggle(); }}
+        {...litBy(ids, "rail")}
+        className="ut-node-btn ut-node-btn-stack"
+      >
+        <span className="ut-node-head">
+          <span data-trunk-anchor={open ? "" : undefined} role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
+            {freshDone ? <span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span> : <Mark state={drawn} calm />}
+          </span>
+          <span id={titled} data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
+          <span className="ck-end ut-node-end">
+            {end && <span className="ut-trunc-text">{end}</span>}
+            <Chevron open={open} from="down" />
+          </span>
+        </span>
+        {shut && (
+          <span data-flip-sub="" data-group-parts="" className="ut-node-meta-line">
+            <PartsStrip counts={counts} />
+            {status && <span className={cx("ck-words ut-trunc-text min-w-0 flex-1", (state === "needs" || counts.needs > 0) && "text-attention", state !== "needs" && !counts.needs && counts.failed > 0 && "text-red")}>{status}</span>}
+          </span>
+        )}
+      </button>
+      {need && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={() => revealNeed(need.key)} className="ut-task-ask" />}
+      <button
+        type="button"
+        data-rail-task={part.id}
+        aria-label={t("cockpit.open_group")}
+        aria-describedby={titled}
+        title={t("cockpit.open_group")}
+        onClick={() => openTask(part.id, part.title)}
+        className="ut-node-action touch-hit"
+      >
+        <Icon name="chevronRight" size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** A fold's head: what it holds and how many, opening downwards. `anchor`: its rows hang from its own mark. */
+export function FoldHead({ name, state, count, open, anchor, more, onToggle }: {
+  name: string;
+  state: "waits" | "done";
+  count: number;
+  open: boolean;
+  anchor?: boolean;
+  more?: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-rail-stop
+      data-rail-more={more}
+      data-branch-head={name}
+      data-tone={state === "done" ? "done" : undefined}
+      aria-expanded={open}
+      onClick={onToggle}
+      className="ut-branch-head"
+    >
+      <span data-head-lit aria-hidden />
+      <span data-trunk-anchor={anchor ? "" : undefined} className="ut-node-mark"><Mark calm state={state} /></span>
+      <span data-flip-title className="flex items-center gap-1.5">
+        <span>{state === "done" ? t("cockpit.finished") : stateName("waiting")}</span>
+        <span aria-hidden>·</span>
+        <RollCount value={count} delay={open ? 0 : HEAD_ANSWER_DELAY_MS} />
+      </span>
+      <Chevron open={open} from="down" />
+    </button>
   );
 }
 
@@ -551,6 +669,7 @@ export function CollabBranchUnits({
   now,
   heldDone,
   followed,
+  flat,
 }: {
   ownerId: string;
   taskTitle: string;
@@ -570,6 +689,8 @@ export function CollabBranchUnits({
   heldDone?: ReadonlySet<string>;
   /** More of their parent's branch comes after them: none of them ends its trunk. */
   followed?: boolean;
+  /** They lie on a topic's sheet already: a fold of theirs opens without one of its own, since sheets do not nest. */
+  flat?: boolean;
 }) {
   const all = memberAgentsList(members);
   const names = useTeamNames(all, taskTitle);
@@ -649,7 +770,7 @@ export function CollabBranchUnits({
             </button>
           </div>
           {waitOpen && (
-            <div data-sheet={waitHeadKey} data-zone={zone} className="ut-sheet">
+            <Sheet flat={flat} name={waitHeadKey} zone={zone}>
               {waitingHelpers.map((m, i) => (
                 <div
                   key={m.key}
@@ -674,7 +795,7 @@ export function CollabBranchUnits({
                   />
                 </div>
               ))}
-            </div>
+            </Sheet>
           )}
         </>
       )}
@@ -712,7 +833,7 @@ export function CollabBranchUnits({
             </button>
           </div>
           {doneOpen && (
-            <div data-sheet={doneHeadKey} data-task-ended="" data-zone={zone} className="ut-sheet">
+            <Sheet flat={flat} name={doneHeadKey} zone={zone} ended>
               {doneHelpers.map((m, i) => (
                 <div
                   key={m.key}
@@ -737,10 +858,15 @@ export function CollabBranchUnits({
                   />
                 </div>
               ))}
-            </div>
+            </Sheet>
           )}
         </>
       )}
     </>
   );
+}
+
+/** The rows a fold opens, on a sheet of their own, which unrolls with them. */
+function Sheet({ flat, name, zone, ended, children }: { flat?: boolean; name: string; zone?: string; ended?: boolean; children: ReactNode }) {
+  return flat ? <>{children}</> : <div data-sheet={name} data-task-ended={ended ? "" : undefined} data-zone={zone} className="ut-sheet">{children}</div>;
 }

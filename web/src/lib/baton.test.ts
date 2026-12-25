@@ -42,7 +42,7 @@ describe("the baton", () => {
   });
 
   it("is on no line of a task that has not begun, is over, has parts, or rests with nobody on it", () => {
-    const parts = { children: [], agents: [], total: 1, needs: 0, running: 1, waiting: 0, done: 0 };
+    const parts = { children: [], agents: [], total: 1, needs: 0, running: 1, waiting: 0, done: 0, asks: false };
     expect([read(task({ agents: [], view: todoView("rest"), launch_state: "queued" })), read(task({ done_at: at(1), view: todoView("completed") })), read(task(), { group: parts }), read(task({ agents: [], view: todoView("rest") }))].map(([baton]) => baton))
       .toEqual([undefined, undefined, undefined, undefined]);
   });
@@ -54,6 +54,6 @@ it("counts each part of a goal once, by whoever has it, and none that was called
     ["asks", {}, { asking: true }], ["cannot go on", {}, { failed: true }], ["waits", { view: todoView("parked", { next_actor: "external", gate: { label: "CI" } }) }], ["not begun", { agents: [], launch_state: "queued", view: todoView("rest") }]];
   const todos = parts.map(([id, patch]) => task({ id, ...patch }));
   const tasks = new Map(todos.map((todo, i) => [todo.id, { ...rowAlone(todo, lookup, NOW), ...parts[i][2] }]));
-  const goal = { ...rowAlone(task({ id: "goal" }), lookup, NOW), group: { children: todos, agents: [], total: 7, needs: 1, running: 2, waiting: 3, done: 1 } } as MissionRow;
+  const goal = { ...rowAlone(task({ id: "goal" }), lookup, NOW), group: { children: todos, agents: [], total: 7, needs: 1, running: 2, waiting: 3, done: 1, asks: true } } as MissionRow;
   expect(partsOf(goal, tasks, true)).toEqual({ done: 1, live: 2, needs: 1, failed: 1, waits: 2 });
 });

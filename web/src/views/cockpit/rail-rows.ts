@@ -8,6 +8,7 @@ import { useScopedTodos } from "../../lib/current-assistant";
 import { agentKey, agentLabel } from "../../lib/agent-role";
 import { machineWithHub } from "../../lib/mesh";
 import type { Mission, MissionNeed, MissionRow } from "../../lib/mission";
+import { MAX_PART_DEPTH } from "../../lib/todo-parts";
 import { useStore } from "../../lib/store";
 import { timeMs } from "../../lib/times";
 import { isSupervisorAgent, ownerAgent } from "../../lib/todo-members";
@@ -38,10 +39,14 @@ export function useAtWork(): (row: MissionRow) => AtWork {
   };
 }
 
-/** The work in progress, each piece by itself: a parent's work is its subtasks', and what an Agent still does after one of them; and
- *  the Agents that no task has. */
-export const piecesOf = ({ active, agents, tasks }: Pick<Mission, "active" | "agents" | "tasks">) =>
-  [...active.flatMap((row) => row.group ? [...row.group.children.flatMap((child) => tasks.get(child.id) ?? []), ...row.group.agents] : [row]), ...agents];
+/** The work in progress, each piece by itself: a parent's work is its subtasks', a topic's among them its own, and what an Agent
+ *  still does after one of them; and the Agents that no task has. */
+export const piecesOf = ({ active, agents, tasks }: Pick<Mission, "active" | "agents" | "tasks">) => {
+  const pieces = (row: MissionRow, depth: number): MissionRow[] => row.group && depth <= MAX_PART_DEPTH
+    ? [...row.group.children.flatMap((child) => { const part = tasks.get(child.id); return part ? pieces(part, depth + 1) : []; }), ...row.group.agents]
+    : [row];
+  return [...active.flatMap((row) => pieces(row, 0)), ...agents];
+};
 
 export function tookWord({ todo }: MissionRow): string {
   const took = todo ? todoClosedAt(todo) - timeMs(todo.created_at) : 0;

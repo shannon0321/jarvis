@@ -111,3 +111,15 @@ describe("the baton", () => {
     expect(has(task([agent("work", released), agent("lead", { source: "leader", ...released })], { done_at: at, ...sup({ state: "accepted" }) }), working())).toEqual({ work: "works:handed", lead: "checks:handed" });
   });
 });
+
+it("has a goal's supervisor Agent checking what a part of a topic handed in, and nobody else's work", () => {
+  const lead = agent("lead", { source: "leader" });
+  const supervised = (supervisor: string, state: string) => ({ supervision: { supervisor, state, round: 0, done_when: ["It ships"] } }) as Partial<Todo>;
+  const goal = task([lead]);
+  const topic = task([], { id: "polish", part_of: "t" });
+  const slice = (supervisor: string) => task([agent("work")], { id: "vc1", part_of: "polish", ...supervised(supervisor, "pending_review") });
+  const lookup: SessionLookup = (_, id) => ({ session_id: id, state: id === "lead" ? "working" : "idle" }) as Session;
+  const at = (supervisor: string) => agentNodes(goal, [goal, topic, slice(supervisor)], { asking: false, live: false, lookup }).map(({ agent: { session_id }, at }) => `${session_id}:${at}`);
+  expect(at("box/lead")).toEqual(["lead:works"]);
+  expect(at("box/other")).toEqual(["lead:waits"]);
+});

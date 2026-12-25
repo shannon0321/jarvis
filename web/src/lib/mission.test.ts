@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantEntries } from "./assistant-entries";
-import { askOf, closedWord, justFinished, lastEvent, missionOf, isQuiet, QUIET_MS, rowAlone, taskLook, type Mission, type MissionRow, type TaskState } from "./mission";
+import { askOf, closedWord, justFinished, lastEvent, missionOf, isQuiet, QUIET_MS, rowAlone, taskAnchorIds, taskLook, type Mission, type MissionRow, type TaskState } from "./mission";
+import { partsOf } from "./baton";
 import type { OwnerAction } from "./owner-actions";
 import { makeSessionLookup, type Todo } from "./todos";
 import type { TodoSummary } from "./todo-view-wire";
@@ -414,5 +415,59 @@ describe("grouped tasks", () => {
     expect(m.tasks.get(wait.id)).toMatchObject({ failed: true, waiting: [{ id: "gone", ended: true }] });
     expect(m.tasks.get(legacy.id)?.waiting).toEqual([{ id: wait.id, title: wait.title, ended: false }]);
     expect(ids(m.waiting).sort()).toEqual([legacy.id, external.id].sort());
+  });
+});
+
+describe("topics, subtasks with subtasks of their own", () => {
+  const done = { done_at: at(3), view: view("done") };
+  const asks = (id: string): OwnerAction => ({ kind: "decision", id: `d-${id}`, revision: "round", decision: {
+    id: `d-${id}`, source: "example", dedupe_key: id, state: "pending", resume_policy: "auto", todo_id: id, state_hash: "round", created_at: at(2), updated_at: at(2), card: { title: "Choose a date", actions: [] },
+  } });
+  const part = (id: string, parent: string, extra: Partial<Todo> = {}) => todo(id, { part_of: parent, created_at: at(50), ...extra });
+  // a goal of two topics and a subtask of its own, listed leaves first and the goal last
+  const swarm = (patch: Record<string, Partial<Todo>> = {}) => [
+    ["vc1", "polish", done], ["vc2", "polish", {}], ["vc3", "polish", {}], ["vc4", "polish", { view: view("todo", { reason: "queued" }) }],
+    ["pr1", "inbox", {}], ["pr2", "inbox", { view: view("waiting", { gate: { label: "CI" } }) }],
+    ["polish", "goal", {}], ["inbox", "goal", {}], ["solo", "goal", {}],
+  ].map(([id, parent, extra]) => part(id as string, parent as string, { ...(extra as Partial<Todo>), ...patch[id as string] })).concat(todo("goal", { created_at: at(90), ...patch.goal }));
+
+  it.each(["leaves first", "goal first"])("are counted by their own parts, in any order of the list: %s", (order) => {
+    const list = order === "goal first" ? swarm().reverse() : swarm();
+    const m = mission(list, [], [asks("vc3")]);
+    expect(ids(m.active)).toEqual(["goal"]);
+    expect(m.tasks.get("polish")!.group).toMatchObject({ needs: 1, running: 1, waiting: 1, done: 1, total: 4, asks: true });
+    expect(m.tasks.get("goal")!.group).toMatchObject({ needs: 1, running: 3, waiting: 2, done: 1, total: 7, asks: true });
+    expect(m.tasks.get("goal")!.group!.children.map((child) => child.id).sort()).toEqual(["inbox", "polish", "solo"]);
+    expect([m.tasks.get("goal")!, m.tasks.get("polish")!].map((row) => taskLook(row, true).state)).toEqual(["needs", "needs"]);
+    const goal = m.tasks.get("goal")!;
+    expect(partsOf(goal, m.tasks, true)).toEqual({ done: 1, live: 3, needs: 1, failed: 0, waits: 2 });
+    expect(taskAnchorIds(goal, m.tasks).sort()).toEqual(["goal", "inbox", "polish", "pr1", "pr2", "solo", "vc1", "vc2", "vc3", "vc4"]);
+    expect([askOf("goal", m.needs, m.tasks), askOf("polish", m.needs, m.tasks), askOf("inbox", m.needs, m.tasks)]).toEqual([m.needs[0].key, m.needs[0].key, undefined]);
+    expect(m.needs[0].parent?.id).toBe("polish");
+  });
+
+  it("say that the owner is needed for a question of their own, which no part counts", () => {
+    const m = mission(swarm(), [], [asks("inbox")]);
+    const goal = m.tasks.get("goal")!;
+    expect(goal.group).toMatchObject({ needs: 0, total: 7, asks: true });
+    expect([taskLook(goal, true).state, askOf("goal", m.needs, m.tasks)]).toEqual(["needs", m.needs[0].key]);
+  });
+
+  it("count all of theirs as done once they are closed, and none once they are called off", () => {
+    const closed = mission(swarm({ polish: done })).tasks.get("goal")!;
+    expect(closed.group).toMatchObject({ done: 4, running: 2, waiting: 1, total: 7 });
+    expect(partsOf(closed, mission(swarm({ polish: done })).tasks, true)).toMatchObject({ done: 4, live: 2, waits: 1 });
+    const off = mission(swarm({ polish: { ...done, cancelled_at: at(3) } })).tasks.get("goal")!;
+    expect(off.group).toMatchObject({ done: 0, total: 3 });
+  });
+
+  it("keep an Agent that goes on after its part was closed, or the goal does where the topic closed too", () => {
+    const work = session("a", 0, { title: "Motion" });
+    const under = (patch: Record<string, Partial<Todo>>) => {
+      const m = mission(swarm(patch), [work], [], { agents: [work] });
+      return [ids(m.tasks.get("polish")!.group!.agents), ids(m.tasks.get("goal")!.group!.agents), ids(m.agents)];
+    };
+    expect(under({ vc1: { agents: on("a") } })).toEqual([["agent:mac/a"], [], []]);
+    expect(under({ vc1: { agents: on("a") }, polish: done })).toEqual([[], ["agent:mac/a"], []]);
   });
 });

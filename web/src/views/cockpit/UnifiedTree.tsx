@@ -5,20 +5,19 @@
 // - Zero duplicate right-side supervisor icons; permanent static `folder · model · effort` metadata; `#45` `lookup.gone` preserved.
 // - Driven by ONE `<Glide tree>` transaction engine (440 ms DEPTH spring, velocity-preserving interruption, opaque plates,
 //   card-into-slot tuck-in, per-parent solid trunks, rounded clip-path ground, 700 ms DrawnTick dwell).
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
 import { useTeamNames } from "../../lib/agent-title";
-import { batonOf } from "../../lib/baton";
+import { batonOf, partsOf } from "../../lib/baton";
 import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
 import { setWhole, useCockpit } from "../../lib/cockpit";
 import { useScopedTodos } from "../../lib/current-assistant";
 import type { GoalCheck } from "../../lib/goal-check";
 import { openTask } from "../../lib/handoff";
-import type { MissionNeed, MissionRow } from "../../lib/mission";
+import { waitsForOwner, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
-import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
 import type { AgentPart, calledIn, TaskTeam as Team } from "../../lib/task-tree";
 import { ownerAgent } from "../../lib/todo-members";
@@ -32,11 +31,9 @@ import { cx } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Glide } from "./Glide";
 import { useLookOf, useMission } from "./mission-context";
-import { HEAD_ANSWER_DELAY_MS } from "./motion";
 import type { AgentRef } from "./rail-context";
-import { RollCount } from "./RollCount";
 import { Mark } from "./Row";
-import { CollabBranchUnits, SingleWorkerRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
+import { CollabBranchUnits, FoldHead, SingleWorkerRow, TreeGroupRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
 import { useFinishedHold, type OpenTier } from "./use-finished-hold";
 import "./unified-tree.css";
 
@@ -79,9 +76,38 @@ export interface UnifiedGoalTreeProps {
   footer?: ReactNode;
 }
 
+/** Where a row stands in a goal's tree. */
+interface Spot {
+  tier: "run" | "wait" | "done";
+  /** How far in: 1 under the root, 2 under one of its folds or a topic, 3 under a topic in a fold. */
+  d: 1 | 2 | 3;
+  /** The unit whose trunk it hangs on. */
+  up: string;
+  zone?: "run";
+  /** Nothing else hangs on that trunk after it. */
+  last: boolean;
+  /** The outer trunks that go on past it. */
+  rails: readonly string[];
+  divided?: boolean;
+  /** It is inside a topic, on whatever sheet the topic is on. */
+  inTopic?: boolean;
+}
+
+const ROW_CLASS = { 1: "ut-part-row", 2: "ut-child-row", 3: "ut-deep-row" } as const;
+/** The trunk a row at depth `d` hangs on. */
+const trunk = (d: number) => `var(--ut-x${d - 1})`;
+const rails = (lefts: readonly string[]) => lefts.map((left) => <span key={left} aria-hidden className="ut-ancestor-rail" style={{ left } as CSSProperties} />);
+const flipKey = (part: MissionRow) => part.group ? `grp:${part.id}` : part.id;
+/** At the deepest level what a part brought in hangs on its trunk beside it, marked with the arrow of a deeper one. */
+const indented = (m: SubtaskMembers): SubtaskMembers => {
+  const deeper = (h: ClassifiedMember) => ({ ...h, nestedDepth: h.nestedDepth + 1 });
+  return { ...m, runningHelpers: m.runningHelpers.map(deeper), waitingHelpers: m.waitingHelpers.map(deeper), doneHelpers: m.doneHelpers.map(deeper) };
+};
+
 /**
  * Unified single tree for a goal (parent task with subtasks): Root -> Running subtasks (+ recursive collabs) ->
  * collapsible Waiting branch (+ recursive collabs) -> collapsible Completed branch (green ✓) at the very bottom.
+ * A subtask with subtasks of its own, a topic, is one node that opens them where it stands, in the same order.
  */
 export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log, reading, place, now, lookup, agent, header, headerKey, footer }: UnifiedGoalTreeProps) {
   const lookOf = useLookOf();
@@ -92,32 +118,38 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   useModelLists();
 
   const treeRef = useRef<HTMLElement>(null);
-  const { children, agents, done } = row.group!;
+  const { children, agents } = row.group!;
   const parts = children.flatMap((child) => rows.get(child.id) ?? []);
+  const topics = parts.filter((part) => part.group);
+  const slicesOf = (topic: MissionRow) => topic.group!.children.flatMap((child) => rows.get(child.id) ?? []);
+  const everyPart = parts.flatMap((part) => part.group ? [part, ...slicesOf(part)] : [part]);
+  const counts = new Map(topics.map((topic) => [topic.id, partsOf(topic, rows, online)]));
+  // A topic with a slice that failed is as urgent as one that asks: both stay on top and open.
+  const failedIn = (part: MissionRow) => Boolean(counts.get(part.id)?.failed);
 
   // Compute each open subtask's primary worker + recursive 3-tier collaborating sub-agents.
   const partMembers = useMemo(() => {
     const map = new Map<string, SubtaskMembers>();
-    for (const part of parts) {
-      if (!part.todo || part.place?.zone === "done") continue;
+    for (const part of everyPart) {
+      if (part.group || !part.todo || part.place?.zone === "done") continue;
       const { state } = lookOf(part);
       const live = state === "live" || (state === "handed" && Boolean(part.goesOn));
       map.set(part.id, subtaskMembers(part.todo, todos, part, { asking: Boolean(part.asking), live, lookup }, machines));
     }
     return map;
-  }, [parts, todos, lookOf, lookup, machines]);
+  }, [everyPart, todos, lookOf, lookup, machines]);
 
   // Classify every subtask AND every collaborating sub-agent into open (run | wait) vs done for unified 700 ms DrawnTick hold.
   const { openTiers, doneSet } = useMemo(() => {
     const open = new Map<string, OpenTier>();
     const finished = new Set<string>();
-    for (const part of parts) {
+    for (const part of everyPart) {
       if (part.place?.zone === "done") {
-        finished.add(part.id);
+        finished.add(flipKey(part));
         continue;
       }
       const { state } = lookOf(part);
-      open.set(part.id, state === "needs" || state === "failed" || state === "live" || state === "handed" ? "run" : "wait");
+      open.set(flipKey(part), state === "needs" || state === "failed" || state === "live" || state === "handed" || failedIn(part) ? "run" : "wait");
       const m = partMembers.get(part.id);
       if (!m) continue;
       for (const h of m.runningHelpers) open.set(`collab:${part.id}:${h.key}`, "run");
@@ -125,7 +157,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
       for (const h of m.doneHelpers) finished.add(`collab:${part.id}:${h.key}`);
     }
     return { openTiers: open, doneSet: finished };
-  }, [parts, partMembers, lookOf]);
+  }, [everyPart, partMembers, lookOf]);
 
   const held = useFinishedHold(openTiers, doneSet, treeRef);
 
@@ -164,23 +196,25 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     prevMembersRef.current = effectiveMembers;
   }, [effectiveMembers]);
 
-  // Owner Taste #5 ("one fact once"): never render an Agent in `row.group.agents` if it is already rendered under any
-  // subtask branch in this tree (the subtask's primary worker + its collaborating sub-agents, including held subtasks).
-  const shownAgents = useMemo(() => {
-    if (!agents.length) return agents;
-    const rendered = new Set<string>();
-    for (const part of parts) {
-      if (part.place?.zone === "done" && !held.has(part.id)) continue;
+  // Owner Taste #5 ("one fact once"): an Agent that goes on after its subtask closed is never drawn a second time where it
+  // already stands under a subtask (its primary worker, or one it brought in, including held subtasks).
+  const rendered = useMemo(() => {
+    const shown = new Set<string>();
+    for (const part of everyPart) {
+      if (part.group || part.place?.zone === "done" && !held.has(part.id)) continue;
       const primary = part.todo ? ownerAgent(part.todo) : undefined;
-      if (primary) rendered.add(agentKey(primary));
+      if (primary) shown.add(agentKey(primary));
     }
     for (const m of effectiveMembers.values()) {
-      for (const h of m.runningHelpers) rendered.add(h.key);
-      for (const h of m.waitingHelpers) rendered.add(h.key);
-      for (const h of m.doneHelpers) rendered.add(h.key);
+      for (const h of m.runningHelpers) shown.add(h.key);
+      for (const h of m.waitingHelpers) shown.add(h.key);
+      for (const h of m.doneHelpers) shown.add(h.key);
     }
-    return agents.filter((a) => !a.session || !rendered.has(`${a.session.mid}/${a.session.sid}`));
-  }, [agents, parts, held, effectiveMembers]);
+    return shown;
+  }, [everyPart, held, effectiveMembers]);
+  const unshown = (list: readonly MissionRow[]) => list.filter((a) => !a.session || !rendered.has(`${a.session.mid}/${a.session.sid}`));
+  const shownAgents = unshown(agents);
+  const topicAgents = new Map(topics.map((topic) => [topic.id, unshown(topic.group!.agents)]));
 
   // Track arrival order so resumed rows land at the END of Running (shortest path, watched rows stay put) and newly
   // waiting rows land at the TOP of Waiting.
@@ -188,67 +222,101 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const runOrderRef = useRef<Map<string, number>>(new Map());
   const waitOrderRef = useRef<Map<string, number>>(new Map());
   const seqRef = useRef(0);
+  const tiers = new Map<string, "run" | "wait" | "done">();
 
-  const running: MissionRow[] = [];
-  const waiting: MissionRow[] = [];
-  const over: MissionRow[] = [];
+  // A part showing its tick stays where it was until the tick has been seen, and so does a topic with one in it.
+  const heldTier = (part: MissionRow): OpenTier | undefined => {
+    const own = held.get(flipKey(part));
+    if (own) return own.from;
+    const inside = part.group ? slicesOf(part).flatMap((slice) => held.get(slice.id) ?? []) : [];
+    if (!inside.length) return undefined;
+    return inside.some((h) => h.from === "run") || prevTiersRef.current.get(part.id) === "run" ? "run" : "wait";
+  };
+  const urgentRank = (p: MissionRow) => {
+    if (heldTier(p)) return 1;
+    const { state } = lookOf(p);
+    return state === "needs" || state === "failed" || failedIn(p) ? 0 : 1;
+  };
 
   // Use one batch base per render so multiple rows entering Waiting together preserve their relative order
   // (p1, p2, p3 stay p1, p2, p3 — parallel plates never cross each other).
   let waitBatchBase: number | undefined;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const h = held.get(part.id);
-    const tier: "run" | "wait" | "done" = h ? h.from : (openTiers.get(part.id) ?? "done");
-    const prevTier = prevTiersRef.current.get(part.id);
-    if (tier === "run") {
-      if (!runOrderRef.current.has(part.id)) runOrderRef.current.set(part.id, prevTier === "wait" || prevTier === "done" ? 1_000_000 + ++seqRef.current : i);
-      else if (prevTier === "wait" || prevTier === "done") runOrderRef.current.set(part.id, 1_000_000 + ++seqRef.current);
-      running.push(part);
-    } else if (tier === "wait") {
-      if (prevTier === "run") {
-        waitBatchBase ??= -(++seqRef.current) * 1000;
-        waitOrderRef.current.set(part.id, waitBatchBase + i);
-      } else if (!waitOrderRef.current.has(part.id)) {
-        waitOrderRef.current.set(part.id, i);
+  const split = (list: readonly MissionRow[]) => {
+    const running: MissionRow[] = [];
+    const waiting: MissionRow[] = [];
+    const over: MissionRow[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const part = list[i];
+      const tier: "run" | "wait" | "done" = heldTier(part) ?? (openTiers.get(flipKey(part)) ?? "done");
+      tiers.set(part.id, tier);
+      const prevTier = prevTiersRef.current.get(part.id);
+      if (tier === "run") {
+        if (!runOrderRef.current.has(part.id)) runOrderRef.current.set(part.id, prevTier === "wait" || prevTier === "done" ? 1_000_000 + ++seqRef.current : i);
+        else if (prevTier === "wait" || prevTier === "done") runOrderRef.current.set(part.id, 1_000_000 + ++seqRef.current);
+        running.push(part);
+      } else if (tier === "wait") {
+        if (prevTier === "run") {
+          waitBatchBase ??= -(++seqRef.current) * 1000;
+          waitOrderRef.current.set(part.id, waitBatchBase + i);
+        } else if (!waitOrderRef.current.has(part.id)) {
+          waitOrderRef.current.set(part.id, i);
+        }
+        waiting.push(part);
+      } else {
+        over.push(part);
       }
-      waiting.push(part);
-    } else {
-      over.push(part);
     }
-  }
+    running.sort((a, b) => urgentRank(a) - urgentRank(b) || (runOrderRef.current.get(a.id) ?? 0) - (runOrderRef.current.get(b.id) ?? 0));
+    waiting.sort((a, b) => (waitOrderRef.current.get(a.id) ?? 0) - (waitOrderRef.current.get(b.id) ?? 0));
+    over.sort((a, b) => Number(closedUndone(a.todo!)) - Number(closedUndone(b.todo!)) || todoClosedAt(b.todo!) - todoClosedAt(a.todo!));
+    return { running, waiting, over };
+  };
+  const { running, waiting, over } = split(parts);
+  const inside = new Map(topics.map((topic) => [topic.id, split(slicesOf(topic))]));
 
   useLayoutEffect(() => {
-    const next = new Map<string, "run" | "wait" | "done">();
-    for (const p of running) next.set(p.id, "run");
-    for (const p of waiting) next.set(p.id, "wait");
-    for (const p of over) next.set(p.id, "done");
-    prevTiersRef.current = next;
+    prevTiersRef.current = tiers;
   });
-
-  const urgentRank = (p: MissionRow) => {
-    if (held.has(p.id)) return 1;
-    const { state } = lookOf(p);
-    return state === "needs" || state === "failed" ? 0 : 1;
-  };
-  running.sort((a, b) => urgentRank(a) - urgentRank(b) || (runOrderRef.current.get(a.id) ?? 0) - (runOrderRef.current.get(b.id) ?? 0));
-  waiting.sort((a, b) => (waitOrderRef.current.get(a.id) ?? 0) - (waitOrderRef.current.get(b.id) ?? 0));
-  over.sort((a, b) => Number(closedUndone(a.todo!)) - Number(closedUndone(b.todo!)) || todoClosedAt(b.todo!) - todoClosedAt(a.todo!));
 
   // Waiting expanded by default (collapsible per task ID); Completed collapsed by default unless no open work exists.
   const hasOpen = running.length + shownAgents.length + waiting.length > 0;
   const waitOpen = !whole.includes(`wait:${row.id}`);
   const doneOpen = whole.includes(row.id) || !hasOpen;
 
+  // Which topics open by themselves (anti-bloat, 5/20/100): every one with work under way while the tree is small, else
+  // only one that asks or has failed, and the one with the Agent that has the middle of the page. A press stands.
+  const all = partsOf(row, rows, online);
+  const small = topics.filter((topic) => topic.place?.zone !== "done").length <= 2 && all.live + all.needs + all.failed <= 8;
+  const focus = agent && `${agent.mid}/${agent.sid}`;
+  const hasFocus = (topic: MissionRow) => Boolean(focus) && (
+    [topic, ...slicesOf(topic)].some((part) => part.todo?.agents?.some((a) => !a.dismissed_at && agentKey(a) === focus))
+    || topic.group!.agents.some(({ session }) => session && `${session.mid}/${session.sid}` === focus));
+  const isOpen = (topic: MissionRow) => whole.includes(`grp-open:${topic.id}`) || !whole.includes(`grp-shut:${topic.id}`)
+    && (waitsForOwner(topic) || failedIn(topic) || hasFocus(topic) || small && tiers.get(topic.id) === "run");
+  const setTopic = (topic: MissionRow, open: boolean) => {
+    setWhole(`grp-open:${topic.id}`, open);
+    setWhole(`grp-shut:${topic.id}`, !open);
+  };
+  // In a topic a fold has a head only where something else stands over it, and then it starts shut.
+  const foldsOf = (topic: MissionRow) => {
+    const { running, waiting, over } = inside.get(topic.id)!, woken = topicAgents.get(topic.id)!;
+    const waitHead = waiting.length > 0 && running.length + woken.length > 0;
+    const doneHead = over.length > 0 && running.length + woken.length + waiting.length > 0;
+    return { waitHead, doneHead, waitShown: !waitHead || whole.includes(`gwait:${topic.id}`), doneShown: !doneHead || whole.includes(`gdone:${topic.id}`) };
+  };
+
   // Progressive render for long Completed lists (Section 5: first 16 rows in the press, the rest once settled;
-  // under reduced motion or jsdom, render all rows immediately).
-  const [doneExpandedFull, setDoneExpandedFull] = useState(doneOpen);
-  if (!doneOpen && doneExpandedFull) setDoneExpandedFull(false);
+  // under reduced motion or jsdom, render all rows immediately). "" is the tree's own list, a topic's id its own.
+  const openLists = [...doneOpen && over.length ? [""] : [], ...topics.filter((topic) => isOpen(topic) && foldsOf(topic).doneShown && inside.get(topic.id)!.over.length).map((topic) => topic.id)];
+  const [drawnWhole, setDrawnWhole] = useState<readonly string[]>(openLists);
+  if (drawnWhole.some((key) => !openLists.includes(key))) setDrawnWhole(drawnWhole.filter((key) => openLists.includes(key)));
   const immediateAll = prefersReducedMotion() || !exitsPlay();
-  const shownDone = doneOpen ? (doneExpandedFull || immediateAll || over.length <= DONE_FIRST_BATCH ? over : over.slice(0, DONE_FIRST_BATCH)) : [];
-  const handleSettled = useCallback(() => {
-    if (doneOpen && over.length > DONE_FIRST_BATCH) setDoneExpandedFull(true);
-  }, [doneOpen, over.length]);
+  const shownOf = (key: string, list: readonly MissionRow[]) => immediateAll || list.length <= DONE_FIRST_BATCH || drawnWhole.includes(key) ? list : list.slice(0, DONE_FIRST_BATCH);
+  const handleSettled = () => {
+    if (openLists.some((key) => !drawnWhole.includes(key))) setDrawnWhole(openLists);
+  };
+  const spacer = (list: readonly MissionRow[], shown: readonly MissionRow[]) =>
+    shown.length < list.length && <div aria-hidden style={{ height: `${(list.length - shown.length) * DONE_ROW_ESTIMATE_PX}px` }} />;
 
   const hasWait = waiting.length > 0;
   const hasDone = over.length > 0;
@@ -265,11 +333,17 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const isCollabWaitOpen = (partId: string) => whole.includes(`cwait:${partId}`);
   const isCollabDoneOpen = (partId: string) => whole.includes(`cdone:${partId}`);
   const hasAnyCollabFold = [...effectiveMembers.values()].some((m) => m.waitingHelpers.length > 0 || m.doneHelpers.length > 0);
-  const hasExpandableBranches = hasWait || hasDone || hasAnyCollabFold;
+  const hasExpandableBranches = hasWait || hasDone || hasAnyCollabFold || topics.length > 0;
 
   const handleExpandAll = () => {
     setWhole(`wait:${row.id}`, false);
     if (hasDone) setWhole(row.id, true);
+    for (const topic of topics) {
+      setTopic(topic, true);
+      const { waitHead, doneHead } = foldsOf(topic);
+      if (waitHead) setWhole(`gwait:${topic.id}`, true);
+      if (doneHead) setWhole(`gdone:${topic.id}`, true);
+    }
     for (const [partId, m] of effectiveMembers) {
       if (m.waitingHelpers.length) setWhole(`cwait:${partId}`, true);
       if (m.doneHelpers.length) setWhole(`cdone:${partId}`, true);
@@ -278,6 +352,11 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const handleCollapseAll = () => {
     if (hasWait) setWhole(`wait:${row.id}`, true);
     setWhole(row.id, false);
+    for (const topic of topics) {
+      setTopic(topic, false);
+      setWhole(`gwait:${topic.id}`, false);
+      setWhole(`gdone:${topic.id}`, false);
+    }
     for (const partId of effectiveMembers.keys()) {
       setWhole(`cwait:${partId}`, false);
       setWhole(`cdone:${partId}`, false);
@@ -305,19 +384,135 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
       : false;
     return `${p.id}${p.asking ? "!" : ""}${p.failed ? "x" : ""}${works || waitSub ? "+2" : ""}${collabSig(p)}`;
   };
+  const rowSig = (p: MissionRow, tier: "run" | "wait"): string => {
+    if (!p.group) return partHeightSig(p, tier);
+    // shut, it is two lines until it is over and its tick has been seen, then one
+    if (!isOpen(p)) return `grp:${p.id}:shut:${p.place?.zone}${held.has(flipKey(p)) ? ":held" : ""}`;
+    const inner = inside.get(p.id)!, { waitShown, doneShown } = foldsOf(p);
+    const list = (slices: readonly MissionRow[], at: "run" | "wait") => slices.map((s) => partHeightSig(s, at)).join(",");
+    return `grp:${p.id}[${list(inner.running, "run")};${topicAgents.get(p.id)!.map((a) => a.id).join(",")};${waitShown ? `W:${list(inner.waiting, "wait")}` : `w:${inner.waiting.length}`};${doneShown ? `D:${inner.over.slice(0, DONE_FIRST_BATCH).map((s) => s.id).join(",")}` : `d:${inner.over.length}`}]`;
+  };
 
-  // Structural order string for Glide (excludes doneExpandedFull so offscreen rows 17..N mount cleanly after settle).
+  // Structural order string for Glide (excludes what is drawn after settling so offscreen rows 17..N mount cleanly).
   const order = [
     headerKey ?? "",
     rootSig,
-    running.map((p) => partHeightSig(p, "run")).join(","),
+    running.map((p) => rowSig(p, "run")).join(","),
     shownAgents.map((a) => `${a.id}:${a.afterClose ? "c" : ""}:${a.away ? "a" : ""}`).join(","),
-    waitOpen ? `W:${waiting.map((p) => partHeightSig(p, "wait")).join(",")}` : `w:${waiting.length}`,
-    doneOpen ? `D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.id).join(",")}` : `d:${over.length}`,
+    waitOpen ? `W:${waiting.map((p) => rowSig(p, "wait")).join(",")}` : `w:${waiting.length}`,
+    doneOpen ? `D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.group ? rowSig(p, "wait") : p.id).join(",")}` : `d:${over.length}`,
   ].join("|");
 
-  const doneCount = done && !held.size ? done : over.length;
+  const doneCount = held.size ? over.length : over.filter((p) => !closedUndone(p.todo!)).length || over.length;
   const heldKeys = useMemo(() => new Set(held.keys()), [held]);
+  /** What a shut fold or topic holds, so that a row travelling into it slips under its head. */
+  const hiddenIn = (part: MissionRow): string[] => part.group ? [flipKey(part), ...slicesOf(part).map((s) => s.id), ...part.group.agents.map((a) => a.id)] : [part.id];
+
+  const renderPart = (part: MissionRow, spot: Spot) => {
+    const { tier, d, up, zone, last, divided } = spot;
+    const m = tier === "done" ? undefined : effectiveMembers.get(part.id);
+    const collabs = m && (m.runningHelpers.length || m.waitingHelpers.length || m.doneHelpers.length) ? m : undefined;
+    const deepest = d === 3, branch = Boolean(collabs) && !deepest;
+    return (
+      <Fragment key={part.id}>
+        <div
+          data-flip={part.id}
+          data-up={up}
+          data-d={d}
+          data-zone={zone}
+          data-last={last && !(deepest && collabs) ? "" : undefined}
+          data-elbow-y="10.5"
+          className={cx("ut-u", ROW_CLASS[d], zone && d === 1 && "ut-run-row")}
+        >
+          {rails(spot.rails)}
+          {divided && <span aria-hidden className="ut-divider" />}
+          {branch && <span aria-hidden className="ut-child-stem" />}
+          <TreePartRow
+            part={part} tier={tier} now={now} agent={agent} lookup={lookup}
+            freshDone={tier !== "done" && held.has(part.id)} hasChildBranch={branch}
+          />
+        </div>
+        {collabs && (
+          <CollabBranchUnits
+            ownerId={part.id}
+            taskTitle={part.title}
+            members={deepest ? indented(collabs) : collabs}
+            parentUp={deepest ? up : part.id}
+            depth={deepest ? 3 : d === 2 ? 3 : 2}
+            zone={zone}
+            ancestorRails={deepest || last ? spot.rails : [...spot.rails, trunk(d)]}
+            followed={deepest && !last}
+            flat={spot.inTopic}
+            waitOpen={isCollabWaitOpen(part.id)}
+            doneOpen={isCollabDoneOpen(part.id)}
+            onToggleWait={() => setWhole(`cwait:${part.id}`, !isCollabWaitOpen(part.id))}
+            onToggleDone={() => setWhole(`cdone:${part.id}`, !isCollabDoneOpen(part.id))}
+            agent={agent}
+            online={online}
+            now={now}
+            heldDone={heldKeys}
+          />
+        )}
+      </Fragment>
+    );
+  };
+
+  const renderTopic = (topic: MissionRow, spot: Spot) => {
+    const { tier, d, up, zone, last, divided } = spot;
+    const key = flipKey(topic), open = isOpen(topic);
+    const { running, waiting, over } = inside.get(topic.id)!, woken = topicAgents.get(topic.id)!;
+    const { waitHead, doneHead, waitShown, doneShown } = foldsOf(topic);
+    const childD = d === 1 ? 2 : 3;
+    const childRails = last ? spot.rails : [...spot.rails, trunk(d)];
+    const inner: Pick<Spot, "d" | "up" | "zone" | "rails" | "inTopic"> = { d: childD, up: key, zone, rails: childRails, inTopic: true };
+    const shown = doneShown ? shownOf(topic.id, over) : [];
+    const fold = (id: string, state: "waits" | "done", list: readonly MissionRow[], open: boolean, ends: boolean) => (
+      <div key={id} data-flip={id} data-up={key} data-d={childD} data-zone={zone} data-last={ends ? "" : undefined} data-elbow-y="10.5" data-holds={open ? undefined : list.flatMap(hiddenIn).join(" ")} className="ut-u">
+        {rails(childRails)}
+        <FoldHead name={id} state={state} count={list.length} open={open} onToggle={() => setWhole(id, !open)} />
+      </div>
+    );
+    const content = (
+      <>
+        {running.map((slice, i) => renderPart(slice, { ...inner, tier: "run", last: i === running.length - 1 && !woken.length && !waiting.length && !over.length }))}
+        {woken.map(({ id, title, session, afterClose }, i) => (
+          <div key={id} data-flip={id} data-up={key} data-d={childD} data-zone={zone} data-last={i === woken.length - 1 && !waiting.length && !over.length ? "" : undefined} data-elbow-y="10.5" className={cx("ut-u", ROW_CLASS[childD])}>
+            {rails(childRails)}
+            <TreeRewokenAgentRow {...session!} name={title} afterClose={afterClose} agent={agent} />
+          </div>
+        ))}
+        {waitHead && fold(`gwait:${topic.id}`, "waits", waiting, waitShown, !waitShown && !over.length)}
+        {waitShown && waiting.map((slice, i) => renderPart(slice, { ...inner, tier: "wait", last: i === waiting.length - 1 && !over.length }))}
+        {doneHead && fold(`gdone:${topic.id}`, "done", over, doneShown, !doneShown)}
+        {shown.map((slice, i) => renderPart(slice, { ...inner, tier: "done", last: i === over.length - 1 }))}
+        {doneShown && spacer(over, shown)}
+      </>
+    );
+    return (
+      <Fragment key={topic.id}>
+        <div
+          data-flip={key}
+          data-up={up}
+          data-d={d}
+          data-zone={zone}
+          data-last={last ? "" : undefined}
+          data-elbow-y="10.5"
+          data-holds={open ? undefined : hiddenIn(topic).slice(1).join(" ")}
+          className={cx("ut-u", ROW_CLASS[d], zone && d === 1 && "ut-run-row")}
+        >
+          {rails(spot.rails)}
+          {divided && <span aria-hidden className="ut-divider" />}
+          {open && <span aria-hidden className="ut-child-stem" />}
+          <TreeGroupRow part={topic} open={open} tier={tier} counts={counts.get(topic.id)!} agent={agent} freshDone={held.has(key)} onToggle={() => setTopic(topic, !open)} />
+        </div>
+        {/* under a running topic its own sheet unrolls; inside a fold it lies on that fold's, as sheets do not nest */}
+        {open && (zone ? <div data-sheet={key} data-zone={zone} className="ut-sheet">{content}</div> : content)}
+      </Fragment>
+    );
+  };
+
+  const renderRow = (part: MissionRow, spot: Spot) => part.group ? renderTopic(part, spot) : renderPart(part, spot);
+  const shownDone = doneOpen ? shownOf("", over) : [];
 
   return (
     <section ref={treeRef} data-task-team aria-label={t("cockpit.team")}>
@@ -338,50 +533,10 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
 
           {running.length + shownAgents.length > 0 ? (
             <div data-task-parts>
-              {running.map((part, i) => {
-                const m = effectiveMembers.get(part.id);
-                const hasCollabs = Boolean(m && (m.runningHelpers.length || m.waitingHelpers.length || m.doneHelpers.length));
-                const isLastRoot = !hasWait && !hasDone && shownAgents.length === 0 && i === running.length - 1;
-                return (
-                  <Fragment key={part.id}>
-                    <div
-                      data-flip={part.id}
-                      data-up="root"
-                      data-d="1"
-                      data-zone="run"
-                      data-last={isLastRoot ? "" : undefined}
-                      data-elbow-y="10.5"
-                      className="ut-u ut-part-row ut-run-row"
-                    >
-                      {i > 0 && <span aria-hidden className="ut-divider" />}
-                      {hasCollabs && <span aria-hidden className="ut-child-stem" />}
-                      <TreePartRow
-                        part={part} tier="run" now={now} agent={agent} lookup={lookup}
-                        freshDone={held.has(part.id)} hasChildBranch={hasCollabs}
-                      />
-                    </div>
-                    {hasCollabs && m && (
-                      <CollabBranchUnits
-                        ownerId={part.id}
-                        taskTitle={part.title}
-                        members={m}
-                        parentUp={part.id}
-                        depth={2}
-                        zone="run"
-                        ancestorRails={isLastRoot ? [] : ["var(--ut-x0)"]}
-                        waitOpen={isCollabWaitOpen(part.id)}
-                        doneOpen={isCollabDoneOpen(part.id)}
-                        onToggleWait={() => setWhole(`cwait:${part.id}`, !isCollabWaitOpen(part.id))}
-                        onToggleDone={() => setWhole(`cdone:${part.id}`, !isCollabDoneOpen(part.id))}
-                        agent={agent}
-                        online={online}
-                        now={now}
-                        heldDone={heldKeys}
-                      />
-                    )}
-                  </Fragment>
-                );
-              })}
+              {running.map((part, i) => renderRow(part, {
+                tier: "run", d: 1, up: "root", zone: "run", rails: [], divided: i > 0,
+                last: !hasWait && !hasDone && shownAgents.length === 0 && i === running.length - 1,
+              }))}
               {shownAgents.map(({ id, title, session, afterClose }, i) => (
                 <div key={id} data-flip={id} data-up="root" data-d="1" data-zone="run" data-last={!hasWait && !hasDone && i === shownAgents.length - 1 ? "" : undefined} data-elbow-y="10.5" className="ut-u ut-part-row ut-run-row">
                   {(running.length > 0 || i > 0) && <span aria-hidden className="ut-divider" />}
@@ -404,72 +559,15 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
               data-d="1"
               data-last={!hasDone ? "" : undefined}
               data-elbow-y="10.5"
-              data-holds={waitOpen ? undefined : waiting.map((p) => p.id).join(" ")}
+              data-holds={waitOpen ? undefined : waiting.flatMap(hiddenIn).join(" ")}
               className="ut-u mx-2"
             >
               {waitOpen && <span aria-hidden className="ut-head-stem" />}
-              <button
-                type="button"
-                data-rail-stop
-                data-branch-head="wait"
-                aria-expanded={waitOpen}
-                onClick={() => setWhole(`wait:${row.id}`, waitOpen)}
-                className="ut-branch-head"
-              >
-                <span data-head-lit aria-hidden />
-                <span data-trunk-anchor="" className="ut-node-mark"><Mark calm state="waits" /></span>
-                <span data-flip-title className="flex items-center gap-1.5">
-                  <span>{stateName("waiting")}</span>
-                  <span aria-hidden>·</span>
-                  <RollCount value={waiting.length} delay={waitOpen ? 0 : HEAD_ANSWER_DELAY_MS} />
-                </span>
-                <Chevron open={waitOpen} from="down" />
-              </button>
+              <FoldHead name="wait" state="waits" count={waiting.length} open={waitOpen} anchor onToggle={() => setWhole(`wait:${row.id}`, waitOpen)} />
             </div>
             {waitOpen && (
               <div data-sheet="wait" data-has-next={hasDone ? "" : undefined} data-task-parts className="ut-sheet mx-2">
-                {waiting.map((part, i) => {
-                  const m = effectiveMembers.get(part.id);
-                  const hasCollabs = Boolean(m && (m.runningHelpers.length || m.waitingHelpers.length || m.doneHelpers.length));
-                  const isLastWait = i === waiting.length - 1;
-                  const rails = [...(hasDone ? ["var(--ut-x0)"] : []), ...(isLastWait ? [] : ["var(--ut-x1)"])];
-                  return (
-                    <Fragment key={part.id}>
-                      <div
-                        data-flip={part.id}
-                        data-up="wait"
-                        data-d="2"
-                        data-last={isLastWait ? "" : undefined}
-                        data-elbow-y="10.5"
-                        className="ut-u ut-child-row"
-                      >
-                        {hasCollabs && <span aria-hidden className="ut-child-stem" />}
-                        <TreePartRow
-                          part={part} tier="wait" now={now} agent={agent} lookup={lookup}
-                          freshDone={held.has(part.id)} hasChildBranch={hasCollabs}
-                        />
-                      </div>
-                      {hasCollabs && m && (
-                        <CollabBranchUnits
-                          ownerId={part.id}
-                          taskTitle={part.title}
-                          members={m}
-                          parentUp={part.id}
-                          depth={3}
-                          ancestorRails={rails}
-                          waitOpen={isCollabWaitOpen(part.id)}
-                          doneOpen={isCollabDoneOpen(part.id)}
-                          onToggleWait={() => setWhole(`cwait:${part.id}`, !isCollabWaitOpen(part.id))}
-                          onToggleDone={() => setWhole(`cdone:${part.id}`, !isCollabDoneOpen(part.id))}
-                          agent={agent}
-                          online={online}
-                          now={now}
-                          heldDone={heldKeys}
-                        />
-                      )}
-                    </Fragment>
-                  );
-                })}
+                {waiting.map((part, i) => renderRow(part, { tier: "wait", d: 2, up: "wait", rails: hasDone ? [trunk(1)] : [], last: i === waiting.length - 1 }))}
               </div>
             )}
           </>
@@ -484,49 +582,17 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                 data-d="1"
                 data-last=""
                 data-elbow-y="10.5"
-                data-holds={doneOpen ? undefined : over.map((p) => p.id).join(" ")}
+                data-holds={doneOpen ? undefined : over.flatMap(hiddenIn).join(" ")}
                 className="ut-u mx-2"
               >
                 {doneOpen && <span aria-hidden className="ut-head-stem" />}
-                <button
-                  type="button"
-                  data-rail-stop
-                  data-rail-more="over"
-                  data-branch-head="done"
-                  data-tone="done"
-                  aria-expanded={doneOpen}
-                  onClick={() => setWhole(row.id, !doneOpen)}
-                  className="ut-branch-head"
-                >
-                  <span data-head-lit aria-hidden />
-                  <span data-trunk-anchor="" className="ut-node-mark"><Mark calm state="done" /></span>
-                  <span data-flip-title className="flex items-center gap-1.5">
-                    <span>{t("cockpit.finished")}</span>
-                    <span aria-hidden>·</span>
-                    <RollCount value={doneCount} delay={doneOpen ? 0 : HEAD_ANSWER_DELAY_MS} />
-                  </span>
-                  <Chevron open={doneOpen} from="down" />
-                </button>
+                <FoldHead name="done" state="done" count={doneCount} open={doneOpen} anchor more="over" onToggle={() => setWhole(row.id, !doneOpen)} />
               </div>
             )}
             {doneOpen && (
               <div data-sheet="done" data-task-over className="ut-sheet mx-2">
-                {shownDone.map((part, i) => (
-                  <div
-                    key={part.id}
-                    data-flip={part.id}
-                    data-up={hasOpen ? "done" : "root"}
-                    data-d={hasOpen ? 2 : 1}
-                    data-last={i === shownDone.length - 1 ? "" : undefined}
-                    data-elbow-y="10.5"
-                    className={cx("ut-u", hasOpen ? "ut-child-row" : "ut-part-row")}
-                  >
-                    <TreePartRow part={part} tier="done" now={now} agent={agent} lookup={lookup} freshDone={false} hasChildBranch={false} />
-                  </div>
-                ))}
-                {shownDone.length < over.length && (
-                  <div aria-hidden style={{ height: `${(over.length - shownDone.length) * DONE_ROW_ESTIMATE_PX}px` }} />
-                )}
+                {shownDone.map((part, i) => renderRow(part, { tier: "done", d: hasOpen ? 2 : 1, up: hasOpen ? "done" : "root", rails: [], last: i === shownDone.length - 1 }))}
+                {spacer(over, shownDone)}
               </div>
             )}
           </>

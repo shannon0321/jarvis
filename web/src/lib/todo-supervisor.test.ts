@@ -3,7 +3,7 @@ import type { TaskReview } from "./supervision";
 import { countedAgents, hasParts, isSupervisorAgent, memberAgents } from "./todo-members";
 import { makeSessionLookup, mostUrgentAgent, type Todo, type TodoAgent } from "./todos";
 import type { Interaction, Session } from "./types";
-import { handedIn, subtasksOf, supervisionRole, supervisorOf, turnTaking, workerSupervision } from "./todo-supervisor";
+import { handedIn, rootOf, subtasksOf, supervisionRole, supervisorOf, turnTaking, workerSupervision } from "./todo-supervisor";
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
 
@@ -196,5 +196,28 @@ describe("whose turn it is", () => {
 
   it("names who leads and who watches a task handed on in pieces", () => {
     expect(says(shared(""), [todo("p", "Piece", { part_of: "t" })])).toEqual(["work 在牵头", "lead 在督办这些子任务"]);
+  });
+});
+
+describe("a part of a topic", () => {
+  const goal = todo("goal", "Release", { agents: [agent("lead", { source: "leader" })], supervision: { supervisor: "main", state: "" } });
+  const topic = todo("polish", "Visual polish", { part_of: "goal" });
+  const slice = todo("vc1", "Contrast", { part_of: "polish", agents: [agent("w1", { source: "worker", via: "polish" })], supervision: { supervisor: "m1/lead", state: "" } });
+  const session: Session = { machine_id: "m1", session_id: "w1", title: "Contrast", cwd: "", status: "idle", state: "idle", state_since: at(28, 11), todo: { id: "vc1", title: "Contrast" } };
+
+  it("works for the goal whose supervisor Agent checks it, though its row names the topic", () => {
+    expect(rootOf(slice, [goal, topic, slice])?.id).toBe("goal");
+    expect(supervisionRole(slice, [goal, topic, slice])).toMatchObject({ kind: "worker", root: { id: "goal" } });
+    // a topic with a supervisor Agent of its own is where it works for
+    const own = { ...topic, agents: [agent("sub-lead", { source: "leader" })] };
+    expect(rootOf({ ...slice, supervision: { supervisor: "m1/sub-lead", state: "" } }, [goal, own, slice])?.id).toBe("polish");
+  });
+
+  it("waits for Main while Main holds what the goal asks, or a topic's supervisor Agent does", () => {
+    const state = (todos: Todo[]) => workerSupervision(session, todos, [], "main-chat")?.state;
+    const stopped = { ...slice, supervision: { supervisor: "m1/lead", state: "" as const } };
+    expect(state([goal, topic, stopped])).toBe("processing");
+    expect(state([{ ...goal, supervision: { ...goal.supervision!, escalation: { kind: "blocked", text: "stuck", at: at(28, 11) }, above: "main-chat" } }, topic, stopped])).toBe("main");
+    expect(state([goal, { ...topic, agents: [agent("sub", { source: "leader" })], view: { section: "working", phase: "working", reason: "persona_working", rank: 0 } }, stopped])).toBe("main");
   });
 });

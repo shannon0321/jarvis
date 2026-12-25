@@ -541,7 +541,8 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   column itself: what waits in `--ink-2`, reminders and what is over in `--ink-3`. A zone is a heading over its rows
   (`Zone`); a long one shows its first rows and one line for the others.
 - **A goal counts each part once** (`countParts`, `lib/mission.ts`): it needs the owner, is at work, waits, or is done. One that was
-  called off or taken over is no part any more. A goal has the mark of a part that asks, which leads to that part's question.
+  called off or taken over is no part any more. A part with parts of its own, a topic, is counted by theirs. A goal has the mark of a part
+  that asks, at whatever depth, which leads to that part's question.
 - A question is one skeleton whatever asks it (`NeedCard.tsx`): whose it is, the question, its evidence, the options or a
   field, then the actions as verbs. One is open at a time. A shared card gives up its own frame there: the group is it.
 - A goal is one row in the list of everything. On its own page its parts stand as the same rows: what asks or failed, what is under
@@ -936,6 +937,11 @@ tests read and a preview can serve.
   - *One node each, and a branch only to what it owns* (`TreeRows.tsx`): a subtask or an Agent is one state mark on the trunk's axis and its
     name, and flush under the name its maker's logo and what it runs on, or what holds it. The one Agent of a subtask is never a branch of it;
     only the Agents it brought in are.
+  - *A topic, a subtask with subtasks of its own, is one node that opens where it stands* (`TreeGroupRow`): a still mark (only what is at
+    work turns), its name, done of all, and a button to its own page, always there. Shut, its second line is its dots and whom they wait
+    for; open, its subtasks stand one axis further in, at work, waiting and done as in the goal, and a fold has a head only where something
+    stands over it. By itself it is open while work is under way in a small goal (two topics and eight parts at work at most), and in a
+    larger one only where it asks, failed or has the Agent in the middle; a press stands.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded; no model sums them up, and no message to an Agent is ever shown as one.

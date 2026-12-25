@@ -96,7 +96,8 @@
   "collab_waiting": "Waiting collaborators",
   "collab_done": "Completed collaborators",
   "tree_actions": "Tree actions",
-  "tree_expand_all": "Expand waiting, completed and collaborators",
-  "tree_collapse_all": "Collapse waiting, completed and collaborators",
-  "tree_no_running": "No subtasks running"
+  "tree_expand_all": "Expand all",
+  "tree_collapse_all": "Collapse all",
+  "tree_no_running": "No subtasks running",
+  "open_group": "Open group"
 }

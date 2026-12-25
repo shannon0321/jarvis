@@ -16,7 +16,7 @@ import { LiveWorkLine } from "./WorkGroup";
 export function WorkerSupervisionCard({ session }: { session: Session }) {
   const supervision = useStore((s) =>
     workerSupervision(session, s.todos, s.interactions, s.assistant?.main));
-  const ask = useMissionPart(({ needs }) => supervision && askOf(supervision.todo.id, needs));
+  const ask = useMissionPart(({ needs, tasks }) => supervision && askOf(supervision.todo.id, needs, tasks));
   if (!supervision) return null;
   const { todo, state } = supervision;
   const supervisor = parseSupervisorRef(todo.supervision?.supervisor);

@@ -18,6 +18,7 @@ import { comparePlaced, placeOf, type TodoPlace } from "./todo-place";
 import { todoStageIndex } from "./todo-stage";
 import { handedIn } from "./todo-supervisor";
 import { stateName } from "./state-labels";
+import { MAX_PART_DEPTH } from "./todo-parts";
 import { dependencyName, waitingOn } from "./task-dependencies";
 import type { TodoDependency, TodoWait } from "./todo-view-wire";
 import { closedUndone, compareSubtasks, heldDelivery, isCancelled, openAsk, todoClosedAt, type SessionLookup, type Todo } from "./todos";
@@ -86,12 +87,15 @@ const PARTS = ["needs", "running", "waiting", "done"] as const;
 type Part = typeof PARTS[number];
 
 /** A parent's subtasks. Each is counted in one part, and the total is the sum of the parts. One that was called off, or that
- *  another task took over, is no part any more: the hub's own count (`view.steps`) still has it, as closed. */
+ *  another task took over, is no part any more: the hub's own count (`view.steps`) still has it, as closed. A subtask with
+ *  subtasks of its own, a topic, is counted by theirs. */
 export interface TaskGroup extends Record<Part, number> {
   children: readonly Todo[];
   /** At work after their subtask was closed, or was given to another Agent: they stand in it, not on a row of their own. */
   agents: readonly MissionRow[];
   total: number;
+  /** An open subtask, or one under a topic, waits for an answer only the owner has; a topic may ask one of its own. */
+  asks: boolean;
 }
 
 export interface Mission {
@@ -225,15 +229,34 @@ export function rowAlone(todo: Todo, lookup: SessionLookup, now: number): Missio
   return { ...row, later: notDue(row, now) };
 }
 
-export const taskAnchorIds = (row: MissionRow) => [row.id, ...row.group?.children.map((child) => child.id) ?? []];
+/** The tasks a row stands for in the chat: itself and everything under it. */
+export function taskAnchorIds(row: MissionRow, tasks?: Mission["tasks"], depth = 0): string[] {
+  const under = depth < MAX_PART_DEPTH ? row.group?.children.flatMap((child) => {
+    const part = tasks?.get(child.id);
+    return part ? taskAnchorIds(part, tasks, depth + 1) : [child.id];
+  }) : undefined;
+  return [row.id, ...under ?? []];
+}
+
+/** It waits for an answer only the owner has, or something under it does. */
+export const waitsForOwner = ({ asking, group }: Pick<MissionRow, "asking" | "group">) => Boolean(asking || group?.asks);
 
 /** The one part a subtask is counted in, whatever else is true of it. */
 const partOf = ({ place, todo, asking, running }: MissionRow): Part | undefined =>
   place?.zone === "done" ? closedUndone(todo!) ? undefined : "done" : asking ? "needs" : running ? "running" : "waiting";
 
 function countParts(steps: readonly MissionRow[]): Omit<TaskGroup, "children" | "agents"> {
-  const parts = Object.fromEntries(PARTS.map((part) => [part, steps.filter((step) => partOf(step) === part).length])) as Record<Part, number>;
-  return { ...parts, total: PARTS.reduce((sum, part) => sum + parts[part], 0) };
+  const parts: Record<Part, number> = { needs: 0, running: 0, waiting: 0, done: 0 };
+  for (const step of steps) {
+    const part = partOf(step), { group } = step;
+    if (!part) continue;
+    if (!group) parts[part]++;
+    // a topic that closed counts all of its as done, as the manager does
+    else if (part === "done") parts.done += group.total;
+    else for (const name of PARTS) parts[name] += group[name];
+  }
+  const asks = steps.some((step) => step.place?.zone !== "done" && waitsForOwner(step));
+  return { ...parts, total: PARTS.reduce((sum, part) => sum + parts[part], 0), asks };
 }
 
 function rollUp(row: MissionRow, children: Todo[], rows: ReadonlyMap<string, MissionRow>, agents: readonly MissionRow[]): MissionRow {
@@ -300,15 +323,26 @@ export function missionOf(input: MissionInput): Mission {
     if (siblings) siblings.push(todo);
     else children.set(parent, [todo]);
   }
-  // an Agent stands where the task it had last does: a subtask's in its goal, while that is open
+  // an Agent stands where the task it had last does: a subtask's in the nearest open goal or topic over it
   const agents: MissionRow[] = [], inGoal = new Map<string, MissionRow[]>();
   for (const s of needsYou.entries.agents) {
-    const had = taskOfAgent(todos, s), goal = had?.part_of && children.has(had.part_of) ? had.part_of : "";
+    const had = taskOfAgent(todos, s);
+    let goal = had?.part_of ?? "";
+    for (let up = 1; up < MAX_PART_DEPTH && tasks.get(goal)?.place?.zone === "done"; up++) goal = byId.get(goal)?.part_of ?? "";
     const row = agentRow(s, had, input.offline);
-    if (goal && tasks.get(goal)!.place?.zone !== "done") inGoal.set(goal, [...inGoal.get(goal) ?? [], row]);
+    if (children.has(goal) && tasks.get(goal)!.place?.zone !== "done") inGoal.set(goal, [...inGoal.get(goal) ?? [], row]);
     else agents.push(row);
   }
-  for (const [id, subtasks] of children) tasks.set(id, rollUp(tasks.get(id)!, subtasks.sort(compareSubtasks), tasks, inGoal.get(id) ?? []));
+  // a topic is rolled up before the goal that holds it, which reads its counts
+  const rolled = new Set<string>();
+  const roll = (id: string) => {
+    const subtasks = children.get(id);
+    if (!subtasks || rolled.has(id)) return;
+    rolled.add(id);
+    for (const subtask of subtasks) roll(subtask.id);
+    tasks.set(id, rollUp(tasks.get(id)!, subtasks.sort(compareSubtasks), tasks, inGoal.get(id) ?? []));
+  };
+  for (const id of children.keys()) roll(id);
   const day = new Date(now).setHours(0, 0, 0, 0);
   const ordered = [...tasks.values()].sort((a, b) => comparePlaced({ todo: a.todo!, place: a.place! }, { todo: b.todo!, place: b.place! }));
   const active: MissionRow[] = [], waiting: MissionRow[] = [], reminders: MissionRow[] = [], done: MissionRow[] = [], undone: MissionRow[] = [];
@@ -324,14 +358,14 @@ export function missionOf(input: MissionInput): Mission {
     if (parent && parent !== row && (parent.place?.zone !== "done" || place.zone === "done")) continue;
     if (place.zone === "done") {
       if (todoClosedAt(todo) >= day) (closedUndone(todo) ? undone : done).push(row);
-    } else if (row.asking || row.group?.needs || row.running || place.zone === "active" || place.tier === "waits" || place.tier === "now" || row.waiting?.length || row.queued) {
+    } else if (waitsForOwner(row) || row.running || place.zone === "active" || place.tier === "waits" || place.tier === "now" || row.waiting?.length || row.queued) {
       const { state } = taskLook(row, true);
       (state === "waits" || state === "away" ? waiting : active).push(row);
     }
   }
 
   // what waits for the owner stands before the rest, where no fold hides it
-  const waits = (row: MissionRow) => Number(Boolean(row.asking || row.group?.needs));
+  const waits = (row: MissionRow) => Number(waitsForOwner(row));
   active.sort((a, b) => waits(b) - waits(a));
 
   // the soonest first; one with no date waits behind them all
@@ -359,7 +393,7 @@ export interface TaskLook { state: TaskState; word: string; why: string }
 export function taskLook(row: MissionRow, online: boolean): TaskLook {
   const is = (state: TaskState, word: string, why = ""): TaskLook => ({ state, word, why: why === word || why === row.label ? "" : why });
   const { todo, line } = row;
-  if (row.asking || row.group?.needs) return is("needs", stateName("needs_you"));
+  if (waitsForOwner(row)) return is("needs", stateName("needs_you"));
   if (row.place?.zone === "done") return is(todo && closedUndone(todo) ? "undone" : "done", closedWord(row));
   if (row.failed) return is("failed", row.label, line);
   if (row.later) return is("waits", t("cockpit.reminders"));
@@ -368,8 +402,15 @@ export function taskLook(row: MissionRow, online: boolean): TaskLook {
   return row.goesOn ? is("live", t("cockpit.zone_active"), line) : is("waits", stateName("waiting"), line);
 }
 
-/** The question a task waits with, by its key: its own, else a part's. */
-export const askOf = (id: string, needs: readonly MissionNeed[]) => (needs.find(({ todo }) => todo?.id === id) ?? needs.find(({ todo }) => todo?.part_of === id))?.key;
+/** The question a task waits with: its own, else one of a part's, or of a part of a topic's. */
+export function needAt(id: string, needs: readonly MissionNeed[], tasks?: Mission["tasks"]): MissionNeed | undefined {
+  const under = ({ todo }: MissionNeed) => {
+    for (let at = todo, up = 0; at?.part_of && up < MAX_PART_DEPTH; at = tasks?.get(at.part_of)?.todo, up++) if (at.part_of === id) return true;
+    return false;
+  };
+  return needs.find(({ todo }) => todo?.id === id) ?? needs.find(under);
+}
+export const askOf = (id: string, needs: readonly MissionNeed[], tasks?: Mission["tasks"]) => needAt(id, needs, tasks)?.key;
 
 /** How closed work ended: called off, taken over by another task, held short of live, or done. */
 export function closedWord({ todo, group }: Pick<MissionRow, "todo" | "group">): string {

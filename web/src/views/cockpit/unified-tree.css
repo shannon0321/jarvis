@@ -2,7 +2,8 @@
    solid trunk across four narrow-rail axes (x0 = 16 px -> x1 = 36 px -> x2 = 52 px -> x3 = 68 px; depth >= 4 clamped at
    x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting collapsible below, completed
    (green check) collapsible at the very bottom. Every subtask, Agent and helper is one node: its state mark on its axis,
-   its name, and on a second line flush under the name what it runs on. A branch is drawn only to what a node owns.
+   its name, and on a second line flush under the name what it runs on. A topic, a subtask with subtasks of its own, is a
+   node that opens them one axis further in. A branch is drawn only to what a node owns.
    At rest each row draws its own trunk segment in CSS; while moving, [data-moving] hides every vertical segment and
    Glide's per-parent 1 px solid .ck-trunk-line takes over with zero gap and zero doubled line. */
 
@@ -10,6 +11,7 @@
   --ut-x0: 15.5px;
   --ut-x1: 35.5px;
   --ut-x2: 51.5px;
+  --ut-x3: 67.5px;
   position: relative;
   isolation: isolate;
 }
@@ -308,6 +310,11 @@
   padding-inline: 44px 4px;
 }
 
+.ut-deep-row {
+  position: relative;
+  padding-inline: 60px 4px;
+}
+
 .ut-node {
   position: relative;
   border-radius: 10px;
@@ -441,6 +448,64 @@
   color: var(--ink-3);
 }
 
+/* A topic: the whole node opens and shuts its subtasks, its page has a button of its own at the end. */
+.ut-node[data-group-node] {
+  display: flex;
+  align-items: flex-start;
+}
+
+.ut-node[data-group-node] > .ut-node-btn {
+  flex: 1;
+  padding-inline-end: 4px;
+}
+
+.ut-node[data-group-node]:not([data-current]):hover {
+  background: var(--hover);
+}
+
+.ut-node[data-group-node]:not([data-current]):hover > .ut-node-btn {
+  background: none;
+}
+
+.ut-node[data-group-node] .ck-title {
+  font-weight: 500;
+}
+
+.ut-node-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ut-node-meta-line > .ck-parts {
+  height: 18px;
+}
+
+.ut-node-meta-line > .ck-words {
+  margin: 0;
+}
+
+.ut-node-action {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  margin: 3px 4px 0 0;
+  border-radius: 7px;
+  color: var(--ink-3);
+  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-node-action:hover {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+.ut-node-action:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
 .ut-brand-slot {
   display: inline-flex;
   width: 14px;
@@ -508,6 +573,19 @@
 
 .ut-branch-head:focus-visible {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* A topic's folds stand with its subtasks, their marks on the subtasks' axis, clear of the trunk they hang on. */
+.ut-u[data-d="2"] > .ut-branch-head {
+  width: calc(100% - 40px);
+  margin-inline-start: 40px;
+  padding-inline-start: 4px;
+}
+
+.ut-u[data-d="3"] > .ut-branch-head {
+  width: calc(100% - 56px);
+  margin-inline-start: 56px;
+  padding-inline-start: 4px;
 }
 
 /* Collab branch fold head: its mark on the helpers' axis, its words under their names. */
@@ -676,6 +754,12 @@
   .ut-task-ask {
     pointer-events: none;
   }
+  .ut-node-action {
+    margin-top: 9px;
+  }
+  .ut-node[data-two-line] > .ut-node-action {
+    margin-top: 5px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -688,6 +772,7 @@
   .ut-collab-btn,
   .ut-collab-head,
   .ut-more-btn,
+  .ut-node-action,
   .ut-tree .i-chevron {
     transition-duration: 1ms;
   }

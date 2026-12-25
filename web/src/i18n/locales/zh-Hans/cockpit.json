@@ -96,7 +96,8 @@
   "collab_waiting": "等待中协作",
   "collab_done": "已完成协作",
   "tree_actions": "树操作",
-  "tree_expand_all": "展开等待、已完成与全部协作",
-  "tree_collapse_all": "收起等待、已完成与全部协作",
-  "tree_no_running": "暂无运行中的子任务"
+  "tree_expand_all": "展开全部",
+  "tree_collapse_all": "收起全部",
+  "tree_no_running": "暂无运行中的子任务",
+  "open_group": "打开专题"
 }

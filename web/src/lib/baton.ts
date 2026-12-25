@@ -4,8 +4,9 @@ import { mainHasIt, taskLook, type Mission, type MissionRow, type TaskState } fr
 import { latestReview } from "./supervision";
 import { timeMs } from "./times";
 import { ownerAgent } from "./todo-members";
+import { MAX_PART_DEPTH } from "./todo-parts";
 import { supervisionAgentOf, supervisionRole } from "./todo-supervisor";
-import type { Todo, TodoAgent } from "./todos";
+import { closedUndone, type Todo, type TodoAgent } from "./todos";
 
 export interface Baton {
   /** Whoever does the work, whoever checks it, its owner, or somebody outside; `nobody` while it goes on by itself later. */
@@ -34,14 +35,22 @@ export function batonOf(row: MissionRow, state: TaskState, todos: readonly Todo[
 }
 
 /** What a goal's parts are at, each counted once: over, with somebody at it (whoever does the work or whoever checks it), waiting for the
- *  owner, failed, and waiting for whatever else, also those nobody is on yet. One that was called off is no part any more. */
+ *  owner, failed, and waiting for whatever else, also those nobody is on yet. One that was called off is no part any more, and a topic
+ *  is counted by its own parts. */
 export interface PartCounts { done: number; live: number; needs: number; failed: number; waits: number }
 const PART: Readonly<Partial<Record<TaskState, keyof PartCounts>>> = { done: "done", live: "live", handed: "live", needs: "needs", failed: "failed", waits: "waits", away: "waits" };
 
-export function partsOf(row: MissionRow, tasks: Mission["tasks"], online: boolean): PartCounts {
+export function partsOf(row: MissionRow, tasks: Mission["tasks"], online: boolean, depth = 0): PartCounts {
   const counts: PartCounts = { done: 0, live: 0, needs: 0, failed: 0, waits: 0 };
   for (const child of row.group?.children ?? []) {
-    const part = tasks.get(child.id), kind = part && PART[taskLook(part, online).state];
+    const part = tasks.get(child.id);
+    // a topic counts its own parts: all of them done once it closed, none once it was called off (lib/mission.ts)
+    if (part?.group && depth < MAX_PART_DEPTH) {
+      if (part.place?.zone === "done") counts.done += closedUndone(part.todo!) ? 0 : part.group.total;
+      else for (const [kind, count] of Object.entries(partsOf(part, tasks, online, depth + 1))) counts[kind as keyof PartCounts] += count;
+      continue;
+    }
+    const kind = part && PART[taskLook(part, online).state];
     if (kind) counts[kind]++;
   }
   return counts;
