@@ -110,7 +110,10 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 func TestClaudeReleaseGuardsActiveWorkAndPreservesUnexpectedCrash(t *testing.T) {
 	t.Parallel()
 	// Legacy stored records without LastStatus stay StopUnknown and never fabricate StopIdle.
-	r := NewRuntime(Config{Clock: fakeClock{}})
+	var diagnostic string
+	r := NewRuntime(Config{Clock: fakeClock{}, Logf: func(format string, args ...any) {
+		diagnostic = fmt.Sprintf(format, args...)
+	}})
 	legacy := r.restored(stored{Session: sid, Launcher: "wrapped", UpdatedAt: fakeClock{}.Now()})
 	if legacy == nil || legacy.row.Status != proto.StatusOffline || legacy.row.Capabilities.StopCause != proto.StopUnknown || legacy.row.TurnError != "" {
 		t.Fatalf("legacy record invented outcome: %+v", legacy)
@@ -122,6 +125,17 @@ func TestClaudeReleaseGuardsActiveWorkAndPreservesUnexpectedCrash(t *testing.T) 
 	r.sessions[sid] = s
 	if _, err := r.Release(sid); !errors.Is(err, harness.ErrBusy) {
 		t.Fatalf("active interaction card was released: %v", err)
+	}
+	if want := fmt.Sprintf("claude: handoff session_id=%q blocker=question_or_approval", sid); diagnostic != want {
+		t.Fatalf("handoff diagnostic = %q, want %q", diagnostic, want)
+	}
+	clear(s.worker.cards)
+	s.row.Background = []proto.BackgroundTask{{ID: "demo", Kind: proto.TaskKindShell}}
+	if _, err := r.Release(sid); !errors.Is(err, harness.ErrBusy) {
+		t.Fatalf("active background command was released: %v", err)
+	}
+	if want := fmt.Sprintf("claude: handoff session_id=%q blocker=command", sid); diagnostic != want {
+		t.Fatalf("handoff diagnostic = %q, want %q", diagnostic, want)
 	}
 
 	// Unexpected worker crash mid-turn (without Release) MUST stay offline with StopUnknown and error metadata.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -32,6 +33,33 @@ type Generation interface {
 
 // ErrBusy refuses a release while the session works: the host asks again at its turn's end.
 var ErrBusy = &rpc.Error{Code: "agent_busy", Message: "the session is at work: a turn, a command, a timer or an open question"}
+
+// SessionWorkBlocker names the observed work in a session row for handoff diagnostics.
+func SessionWorkBlocker(s *proto.Session) string {
+	switch {
+	case s.PendingInteractions > 0 || s.State == proto.StateNeedsYou:
+		return "interaction"
+	case len(s.Background) > 0:
+		switch s.Background[0].Kind {
+		case proto.TaskKindShell:
+			return "command"
+		case proto.TaskKindAgent:
+			return "subagent"
+		case proto.TaskKindMonitor:
+			return "monitor"
+		case proto.TaskKindWorkflow:
+			return "workflow"
+		}
+		return "background_work"
+	case s.Starting:
+		return "start"
+	case s.State == proto.StateWorking || s.Status == proto.StatusWorking:
+		return "turn"
+	case s.AtWork():
+		return "subagent"
+	}
+	return ""
+}
 
 // GenerationMethod reports whether method is a handover call (GenerationCall answers it).
 func GenerationMethod(method string) bool {

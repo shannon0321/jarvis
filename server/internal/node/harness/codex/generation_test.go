@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -105,5 +107,36 @@ func TestAnUnknownDeliveryMovesWithAnOldSession(t *testing.T) {
 	}
 	if !next.sessions["worker"].deliveries["message-1"].unknown {
 		t.Fatal("the next runner would send the message again")
+	}
+}
+
+func TestReleaseReportsAppServerWorkBlockers(t *testing.T) {
+	for _, tc := range []struct {
+		blocker string
+		work    func(*companionSession)
+	}{
+		{"turn", func(s *companionSession) { s.turn = "turn-demo" }},
+		{"command", func(s *companionSession) { s.processIDs["demo"] = "command-demo" }},
+		{"child_question_or_approval", func(s *companionSession) {
+			s.process.threads["child"] = &companionSession{cards: map[string]activeCard{"demo": {}}}
+		}},
+	} {
+		t.Run(tc.blocker, func(t *testing.T) {
+			var diagnostic string
+			r := NewRuntime(Config{Clock: clockFixture{}, Logf: func(format string, args ...any) {
+				diagnostic = fmt.Sprintf(format, args...)
+			}})
+			s := r.newSession(Profile{}, "")
+			s.row.SessionID = "demo"
+			r.sessions["demo"] = s
+			s.process = &companion{threads: map[string]*companionSession{"demo": s}}
+			tc.work(s)
+			if _, err := r.Release("demo"); !errors.Is(err, harness.ErrBusy) {
+				t.Fatalf("release = %v, want agent_busy", err)
+			}
+			if want := `codex: handoff session_id="demo" blocker=` + tc.blocker; diagnostic != want {
+				t.Fatalf("handoff diagnostic = %q, want %q", diagnostic, want)
+			}
+		})
 	}
 }

@@ -48,16 +48,21 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
 	}
 	s.op.Lock() // no send starts a turn meanwhile
-	defer s.op.Unlock()
 	r.mu.Lock()
 	if s.row.IsSubagent {
 		r.mu.Unlock()
+		s.op.Unlock()
 		return nil, &rpc.Error{Code: "unsupported", Message: "a spawned thread moves with its session"}
 	}
-	if !r.quietLocked(s) {
+	if blocker := r.quietBlockerLocked(s); blocker != "" {
 		r.mu.Unlock()
+		s.op.Unlock()
+		if r.cfg.Logf != nil {
+			r.cfg.Logf("%s: handoff session_id=%q blocker=%s", r.cfg.Dialect, id, blocker)
+		}
 		return nil, harness.ErrBusy
 	}
+	defer s.op.Unlock()
 	rec := s.record()
 	app := s.process
 	delete(r.sessions, id)

@@ -31,50 +31,92 @@ func (r *Runtime) idleLoop(ctx context.Context) {
 // quietLocked covers the whole app-server, including child threads with
 // independent turns, cards and commands. The caller owns r.mu.
 func (r *Runtime) quietLocked(s *companionSession) bool {
+	return r.quietBlockerLocked(s) == ""
+}
+
+func (r *Runtime) quietBlockerLocked(s *companionSession) string {
 	id, now := s.row.SessionID, r.cfg.Clock.Now()
-	if r.sessions[id] != s || r.starts[id] != nil || r.starts[s.row.SourceThreadID] != nil || s.busy(now) {
-		return false
+	switch {
+	case r.sessions[id] != s:
+		return "session_replaced"
+	case r.starts[id] != nil || r.starts[s.row.SourceThreadID] != nil:
+		return "start"
+	}
+	if blocker := s.workBlocker(now); blocker != "" {
+		return blocker
 	}
 	if p := s.process; p != nil {
 		if p.receiving.Load() != 0 {
-			return false
+			return "native_event"
 		}
 		if p.wire != nil {
 			p.wire.mu.Lock()
 			pending := len(p.wire.pending) > 0
 			p.wire.mu.Unlock()
 			if pending {
-				return false
+				return "native_request"
 			}
 		}
 		for _, child := range p.threads {
-			if child != s && child.busy(now) {
-				return false
+			if child == s {
+				continue
+			}
+			if blocker := child.workBlocker(now); blocker != "" {
+				return "child_" + blocker
 			}
 		}
 	}
-	return true
+	return ""
 }
 
 func (s *companionSession) busy(now time.Time) bool {
-	row := s.row
-	if s.turn != "" || s.recovery != nil || s.rebuildingThread || s.inputRPC != nil || s.pendingInput != "" || s.interruption != nil ||
-		len(s.cards) != 0 || len(s.processIDs) != 0 || row.AtWork() || row.Status == proto.StatusBlocked || row.BackgroundWorking ||
-		len(row.Queued) > 0 || row.Loop != nil || len(row.Ports) > 0 || row.Compaction != nil && row.Compaction.State == proto.CompactionRunning ||
-		row.Status != proto.StatusOffline && row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.Open || row.Goal != nil && row.Goal.Status == "active" {
-		return true
+	return s.workBlocker(now) != ""
+}
+
+func (s *companionSession) workBlocker(now time.Time) string {
+	row := &s.row
+	switch {
+	case len(s.cards) != 0:
+		return "question_or_approval"
+	case len(s.processIDs) != 0:
+		return "command"
+	case s.interruption != nil:
+		return "interrupt"
+	case s.recovery != nil || s.rebuildingThread:
+		return "recovery"
+	case s.inputRPC != nil || s.pendingInput != "" || len(row.Queued) > 0:
+		return "pending_input"
+	case row.Loop != nil:
+		return "loop"
+	case len(row.Ports) > 0:
+		return "port"
+	case row.Compaction != nil && row.Compaction.State == proto.CompactionRunning:
+		return "compaction"
+	case s.turn != "" || row.Status != proto.StatusOffline && row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.Open:
+		return "turn"
+	case row.Goal != nil && row.Goal.Status == "active":
+		return "goal"
+	}
+	if blocker := harness.SessionWorkBlocker(row); blocker != "" {
+		return blocker
+	}
+	switch {
+	case row.Status == proto.StatusBlocked:
+		return "blocked"
+	case row.BackgroundWorking:
+		return "background_work"
 	}
 	for _, w := range row.Workflows {
 		if w.Running {
-			return true
+			return "workflow"
 		}
 	}
 	for _, d := range s.deliveries {
 		if d.unknown && s.process != nil && now.Before(d.until) {
-			return true
+			return "uncertain_input"
 		}
 	}
-	return false
+	return ""
 }
 
 // lastStatus keeps the last foreground observation across a release or restart.

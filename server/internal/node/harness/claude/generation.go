@@ -50,26 +50,44 @@ func (r *Runtime) Drain(on bool) {
 // quiet reports whether s holds no active turn, interaction, queued input or background work, nor an input its process
 // may still be taking; s.mu is held.
 func (s *session) quiet(now time.Time) bool {
-	if s.interruption != nil {
-		return false
+	return s.quietBlocker(now) == ""
+}
+
+func (s *session) quietBlocker(now time.Time) string {
+	switch {
+	case s.interruption != nil:
+		return "interrupt"
+	case s.worker != nil && len(s.worker.cards) != 0:
+		return "question_or_approval"
+	case s.turn != "" || s.row.Status == proto.StatusWorking:
+		return "turn"
+	case s.row.Status == proto.StatusBlocked:
+		return "blocked"
+	case len(s.order) != 0 || len(s.row.Queued) != 0:
+		return "queued_input"
 	}
 	if s.worker == nil {
 		// Without a live worker process, background tasks, subagents, compaction and uncertain writes cannot be running.
-		return s.turn == "" && s.row.Status != proto.StatusWorking && s.row.Status != proto.StatusBlocked && len(s.order) == 0 && len(s.row.Queued) == 0
+		return ""
 	}
-	if s.turn != "" || s.row.Status == proto.StatusWorking || s.row.Status == proto.StatusBlocked ||
-		s.row.AtWork() || len(s.row.Background) != 0 || s.row.BackgroundWorking || len(s.row.Queued) != 0 || len(s.order) != 0 ||
-		s.row.PendingInteractions > 0 || len(s.worker.cards) != 0 ||
-		s.row.Compaction != nil && s.row.Compaction.State == proto.CompactionRunning ||
-		s.row.Status != proto.StatusOffline && s.row.Facets != nil && s.row.Facets.Turn != nil && s.row.Facets.Turn.Open {
-		return false
+	switch {
+	case s.row.Compaction != nil && s.row.Compaction.State == proto.CompactionRunning:
+		return "compaction"
+	case s.row.Status != proto.StatusOffline && s.row.Facets != nil && s.row.Facets.Turn != nil && s.row.Facets.Turn.Open:
+		return "turn"
+	}
+	if blocker := harness.SessionWorkBlocker(&s.row); blocker != "" {
+		return blocker
+	}
+	if s.row.BackgroundWorking {
+		return "background_work"
 	}
 	for _, in := range s.sent {
 		if in.uncertain != nil && now.Sub(in.uncertainAt) < uncertainFor {
-			return false
+			return "uncertain_input"
 		}
 	}
-	return true
+	return ""
 }
 
 // Release stops the session's worker once it works no more, and gives its record.
@@ -81,13 +99,15 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 		return nil, refuse("not_found")
 	}
 	s.op.Lock() // no send starts a turn meanwhile
-	defer s.op.Unlock()
 	s.mu.Lock()
 	now := r.cfg.Clock.Now()
-	if !s.quiet(now) {
+	if blocker := s.quietBlocker(now); blocker != "" {
 		s.mu.Unlock()
+		s.op.Unlock()
+		r.cfg.Logf("claude: handoff session_id=%q blocker=%s", id, blocker)
 		return nil, harness.ErrBusy
 	}
+	defer s.op.Unlock()
 	if s.worker == nil {
 		harness.EndWork(&s.row, now.UTC())
 	}
