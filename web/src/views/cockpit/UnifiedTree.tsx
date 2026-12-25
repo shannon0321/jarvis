@@ -40,6 +40,8 @@ import "./unified-tree.css";
 
 const DONE_FIRST_BATCH = 16;
 const DONE_ROW_ESTIMATE_PX = 32;
+/** At or past the foot of a shut topic's two lines: 56 px high under a finger, 52 with a mouse (unified-tree.css). */
+const SHUT_TOPIC_PX = 56;
 
 /** Keeps running/held helpers in their exact prior slot order across `released_at` and the 700 ms DrawnTick hold. */
 function keepSlotOrder(
@@ -287,10 +289,12 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   // only one that asks or has failed, and the one with the Agent that has the middle of the page. A press stands.
   const all = partsOf(row, rows, online);
   const small = topics.filter((topic) => topic.place?.zone !== "done").length <= 2 && all.live + all.needs + all.failed <= 8;
+  // A topic has that Agent while it is on one of its parts, unless that part is over and its tick seen; on a row of its
+  // own beside them; or a finished helper in a fold the owner opened there. One that a part let go of opens nothing.
   const focus = agent && `${agent.mid}/${agent.sid}`;
-  const hasFocus = (topic: MissionRow) => Boolean(focus) && (
-    [topic, ...slicesOf(topic)].some((part) => part.todo?.agents?.some((a) => !a.dismissed_at && agentKey(a) === focus))
-    || topic.group!.agents.some(({ session }) => session && `${session.mid}/${session.sid}` === focus));
+  const hasFocus = (topic: MissionRow) => [topic, ...slicesOf(topic), ...topic.group!.agents].some((part) =>
+    (part.place?.zone !== "done" || held.has(flipKey(part))) && isOn(part, agent)
+    || whole.includes(`cdone:${part.id}`) && effectiveMembers.get(part.id)?.doneHelpers.some((h) => h.key === focus));
   const isOpen = (topic: MissionRow) => whole.includes(`grp-open:${topic.id}`) || !whole.includes(`grp-shut:${topic.id}`)
     && (waitsForOwner(topic) || failedIn(topic) || hasFocus(topic) || small && tiers.get(topic.id) === "run");
   const setTopic = (topic: MissionRow, open: boolean) => {
@@ -505,6 +509,9 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           data-zone={zone}
           data-last={last ? "" : undefined}
           data-elbow-y="10.5"
+          // Shutting, a running topic's sheet rolls up to the foot of this unit, so its trunk goes out there too: ending
+          // under the mark, it would be left hanging beside the second line until the move is over.
+          data-trunk-start={!open && zone ? SHUT_TOPIC_PX : undefined}
           data-holds={open ? undefined : hiddenIn(topic).slice(1).join(" ")}
           className={cx("ut-u", ROW_CLASS[d], zone && d === 1 && "ut-run-row")}
         >

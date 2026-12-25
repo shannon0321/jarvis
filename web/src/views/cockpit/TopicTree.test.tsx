@@ -210,6 +210,97 @@ describe("a topic in a goal", () => {
     expect(waitFold().getAttribute("aria-expanded")).toBe("false");
   });
 
+  // a large tree, three topics at work; under "c" a part with an Agent on it, one it let go of and a helper that is through,
+  // a part that is over, and one more at work
+  const left = { released_at: at };
+  const crowd = () => {
+    const topics = ["a", "b", "c"].map((id) => task(id, { part_of: "swarm" }));
+    const on = task("c-on", { part_of: "c", agents: [link("c-on"), link("c-left", left), link("c-probe", { source: "spawned", via: "mac/c-on", ...left })] });
+    const over = task("c-over", { part_of: "c", agents: [link("c-over", left)], ...completed });
+    const busy = [...slices("a", 2), ...slices("b", 2), ...slices("c", 1)];
+    return { todos: [goal, ...topics, ...busy, on, over], sessions: [...working(busy), session("c-on", "idle"), session("c-left", "idle"), session("c-over", "idle"), session("c-probe", "idle")] };
+  };
+
+  it.each<[string, string, boolean]>([
+    ["on a part of it", "c-on", true],
+    ["let go of by a part of it", "c-left", false],
+    ["of a part that is over", "c-over", false],
+    ["a finished helper in a fold nobody opened", "c-probe", false],
+  ])("opens a topic of a large tree for the Agent in the middle only while the topic has it: %s", async (_, agent, opens) => {
+    const { todos, sessions } = crowd();
+    await open(todos, sessions, [], agent);
+    expect(opened("c")).toBe(opens);
+  });
+
+  it("keeps a topic open for the finished helper pressed in a fold the owner opened there", async () => {
+    const { todos, sessions } = crowd();
+    await open(todos, sessions, [], "c-on");
+    await click(q('[data-toggle-collab="cdone:c-on"]'));
+    await open(todos, sessions, [], "c-probe");
+    expect([opened("c"), q('[data-agent-row="mac/c-probe"]') !== null]).toEqual([true, true]);
+  });
+
+  it("keeps a topic open through the tick of its Agent's part, and shuts it once that is seen", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 320, 20));
+    const { todos, sessions } = crowd();
+    await open(todos, sessions, [], "c-on");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const part = todos.find((todo) => todo.id === "c-on")!;
+    await act(async () => { putTodo({ ...part, updated_at: new Date(Date.now() + 1).toISOString(), ...completed, agents: [link("c-on", left)] }); });
+    expect([opened("c"), row("c-on")?.closest(".ut-u")?.querySelector("[data-drawn]") != null]).toEqual([true, true]);
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(opened("c")).toBe(false);
+  });
+
+  describe("shut", () => {
+    let trunks: Map<string, Keyframe[]>;
+    beforeEach(() => {
+      trunks = new Map();
+      Element.prototype.animate = function (this: HTMLElement, frames) {
+        if (this.dataset.line) trunks.set(this.dataset.line, frames as Keyframe[]);
+        return { finished: new Promise(() => {}), cancel() {} } as unknown as Animation;
+      };
+      // jsdom lays nothing out: the tree's units stacked as they stand, a topic higher once it is shut, and its mark in it
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const units = [...host.querySelectorAll<HTMLElement>("[data-flip]")].filter((el) => !el.closest("[data-plates]"));
+        const shut = (unit: Element) => unit.querySelector(":scope > [data-group-node][data-two-line]") !== null;
+        const height = (unit: Element) => shut(unit) ? 56 : 44;
+        const top = (el: Element) => units.filter((u) => !u.contains(el) && el.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_PRECEDING).reduce((sum, u) => sum + height(u), 0);
+        if (this.matches("[data-flip]")) return new DOMRect(0, top(this), 360, height(this));
+        if (this.matches("[data-sheet]")) return new DOMRect(0, top(this), 360, units.filter((u) => this.contains(u)).reduce((sum, u) => sum + height(u), 0));
+        const unit = this.closest("[data-flip]");
+        if (unit && this.matches(".ut-node-mark")) return new DOMRect(36, top(unit) + (shut(unit) ? 8 : 12), 16, 22);
+        return new DOMRect(0, 0, 360, 4000);
+      });
+    });
+    afterEach(() => { delete (Element.prototype as Partial<Element>).animate; });
+
+    const markFoot = (id: string) => node(id).querySelector(".ut-node-mark")!.getBoundingClientRect().bottom;
+    /** Where the moving trunk under topic `id` is drawn from and to, on the first frame or the last. */
+    const trunk = (id: string, frame: 0 | -1) => {
+      const [, y, scale] = /translateY\((-?[\d.]+)px\) scaleY\(([\d.]+)\)/.exec(String(trunks.get(`grp:${id}`)!.at(frame)!.transform))!;
+      return [Number(y), Number(y) + 100 * Number(scale)];
+    };
+
+    it("leaves none of its trunk beside its second line when its sheet has rolled up", async () => {
+      await open(small, smallSessions);
+      const foot = markFoot("polish");
+      await click(toggle("polish"));
+      expect(trunk("polish", 0)[0]).toBeCloseTo(foot, 1);
+      const [from, to] = trunk("polish", -1);
+      expect(to - from).toBe(0);
+    });
+
+    it("draws the trunk of a topic in a fold back to the foot of its mark", async () => {
+      const { todos, sessions } = large();
+      await open(todos, sessions);
+      await click(waitFold());
+      await click(toggle("c"));
+      await click(toggle("c"));
+      expect(trunk("c", -1)).toEqual([markFoot("c"), markFoot("c")]);
+    });
+  });
+
   it("holds a part that finishes in place with its tick before it goes to the finished ones", async () => {
     // on screen, as far as the hold can tell
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 320, 20));

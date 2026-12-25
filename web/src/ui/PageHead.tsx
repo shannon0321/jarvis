@@ -38,7 +38,8 @@ export function BackButton({ to, onBack }: { to?: string; onBack?: () => void })
 
 export function HomeButton() {
   const home = usePhonePage()?.phone?.home;
-  return home ? <IconButton icon="main" nav label={t("cockpit.back_to_task", { title: t("sidebar.main_chat") })} onClick={home} className="-mr-2 size-11!" /> : null;
+  // 44 px in a bar of 48 that its column clips: the ring goes inside, as the way back's does
+  return home ? <IconButton icon="main" nav label={t("cockpit.back_to_task", { title: t("sidebar.main_chat") })} onClick={home} className="-mr-2 size-11! focus-ring-inset" /> : null;
 }
 
 /** The bar alone, for a page that is not there yet, did not come or has no name. */

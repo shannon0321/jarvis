@@ -406,7 +406,8 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
         className="ut-node-btn ut-node-btn-stack"
       >
         <span className="ut-node-head">
-          <span data-trunk-anchor={open ? "" : undefined} role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
+          {/* shut too: what closes up in a fold draws back to the foot of this mark */}
+          <span data-trunk-anchor="" role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
             {freshDone ? <span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span> : <Mark state={drawn} calm />}
           </span>
           <span id={titled} data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
