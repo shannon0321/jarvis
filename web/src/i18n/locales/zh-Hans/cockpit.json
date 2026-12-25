@@ -60,6 +60,7 @@
   "turn_handed_in": "已交付",
   "turn_goes_on": "还在工作",
   "agent_goes_on": "任务已结束，Agent 还在工作",
+  "agent_after_close": "结单续跑",
   "turn_awaits_owner": "等你决定",
   "waits_for": "等",
   "turn_watches": "在督办这些子任务",

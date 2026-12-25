@@ -73,6 +73,8 @@ export interface MissionRow {
   later?: boolean;
   /** The computer its Agents work on, by name, while that is offline. */
   away?: string;
+  /** An Agent whose last task is closed, at work again. */
+  afterClose?: boolean;
   /** When its Agents last did something, ms (0: unknown). Only real activity moves it: a rename or a pin does not. */
   movedAt: number;
   /** The computers it runs on. */
@@ -252,10 +254,10 @@ function rollUp(row: MissionRow, children: Todo[], rows: ReadonlyMap<string, Mis
 
 /** An Agent at work that no open task has. `had`: the one it had last. */
 function agentRow(s: Session, had: Todo | undefined, offline: MissionInput["offline"]): MissionRow {
-  const away = offline?.get(s.machine_id);
+  const away = offline?.get(s.machine_id), afterClose = Boolean(had?.done_at);
   return {
-    id: `agent:${s.machine_id}/${s.session_id}`, title: sessionTitle(s), label: "", away, running: true, goesOn: true,
-    session: { mid: s.machine_id, sid: s.session_id }, line: awayLine(away) || (had?.done_at ? t("cockpit.agent_goes_on") : ""),
+    id: `agent:${s.machine_id}/${s.session_id}`, title: sessionTitle(s), label: "", away, afterClose, running: true, goesOn: true,
+    session: { mid: s.machine_id, sid: s.session_id }, line: awayLine(away) || (afterClose ? t("cockpit.agent_goes_on") : ""),
     movedAt: sessionMoved(s), machines: [s.machine_id],
   };
 }

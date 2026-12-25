@@ -526,7 +526,7 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   else Main (`goalCheck`, `lib/task-tree.ts`); nothing where nobody checks a part.
 - **Only tasks stand in this column, and only they are counted** (the owner, 2026-12-25). An Agent that no open task has, one started by hand
   or from a chat app, is the left column's alone, open or folded (`Mission.agents`). One that goes on after its subtask was closed stands in
-  its goal, with its maker's logo, the arc, its name and what it runs on (or that its task closed).
+  its goal as one node like the others (4.8): the arc, its name, and under it what it runs on and that it goes on after close.
 - **A row opens what it names.** For a mouse the branch is a target of its own and goes to whoever has the task, the Agent or the place in Main,
   and the mark of one that asks goes to its question. A finger has the one target. Nothing beside a row says once more that it opens: no arrow,
   no "Details", no menu with one entry.
@@ -922,14 +922,17 @@ tests read and a preview can serve.
   time it closed there. What it must meet stands open while the task is under way and has no parts. Of a finished one what came out of it stands
   first, how it went out, its pull request and the files its checks name, and what it had to meet is one line, "checked 3/3": once Main
   says no more than one sentence of finished work, this page is where its proof is. A fold stays as it was left (`DetailFold`).
-- **A task's Agents are one tree** (`TaskTeam.tsx`, `taskTeam`): whoever checks the task, whoever does the work, and under each the Agents it brought
+- **A task's Agents are one tree** (`UnifiedTree.tsx`, `taskTeam`): whoever checks the task, whoever does the work, and under each the Agents it brought
   in; those that left fold behind their number.
+  - *One node each, and a branch only to what it owns* (`TreeRows.tsx`): a subtask or an Agent is one state mark on the trunk's axis and its
+    name, and flush under the name its maker's logo and what it runs on, or what holds it. The one Agent of a subtask is never a branch of it;
+    only the Agents it brought in are.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded; no model sums them up, and no message to an Agent is ever shown as one.
   - *A goal has that line while anybody checks a part of it*: the latest verdict on a part, with the part's name, until something is concluded
     of the whole; under it who checks its parts (a supervisor Agent on the goal, else Main) and how many are open under them.
-  - *Who does the work is what it runs on* (`lib/agent-runs.ts`): computer · directory · model · thinking effort, after its maker's logo and its mark, in
+  - *Who does the work is what it runs on* (`lib/agent-runs.ts`): computer · directory · model · thinking effort, after its mark and its maker's logo, in
     the words of the row under its message box. The owner asked for exactly this on 2026-12-25, in place of its role and "at work". Its name is in its
     tip. Too narrow, the directory gives way first, then the computer.
   - *A helper goes by its name*, and under that by what it runs on that the one above it does not. A second line is there only for news: that it

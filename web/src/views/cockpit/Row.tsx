@@ -13,15 +13,11 @@ export { Mark, type MarkState } from "../../ui/WorkMark";
 
 /** The row opens what it names. With a mouse the branch under it is a target of its own and goes to whoever has the task, and so does the
  *  mark of one that asks, to its question (`onAsk`); a finger has the one target. */
-export function Row({ mark, lead, title, tip, more, end, branch, lit: held, onOpen, onAsk, ids, task, agent, current, warn, faint }: {
+export function Row({ mark, title, tip, end, branch, lit: held, onOpen, onAsk, ids, task, current, warn, faint }: {
   mark: ReactNode;
-  /** What stands before the name, for somebody: how they are. */
-  lead?: ReactNode;
   title: string;
   /** What its name does not say, for whoever points at it. */
   tip?: string;
-  /** What stands beside the name, in the ink of an end. */
-  more?: string;
   end?: ReactNode;
   branch?: ReactNode;
   /** Somebody is at it: the branch leads to work. */
@@ -31,8 +27,6 @@ export function Row({ mark, lead, title, tip, more, end, branch, lit: held, onOp
   /** The tasks it stands for: pointing at it lights them in the chat. */
   ids?: readonly string[];
   task?: string;
-  /** The Agent it is, by its key. */
-  agent?: string;
   /** What the middle of the page shows is this. */
   current?: boolean;
   /** The end asks for attention. */
@@ -43,9 +37,9 @@ export function Row({ mark, lead, title, tip, more, end, branch, lit: held, onOp
   const lit = useIsLit(ids);
   return (
     <div className="ck-row" data-held={branch ? held ? "lit" : "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
-      <button type="button" data-rail-stop data-rail-task={task} data-agent-row={agent} aria-current={current || undefined} title={[title, more, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open">
+      <button type="button" data-rail-stop data-rail-task={task} aria-current={current || undefined} title={[title, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open">
         {mark}
-        <span data-flip-title className="ck-title">{lead}{title}{more && <span className="ck-more">{more}</span>}</span>
+        <span data-flip-title className="ck-title">{title}</span>
         <span className={cx("ck-end", warn && "text-attention")}>{end}</span>
       </button>
       {onAsk && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={onAsk} className="ck-ask" />}

@@ -60,6 +60,7 @@
   "turn_handed_in": "has handed it in",
   "turn_goes_on": "is still at work",
   "agent_goes_on": "Task closed, its Agent is still at work",
+  "agent_after_close": "After close",
   "turn_awaits_owner": "waits for your decision",
   "waits_for": "Waits for",
   "turn_watches": "watches over these subtasks",

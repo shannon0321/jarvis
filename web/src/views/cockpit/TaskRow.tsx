@@ -2,18 +2,13 @@
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
-import { ownTitle } from "../../lib/agent-title";
 import { agentKey } from "../../lib/agent-role";
-import { runsOn } from "../../lib/agent-runs";
 import { batonOf, partsOf } from "../../lib/baton";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { goalCheck } from "../../lib/goal-check";
-import { openAgentBeside, openTask } from "../../lib/handoff";
+import { openTask } from "../../lib/handoff";
 import { closedWord, taskAnchorIds, type MissionRow, type TaskLook } from "../../lib/mission";
 import { prLink } from "../../lib/pr-link";
-import { useModelLists } from "../../lib/session-models";
-import { stateName } from "../../lib/state-labels";
-import { useStore } from "../../lib/store";
 import { dependencyName } from "../../lib/task-dependencies";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoDependency } from "../../lib/todo-view-wire";
@@ -22,7 +17,7 @@ import { waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { Icon } from "../../ui/icons";
 import { BatonLine, PartsStrip, partWords } from "./BatonLine";
-import { useLookOf, useMission, useMissionPart } from "./mission-context";
+import { useLookOf, useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
 import { revealNeed } from "./reveal-need";
@@ -63,20 +58,6 @@ function GoalChecker({ todo, todos }: { todo: MissionRow["todo"]; todos: ReturnT
       {!lead ? <Icon name="main" size={14} /> : session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={lead.agent} size={14} decorative />}
     </span>
   );
-}
-
-/** An Agent at work that no open task has: somebody, by its maker's logo and the mark of one at work, as in the left column. `name`: what it
- *  is called there. */
-export function AgentRow({ mid, sid, name, step, agent }: { mid: string; sid: string; name: string; step?: string; agent?: AgentRef }) {
-  const current = agent?.mid === mid && agent.sid === sid, session = useTodoLookup()(mid, sid), online = useMissionPart((mission) => mission.online);
-  const machine = useStore((s) => s.machines.find((m) => m.id === mid)), away = machine?.online === false;
-  useModelLists();
-  const own = session ? runsOn({ cwd: session.cwd }, session, machine?.name ?? "") : [];
-  const runs = own.slice(1).filter(Boolean).join(" · ") || own[0] || "";
-  // the conversation in the middle shows itself whether it moves
-  return <Row agent={`${mid}/${sid}`} title={ownTitle(name)} more={step || runs || undefined} current={current} onOpen={() => openAgentBeside(mid, sid)}
-    mark={<span className="ck-mark-cell">{session ? <SessionMark s={session} size={14} decorative /> : <AgentMark size={14} decorative />}</span>}
-    lead={<span role="img" aria-label={stateName(away ? "offline" : "working")} className="ck-how"><Mark inline state={away ? "away" : "live"} calm={current || !online} /></span>} />;
 }
 
 /** What a task waits on before it can start, in one line: each leads there. One that was called off holds it for good. */

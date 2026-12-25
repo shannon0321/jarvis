@@ -24,7 +24,7 @@ import type { Interaction, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
 import { MissionProvider } from "./mission-context";
 import { TaskPage } from "./TaskBrief";
-import { AgentRow } from "./TaskRow";
+import { TreeRewokenAgentRow } from "./TreeRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,7 +55,7 @@ const people = () => [...host.querySelectorAll<HTMLElement>("[data-task-people] 
 /** The line of whoever checks the task. */
 const checks = () => q<HTMLButtonElement>("[data-supervisor]");
 /** What turns on the page, by the Agent it is on. */
-const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-agent-row], [data-supervisor]"); return row?.dataset.agentRow ?? row?.dataset.supervisor ?? ""; });
+const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-agent-row], [data-worker-agent], [data-supervisor]"); return row?.dataset.agentRow ?? row?.dataset.workerAgent ?? row?.dataset.supervisor ?? ""; });
 const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
 const fold = (testId: string) => q<HTMLButtonElement>(`[data-testid=${testId}] [data-detail-fold]`);
 
@@ -286,8 +286,10 @@ describe("a goal", () => {
     const oldSession = session("old", "working", { cwd: "/home/u/code/persona", model: "claude-sonnet-5-6", effort: "high", activity: "在调用 a2a_send" });
     await open([goal, handed], [oldSession, session("work", "working")]);
     const agentLine = () => q('[data-task-parts] [data-agent-row="mac/old"]')!;
-    expect(agentLine().querySelector(".ck-more")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
+    expect(agentLine().querySelector(".ck-words")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
     expect(agentLine().textContent).not.toContain("a2a_send");
+    // let go of a part that is still open: nothing says that its task closed
+    expect(agentLine().querySelector("[data-after-close]")).toBeNull();
 
     // mission row built from an earlier activity snapshot, while lookup already holds a newer activity
     const earlier = { ...oldSession, activity: "在调用 a2a_send" };
@@ -302,10 +304,10 @@ describe("a goal", () => {
     }).tasks.get("p")!.group!.agents;
     expect(rowFromMission.line).toBe("");
     load([goal, handed], [newer, session("work", "working")]);
-    await act(async () => root.render(<MissionProvider><AgentRow {...rowFromMission.session!} name={rowFromMission.title} step={rowFromMission.line} /></MissionProvider>));
+    await act(async () => root.render(<MissionProvider><TreeRewokenAgentRow {...rowFromMission.session!} name={rowFromMission.title} afterClose={rowFromMission.afterClose} /></MissionProvider>));
     await settle();
     const standalone = q('[data-agent-row="mac/old"]')!;
-    expect(standalone.querySelector(".ck-more")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
+    expect(standalone.querySelector(".ck-words")!.textContent).toBe(`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_high")}`);
     expect(standalone.textContent).not.toContain("a2a_send");
     expect(standalone.textContent).not.toContain("read_file");
   });
@@ -357,6 +359,38 @@ describe("a goal", () => {
     await act(async () => { upsertSession(session("early", "working", { updated_at: new Date(Date.now() + 1).toISOString(), activity: "Last words" })); });
     await settle();
     expect(parts()).toEqual(["busy", "mac/early", "next"]);
+  });
+
+  it("draws a part with one Agent as one node with one light and no branch of its own, what it runs on under its name", async () => {
+    await open([goal, busy], sessions);
+    const node = row("busy")!.closest<HTMLElement>(".ut-node")!;
+    expect([node.querySelectorAll("[data-spinner]").length, row("busy")!.querySelectorAll("[data-spinner]").length]).toEqual([1, 1]);
+    expect(node.querySelector(".ut-node-meta [data-agent-mark]")).not.toBeNull();
+    expect(node.closest(".ut-u")!.querySelector(".ut-child-stem")).toBeNull();
+    expect(host.querySelector('[data-task-parts] [data-up="busy"]')).toBeNull();
+  });
+
+  it("branches only to what a part owns, and leaves its mark still while only a helper is at work", async () => {
+    const helped = task("helped", { part_of: "p", agents: [link("lone"), link("helper", { source: "spawned", via: "mac/lone", title: "verify: telemetry" })] });
+    await open([goal, helped], [session("lone", "idle"), session("helper", "working", { title: "verify: telemetry" }), session("lead", "idle")]);
+    expect([mark(row("helped")), row("helped")!.querySelector("[data-spinner]")]).toEqual(["live", null]);
+    expect(turning()).toEqual(["mac/helper"]);
+    expect(row("helped")!.closest(".ut-u")!.querySelector(".ut-child-stem")).not.toBeNull();
+    expect(q('[data-agent-row="mac/helper"]')!.closest(".ut-u")!.getAttribute("data-d")).toBe("2");
+  });
+
+  it("draws an Agent woken after its part closed as a node like the others, with what it runs on and that it goes on after close", async () => {
+    const closed = { ...past, id: "closed", title: "Task closed", agents: [link("early", { released_at: at })] } as Todo;
+    await open([goal, closed, busy], [...sessions.filter((s) => s.session_id !== "early"), session("early", "working", { title: "Audit watch", cwd: "/home/u/code/persona", model: "claude-sonnet-5-6", effort: "max", activity: "在调用 a2a_send" })]);
+    const woken = q('[data-task-parts] [data-agent-row="mac/early"]')!;
+    const node = woken.closest<HTMLElement>(".ut-node")!;
+    expect([node.hasAttribute("data-two-line"), host.querySelector("[data-task-parts] .ck-row")]).toEqual([true, null]);
+    expect(woken.querySelector("[data-flip-title]")!.textContent).toBe("Audit watch");
+    expect([woken.querySelector(".ck-words")!.textContent, woken.querySelector("[data-after-close]")!.textContent]).toEqual([`persona · Sonnet 5.6 · ${t("lib-session-actions.effort_max")}`, ` · ${t("cockpit.agent_after_close")}`]);
+    expect([woken.querySelector("[data-agent-mark]") !== null, woken.textContent!.includes("a2a_send"), woken.title.split("\n").includes(t("cockpit.agent_goes_on"))]).toEqual([true, false, true]);
+    expect(node.querySelectorAll("[data-spinner]")).toHaveLength(1);
+    await click(woken);
+    expect(location.pathname).toBe("/s/mac/early");
   });
 
   it("a part that finishes meanwhile goes to the others that are over, and once all are they are simply there", async () => {

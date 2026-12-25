@@ -121,6 +121,24 @@ describe("the tree", () => {
     expect(rows("task-ended").map((el) => [text(el, "agent-name"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), clock(at(20))], ["First walk", clock(at(40))]]);
   });
 
+  it("ends a trunk only at a parent's last child: helpers hung on the root after two workers, the closed workers' fold, the way back", async () => {
+    const last = () => [...host.querySelectorAll<HTMLElement>("[data-task-team] .ut-u[data-up][data-last]")].map((el) => el.dataset.flip);
+    const ended = () => click(q("[data-team-ended]:not([data-toggle-collab])"));
+    await open(task({ agents: [agent("a"), agent("b"), helper("h", 10, { via: "box/a" })] }), [session("a"), session("b"), session("h")]);
+    expect(last()).toEqual(["collab:t:box/h"]);
+    await open(task({ agents: [agent("work"), agent("old", { released_at: at(5) })] }), [session("work")]);
+    await ended();
+    expect(last()).toEqual(["ended:t", "worker:box/old"]);
+    await ended();
+    // the supervising task's link comes after everything, and the trunk runs on to it past the open fold
+    const boss = task({ id: "boss", agents: [agent("boss", { source: "leader" })] });
+    await open(task({ agents: [agent("a"), agent("b"), helper("h", 10, { via: "box/a" }), agent("old", { released_at: at(5) })], supervision: { supervisor: "box/boss", done_when: ["x"] } }),
+      [session("a"), session("b"), session("h")], [boss]);
+    expect(last()).toEqual(["sup-root:boss"]);
+    await ended();
+    expect([last(), q("[data-task-ended]")!.hasAttribute("data-has-next")]).toEqual([["worker:box/old", "sup-root:boss"], true]);
+  });
+
   it("says when it handed in, that it is out of reach, and why one did not start", async () => {
     const [handed, reach] = [t("cockpit.turn_handed_in"), stateName("offline")];
     await open(task({ supervision: { supervisor: "main", state: "pending_review", pending_since: at(7) } }), [session("work", { state: "idle", status: "idle" })]);

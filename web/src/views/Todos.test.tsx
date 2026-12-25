@@ -773,7 +773,7 @@ describe("detail column", () => {
       expect([row("dinner"), row("hotel"), row("train")].map(Boolean)).toEqual([true, true, false]);
       await click(q("[data-rail-more=over]"));
       expect(row("train")!.querySelector("[data-mark]")!.getAttribute("data-mark")).toBe("done");
-      expect(row("dinner")!.parentElement!.querySelector<HTMLElement>(".ck-holder")!.title).toMatch(/^Dinner search/);
+      expect(row("dinner")!.parentElement!.querySelector<HTMLElement>("[data-agent-row]")!.title).toMatch(/^Dinner search/);
       await unfoldDetails();
       for (const twice of ["todo-subtasks", "todo-agent-roster", "todo-section-actions"]) expect(section(twice)).toBeNull();
       await click(row("hotel"));

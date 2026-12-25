@@ -36,8 +36,7 @@ import { HEAD_ANSWER_DELAY_MS } from "./motion";
 import type { AgentRef } from "./rail-context";
 import { RollCount } from "./RollCount";
 import { Mark } from "./Row";
-import { AgentRow } from "./TaskRow";
-import { CollabBranchUnits, SingleWorkerRow, TreePartRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
+import { CollabBranchUnits, SingleWorkerRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
 import { useFinishedHold, type OpenTier } from "./use-finished-hold";
 import "./unified-tree.css";
 
@@ -312,7 +311,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     headerKey ?? "",
     rootSig,
     running.map((p) => partHeightSig(p, "run")).join(","),
-    shownAgents.map((a) => a.id).join(","),
+    shownAgents.map((a) => `${a.id}:${a.afterClose ? "c" : ""}:${a.away ? "a" : ""}`).join(","),
     waitOpen ? `W:${waiting.map((p) => partHeightSig(p, "wait")).join(",")}` : `w:${waiting.length}`,
     doneOpen ? `D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.id).join(",")}` : `d:${over.length}`,
   ].join("|");
@@ -325,8 +324,8 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
       <Glide tree order={order} onSettled={handleSettled} className="ut-tree">
         {header}
         <div className="ut-run-wrap mx-2" data-has-below={hasWait || hasDone ? "" : undefined}>
-          <div data-ground="run" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="34" className="ut-u">
+          <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
+          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="30" className="ut-u">
             {hasAnyChildren && <span aria-hidden className="ut-root-stem" />}
             <TreeRoot
               todo={todo} checks={checksPart} goal={goal} asks={asks} log={log} reading={reading} place={place} now={now}
@@ -355,7 +354,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                       className="ut-u ut-part-row ut-run-row"
                     >
                       {i > 0 && <span aria-hidden className="ut-divider" />}
-                      {hasCollabs && <span aria-hidden className="ut-worker-stem" />}
+                      {hasCollabs && <span aria-hidden className="ut-child-stem" />}
                       <TreePartRow
                         part={part} tier="run" now={now} agent={agent} lookup={lookup}
                         freshDone={held.has(part.id)} hasChildBranch={hasCollabs}
@@ -367,7 +366,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                         taskTitle={part.title}
                         members={m}
                         parentUp={part.id}
-                        depth={3}
+                        depth={2}
                         zone="run"
                         ancestorRails={isLastRoot ? [] : ["var(--ut-x0)"]}
                         waitOpen={isCollabWaitOpen(part.id)}
@@ -383,10 +382,10 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                   </Fragment>
                 );
               })}
-              {shownAgents.map(({ id, title, session, line: says }, i) => (
+              {shownAgents.map(({ id, title, session, afterClose }, i) => (
                 <div key={id} data-flip={id} data-up="root" data-d="1" data-zone="run" data-last={!hasWait && !hasDone && i === shownAgents.length - 1 ? "" : undefined} data-elbow-y="10.5" className="ut-u ut-part-row ut-run-row">
                   {(running.length > 0 || i > 0) && <span aria-hidden className="ut-divider" />}
-                  <AgentRow {...session!} name={title} step={says} agent={agent} />
+                  <TreeRewokenAgentRow {...session!} name={title} afterClose={afterClose} agent={agent} />
                 </div>
               ))}
             </div>
@@ -404,8 +403,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
               data-up="root"
               data-d="1"
               data-last={!hasDone ? "" : undefined}
-              data-trunk-x="35.5"
-              data-trunk-start="26"
               data-elbow-y="10.5"
               data-holds={waitOpen ? undefined : waiting.map((p) => p.id).join(" ")}
               className="ut-u mx-2"
@@ -420,7 +417,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                 className="ut-branch-head"
               >
                 <span data-head-lit aria-hidden />
-                <span data-trunk-anchor="" className="contents"><Mark calm state="waits" /></span>
+                <span data-trunk-anchor="" className="ut-node-mark"><Mark calm state="waits" /></span>
                 <span data-flip-title className="flex items-center gap-1.5">
                   <span>{stateName("waiting")}</span>
                   <span aria-hidden>·</span>
@@ -446,7 +443,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                         data-elbow-y="10.5"
                         className="ut-u ut-child-row"
                       >
-                        {hasCollabs && <span aria-hidden className="ut-worker-stem" />}
+                        {hasCollabs && <span aria-hidden className="ut-child-stem" />}
                         <TreePartRow
                           part={part} tier="wait" now={now} agent={agent} lookup={lookup}
                           freshDone={held.has(part.id)} hasChildBranch={hasCollabs}
@@ -486,8 +483,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                 data-up="root"
                 data-d="1"
                 data-last=""
-                data-trunk-x="35.5"
-                data-trunk-start="26"
                 data-elbow-y="10.5"
                 data-holds={doneOpen ? undefined : over.map((p) => p.id).join(" ")}
                 className="ut-u mx-2"
@@ -504,7 +499,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
                   className="ut-branch-head"
                 >
                   <span data-head-lit aria-hidden />
-                  <span data-trunk-anchor="" className="contents"><Mark calm state="done" /></span>
+                  <span data-trunk-anchor="" className="ut-node-mark"><Mark calm state="done" /></span>
                   <span data-flip-title className="flex items-center gap-1.5">
                     <span>{t("cockpit.finished")}</span>
                     <span aria-hidden>·</span>
@@ -681,8 +676,8 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
       <Glide tree order={order} className="ut-tree">
         {header}
         <div className="ut-run-wrap mx-2">
-          <div data-ground="run" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="34" className="ut-u">
+          <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
+          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="30" className="ut-u">
             {hasAnyChildren && <span aria-hidden className="ut-root-stem" />}
             <TreeRoot
               todo={todo} checks={checksPart} asks={asks} log={log} reading={reading} place={place} now={now}
@@ -696,7 +691,8 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
           <div data-task-people>
             {effective.workers.map((w, i) => {
               const attachCollabs = Boolean(soleWorker && w.key === soleWorker.key && hasCollabs);
-              const isLast = !hasEndedWorkers && !root && i === effective.workers.length - 1;
+              // without a sole worker the helpers hang on the root too, after the workers
+              const isLast = (!hasCollabs || Boolean(soleWorker)) && !hasEndedWorkers && !root && i === effective.workers.length - 1;
               return (
                 <div
                   key={w.key}
@@ -708,7 +704,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                   data-elbow-y="10.5"
                   className="ut-u"
                 >
-                  {attachCollabs && <span aria-hidden className="ut-head-stem" />}
+                  {attachCollabs && <span aria-hidden className="ut-child-stem" />}
                   <SingleWorkerRow
                     member={w}
                     displayName={nameOf(w)}
@@ -732,7 +728,8 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                 parentUp={collabParentUp}
                 depth={soleWorker ? 2 : 1}
                 zone="run"
-                ancestorRails={hasEndedWorkers || root ? ["var(--ut-x0)"] : []}
+                ancestorRails={soleWorker && (hasEndedWorkers || root) ? ["var(--ut-x0)"] : []}
+                followed={!soleWorker && (hasEndedWorkers || Boolean(root))}
                 waitOpen={collabWaitOpen}
                 doneOpen={collabDoneOpen}
                 onToggleWait={() => setWhole(`cwait-shut:${todo.id}`, collabWaitOpen)}
@@ -752,11 +749,12 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                 data-up="root"
                 data-d="1"
                 data-zone="run"
-                data-last={!root && !endedOpen ? "" : undefined}
+                data-last={!root ? "" : undefined}
                 data-elbow-y="10.5"
                 data-holds={endedOpen ? undefined : effective.endedWorkers.map((w) => `worker:${w.key}`).join(" ")}
                 className="ut-u"
               >
+                {endedOpen && <span aria-hidden className="ut-head-stem" />}
                 <button
                   type="button"
                   data-team-ended
@@ -767,7 +765,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                   data-tone="done"
                 >
                   <span data-head-lit aria-hidden />
-                  <Mark calm state="done" />
+                  <span data-trunk-anchor="" className="ut-node-mark"><Mark calm state="done" /></span>
                   <span data-flip-title className="flex items-center gap-1.5">
                     <span>{t("todos.workers_closed", { count: effective.endedWorkers.length })}</span>
                   </span>
@@ -775,7 +773,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                 </button>
               </div>
               {endedOpen && (
-                <div data-sheet={`ended:${todo.id}`} data-task-ended data-zone="run" className="ut-sheet">
+                <div data-sheet={`ended:${todo.id}`} data-has-next={root ? "" : undefined} data-task-ended data-zone="run" className="ut-sheet">
                   {effective.endedWorkers.map((w, i) => (
                     <div
                       key={w.key}
@@ -783,7 +781,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                       data-up={`ended:${todo.id}`}
                       data-d="2"
                       data-zone="run"
-                      data-last={!root && i === effective.endedWorkers.length - 1 ? "" : undefined}
+                      data-last={i === effective.endedWorkers.length - 1 ? "" : undefined}
                       data-elbow-y="10.5"
                       className="ut-u"
                     >

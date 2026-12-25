@@ -5,14 +5,15 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initI18n } from "../i18n";
 import "../styles.css";
-import { setWhole } from "../lib/cockpit";
-import { getState, putTodo, upsertSession } from "../lib/store";
 import type { Todo, TodoAgent } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { todoView } from "../test-support/todo-view";
 
+// Whatever says t() at load waits for the catalog: imported before it, its words would be their keys.
 await initI18n();
-const [{ MissionProvider }, { TaskPage }] = await Promise.all([
+const [{ setWhole }, { getState, putTodo, upsertSession }, { MissionProvider }, { TaskPage }] = await Promise.all([
+  import("../lib/cockpit"),
+  import("../lib/store"),
   import("../views/cockpit/mission-context"),
   import("../views/cockpit/TaskBrief"),
 ]);
@@ -37,10 +38,11 @@ const MACHINES: Machine[] = [
   { id: "off", name: "dev-offline-03", online: false },
 ];
 
+// Real brand ids, the first on its command line, so the logos and the CLI badge take the room they take live.
 const PROFILES = [
-  { agent: "alpha", model: "model-pro-1", effort: "max" },
-  { agent: "beta", model: "model-fast-2", effort: "high" },
-  { agent: "gamma", model: "model-reason-3", effort: "xhigh" },
+  { agent: "claude", model: "model-pro-1", effort: "max", agent_surface: "cli" },
+  { agent: "codex", model: "model-fast-2", effort: "high", agent_surface: undefined },
+  { agent: "agy", model: "model-reason-3", effort: "xhigh", agent_surface: undefined },
 ] as const;
 
 function makeScenario(id: ScenarioId): { taskId: string; todos: Todo[]; sessions: Session[] } {
@@ -149,7 +151,7 @@ function makeScenario(id: ScenarioId): { taskId: string; todos: Todo[]; sessions
     } as Todo);
     sessions.push({
       machine_id: "box", session_id: sid, title, cwd: "/work/example-app",
-      agent: prof.agent, model: prof.model, effort: prof.effort,
+      agent: prof.agent, model: prof.model, effort: prof.effort, agent_surface: prof.agent_surface,
       state: i === 3 ? "idle" : "working", status: i === 3 ? "idle" : "working", activity: "Running command", updated_at: iso(1),
     } as Session);
   });
@@ -185,6 +187,22 @@ function makeScenario(id: ScenarioId): { taskId: string; todos: Todo[]; sessions
       agents: [], supervision: withSupervisor ? { supervisor: "box/lead", state: "accepted", round: 0 } : undefined,
       view: todoView("completed"),
     } as Todo);
+  }
+
+  if (id === "s1_large") {
+    // Two Agents woken again after their subtasks were closed (`a2a_send`, a follow-up): no open subtask has them, so they
+    // stand among the running rows of the goal.
+    [
+      { done: "d0", sid: "rw0", prof: p2, title: "Production watch and regression audit: build the sweep tooling" },
+      { done: "d1", sid: "rw1", prof: p0, title: "Ship the new receipt layout folded by its first line" },
+    ].forEach(({ done, sid, prof, title }) => {
+      const closed = todos.find((x) => x.id === done)!;
+      closed.agents = [{ machine_id: "box", session_id: sid, linked_at: iso(560), agent: prof.agent, cwd: "/work/example-app", title } as TodoAgent];
+      sessions.push({
+        machine_id: "box", session_id: sid, title, cwd: "/work/example-app", agent: prof.agent, model: prof.model, effort: prof.effort,
+        agent_surface: prof.agent_surface, state: "working", status: "working", activity: "Sending a follow-up", updated_at: iso(1),
+      } as Session);
+    });
   }
 
   return { taskId: "goal_lab", todos, sessions };

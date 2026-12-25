@@ -2,7 +2,7 @@
 // How a list moves when what it holds changes: at every moment no line lies over another or past the ground it stands on, and a
 // change that comes halfway goes on from what is seen. The browser's layout and its animations are stand-ins: rows are stacked by
 // their heights, and an animation stands at `progress`.
-import { act } from "react";
+import { act, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Glide } from "./Glide";
@@ -306,4 +306,60 @@ it("tree mode: travels on opaque plates (max 3), draws per-parent solid trunks, 
   renderTree({ run: ["r1", "r3", "r2"], wait: ["w1"], done: ["d1"], waitOpen: false, doneOpen: true });
   expect(settled).toBe(beforeReducedSettled + 1);
   expect(host.querySelector(".tree-test")!.hasAttribute("data-moving")).toBe(false);
+});
+
+it("tree mode: ends a moving trunk where the stylesheet turns it into its row (--ut-elbow-top), else at the row's data-elbow-y", () => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const units = [...host.querySelectorAll<HTMLElement>("[data-flip]")];
+    const top = units.slice(0, units.indexOf(this as HTMLElement)).reduce((sum, el) => sum + height(el), 0);
+    return this.hasAttribute("data-flip") ? new DOMRect(0, top, 360, height(this)) : new DOMRect(0, 0, 360, 400);
+  });
+  const draw = (ids: string[], sheet?: string) => act(() => root.render(
+    <Glide tree order={ids.join()} className="tree-test">
+      <div data-flip="root" data-trunk-x="15.5" data-trunk-start="30" data-h={40} />
+      {ids.map((id) => <div key={id} data-flip={id} data-up="root" data-elbow-y="16" style={sheet ? { "--ut-elbow-top": sheet } as CSSProperties : undefined} data-h={44} />)}
+    </Glide>,
+  ));
+  /** Where the root's line ends once the list has moved to `ids`, with the row's turn-off set by the sheet or not. */
+  const trunkEnd = (ids: string[], sheet?: string) => {
+    running = [];
+    draw(ids, sheet);
+    const line = running.findLast((r) => r.target.classList.contains("ck-trunk-line"))!;
+    const last = String(line.frames.at(-1)!.transform);
+    return number(last, /translateY\((-?[\d.]+)px\)/, NaN) + 100 * number(last, /scaleY\(([\d.]+)\)/, NaN);
+  };
+  // the rows start 40 px down: the last one, at 84 px, takes its line 12.5 px into it
+  draw(["a"], "12px");
+  expect(trunkEnd(["a", "b"], "12px")).toBeCloseTo(40 + 44 + 12.5, 1);
+  expect(trunkEnd(["b", "a"])).toBeCloseTo(40 + 44 + 16, 1);
+});
+
+it("tree mode: a fold drawn whole ends its trunk at its last row's turn-off, however tall the row; one still drawing runs to its edge", () => {
+  const rows = () => [...host.querySelectorAll<HTMLElement>("[data-flip], [data-sheet]")];
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (!this.matches("[data-flip], [data-sheet]")) return new DOMRect(0, 0, 360, 600);
+    const inSheet = this.parentElement!.closest<HTMLElement>("[data-sheet]"), list = rows().filter((el) => !el.parentElement!.closest("[data-sheet]"));
+    let top = list.slice(0, list.indexOf((inSheet ?? this) as HTMLElement)).reduce((sum, el) => sum + height(el), 0);
+    for (const el of inSheet?.querySelectorAll("[data-flip]") ?? []) { if (el === this) break; top += height(el); }
+    return new DOMRect(0, top, 360, height(this));
+  });
+  const draw = (open: boolean, unit: number) => act(() => root.render(
+    <Glide tree order={String(open)} className="tree-test">
+      <div data-flip="root" data-trunk-x="15.5" data-trunk-start="30" data-h={40} />
+      <div data-flip="head" data-up="root" data-trunk-start="26" data-h={32} />
+      {open && <div data-sheet="head" data-h={unit}><div data-flip="one" data-up="head" data-elbow-y="12.5" data-h={56} /></div>}
+    </Glide>,
+  ));
+  /** Where the head's line ends on the last frame of the fold opening. */
+  const openEnd = (unit: number) => {
+    draw(false, unit);
+    running = [];
+    draw(true, unit);
+    const line = running.findLast((r) => (r.target as HTMLElement).dataset.line === "head")!;
+    const last = String(line.frames.at(-1)!.transform);
+    return number(last, /translateY\((-?[\d.]+)px\)/, NaN) + 100 * number(last, /scaleY\(([\d.]+)\)/, NaN);
+  };
+  // the sheet starts at 72 px: drawn whole its line ends at the row's turn-off; with room for more rows under it, at its edge
+  expect(openEnd(56)).toBeCloseTo(72 + 12.5, 1);
+  expect(openEnd(56 + 320)).toBeCloseTo(72 + 56 + 320, 1);
 });

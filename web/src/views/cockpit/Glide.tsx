@@ -249,7 +249,10 @@ export class Glide extends Component<GlideProps> {
       const trunkStart = el.dataset.trunkStart !== undefined
         ? Number(el.dataset.trunkStart)
         : anchorRect ? anchorRect.bottom - r.top : undefined;
-      const elbowY = el.dataset.elbowY !== undefined ? Number(el.dataset.elbowY) : DEFAULT_ELBOW_Y;
+      // Where its trunk turns into it, as the stylesheet draws it now (it is lower on a touch screen), so that the moving
+      // lines meet the resting ones.
+      const elbowTop = parseFloat(getComputedStyle(el).getPropertyValue("--ut-elbow-top"));
+      const elbowY = Number.isFinite(elbowTop) ? elbowTop + 0.5 : el.dataset.elbowY !== undefined ? Number(el.dataset.elbowY) : DEFAULT_ELBOW_Y;
       const section = el.closest<HTMLElement>("[data-flip-section]")?.dataset.flipSection;
       stands.set(key, {
         el, key, inSheet, zone: el.dataset.zone, up: el.dataset.up, section,
@@ -875,10 +878,12 @@ export class Glide extends Component<GlideProps> {
 
       if (sheetMoving) {
         // Cut the opening/reopening sheet's trunk with the exact lower edge of its sheet (zero floating turn-offs).
-        // When a long sheet caps its curtain at the column's bottom (`sheetMoving.tall.to < sheetStand.height`), keep
-        // `endBot` >= `sheetStand.top + sheetMoving.tall.to` so the trunk matches the sheet's exact 20 ms keyframe slope.
+        // Room in the sheet under its last drawn row is rows still to come (a long list draws the rest once it settles): the
+        // trunk runs on into it, to the curtain's edge (`sheetStand.top + sheetMoving.tall.to`, capped at the column's
+        // bottom), so that it matches the sheet's exact 20 ms keyframe slope. A sheet drawn whole ends at its last turn-off.
         const sheetStand = after.get(`sheet:${sheetName ?? key}`);
-        const endBot = sheetStand && sheetStand.height > l.bottom - sheetStand.top + 40
+        const drawn = Math.max(...[...after.values()].filter((u) => u.inSheet === (sheetName ?? key)).map((u) => u.bottom));
+        const endBot = sheetStand && sheetStand.bottom > drawn + 0.5
           ? Math.max(l.bottom, sheetStand.top + sheetMoving.tall.to)
           : l.bottom;
         const fullBot = new Way(endBot + (top.from - top.to), endBot, top.v(0));

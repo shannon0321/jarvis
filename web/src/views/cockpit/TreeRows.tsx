@@ -1,13 +1,16 @@
-// Presentational rows for the unified single work tree (UnifiedTree.tsx):
-// Root (Supervisor Agent or Main Conversation) with optional `⋯` menu, Subtask rows (zero duplicate right supervisor
-// icons, permanent static `folder · model · effort`), Primary Worker rows, and Recursive Collaborating Sub-Agent rows
-// obeying the same 3-tier gravity order (Running -> Waiting collapsible -> Completed collapsible).
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+// Presentational rows for the unified single work tree (UnifiedTree.tsx): the Root (Supervisor Agent or Main
+// Conversation) with its optional `⋯` menu, and under it one node for every subtask and Agent, whatever brought it there:
+// its one state mark on the trunk's axis and its name, and flush under the name what it runs on (static `folder · model ·
+// effort`) or what holds it. A branch is drawn only to what a node owns: collaborating sub-agents, in the 3-tier gravity
+// order (Running -> Waiting collapsible -> Completed collapsible).
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../i18n";
+import { agentLook } from "../../lib/agent-look";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
 import { ownTitle, sameTitle, useAgentTitle, useTeamNames } from "../../lib/agent-title";
 import { batonOf } from "../../lib/baton";
+import { foldedState } from "../../lib/child-sessions";
 import { isMainSession } from "../../lib/conversation-role";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { clock, shortDuration } from "../../lib/format";
@@ -24,6 +27,7 @@ import { verdictLine, verdictWords } from "../../lib/supervision-log";
 import type { AgentPart, calledIn } from "../../lib/task-tree";
 import { timeMs } from "../../lib/times";
 import { ownerAgent } from "../../lib/todo-members";
+import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoPlace } from "../../lib/todo-place";
 import { handedIn } from "../../lib/todo-supervisor";
 import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
@@ -31,12 +35,12 @@ import type { SessionLookup, Todo } from "../../lib/todos";
 import { memberAgentsList, staticRunsLine, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
 import { waitEnd, waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
-import { cx, Menu, Spinner } from "../../ui/atoms";
+import { cx, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { VerdictMark } from "../todos/VerdictMark";
 import { DrawnTick } from "./Glide";
-import { useLookOf, useMission } from "./mission-context";
+import { useLookOf, useMission, useMissionPart } from "./mission-context";
 import { HEAD_ANSWER_DELAY_MS } from "./motion";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
@@ -130,10 +134,10 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
           {says && (
             <span className="flex items-start gap-1.5">
               <span className="mt-0.5 shrink-0">{looks && !busy ? <Mark state="live" calm={current || !online} /> : <VerdictMark kind={kind} />}</span>
-              <span data-verdict-line data-flip-title className="line-clamp-2 text-[13.5px] leading-5 font-medium text-ink [overflow-wrap:anywhere]">{says}</span>
+              <span data-verdict-line data-flip-title className="line-clamp-2 text-card-title leading-5 font-medium text-ink [overflow-wrap:anywhere]">{says}</span>
             </span>
           )}
-          <span className={cx("flex min-w-0 items-center tabular-nums", says ? "text-label leading-4 text-ink-3" : "text-[13.5px] leading-5 font-medium text-ink-2", !says && reading && recorded && "mb-4")}>
+          <span className={cx("flex min-w-0 items-center tabular-nums", says ? "text-label leading-4 text-ink-3" : "text-card-title leading-5 font-medium text-ink-2", !says && reading && recorded && "mb-4")}>
             {!says && <span className="mr-1.5 shrink-0">{looks && !busy ? <Mark state="live" calm={current || !online} /> : <VerdictMark kind={kind} />}</span>}
             <span data-verdict-meta data-flip-title={!says ? "" : undefined} className="min-w-0 truncate">{meta}</span>
             {going && !need && place.nudge && <span className="ml-1.5 shrink-0 font-medium text-attention">{t("todos.gate_nudge")}</span>}
@@ -171,11 +175,27 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
   );
 }
 
-/** One subtask unit inside a goal's unified single tree:
- *  - Running (`tier === "run"`): Title row (Axis 1) + Worker row (Axis 2, static `folder · model · effort`, NO duplicate right supervisor icon!).
- *  - Waiting (`tier === "wait"`): Title row (Axis 2) + wait reason or static worker row.
- *  - Completed (`tier === "done"`): Crisp single-line row with green check + closed time/PR.
- */
+/** What it runs on, a part at a time: where there is no room the directory gives way first, then the computer (GIVES). */
+function RunsWords({ four }: { four: readonly string[] }) {
+  return four.flatMap((word, i) => (word ? [{ word, gives: GIVES[i], i }] : [])).map(({ word, gives, i }, nth) => (
+    <Fragment key={i}>
+      {nth > 0 && <span className="ut-trunc-text shrink-0"> · </span>}
+      <span className={cx("ut-trunc-text overflow-hidden text-ellipsis", gives)}>{word}</span>
+    </Fragment>
+  ));
+}
+
+/** Its maker's logo on a node's second line: the session's own, where the hub has one. */
+function BrandSlot({ session, agent }: { session?: ReturnType<SessionLookup>; agent?: string }) {
+  return (
+    <span className="ut-brand-slot" aria-hidden>
+      {session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={agent} size={14} decorative />}
+    </span>
+  );
+}
+
+/** One subtask of a goal: one node however it stands (`tier`), its one Agent on its second line rather than on a branch
+ *  of its own; only what it owns (collaborating sub-agents) is a branch. A completed one is one line. */
 export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChildBranch }: {
   part: MissionRow;
   tier: "run" | "wait" | "done";
@@ -217,11 +237,9 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   const worksFacts = works ? runsOn(works, workerSession, workerMachine?.name ?? "") : [];
   const staticRuns = staticRunsLine(worksFacts, false) || (works ? part.label : part.line);
   const long = baton && baton.since > 0 && now - baton.since >= 60_000 && shortDuration(now - baton.since);
-  const turns = Boolean(!freshDone && baton?.has === "works" && baton.turns && !workerGone && !workerAway && online);
-  // Keep the 10 px spinner slot intact during the 700 ms DrawnTick hold so the worker line never shifts 15 px left (G4).
-  const hadTurns = useRef(turns);
-  if (!freshDone) hadTurns.current = turns;
-  const keepSpinnerSlot = freshDone && hadTurns.current;
+  // Its own turn, not the task's: while only a helper is at work, the helper's mark turns and this one stands still.
+  const idle = workerSession && agentLook(workerSession, part, foldedState(workerSession)).state !== "working";
+  const turns = Boolean(!freshDone && baton?.has === "works" && baton.turns && !idle && !workerGone && !workerAway && online);
   const workerCurrent = Boolean(works && agent?.mid === works.machine_id && agent.sid === works.session_id);
 
   // What sits on the right end of the title row
@@ -233,8 +251,8 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
         ? (part.place?.nudge ? waitLine(part.wait, now, t("cockpit.nudge")) : look.why)
         : "";
 
-  // Secondary branch content under the subtask title (omitted for Completed rows and workerless waiting rows whose wait
-  // reason is already printed on the right end, so a waiting reason is never duplicated on the same row).
+  // The second line under the title (omitted for Completed rows and workerless waiting rows whose wait reason is already
+  // printed on the right end, so a waiting reason is never duplicated on the same row).
   const hasOwnerAsk = baton?.has === "owner" && Boolean(need) && !part.failed;
   const hasFailed = Boolean(part.failed);
   const rawWaitSubText = tier === "wait" && Boolean(baton || works)
@@ -243,11 +261,13 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   const lastWaitSub = useRef(rawWaitSubText);
   if (!freshDone && rawWaitSubText) lastWaitSub.current = rawWaitSubText;
   const waitSubText = freshDone && tier === "wait" ? lastWaitSub.current : rawWaitSubText;
-  const showBranch = (tier !== "done" || freshDone) && (hasOwnerAsk || hasFailed || Boolean(works) || Boolean(waitSubText));
+  const showMeta = (tier !== "done" || freshDone) && (hasOwnerAsk || hasFailed || Boolean(works) || Boolean(waitSubText));
 
-  const markNode = freshDone
-    ? <span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span>
-    : <Mark calm state={part.failed && part.asking ? "failed" : state} />;
+  // One light for one Agent, on the trunk: the arc while it turns, the ring where it is out of reach, else the task's state.
+  const outOfReach = state === "live" && (workerAway || workerGone);
+  const drawn = part.failed && part.asking ? "failed" : outOfReach ? "away" : state;
+  const reachWords = workerAway ? t("sidebar.offline") : workerGone ? stateName("offline") : undefined;
+  const markWords = turns ? stateName("working") : drawn === "away" ? reachWords : undefined;
 
   const goWorker = () => {
     if (hasOwnerAsk && need) revealNeed(need.key);
@@ -257,93 +277,126 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   };
 
   return (
-    <div className="relative">
+    <div
+      className="ut-node"
+      data-two-line={showMeta ? "" : undefined}
+      data-faint={!freshDone && (tier === "done" || state === "done" || state === "undone") ? "" : undefined}
+      data-waiting={tier === "wait" ? "" : undefined}
+      data-current={isOn(part, agent) || workerCurrent ? "" : undefined}
+      data-lit={lit ? "" : undefined}
+      data-worker-agent={works ? agentKey(works) : undefined}
+    >
       {litKey > 0 && <span key={litKey} aria-hidden className="ut-lit-wash" />}
       <button
         type="button"
         data-rail-stop
         data-rail-task={part.id}
-        data-solo={!showBranch ? "" : undefined}
-        data-faint={!freshDone && (tier === "done" || state === "done" || state === "undone") ? "" : undefined}
-        data-waiting={tier === "wait" ? "" : undefined}
-        data-current={isOn(part, agent) && !workerCurrent ? "" : undefined}
-        data-lit={lit ? "" : undefined}
         aria-current={isOn(part, agent) && !workerCurrent ? "true" : undefined}
         title={part.title}
         onClick={() => openTask(part.id, part.title)}
         {...litBy(ids, "rail")}
-        className="ut-task-btn"
+        className="ut-node-btn"
       >
-        <span data-trunk-anchor={hasChildBranch && !works ? "" : undefined} className="contents">{markNode}</span>
-        <span data-flip-title className="ck-title">{part.title}</span>
-        <span className={cx("ck-end", part.place?.nudge && state === "waits" && "text-attention")}>{endText}</span>
+        <span className="ut-node-head">
+          <span data-trunk-anchor={hasChildBranch ? "" : undefined} role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
+            {freshDone ? <span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span> : <Mark state={drawn} calm={!turns} />}
+          </span>
+          <span data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
+          <span className={cx("ck-end ut-trunc-text", part.place?.nudge && state === "waits" && "text-attention")}>{endText}</span>
+        </span>
       </button>
       {need && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={() => revealNeed(need.key)} className="ut-task-ask" />}
 
-      {showBranch && (
-        <div className="ut-sub-wrap" data-flip-sub="">
-          <span aria-hidden className="ut-sub-elbow" data-live={tier === "run" && (state === "live" || state === "handed") ? "" : undefined} />
-          {hasOwnerAsk ? (
-            <button
-              type="button"
-              data-baton="owner"
-              data-ask=""
-              onClick={() => revealNeed(need!.key)}
-              className="ck-holder ut-worker-btn text-attention!"
-            >
-              <span className="ck-words min-w-0 truncate">{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need!.ask })}</span>
-            </button>
-          ) : hasFailed ? (
-            <button type="button" data-baton={baton?.has ?? "nobody"} onClick={() => openTask(part.id, part.title)} className="ck-holder ut-worker-btn text-red!">
-              <span className="ck-words min-w-0 truncate">{part.label}</span>
-            </button>
-          ) : tier === "wait" && waitSubText ? (
-            <button type="button" data-baton={baton?.has ?? "outside"} onClick={() => works ? openAgentBeside(works.machine_id, works.session_id) : openTask(part.id, part.title)} className={cx("ck-holder ut-worker-btn", part.place?.nudge && "text-attention!")}>
-              <span className="ck-words min-w-0 truncate">{waitSubText}</span>
-            </button>
-          ) : works ? (
-            <button
-              type="button"
-              data-baton={baton?.has ?? "works"}
-              data-agent-row={agentKey(works)}
-              aria-current={workerCurrent ? "true" : undefined}
-              title={[workerTitle, dots(worksFacts)].filter(Boolean).join("\n")}
-              onClick={goWorker}
-              className="ck-holder ut-worker-btn"
-            >
-              <span className="ut-worker-logo" data-trunk-anchor={hasChildBranch ? "" : undefined} aria-hidden>
-                {workerSession ? <SessionMark s={workerSession} size={14} decorative /> : <AgentMark agent={works.agent} size={14} decorative />}
-              </span>
-              {turns ? (
-                <span role="img" aria-label={stateName("working")} className="inline-flex shrink-0 items-center">
-                  <Spinner size={10} className="text-status-working" />
-                </span>
-              ) : keepSpinnerSlot ? (
-                <span aria-hidden className="inline-block size-2.5 shrink-0" />
-              ) : null}
-              {(workerGone || workerAway) && (
-                <span role="img" aria-label={workerAway ? t("sidebar.offline") : stateName("offline")} className="inline-flex shrink-0 items-center">
-                  <Mark inline state="away" calm />
-                </span>
-              )}
-              <span className="ck-words min-w-0 flex-1 truncate">
-                {mainHasIt(todo)
-                  ? t("cockpit.with_main")
-                  : workerAway
-                    ? t("cockpit.computer_offline", { name: workerMachine!.name })
-                    : tier === "wait"
-                      ? dots([staticRuns, long])
-                      : dots([todo.supervision?.state === "rework" && t("cockpit.baton_rework", { round: todo.supervision.round || 1 }), staticRuns])}
-              </span>
-            </button>
-          ) : null}
-        </div>
-      )}
+      {showMeta && (hasOwnerAsk ? (
+        <button type="button" data-baton="owner" data-ask="" data-flip-sub="" onClick={() => revealNeed(need!.key)} className="ut-node-meta text-attention!">
+          <span className="ck-words ut-trunc-text min-w-0 flex-1">{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need!.ask })}</span>
+        </button>
+      ) : hasFailed ? (
+        <button type="button" data-baton={baton?.has ?? "nobody"} data-flip-sub="" onClick={() => openTask(part.id, part.title)} className="ut-node-meta text-red!">
+          <span className="ck-words ut-trunc-text min-w-0 flex-1">{part.label}</span>
+        </button>
+      ) : tier === "wait" && waitSubText ? (
+        <button type="button" data-baton={baton?.has ?? "outside"} data-flip-sub="" onClick={() => works ? openAgentBeside(works.machine_id, works.session_id) : openTask(part.id, part.title)} className={cx("ut-node-meta", part.place?.nudge && "text-attention!")}>
+          <span className="ck-words ut-trunc-text min-w-0 flex-1">{waitSubText}</span>
+        </button>
+      ) : works ? (
+        <button
+          type="button"
+          data-baton={baton?.has ?? "works"}
+          data-agent-row={agentKey(works)}
+          data-flip-sub=""
+          aria-current={workerCurrent ? "true" : undefined}
+          title={[workerTitle, dots(worksFacts)].filter(Boolean).join("\n")}
+          onClick={goWorker}
+          className="ut-node-meta"
+        >
+          <BrandSlot session={workerSession} agent={works.agent} />
+          {reachWords && drawn !== "away" && (
+            <span role="img" aria-label={reachWords} className="inline-flex shrink-0 items-center">
+              <Mark inline state="away" calm />
+            </span>
+          )}
+          <span className="ck-words ut-trunc-text min-w-0 flex-1">
+            {mainHasIt(todo)
+              ? t("cockpit.with_main")
+              : workerAway
+                ? t("cockpit.computer_offline", { name: workerMachine!.name })
+                : tier === "wait"
+                  ? dots([staticRuns, long])
+                  : dots([todo.supervision?.state === "rework" && t("cockpit.baton_rework", { round: todo.supervision.round || 1 }), staticRuns])}
+          </span>
+        </button>
+      ) : null)}
     </div>
   );
 }
 
-/** One collaborating sub-agent row (Axis 3 = 68 px under a goal subtask, Axis 2 = 52 px in a single task).
+/** An Agent at work again after its subtask closed (or let go of it): the same node as a subtask, named by its title, with
+ *  what it runs on under it, so that no row of the tree is built another way. */
+export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid: string; sid: string; name: string; afterClose?: boolean; agent?: AgentRef }) {
+  const session = useTodoLookup()(mid, sid), online = useMissionPart((mission) => mission.online);
+  const machine = useStore((s) => s.machines.find((m) => m.id === mid)), away = machine?.online === false;
+  const four = runsOn({ cwd: session?.cwd ?? "" }, session, machine?.name ?? "");
+  const runs = staticRunsLine(four, false);
+  // the conversation in the middle shows itself whether it moves
+  const current = agent?.mid === mid && agent.sid === sid;
+  const { branch } = placeOf({ cwd: "", ...session }, "");
+
+  return (
+    <div className="ut-node" data-two-line="" data-current={current ? "" : undefined}>
+      <button
+        type="button"
+        data-rail-stop
+        data-agent-row={`${mid}/${sid}`}
+        aria-current={current ? "true" : undefined}
+        title={[ownTitle(name), dots(four), ...placePaths({ cwd: "", ...session }), branch, afterClose && t("cockpit.agent_goes_on")].filter(Boolean).join("\n")}
+        onClick={() => openAgentBeside(mid, sid)}
+        className="ut-node-btn ut-node-btn-stack"
+      >
+        <span className="ut-node-head">
+          <span role="img" aria-label={away ? t("sidebar.offline") : stateName("working")} className="ut-node-mark">
+            <Mark state={away ? "away" : "live"} calm={current || !online} />
+          </span>
+          <span data-flip-title className="ck-title ut-trunc-text">{ownTitle(name)}</span>
+        </span>
+        <span data-flip-sub="" className="ut-node-meta-line">
+          <BrandSlot session={session} />
+          <span className="flex min-w-0 items-center">
+            <span className="ck-words min-w-0">
+              {away ? <span className="ut-trunc-text block truncate">{dots([t("cockpit.computer_offline", { name: machine!.name }), runs])}</span>
+                : runs ? <span className="flex min-w-0 whitespace-pre"><RunsWords four={four.slice(1).some(Boolean) ? ["", ...four.slice(1)] : four} /></span>
+                  : <span className="ut-trunc-text block truncate">{afterClose ? t("cockpit.agent_after_close") : stateName("working")}</span>}
+            </span>
+            {afterClose && !away && runs && <span data-after-close className="ut-trunc-text shrink-0 whitespace-pre">{` · ${t("cockpit.agent_after_close")}`}</span>}
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** One collaborating sub-agent row: one axis in from its owner (52 px under a running subtask and in a single task, 68 px
+ *  under a waiting one).
  *  Permanently displays static `folder · model · effort` (never `session.activity`), honors `#45` `away`/`gone`,
  *  and clamps depth >= 4 at the same axis with a subtle `↳` prefix. */
 export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, current, online, freshDone, now }: {
@@ -383,41 +436,35 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
       onClick={() => openAgentBeside(who.machine_id, who.session_id)}
       title={[tipTitle, dots(four), ...placePaths({ cwd: who.cwd ?? "", ...session }), branch, failed && does].filter(Boolean).join("\n")}
       style={{ "--depth": depthLevel } as CSSProperties}
+      data-two-line={statusNote ? "" : undefined}
       className="ut-collab-btn"
     >
-      <span className="ut-collab-icons">
-        <span className="inline-flex h-4.5 w-3.5 shrink-0 items-center justify-center" aria-hidden>
-          {session ? <SessionMark s={session} size={13} decorative /> : <AgentMark agent={who.agent} size={13} decorative />}
-        </span>
+      <span className="ut-node-head">
         {freshDone ? (
-          <span className="inline-flex size-3.5 shrink-0 items-center justify-center" data-flip-mark=""><DrawnTick className="size-3.5" /></span>
+          <span className="ut-node-mark"><span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span></span>
         ) : (
-          <span role="img" aria-label={markLabel} className="inline-flex size-3.5 shrink-0 items-center justify-center">
-            <Mark inline state={mark} calm={current || !online || ended} />
+          <span role="img" aria-label={markLabel} className="ut-node-mark">
+            <Mark state={mark} calm={current || !online || ended} />
           </span>
         )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={cx("flex min-w-0 items-baseline text-[12.5px] leading-[18px]", ended ? "text-ink-3" : "text-ink")}>
-          {nestedDepth >= 1 && <span aria-hidden className="mr-1 shrink-0 text-ink-3">↳</span>}
-          <span data-agent-name data-flip-title className="min-w-0 truncate">{displayName}</span>
+        <span className={cx("flex min-w-0 items-center", ended && "text-ink-3")}>
+          {nestedDepth >= 1 && <span aria-hidden className="ut-tight-text mr-1 shrink-0 text-ink-3">↳</span>}
+          <span data-agent-name data-flip-title className="ck-title ut-trunc-text">{displayName}</span>
         </span>
-        {statusNote && (
-          <span data-agent-step data-flip-sub="" className={cx("block text-label leading-4", failed ? "line-clamp-2 text-red" : "truncate text-ink-3")}>
-            {statusNote}
-          </span>
-        )}
+        {ended && who.released_at && <time dateTime={who.released_at} className="ck-end ut-tight-text">{clock(who.released_at)}</time>}
       </span>
-      {ended && who.released_at && (
-        <time dateTime={who.released_at} className="shrink-0 text-label leading-[18px] text-ink-3 tabular-nums">
-          {clock(who.released_at)}
-        </time>
+      {statusNote && (
+        <span data-flip-sub="" className={cx("ut-node-meta-line", failed && "items-start!")}>
+          <BrandSlot session={session} agent={who.agent} />
+          <span data-agent-step className={cx("min-w-0 flex-1", failed ? "line-clamp-2 leading-4 text-red" : "ck-words ut-trunc-text")}>{statusNote}</span>
+        </span>
       )}
     </button>
   );
 }
 
-/** Primary worker row for a single-task unified tree (Axis 1 = 36 px). */
+/** Primary worker row for a single-task unified tree (Axis 1 = 36 px): the same node, its logo beside what it runs on
+ *  where that is its name, else on the second line under its name. */
 export function SingleWorkerRow({ member, displayName, showName, taskTitle, current, online, now, since, hasCollabs }: {
   member: ClassifiedMember;
   displayName: string;
@@ -445,7 +492,8 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
         ]);
   const { branch } = placeOf({ cwd: "", ...session }, "");
   const tipTitle = sameTitle(displayName, called) && !showName ? taskTitle : displayName;
-  const markLabel = mark === "done" ? t("cockpit.turn_handed_in") : stateName(mark === "failed" ? "failed" : mark === "waits" ? "waiting" : mark === "away" ? "offline" : mark === "needs" ? "needs_you" : mark === "live" ? "working" : "idle");
+  const markLabel = ended ? t("cockpit.finished") : mark === "done" ? t("cockpit.turn_handed_in") : stateName(mark === "failed" ? "failed" : mark === "waits" ? "waiting" : mark === "away" ? "offline" : mark === "needs" ? "needs_you" : mark === "live" ? "working" : "idle");
+  const brand = <BrandSlot session={session} agent={who.agent} />;
 
   return (
     <button
@@ -456,36 +504,30 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
       onClick={() => openAgentBeside(who.machine_id, who.session_id)}
       title={[tipTitle, showName && dots(four), ...placePaths({ cwd: who.cwd ?? "", ...session }), branch, failed && does].filter(Boolean).join("\n")}
       style={{ "--depth": 1 } as CSSProperties}
+      data-two-line={says ? "" : undefined}
       className="ut-member-btn"
     >
-      <span className="flex h-5 w-4 shrink-0 items-center justify-center" data-trunk-anchor={hasCollabs ? "" : undefined} aria-hidden>
-        {session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={who.agent} size={14} decorative />}
-      </span>
-      {!ended && (
-        <span role="img" aria-label={markLabel} className="flex h-5 w-3 shrink-0 items-center justify-center">
+      <span className="ut-node-head">
+        <span role="img" aria-label={markLabel} data-trunk-anchor={hasCollabs ? "" : undefined} className="ut-node-mark">
           <Mark state={mark} calm={current || !online} />
         </span>
-      )}
-      <span className="min-w-0 flex-1">
-        {showName ? (
-          <span data-agent-name data-flip-title className={cx("block truncate text-[13.5px] leading-5", ended ? "text-ink-3" : "text-ink")}>{displayName}</span>
-        ) : (
-          <span data-agent-runs data-flip-title className="flex min-w-0 text-[13.5px] leading-5 whitespace-pre text-ink">
-            {four.flatMap((word, i) => (word ? [{ word, gives: GIVES[i], i }] : [])).map(({ word, gives, i }, nth) => (
-              <span key={i} className={cx("overflow-hidden text-ellipsis", gives)}>{nth ? ` · ${word}` : word}</span>
-            ))}
-          </span>
-        )}
-        {says && (
-          <span data-agent-step data-flip-sub="" className={cx("block text-label leading-4", failed ? "line-clamp-2 text-red" : "truncate text-ink-3")}>
-            {says}
-          </span>
-        )}
+        <span className={cx("flex min-w-0 items-center gap-1.5", ended && "text-ink-3")}>
+          {(!showName || !says) && brand}
+          {showName ? (
+            <span data-agent-name data-flip-title className="ck-title ut-trunc-text">{displayName}</span>
+          ) : (
+            <span data-agent-runs data-flip-title className="flex min-w-0 whitespace-pre">
+              <RunsWords four={four} />
+            </span>
+          )}
+        </span>
+        {ended && who.released_at && <time dateTime={who.released_at} className="ck-end ut-tight-text">{clock(who.released_at)}</time>}
       </span>
-      {ended && who.released_at && (
-        <time dateTime={who.released_at} className="shrink-0 text-label leading-5 text-ink-3 tabular-nums">
-          {clock(who.released_at)}
-        </time>
+      {says && (
+        <span data-flip-sub="" className={cx("ut-node-meta-line", failed && "items-start!")}>
+          {showName && brand}
+          <span data-agent-step className={cx("min-w-0 flex-1", failed ? "line-clamp-2 leading-4 text-red" : "ck-words ut-trunc-text")}>{says}</span>
+        </span>
       )}
     </button>
   );
@@ -508,6 +550,7 @@ export function CollabBranchUnits({
   online,
   now,
   heldDone,
+  followed,
 }: {
   ownerId: string;
   taskTitle: string;
@@ -525,6 +568,8 @@ export function CollabBranchUnits({
   online: boolean;
   now: number;
   heldDone?: ReadonlySet<string>;
+  /** More of their parent's branch comes after them: none of them ends its trunk. */
+  followed?: boolean;
 }) {
   const all = memberAgentsList(members);
   const names = useTeamNames(all, taskTitle);
@@ -554,7 +599,7 @@ export function CollabBranchUnits({
           data-up={parentUp}
           data-d={depth}
           data-zone={zone}
-          data-last={!hasWait && !hasDone && i === runningHelpers.length - 1 ? "" : undefined}
+          data-last={!followed && !hasWait && !hasDone && i === runningHelpers.length - 1 ? "" : undefined}
           data-elbow-y="10.5"
           className="ut-u"
         >
@@ -579,7 +624,7 @@ export function CollabBranchUnits({
             data-up={parentUp}
             data-d={depth}
             data-zone={zone}
-            data-last={!hasDone && !waitOpen ? "" : undefined}
+            data-last={!followed && !hasDone && !waitOpen ? "" : undefined}
             data-elbow-y="10.5"
             data-holds={waitOpen ? undefined : waitingHelpers.map((m) => `collab:${ownerId}:${m.key}`).join(" ")}
             className="ut-u"
@@ -612,7 +657,7 @@ export function CollabBranchUnits({
                   data-up={parentUp}
                   data-d={depth}
                   data-zone={zone}
-                  data-last={!hasDone && i === waitingHelpers.length - 1 ? "" : undefined}
+                  data-last={!followed && !hasDone && i === waitingHelpers.length - 1 ? "" : undefined}
                   data-elbow-y="10.5"
                   className="ut-u"
                 >
@@ -641,7 +686,7 @@ export function CollabBranchUnits({
             data-up={parentUp}
             data-d={depth}
             data-zone={zone}
-            data-last={!doneOpen ? "" : undefined}
+            data-last={!followed && !doneOpen ? "" : undefined}
             data-elbow-y="10.5"
             data-holds={doneOpen ? undefined : doneHelpers.map((m) => `collab:${ownerId}:${m.key}`).join(" ")}
             className="ut-u"
@@ -675,7 +720,7 @@ export function CollabBranchUnits({
                   data-up={parentUp}
                   data-d={depth}
                   data-zone={zone}
-                  data-last={i === doneHelpers.length - 1 ? "" : undefined}
+                  data-last={!followed && i === doneHelpers.length - 1 ? "" : undefined}
                   data-elbow-y="10.5"
                   className="ut-u"
                 >
