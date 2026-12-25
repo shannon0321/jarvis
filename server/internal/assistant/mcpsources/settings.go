@@ -472,8 +472,24 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, fields []proto.Field, k
 		}
 		return strings.Join(items, ", ")
 	}
+	roleList := func(ids []string) string {
+		labels := make([]string, 0, len(ids))
+		for _, id := range ids {
+			labels = append(labels, i18n.T(lang, "assistant-tool_policy.role_"+id))
+		}
+		return list(labels)
+	}
+	values := func(m map[string]string) string {
+		pairs := make([]string, 0, len(m))
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			pairs = append(pairs, name+"="+strconv.Quote(m[name]))
+		}
+		return list(pairs)
+	}
 	endpoint := i18n.T(lang, "assistant-mcp_sources.card_url", i18n.Args{"url": def.URL})
 	hosts := i18n.T(lang, "assistant-mcp_sources.card_http_hosts")
+	plain := i18n.T(lang, "assistant-mcp_sources.card_headers", i18n.Args{"values": values(def.Headers)})
+	oldValues, newValues := e.old.Headers, def.Headers
 	if def.Transport == stdio {
 		argv := make([]string, 0, len(def.Command))
 		for _, arg := range def.Command {
@@ -481,15 +497,20 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, fields []proto.Field, k
 		}
 		endpoint = i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(argv, " ")})
 		hosts = list(def.AllowedHosts)
+		plain = i18n.T(lang, "assistant-mcp_sources.card_env", i18n.Args{"values": values(def.Env)})
+		oldValues, newValues = e.old.Env, def.Env
+	}
+	if e.old.Transport == def.Transport && !maps.Equal(oldValues, newValues) {
+		plain += "\n" + i18n.T(lang, "assistant-mcp_sources.card_previous_values", i18n.Args{"values": values(oldValues)})
 	}
 	work := i18n.T(lang, "assistant-mcp_sources.card_no")
 	if def.WorkComputers {
 		work = i18n.T(lang, "assistant-mcp_sources.card_yes")
 	}
 	text := i18n.T(lang, "assistant-mcp_sources.card", i18n.Args{"id": def.ID, "endpoint": endpoint, "hosts": hosts,
-		"enter": list(enter), "keep": list(keep), "read_only": list(def.ReadOnlyTools), "work": work, "roles": list(roles.Added[def.ID])})
+		"plain": plain, "enter": list(enter), "keep": list(keep), "read_only": list(def.ReadOnlyTools), "work": work, "roles": roleList(roles.Added[def.ID])})
 	if pending {
-		text += "\n" + i18n.T(lang, "assistant-mcp_sources.card_discover", i18n.Args{"roles": list(roles.OnDiscovery[def.ID])})
+		text += "\n" + i18n.T(lang, "assistant-mcp_sources.card_discover", i18n.Args{"roles": roleList(roles.OnDiscovery[def.ID])})
 	}
 	return text
 }

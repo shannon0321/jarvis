@@ -114,8 +114,8 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 	}()
 	waitFor(t, "the source settings approval", func() bool { return len(s.pendingInteractions()) == 1 })
 	workCard := s.pendingInteractions()[0]
-	for _, line := range []string{"Streamable HTTP URL: " + upstream.URL, "Work computers: enabled", "Roles gaining known tools: work_node",
-		"Roles with grants for matching tools after discovery: main, supervisor, worker, work_node"} {
+	for _, line := range []string{"Streamable HTTP URL: " + upstream.URL, "Work computers: enabled", "Roles gaining known tools: Work computers",
+		"Roles with grants for matching tools after discovery: Main chat, Supervisor Agents, Worker Agents, Work computers"} {
 		if !strings.Contains(workCard.Summary, line) {
 			t.Errorf("settings card missing %q: %q", line, workCard.Summary)
 		}

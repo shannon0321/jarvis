@@ -7,6 +7,7 @@
   "role_supervisor": "Supervisor Agents",
   "role_worker": "Worker Agents",
   "role_guest": "Guest chats",
+  "role_work_node": "Work computers",
   "gains": "{role}: may now use {tools}.",
   "asks_less": "{role}: no longer asks you before {tools}.",
   "later": "{role}: also reaches tools added later ({tools}).",

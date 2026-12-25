@@ -253,7 +253,8 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 	r.broker.deps.Effects = func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error) {
 		return RoleChanges{Added: map[string][]string{"demo": {"work_node"}}, OnDiscovery: map[string][]string{"demo": {"worker", "work_node"}}}, nil
 	}
-	def := definition{ID: "demo", Transport: streamableHTTP, URL: old.URL, SecretHeaders: []string{"Authorization"}}
+	def := definition{ID: "demo", Transport: streamableHTTP, URL: old.URL,
+		Headers: map[string]string{"X-Demo-Mode": "active"}, SecretHeaders: []string{"Authorization"}}
 	const key = "demo.header.Authorization"
 	r.add(def, map[string]string{key: "demo-original"})
 	if summary := r.cards[0].ix.Summary; !strings.Contains(summary, "Streamable HTTP URL: "+old.URL) || strings.Contains(summary, "demo-original") {
@@ -265,8 +266,9 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 	}
 	ix := r.cards[1].ix
 	for _, line := range []string{"MCP source demo", "Streamable HTTP URL: " + next.URL, "Allowed hosts: the Streamable HTTP URL above",
+		`Non-secret headers: X-Demo-Mode="active"`,
 		"Secrets to enter: demo · Authorization", "Secrets kept: none", "Read-only tools: get-item", "Work computers: enabled",
-		"Roles gaining known tools: work_node", "Roles with grants for matching tools after discovery: worker, work_node"} {
+		"Roles gaining known tools: Work computers", "Roles with grants for matching tools after discovery: Worker Agents, Work computers"} {
 		if !strings.Contains(ix.Summary, line) {
 			t.Errorf("approval summary missing %q: %q", line, ix.Summary)
 		}
@@ -284,28 +286,34 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 	if _, err := r.allow(map[string]string{key: "demo-replacement"}); err != nil || received.Load() != "demo-replacement" {
 		t.Fatalf("freshly approved replacement was not used: starts=%d err=%v", newSite.starts.Load(), err)
 	}
-	def.ReadOnlyTools = nil
+	def.Headers["X-Demo-Mode"] = "preview"
 	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 3 {
-		t.Fatalf("read-only change stage: %+v", res)
+		t.Fatalf("header change stage: %+v", res)
 	}
 	ix = r.cards[2].ix
 	if len(ix.Fields) != 0 || !strings.Contains(ix.Summary, "Secrets kept: demo · Authorization") {
 		t.Fatalf("same destination could not keep its grant: %q", ix.Summary)
 	}
+	if !strings.Contains(ix.Summary, "Non-secret headers: X-Demo-Mode=\"preview\"\nPrevious values: X-Demo-Mode=\"active\"") {
+		t.Fatalf("header-only change was missing from the card: %q", ix.Summary)
+	}
 }
 
-func TestStdioSourceApprovalRequiresFreshSecretsForCommandOrNewHost(t *testing.T) {
+func TestStdioSourceApprovalShowsChangesAndRequiresFreshSecretsForNewDestinations(t *testing.T) {
 	t.Parallel()
 	for _, change := range []struct {
 		name, line string
+		fresh      bool
 		edit       func(*definition)
 	}{
-		{"command", `Command: "/bin/demo" "--other"`, func(d *definition) { d.Command = []string{"/bin/demo", "--other"} }},
-		{"host", "Allowed hosts: api.example.com, other.example.com", func(d *definition) { d.AllowedHosts = append(d.AllowedHosts, "other.example.com") }},
+		{"command", `Command: "/bin/demo" "--other"`, true, func(d *definition) { d.Command = []string{"/bin/demo", "--other"} }},
+		{"host", "Allowed hosts: api.example.com, other.example.com", true, func(d *definition) { d.AllowedHosts = append(d.AllowedHosts, "other.example.com") }},
+		{"env", "Non-secret environment variables: DEMO_MODE=\"preview\"\nPrevious values: DEMO_MODE=\"active\"", false, func(d *definition) { d.Env["DEMO_MODE"] = "preview" }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			r := newBroker(t)
-			def := definition{ID: "demo", Transport: stdio, Command: []string{"/bin/demo"}, AllowedHosts: []string{"api.example.com"}, SecretEnv: []string{"DEMO_TOKEN"}}
+			def := definition{ID: "demo", Transport: stdio, Command: []string{"/bin/demo"}, AllowedHosts: []string{"api.example.com"},
+				Env: map[string]string{"DEMO_MODE": "active"}, SecretEnv: []string{"DEMO_TOKEN"}}
 			if err := def.check(r.broker.deps.Connector); err != nil {
 				t.Fatal(err)
 			}
@@ -330,7 +338,16 @@ func TestStdioSourceApprovalRequiresFreshSecretsForCommandOrNewHost(t *testing.T
 				t.Fatalf("stdio replacement stage: %+v", res)
 			}
 			ix := r.cards[0].ix
-			if !strings.Contains(ix.Summary, change.line) || len(ix.Fields) != 1 || !ix.Fields[0].Secret || ix.Fields[0].Optional {
+			if !strings.Contains(ix.Summary, change.line) {
+				t.Fatalf("stdio change was missing from the card: %q", ix.Summary)
+			}
+			if !change.fresh {
+				if len(ix.Fields) != 0 || !strings.Contains(ix.Summary, "Secrets kept: demo · DEMO_TOKEN") {
+					t.Fatalf("env-only change could not keep its grant: %q", ix.Summary)
+				}
+				return
+			}
+			if len(ix.Fields) != 1 || !ix.Fields[0].Secret || ix.Fields[0].Optional {
 				t.Fatalf("stdio destination approval: %q, fields=%+v", ix.Summary, ix.Fields)
 			}
 			if _, err := r.allow(nil); err == nil || launched {

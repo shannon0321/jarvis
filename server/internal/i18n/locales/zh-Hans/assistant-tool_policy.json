@@ -7,6 +7,7 @@
   "role_supervisor": "督办 Agent",
   "role_worker": "执行 Agent",
   "role_guest": "访客对话",
+  "role_work_node": "工作电脑",
   "gains": "{role}：新增可用 {tools}。",
   "asks_less": "{role}：调用 {tools} 前不再问你。",
   "later": "{role}：以后新增的工具也会涵盖（{tools}）。",
