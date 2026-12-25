@@ -17,6 +17,6 @@
   "kind_runbook": "流程手册",
   "kind_incident": "事件复盘",
   "kind_decision": "决策记录",
-  "kind_qa": "问答记忆",
-  "kind_memory": "知识记忆"
+  "kind_qa": "问答",
+  "kind_memory": "知识页"
 }
