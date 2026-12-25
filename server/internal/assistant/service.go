@@ -33,6 +33,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/lifecycle"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
+	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/peera2a"
@@ -240,6 +241,7 @@ type Service struct {
 	modelConfig  *modelconfig.Domain
 	// toolPolicy is persona_settings' tool_policy and policies the compiled policy in force (tool_loading.go).
 	toolPolicy   *bricks.Domain
+	mcpSources   *mcpsources.Domain
 	policies     sessioncap.Compiled
 	guard        dispatchGuardBook // dispatch_guard.go
 	main         mainBook          // start.go
@@ -457,6 +459,7 @@ func New(o Options) *Service {
 	savedHost := saved.Host{Store: func() any { return s.store() }, Event: s.event, Handle: s.handle, Full: fullRole, BodyErr: writeBodyErr}
 	s.savedPrompts = saved.NewPrompts(savedHost)
 	s.toolPolicy = s.newToolPolicy()
+	s.mcpSources = s.newMCPSources()
 	s.settingsTool = s.newSettingsTool()
 	s.toolUse = s.newToolUse()
 	saved.Register(savedHost)

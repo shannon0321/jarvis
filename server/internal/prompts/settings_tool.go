@@ -2,6 +2,9 @@ package prompts
 
 import "strings"
 
+// RenderMCPSourceSettings describes the settings surface for custom MCP sources.
+func RenderMCPSourceSettings() string { return render("assistant/mcp_source_settings", nil) }
+
 // SettingsDescribe is one persona_settings key as describe tells the model about it.
 type SettingsDescribe struct {
 	Key, Title, About, Actions, Value, Schema string

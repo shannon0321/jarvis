@@ -130,3 +130,31 @@ func TestResultRendersCatalogErrorsInEnglish(t *testing.T) {
 		t.Fatalf("result %+v, want %q", got, want)
 	}
 }
+
+func TestDynamicCatalogCannotShadowBuiltins(t *testing.T) {
+	t.Parallel()
+	builtins := BuiltinProviders(func(ToolManifest) Handler {
+		return func(context.Context, CallContext, string, json.RawMessage) (proto.ToolResult, error) {
+			return proto.TextResult("built-in", false), nil
+		}
+	})
+	schema := json.RawMessage(`{"type":"object"}`)
+	demo := Dynamic([]ToolManifest{{Name: "agent_read", Domain: "mcp"}, {Name: "demo_get", Domain: "mcp"},
+		{Name: "demo_get", Domain: "mcp"}}, []proto.Tool{{Name: "agent_read", Description: "collision"},
+		{Name: "demo_get", InputSchema: schema}}, nil)
+	registry := New(append([]ToolProvider{demo}, builtins...)...)
+	session := Session{Policy: allowNames{"agent_read", "demo_get"}, ExtensionTags: []string{"extension:shared"}}
+	list := registry.Catalog(session, nil)
+	if len(list) != 2 || list[0].Name != "agent_read" || list[0].Description == "collision" ||
+		list[1].Name != "demo_get" || string(list[1].InputSchema) != string(schema) {
+		t.Fatalf("catalog = %+v", list)
+	}
+	res, err := registry.Invoke(t.Context(), session, CallContext{}, "agent_read", nil,
+		func(context.Context, CallContext, string, json.RawMessage) (proto.ToolResult, error) {
+			t.Fatal("extension shadowed the built-in")
+			return proto.ToolResult{}, nil
+		}, nil)
+	if err != nil || res.Content[0].Text != "built-in" {
+		t.Fatalf("built-in result %+v, %v", res, err)
+	}
+}

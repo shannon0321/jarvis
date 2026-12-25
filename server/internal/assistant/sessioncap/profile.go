@@ -3,6 +3,7 @@ package sessioncap
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -154,7 +155,17 @@ func (p Policy) Disabled(name string, tags []string, workNode bool) bool {
 
 // Asks: a call of name waits for the owner's card first. A floor tool never does: the control plane must not stall.
 func (p Policy) Asks(name string, tags []string) bool {
-	return !onFloor(p.base.ID, name) && p.owner.Approval(name, tags) == ApprovalAsk
+	if onFloor(p.base.ID, name) {
+		return false
+	}
+	switch p.owner.Approval(name, tags) {
+	case ApprovalAsk:
+		return true
+	case ApprovalAllowExec:
+		return false
+	default:
+		return slices.Contains(tags, "mcp") && slices.Contains(tags, "tag:write")
+	}
 }
 
 // grants says the owner's policy may add a tool to this role: a role there is, off a work computer the role may not be
@@ -182,6 +193,14 @@ func (p Policy) QuestionRoute() string {
 func (p Policy) Select(name string, tags []string, workNode bool) (template string, schema json.RawMessage, allowed bool) {
 	own := p.base.selected(name, tags, workNode)
 	verdict := p.owner.eligible(name, tags)
+	if slices.Contains(tags, "mcp") {
+		if p.owner == nil || !slices.ContainsFunc(tags, func(tag string) bool {
+			return strings.HasPrefix(tag, "source:") && slices.Contains(p.owner.Allow, tag)
+		}) {
+			return "", nil, false
+		}
+		own = false
+	}
 	if p.base.ID == Guest && !slices.Contains(p.guest, name) || !own && (verdict <= 0 || !p.grants(tags, workNode)) {
 		return "", nil, false
 	}

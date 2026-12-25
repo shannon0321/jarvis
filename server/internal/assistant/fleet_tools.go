@@ -10,12 +10,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -38,11 +40,91 @@ func (s *Service) toolRegistry(shared, assistantOnly []proto.Tool) toolreg.Regis
 	return newToolRegistry(shared, assistantOnly, s.bindTool, s.invokeExtension)
 }
 
-func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolManifest) toolreg.Handler, invoke toolreg.Handler) toolreg.Registry {
+func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolManifest) toolreg.Handler, invoke toolreg.Handler, dynamic ...toolreg.ToolProvider) toolreg.Registry {
 	return toolreg.New(slices.Concat(
-		[]toolreg.ToolProvider{toolreg.Extensions(shared, "extension:shared", invoke)}, toolreg.BuiltinProviders(bind),
-		[]toolreg.ToolProvider{toolreg.Extensions(assistantOnly, "extension:assistant", invoke)},
+		toolreg.BuiltinProviders(bind), []toolreg.ToolProvider{
+			toolreg.Extensions(shared, "extension:shared", invoke),
+			toolreg.Extensions(assistantOnly, "extension:assistant", invoke),
+		}, dynamic,
 	)...)
+}
+
+func (s *Service) newMCPSources() *mcpsources.Domain {
+	return mcpsources.New(mcpsources.Dependencies{
+		Store: storeOf[mcpsources.Store](s), Runner: mcpsources.SandboxRunner{},
+		Main: s.fromMainConversation, Prepare: s.waitPreparedCard, Approve: s.confirmMCPSource,
+		Seal: s.sealKey, Open: s.openKey, Resolve: s.resolveMCPSourceSecret,
+		Connector: func(id string) bool {
+			ids, ok := s.ext.(interface{ ConnectorID(string) bool })
+			return ok && ids.ConnectorID(id)
+		},
+		CardLive: func(id string) bool { _, ok := s.pendingIx(id); return ok }, Effects: s.mcpSourceEffects,
+		Changed: s.mcpChanges.notify, Language: s.lang, Home: identity.HomeDir(), Now: time.Now,
+		Random: func() string { return randomHex(12) },
+	})
+}
+
+func (s *Service) resolveMCPSourceSecret(ctx context.Context, ref, id string) (string, error) {
+	resolver, ok := s.ext.(interface {
+		ResolveSecret(context.Context, string, wire.SecretPurpose, string) (string, error)
+	})
+	if !ok {
+		return "", noSecretProvider(ref)
+	}
+	return resolver.ResolveSecret(ctx, ref, wire.SecretPurpose{Kind: "mcp_source", ID: id}, "settings")
+}
+
+func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) error {
+	now := time.Now().UTC()
+	ix := proto.Interaction{ID: "ix_" + randomHex(12), MachineID: call.Machine, SessionID: call.Session,
+		Kind: proto.IxPermission, ToolName: call.Name, ToolInput: call.Arguments, CreatedAt: now,
+		ExpiresAt: now.Add(15 * time.Minute), AlwaysKeys: []string{call.ApprovalKey},
+		Summary: i18n.T(s.lang(ctx), "assistant-tool_policy.ask", i18n.Args{"tool": call.Name})}
+	if _, ok := s.alwaysAllowed(ctx, ix); ok {
+		return nil
+	}
+	ix = s.ownCard(ctx, ix)
+	kept := s.fleetStore() != nil && alwaysCard(ix)
+	ix.AlwaysHonored = &kept
+	origin := cardOfManager
+	if call.Role == string(sessioncap.Worker) {
+		origin = cardOfMCPWorker
+	}
+	r, err := s.waitCard(ctx, ix, nil, origin)
+	if err != nil {
+		return err
+	}
+	if !r.UserAllowed() {
+		return i18n.Err("assistant-mcp_sources.declined")
+	}
+	return nil
+}
+
+func (s *Service) sourceToolRegistry(ctx context.Context, shared, own []proto.Tool, policy sessioncap.Policy) (toolreg.Registry, error) {
+	list, err := s.mcpSources.Catalog(ctx)
+	if err != nil {
+		return toolreg.Registry{}, err
+	}
+	return newToolRegistry(shared, own, s.bindTool, s.invokeExtension, s.mcpSourceProvider(list, policy)), nil
+}
+
+func (s *Service) mcpSourceProvider(list []mcpsources.Tool, policy sessioncap.Policy) toolreg.ToolProvider {
+	tools := make([]proto.Tool, 0, len(list))
+	manifests := make([]toolreg.ToolManifest, 0, len(list))
+	targets := make(map[string]mcpsources.Tool, len(list))
+	asks := make(map[string]bool, len(list))
+	for _, t := range list {
+		tools = append(tools, t.Tool)
+		targets[t.Name] = t
+		m := toolreg.ToolManifest{Name: t.Name, Domain: "mcp",
+			CapabilitiesTag: []string{"mcp", "source:" + t.Source}, AllowWorkNode: t.WorkComputers, MutatesExternal: !t.ReadOnly}
+		manifests = append(manifests, m)
+		asks[t.Name] = policy.Asks(t.Name, m.Labels())
+	}
+	return toolreg.Dynamic(manifests, tools, func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+		request := mcpsources.Call{Machine: call.MachineID, Session: call.SessionID, Role: call.Role, Arguments: args}
+		return s.mcpSources.Invoke(ctx, targets[name], request, asks[name])
+	})
 }
 
 func (s *Service) extensionCatalog(ctx context.Context, assistant bool) (shared, assistantOnly []proto.Tool) {
@@ -154,7 +236,10 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 	if (ranked || policy.Widens()) && (machine != "" || session != "") {
 		denied = s.guardDeniedForDiscovery(ctx, machine, session)
 	}
-	registry := newToolRegistry(shared, own, nil, nil)
+	registry, err := s.sourceToolRegistry(ctx, shared, own, policy)
+	if err != nil {
+		return nil, false, err
+	}
 	tools := registry.Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
 		return !denied[m.Name] && (m.Domain != "a2a" || a2a)
 	})
@@ -221,7 +306,10 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 		// has no extension tools.
 		shared, assistantOnly = s.extensionCatalog(ctx, meta.Call.Assistant)
 	}
-	registry := s.toolRegistry(shared, assistantOnly)
+	registry, err := s.sourceToolRegistry(ctx, shared, assistantOnly, policy)
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true)
+	}
 	if meta.Session.WorkNode && role == sessioncap.Worker {
 		if _, allowed := registry.Resolve(meta.Session, name); !allowed {
 			if registry.OwnerDisabled(meta.Session, name) {
@@ -239,7 +327,7 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	}
 	// An assistant tool passes the owner's tool policy after the ceilings every assistant call passes (Service.Tool and
 	// granted), so that the owner is never asked about a call that is refused anyway.
-	if entry, _ := registry.Resolve(meta.Session, name); own == nil || !slices.Contains(entry.CapabilitiesTag, "assistant") {
+	if entry, _ := registry.Resolve(meta.Session, name); entry.Domain != "mcp" && (own == nil || !slices.Contains(entry.CapabilitiesTag, "assistant")) {
 		if err := s.policyGate(ctx, registry, meta, name, args); err != nil {
 			return proto.TextResult(err.Error(), true)
 		}

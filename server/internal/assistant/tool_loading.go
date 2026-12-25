@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -113,20 +114,31 @@ func (c toolPolicyCompiler) Views(ctx context.Context, body string) ([]bricks.Vi
 }
 
 func (c toolPolicyCompiler) view(ctx context.Context, kind sessioncap.Kind, owner *sessioncap.KindPolicy) bricks.View {
+	sources, err := c.s.mcpSources.Catalog(ctx)
+	if err != nil {
+		return bricks.View{Role: string(kind)}
+	}
+	return c.viewWithSources(ctx, kind, owner, sources, false)
+}
+
+func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap.Kind, owner *sessioncap.KindPolicy, sources []mcpsources.Tool, work bool) bricks.View {
 	role := kind.Role()
 	assistant := role == sessioncap.Main || role == sessioncap.Assistant
 	var shared, own []proto.Tool
-	if role != sessioncap.Supervisor || owner != nil && len(owner.Allow) > 0 {
+	if !work && (role != sessioncap.Supervisor || owner != nil && len(owner.Allow) > 0) {
 		shared, own = c.s.extensionCatalog(ctx, assistant || role == sessioncap.Guest)
 	}
-	registry := newToolRegistry(shared, own, nil, nil)
 	policy := sessioncap.Builtin(role, nil)
+	registry := newToolRegistry(shared, own, nil, nil, c.s.mcpSourceProvider(sources, policy))
 	if role == sessioncap.Guest {
 		policy = sessioncap.Builtin(role, registry.Names()) // a guest may be granted any of them
 	}
 	policy = policy.Under(owner)
-	tools := c.s.withToolLoading(ctx, registry, registry.Catalog(toolreg.Session{Policy: policy, Knowledge: true}, nil), policy, kind)
+	tools := c.s.withToolLoading(ctx, registry, registry.Catalog(toolreg.Session{Policy: policy, Knowledge: true, WorkNode: work}, nil), policy, kind)
 	view := bricks.View{Role: string(kind)}
+	if work {
+		view.Role = "work_node"
+	}
 	agy := mcpserver.Declared(proto.MCPToolsSnapshot{Tools: tools, Assistant: &assistant}, true)
 	deferred := false
 	weigh := func(name, description string, schema json.RawMessage) {
@@ -152,10 +164,38 @@ func (c toolPolicyCompiler) view(ctx context.Context, kind sessioncap.Kind, owne
 	return view
 }
 
+func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsources.Tool) (json.RawMessage, error) {
+	policy, _, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := toolPolicyCompiler{s}
+	var effects []bricks.RoleDiff
+	for _, kind := range sessioncap.Kinds {
+		owner := policy.For(kind)
+		if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, false), c.viewWithSources(ctx, kind, owner, after, false)); diff != nil {
+			effects = append(effects, *diff)
+		}
+	}
+	kind := sessioncap.KindWorker
+	owner := policy.For(kind)
+	if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, true), c.viewWithSources(ctx, kind, owner, after, true)); diff != nil {
+		effects = append(effects, *diff)
+	}
+	if len(effects) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(effects)
+}
+
 // everyTool is every tool there is now, live extensions' included.
 func (c toolPolicyCompiler) everyTool(ctx context.Context) toolreg.Registry {
 	shared, own := c.s.extensionCatalog(ctx, true)
-	return newToolRegistry(shared, own, nil, nil)
+	registry, err := c.s.sourceToolRegistry(ctx, shared, own, sessioncap.Builtin(sessioncap.Main, nil))
+	if err != nil {
+		return newToolRegistry(shared, own, nil, nil)
+	}
+	return registry
 }
 
 func (c toolPolicyCompiler) Known(ctx context.Context) func(string) bool {

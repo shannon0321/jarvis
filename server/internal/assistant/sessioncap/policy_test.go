@@ -313,3 +313,30 @@ func TestRanksUnderThePolicy(t *testing.T) {
 		t.Fatalf("receipts do not bind the policy: %s %v", body, err)
 	}
 }
+
+func TestBrokeredToolsRequireSourceGrantAndDefaultToLazyAsk(t *testing.T) {
+	t.Parallel()
+	const tool = "demo_get"
+	tags := []string{"mcp", "source:demo", "tag:mcp", "tag:write"}
+	labels := func(string) []string { return tags }
+	for _, kind := range Kinds {
+		p := Builtin(kind.Role(), []string{tool})
+		if _, _, ok := p.Select(tool, tags, false); ok {
+			t.Errorf("%s discovered source without owner grant", kind)
+		}
+		p = p.Under(&KindPolicy{Allow: []string{"source:demo"}})
+		if _, _, ok := p.Select(tool, tags, false); !ok || !p.Asks(tool, tags) {
+			t.Errorf("%s did not grant with default ask", kind)
+		}
+		if r, c := p.Ranks(kind, []string{tool}, labels); r[tool] != 0 || c[tool] {
+			t.Errorf("%s did not defer the tool: %v %v", kind, r, c)
+		}
+		if p.Asks(tool, []string{"mcp", "source:demo", "tag:read"}) {
+			t.Errorf("%s asked for an owner-approved read-only tool", kind)
+		}
+		p = p.Under(&KindPolicy{Allow: []string{"source:demo"}, AllowExec: []string{"source:demo"}, Eager: []string{tool}})
+		if r, c := p.Ranks(kind, []string{tool}, labels); p.Asks(tool, tags) || r[tool] == 0 || !c[tool] {
+			t.Errorf("%s lost the explicit owner override: %v %v", kind, r, c)
+		}
+	}
+}

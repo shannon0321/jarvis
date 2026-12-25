@@ -71,7 +71,7 @@ type Dependencies[P any] struct {
 	Hub                Hub
 	Connections        Connections
 	Launchers          func(context.Context, assistantwire.ToolCall, json.RawMessage) proto.ToolResult
-	Policy             Owner
+	Owners             []Owner
 	Registry           Registry
 	Directory          Directory
 	Language           func(context.Context) i18n.Lang
@@ -106,8 +106,10 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 	if a.Active() && a.Action != "" && a.Action != "list" {
 		return proto.TextResult("paging is available only for list", true)
 	}
-	if o := d.deps.Policy; o != nil && (a.Key == o.Key() || a.Action == "revert" && o.Owns(a.Value)) {
-		return o.Tool(ctx, call, args)
+	for _, o := range d.deps.Owners {
+		if a.Key == o.Key() || a.Key == "" && a.Action == "revert" && o.Owns(a.Value) {
+			return o.Tool(ctx, call, args)
+		}
 	}
 	if a.Action == "revert" {
 		key, value, err := revertOf(a.Value)
@@ -173,8 +175,8 @@ func (d *Domain[P]) list(ctx context.Context, call assistantwire.ToolCall, query
 	for _, e := range entries {
 		all = append(all, e.Setting)
 	}
-	if d.deps.Policy != nil {
-		all = append(all, d.deps.Policy.Setting())
+	for _, o := range d.deps.Owners {
+		all = append(all, o.Setting())
 	}
 	return d.deps.Directory.Render(ctx, call, query, all, d.deps.Now())
 }

@@ -109,7 +109,11 @@ func (s *Service) questionSupervisor(ctx context.Context, ix proto.Interaction) 
 }
 
 func (s *Service) routeAsk(ctx context.Context, ix proto.Interaction) bool {
-	if !routable(ix) {
+	s.fleet.mu.Lock()
+	p := s.fleet.interactions[ix.ID]
+	brokered := p != nil && p.mcpWorker
+	s.fleet.mu.Unlock()
+	if !brokered && !routable(ix) {
 		return false
 	}
 	s.supervise.routingMu.Lock()
@@ -119,7 +123,7 @@ func (s *Service) routeAsk(ctx context.Context, ix proto.Interaction) bool {
 		return false
 	}
 	s.fleet.mu.Lock()
-	p := s.fleet.interactions[ix.ID]
+	p = s.fleet.interactions[ix.ID]
 	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
 		s.fleet.mu.Unlock()
 		return false

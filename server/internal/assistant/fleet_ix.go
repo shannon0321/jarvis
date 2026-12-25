@@ -38,6 +38,7 @@ type pending struct {
 	ix           proto.Interaction
 	done         chan proto.Resolution
 	managerOwned bool
+	mcpWorker    bool
 	// agentAsks: a node raised it for its agent's own call (nodeInteraction, a Codex dialog). The manager's own
 	// confirmations do not set it: they take no yes but the owner's (proto.Resolution.UserAllowed).
 	agentAsks bool
@@ -356,9 +357,10 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 type cardOrigin int
 
 const (
-	cardOfHub     cardOrigin = iota // a feature of the hub, an extension, a prepared approval
-	cardOfManager                   // pending.managerOwned
-	cardOfAgent                     // pending.agentAsks
+	cardOfHub       cardOrigin = iota // a feature of the hub, an extension, a prepared approval
+	cardOfManager                     // pending.managerOwned
+	cardOfAgent                       // pending.agentAsks
+	cardOfMCPWorker                   // manager-owned; the worker's supervisor can escalate it
 )
 
 // waitInteraction registers a hook interaction and blocks until it is resolved, cancelled or expires.
@@ -452,7 +454,8 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 		return proto.Resolution{Dismiss: true}, nil
 	}
 	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), prepared: prepared,
-		managerOwned: origin == cardOfManager, agentAsks: origin == cardOfAgent}
+		managerOwned: origin == cardOfManager || origin == cardOfMCPWorker, agentAsks: origin == cardOfAgent,
+		mcpWorker: origin == cardOfMCPWorker}
 	var replaced *pending
 	var dropped []*pending
 	s.fleet.mu.Lock()

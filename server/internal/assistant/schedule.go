@@ -52,6 +52,7 @@ var (
 // Run runs what the assistant does on its own until ctx ends: the scheduled tasks, closing finished tasks' agents, the
 // knowledge base.
 func (s *Service) Run(ctx context.Context) {
+	defer s.mcpSources.Close()
 	s.running.Store(&ctx)
 	go s.agents.RunDelivery(ctx)
 	go s.conditions.Run(ctx)

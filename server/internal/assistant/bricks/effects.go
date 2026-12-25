@@ -40,7 +40,7 @@ type report struct {
 
 type effects struct {
 	Reasons  []reason   `json:"reasons,omitempty"`
-	Roles    []roleDiff `json:"roles,omitempty"`
+	Roles    []RoleDiff `json:"roles,omitempty"`
 	Warnings []warning  `json:"warnings,omitempty"`
 }
 
@@ -59,8 +59,8 @@ type warning struct {
 	Source   string `json:"source,omitempty"`
 }
 
-// roleDiff is what changes for one kind of conversation, and what it then declares up front.
-type roleDiff struct {
+// RoleDiff is what changes for one kind of conversation, and what it then declares up front.
+type RoleDiff struct {
 	Role         string    `json:"role"`
 	Added        []string  `json:"added,omitempty"`
 	Removed      []string  `json:"removed,omitempty"`
@@ -87,7 +87,7 @@ func receipt(r report) string {
 	return "receipt: " + marshal(r)
 }
 
-func (r roleDiff) changes() bool {
+func (r RoleDiff) changes() bool {
 	return len(r.Added)+len(r.Removed)+len(r.NowEager)+len(r.NowLazy)+len(r.AsksFirst)+len(r.NoLongerAsks) > 0
 }
 
@@ -107,19 +107,17 @@ func (d *Domain) weigh(ctx context.Context, before, after string) (effects, erro
 		if i := slices.IndexFunc(was, func(v View) bool { return v.Role == next.Role }); i >= 0 {
 			prev = was[i]
 		}
-		diff := compare(prev, next)
+		diff := CompareViews(prev, next)
+		if diff == nil {
+			continue
+		}
 		for _, name := range diff.Added {
 			out.Reasons = append(out.Reasons, reason{Role: next.Role, Why: whyGains, Tool: name})
 		}
 		for _, name := range diff.NoLongerAsks {
 			out.Reasons = append(out.Reasons, reason{Role: next.Role, Why: whyAsksLess, Tool: name})
 		}
-		if !diff.changes() {
-			continue
-		}
-		diff.Declared = &declared{EagerBytesBefore: prev.EagerBytes, EagerBytes: next.EagerBytes, AgyBytes: next.AgyBytes,
-			AgyLimit: toolpriority.AgyDeclareBytes, AgyOverflow: next.Overflow}
-		out.Roles = append(out.Roles, diff)
+		out.Roles = append(out.Roles, *diff)
 		if len(diff.Removed) > 0 && d.deps.Standing != nil {
 			texts := d.deps.Standing(ctx, next.Role)
 			for _, name := range diff.Removed {
@@ -152,8 +150,9 @@ func (d *Domain) weigh(ctx context.Context, before, after string) (effects, erro
 	return out, nil
 }
 
-func compare(was, is View) roleDiff {
-	diff := roleDiff{Role: is.Role}
+// CompareViews reports discovery and approval changes with the same declaration budget used by the tool policy.
+func CompareViews(was, is View) *RoleDiff {
+	diff := RoleDiff{Role: is.Role}
 	before := map[string]Tool{}
 	for _, t := range was.Tools {
 		before[t.Name] = t
@@ -183,7 +182,12 @@ func compare(was, is View) roleDiff {
 			diff.Removed = append(diff.Removed, t.Name)
 		}
 	}
-	return diff
+	if !diff.changes() && was.EagerBytes == is.EagerBytes && was.AgyBytes == is.AgyBytes && slices.Equal(was.Overflow, is.Overflow) {
+		return nil
+	}
+	diff.Declared = &declared{EagerBytesBefore: was.EagerBytes, EagerBytes: is.EagerBytes, AgyBytes: is.AgyBytes,
+		AgyLimit: toolpriority.AgyDeclareBytes, AgyOverflow: is.Overflow}
+	return &diff
 }
 
 // mentions: text names the tool as a word of its own.

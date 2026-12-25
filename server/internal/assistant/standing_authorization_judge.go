@@ -71,7 +71,7 @@ func (s *Service) standingAnswered(ids []string, intents map[string]askroute.Sta
 		}
 		s.fleet.mu.Lock()
 		p := s.fleet.interactions[id]
-		if p == nil || p.claimed || p.told || p.route == nil {
+		if p == nil || p.claimed || p.told || p.route == nil || p.mcpWorker {
 			s.fleet.mu.Unlock()
 			continue
 		}

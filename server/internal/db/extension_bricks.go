@@ -38,6 +38,7 @@ type ExtensionBrick struct {
 	Body, Digest, ApprovedDigest              string
 	Revision                                  int64
 	SealedEnv, SealedHeaders                  string
+	ToolCatalog                               string
 	PendingBody, PendingDigest, PendingCardID string
 	Paused                                    bool
 	PausedBy, PausedReason                    string
@@ -79,12 +80,12 @@ func (b ExtensionBrick) State(cardLive bool) string {
 }
 
 const brickColumns = `kind, id, body, digest, approved_digest, revision, sealed_env, sealed_headers, pending_body,
-	pending_digest, pending_card_id, paused, paused_by, paused_reason, updated_at`
+	pending_digest, pending_card_id, paused, paused_by, paused_reason, updated_at, tool_catalog`
 
 func scanBrick(row Row) (ExtensionBrick, error) {
 	var b ExtensionBrick
 	err := row.Scan(&b.Kind, &b.ID, &b.Body, &b.Digest, &b.ApprovedDigest, &b.Revision, &b.SealedEnv, &b.SealedHeaders,
-		&b.PendingBody, &b.PendingDigest, &b.PendingCardID, &b.Paused, &b.PausedBy, &b.PausedReason, &b.UpdatedAt)
+		&b.PendingBody, &b.PendingDigest, &b.PendingCardID, &b.Paused, &b.PausedBy, &b.PausedReason, &b.UpdatedAt, &b.ToolCatalog)
 	return b, err
 }
 
@@ -164,6 +165,16 @@ func (d *DB) DiscardExtensionBrick(ctx context.Context, kind, id, cardID string)
 // fits and the active revision is the one expected.
 func (d *DB) writeBrick(ctx context.Context, kind, id, body string, revision int64,
 	write func(*Tx, ExtensionBrick) error) (ExtensionBrick, error) {
+	var out ExtensionBrick
+	err := d.Transaction(ctx, func(tx *Tx) (err error) {
+		out, err = writeBrickIn(ctx, tx, kind, id, body, revision, write)
+		return err
+	})
+	return out, err
+}
+
+func writeBrickIn(ctx context.Context, tx *Tx, kind, id, body string, revision int64,
+	write func(*Tx, ExtensionBrick) error) (ExtensionBrick, error) {
 	limit, ok := brickLimits[kind]
 	if !ok || id == "" {
 		return ExtensionBrick{}, fmt.Errorf("no such definition %s/%s", kind, id)
@@ -171,33 +182,121 @@ func (d *DB) writeBrick(ctx context.Context, kind, id, body string, revision int
 	if len(body) > MaxBrickBody {
 		return ExtensionBrick{}, ErrBrickTooLarge
 	}
-	var out ExtensionBrick
-	err := d.Transaction(ctx, func(tx *Tx) error {
-		cur, err := scanBrick(tx.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,
-			kind, id))
-		if errors.Is(err, ErrNoRows) {
-			var n int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM extension_bricks WHERE kind = $1`, kind).Scan(&n); err != nil {
+	cur, err := scanBrick(tx.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,
+		kind, id))
+	if errors.Is(err, ErrNoRows) {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM extension_bricks WHERE kind = $1`, kind).Scan(&n); err != nil {
+			return ExtensionBrick{}, err
+		}
+		if n >= limit {
+			return ExtensionBrick{}, fmt.Errorf("%w (%d %s definitions)", ErrBrickLimit, limit, kind)
+		}
+		cur = ExtensionBrick{Kind: kind, ID: id}
+		_, err = tx.Exec(ctx, `INSERT INTO extension_bricks (kind, id, updated_at) VALUES ($1, $2, persona_now())`, kind, id)
+	}
+	if err != nil {
+		return ExtensionBrick{}, err
+	}
+	if cur.Revision != revision {
+		return ExtensionBrick{}, ErrBrickChanged
+	}
+	if err := write(tx, cur); err != nil {
+		return ExtensionBrick{}, err
+	}
+	return scanBrick(tx.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,
+		kind, id))
+}
+
+// ExtensionBricks returns a complete inventory of one kind, including pending and paused definitions.
+func (d *DB) ExtensionBricks(ctx context.Context, kind string) ([]ExtensionBrick, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 ORDER BY id`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var bricks []ExtensionBrick
+	for rows.Next() {
+		b, err := scanBrick(rows)
+		if err != nil {
+			return nil, err
+		}
+		bricks = append(bricks, b)
+	}
+	return bricks, rows.Err()
+}
+
+// PauseExtensionBrick pauses the observed revision without changing its definition or its catalog.
+func (d *DB) PauseExtensionBrick(ctx context.Context, kind, id, by, reason string, revision int64) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE extension_bricks SET paused = 1, paused_by = $3, paused_reason = $4, updated_at = persona_now()
+		WHERE kind = $1 AND id = $2 AND revision = $5 AND paused = 0`, kind, id, by, reason, revision)
+	return err == nil && tag.RowsAffected() != 0, err
+}
+
+// SourceChange is one member of an atomic source edit. Empty Body deactivates the definition.
+type SourceChange struct {
+	ID, Body, Catalog, SealedEnv, SealedHeaders string
+	Revision                                    int64
+}
+
+func (d *DB) StageExtensionSources(ctx context.Context, changes []SourceChange, card string) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		for _, c := range changes {
+			if _, err := writeBrickIn(ctx, tx, BrickSource, c.ID, c.Body, c.Revision, func(tx *Tx, _ ExtensionBrick) error {
+				_, err := tx.Exec(ctx, `UPDATE extension_bricks SET pending_body = $2, pending_digest = $3,
+					pending_card_id = $4, updated_at = persona_now() WHERE kind = 'source' AND id = $1`,
+					c.ID, c.Body, BrickDigest(c.Body), card)
+				return err
+			}); err != nil {
 				return err
 			}
-			if n >= limit {
-				return fmt.Errorf("%w (%d %s definitions)", ErrBrickLimit, limit, kind)
+		}
+		return nil
+	})
+}
+
+// SaveExtensionSources applies an entire edit against the same revisions used for its diff. When a card
+// was required, all staged members must still match that card and the exact proposed definitions.
+func (d *DB) SaveExtensionSources(ctx context.Context, changes []SourceChange, card string) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		for _, c := range changes {
+			if _, err := writeBrickIn(ctx, tx, BrickSource, c.ID, c.Body, c.Revision, func(tx *Tx, cur ExtensionBrick) error {
+				digest := BrickDigest(c.Body)
+				if card != "" && (cur.PendingCardID != card || cur.PendingDigest != digest || cur.PendingBody != c.Body) {
+					return ErrBrickChanged
+				}
+				_, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $2, digest = $3, approved_digest = $3,
+					tool_catalog = $4, sealed_env = $5, sealed_headers = $6, revision = revision + 1, pending_body = '',
+					pending_digest = '', pending_card_id = '',
+					paused = CASE WHEN paused_by = 'breaker' THEN 0 ELSE paused END,
+					paused_reason = CASE WHEN paused_by = 'breaker' THEN '' ELSE paused_reason END,
+					paused_by = CASE WHEN paused_by = 'breaker' THEN '' ELSE paused_by END, updated_at = persona_now()
+					WHERE kind = 'source' AND id = $1`, c.ID, c.Body, digest, c.Catalog, c.SealedEnv, c.SealedHeaders)
+				return err
+			}); err != nil {
+				return err
 			}
-			cur = ExtensionBrick{Kind: kind, ID: id}
-			_, err = tx.Exec(ctx, `INSERT INTO extension_bricks (kind, id, updated_at) VALUES ($1, $2, persona_now())`, kind, id)
 		}
-		if err != nil {
+		return nil
+	})
+}
+
+func (d *DB) PublishExtensionSourceCatalog(ctx context.Context, id string, rev int64, catalog string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE extension_bricks SET tool_catalog = $3
+		WHERE kind = 'source' AND id = $1 AND revision = $2 AND paused = 0 AND tool_catalog <> $3`, id, rev, catalog)
+	return err == nil && tag.RowsAffected() != 0, err
+}
+
+func (d *DB) DiscardExtensionSources(ctx context.Context, card string) error {
+	if card == "" {
+		return errors.New("an MCP source approval card ID is required")
+	}
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM extension_bricks WHERE kind = 'source' AND revision = 0 AND pending_card_id = $1`, card); err != nil {
 			return err
 		}
-		if cur.Revision != revision {
-			return ErrBrickChanged
-		}
-		if err := write(tx, cur); err != nil {
-			return err
-		}
-		out, err = scanBrick(tx.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,
-			kind, id))
+		_, err := tx.Exec(ctx, `UPDATE extension_bricks SET pending_body = '', pending_digest = '', pending_card_id = '', updated_at = persona_now()
+			WHERE kind = 'source' AND pending_card_id = $1`, card)
 		return err
 	})
-	return out, err
 }

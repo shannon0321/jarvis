@@ -660,6 +660,11 @@ func (h *Manager) ConnectorTool(name string) bool {
 	return h.connectors != nil && h.connectors.Offers(name)
 }
 
+// ConnectorID reserves an installed connector's prefix for manager tool discovery.
+func (h *Manager) ConnectorID(id string) bool {
+	return h.connectors != nil && h.connectors.Get(id) != nil
+}
+
 // AssistantSummary is the text a gated command's card shows, as its extension names what the ids are; false: none.
 func (h *Manager) AssistantSummary(ctx context.Context, tool, summary string) (string, bool) {
 	if !h.ready(ctx) || h.extensions == nil {

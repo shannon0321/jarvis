@@ -59,7 +59,7 @@ type Plan struct {
 	// Env is the hub's environment, for what systemd-run needs to reach the user's manager.
 	Env []string
 	// Strict starts only after verifying independent kernel resource controls.
-	// ReadOnly replaces broad system/package/data mounts with exact runtime files.
+	// A non-nil ReadOnly replaces broad system/package/data mounts with exact runtime files.
 	Strict   bool
 	ReadOnly []Mount
 	// Development replaces only unavailable resource scopes in a tagged binary.
@@ -306,7 +306,7 @@ func Linux(bwrap string, plan Plan) (string, []string, []string) {
 // runs true after them, so the probe tries what a start does.
 func linuxSetup(plan Plan) []string {
 	args := []string{"--die-with-parent"}
-	if plan.Strict {
+	if plan.Strict || plan.ReadOnly != nil {
 		args = append(args, "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--cap-drop", "ALL",
 			"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
 			"--ro-bind", plan.Self, SelfPath, "--ro-bind", plan.ProxySocket, plan.ProxySocket)
@@ -410,6 +410,17 @@ func Darwin(plan Plan) (string, []string, []string) {
 		toolsRule(plan.Tools, real),
 		linkRule,
 	}, "\n")
+	if plan.ReadOnly != nil {
+		rules := []string{"(version 1)", "(deny default)", "(allow process-fork process-exec sysctl-read)",
+			`(allow network-outbound (remote ip ` + q("localhost:"+port) + `))`,
+			`(allow file-read* file-write* (subpath ` + q(real(plan.Data)) + `) (literal "/dev/null"))`,
+			`(allow file-read-metadata)`,
+		}
+		for _, m := range plan.ReadOnly {
+			rules = append(rules, `(allow file-read* (subpath `+q(real(m.Source))+`))`)
+		}
+		profile = strings.Join(rules, "\n")
+	}
 	args := append([]string{"-p", profile, plan.Command}, plan.Args...)
 	env := append(ProxyEnv(plan.ProxyURL), "HOME="+plan.Data, "TMPDIR="+tmp)
 	return "/usr/bin/sandbox-exec", args, env

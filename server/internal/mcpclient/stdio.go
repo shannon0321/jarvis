@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 const stdioQueueSize = 32
@@ -177,8 +178,15 @@ func (s *stdioTransport) writeFrame(ctx context.Context, frame []byte) writeResu
 	default:
 	}
 	// Closing the endpoint interrupts a blocked write to an unresponsive peer.
-	interrupt := context.AfterFunc(ctx, func() { s.stop(ctx.Err()) })
+	var writing atomic.Bool
+	writing.Store(true)
+	interrupt := context.AfterFunc(ctx, func() {
+		if writing.Swap(false) {
+			s.stop(ctx.Err())
+		}
+	})
 	n, err := s.conn.Write(append(frame, '\n'))
+	writing.Store(false)
 	interrupt()
 	if err == nil && n != len(frame)+1 {
 		err = io.ErrShortWrite

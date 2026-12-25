@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -338,6 +339,43 @@ func TestStdioRejectsAnOversizedFrameDuringACall(t *testing.T) {
 		_, _ = io.WriteString(p, strings.Repeat(" ", maxFrameBytes+2)+"\n")
 		if got := <-call; !errors.Is(got.err, ErrLimit) || !errors.Is(got.err, ErrAmbiguousOutcome) {
 			t.Fatalf("oversized frame: %+v", got)
+		}
+	})
+}
+
+type completedWrite struct {
+	cancel context.CancelFunc
+	closed atomic.Bool
+}
+
+func (w *completedWrite) Read([]byte) (int, error) { return 0, io.EOF }
+func (w *completedWrite) Write(data []byte) (int, error) {
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
+	}
+	return len(data), nil
+}
+func (w *completedWrite) Close() error { w.closed.Store(true); return nil }
+
+func TestStdioCancellationQueuedAsWriteCompletesDoesNotCloseConnection(t *testing.T) {
+	// Cancellation launches the callback while Write is returning. One processor
+	// keeps the completed Write and its caller together before that runnable callback.
+	previous := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previous)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := &completedWrite{cancel: cancel}
+		s := &stdioTransport{conn: conn, done: make(chan struct{})}
+		if res := s.writeFrame(ctx, []byte("{}")); res.err != nil || !res.started {
+			t.Fatalf("completed write: %+v", res)
+		}
+		synctest.Wait()
+		if conn.closed.Load() {
+			t.Fatal("queued cancellation closed the connection after the write completed")
+		}
+		if res := s.writeFrame(t.Context(), []byte("{}")); res.err != nil || !res.started {
+			t.Fatalf("next write: %+v", res)
 		}
 	})
 }

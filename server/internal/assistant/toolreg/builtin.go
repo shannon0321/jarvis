@@ -7,6 +7,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
+type builtinProvider struct{ provider }
+
 // BuiltinProviders registers fixed tools in their historical catalog order. Each domain uses the
 // same call adapter for its tools, regardless of the runtime that discovered or invoked them.
 func BuiltinProviders(invoke func(ToolManifest) Handler) []ToolProvider {
@@ -17,7 +19,7 @@ func BuiltinProviders(invoke func(ToolManifest) Handler) []ToolProvider {
 		if invoke != nil {
 			p.invoke = invoke(m)
 		}
-		providers = append(providers, p)
+		providers = append(providers, builtinProvider{p})
 	}
 	return providers
 }

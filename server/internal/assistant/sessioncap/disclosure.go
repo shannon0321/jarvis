@@ -52,16 +52,21 @@ func CoreRanks(role Role, kind Kind, names []string) map[string]int {
 func (p Policy) Ranks(kind Kind, names []string, tags func(string) []string) (ranks map[string]int, chosen map[string]bool) {
 	role := p.base.ID
 	var named, selected []string
-	if p.owner != nil {
+	if tags != nil {
 		chosen = map[string]bool{}
 		for _, name := range names {
-			if verdict := p.owner.disclosed(name, tags(name)); verdict != 0 && !onFloor(role, name) {
+			labels := tags(name)
+			if verdict := p.owner.disclosed(name, labels); verdict != 0 && !onFloor(role, name) {
 				chosen[name] = verdict > 0
+			} else if slices.Contains(labels, "mcp") {
+				chosen[name] = false
 			}
 		}
-		for _, name := range p.owner.Eager {
-			if chosen[name] {
-				named = append(named, name)
+		if p.owner != nil {
+			for _, name := range p.owner.Eager {
+				if chosen[name] {
+					named = append(named, name)
+				}
 			}
 		}
 		for _, name := range names {

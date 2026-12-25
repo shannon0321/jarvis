@@ -506,7 +506,10 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 		return nil
 	}
 	policy = policy.Under(rules.For(sessioncap.KindSupervisor))
-	registry := newToolRegistry(nil, nil, nil, nil)
+	registry, err := s.sourceToolRegistry(ctx, nil, nil, policy)
+	if err != nil {
+		return nil
+	}
 	tools := registry.Catalog(toolreg.Session{Policy: policy, Knowledge: s.knowledge.Mounted()}, nil)
 	return s.withToolLoading(ctx, registry, tools, policy, sessioncap.KindSupervisor)
 }

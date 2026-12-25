@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
@@ -62,22 +63,37 @@ type Registry struct {
 func New(providers ...ToolProvider) Registry {
 	r := Registry{byName: make(map[string]Entry)}
 	for _, provider := range providers {
-		for _, m := range provider.Manifests() {
-			entry := Entry{ToolManifest: m, provider: provider}
-			if p, ok := provider.(interface{ declaration(string) proto.Tool }); ok {
-				entry.tool = p.declaration(m.Name)
-			}
-			r.entries = append(r.entries, entry)
-			r.byName[m.Name] = entry
+		if _, builtin := provider.(builtinProvider); builtin {
+			r.register(provider)
+		}
+	}
+	for _, provider := range providers {
+		if _, builtin := provider.(builtinProvider); !builtin {
+			r.register(provider)
 		}
 	}
 	return r
 }
 
+func (r *Registry) register(provider ToolProvider) {
+	for _, m := range provider.Manifests() {
+		if _, exists := r.byName[m.Name]; exists {
+			slog.Warn("skipping duplicate tool declaration", "tool", m.Name, "domain", m.Domain)
+			continue
+		}
+		entry := Entry{ToolManifest: m, provider: provider}
+		if p, ok := provider.(interface{ declaration(string) proto.Tool }); ok {
+			entry.tool = p.declaration(m.Name)
+		}
+		r.entries = append(r.entries, entry)
+		r.byName[m.Name] = entry
+	}
+}
+
 // Builtin returns the manager-owned definition for trusted internal calls.
 func (r Registry) Builtin(name string) (Entry, bool) {
 	e, ok := r.byName[name]
-	return e, ok && e.Domain != "extension"
+	return e, ok && e.tool.Name == ""
 }
 
 type Session struct {
@@ -87,9 +103,9 @@ type Session struct {
 	ExtensionTags []string
 }
 
-// labels are the manifest's tags and what else the owner's tool policy selects it by: tag:<domain>, and tag:read or
+// Labels are the manifest's tags and what else the owner's tool policy selects it by: tag:<domain>, and tag:read or
 // tag:write by whether it changes something.
-func (m ToolManifest) labels() []string {
+func (m ToolManifest) Labels() []string {
 	effect := "tag:read"
 	if m.MutatesExternal {
 		effect = "tag:write"
@@ -106,7 +122,7 @@ func (s Session) permits(e Entry) (string, json.RawMessage, bool) {
 	if !s.ceiling(e) {
 		return "", nil, false
 	}
-	return s.Policy.Select(e.Name, e.labels(), s.WorkNode)
+	return s.Policy.Select(e.Name, e.Labels(), s.WorkNode)
 }
 
 // disabled: the owner's tool policy, and nothing else, keeps e from the session.
@@ -114,7 +130,7 @@ func (s Session) disabled(e Entry) bool {
 	p, ok := s.Policy.(interface {
 		Disabled(name string, tags []string, workNode bool) bool
 	})
-	return ok && s.ceiling(e) && p.Disabled(e.Name, e.labels(), s.WorkNode)
+	return ok && s.ceiling(e) && p.Disabled(e.Name, e.Labels(), s.WorkNode)
 }
 
 // DisabledNames are the listed tools the owner's tool policy keeps from the session.
@@ -131,9 +147,9 @@ func (r Registry) DisabledNames(session Session) []string {
 // Tags are what a policy selects name by: its entry's labels, else those of a live extension tool no list carried.
 func (r Registry) Tags(name string) []string {
 	if e, ok := r.byName[name]; ok {
-		return e.labels()
+		return e.Labels()
 	}
-	return extensionManifest(name).labels()
+	return extensionManifest(name).Labels()
 }
 
 // Lists says whether name is a tool of the registry's.
@@ -146,7 +162,7 @@ func (r Registry) Lists(name string) bool {
 func (r Registry) Names() []string {
 	names := make([]string, 0, len(r.entries))
 	for _, e := range r.entries {
-		if e.SchemaName != "" || e.Domain == "extension" {
+		if e.SchemaName != "" || e.tool.Name != "" {
 			names = append(names, e.Name)
 		}
 	}
@@ -156,7 +172,7 @@ func (r Registry) Names() []string {
 // Tagged says whether a tag: selector for tag would match any listed tool.
 func (r Registry) Tagged(tag string) bool {
 	return slices.ContainsFunc(r.entries, func(e Entry) bool {
-		labels := e.labels()
+		labels := e.Labels()
 		return slices.Contains(labels, tag) || slices.Contains(labels, "tag:"+tag)
 	})
 }
@@ -184,7 +200,7 @@ func (r Registry) Catalog(session Session, enabled func(ToolManifest) bool) []pr
 		if !ok || enabled != nil && !enabled(e.ToolManifest) {
 			continue
 		}
-		if e.Domain == "extension" {
+		if e.tool.Name != "" {
 			t := e.tool
 			if len(override) > 0 {
 				t.InputSchema = slices.Clone(override)
@@ -225,12 +241,22 @@ func (p provider) Invoke(ctx context.Context, c CallContext, name string, args j
 
 // Extensions adapts an active extension catalog without rewriting its declarations.
 func Extensions(tools []proto.Tool, tag string, invoke Handler) ToolProvider {
-	p := provider{tools: make(map[string]proto.Tool), invoke: invoke}
+	manifests := make([]ToolManifest, 0, len(tools))
 	for _, t := range tools {
 		m := extensionManifest(t.Name)
 		m.CapabilitiesTag = []string{tag, "extension:guest"}
-		p.manifests = append(p.manifests, m)
-		p.tools[t.Name] = t
+		manifests = append(manifests, m)
+	}
+	return Dynamic(manifests, tools, invoke)
+}
+
+// Dynamic adapts declarations supplied by a provider at runtime.
+func Dynamic(manifests []ToolManifest, tools []proto.Tool, invoke Handler) ToolProvider {
+	p := provider{manifests: manifests, tools: make(map[string]proto.Tool, len(tools)), invoke: invoke}
+	for _, t := range tools {
+		if _, exists := p.tools[t.Name]; !exists {
+			p.tools[t.Name] = t
+		}
 	}
 	return p
 }
@@ -266,9 +292,8 @@ func (r Registry) Refusal(session Session, name string) error {
 // live is the manifest Invoke hands the extensions' live dispatch name with: the list's when it carries it, else the
 // session's extension tags. ok says session may call it there; some names never go.
 func (r Registry) live(session Session, name string) (m ToolManifest, ok bool) {
-	entry := r.byName[name]
-	if entry.Domain == "knowledge" || name == "persona_settings" || entry.Domain == "a2a" || entry.Domain == "secrets" ||
-		len(session.ExtensionTags) == 0 {
+	entry, listed := r.byName[name]
+	if listed && entry.Domain != "extension" || len(session.ExtensionTags) == 0 {
 		return ToolManifest{}, false
 	}
 	m = extensionManifest(name)
@@ -287,7 +312,7 @@ func (r Registry) Unlisted(session Session, name string) (tags []string, callabl
 		return nil, false, false
 	}
 	m, callable := r.live(session, name)
-	return m.labels(), callable, !callable && session.disabled(Entry{ToolManifest: m})
+	return m.Labels(), callable, !callable && session.disabled(Entry{ToolManifest: m})
 }
 
 // Invoke uses the same profile selection as Catalog. Dynamic extensions can resolve
