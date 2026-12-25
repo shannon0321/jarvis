@@ -1,6 +1,8 @@
 package transcript
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -97,6 +99,48 @@ func want(t *testing.T, got []proto.Item, words ...string) {
 	}
 }
 
+func assertStructuralRecords(t *testing.T, f *File) {
+	t.Helper()
+	if f.tree == nil || len(f.tree.recs) == 0 {
+		t.Fatal("file did not index any branch records")
+	}
+	for _, rec := range f.tree.recs {
+		if rec.raw != nil {
+			t.Fatalf("branch record %q retains %d bytes from the input", rec.uuid, len(rec.raw))
+		}
+	}
+}
+
+func assertSameBranchItems(t *testing.T, got, want []proto.Item) {
+	t.Helper()
+	encode := func(items []proto.Item) []byte {
+		data, err := json.Marshal(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if !bytes.Equal(encode(got), encode(want)) {
+		t.Fatalf("visible items differ:\n got %s\nwant %s", encode(got), encode(want))
+	}
+}
+
+func TestFileBranchRecordsOwnTheirTopology(t *testing.T) {
+	l := rewound()
+	l.add(fmt.Sprintf(`{"type":"attachment","uuid":"h4","parentUuid":"t4","padding":%q}`, strings.Repeat("x", 64<<10)))
+	input := []byte(l.b.String())
+	f := &File{tree: &branchTree{}}
+	f.parseLines(input, 0, 1, &f.meta, f.tree, &f.items, nil)
+	assertStructuralRecords(t, f)
+	clear(input)
+	if last := f.tree.recs[len(f.tree.recs)-1]; last.uuid != "h4" || last.parent != "t4" {
+		t.Fatalf("branch identity changed after clearing the parse buffer: %+v", last)
+	}
+	if !f.tree.hidden["u2"] || f.tree.hidden["u4"] {
+		t.Fatalf("visible branch changed after clearing the parse buffer: %v", f.tree.hidden)
+	}
+}
+
 // A conversation of three exchanges; the user goes back to the second message and writes another. The turns gone back
 // over (second, third) are left out; what comes after the new message is shown.
 func rewound() *tline {
@@ -156,6 +200,7 @@ func TestGoingBackWhileWatchedChangesTheHistoryToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, first, "一", "答一", "二", "答二")
+	assertStructuralRecords(t, f)
 	if strings.Contains(span1.History, ".r") {
 		t.Fatalf("history %q before any branch", span1.History)
 	}
@@ -169,6 +214,7 @@ func TestGoingBackWhileWatchedChangesTheHistoryToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, fresh, "二改", "答二改")
+	assertStructuralRecords(t, f)
 	if span2.History == span1.History || !strings.HasSuffix(span2.History, ".r1") {
 		t.Fatalf("history %q → %q", span1.History, span2.History)
 	}
@@ -180,9 +226,10 @@ func TestGoingBackWhileWatchedChangesTheHistoryToken(t *testing.T) {
 	// A node that starts later and reads the whole file arrives at the same token and the same items.
 	g := NewFile(p)
 	_, span3, _ := g.RefreshSpan()
-	if span3.History != span2.History || !strings.EqualFold(strings.Join(texts(allItems(g)), "|"), strings.Join(texts(allItems(f)), "|")) {
+	if span3.History != span2.History {
 		t.Fatalf("a fresh read: %q, %q", span3.History, texts(allItems(g)))
 	}
+	assertSameBranchItems(t, allItems(g), allItems(f))
 	// Lines that go on from the new message keep coming.
 	more = &tline{}
 	more.user("u4", "a3", "接着", 9)
@@ -410,6 +457,7 @@ func TestBranchesAcrossWindows(t *testing.T) {
 	if windowed.base == 0 {
 		t.Fatal("the file was not read in a window")
 	}
+	assertStructuralRecords(t, windowed)
 	windowedTokenAtOpen := windowed.history()
 	// Page back to the start.
 	var seq int
@@ -422,17 +470,16 @@ func TestBranchesAcrossWindows(t *testing.T) {
 			break
 		}
 	}
-	windowedAll := texts(allItems(windowed))
+	windowedAll := allItems(windowed)
+	assertStructuralRecords(t, windowed)
 
 	windowBytes = 1 << 40
 	whole := NewFile(p)
 	if _, _, err := whole.RefreshSpan(); err != nil {
 		t.Fatal(err)
 	}
-	wholeAll := texts(allItems(whole))
-	if strings.Join(windowedAll, "|") != strings.Join(wholeAll, "|") || strings.Join(wholeAll, "|") != "一|答一|二改|答二改" {
-		t.Fatalf("windowed %q, whole %q", windowedAll, wholeAll)
-	}
+	want(t, windowedAll, "一", "答一", "二改", "答二改")
+	assertSameBranchItems(t, windowedAll, allItems(whole))
 	if windowed.history() != whole.history() {
 		t.Fatalf("history after paging back %q (opened with %q), whole read %q", windowed.history(), windowedTokenAtOpen, whole.history())
 	}
@@ -725,7 +772,7 @@ func TestTailSkippedLineIsTheSameInTheTree(t *testing.T) {
 		}
 		got, want := skipped.tree.recs[3], whole.tree.recs[3]
 		if got.uuid != want.uuid || got.parent != want.parent || got.prompt != want.prompt || got.reply != want.reply ||
-			got.system != want.system || got.turnEnd != want.turnEnd || got.prompt != c.prompt || got.hasOutcome != c.prompt {
+			got.system != want.system || got.turnEnd != want.turnEnd || got.prompt != c.prompt || (got.raw != nil) != c.prompt {
 			t.Fatalf("%.80s…: skipped %+v, whole %+v; a skipped line must keep only the tree shape, not new outcome evidence", c.line, got, want)
 		}
 	}

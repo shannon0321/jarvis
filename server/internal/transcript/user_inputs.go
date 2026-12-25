@@ -223,7 +223,6 @@ func (f *File) scanUserInputs(source fileRevision, rewind int, tree *branchTree,
 	var blocks []inputBlock
 	record := func(seq int, line []byte) {
 		items := ParseLine(seq, line, &meta)
-		meta.tree.raw = nil // branch discovery needs topology, never the line's payload
 		trackLine(tree, &meta, items, nil, nil)
 		for _, item := range items {
 			if item.Role != "user" || (item.Kind != proto.KindText && item.Kind != proto.KindImage) {

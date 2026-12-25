@@ -61,8 +61,8 @@ type treeLine struct {
 }
 
 // treeRec is a line with a uuid, as the tree keeps it: prompt says it is one of the user's own messages, reply that it
-// is the assistant's, system that it is a system line and turnEnd a turn_duration one. raw is the parsed record to
-// replay when it remains visible; hasOutcome is false for a structural-only skipped tool result or compact summary.
+// is the assistant's, system that it is a system line and turnEnd a turn_duration one. Only Tail stores raw, for
+// records that can affect the outcome when it replays the visible branch.
 // round: it is a supervision message sent as a round of the background supervisor (prompts.IsSuperviseRound, #7315).
 type treeRec struct {
 	uuid, parent string
@@ -74,7 +74,6 @@ type treeRec struct {
 	wake         bool
 	raw          []byte
 	errorLine    string
-	hasOutcome   bool
 	round        bool
 }
 
@@ -346,7 +345,7 @@ func trackLine(t *branchTree, meta *Meta, items []proto.Item, kept, sent *[]prot
 
 func (tl treeLine) rec(items []proto.Item) treeRec {
 	prompt := isMessage(items)
-	return treeRec{uuid: tl.uuid, parent: tl.parent, prompt: prompt, reply: tl.assistant, system: tl.system, turnEnd: tl.turnEnd, raw: tl.raw,
+	return treeRec{uuid: tl.uuid, parent: tl.parent, prompt: prompt, reply: tl.assistant, system: tl.system, turnEnd: tl.turnEnd,
 		round: prompt && isSuperviseRound(items)}
 }
 
@@ -406,6 +405,8 @@ func (t *Tail) Line(meta *Meta, items []proto.Item) { t.line(meta, items, true) 
 func (t *Tail) line(meta *Meta, items []proto.Item, recordOutcome bool, skippedStart ...bool) {
 	tl := meta.tree
 	meta.tree = treeLine{}
+	raw := tl.raw
+	tl.raw = nil
 	if tl.spoke {
 		t.words = append(t.words, tl)
 	}
@@ -415,7 +416,9 @@ func (t *Tail) line(meta *Meta, items []proto.Item, recordOutcome bool, skippedS
 	rec := tl.rec(items)
 	// A parsed record is replayable. A skipped large prompt is replayable too (its quick-tail transition is real),
 	// while a skipped tool result or compact summary is tree shape only.
-	rec.hasOutcome = recordOutcome || rec.prompt || len(skippedStart) > 0 && skippedStart[0]
+	if recordOutcome || rec.prompt || len(skippedStart) > 0 && skippedStart[0] {
+		rec.raw = raw
+	}
 	rec.turnStart = len(skippedStart) > 0 && skippedStart[0] && !rec.prompt
 	if len(skippedStart) > 1 {
 		rec.wake = skippedStart[1]
@@ -532,7 +535,7 @@ func (t *Tail) Settle(meta *Meta) bool {
 		}
 	}
 	for _, rec := range t.tree.recs {
-		if t.tree.hidden[rec.uuid] && rec.hasOutcome && len(rec.raw) > 0 {
+		if t.tree.hidden[rec.uuid] && len(rec.raw) > 0 {
 			outcomeDropped = true
 			break
 		}
@@ -545,7 +548,7 @@ func (t *Tail) Settle(meta *Meta) bool {
 	// The pre-tail fallback is replay's initial state; meta may instead describe an abandoned branch's last reply.
 	replay := Meta{ModelFallback: t.modelFallback}
 	for _, rec := range t.tree.recs {
-		if t.tree.hidden[rec.uuid] || !rec.hasOutcome || len(rec.raw) == 0 || rec.errorLine != "" && t.tree.hidden[rec.errorLine] {
+		if t.tree.hidden[rec.uuid] || len(rec.raw) == 0 || rec.errorLine != "" && t.tree.hidden[rec.errorLine] {
 			continue
 		}
 		ParseLine(0, rec.raw, &replay)
