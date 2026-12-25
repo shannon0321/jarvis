@@ -42,17 +42,17 @@ export function A2APairingRequests({ onAdded }: { onAdded: () => void }) {
 
   if (requests.length === 0) return null;
   return (
-    <section className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4" data-a2a-pairing-requests="" aria-labelledby="a2a-pairing-title">
+    <section className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card" data-a2a-pairing-requests="" aria-labelledby="a2a-pairing-title">
       <div className="flex flex-col gap-1">
-        <h3 id="a2a-pairing-title" className="text-label font-semibold text-ink">{t("outbox.a2a_pairing_title", { count: requests.length })}</h3>
+        <h3 id="a2a-pairing-title" className="text-meta font-semibold text-ink">{t("outbox.a2a_pairing_title", { count: requests.length })}</h3>
         <p className="text-label text-ink-2">{t("outbox.a2a_pairing_hint")}</p>
       </div>
       <ul className="flex flex-col divide-y divide-line">
         {requests.map((r) => (
           <li key={r.peer_id} data-a2a-pairing={r.peer_id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="truncate text-label font-medium text-ink">{r.name || r.peer_id}</span>
-              <span className="text-meta text-ink-3 tabular-nums">
+              <span className="truncate text-meta font-medium text-ink">{r.name || r.peer_id}</span>
+              <span className="text-label text-ink-3 tabular-nums">
                 {t(r.credential_hint ? "outbox.a2a_pairing_meta" : "outbox.a2a_pairing_meta_bare", { id: r.peer_id, hint: r.credential_hint ?? "", time: formatDate(r.requested_at, WHEN) })}
               </span>
               {r.description && <span className="text-meta text-ink-2">{r.description}</span>}

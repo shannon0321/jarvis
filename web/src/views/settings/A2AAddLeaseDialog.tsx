@@ -155,7 +155,7 @@ function IssueStep({ peer, fresh, token, issued, busy, onIssue, onCopy, onHide }
         </div>
       )}
       <section className="flex flex-col gap-1.5 border-t border-line pt-2.5" aria-label={t("outbox.a2a_lease_endpoints")}>
-        <h3 className="text-label font-semibold text-ink">{t("outbox.a2a_lease_endpoints")}</h3>
+        <h3 className="text-meta font-semibold text-ink">{t("outbox.a2a_lease_endpoints")}</h3>
         {([["pull", endpoints.pull], ["renew", endpoints.renew], ["report", endpoints.report]] as const).map(([what, url]) => (
           <div key={what} className="flex items-center gap-1.5" data-a2a-endpoint={what}>
             <div className="min-w-0 flex-1">
@@ -168,7 +168,7 @@ function IssueStep({ peer, fresh, token, issued, busy, onIssue, onCopy, onHide }
         ))}
       </section>
       <section className="flex flex-col gap-1 border-t border-line pt-2.5" aria-label={t("outbox.a2a_lease_howto")}>
-        <h3 className="text-label font-semibold text-ink">{t("outbox.a2a_lease_howto")}</h3>
+        <h3 className="text-meta font-semibold text-ink">{t("outbox.a2a_lease_howto")}</h3>
         <ol className="list-decimal space-y-1 pl-5 text-meta text-ink-2">
           <li>{t("outbox.a2a_lease_howto_1")}</li>
           <li>{t("outbox.a2a_lease_howto_2")}</li>

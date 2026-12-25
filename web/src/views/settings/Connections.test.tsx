@@ -87,7 +87,7 @@ describe("the external Agents", () => {
     a2a.update.mockResolvedValue({ ...pending, enabled: false });
     await render();
     const warning = peerCard("translator").querySelector('[data-a2a-review="pending_review"]')!;
-    expect(warning).not.toBeNull();
+    expect(warning.getAttribute("data-notice-tone")).toBe("attention");
     expect(peerCard("translator").textContent).toContain("待复核");
     expect(peerCard("translator").textContent).not.toContain("已启用");
     expect(warning.textContent).toContain("名片已变更");
@@ -112,7 +112,7 @@ describe("the external Agents", () => {
   });
   it("locates a connection without issuing a token or changing it", async () => {
     await act(async () => root.render(<Connections focus="lab-runner" />));
-    expect(peerCard("lab-runner").className).toContain("border-accent");
+    expect(peerCard("lab-runner").className).toContain("shadow-[0_0_0_1px_var(--accent)]");
     expect(a2a.update).not.toHaveBeenCalled();
     expect(a2a.approve).not.toHaveBeenCalled();
     expect(host.querySelector("dialog, [data-a2a-task]")).toBeNull();

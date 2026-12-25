@@ -18,7 +18,7 @@ import type {
   A2ASecurityScheme, A2ATrustZone,
 } from "../../lib/types";
 import { Button, cx, Dialog, SECRET_INPUT } from "../../ui/atoms";
-import { ErrorNotice } from "../../ui/ErrorNotice";
+import { ErrorNotice, Notice, type NoticeProps } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { A2AChip } from "../../ui/A2ABadges";
 import { A2A_INPUT, Field } from "./A2AFormParts";
@@ -238,7 +238,7 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
             </Field>
             <section className="flex flex-col gap-2" aria-label={t("outbox.a2a_std_credentials")}>
               <div>
-                <p className="text-label font-semibold text-ink">{t("outbox.a2a_std_credentials")}</p>
+                <p className="text-meta font-semibold text-ink">{t("outbox.a2a_std_credentials")}</p>
                 <p className="text-submeta text-ink-3">{usable.length ? t("outbox.a2a_std_credentials_hint") : t("outbox.a2a_std_no_credentials")}</p>
               </div>
               {usable.map(({ scheme, kind }) => (
@@ -279,11 +279,18 @@ function schemeName(s: A2ASecurityScheme): string {
   return `${key ? t(`outbox.a2a_scheme_${key}`) : s.kind} (${s.id})`;
 }
 
+/** What needs a second look: a neutral card with the amber mark beside its first line (DESIGN_SYSTEM.md 3.2). The
+ *  words stay at the dialog's own size, so that a warning is never smaller than the plain ones around it. */
+function Caution({ message, ...props }: Omit<NoticeProps, "tone" | "compact" | "icon" | "className">) {
+  return <Notice tone="attention" compact className="items-start" icon={<Icon name="warning" size={14} className="mt-px" />}
+    message={<span className="text-meta font-medium">{message}</span>} {...props} />;
+}
+
 function Warning({ code }: { code: string }) {
-  const strong = a2aStrongWarning(code);
+  if (a2aStrongWarning(code)) return <Caution data-a2a-warning={code} message={a2aWarningText(code)} />;
   return (
-    <p data-a2a-warning={code} className={cx("flex items-start gap-1.5 text-meta", strong ? "rounded-control border border-attention bg-surface px-2.5 py-2 font-medium text-ink" : "text-ink-2")}>
-      <Icon name="warning" size={14} className={cx("mt-0.5 shrink-0", strong ? "text-attention" : "text-ink-3")} />
+    <p data-a2a-warning={code} className="flex items-start gap-1.5 text-meta text-ink-2">
+      <Icon name="warning" size={14} className="mt-0.5 shrink-0 text-ink-3" />
       <span className="min-w-0 break-words">{a2aWarningText(code)}</span>
     </p>
   );
@@ -296,11 +303,11 @@ function Review({ discovery: d, reread, blockedBy }: { discovery: A2ADiscovery; 
   const rest = d.warnings.filter((w) => !a2aStrongWarning(w));
   return (
     <div className="flex flex-col gap-3" data-a2a-discovery={d.card_sha256}>
-      {reread && <p className="rounded-control border border-attention bg-surface px-2.5 py-2 text-meta text-ink" role="status">{t("outbox.a2a_std_changed_notice")}</p>}
+      {reread && <Caution role="status" message={t("outbox.a2a_std_changed_notice")} />}
       {strong.map((w) => <Warning key={w} code={w} />)}
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-card-title font-semibold text-ink">{d.name}</span>
+          <span className="text-card-title font-semibold leading-5 text-ink">{d.name}</span>
           {d.version && <A2AChip mono>{t("outbox.a2a_std_version", { version: d.version })}</A2AChip>}
         </div>
         {d.provider && <p className="text-meta text-ink-2">{t("outbox.a2a_std_provider", { provider: d.provider })}</p>}
@@ -367,7 +374,7 @@ function Review({ discovery: d, reread, blockedBy }: { discovery: A2ADiscovery; 
 function ReviewBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5 border-t border-line pt-2.5" aria-label={title}>
-      <h3 className="text-label font-semibold text-ink">{title}</h3>
+      <h3 className="text-meta font-semibold text-ink">{title}</h3>
       {children}
     </section>
   );
@@ -424,13 +431,11 @@ function CredentialFields({ scheme, kind, draft, saved, host, confirmed, disable
             </>
           )}
           {host !== undefined && (
-            <div className="flex flex-col gap-1 rounded-control border border-attention bg-surface px-2.5 py-2" data-a2a-token-url={host}>
-              <p className="text-meta text-ink">{t("outbox.a2a_cred_token_url_unconfirmed")}</p>
-              <label className="flex min-h-11 items-center gap-2 text-meta text-ink">
+            <Caution data-a2a-token-url={host} message={t("outbox.a2a_cred_token_url_unconfirmed")}
+              description={<label className="flex min-h-11 items-center gap-2 text-meta text-ink">
                 <input type="checkbox" className="focus-ring" checked={confirmed} disabled={disabled} onChange={(e) => onConfirm(e.target.checked)} />
                 {t("outbox.a2a_cred_confirm_token_url", { host })}
-              </label>
-            </div>
+              </label>} />
           )}
         </>
       )}
@@ -440,13 +445,21 @@ function CredentialFields({ scheme, kind, draft, saved, host, confirmed, disable
 
 function TestResult({ result }: { result: A2APeerTestResult }) {
   const known = (v: string, list: string[]) => list.includes(v);
-  return (
-    <div className={cx("flex flex-col gap-1 rounded-control px-2.5 py-2 text-meta", result.ok ? "bg-green-tint text-ink" : "border border-attention bg-surface text-ink")}
-      data-a2a-test={result.ok ? "ok" : "failed"}>
-      <p className="font-medium">{t(result.ok ? "outbox.a2a_test_ok" : "outbox.a2a_test_failed")}</p>
+  const found = (
+    <>
       <p data-a2a-test-card={result.card}>{known(result.card, ["ok", "changed", "error"]) ? t(`outbox.a2a_test_card_${result.card}`) : result.card}</p>
       <p data-a2a-test-auth={result.auth}>{known(result.auth, ["ok", "missing", "error", "none"]) ? t(`outbox.a2a_test_auth_${result.auth}`) : result.auth}</p>
       {result.detail && <p className="break-words font-mono text-submeta text-ink-2">{result.detail}</p>}
+    </>
+  );
+  if (!result.ok) {
+    return <Caution data-a2a-test="failed" message={t("outbox.a2a_test_failed")}
+      description={<div className="flex flex-col gap-1">{found}</div>} />;
+  }
+  return (
+    <div className="flex flex-col gap-1 rounded-control bg-green-tint px-2.5 py-2 text-meta text-ink" data-a2a-test="ok">
+      <p className="font-medium">{t("outbox.a2a_test_ok")}</p>
+      {found}
     </div>
   );
 }

@@ -11,7 +11,7 @@ import {
 } from "../../lib/peer-a2a";
 import type { A2APeer, A2ASecurityScheme } from "../../lib/types";
 import { Button, cx } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { Notice } from "../../ui/ErrorNotice";
 import { A2ABindingBadge, A2AChip } from "../../ui/A2ABadges";
 
 export function A2APeerCard({ peer: p, focused, busy, onApprove, onDisable, onIssueLease }: {
@@ -26,11 +26,11 @@ export function A2APeerCard({ peer: p, focused, busy, onApprove, onDisable, onIs
   const binding = peerBinding(p);
   const review = pendingReview(p);
   return (
-    <li className={cx("flex flex-col gap-2 rounded-card border bg-surface p-4 [overflow-wrap:anywhere]", focused ? "border-accent" : "border-line")} data-a2a-peer={p.id}>
+    <li className={cx("flex flex-col gap-2 rounded-card bg-surface p-4 [overflow-wrap:anywhere]", focused ? "shadow-[0_0_0_1px_var(--accent)]" : "shadow-card")} data-a2a-peer={p.id}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="break-all text-label font-medium text-ink">{p.name || p.id}</span>
-        <span className="break-all font-mono text-meta text-ink-3">{p.id}</span>
-        <span className={cx("inline-flex h-5 items-center rounded-full px-2 text-meta", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
+        <span className="break-all text-card-title font-semibold leading-5 text-ink">{p.name || p.id}</span>
+        <span className="break-all font-mono text-label text-ink-3">{p.id}</span>
+        <span className={cx("inline-flex h-5 items-center rounded-full px-2 text-label font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
           {t(!p.enabled ? "outbox.a2a_peer_disabled" : review ? "outbox.a2a_review_needed" : "outbox.a2a_peer_enabled")}
         </span>
         <A2ABindingBadge binding={p.binding} />
@@ -66,36 +66,32 @@ function ReviewWarning({ peer: p, busy, onApprove, onDisable }: {
   });
   const cardHref = safeHref(p.card_url);
   return (
-    <section className="flex flex-col gap-2 rounded-card border border-attention bg-surface p-3 shadow-2xs" data-a2a-review="pending_review"
-      aria-label={t("outbox.a2a_review_title")}>
-      <div className="flex items-start gap-2">
-        <Icon name="shield" size={16} className="mt-0.5 shrink-0 text-attention" />
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-label font-semibold text-ink">{t("outbox.a2a_review_title")}</p>
-          <p className="text-meta text-ink-2">{t("outbox.a2a_review_body")}</p>
-          {changed.length > 0 && (
-            <p className="text-meta text-ink" data-a2a-changed={(p.review?.changed ?? []).join(",")}>
-              {t("outbox.a2a_review_changed", { parts: formatList(changed) })}
-            </p>
-          )}
-          <p className="flex flex-wrap gap-x-2 text-submeta text-ink-3">
-            {p.review?.detected_at && <span>{t("outbox.a2a_review_detected", { time: ago(p.review.detected_at) })}</span>}
-            {p.card_sha256 && <span className="font-mono">{t("outbox.a2a_review_card_hash", { hash: p.card_sha256.slice(0, 12) })}</span>}
-            {cardHref && (
-              <a href={cardHref} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">{t("outbox.a2a_review_open_card")}</a>
-            )}
+    <Notice tone="attention" role="note" aria-label={t("outbox.a2a_review_title")} data-a2a-review="pending_review"
+      message={<span className="font-semibold">{t("outbox.a2a_review_title")}</span>}
+      description={<div className="flex flex-col gap-1">
+        <p>{t("outbox.a2a_review_body")}</p>
+        {changed.length > 0 && (
+          <p className="text-ink" data-a2a-changed={(p.review?.changed ?? []).join(",")}>
+            {t("outbox.a2a_review_changed", { parts: formatList(changed) })}
           </p>
-        </div>
-      </div>
-      {!p.managed && <div className="flex flex-wrap justify-end gap-2">
+        )}
+        <p className="flex flex-wrap gap-x-2 text-ink-3">
+          {p.review?.detected_at && <span>{t("outbox.a2a_review_detected", { time: ago(p.review.detected_at) })}</span>}
+          {p.card_sha256 && <span className="font-mono">{t("outbox.a2a_review_card_hash", { hash: p.card_sha256.slice(0, 12) })}</span>}
+          {cardHref && (
+            <a href={cardHref} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">{t("outbox.a2a_review_open_card")}</a>
+          )}
+        </p>
+      </div>}
+      actions={p.managed ? undefined : <>
         {p.enabled && (
           <Button busy={busy === `disable:${p.id}`} disabled={busy !== ""} onClick={() => onDisable(p)}>{t("outbox.a2a_review_disable")}</Button>
         )}
         <Button tone="primary" busy={busy === `approve:${p.id}`} disabled={busy !== "" || !p.card_sha256} onClick={() => onApprove(p)}>
           {t("outbox.a2a_review_approve")}
         </Button>
-      </div>}
-    </section>
+      </>}
+    />
   );
 }
 
@@ -106,7 +102,7 @@ function StandardDetails({ peer: p }: { peer: A2APeer }) {
   return (
     <div className="flex flex-col gap-1.5">
       {p.interface_url && (
-        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-meta text-ink-2">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-label text-ink-2">
           <span className="min-w-0 break-all font-mono text-ink-3">{p.interface_url}</span>
         </p>
       )}

@@ -91,7 +91,7 @@ function Delegations({ focus }: Props) {
               <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("outbox.a2a_filter_label")}>
                 {A2A_FILTER_ORDER.map((f) => (
                   <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}
-                    className={cx("touch-hit h-8 rounded-chip px-3 text-label", filter === f ? "bg-hover font-semibold text-ink" : "text-ink-2 hover:bg-hover")}>
+                    className={cx("touch-hit h-8 rounded-chip px-3 text-label transition-colors duration-(--dur-touch) active:bg-hover-2", filter === f ? "bg-hover font-semibold text-ink" : "text-ink-2 hover:bg-hover")}>
                     {t(`outbox.a2a_filter_${f}`)}
                   </button>
                 ))}
@@ -155,18 +155,18 @@ function TaskRow({ task, peerName, focused, busy, onCancel }: {
   };
   const panel = `a2a-artifacts-${task.task_id}`;
   return (
-    <li data-a2a-task={task.task_id} className={cx("flex flex-col gap-2 rounded-card border bg-surface p-3", focused ? "border-accent" : "border-line")}>
+    <li data-a2a-task={task.task_id} className={cx("flex flex-col gap-2 rounded-card bg-surface p-3", focused ? "shadow-[0_0_0_1px_var(--accent)]" : "shadow-card")}>
       <div className="flex flex-wrap items-center gap-1.5">
         <A2AStateBadge state={task.state} />
         {task.a2a_state && !sameState(task) && <A2AV1StateBadge state={task.a2a_state} />}
-        <span className="inline-flex min-h-5 max-w-full break-all items-center rounded-chip bg-field px-2 text-meta text-ink-2">{peerName}</span>
+        <span className="inline-flex min-h-5 max-w-full break-all items-center rounded-chip bg-field px-2 text-label text-ink-2">{peerName}</span>
         {task.binding && task.binding !== "persona-push-v1" && (
           <A2AChip data-a2a-binding={task.binding}>{task.binding === "standard-a2a-v1" ? t("outbox.a2a_binding_standard") : task.binding === "reverse-pull-lease" ? t("outbox.a2a_binding_lease") : t("outbox.a2a_unknown")}</A2AChip>
         )}
-        {task.intent !== "custom" && <span className="text-meta text-ink-2">{intentText(task.intent)}</span>}
-        <span className="ml-auto shrink-0 text-meta text-ink-3">{ago(task.updated_at)}</span>
+        {task.intent !== "custom" && <span className="text-label text-ink-2">{intentText(task.intent)}</span>}
+        <span className="ml-auto shrink-0 text-label text-ink-3">{ago(task.updated_at)}</span>
       </div>
-      <p className="whitespace-pre-wrap break-words text-label text-ink line-clamp-4">{task.instruction}</p>
+      <p className="whitespace-pre-wrap break-words text-meta text-ink line-clamp-4">{task.instruction}</p>
       {task.state === "blocked_dlp" && <p className="text-meta text-red">{t("outbox.a2a_blocked_hint")}</p>}
       {task.summary && (
         <div className={cx("rounded-control px-2.5 py-1.5 text-meta", task.state === "completed" ? "bg-green-tint text-ink" : "bg-inset text-ink-2")}>
@@ -174,30 +174,33 @@ function TaskRow({ task, peerName, focused, busy, onCancel }: {
         </div>
       )}
       {task.error && task.state !== "blocked_dlp" && <p className="text-meta text-ink-2">{t("outbox.last_error", { error: task.error })}</p>}
-      <div className="flex flex-wrap items-center gap-x-1.5 text-meta text-ink-3">
-        <span className="break-words">{t("outbox.a2a_returns_to", { where: refText(task.callback_ref) })}</span>
-        {task.routed_at && <span>{t("outbox.a2a_routed")}</span>}
-        <span className="ml-auto flex items-center gap-1">
-          {count > 0 && (
-            <Button size="sm" tone="quiet" icon="layers" expanded={open} aria-controls={panel} onClick={() => void toggle()} testId="a2a-artifacts-toggle">
-              {t("outbox.a2a_artifacts_count", { count })}
-            </Button>
-          )}
-          {a2aActive(task.state) && (
-            <Button size="sm" tone="quiet" busy={busy === task.task_id} disabled={busy !== ""} onClick={() => onCancel(task)}>
-              {t("outbox.a2a_cancel")}
-            </Button>
-          )}
-        </span>
+      {/* one child of the card: a folded list of artifacts takes no room, not even the gap */}
+      <div>
+        <div className="flex flex-wrap items-center gap-x-1.5 text-label text-ink-3">
+          <span className="break-words">{t("outbox.a2a_returns_to", { where: refText(task.callback_ref) })}</span>
+          {task.routed_at && <span>{t("outbox.a2a_routed")}</span>}
+          <span className="ml-auto flex items-center gap-1">
+            {count > 0 && (
+              <Button size="sm" tone="quiet" icon="layers" expanded={open} aria-controls={panel} onClick={() => void toggle()} testId="a2a-artifacts-toggle">
+                {t("outbox.a2a_artifacts_count", { count })}
+              </Button>
+            )}
+            {a2aActive(task.state) && (
+              <Button size="sm" tone="quiet" busy={busy === task.task_id} disabled={busy !== ""} onClick={() => onCancel(task)}>
+                {t("outbox.a2a_cancel")}
+              </Button>
+            )}
+          </span>
+        </div>
+        {count > 0 && (
+          <Collapse open={open} lazy>
+            <div id={panel} className="pt-3">
+              {failed ? <p className="text-meta text-red">{t("outbox.a2a_artifacts_failed", { error: failed })}</p>
+                : artifacts ? <A2AArtifactList artifacts={artifacts} /> : <Loading />}
+            </div>
+          </Collapse>
+        )}
       </div>
-      {count > 0 && (
-        <Collapse open={open} lazy>
-          <div id={panel} className="pt-1">
-            {failed ? <p className="text-meta text-red">{t("outbox.a2a_artifacts_failed", { error: failed })}</p>
-              : artifacts ? <A2AArtifactList artifacts={artifacts} /> : <Loading />}
-          </div>
-        </Collapse>
-      )}
     </li>
   );
 }

@@ -147,9 +147,9 @@ describe("adding a Standard A2A Agent", () => {
     expect(review.querySelector('[data-a2a-skill="summarize"]')?.textContent).toContain("Summarize papers");
     expect(review.querySelector("[data-a2a-jws]")?.textContent).toBe("签名已验证 · key-1");
     expect(review.textContent).toContain("支持流式进度");
-    // the query API key is a strong warning, drawn as a box; an unknown code is shown as it came
+    // the query API key is a strong warning, drawn as a notice; an unknown code is shown as it came
     const strong = review.querySelector(':scope > [data-a2a-warning="api_key_in_query"]')!;
-    expect(strong.className).toContain("border-attention");
+    expect(strong.getAttribute("data-notice-tone")).toBe("attention");
     expect(strong.textContent).toContain("查询参数");
     expect(review.textContent).toContain("card_from_the_future");
     expect(review.querySelector('[data-a2a-scheme="oidc"]')?.textContent).toContain("Persona 暂不支持用 openIdConnect 登录");

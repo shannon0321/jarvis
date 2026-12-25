@@ -68,7 +68,7 @@ export function Connections({ focus }: { focus: string | null }) {
         <h2 className="text-card-title font-semibold text-ink">{t("settings-nav.tab_connections")}</h2>
         <a className="touch-hit text-label text-accent-ink" href={href(tasks)} onClick={(e) => onLinkClick(e, tasks)}>{t("todos.delegations")}</a>
       </div>
-      <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
+      <div className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card">
         <p className="text-label text-ink-2">{t(peers?.length === 0 ? "outbox.a2a_no_peers" : "settings-nav.hint_connections")}</p>
         <div className="flex flex-wrap gap-2">
           <Button tone="primary" onClick={() => void prefillPersona(t("settings-connections.connect_intent"))}>{t("outbox.a2a_connect_chat")}</Button>
