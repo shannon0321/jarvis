@@ -19,7 +19,7 @@ interface Props {
   beside: string | null;
   children: ReactNode;
 }
-interface Was { page: HTMLElement; from: string; held: boolean; stands: () => void }
+interface Was { page: HTMLElement; from: string; returningFrom?: string; held: boolean; stands: () => void }
 /** The keyboard goes to a page's name, else to its first row; one whose code is still on its way has it itself until then. */
 export const enter = (page: HTMLElement) => (page.querySelector<HTMLElement>("h2[tabindex]") ?? page.querySelector<HTMLElement>("[data-rail-stop]") ?? page).focus({ preventScroll: true });
 /** Words half written somewhere keep the keyboard. */
@@ -28,7 +28,7 @@ const writing = () => Boolean(document.activeElement?.matches(EDITABLE) && (docu
 /** A class: only getSnapshotBeforeUpdate sees the page as it stood. */
 export class ColumnTurn extends Component<Props> {
   private page = createRef<HTMLDivElement>();
-  private going?: HTMLElement;
+  private going?: { key: string; el: HTMLElement };
   private coming?: Animation;
 
   private list = () => this.page.current?.querySelector<HTMLElement>("[data-rail-scroll], [data-task-scroll]");
@@ -41,13 +41,16 @@ export class ColumnTurn extends Component<Props> {
   getSnapshotBeforeUpdate(prev: Props): Was | null {
     if (prev.page === this.props.page) return null;
     const page = this.page.current!;
-    return { page, from: getComputedStyle(page).transform, held: page.contains(document.activeElement), stands: asItStands(page) };
+    const returningFrom = this.going?.el.isConnected && this.going.key === this.props.page
+      ? getComputedStyle(this.going.el).transform
+      : undefined;
+    return { page, from: getComputedStyle(page).transform, returningFrom, held: page.contains(document.activeElement), stands: asItStands(page) };
   }
 
   componentDidUpdate(prev: Props, _state: unknown, was: Was | null) {
     if (!was) return;
     const { depth, beside } = this.props, page = this.page.current!, way = depth > prev.depth ? "on" : lastMove(), back = way === "back", turns = way && beside === prev.beside;
-    this.going?.remove();
+    this.going?.el.remove();
     this.coming?.cancel();
     // the press that turned it ends with it: its second half would open whatever has come under the pointer or has the keyboard now.
     // And the row under the pointer has gone without a word, with the light it cast
@@ -59,10 +62,11 @@ export class ColumnTurn extends Component<Props> {
       if (from) from.focus({ preventScroll: true }); else enter(page);
     }
     if (!turns || beside === null || !exitsPlay()) return;
-    this.going = was.page;
+    this.going = { key: prev.page, el: was.page };
     playOut(was.page, page.parentElement!, [{ transform: was.from }, { transform: `translateX(${back ? "100%" : "-24%"})` }], DEPTH, was.stands);
-    this.coming = play(page, back ? [{ transform: "translateX(-24%)" }, { transform: "none" }]
-      : [{ transform: "translateX(100%)", zIndex: 1 }, { transform: "none", zIndex: 1 }], DEPTH);
+    const start = was.returningFrom && was.returningFrom !== "none" ? was.returningFrom : undefined;
+    this.coming = play(page, back ? [{ transform: start ?? "translateX(-24%)" }, { transform: "none" }]
+      : [{ transform: start ?? "translateX(100%)", zIndex: 1 }, { transform: "none", zIndex: 1 }], DEPTH);
   }
 
   /** Up and down go from row to row, in the list of all and in a goal alike. */

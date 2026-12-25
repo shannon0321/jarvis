@@ -3,10 +3,9 @@
 // column. Back, Forward and a reload show what it says; nothing else remembers anything.
 import { beforeEach, describe, expect, it } from "vitest";
 import { openOverlay, overlayDepth } from "./back-close";
-import { setOverviewPage } from "./cockpit";
 import { column, columnScroll, entriesOver, lastMove, onSidebar, openSidebarPage, pushInner, underEntry } from "./entry";
 import { leavePage, openAgentBeside, openTask } from "./handoff";
-import { backTo, closePanel, leaveColumn, openPanel, sayPlace, turnColumn } from "./panel";
+import { backTo, closePanel, leaveColumn, openInspector, openPanel, sayPlace, turnColumn } from "./panel";
 import { navigate, putMainUnder } from "./router";
 
 const at = () => location.pathname + location.search;
@@ -180,21 +179,26 @@ describe("the right column", () => {
     expect([at(), column()]).toEqual(["/s/mac/s1", {}]);
   });
 
-  it("a menu or a dialog gives its entry to what is opened from it; an Agent's overview on a phone keeps its own under it", async () => {
+  it("a menu or a dialog gives its entry to what is opened from it; opening inspector from a task keeps scroll and Back returns to it", async () => {
     turnColumn(A);
     openOverlay(() => {});
     turnColumn(B);
     expect([overlayDepth(), column().over]).toEqual([0, 2]);
     await back();
     expect(column().task).toEqual(A);
-    navigate("/s/mac/s1");
-    openOverlay(() => {});
-    setOverviewPage(true);
+    openAgentBeside("mac", "s1");
+    let down = 140;
+    columnScroll(() => down);
+    openInspector();
+    expect([column().task, column().inspector, column().over]).toEqual([A, true, 1]);
+    down = 45;
     openPanel(file);
-    expect([overlayDepth(), column().over]).toEqual([0, 2]);
-    await back();
-    expect([overlayDepth(), column().panel]).toEqual([1, undefined]);
-    setOverviewPage(false);
+    expect([column().task, column().inspector, column().panel, column().over]).toEqual([A, true, file, 2]);
+    await step(closePanel);
+    expect([column().task, column().inspector, column().panel, column().at]).toEqual([A, true, undefined, 45]);
+    await step(() => backTo({ task: A }));
+    expect([column().task, column().inspector, column().at]).toEqual([A, undefined, 140]);
+    columnScroll(undefined);
   });
 });
 

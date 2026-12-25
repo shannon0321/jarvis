@@ -17,9 +17,11 @@ export interface RailControls {
   toggle: () => void;
   /** Has it come over the page. */
   show: () => void;
+  /** Shows the focused Agent's live inspector in the right column (standing or floating). */
+  inspect?: () => void;
   /** Opens the window to type into a terminal that waits for the owner. */
   openTerminal: (terminal: InteractiveTerminalWait) => void;
 }
 
-export const RailContext = createContext<RailControls>({ shown: false, stands: false, floating: false, toggle: () => {}, show: () => {}, openTerminal: () => {} });
+export const RailContext = createContext<RailControls>({ shown: false, stands: false, floating: false, toggle: () => {}, show: () => {}, inspect: () => {}, openTerminal: () => {} });
 export const useRailControls = () => useContext(RailContext);

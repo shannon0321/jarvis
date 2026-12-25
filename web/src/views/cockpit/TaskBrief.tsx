@@ -32,6 +32,7 @@ import { TodoDetail, TodoDetailPending } from "../todos/TodoDetail";
 import { GateCard } from "../todos/TodoGate";
 import { useTodoDetail } from "../todos/use-todo-detail";
 import { Glide } from "./Glide";
+import { AgentLiveStrip, useAgentLiveSummary } from "./AgentLiveStrip";
 import { useLookOf, useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { ReminderActions } from "./Reminders";
@@ -100,6 +101,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const parts = group && !todo.done_at ? partsOf(row, tasks, online) : undefined;
   // what it waits for, and until when, is said below by whoever waits
   const end = state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
+  const hasLiveStrip = Boolean(useAgentLiveSummary(agent));
 
   return <>
     <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
@@ -107,7 +109,9 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
     <div className="relative min-h-0 flex-1 [--spacing-fade:calc(var(--spacing)*3)]">
     <div data-task-scroll className="h-full scroll-p-ring scroll-pb-fade-end overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none"
       onScroll={(e) => setGone(Boolean(title.current && title.current.getBoundingClientRect().bottom < e.currentTarget.getBoundingClientRect().top))}>
-      <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
+      <Glide order={hasLiveStrip ? "strip" : "main"} className="relative">
+      <AgentLiveStrip agent={agent} />
+      <div data-flip="task-heading" data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
         <span className="mt-0.5 shrink-0"><Mark calm state={failed ? "failed" : state} /></span>
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
@@ -119,10 +123,12 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
           {end && <span className="min-w-0 truncate">{end}</span>}
         </span>}
       </div>
+      <div data-flip="task-team">
       <TaskTeam todo={todo} task={row} team={team} names={names} named={named} checked={checked} goal={goal} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} online={online}
         lookup={lookup} agent={agent} root={role?.kind === "worker" ? role.root : undefined} />
+      </div>
       {group && <Parts row={row} rows={tasks} now={now} agent={agent} />}
-      <div data-task-body className="flex min-w-0 flex-col gap-5 px-4.5 pt-3 pb-6">
+      <div data-flip="task-body" data-task-body className="flex min-w-0 flex-col gap-5 px-4.5 pt-3 pb-6">
         {(reminds || gated && !told) && <div className="flex flex-col gap-3" data-task-evidence>
           {reminds && <ReminderActions todo={todo} />}
           {gated && !told && (wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} />)}
@@ -136,6 +142,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
           </PartBoundary>
         )}
       </div>
+      </Glide>
     </div>
     <ScrollFade surface="canvas" className="z-1" />
     </div>

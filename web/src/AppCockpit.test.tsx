@@ -135,11 +135,12 @@ describe("what an address opens", () => {
     expect(sidebar().querySelector('a[href^="/terminal"]')).toBeNull();
   });
 
-  it("a session opened in the History page is the session's own page, with its rail", async () => {
+  it("a session opened in the History page is the session's own page, with its Option A live inspector", async () => {
     await open("/s/mac/s1?work=1");
     expect(address()).toBe("/s/mac/s1");
     expect(document.querySelector("main [data-transcript]")?.getAttribute("data-transcript")).toBe("s1");
-    expect(column()?.dataset.task).toBe("t1");
+    expect(column()?.querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(column()?.querySelector("[data-page-back]")?.textContent).toBe(todo.title);
   });
 
   it("no page is named as such, under its own address, with the tasks beside it as beside every page", async () => {
@@ -203,49 +204,55 @@ describe("the sidebar and an Agent in the middle", () => {
     expect(rail()?.textContent).toContain(todo.title);
   });
 
-  it("opens an Agent in the middle from its row, the rail following to its task, and the main conversation from its own", async () => {
+  it("opens an Agent in the middle from its row, landing on Option A live inspector with Back to its task or task list, and Main from its own", async () => {
     await open("/");
     await follow(agentRow("s1"));
     expect(address()).toBe("/s/mac/s1");
     expect(document.querySelector("main [data-transcript]")?.getAttribute("data-transcript")).toBe("s1");
     expect(document.querySelector("[data-main-chat]")).toBeNull();
     expect(agentRow("s1").getAttribute("aria-current")).toBe("page");
-    expect(column()?.dataset.task).toBe("t1");
+    expect(column()?.querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(column()?.querySelector("[data-page-back]")?.textContent).toBe(todo.title);
     expect(document.querySelectorAll("[data-transcript]")).toHaveLength(1);
-    // an Agent with no task: every task at once
+    // an Agent with no task: Option A live inspector with Back to every task
     await follow(agentRow("s2"));
     expect(address()).toBe("/s/mac/s2");
+    expect(column()?.querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(column()?.querySelector("[data-page-back]")?.textContent).toBe(t("cockpit.palette_tasks"));
+    await follow(column()!.querySelector<HTMLButtonElement>("[data-page-back]")!);
     expect(rail()?.textContent).toContain(todo.title);
     await follow(mainRow());
     expect(address()).toBe("/");
     expect(document.querySelector("[data-main-chat]")).not.toBeNull();
     expect(column()?.dataset.task).toBeUndefined();
+    expect(document.querySelector("[data-agent-live-strip]")).toBeNull();
   });
 
-  it("folds the rail to a strip that names the Agent's own task", async () => {
+  it("folds the rail to a live summary strip on an Agent page and opens Option A inspector in a floating sheet", async () => {
     await open("/s/mac/s1");
     await press("\\", { ctrlKey: true, code: "Backslash" });
     expect(column()).toBeNull();
-    expect(strip()?.textContent).toBe(`${todo.title}${t("cockpit.zone_active")}`);
-    // that it is under way its mark says; the word is for a screen reader
-    expect(strip()!.querySelector("[data-strip-state]")!.className).toBe("sr-only");
-    // it opens the column there too, on that task, and is no way to the page one is on already
+    expect(strip()?.closest("[data-agent-fold-strip]")).not.toBeNull();
+    expect(strip()?.textContent).toBe(t("lib-work-groups.in_progress"));
+    // it opens the floating column on the Agent's live inspector, without changing the middle address
     await follow(strip()!);
-    expect([column()?.dataset.rail, column()?.dataset.task]).toEqual(["floating", "t1"]);
+    expect([column()?.dataset.rail, Boolean(column()?.querySelector("[data-agent-inspector]")), column()?.querySelector("[data-page-back]")?.textContent]).toEqual(["floating", true, todo.title]);
     expect(address()).toBe("/s/mac/s1");
   });
 
-  it("the strip names the task at hand, never a question: beside a subtask's Agent that subtask, and in Main one that waits says so", async () => {
+  it("the strip shows the Agent live summary on an Agent page and the task at hand in Main, never a question", async () => {
     const goal: Todo = { ...todo, id: "goal", title: "Collector", agents: [] };
     const asks: Todo = { ...todo, id: "asks", title: "Another task" };
     answers["/api/v1/todos"] = { todos: [goal, { ...todo, part_of: "goal" }, { ...asks, agents: [] }] };
     ask({ ...decision("d0", "Which colour?"), todo_id: "asks" });
     setRail("strip");
     await open("/s/mac/s1");
-    expect(strip()?.textContent).toBe(`${todo.title}${t("cockpit.zone_active")}`);
+    expect(strip()?.closest("[data-agent-fold-strip]")).not.toBeNull();
+    expect(strip()?.textContent).toBe(t("lib-work-groups.in_progress"));
     answers["/api/v1/todos"] = { todos: [asks] };
     await act(() => refresh());
     await go({ name: "persona" });
+    expect(strip()?.closest("[data-agent-fold-strip]")).toBeNull();
     expect(strip()?.textContent).toBe(`Another task${t("lib-state-labels.needs_you")}`);
     expect(strip()!.querySelector("[data-strip-state]")!.classList.contains("sr-only")).toBe(false);
     expect(document.querySelector("[data-strip]")!.querySelectorAll("button")).toHaveLength(1);
@@ -428,14 +435,15 @@ describe("from anywhere to anywhere", () => {
     ask(decision("d0", "Which colour?"), decision("d1", "Which day?"));
     await open(path);
     await over();
-    const stood = column()?.dataset.rail === "standing" ? column()?.dataset.task : undefined;
+    const stood = column()?.dataset.rail === "standing" ? column()?.dataset.task ?? (column()?.querySelector("[data-agent-inspector]") ? "t1" : undefined) : undefined;
     expect(await name("d1")).toBe(true);
     await settle();
     expect(card()?.textContent).toContain("Which day?");
     expect(card()!.closest("[inert]")).toBeNull();
     expect(seen()).toEqual(["/"]);
-    // the column stays as it stood
+    // the column keeps its task on Main and never shows the Agent 32px live strip on Main
     expect(column()?.dataset.task).toBe(stood);
+    expect(document.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(card()!.contains(document.activeElement)).toBe(true);
   });
 

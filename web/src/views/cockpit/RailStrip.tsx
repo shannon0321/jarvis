@@ -3,10 +3,12 @@
 import { useContext } from "react";
 import { t } from "../../i18n";
 import { useColumn } from "../../lib/entry";
+import { openInspector } from "../../lib/panel";
 import { chordKeys } from "../../lib/shortcuts";
 import { cx } from "../../ui/atoms";
 import { Icon, NavIcon } from "../../ui/icons";
 import { PageBar, usePhonePage } from "../../ui/PageHead";
+import { AgentStripContent, useAgentLiveSummary } from "./AgentLiveStrip";
 import "./cockpit.css";
 import { useLookOf, useMission } from "./mission-context";
 import { useRailControls } from "./rail-context";
@@ -39,11 +41,27 @@ export function RailFold() {
 function Strip() {
   const { fresh, active, waiting, tasks } = useMission();
   const lookOf = useLookOf();
-  const { floating, show } = useRailControls();
+  const { floating, show, agent } = useRailControls();
   const { task } = useColumn();
   const bar = useContext(PageBar);
+  const phone = bar?.phone !== undefined;
+  const live = useAgentLiveSummary(agent);
 
-  // the one the rail shows, a subtask too
+  // On an Agent page (never on Main Chat): show the Agent's live summary strip (1024px medium & 390px phone).
+  // On a phone, hide when a brand-new blank session has zero telemetry to keep maximum chat height.
+  if (agent && live) {
+    if (phone && !live.summary.hasTelemetry) return null;
+    return (
+      <div data-strip data-agent-fold-strip className={cx("flex h-8 shrink-0 border-b border-line/70 text-label text-ink-3 [@media(pointer:coarse)]:h-11", floating && "invisible")}>
+        <button type="button" data-rail-strip data-strip-message aria-haspopup="dialog" aria-label={t("cockpit.inspector_open")} onClick={() => openInspector(task ?? null)}
+          className="flex min-w-0 flex-1 items-center gap-2 px-4 text-left transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover-2">
+          <AgentStripContent summary={live.summary} />
+        </button>
+      </div>
+    );
+  }
+
+  // Main chat (or non-Agent page): task at hand, never an Agent live strip.
   const row = tasks.get(task?.id ?? "") ?? fresh[0] ?? [...active].sort((a, b) => b.movedAt - a.movedAt)[0] ?? waiting[0];
   if (!row || bar?.name === row.title.trim() || bar?.phone?.task === row.id) return null;
   const { word, state } = lookOf(row);

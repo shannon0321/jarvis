@@ -144,6 +144,7 @@
   "cockpit.computer_offline",
   "cockpit.done_today",
   "cockpit.finished",
+  "cockpit.inspector_",
   "cockpit.more_running",
   "cockpit.need",
   "cockpit.nothing_running",

@@ -21,11 +21,11 @@ import { backgroundPanelOf, provideBackgroundChat, type BackgroundPanel as Asked
 import { setToken } from "../../lib/api";
 import { closePanel, getPanel, openPanel, usePanel } from "../../lib/panel";
 import { resetPathPresence } from "../../lib/path-presence";
-import { getSession, reset, upsertSession } from "../../lib/store";
+import { reset, upsertSession } from "../../lib/store";
 import type { BackgroundTask, LoopInfo, Session, Workflow } from "../../lib/types";
 import { PageBar } from "../../ui/PageHead";
+import { AgentInspector } from "../cockpit/AgentInspector";
 import { BackgroundPanel, backgroundSections } from "./BackgroundPanel";
-import { SessionOverview } from "./SessionOverview";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -186,18 +186,23 @@ describe("the list", () => {
   });
 });
 
-describe("Session overview", () => {
-  it("shows reported context detail and opens each known output once", () => {
+describe("Agent inspector", () => {
+  it("shows reported context detail under collapsible breakdown and opens independent outputs once", () => {
     put({
       facets: { context_telemetry: { used_tokens: 5000, context_window: 16000, limit_tokens: 16000,
         segments: [{ key: "messages", label_kind: "messages", tokens: 5000, exact: true }],
       } },
-      background: [shell, { ...shell, id: "same-output" }, sub],
+      background: [sub],
+      background_ended: [shell, { ...shell, id: "same-output" }],
     });
-    const session = getSession("m", "s")!;
-    act(() => root.render(<SessionOverview id="overview" session={session} machineName="Machine" children={[]} />));
-    expect(q('[data-overview-segment="messages"]')).not.toBeNull();
+    act(() => root.render(<AgentInspector agent={{ mid: "m", sid: "s" }} />));
+    // Context breakdown is collapsed by default; expanding shows reported segment
     expect(q('[data-overview-segment-fill="messages"]')).not.toBeNull();
+    expect(q('[data-overview-segment="messages"]')).toBeNull();
+    act(() => q("[data-overview-breakdown-toggle]")!.click());
+    expect(q('[data-overview-segment="messages"]')).not.toBeNull();
+    // Output files fold opens independent outputs once
+    act(() => q('[data-inspector-outputs] button')!.click());
     const buttons = host.querySelectorAll<HTMLButtonElement>('button[title="/tmp/out/b1.log"]');
     expect(buttons).toHaveLength(1);
     expect(buttons[0].textContent).toContain("b1.log");
@@ -207,42 +212,34 @@ describe("Session overview", () => {
 });
 
 describe("a background task", () => {
-  it("returns to Session overview instead of the unvisited Background tasks list", async () => {
+  it("returns to Agent inspector instead of the unvisited Background tasks list", async () => {
     put({ background: [shell], facets: { background_tasks: { items: [{
       id: shell.id, title: "Run checks", kind: "async_command", status: "running", can_stop: false, started_at: shell.started_at,
     }] } } });
-    const session = getSession("m", "s")!;
-    function OverviewAndPanel() {
+    function InspectorAndPanel() {
       const opened = backgroundPanelOf(usePanel(), "m", "s");
       return <>
-        <SessionOverview id="overview" session={session} machineName="Machine" children={[]} hidden={opened?.from === "overview"} />
+        <div hidden={opened?.from === "overview"}><AgentInspector agent={{ mid: "m", sid: "s" }} /></div>
         {opened && <Column opened={opened} />}
       </>;
     }
-    act(() => root.render(<OverviewAndPanel />));
-    const overview = q("[data-session-overview]")!;
-    const scroller = overview.querySelector<HTMLElement>(".overflow-y-auto")!;
-    scroller.scrollTop = 120;
+    act(() => root.render(<InspectorAndPanel />));
+    const inspector = q("[data-agent-inspector]")!;
     const open = () => {
-      act(() => overview.querySelector<HTMLElement>('[data-bg-task="b1"] [data-bg-row-button]')!.click());
+      act(() => inspector.querySelector<HTMLElement>('[data-bg-task="b1"] [data-bg-row-button]')!.click());
       return flush();
     };
     await open();
     expect(getPanel()).toEqual({ kind: "background", mid: "m", sid: "s", task: "b1", from: "overview" });
-    expect(overview.hidden).toBe(true);
     expect(document.activeElement).toBe(wayBack());
     await landed(() => wayBack().click());
-    expect(q("[data-session-overview]")).toBe(overview);
-    expect(overview.hidden).toBe(false);
-    expect(scroller.scrollTop).toBe(120);
+    expect(q("[data-agent-inspector]")).toBe(inspector);
     expect(getPanel()).toBeNull();
     expect(q("[data-background-panel]")).toBeNull();
 
     await open();
     await landed(() => wayBack().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(q("[data-session-overview]")).toBe(overview);
-    expect(overview.hidden).toBe(false);
-    expect(scroller.scrollTop).toBe(120);
+    expect(q("[data-agent-inspector]")).toBe(inspector);
     expect(getPanel()).toBeNull();
     expect(q("[data-background-panel]")).toBeNull();
   });
@@ -533,28 +530,24 @@ describe("a run's detail", () => {
     expect(q("[data-background-list]")).not.toBeNull();
   });
 
-  it("clears an overview detail's origin when its run disappears, so the next detail returns to the list", async () => {
+  it("clears an inspector detail's origin when its run disappears, so the next detail returns to the list", async () => {
     put({ workflows: [run("w1"), run("w2")] });
-    const session = getSession("m", "s")!;
-    function OverviewAndPanel() {
+    function InspectorAndPanel() {
       const opened = backgroundPanelOf(usePanel(), "m", "s");
       return <>
-        <SessionOverview id="overview" session={session} machineName="Machine" children={[]} hidden={opened?.from === "overview"} />
+        <div hidden={opened?.from === "overview"}><AgentInspector agent={{ mid: "m", sid: "s" }} /></div>
         {opened && <Column opened={opened} />}
       </>;
     }
-    act(() => root.render(<OverviewAndPanel />));
+    act(() => root.render(<InspectorAndPanel />));
     act(() => openPanel({ kind: "background", mid: "m", sid: "s", run: "w1", from: "overview" }));
     await flush();
-    const overview = q("[data-session-overview]")!;
-    expect(overview.hidden).toBe(true);
     expect(document.activeElement).toBe(wayBack());
 
     put({ workflows: [run("w2")] });
     await flush();
     const listed = { kind: "background", mid: "m", sid: "s" } as const;
     expect(getPanel()).toEqual(listed);
-    expect(overview.hidden).toBe(false);
     expect(q("[data-background-list]")).not.toBeNull();
 
     act(() => q('[data-background-panel] [data-bg-run="w2"] [data-bg-row-button]')!.click());

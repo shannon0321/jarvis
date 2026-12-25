@@ -230,8 +230,8 @@ const keepsPanel = (to: Route) => pageKey(routeOf(address())) === pageKey(to) &&
 /** What a new entry says that is opened from the page showing now. The same page at another place in it keeps its column. Main
  *  starts from the list and an Agent from its own task; every other page leaves the column as it stands. */
 function entryFor(to: Route): Record<string, unknown> {
-  const from = routeOf(address()), { task, panel } = column();
-  if (pageKey(from) === pageKey(to)) return { ...samePage(), ...withColumn({ task, ...(keepsPanel(to) && { panel }) }) };
+  const from = routeOf(address()), { task, inspector, panel } = column();
+  if (pageKey(from) === pageKey(to)) return { ...samePage(), ...withColumn({ task, ...(inspector && { inspector }), ...(keepsPanel(to) && { panel }) }) };
   return { ...openedHere(from.name === "persona"), ...(!isConversation(to) && withColumn({ task })) };
 }
 

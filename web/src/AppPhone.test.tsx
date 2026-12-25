@@ -218,17 +218,19 @@ describe("one page at a time", () => {
   });
 
   const line = () => page().querySelector("[data-rail-strip]")?.textContent;
-  it("the line under an Agent's bar names its task, unless Back does", async () => {
+  it("the line under an Agent's bar shows its live telemetry when active and opens Option A inspector", async () => {
     await open("/s/mac/s1");
-    expect(line()).toContain("Ship the release");
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    await down();
-    expect([back()?.textContent, line()]).toEqual(["Write the notes", undefined]);
+    expect(line()).toContain(t("lib-work-groups.in_progress"));
+    await press(page().querySelector("[data-rail-strip]"));
+    expect(page().querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(back()?.textContent).toBe("Release worker");
   });
 
-  it("there is no such line where it would only say the Agent's own name again", async () => {
-    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json({ ...answers, "/api/v1/sessions": { sessions: [session("s1", "Ship the release")] } }[new URL(url, "http://x").pathname] ?? {}))));
+  it("hides the phone live strip for a blank idle Agent with zero telemetry", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json({
+      ...answers,
+      "/api/v1/sessions": { sessions: [{ ...session("s1", "Ship the release"), status: "idle", state: "idle" }] },
+    }[new URL(url, "http://x").pathname] ?? {}))));
     await open("/s/mac/s1");
     expect([seen()[0], line()]).toEqual(["s1", undefined]);
   });

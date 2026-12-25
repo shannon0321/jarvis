@@ -88,5 +88,10 @@
   "parts_done": "{count} 完成",
   "parts_needs": "{count} 等你",
   "parts_failed": "{count} 出错",
-  "parts_waiting": "{count} 在等"
+  "parts_waiting": "{count} 在等",
+  "inspector_title": "实况",
+  "inspector_open": "查看 Agent 实况",
+  "inspector_bg_count": "{count} 后台",
+  "inspector_subagent_count": "{count} 子代理",
+  "inspector_idle": "空闲"
 }

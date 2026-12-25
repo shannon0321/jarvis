@@ -5,14 +5,12 @@ import { errorText } from "../../lib/api";
 import { ago, baseName } from "../../lib/format";
 import { formatTokens as abbreviateTokens } from "../../lib/tokens";
 import { overviewContextReading } from "../../lib/session-overview-data";
-import type { BackgroundTaskItem, Session } from "../../lib/types";
-import { workDuration } from "../../lib/work-groups";
+import type { Session } from "../../lib/types";
 import { Collapse, cx, toast, useNow } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 
 export const overviewRow = "flex min-h-8 min-w-0 items-center gap-2.5 text-meta";
-export const overviewButton = "rounded-control text-left hover:bg-hover [@media(pointer:coarse)]:min-h-11";
+export const overviewButton = "rounded-control text-left hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11";
 export const overviewHeading = "text-meta font-medium text-ink-2";
 
 const formatTokens = (tokens: number) => abbreviateTokens(tokens, 1);
@@ -46,7 +44,7 @@ function OverviewDisclosure({ label, count, children }: { label: string; count: 
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className={cx(overviewRow, overviewButton, "w-full text-ink-2")}>
+        className={cx(overviewRow, overviewButton, "w-full px-1 text-ink-2")}>
         <Chevron open={open} size={14} className="text-ink-3" />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <span className="shrink-0 tabular-nums">{formatNumber(count)}</span>
@@ -105,6 +103,7 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   openRule: (path: string) => void;
 }) {
   const [pending, setPending] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const last = session.compaction?.state === "done" ? session.compaction.finished_at : undefined;
   const compactedAt = last && Date.parse(last) >= Date.parse(lastCompacted ?? last) ? last : lastCompacted;
   const now = useNow(60_000, Boolean(compactedAt));
@@ -120,6 +119,9 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   const compacts = Boolean(reading.compact_threshold_tokens); // known to compact by itself once it is full
   // in words once it is full: a turn can run past the limit, and no figures of that make a hundred percent
   const said = share == null ? undefined : share < 100 ? t("chat-sessionoverview.used", { percent: share }) : t(compacts ? "chat-sessionoverview.full_compacts" : "chat-sessionoverview.full");
+  const shareTone = share == null ? "text-ink" : share >= 90 ? "text-red" : share >= 80 ? "text-attention" : "text-ink";
+  const singleFill = share != null && share >= 90 ? "bg-red" : share != null && share >= 80 ? "bg-amber" : blue;
+
   const segments = (reading.segments ?? []).flatMap((part) => {
     const display = category(part.label_kind);
     return display ? [{ ...part, ...display }] : [];
@@ -148,10 +150,14 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   const mcp = inventoryOf(segments.filter((part) => part.label_kind === "mcp_tools" || part.label_kind === "mcp_tools_deferred"));
   const memory = inventoryOf(segments.filter((part) => part.label_kind === "memory_files"));
   const skills = inventoryOf(segments.filter((part) => part.label_kind === "skills"));
+  const hasBreakdown = inBar.length > 0 || deferred.length > 0 || beside.length > 0
+    || (mcp.count > 0 && mcp.names.length > 0) || (memory.count > 0 && memory.names.length > 0)
+    || (skills.count > 0 && skills.names.length > 0) || rules.length > 0;
 
   const ahead = compacting ? t("chat-sessioninsights.compacting") : used != null && limit && used < limit
     ? t(compacts ? "chat-sessionoverview.left_compacts" : "chat-sessionoverview.left", { tokens: formatTokens(limit - used) }) : undefined;
   const lastCompact = compactedAt && t("chat-sessionoverview.last_compact", { time: ago(compactedAt, now) });
+  const outlookText = ahead ?? lastCompact;
 
   const compact = async () => {
     if (pending || compacting || compactDisabled || !onCompact) return;
@@ -161,11 +167,18 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   };
 
   return (
-    <section className="overview-section" data-overview-context>
-      <h3 className={overviewHeading}>{t("chat-sessioninfo.context")}</h3>
-      {used != null && (
-        <div className="mt-2 flex items-baseline justify-between gap-2 tabular-nums">
-          {said && <strong className="text-card-title font-medium text-ink">{said}</strong>}
+    <section className="inspector-section" data-overview-context>
+      <div className="flex items-baseline justify-between gap-2 tabular-nums">
+        <h3 className={overviewHeading}>{t("chat-sessioninfo.context")}</h3>
+        {used != null && !said && (
+          <span className="whitespace-nowrap text-meta text-ink-3">
+            {limit ? `${formatTokens(used)} / ${formatTokens(limit)}` : t("chat-sessioninfo.tokens", { value: formatTokens(used) })}
+          </span>
+        )}
+      </div>
+      {used != null && said && (
+        <div className="mt-1.5 flex items-baseline justify-between gap-2 tabular-nums">
+          <strong className={cx("text-card-title font-semibold", shareTone)}>{said}</strong>
           {share !== 100 && <span className="ml-auto whitespace-nowrap text-meta text-ink-3">
             {limit ? `${formatTokens(used)} / ${formatTokens(limit)}` : t("chat-sessioninfo.tokens", { value: formatTokens(used) })}
           </span>}
@@ -175,42 +188,17 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
         <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-3/15" role="progressbar"
           aria-label={t("chat-sessioninfo.context")} aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}
           aria-valuetext={said}>
-          {(inBar.length ? inBar : [{ key: "used", label: "", tokens: used, color: blue }]).map((part) => (
+          {(inBar.length ? inBar : [{ key: "used", label: "", tokens: used, color: singleFill }]).map((part) => (
             <span key={part.key} data-overview-segment-fill={part.label_kind ?? part.key}
               className={cx("overview-context-fill shrink-0", part.color)} style={{ width: `${100 * part.tokens / full}%` }} />
           ))}
         </div>
       )}
-      {ahead && <p className="mt-1.5 text-label tabular-nums text-ink-3" data-overview-outlook>{ahead}</p>}
-      {inBar.length > 0 && (
-        <dl className="mt-2 text-meta tabular-nums">
-          {inBar.map((part) => <ContextRow key={part.key} part={part} inBar full={full} />)}
-        </dl>
-      )}
-      {[deferred, beside].map((parts, i) => parts.length > 0 && (
-        <dl key={i} className="mt-2.5 text-meta tabular-nums">
-          {parts.map((part) => <ContextRow key={part.key} part={part} />)}
-        </dl>
-      ))}
-      <div className="mt-1 empty:hidden">
-        <Inventory label={t("chat-sessionoverview.mcp_tools")} {...mcp} />
-        <Inventory label={t("chat-sessionoverview.memory_files")} {...memory} />
-        <Inventory label={t("chat-sessionoverview.skills")} {...skills} />
-        {rules.length > 0 && (
-          <OverviewDisclosure label={t("chat-sessionoverview.rule_files")} count={rules.length}>
-            <ul className="pl-6">
-              {rules.map((rule) => (
-                <li key={rule}><button type="button" onClick={() => openRule(rule)} className={cx(overviewRow, overviewButton, "w-full text-ink-3")}>
-                  <span className="truncate" title={rule}>{baseName(rule)}</span>
-                </button></li>
-              ))}
-            </ul>
-          </OverviewDisclosure>
-        )}
-      </div>
-      {(onCompact || lastCompact) && (
+      {(outlookText || onCompact) && (
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="min-w-0 text-label tabular-nums text-ink-3" title={compactedAt}>{lastCompact}</span>
+          <p className="min-w-0 text-label tabular-nums text-ink-3" data-overview-outlook title={ahead ? undefined : compactedAt}>
+            {outlookText}
+          </p>
           {onCompact && (
             <button type="button" disabled={compactDisabled || compacting || pending} onClick={() => { void compact(); }}
               className="touch-hit h-7 shrink-0 whitespace-nowrap rounded-chip border border-line-strong bg-transparent px-2.5
@@ -220,99 +208,53 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
           )}
         </div>
       )}
-    </section>
-  );
-}
-
-function taskStatus(status: string) {
-  switch (status) {
-    case "running": return t("chat-sessionoverview.task_running");
-    case "completed": return t("chat-sessionoverview.task_completed");
-    case "failed": return t("chat-sessionoverview.task_failed");
-    case "stopped": return t("chat-sessionoverview.task_stopped");
-    default: return "";
-  }
-}
-
-function backgroundElapsed(elapsed: number) {
-  const seconds = Math.floor(elapsed / 1000);
-  if (seconds < 3600) return workDuration(elapsed, { minimumSeconds: 0, alwaysShowRemainder: true });
-  const pad = (value: number) => formatNumber(value, { minimumIntegerDigits: 2 });
-  return t("chat-sessionoverview.background_elapsed", {
-    hours: formatNumber(Math.floor(seconds / 3600)), minutes: pad(Math.floor(seconds / 60) % 60), seconds: pad(seconds % 60),
-  });
-}
-
-export function OverviewBackground({ tasks, detailIDs, onOpen, onStop, children }: {
-  tasks: readonly BackgroundTaskItem[];
-  detailIDs: ReadonlySet<string>;
-  onOpen: (id: string) => void;
-  onStop: (id: string) => Promise<void>;
-  children?: ReactNode;
-}) {
-  const [stopping, setStopping] = useState<string>();
-  const stop = async (task: string) => {
-    setStopping(task);
-    try { await onStop(task); } catch (error) { toast(errorText(error), "error"); }
-    finally { setStopping(undefined); }
-  };
-  const running = tasks.filter((task) => task.status === "running");
-  const ended = tasks.filter((task) => task.status !== "running");
-  const now = useNow(1000, running.length > 0);
-  if (!tasks.length && !children) return null;
-
-  const row = (task: BackgroundTaskItem) => {
-    const active = task.status === "running";
-    const start = Date.parse(task.started_at ?? "");
-    const elapsed = active && Number.isFinite(start) ? Math.max(0, now - start) : task.duration_ms;
-    const status = taskStatus(task.status);
-    const content = <>
-      <Icon name={task.kind === "subagent" ? "agent" : "terminal"} size={16} className="shrink-0 text-ink-3" />
-      <span className="line-clamp-2 min-w-0 flex-1 break-words text-ink" title={task.title}>{task.title}</span>
-      <span className={cx(active ? "sr-only" : "shrink-0 text-submeta", task.status === "failed" ? "text-red" : "text-ink-3")}>{status}</span>
-      {elapsed != null && <span className="shrink-0 whitespace-nowrap text-label tabular-nums text-ink-3">{backgroundElapsed(elapsed)}</span>}
-    </>;
-    return (
-      <div key={task.id} data-bg-task={task.id} data-overview-task={task.status} className="flex min-w-0 items-start gap-1">
-        {detailIDs.has(task.id) ? (
-          <div className="min-w-0 flex-1 pb-1">
-            <button type="button" data-bg-row-button className={cx(overviewRow, overviewButton, "w-full")}
-              onClick={() => onOpen(task.id)}>{content}</button>
-            {task.detail_command && <code data-overview-command className="line-clamp-4 whitespace-pre-wrap break-all pr-2.5 pl-8 text-label text-ink-3">{`$ ${task.detail_command}`}</code>}
-          </div>
-        ) : task.detail_command ? (
-          <details className="min-w-0 flex-1">
-            <summary className={cx(overviewRow, overviewButton, "cursor-pointer list-none")}>{content}</summary>
-            <code data-overview-command className="block whitespace-pre-wrap break-all py-1 pl-8 text-label text-ink-3">{`$ ${task.detail_command}`}</code>
-          </details>
-        ) : (
-          <div className={cx(overviewRow, "flex-1")}>{content}</div>
-        )}
-        {active && task.can_stop && (
-          <button type="button" aria-label={t("chat-sessionoverview.stop_task")} title={t("chat-sessionoverview.stop_task")}
-            disabled={stopping != null} onClick={() => { void stop(task.id); }}
-            className="grid min-h-8 min-w-8 shrink-0 place-items-center rounded-control hover:bg-hover disabled:opacity-50
-              [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11">
-            <span className="grid size-4 place-items-center rounded-sm bg-surface text-ink ring-1 ring-line-strong
-              dark:bg-ink dark:text-canvas dark:ring-transparent">
-              <Icon name="stop" size={12} />
-            </span>
-          </button>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <section className="overview-section" data-overview-background>
-      <h3 className={overviewHeading}>{t("sidepanel.background")}</h3>
-      <div className="mt-1">{running.map(row)}</div>
-      {ended.length > 0 && (
-        <OverviewDisclosure label={t("chat-sessionoverview.finished")} count={ended.length}>
-          <div className="pl-2">{ended.map(row)}</div>
-        </OverviewDisclosure>
+      {ahead && lastCompact && (
+        <p className="mt-1 text-submeta tabular-nums text-ink-3" title={compactedAt}>{lastCompact}</p>
       )}
-      {children}
+      {hasBreakdown && (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            data-overview-breakdown-toggle
+            aria-expanded={breakdownOpen}
+            onClick={() => setBreakdownOpen((open) => !open)}
+            className="touch-hit -mx-1.5 flex min-h-7 w-[calc(100%+12px)] items-center gap-1.5 rounded-control px-1.5 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+          >
+            <Chevron open={breakdownOpen} size={13} className="text-ink-3" />
+            <span>{t("chat-sessionoverview.breakdown")}</span>
+          </button>
+          <Collapse open={breakdownOpen} lazy>
+            <div className="pt-1.5">
+              {inBar.length > 0 && (
+                <dl className="text-meta tabular-nums">
+                  {inBar.map((part) => <ContextRow key={part.key} part={part} inBar full={full} />)}
+                </dl>
+              )}
+              {[deferred, beside].map((parts, i) => parts.length > 0 && (
+                <dl key={i} className="mt-2 text-meta tabular-nums">
+                  {parts.map((part) => <ContextRow key={part.key} part={part} />)}
+                </dl>
+              ))}
+              <div className="mt-1 empty:hidden">
+                <Inventory label={t("chat-sessionoverview.mcp_tools")} {...mcp} />
+                <Inventory label={t("chat-sessionoverview.memory_files")} {...memory} />
+                <Inventory label={t("chat-sessionoverview.skills")} {...skills} />
+                {rules.length > 0 && (
+                  <OverviewDisclosure label={t("chat-sessionoverview.rule_files")} count={rules.length}>
+                    <ul className="pl-6">
+                      {rules.map((rule) => (
+                        <li key={rule}><button type="button" onClick={() => openRule(rule)} className={cx(overviewRow, overviewButton, "w-full px-1 text-ink-3")}>
+                          <span className="truncate" title={rule}>{baseName(rule)}</span>
+                        </button></li>
+                      ))}
+                    </ul>
+                  </OverviewDisclosure>
+                )}
+              </div>
+            </div>
+          </Collapse>
+        </div>
+      )}
     </section>
   );
 }

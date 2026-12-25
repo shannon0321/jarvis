@@ -4,20 +4,20 @@
 import { useSyncExternalStore } from "react";
 import { overlayDepth, pageState, takeOverlayEntry } from "./back-close";
 import { stripBase } from "./base";
-import { getCockpit } from "./cockpit";
 import type { Panel } from "./panel";
 
 export interface TaskStep { id: string; title: string }
 
-/** The right column. `task`: the one it shows; null: the list of all; without it nobody has said, and that is the list too until
- *  an Agent's page turns it to its task. `panel`: what stands on that. `over`: how many entries the column has put on its page's
+/** The right column. `task`: the one it shows; null: the list of all; without it nobody has said, and an Agent's page
+ *  shows its live inspector while resolving its task. `inspector`: the Agent live inspector stands in the column, with
+ *  `task` naming where Back leads. `panel`: what stands on that. `over`: how many entries the column has put on its page's
  *  own; where it has no room beside the page, it lies over it while there are some. `was`: what the entry right under shows,
  *  while that is the same page's. `at`: how far down it was when something was opened from here. */
-export interface Column { task?: TaskStep | null; panel?: Panel; over?: number; was?: Omit<Column, "was">; at?: number }
+export interface Column { task?: TaskStep | null; inspector?: boolean; panel?: Panel; over?: number; was?: Omit<Column, "was">; at?: number }
 
 /** What lies under a page: the address it was opened from, the task that stood beside that and what lay on it, or that this one was
  *  picked in the sidebar; and how many entries under the page's own both that and Main are. */
-export interface Under { path: string; steps: number; main?: number; task?: TaskStep; on?: Panel["kind"] | "task" | "tasks" | "sidebar" }
+export interface Under { path: string; steps: number; main?: number; task?: TaskStep; on?: Panel["kind"] | "task" | "tasks" | "inspector" | "sidebar" }
 
 const COLUMN = "personaColumn", UNDER = "personaUnder", SIDEBAR = "personaSidebar";
 type State = Record<string, unknown>;
@@ -46,10 +46,8 @@ export function column(): Column {
 export const onSidebar = () => Boolean(stateOf(here())[SIDEBAR]);
 /** How many entries stand over the page's own. */
 export const entriesOver = () => overlayDepth() + Number(onSidebar()) + (column().over ?? 0);
-/** A phone's page that has an overlay's entry: what is opened from it lies on it. */
-const onOverview = () => overlayDepth() === 1 && Boolean(getCockpit().overview);
 /** How far a new entry stands over the one showing now: it takes the place of a dialog or a menu that is open. */
-const up = () => onOverview() ? 2 : Math.max(1, overlayDepth());
+const up = () => Math.max(1, overlayDepth());
 
 let revision = 0;
 const listeners = new Set<() => void>();
@@ -80,7 +78,7 @@ export const columnScroll = (read: typeof scrolled) => { scrolled = read; };
 export function pushEntry(state: State, url?: string) {
   const at = overlayDepth() ? 0 : scrolled?.();
   if (at) history.replaceState({ ...stateOf(here()), [COLUMN]: { ...column(), at } }, "");
-  if (!onOverview() && takeOverlayEntry()) history.replaceState(state, "", url);
+  if (takeOverlayEntry()) history.replaceState(state, "", url);
   else history.pushState(state, "", url);
   changed("on");
 }
@@ -92,9 +90,9 @@ export function changeEntry(state: State | null, url?: string, way?: "back") {
 
 /** What a page opened from the one showing now says of it. `main`: that one is Main. `picked`: in the sidebar. */
 export function openedHere(main: boolean, picked = onSidebar()): State {
-  const { task, panel, over = 0 } = column(), was = underEntry(), steps = up(), page = steps + Number(onSidebar()) + over;
+  const { task, inspector, panel, over = 0 } = column(), was = underEntry(), steps = up(), page = steps + Number(onSidebar()) + over;
   const down = main ? page : was?.main && was.main + page;
-  const on = picked ? "sidebar" : over ? panel?.kind ?? (task ? "task" : "tasks") : undefined;
+  const on = picked ? "sidebar" : over ? panel?.kind ?? (inspector ? "inspector" : task ? "task" : "tasks") : undefined;
   return { [UNDER]: { path: address(), steps, ...(down && { main: down }), ...(task && { task }), ...(on && { on }) } satisfies Under };
 }
 /** The same page at another place in it lies on what it lay on. */
@@ -103,16 +101,16 @@ export function samePage(): State {
   return under ? { [UNDER]: { ...under, steps: under.steps + by, ...(under.main && { main: under.main + by }) } satisfies Under } : {};
 }
 /** What a new page's entry says of the column. */
-export const withColumn = (next: Pick<Column, "task" | "panel">): State => ({ [COLUMN]: next });
+export const withColumn = (next: Pick<Column, "task" | "inspector" | "panel">): State => ({ [COLUMN]: next });
 
 /** One step on in the column of the page showing now. */
-export function stepColumn(next: Pick<Column, "task" | "panel">) {
+export function stepColumn(next: Pick<Column, "task" | "inspector" | "panel">) {
   const { was: _, ...was } = column();
   read = { ...read, said: "" };
   pushEntry({ ...pageState(here()), [COLUMN]: { ...next, over: (was.over ?? 0) + up(), was } satisfies Column });
 }
 /** What the column shows here is this, from now on. */
-export function sayColumn(next: Pick<Column, "task" | "panel">, way?: "back") {
+export function sayColumn(next: Pick<Column, "task" | "inspector" | "panel">, way?: "back") {
   const { over, was } = column();
   read = { ...read, said: "" };
   changeEntry({ ...stateOf(here()), [COLUMN]: { ...next, ...(over && { over, was }) } satisfies Column }, undefined, way);

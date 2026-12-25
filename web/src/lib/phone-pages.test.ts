@@ -49,12 +49,14 @@ it("what is picked in the sidebar lies over it, and the sidebar over the page it
   expect(turnBetween(screen({ route: agent("s"), sidebar: true }), screen(), "back")).toBe("back");
 });
 
-it("an Agent's overview lies under what is opened from it, and turns by itself", () => {
-  const s = screen({ route: agent("s") }), overview = { ...s, overview: true }, file = { ...overview, column: steps({ kind: "changes", mid: "m", sid: "s", scope: "session" }) };
-  expect([pageOn(overview), under(overview)]).toEqual([{ panel: "overview" }, { route: agent("s") }]);
-  expect(under(file)).toEqual({ panel: "overview" });
-  expect([turnBetween(s, overview, "on"), turnBetween(overview, s, "back")]).toEqual([undefined, undefined]);
-  expect([turnBetween(overview, file, "on"), turnBetween(file, overview, "back")]).toEqual(["on", "back"]);
+it("an Agent's live inspector is a native column step that lies under panels opened from it", () => {
+  const s = screen({ route: agent("s") });
+  const inspector: Screen = { ...s, column: { task: task("a"), inspector: true, over: 1, was: { task: task("a") } } };
+  const file: Screen = { ...s, column: { task: task("a"), inspector: true, panel: { kind: "changes", mid: "m", sid: "s", scope: "session" }, over: 2, was: inspector.column } };
+  expect([pageOn(inspector), under(inspector)]).toEqual([{ panel: "inspector" }, { route: agent("s") }]);
+  expect(under(file)).toEqual({ panel: "inspector" });
+  expect([turnBetween(s, inspector, "on"), turnBetween(inspector, s, "back")]).toEqual(["on", "back"]);
+  expect([turnBetween(inspector, file, "on"), turnBetween(file, inspector, "back")]).toEqual(["on", "back"]);
 });
 
 it("a page turns when another one is on top, the way the entries went", () => {

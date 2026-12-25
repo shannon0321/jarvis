@@ -88,5 +88,10 @@
   "parts_done": "{count} done",
   "parts_needs": "{count} for you",
   "parts_failed": "{count} failed",
-  "parts_waiting": "{count} waiting"
+  "parts_waiting": "{count} waiting",
+  "inspector_title": "Live",
+  "inspector_open": "Open Agent live view",
+  "inspector_bg_count": "{count} bg",
+  "inspector_subagent_count": "{count} sub",
+  "inspector_idle": "Idle"
 }

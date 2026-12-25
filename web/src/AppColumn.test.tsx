@@ -75,7 +75,7 @@ const seen = () => {
   expect(document.querySelector("[role=dialog]:not([data-rail], [data-sidebar-column])")).toBeNull();
   const el = rail();
   if (el) expect([...el.classList].filter((name) => name.startsWith("bg-"))).toEqual(["bg-canvas"]);
-  return el ? [location.pathname, el.dataset.rail ?? "panel", column().panel?.kind ?? el.dataset.task ?? "list", wayBack()?.textContent ?? ""] : [location.pathname];
+  return el ? [location.pathname, el.dataset.rail ?? "panel", column().panel?.kind ?? (el.querySelector("[data-agent-inspector]") ? "inspector" : el.dataset.task ?? "list"), wayBack()?.textContent ?? ""] : [location.pathname];
 };
 const focused = () => { const el = document.activeElement as HTMLElement | null; return el?.dataset.railTask ? `row ${el.dataset.railTask}` : el?.tagName === "H2" ? el.textContent : el?.tagName; };
 
@@ -174,9 +174,11 @@ describe("beside the page", () => {
     expect(seen()).toEqual(["/", "standing", shows, leads]);
   });
 
-  it("an Agent picked in the sidebar turns the column to its task; from there to the list and to another task, all beside it", async () => {
+  it("an Agent picked in the sidebar lands on Option A inspector with Back to its task; from there to the list and to another task, all beside it", async () => {
     await open();
     await click(link("/s/mac/s1"));
+    expect(seen()).toEqual(["/s/mac/s1", "standing", "inspector", "Ship the release"]);
+    await click(wayBack());
     expect(seen()).toEqual(["/s/mac/s1", "standing", "t1", "Collector"]);
     await click(wayBack());
     await click(wayBack());
@@ -186,11 +188,11 @@ describe("beside the page", () => {
     expect(seen()).toEqual(["/s/mac/s1", "standing", "solo", TASKS]);
     await reload();
     expect(seen()).toEqual(["/s/mac/s1", "standing", "solo", TASKS]);
-    // its row in the sidebar brings its page as it came, and the next Agent starts from its own task
+    // its row in the sidebar brings its page as it came (undoing steps taken over it), and the next Agent starts on its own inspector
     await click(link("/s/mac/s1"));
     expect(seen()).toEqual(["/s/mac/s1", "standing", "list", ""]);
     await click(link("/s/mac/s3"));
-    expect(seen()).toEqual(["/s/mac/s3", "standing", "solo", TASKS]);
+    expect(seen()).toEqual(["/s/mac/s3", "standing", "inspector", "Roll it out"]);
     await click(link("/"));
     expect(seen()).toEqual(["/", "standing", "list", ""]);
   });
@@ -274,7 +276,7 @@ describe("what was left stays left", () => {
     await click(link("/"));
     await click(row("solo"));
     await step(-2);
-    expect(seen()).toEqual(["/s/mac/s2", "standing", "t2", "Collector"]);
+    expect(seen()).toEqual(["/s/mac/s2", "standing", "inspector", "Write the notes"]);
     await click(link("/"));
     expect(seen()).toEqual(["/", "standing", "list", ""]);
   });
@@ -292,9 +294,9 @@ describe("folded, or without room, it floats", () => {
     await click(row("goal"));
     await click(row("t1"));
     expect(seen()).toEqual(["/", "floating", "t1", "Collector"]);
-    // into its Agent the page alone, whose strip is its task's; Back is the task over Main again, after a reload too
+    // into its Agent the page alone, whose strip shows its live summary; Back is the task over Main again, after a reload too
     await click(person());
-    expect([seen(), strip()!.textContent]).toEqual([["/s/mac/s1"], `Ship the release${t("cockpit.zone_active")}`]);
+    expect([seen(), strip()!.textContent]).toEqual([["/s/mac/s1"], t("lib-work-groups.in_progress")]);
     await reload();
     expect(seen()).toEqual(["/s/mac/s1"]);
     await step(-1);
@@ -323,7 +325,7 @@ describe("folded, or without room, it floats", () => {
       expect(document.querySelector("main [data-page-back]")?.textContent).toBe(width < 1024 ? MAIN : undefined);
       await act(async () => openPanel({ kind: "file", mid: "mac", path: "/code/plan.md" }));
       await settle();
-      expect(seen()).toEqual(["/s/mac/s3", how, "file", "Roll it out"]);
+      expect(seen()).toEqual(["/s/mac/s3", how, "file", t("cockpit.inspector_title")]);
       await step(-1);
       expect(seen()).toEqual(["/s/mac/s3"]);
       await act(async () => root.unmount());

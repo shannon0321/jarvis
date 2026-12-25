@@ -1,0 +1,920 @@
+// Option A: Single-rail, zero-tab "Agent Live" inspector page.
+// Renders in the right column (StandingRail / FloatingRail / phone full page) for the focused Agent:
+// 1. Context usage (Manager limit_tokens, /compact, default-collapsed breakdown)
+// 2. Foreground running commands / wait / interactive terminal (sanitized commandName, jumpToCall)
+// 3. Background commands & tasks (3-tier running / waiting / ended inside one flat Glide, 700ms DrawnTick, 2s log tail)
+// 4. CLI internal subagents (Model A + Model B with model & activity parity, 3-tier inside one flat Glide)
+// 5. On-demand changes, team/sides, independent output files, and quiet copyable path/branch footer.
+// Blocks with no data hide completely (0px).
+import "./AgentInspector.css";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatNumber, t } from "../../i18n";
+import { api, credentialOwner, errorText, sessionPath } from "../../lib/api";
+import { foregroundTools, type ForegroundCommand } from "../../lib/agent-live-summary";
+import { inspectorBackgroundItems, inspectorSubagents, type InspectorBackgroundItem, type InspectorSubagentItem } from "../../lib/agent-inspector";
+import { useBackgroundChat } from "../../lib/background-panel";
+import { useCLISlashCommands } from "../../lib/cli-slash-commands";
+import { isCompaction } from "../../lib/compaction";
+import { below, joinPath } from "../../lib/files";
+import { baseName, sessionCanRename, sessionTitle, shortPath, stateOf } from "../../lib/format";
+import { useInspectorChat } from "../../lib/inspector-chat";
+import { machineWithHub } from "../../lib/mesh";
+import { leaveColumn, openPanel, turnColumn } from "../../lib/panel";
+import { usePathLinks } from "../../lib/path-presence";
+import { navigate } from "../../lib/router";
+import { stopBackgroundTask } from "../../lib/session-actions";
+import { stateName } from "../../lib/state-labels";
+import { getSession, useStore } from "../../lib/store";
+import { followChildSession, followSubagentLink } from "../../lib/subagent-link";
+import { turnChanges } from "../../lib/turn-changes";
+import { exchangeSteps, segments } from "../../lib/turn-segments";
+import type { BackgroundTaskSnapshot, Item, Session } from "../../lib/types";
+import { mediaMatches, NARROW } from "../../lib/viewport";
+import { waitLine, waitOf } from "../../lib/waits";
+import { tsMs, workDuration } from "../../lib/work-groups";
+import { Button, Collapse, copyText, cx, IconButton, Spinner, toast, useNow } from "../../ui/atoms";
+import { Icon, type IconName } from "../../ui/icons";
+import { Chevron } from "../../ui/icons/IconTurn";
+import { PageHead, usePhonePage } from "../../ui/PageHead";
+import { ScrollFade } from "../../ui/ScrollFade";
+import { StatusMark } from "../../ui/StatusMark";
+import { RenameDialog, SessionInfoDialog } from "../chat/SessionDialogs";
+import { OverviewContext, overviewButton, overviewRow } from "../chat/SessionOverviewCards";
+import { turnPhaseWords } from "../chat/WorkGroup";
+import type { TaskStep } from "../../lib/entry";
+import { DrawnTick, Glide } from "./Glide";
+import type { AgentRef } from "./rail-context";
+import { RollCount } from "./RollCount";
+
+/** Hold duration for a newly-finished row showing DrawnTick before gliding into the ended fold (motion physics §4). */
+const FINISHED_HOLD_MS = 700;
+const MAX_DIRECT_FOREGROUND = 3;
+
+function loadedChanges(items: readonly Item[], cwd: string) {
+  const steps = segments([...items]).flatMap(exchangeSteps);
+  const available = steps.filter((step) => step.kind !== "fold" || Array.isArray(step.item.fold?.changes));
+  const changes = turnChanges(available, cwd);
+  return changes && { ...changes, partial: available.length !== steps.length };
+}
+
+function formatElapsed(elapsed: number): string {
+  const seconds = Math.floor(Math.max(0, elapsed) / 1000);
+  if (seconds < 3600) return workDuration(seconds * 1000, { minimumSeconds: 0, alwaysShowRemainder: true });
+  const pad = (value: number) => formatNumber(value, { minimumIntegerDigits: 2 });
+  return t("chat-sessionoverview.background_elapsed", {
+    hours: formatNumber(Math.floor(seconds / 3600)),
+    minutes: pad(Math.floor(seconds / 60) % 60),
+    seconds: pad(seconds % 60),
+  });
+}
+
+function LiveClock({ since, fallback }: { since?: number; fallback?: number }) {
+  const now = useNow(1000, since !== undefined);
+  const elapsed = since !== undefined ? Math.max(0, now - since) : fallback;
+  if (elapsed == null) return null;
+  return (
+    <span className="min-w-[4.5ch] shrink-0 text-right font-mono text-label text-ink-3 tabular-nums">
+      {formatElapsed(elapsed)}
+    </span>
+  );
+}
+
+/** Holds items that just transitioned from running → ended in their EXACT original slot for 700ms
+ *  so DrawnTick draws cleanly in place without shifting order or changing data-flip keys (motion physics §4). */
+function useOrderedWithHold<T extends { id: string }>(
+  running: readonly T[],
+  ended: readonly T[],
+): { topActive: T[]; settledEnded: T[]; heldIds: ReadonlySet<string> } {
+  const prevRunning = useRef<Set<string>>(new Set(running.map((item) => item.id)));
+  const slotOrder = useRef<string[]>(running.map((item) => item.id));
+  const [held, setHeld] = useState<string[]>([]);
+  const timers = useRef<Map<string, number>>(new Map());
+  const runIds = running.map((item) => item.id);
+  const endIds = ended.map((item) => item.id);
+  const runKey = runIds.join("\0");
+  const endKey = endIds.join("\0");
+
+  // Synchronously detect items leaving `running` into `ended` on the very commit frame so they never blink out.
+  const activeHeld = useMemo(() => {
+    const out = new Set(held);
+    const runSet = new Set(running.map((i) => i.id));
+    const endSet = new Set(ended.map((i) => i.id));
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+      for (const id of prevRunning.current) {
+        if (!runSet.has(id) && endSet.has(id)) out.add(id);
+      }
+    }
+    return out;
+  }, [held, running, ended]);
+
+  useEffect(() => {
+    const prev = prevRunning.current;
+    const endedSet = new Set(endIds);
+    const runSet = new Set(runIds);
+    const newlyDone = [...prev].filter((id) => !runSet.has(id) && endedSet.has(id) && !timers.current.has(id));
+    prevRunning.current = runSet;
+    if (!newlyDone.length || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+    setHeld((cur) => [...new Set([...cur, ...newlyDone])]);
+    for (const id of newlyDone) {
+      const handle = window.setTimeout(() => {
+        timers.current.delete(id);
+        setHeld((cur) => cur.filter((x) => x !== id));
+      }, FINISHED_HOLD_MS);
+      timers.current.set(id, handle);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runKey, endKey]);
+
+  useEffect(() => () => {
+    for (const handle of timers.current.values()) window.clearTimeout(handle);
+    timers.current.clear();
+  }, []);
+
+  const topActive = useMemo(() => {
+    const byId = new Map<string, T>();
+    for (const item of running) byId.set(item.id, item);
+    for (const item of ended) {
+      if (activeHeld.has(item.id) && !byId.has(item.id)) byId.set(item.id, item);
+    }
+    const ordered: T[] = [];
+    const placed = new Set<string>();
+    for (const id of slotOrder.current) {
+      const item = byId.get(id);
+      if (item) {
+        ordered.push(item);
+        placed.add(id);
+      }
+    }
+    for (const item of running) {
+      if (!placed.has(item.id)) {
+        ordered.push(item);
+        placed.add(item.id);
+      }
+    }
+    return ordered;
+  }, [running, ended, activeHeld]);
+
+  useEffect(() => {
+    slotOrder.current = topActive.map((item) => item.id);
+  }, [topActive]);
+
+  const settledEnded = useMemo(() => ended.filter((item) => !activeHeld.has(item.id)), [ended, activeHeld]);
+  return { topActive, settledEnded, heldIds: activeHeld };
+}
+
+export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskStep | null }) {
+  const { mid, sid } = agent;
+  const session = useStore(() => getSession(mid, sid));
+  const machines = useStore((s) => s.machines);
+  const machineName = machineWithHub(mid, machines);
+  const chat = useInspectorChat(mid, sid);
+  const bgChat = useBackgroundChat(mid, sid);
+  const phone = usePhonePage() !== null;
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [outputsOpen, setOutputsOpen] = useState(false);
+  const owner = credentialOwner();
+  const legacyScope = `${mid}\0${sid}\0${session?.manager ?? ""}\0${owner}`;
+  const [legacy, setLegacy] = useState<{ scope: string; data: BackgroundTaskSnapshot }>();
+  const currentLegacy = legacy?.scope === legacyScope ? legacy.data : undefined;
+
+  const listed = useStore((s) => {
+    if (!session) return [] as Session[];
+    return (s.sessions[mid] ?? []).filter((row) =>
+      row.session_id !== sid && row.manager === session.manager && (
+        row.parent_session_id === sid || row.root_session_id === sid
+        || (!row.parent_session_id && session.source_thread_id && row.parent_thread_id === session.source_thread_id)
+      ),
+    );
+  });
+
+  const cwd = session?.cwd ?? "";
+  const manager = session?.manager;
+  const repo = session?.repo_root;
+  const worktree = session?.worktree;
+  const revision = session?.rev;
+
+  const rules = useMemo(() => {
+    if (!cwd) return [];
+    const root = worktree || repo;
+    const dirs = root && root !== cwd && below(root, cwd) ? [cwd, root] : [cwd];
+    return dirs.flatMap((dir) => ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"].map((name) => joinPath(dir, name)));
+  }, [cwd, repo, worktree]);
+  const presence = usePathLinks(session ? mid : undefined, cwd, rules);
+  const presentRules = rules.filter((rule) => presence.stat(rule)?.kind === "file");
+
+  const { rows: commands } = useCLISlashCommands(chat?.slashTarget, Boolean(session));
+  const compactAvailable = commands.some((command) => command.name === "/compact" && command.execution !== "unavailable");
+
+  useEffect(() => {
+    if (!session) return;
+    const request = new AbortController();
+    void api<BackgroundTaskSnapshot>(sessionPath(mid, sid) + "/overview/background", { signal: request.signal }).then(
+      (result) => { if (!request.signal.aborted) setLegacy({ scope: legacyScope, data: result }); },
+      () => {},
+    );
+    return () => request.abort();
+  }, [session?.session_id, mid, sid, manager, owner, revision, legacyScope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const items = chat?.items;
+  const lastCompacted = useMemo(() => items?.findLast(isCompaction)?.ts, [items]);
+  const changes = useMemo(() => (items && cwd ? loadedChanges(items, cwd) : undefined), [items, cwd]);
+  const fgTools = useMemo(() => foregroundTools(items, session), [items, session]);
+  const nowMin = useNow(60_000, Boolean(session && (session.wait || session.background_waiting || session.loop || session.workflows?.length)));
+  const bg = useMemo(() => inspectorBackgroundItems(session, currentLegacy?.items, nowMin), [session, currentLegacy?.items, nowMin]);
+  const subs = useMemo(() => inspectorSubagents(session, listed, chat?.children ?? []), [session, listed, chat?.children]);
+
+  const activeBgOutputs = useMemo(() => new Set(
+    [...bg.running, ...bg.waiting].flatMap((item) => item.outputFile ? [item.outputFile] : []),
+  ), [bg.running, bg.waiting]);
+  const independentOutputs = useMemo(() => {
+    const all = [...(session?.background ?? []), ...(session?.background_ended ?? [])];
+    return [...new Set(all.flatMap((item) => item.output_file && !activeBgOutputs.has(item.output_file) ? [item.output_file] : []))];
+  }, [session?.background, session?.background_ended, activeBgOutputs]);
+
+  if (!session) {
+    return (
+      <>
+        <PageHead><span aria-hidden className="min-w-0 flex-1 basis-0! opacity-0" /></PageHead>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4">
+          <p className="text-meta text-ink-3">{t("chat-chatview.session_unavailable")}</p>
+        </div>
+      </>
+    );
+  }
+
+  const current = () => {
+    const live = getSession(mid, sid);
+    return owner === credentialOwner() && Boolean(live) && live?.manager === session.manager;
+  };
+  const openRule = (path: string) => {
+    if (current()) openPanel({ kind: "file", mid, sid, path, cwd });
+  };
+
+  const working = stateOf(session) === "working";
+  const interactiveTerm = session.facets?.interactive_terminal;
+  const wait = !working ? waitOf(session) : undefined;
+  const hasForeground = Boolean(interactiveTerm || fgTools.length > 0 || working || wait);
+  const hasBackground = bg.running.length + bg.waiting.length + bg.ended.length > 0;
+  const hasSubagents = subs.total > 0;
+  const hasLiveSurface = hasForeground || hasBackground || hasSubagents;
+
+  // At most one spinning mark across the whole inspector (motion physics §6).
+  const fgSpins = Boolean(fgTools.length > 0 || (working && !interactiveTerm));
+  const bgSpins = !fgSpins && bg.running.length > 0;
+  const subSpins = !fgSpins && !bgSpins && subs.running.length > 0;
+
+  const renames = phone && sessionCanRename(session);
+  const pathText = [shortPath(cwd), session.branch].filter(Boolean).join(" · ");
+
+  const copyFooterPath = () => {
+    if (!cwd) return;
+    void copyText(cwd).then(() => {
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1500);
+    });
+  };
+
+  return (
+    <aside data-agent-inspector className="flex min-h-0 flex-1 flex-col bg-canvas max-sm:bg-page">
+      <PageHead>
+        <span aria-hidden className="min-w-0 flex-1 basis-0! opacity-0" />
+        <Button tone="quiet" size="sm" onClick={() => setInfoOpen(true)}>{t("chat-sessioninfo.info_title")}</Button>
+      </PageHead>
+
+      {phone && task && (
+        <div className="shrink-0 border-b border-line/70 px-3 py-1.5">
+          <button
+            type="button"
+            data-inspector-phone-task
+            onClick={() => turnColumn(task)}
+            className="touch-hit flex min-h-11 w-full items-center gap-2 rounded-control px-2 text-left text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-ring-inset"
+          >
+            <Icon name="todo" size={14} className="shrink-0 text-ink-3" />
+            <span className="min-w-0 flex-1 truncate">{t("chat-sessionoverview.open_task", { title: task.title || t("assistant-tasks.task_fallback") })}</span>
+            <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
+          </button>
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1 [--spacing-fade:calc(var(--spacing)*3)]">
+        <div data-rail-scroll className="h-full scroll-p-ring scroll-pb-fade-end overflow-x-clip overflow-y-auto overscroll-contain pb-fade-end scrollbar-none">
+          <OverviewContext
+            session={session}
+            lastCompacted={lastCompacted}
+            onCompact={compactAvailable ? chat?.onCompact : undefined}
+            compactDisabled={chat?.compactDisabled}
+            rules={presentRules}
+            openRule={openRule}
+          />
+
+          {hasLiveSurface && (
+            <div className="px-2.5 py-2">
+              <div className="ck-ground overflow-hidden rounded-[14px]">
+                {hasForeground && (
+                  <ForegroundSection
+                    session={session}
+                    tools={fgTools}
+                    working={working}
+                    wait={wait}
+                    now={nowMin}
+                    spins={fgSpins}
+                    onJump={(callId) => {
+                      bgChat?.jumpToCall?.(callId);
+                      if (mediaMatches(NARROW)) leaveColumn();
+                    }}
+                    onOpenTerminal={() => {
+                      if (chat?.openTerminal) chat.openTerminal();
+                      else navigate({ name: "session", mid, sid, view: "term" });
+                      if (mediaMatches(NARROW)) leaveColumn();
+                    }}
+                  />
+                )}
+
+                {hasBackground && (
+                  <BackgroundSection
+                    mid={mid}
+                    sid={sid}
+                    bg={bg}
+                    spins={bgSpins}
+                    onOpenTask={(id) => {
+                      if (current()) openPanel({ kind: "background", mid, sid, task: id, from: "overview" });
+                    }}
+                    onOpenRun={(runId) => {
+                      if (current()) openPanel({ kind: "background", mid, sid, run: runId, from: "overview" });
+                    }}
+                    onStopTask={async (id) => {
+                      if (current()) await stopBackgroundTask(mid, sid, id);
+                    }}
+                    onStopLoop={bgChat ? () => bgChat.stopLoop() : undefined}
+                  />
+                )}
+
+                {hasSubagents && (
+                  <SubagentsSection
+                    subs={subs}
+                    spins={subSpins}
+                    onOpen={(item) => {
+                      if (!current()) return;
+                      if (item.embedded) followSubagentLink(mid, `${sid}@${item.id}`);
+                      else followChildSession(mid, item.sessionId, sid);
+                      if (mediaMatches(NARROW)) leaveColumn();
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {changes && (
+            <section className="inspector-section" data-overview-changes>
+              <button
+                type="button"
+                data-rail-stop
+                onClick={() => { if (current()) openPanel({ kind: "changes", mid, sid, scope: "session" }); }}
+                title={t("chat-sessionoverview.open_changes")}
+                className={cx(overviewRow, overviewButton, "-mx-2 w-[calc(100%+16px)] px-2 tabular-nums")}
+              >
+                <Icon name="fileDiff" size={16} className="shrink-0 text-ink-3" />
+                {changes.exact && <>
+                  <span className="font-medium text-diff-add-fg">+{changes.add}</span>
+                  <span className="font-medium text-diff-del-fg">−{changes.del}</span>
+                </>}
+                <span className="min-w-0 flex-1 truncate text-label text-ink-3">
+                  {t(chat?.hasEarlier || changes.partial ? "chat-sessionoverview.loaded_files" : "chat-sessionoverview.changed_files", { count: changes.files.length })}
+                </span>
+                <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
+              </button>
+            </section>
+          )}
+
+          {(chat?.team || chat?.sides || renames) && (
+            <section className="inspector-section" data-overview-more>
+              {chat?.team && <MoreEntry icon="users" name={t("chat-chatview.team")} needs={chat.team.needs} onOpen={chat.team.onToggle} />}
+              {chat?.sides && <MoreEntry icon="sideSessions" name={t("chat-chatview.side_sessions_count", { count: chat.sides.count })} needs={chat.sides.needs} onOpen={chat.sides.onToggle} />}
+              {renames && <MoreEntry icon="pencil" name={t("chat-chatview.rename")} onOpen={() => setRenaming(true)} />}
+            </section>
+          )}
+
+          {independentOutputs.length > 0 && (
+            <section className="inspector-section" data-inspector-outputs>
+              <button
+                type="button"
+                aria-expanded={outputsOpen}
+                onClick={() => setOutputsOpen((open) => !open)}
+                className={cx(overviewRow, overviewButton, "-mx-2 w-[calc(100%+16px)] px-2 text-ink-2")}
+              >
+                <Chevron open={outputsOpen} size={13} className="text-ink-3" />
+                <span className="min-w-0 flex-1 truncate text-label font-medium text-ink-2">{t("chat-sessionoverview.outputs")}</span>
+                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{formatNumber(independentOutputs.length)}</span>
+              </button>
+              <Collapse open={outputsOpen} lazy>
+                <ul className="mt-1 -mx-2 flex flex-col gap-0.5">
+                  {independentOutputs.map((path) => (
+                    <li key={path}>
+                      <button
+                        type="button"
+                        onClick={() => { if (current()) openPanel({ kind: "file", mid, path, cwd }); }}
+                        title={path}
+                        className={cx(overviewRow, overviewButton, "w-full px-2")}
+                      >
+                        <Icon name="read" size={13} className="shrink-0 text-ink-3" />
+                        <span className="min-w-0 flex-1 truncate font-mono text-submeta text-ink">{baseName(path) || shortPath(path)}</span>
+                        <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3/70" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Collapse>
+            </section>
+          )}
+
+          {pathText && (
+            <footer className="inspector-section" data-inspector-footer>
+              <button
+                type="button"
+                data-rail-stop
+                data-inspector-copy-path
+                onClick={copyFooterPath}
+                title={cwd}
+                aria-label={t(copiedPath ? "chat-sessionoverview.copied" : "chat-sessionoverview.copy_path")}
+                className={cx(overviewRow, overviewButton, "-mx-2 w-[calc(100%+16px)] px-2 text-label text-ink-3")}
+              >
+                <span className="min-w-0 flex-1 truncate font-mono text-submeta">{pathText}</span>
+                <Icon name={copiedPath ? "check" : "copy"} size={13} className={cx("shrink-0", copiedPath ? "text-green" : "text-ink-3")} />
+              </button>
+            </footer>
+          )}
+        </div>
+        <ScrollFade surface="canvas" className="z-1" />
+      </div>
+
+      <RenameDialog session={session} open={renaming} onClose={() => setRenaming(false)} />
+      <SessionInfoDialog session={session} title={sessionTitle(session)} machineName={machineName} open={infoOpen} onClose={() => setInfoOpen(false)} />
+    </aside>
+  );
+}
+
+/** Block 2: Foreground running command / tool, interactive terminal wait, or #35 quiet wait state. */
+function ForegroundSection({ session, tools, working, wait, now, spins, onJump, onOpenTerminal }: {
+  session: Session;
+  tools: readonly ForegroundCommand[];
+  working: boolean;
+  wait: ReturnType<typeof waitOf>;
+  now: number;
+  spins: boolean;
+  onJump: (callId: string) => void;
+  onOpenTerminal: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const term = session.facets?.interactive_terminal;
+  const visibleTools = showAll ? tools : tools.slice(0, MAX_DIRECT_FOREGROUND);
+  const overflow = Math.max(0, tools.length - MAX_DIRECT_FOREGROUND);
+  const phase = session.facets?.turn_phase ?? (session.facets?.start_phase === "first_turn_sent" ? "submitting" : session.starting ? "starting" : undefined);
+  const fallbackText = session.activity?.trim() || turnPhaseWords(phase) || t("lib-work-groups.in_progress");
+  const thinkingPreview = session.facets?.turn_thinking_preview?.trim();
+  const waitText = wait ? waitLine(wait, now) : "";
+
+  return (
+    <section className="inspector-group px-2.5 py-2.5" data-inspector-foreground>
+      {(term || tools.length > 0 || working) && (
+        <div className="mb-1 flex items-center justify-between gap-2 px-1">
+          <h3 className="text-label font-medium text-ink-2">{t("chat-sessionoverview.running_now")}</h3>
+          {tools.length > 0 && <span className="text-submeta text-ink-3">{t("chat-sessionoverview.jump_to_card")}</span>}
+        </div>
+      )}
+
+      {term && (
+        <button
+          type="button"
+          data-rail-stop
+          data-inspector-terminal
+          onClick={onOpenTerminal}
+          className="flex min-h-8 w-full items-center gap-2 rounded-control px-1.5 py-1 text-left text-meta transition-colors hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+        >
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber" />
+          <span className="min-w-0 flex-1 truncate font-medium text-attention">
+            {term.command ? `${t("chat-sessionoverview.terminal_waiting")} · ${term.command}` : t("chat-sessionoverview.terminal_waiting")}
+          </span>
+          <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
+        </button>
+      )}
+
+      {visibleTools.length > 0 ? (
+        <ul className="flex flex-col gap-0.5">
+          {visibleTools.map((tool, index) => (
+            <li key={tool.id} data-inspector-fg-tool={tool.id}>
+              <button
+                type="button"
+                data-rail-stop
+                onClick={() => onJump(tool.id)}
+                title={tool.label}
+                className="flex min-h-8 w-full items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+              >
+                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                  {spins && index === 0 ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className={cx("truncate text-meta text-ink", tool.isCommand && "font-mono text-[12.5px]")}>{tool.label}</span>
+                  {tool.detail && <span className="truncate text-submeta text-ink-3">{tool.detail}</span>}
+                </span>
+                <LiveClock since={tool.startedAt} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : working ? (
+        <div data-inspector-fg-fallback className="flex min-h-8 items-start gap-2 px-1.5 py-1.5">
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+            {spins ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-meta text-ink">{fallbackText}</span>
+            {thinkingPreview && thinkingPreview !== fallbackText && (
+              <span className="truncate text-submeta text-ink-3">{thinkingPreview}</span>
+            )}
+          </span>
+          <LiveClock since={tsMs(session.activity_at) ?? undefined} />
+        </div>
+      ) : waitText ? (
+        <div data-inspector-wait className="flex min-h-8 items-center gap-2 px-1.5 py-1 text-label text-ink-2">
+          <Icon name="clock" size={13} className="shrink-0 text-status-waiting" />
+          <span className="min-w-0 flex-1 truncate">{waitText}</span>
+        </div>
+      ) : null}
+
+      {overflow > 0 && (
+        <button
+          type="button"
+          data-inspector-fg-more
+          aria-expanded={showAll}
+          onClick={() => setShowAll((open) => !open)}
+          className="touch-hit mt-0.5 flex h-7 w-full items-center gap-1.5 rounded-control px-2 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:h-11"
+        >
+          <span>{showAll ? t("cockpit.show_less") : t("chat-sessionoverview.more_running", { count: overflow })}</span>
+          <Chevron open={showAll} from="down" size={12} />
+        </button>
+      )}
+    </section>
+  );
+}
+
+function statusWord(status: InspectorBackgroundItem["status"]) {
+  switch (status) {
+    case "running": return t("chat-sessionoverview.task_running");
+    case "completed": return t("chat-sessionoverview.task_completed");
+    case "failed": return t("chat-sessionoverview.task_failed");
+    case "stopped": return t("chat-sessionoverview.task_stopped");
+    default: return "";
+  }
+}
+
+/** Block 3: Unified background commands, monitors, loops, and workflows with 3-tier ordering and dual folding in one flat Glide. */
+function BackgroundSection({ mid, sid, bg, spins, onOpenTask, onOpenRun, onStopTask, onStopLoop }: {
+  mid: string;
+  sid: string;
+  bg: { running: InspectorBackgroundItem[]; waiting: InspectorBackgroundItem[]; ended: InspectorBackgroundItem[] };
+  spins: boolean;
+  onOpenTask: (id: string) => void;
+  onOpenRun: (runId: string) => void;
+  onStopTask: (id: string) => Promise<void>;
+  onStopLoop?: () => void;
+}) {
+  const [waitingUserOpen, setWaitingUserOpen] = useState<boolean | null>(null);
+  const [endedOpen, setEndedOpen] = useState(false);
+  const [stopping, setStopping] = useState<string>();
+  const [confirmLoop, setConfirmLoop] = useState(false);
+
+  const { topActive, settledEnded, heldIds: heldDone } = useOrderedWithHold(bg.running, bg.ended);
+  const stopSpace = useRef<Set<string>>(new Set());
+  for (const item of bg.running) if (item.canStop) stopSpace.current.add(item.id);
+
+  const allEndedOnly = topActive.length === 0 && bg.waiting.length === 0 && settledEnded.length > 0;
+  // Waiting expands by default when running is empty, collapsible anytime.
+  const waitingOpen = waitingUserOpen ?? (topActive.length === 0);
+
+  const stop = async (id: string) => {
+    setStopping(id);
+    try { await onStopTask(id); } catch (error) { toast(errorText(error), "error"); }
+    finally { setStopping(undefined); }
+  };
+
+  const order = [
+    topActive.map((i) => i.id).join(","),
+    waitingOpen ? bg.waiting.map((i) => i.id).join(",") : `w:${bg.waiting.length}`,
+    endedOpen ? settledEnded.map((i) => i.id).join(",") : `e:${settledEnded.length}`,
+    confirmLoop ? "loop-confirm" : "",
+  ].join("|");
+
+  const renderItem = (item: InspectorBackgroundItem, index: number, fresh = false) => {
+    const isRunning = item.tier === "running" && !fresh;
+    const isWaiting = item.tier === "waiting";
+    const iconName: IconName = item.kind === "workflow" ? "workflow" : item.kind === "loop" ? "loop" : item.kind === "monitor" ? "monitor" : "terminal";
+    const onOpen = item.kind === "workflow" && item.workflow
+      ? () => onOpenRun(item.workflow!.task_id)
+      : item.opensDetail ? () => onOpenTask(item.id) : undefined;
+    const badge = !isRunning && !fresh && !isWaiting ? statusWord(item.status) : undefined;
+    const content = (
+      <>
+        <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+          {fresh ? <DrawnTick />
+            : isWaiting ? <Icon name="clock" size={13} className="text-status-waiting" />
+              : isRunning && spins && index === 0 ? <Spinner size={12} className="text-status-working" />
+                : <Icon name={iconName} size={14} className={cx(item.status === "failed" ? "text-red" : "text-ink-3")} />}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="line-clamp-2 break-words text-meta text-ink" title={item.title}>{item.title}</span>
+          {item.command && (
+            <code data-overview-command className="truncate font-mono text-submeta text-ink-3" title={item.command}>
+              {`$ ${item.command}`}
+            </code>
+          )}
+          {item.meta && !item.command && (
+            <span className="truncate text-submeta text-ink-3">{item.meta}</span>
+          )}
+        </span>
+        {badge && <span className={cx("shrink-0 text-submeta", item.status === "failed" ? "text-red" : "text-ink-3")}>{badge}</span>}
+        <LiveClock since={isRunning ? item.startedAt : undefined} fallback={isRunning ? undefined : item.durationMs} />
+      </>
+    );
+
+    return (
+      <div role="listitem" key={item.id} data-flip={`bg:${item.id}`} data-fresh-done={fresh ? "true" : undefined} data-bg-task={item.id} data-overview-task={item.status ?? item.tier}>
+        <div className="flex min-w-0 items-start gap-1">
+          {onOpen ? (
+            <button
+              type="button"
+              data-rail-stop
+              data-bg-row-button
+              onClick={onOpen}
+              className="flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+            >
+              {content}
+            </button>
+          ) : (
+            <div className="flex min-h-8 min-w-0 flex-1 items-start gap-2 px-1.5 py-1.5">
+              {content}
+            </div>
+          )}
+          {isRunning && item.canStop ? (
+            <button
+              type="button"
+              aria-label={t("chat-sessionoverview.stop_task")}
+              title={t("chat-sessionoverview.stop_task")}
+              disabled={stopping != null}
+              onClick={() => { void stop(item.id); }}
+              className="touch-hit grid min-h-8 min-w-8 shrink-0 place-items-center rounded-control transition-colors hover:bg-hover focus-ring-inset disabled:opacity-50 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            >
+              <span className="grid size-4 place-items-center rounded-sm bg-surface text-ink ring-1 ring-line-strong dark:bg-ink dark:text-canvas dark:ring-transparent">
+                <Icon name="stop" size={11} />
+              </span>
+            </button>
+          ) : fresh && stopSpace.current.has(item.id) ? (
+            <span aria-hidden className="min-h-8 min-w-8 shrink-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11" />
+          ) : null}
+          {item.kind === "loop" && onStopLoop && (
+            <IconButton
+              icon="square"
+              label={t("chat-activity.stop_loop")}
+              size={28}
+              iconSize={11}
+              active={confirmLoop}
+              onClick={() => setConfirmLoop((c) => !c)}
+              className="mt-0.5 shrink-0"
+            />
+          )}
+        </div>
+        {item.kind === "loop" && confirmLoop && onStopLoop && (
+          <div role="group" aria-label={t("chat-activity.stop_loop")} className="mx-1.5 mt-1 mb-1.5 flex flex-col gap-2 rounded-control bg-surface px-3 py-2 shadow-hairline" data-bg-loop-confirm>
+            <p className="text-label leading-relaxed text-ink-2">{t("chat-activity.stop_loop_explain")}</p>
+            <div className="flex justify-end gap-2">
+              <Button tone="quiet" size="sm" onClick={() => setConfirmLoop(false)}>{t("common.cancel")}</Button>
+              <Button tone="danger" size="sm" onClick={() => { setConfirmLoop(false); onStopLoop(); }}>{t("chat-activity.stop_loop")}</Button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section className="inspector-group px-2.5 py-2.5" data-overview-background data-inspector-background data-session={`${mid}/${sid}`}>
+      {!allEndedOnly && (
+        <div className="mb-1 flex items-center justify-between gap-2 px-1">
+          <h3 className="text-label font-medium text-ink-2">{t("chat-sessionoverview.background_section")}</h3>
+        </div>
+      )}
+
+      <Glide order={order} className="relative">
+        <div role="list" className="flex flex-col gap-0.5">
+          {topActive.map((item, idx) => renderItem(item, idx, heldDone.has(item.id)))}
+
+          {bg.waiting.length > 0 && (
+            <div role="listitem" data-flip="bg-head:waiting" data-holds={bg.waiting.map((i) => `bg:${i.id}`).join(" ")}>
+              <button
+                type="button"
+                data-rail-stop
+                data-bg-waiting-toggle
+                aria-expanded={waitingOpen}
+                onClick={() => setWaitingUserOpen(!waitingOpen)}
+                className="touch-hit flex min-h-7 w-full items-center gap-2 rounded-control px-1.5 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <Icon name="clock" size={12} className="text-status-waiting" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{t("chat-sessionoverview.background_waiting", { count: bg.waiting.length })}</span>
+                <Chevron open={waitingOpen} from="down" size={12} />
+              </button>
+            </div>
+          )}
+          {waitingOpen && bg.waiting.length > 0 && (
+            <div data-sheet="bg-waiting" className="flex flex-col gap-0.5">
+              {bg.waiting.map((item, idx) => renderItem(item, idx))}
+            </div>
+          )}
+
+          {settledEnded.length > 0 && (
+            <div role="listitem" data-flip="bg-head:ended" data-flip-home data-holds={settledEnded.map((i) => `bg:${i.id}`).join(" ")}>
+              <button
+                type="button"
+                data-rail-stop
+                data-bg-ended-toggle
+                aria-expanded={endedOpen}
+                onClick={() => setEndedOpen((open) => !open)}
+                className="touch-hit flex min-h-7 w-full items-center gap-2 rounded-control px-1.5 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <Icon name="check" size={12} className="text-ink-3" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {allEndedOnly
+                    ? t("chat-sessionoverview.background_all_ended", { count: settledEnded.length })
+                    : t("chat-sessionoverview.background_ended", { count: settledEnded.length })}
+                </span>
+                <RollCount value={settledEnded.length} className="sr-only" />
+                <Chevron open={endedOpen} from="down" size={12} />
+              </button>
+            </div>
+          )}
+          {endedOpen && settledEnded.length > 0 && (
+            <div data-sheet="bg-ended" className="flex flex-col gap-0.5">
+              {settledEnded.map((item, idx) => renderItem(item, idx))}
+            </div>
+          )}
+        </div>
+      </Glide>
+    </section>
+  );
+}
+
+/** Block 4: CLI internal subagents (Model A + Model B) with 3-tier ordering and dual folding in one flat Glide. */
+function SubagentsSection({ subs, spins, onOpen }: {
+  subs: { running: InspectorSubagentItem[]; waiting: InspectorSubagentItem[]; ended: InspectorSubagentItem[]; total: number };
+  spins: boolean;
+  onOpen: (item: InspectorSubagentItem) => void;
+}) {
+  const [waitingUserOpen, setWaitingUserOpen] = useState<boolean | null>(null);
+  const [endedOpen, setEndedOpen] = useState(false);
+
+  const { topActive: topRunning, settledEnded, heldIds: heldDone } = useOrderedWithHold(subs.running, subs.ended);
+
+  const allEndedOnly = topRunning.length === 0 && subs.waiting.length === 0 && settledEnded.length > 0;
+  const waitingOpen = waitingUserOpen ?? (topRunning.length === 0);
+
+  const order = [
+    topRunning.map((i) => i.id).join(","),
+    waitingOpen ? subs.waiting.map((i) => i.id).join(",") : `w:${subs.waiting.length}`,
+    endedOpen ? settledEnded.map((i) => i.id).join(",") : `e:${settledEnded.length}`,
+  ].join("|");
+
+  const renderRow = (item: InspectorSubagentItem, index: number, fresh = false) => {
+    const isRunning = item.tier === "running" && !fresh;
+    const isWaiting = item.tier === "waiting";
+    return (
+      <div
+        role="listitem"
+        key={item.id}
+        data-flip={`sub:${item.id}`}
+        data-fresh-done={fresh ? "true" : undefined}
+        data-inspector-subagent={item.id}
+        data-subagent-tier={item.tier}
+        className={cx(item.depth > 0 && "inspector-subagent-nested")}
+        style={item.depth > 0 ? ({ "--depth": item.depth, paddingInlineStart: `calc(${item.depth} * 16px)` } as React.CSSProperties) : undefined}
+      >
+        <button
+          type="button"
+          data-rail-stop
+          onClick={() => onOpen(item)}
+          className="flex min-h-8 w-full items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+        >
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+            {fresh ? <DrawnTick />
+              : isWaiting ? <Icon name="clock" size={12} className="text-status-waiting" />
+                : isRunning ? (spins && index === 0 ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />)
+                  : <Icon name="check" size={12} className="text-ink-3" />}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className={cx("min-w-0 flex-1 truncate text-meta", item.tier === "ended" ? "text-ink-2" : "text-ink")} title={item.title}>{item.title}</span>
+              {item.model && <span data-subagent-model className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{item.model}</span>}
+            </span>
+            {item.doing && <span data-subagent-doing className="truncate text-submeta text-ink-3">{item.doing}</span>}
+          </span>
+          {isRunning ? (
+            <LiveClock since={item.startedAt} />
+          ) : (
+            <span className="mt-0.5 shrink-0 text-submeta text-ink-3">
+              {isWaiting ? stateName("waiting") : t("chat-sessionoverview.ended")}
+            </span>
+          )}
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <section className="inspector-group px-2.5 py-2.5" data-inspector-subagents>
+      {!allEndedOnly && (
+        <div className="mb-1 flex items-center justify-between gap-2 px-1">
+          <h3 className="text-label font-medium text-ink-2">{t("chat-sessionoverview.subagents")}</h3>
+          {subs.running.length > 0 && (
+            <span className="rounded-chip bg-field px-1.5 py-0.5 text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums">
+              {t("chat-sessionoverview.running_count", { count: subs.running.length })}
+            </span>
+          )}
+        </div>
+      )}
+
+      <Glide order={order} className="relative">
+        <div role="list" className="flex flex-col gap-0.5">
+          {topRunning.map((item, idx) => renderRow(item, idx, heldDone.has(item.id)))}
+
+          {subs.waiting.length > 0 && (
+            <div role="listitem" data-flip="sub-head:waiting" data-holds={subs.waiting.map((i) => `sub:${i.id}`).join(" ")}>
+              <button
+                type="button"
+                data-rail-stop
+                data-sub-waiting-toggle
+                aria-expanded={waitingOpen}
+                onClick={() => setWaitingUserOpen(!waitingOpen)}
+                className="touch-hit flex min-h-7 w-full items-center gap-2 rounded-control px-1.5 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <Icon name="clock" size={12} className="text-status-waiting" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{`${stateName("waiting")} · ${formatNumber(subs.waiting.length)}`}</span>
+                <Chevron open={waitingOpen} from="down" size={12} />
+              </button>
+            </div>
+          )}
+          {waitingOpen && subs.waiting.length > 0 && (
+            <div data-sheet="sub-waiting" className="flex flex-col gap-0.5">
+              {subs.waiting.map((item, idx) => renderRow(item, idx))}
+            </div>
+          )}
+
+          {settledEnded.length > 0 && (
+            <div role="listitem" data-flip="sub-head:ended" data-flip-home data-holds={settledEnded.map((i) => `sub:${i.id}`).join(" ")}>
+              <button
+                type="button"
+                data-rail-stop
+                data-sub-ended-toggle
+                aria-expanded={endedOpen}
+                onClick={() => setEndedOpen((open) => !open)}
+                className="touch-hit flex min-h-7 w-full items-center gap-2 rounded-control px-1.5 text-left text-label text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <Icon name="check" size={12} className="text-ink-3" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {allEndedOnly
+                    ? t("chat-sessionoverview.subagents_all_ended", { count: settledEnded.length })
+                    : t("chat-sessionoverview.ended_count", { count: settledEnded.length })}
+                </span>
+                <RollCount value={settledEnded.length} className="sr-only" />
+                <Chevron open={endedOpen} from="down" size={12} />
+              </button>
+            </div>
+          )}
+          {endedOpen && settledEnded.length > 0 && (
+            <div data-sheet="sub-ended" className="flex flex-col gap-0.5">
+              {settledEnded.map((item, idx) => renderRow(item, idx))}
+            </div>
+          )}
+        </div>
+      </Glide>
+    </section>
+  );
+}
+
+function MoreEntry({ icon, name, needs, onOpen }: { icon: IconName; name: string; needs?: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" data-rail-stop onClick={onOpen} className={cx(overviewRow, overviewButton, "-mx-2 w-[calc(100%+16px)] px-2")}>
+      <Icon name={icon} size={15} className="shrink-0 text-ink-3" />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      {needs && <StatusMark state="needs_you" size="sm" />}
+      <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
+    </button>
+  );
+}

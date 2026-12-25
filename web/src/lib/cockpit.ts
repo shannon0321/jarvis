@@ -12,8 +12,6 @@ export const RAIL_FITS = "(min-width: 1280px)";
 export interface CockpitState {
   /** What the owner chose; a narrow window folds the rail whatever it says. */
   rail: RailMode;
-  /** An Agent's overview, where it is a phone's page over the conversation. */
-  overview?: boolean;
   /** What the owner folded out, or back where it stands open by itself, by name: a zone of the rail, else it shows its first rows;
    *  what is over in a goal; a part of a task's details. */
   whole: readonly string[];
@@ -43,7 +41,6 @@ const set = (patch: Partial<CockpitState>) => {
 
 export const getCockpit = () => state;
 export const setWhole = (name: string, on: boolean) => set({ whole: on ? [...state.whole.filter((x) => x !== name), name] : state.whole.filter((x) => x !== name) });
-export const setOverviewPage = (overview: boolean) => set({ overview });
 /** Has the tray show `need`, and gives it the keyboard. */
 export const showNeed = (need: string) => set({ openNeed: need, trayFolded: false, summoned: true });
 export const needShown = () => set({ summoned: false });

@@ -94,6 +94,9 @@ afterEach(() => {
 it("a task that does not load leaves the sidebar and the half-written message, and every task is there from Main", async () => {
   down.files.add("TaskBrief");
   await open("/s/mac/s1");
+  // Option A lands directly on AgentInspector; Back turns the rail to its owning task (TaskBrief), which fails inside its own boundary
+  await act(async () => rail().querySelector<HTMLButtonElement>("[data-page-back]")!.click());
+  await settle();
   expect(failed(rail())).toContain(t("pageboundary.chunk_title"));
   expect(button(rail(), t("pageboundary.reload"))).toBeDefined();
   expect(failed(sidebar())).toBe("");

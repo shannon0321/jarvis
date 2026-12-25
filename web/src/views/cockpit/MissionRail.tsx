@@ -17,6 +17,7 @@ import { ErrorNotice } from "../../ui/ErrorNotice";
 import { PageHead } from "../../ui/PageHead";
 import { useShownOffline } from "../ManagerParts";
 import "./cockpit.css";
+import { AgentLiveStrip } from "./AgentLiveStrip";
 import { DrawnTick, Glide } from "./Glide";
 import { useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
@@ -34,7 +35,7 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
   const now = useRailClock();
 
   // what is listed: a time that ticks or an Agent's next step moves nothing
-  const order = [...[fresh, active, waiting, done, reminders].map((rows) => rows.map(({ id }) => id)), whole].join("|");
+  const order = [...[fresh, active, waiting, done, reminders].map((rows) => rows.map(({ id }) => id)), whole, Boolean(agent)].join("|");
   // a failed read or an offline assistant leaves an empty list that says nothing about the work
   const offline = useShownOffline();
   const empty = !fresh.length && !active.length;
@@ -46,7 +47,9 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
     <aside data-mission-rail aria-label={t("cockpit.rail")} className={cx("min-h-0 min-w-0 flex-col", className)}>
       <PageHead><h2 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">{t("cockpit.palette_tasks")}</h2></PageHead>
       <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain px-2 pt-2 pb-6 scrollbar-none">
+        <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
+          <AgentLiveStrip agent={agent} />
+          <div className="px-2 pt-2 pb-6">
           <Zone id="active" title={t("cockpit.zone_active")} rows={[...fresh, ...active]} ground
             render={(row) => fresh.includes(row) ? <FreshRow key={row.id} row={row} now={now} hold={mission.hold} /> : line(row)} />
           {!mission.loaded && !error && <Loading />}
@@ -56,6 +59,7 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
           <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
           <Zone id="done" title={t("cockpit.done_today")} rows={done} home render={line} />
           <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
+          </div>
         </div>
       </Glide>
     </aside>

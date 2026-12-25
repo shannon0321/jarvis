@@ -22,6 +22,7 @@ import { MissionProvider, useMission } from "./mission-context";
 import { MissionRail } from "./MissionRail";
 import { TaskMark } from "./TaskAnchor";
 import { ColumnPage } from "./RailHost";
+import "./AgentInspector";
 import "./TaskBrief";
 import { TurnToItsTask } from "./use-agent-tasks";
 
@@ -81,6 +82,8 @@ describe("every task beside the main conversation", () => {
     // one grid: every line has its mark and its words on it, and nothing stands in a box of its own
     for (const line of host.querySelectorAll(".ck-open")) expect([...line.children].map((el) => el.className.split(" ")[0])).toEqual(["ck-mark-cell", "ck-title", "ck-end"]);
     expect(host.querySelector("footer, [data-reminders-toggle], [data-done-toggle]")).toBeNull();
+    // Main Chat iron rule: never render the 32px live summary strip on Main Chat
+    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
   });
 
   it("has tasks alone: an Agent that somebody started without one gets no row here, and is in no number", async () => {
@@ -146,10 +149,11 @@ describe("every task beside the main conversation", () => {
   });
 });
 
-/** The column beside an Agent whose page has just come: it turns to the task the Agent is on. */
+/** The column beside an Agent whose page has just come (Option A-1): lands directly on AgentInspector
+ *  with Back leading to the owning task (or all tasks for an independent Agent). */
 function Beside({ agent }: { agent: { mid: string; sid: string } }) {
   const column = useColumn();
-  return <>{column.task === undefined && <TurnToItsTask agent={agent} />}<div data-shown={column.task?.id ?? "every task"}><ColumnPage column={column} agent={agent} /></div></>;
+  return <>{column.task === undefined && <TurnToItsTask agent={agent} />}<div data-shown={column.task?.id ?? "every task"} data-inspector={column.inspector ? "yes" : "no"}><ColumnPage column={column} agent={agent} /></div></>;
 }
 const beside = async (key: string) => {
   const [mid, sid] = key.split("/");
@@ -176,8 +180,14 @@ describe("a goal", () => {
     // no row for it, and none for its part
     expect(rows("active").map((li) => li.dataset.flip)).not.toContain(`agent:machine-1/${id}`);
     expect(zone("active").textContent).not.toContain("账单接口");
-    // a click on it in the dock or the sidebar comes here: one part of that goal, done, and its Agent at work all the same
+    // a click on it from the sidebar lands straight in AgentInspector (A-1) with Back leading to its part (done, Agent still working)
     expect(await beside(`machine-1/${id}`)).toBe("todo_billing-1");
+    expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(host.querySelector("[data-page-back]")!.textContent).toBe("① 定账单明细接口");
+    // clicking Back turns smoothly to its task page with the 32px live summary strip at top
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
+    await settle();
+    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
     expect(host.querySelector("[data-page-back]")!.textContent).toBe("账单中心改版");
     expect(host.querySelector("[data-task-heading] [data-mark]")!.getAttribute("data-mark")).toBe("done");
     expect(host.querySelector(`[data-task-people] [data-agent-row="machine-1/${id}"]`)!.getAttribute("aria-current")).toBe("true");
@@ -232,16 +242,26 @@ describe("the arrow keys", () => {
 });
 
 describe("beside an Agent", () => {
-  it("shows the one thing each kind of Agent is on", async () => {
+  it("lands straight in Option A AgentInspector with Back leading to each Agent's owning task or global list", async () => {
     const { one_task, subtask, supervisor, several_tasks, finished, no_task } = data.agents;
     expect(await beside(one_task)).toBe("todo_export");
+    expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
     expect(await beside(subtask)).toBe("todo_billing-3");
+    expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
+    await settle();
     expect(host.querySelector("[data-page-back]")?.textContent).toBe("账单中心改版");
+    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
     expect(await beside(supervisor)).toBe("todo_retry");
     expect(await beside(several_tasks)).toBe("todo_disk");
     expect(await beside(finished)).toBe("todo_search");
-    // no task: every task
+    // no task: independent Agent lands in AgentInspector with ‹ Tasks leading back to all 28 tasks
     expect(await beside(no_task)).toBe("every task");
+    expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
+    expect(host.querySelector("[data-page-back]")?.textContent).toBe(t("cockpit.palette_tasks"));
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
+    await settle();
+    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
     expect(ZONES.map((id) => rows(id).length)).toEqual([13, 5, 6, 4]);
   });
 

@@ -1,0 +1,39 @@
+/* Styles for the lazy right-rail Agent Live Inspector (Option A).
+   Uses shared design tokens from styles.css and cockpit.css (.ck-ground). */
+
+.inspector-section {
+  padding: calc(var(--spacing) * 3.5) calc(var(--spacing) * 4);
+}
+
+.inspector-section + .inspector-section {
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.overview-context-row {
+  grid-template-columns: minmax(0, 1fr) repeat(2, 4.35em);
+}
+
+.overview-context-fill + .overview-context-fill {
+  border-inline-start: 1.5px solid var(--canvas);
+}
+
+/* Divider between live telemetry sections sharing one unified .ck-ground surface. */
+.inspector-group + .inspector-group {
+  border-block-start: 1px solid var(--line);
+}
+
+/* Subtle nesting guide for CLI internal subagents (--step: 16px matches the narrow right rail). */
+.inspector-subagent-nested {
+  --step: 16px;
+  position: relative;
+}
+
+.inspector-subagent-nested::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--depth, 1) * var(--step) - 6px);
+  width: 1px;
+  background: var(--line-strong);
+  pointer-events: none;
+}

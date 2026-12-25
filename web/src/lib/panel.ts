@@ -97,15 +97,16 @@ export function panelHeld(go: () => void): boolean {
  *  over then. */
 export function openPanel(p: Panel | null, itself = false) {
   if (panelHeld(() => openPanel(p, itself))) return;
-  const { task, panel } = column();
-  if (!p) return void (panel && (itself ? sayColumn({ task }) : backTo({ task })));
+  const { task, inspector, panel } = column();
+  const base = { task, ...(inspector && { inspector }) };
+  if (!p) return void (panel && (itself ? sayColumn(base) : backTo(base)));
   // what had the focus when the panel opened (its header button): closing gives the focus back to it (#5155). Called
   // from the click, before the panel renders, so it is never something inside the panel; a panel replacing another keeps
   // the first one's, except an overview detail, which returns to the overview row that opened it.
   if (!panel || (p.kind === "background" && p.from === "overview"))
     opener = typeof document === "undefined" ? null : document.activeElement;
   // over an open menu's entry nothing can be said that lasts: that one goes with the menu
-  ((itself || panel) && !onOverlayEntry() ? sayColumn : stepColumn)({ task, panel: p });
+  ((itself || panel) && !onOverlayEntry() ? sayColumn : stepColumn)({ ...base, panel: p });
 }
 
 export function closePanel() {
@@ -114,9 +115,9 @@ export function closePanel() {
 
 /** The Files panel says where it is, its folder and the file open in it, so that its entry opens it there again (#5150). */
 export function sayPlace(files: { mid: string; sid: string; cwd: string }, path: string | undefined, file: string | undefined) {
-  const { task, panel } = column();
+  const { task, inspector, panel } = column();
   if (panel?.kind !== "files" || directoryPanelKey(panel) !== directoryPanelKey(files) || panel.path === path && panel.file === file) return;
-  sayColumn({ task, panel: { ...panel, path, file } });
+  sayColumn({ task, ...(inspector && { inspector }), panel: { ...panel, path, file } });
 }
 
 /** Turns the column to a task, or to the list of all. */
@@ -124,9 +125,16 @@ export function turnColumn(task: TaskStep | null) {
   if (!panelHeld(() => turnColumn(task))) stepColumn({ task });
 }
 
-const shows = ({ task, panel }: Pick<Column, "task" | "panel">) => panel ? JSON.stringify(panel) : task?.id ?? "";
+/** Turns the column to the focused Agent's live inspector, keeping `task` as where Back leads. */
+export function openInspector(task: TaskStep | null | undefined = column().task) {
+  if (panelHeld(() => openInspector(task))) return;
+  stepColumn({ ...(task !== undefined ? { task } : {}), inspector: true });
+}
+
+const shows = ({ task, inspector, panel }: Pick<Column, "task" | "inspector" | "panel">) =>
+  panel ? JSON.stringify(panel) : inspector ? `inspector:${task?.id ?? ""}` : task?.id ?? "";
 /** Has the column show `to`, which lies under what it shows: the entry that shows it is gone back to, else this one does. */
-export function backTo(to: Pick<Column, "task" | "panel">) {
+export function backTo(to: Pick<Column, "task" | "inspector" | "panel">) {
   if (panelHeld(() => backTo(to))) return;
   const { was } = column();
   if (was && shows(was) === shows(to)) goBack(1 + overlayDepth());

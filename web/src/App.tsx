@@ -25,7 +25,6 @@ import { copyWithoutToken, dragWithoutToken } from "./lib/leaving-page";
 import { goHome, isDirectHandoff, leavePage, openTask } from "./lib/handoff";
 import { agentChatKey, noteChatShown } from "./lib/recent-chats";
 import { useHerdrTabName } from "./lib/agents-display";
-import { useCockpit } from "./lib/cockpit";
 import { ago, sessionTitle, shortPath } from "./lib/format";
 import { pageTitle, paneTitle, placeAt, placeName, type Place } from "./lib/page-name";
 import { isMain, pageOn, pageUnder, type Screen, turnBetween } from "./lib/phone-pages";
@@ -360,9 +359,9 @@ function useBar(place: Place, under: { place: Place; steps?: number } | undefine
 const endsInBox = (r: Route) => isConversation(r) || r.name === "agent-draft" || r.name === "terminal" || r.name === "agents" && Boolean(r.id);
 
 function Shell() {
-  const now = useRoute(), phone = useMedia(PHONE), narrow = useMedia(NARROW), { overview } = useCockpit();
+  const now = useRoute(), phone = useMedia(PHONE), narrow = useMedia(NARROW);
   // On a phone one page is on the screen, and it changes as a whole.
-  const screen = usePageTurn<Screen>(phone, { route: now, under: underEntry(), column: useColumn(), sidebar: phone && onSidebar(), overview }, (from, to) => turnBetween(from, to, lastMove()));
+  const screen = usePageTurn<Screen>(phone, { route: now, under: underEntry(), column: useColumn(), sidebar: phone && onSidebar() }, (from, to) => turnBetween(from, to, lastMove()));
   const [pulled, setPulled] = useState(false), drawer = phone ? screen.sidebar : pulled;
   const setDrawer = useCallback((open: boolean) => {
     if (!phone) setPulled(open);
@@ -371,7 +370,7 @@ function Shell() {
   }, [phone]);
   useEffect(() => { if (!phone && onSidebar()) goBack(entriesOver()); }, [phone]);
   const { route, column } = screen, { panel } = column;
-  const middle = { ...screen, column: {}, sidebar: false, overview: false };
+  const middle = { ...screen, column: {}, sidebar: false };
   const bar = useBar(pageOn(screen), pageUnder(screen), true, false), ground = useBar({ route }, phone ? pageUnder(middle) : narrow && route.name !== "persona" ? { place: MAIN } : undefined, phone, true);
   // an error report's breadcrumb: the kind of page only (its name), never the ids or the query in its address
   useEffect(() => navigationCrumb(route.name), [route.name]);
@@ -452,12 +451,12 @@ function Shell() {
 
   // ── the right column ──
   const at = pane ? `${pane.mid}/${pane.sid}` : route.name;
-  const rail = useRail(column, { apart: route.name === "terminal", maximized, bare: useNothingListed() });
-  // the Agent whose conversation has the middle: the column starts from the task it is on
+  // the Agent whose conversation has the middle: Option A shows its live inspector or 32px live strip beside the task tree
   const agent = useMemo(() => pane && isConversation(route) ? { mid: pane.mid, sid: pane.sid } : undefined, [pane?.mid, pane?.sid, route.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rail = useRail(column, { apart: route.name === "terminal", maximized, bare: useNothingListed(), agent });
   const [terminal, setTerminal] = useState<InteractiveTerminalWait | null>(null);
-  const railControls = useMemo(() => ({ shown: rail.shown, stands: rail.stands, floating: rail.floating, agent, toggle: rail.toggle, show: rail.show, openTerminal: setTerminal }),
-    [rail.shown, rail.stands, rail.floating, agent, rail.toggle, rail.show]);
+  const railControls = useMemo(() => ({ shown: rail.shown, stands: rail.stands, floating: rail.floating, agent, toggle: rail.toggle, show: rail.show, inspect: rail.inspect, openTerminal: setTerminal }),
+    [rail.shown, rail.stands, rail.floating, agent, rail.toggle, rail.show, rail.inspect]);
   const settings = route.name === "settings";
   // a task has no page of its own: it turns the column, and so does the old address of the list of all
   useEffect(() => onOpenBeside((to) => {
@@ -545,7 +544,7 @@ function Shell() {
           </div>
         </main>
         {agent && column.task === undefined && <TurnToItsTask agent={agent} />}
-        <SidePanel panel={narrow ? undefined : panel}>{(hidden) => <ColumnPage column={column} hidden={hidden} />}</SidePanel>
+        <SidePanel panel={narrow ? undefined : panel}>{(hidden) => <ColumnPage column={column} agent={agent} hidden={hidden} />}</SidePanel>
         {rail.standing && <StandingRail column={column} agent={agent} />}
         {rail.floating && <FloatingRail column={column} agent={agent} bar={phone ? bar : null} />}
         <RightColumn page={`${at} ${narrow || maximized}`} column={narrow || maximized ? "" : panel ? "panel" : rail.standing ? "rail" : ""} />

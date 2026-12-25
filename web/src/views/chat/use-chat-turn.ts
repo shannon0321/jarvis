@@ -130,7 +130,7 @@ export function useChatTurn(mid: string, sid: string, session: Session | undefin
       if (e.key !== "Escape" || e.repeat || e.defaultPrevented || composing(e) || escapeLayerOpen()) return; // held down, it closed something and stops nothing
       // a field other than the message box has its own use for Esc, or none
       if (focusKind(e.target) === "input" && !(e.target as Element).matches(COMPOSER_INPUT)) return;
-      if (e.target instanceof Element && e.target.closest("[data-session-overview]")) return;
+      if (e.target instanceof Element && e.target.closest("[data-agent-inspector]")) return;
       // Send stands where Stop was while something is in the box, and Esc stops only what Stop would
       if (interruptibleTurn && !composerHolds(`${mid}/${sid}`) && !document.querySelector("[role=dialog],[role=menu]")) {
         e.preventDefault();

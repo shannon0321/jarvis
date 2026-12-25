@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { t } from "../../i18n";
 import { provideBackgroundChat } from "../../lib/background-panel";
 import { sessionTitle } from "../../lib/format";
+import { provideInspectorChat } from "../../lib/inspector-chat";
 import { useShownTurn } from "../../lib/main-pose";
 import { LinkManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
@@ -18,7 +19,7 @@ import { ChatContext } from "./chat-context";
 import { ChatDeliveryTail, DraftRefusalDialog } from "./ChatDeliveryTail";
 import { ChatDock, ChatDockCards, ChatDockNotices, DecisionTail } from "./ChatDock";
 import { Header } from "./ChatHeader";
-import { ChatOverview, useChatOverview } from "./ChatOverview";
+import { useRailControls } from "../cockpit/rail-context";
 import { useChatProgress } from "./ChatProgress";
 import { ChatSearchDialog, useChatSearchControls } from "./ChatSearchControls";
 import { ChatSessionNotices } from "./ChatSessionNotices";
@@ -76,7 +77,8 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   const chatVisible = view === "chat" && !shell.open;
   const focus = useChatDockFocus(view, fine, narrow, Boolean(embedded));
   const cards = useChatCards(mid, sid, session, { embedded, isMain, narrow });
-  const { interactions, panel, panelDrawn } = cards;
+  const { interactions } = cards;
+  const rail = useRailControls();
 
   const { tr, items, latest, tailItems } = useChatTranscript(mid, sid, session, { launching, embedded, mainCache });
   const messages = useChatMessages(mid, sid, tailItems);
@@ -135,7 +137,19 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
     return sendCurrent(out);
   }, [recovery.cancelCompactResend, sendCurrent]);
   const recap = useChatRecap(mid, sid, isMain, projection.lines);
-  const overview = useChatOverview(mid, sid, !isMain && !embedded && Boolean(session), panel, panelDrawn);
+  const compactDisabled = Boolean(composerBlocked || chat.composerDisabled || working || stopped);
+  const inspectorState = useMemo(() => ({
+    items: tr.items,
+    hasEarlier: tr.hasMore,
+    slashTarget: composer.slashTarget,
+    onCompact: delivery.compact,
+    compactDisabled,
+    team: cards.team,
+    sides: cards.sideControl,
+    children: cards.children,
+    openTerminal,
+  }), [tr.items, tr.hasMore, composer.slashTarget, delivery.compact, compactDisabled, cards.team, cards.sideControl, cards.children, openTerminal]);
+  useEffect(() => (isMain || embedded ? undefined : provideInspectorChat(mid, sid, inspectorState)), [isMain, embedded, mid, sid, inspectorState]);
 
   const starting = Boolean(launching) && !tr.items.length && !tr.preview && state !== "working";
   const opening = isMain && !tr.items.length && outgoing > 0;
@@ -160,7 +174,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
             shellOpen={shell.open}
             chatWaits={!chatVisible && (interactions.length > 0 || state === "needs_you")}
             terminalWaits={terminalWaits(session, interactions)}
-            onDetails={overview.control?.toggle}
+            onDetails={!isMain && !embedded && session ? rail.inspect : undefined}
           />
         )}
         <ChatTerminalFacets session={session} terminal={terminal} />
@@ -234,13 +248,6 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
             </ViewLayer>
             <ChatTerminalLayers mid={mid} sid={sid} session={session} terminal={terminal} termLayer={focus.termLayer} />
           </div>
-          <ChatOverview
-            mid={mid} sid={sid} session={session} machineName={machineName} children={cards.children} overview={overview}
-            team={cards.team} sides={cards.sideControl}
-            items={tr.items} hasEarlier={tr.hasMore} slashTarget={composer.slashTarget}
-            compactDisabled={Boolean(composerBlocked || chat.composerDisabled || working || stopped)}
-            onCompact={delivery.compact}
-          />
         </div>
         <ChatSearchDialog controls={search} rounds={rounds} hasMore={earlier.liveHasMore} />
         <DraftRefusalDialog refusal={delivery.draftRefusal} onClose={delivery.closeRefusal} onClear={delivery.clearAndSend} />

@@ -32,14 +32,14 @@ export function panelLabel({ kind }: Pick<Panel, "kind">) {
 }
 
 /** One of the pages that can lie on each other (lib/phone-pages.ts). */
-export type Place = { route: Route } | { task: string; title?: string } | { panel: Panel["kind"] | "tasks" | "sidebar" | "overview" };
+export type Place = { route: Route } | { task: string; title?: string } | { panel: Panel["kind"] | "tasks" | "sidebar" | "inspector" };
 
 export function placeName(s: State, place: Place, preferTab?: boolean): string {
   if ("task" in place) return s.todos.find((x) => x.id === place.task)?.title.trim() || place.title || t("assistant-tasks.task_fallback");
   if ("panel" in place) switch (place.panel) {
     case "tasks": return t("cockpit.palette_tasks");
     case "sidebar": return t("lib-use-shortcuts.sidebar");
-    case "overview": return t("chat-chatview.session_overview");
+    case "inspector": return t("cockpit.inspector_title");
     default: return panelLabel({ kind: place.panel });
   }
   const { route } = place;

@@ -7,8 +7,10 @@ import { useSessionLive } from "../../lib/live";
 import { openBackgroundPanel } from "../../lib/background-panel";
 import { helpersAtWork, helpersWords, type Helpers } from "../../lib/background-work";
 import { codexActivity } from "../../lib/child-cards";
+import { foldedChildren } from "../../lib/child-sessions";
 import { lazyPage } from "../../lib/lazy-page";
 import { getSession, useStore } from "../../lib/store";
+import { followChildSession } from "../../lib/subagent-link";
 import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, subagentCardKey, subagentFor } from "../../lib/tasks";
 import type { Item, SessionLive } from "../../lib/types";
 import { parseRetryAPIError } from "../../lib/api-errors";
@@ -154,7 +156,8 @@ function LiveThinking({ mid, sid }: { mid: string; sid: string }) {
  *  kept while only their time stamps move (stableSubagents), and those say whether they are quiet. */
 export function useHelpers(mid: string, sid: string, turnStart: string | undefined, on: boolean) {
   const session = useStore(() => (on ? getSession(mid, sid) : undefined));
-  const helpers = useMemo(() => helpersAtWork(session, turnStart), [session, turnStart]);
+  const children = useStore((s) => (on ? foldedChildren(s.sessions[mid] ?? [], mid, sid) : undefined));
+  const helpers = useMemo(() => helpersAtWork(session, turnStart, children), [session, turnStart, children]);
   const online = useStore((s) => s.conn === "online");
   const now = useNow(1000, online && helpers?.movedAt !== undefined);
   // out of reach nothing new can arrive, so silence says nothing of them
@@ -433,11 +436,12 @@ export function WorkPending({ mid, sid, since, localSince, applied, turnStart }:
   );
 }
 
-/** Where a helpers line leads: the Background tasks panel where it lists them, else the named one's card in the chat (a
- *  chat drawn inside a panel keeps that panel). */
+/** Where a helpers line leads: Model B child session jumps directly to its ChildSessionCard;
+ *  otherwise the Background tasks panel where it lists them, else the named Model A call card in the chat. */
 export function useOpenHelpers(mid: string, sid: string, helpers: Helpers | undefined): (() => void) | undefined {
   const { scope, jumpToCall, embedded } = useChatContext();
   if (!helpers) return;
+  if (helpers.childSessionId) return () => { followChildSession(mid, helpers.childSessionId!, sid); };
   if (helpers.listed && !embedded) return () => openBackgroundPanel(mid, sid);
   const call = helpers.call;
   if (!call || !jumpToCall) return;

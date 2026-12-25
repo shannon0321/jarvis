@@ -7,8 +7,8 @@ import { useTodoLookup } from "../../lib/todo-owner-needs";
 import { useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 
-/** Draws nothing. An Agent has come into the middle and nobody has said what stands beside it: the column turns to the task it is
- *  on, or stays with one of its tasks that stood there already. Said once, before anything is painted. */
+/** Draws nothing. An Agent has come into the middle and nobody has said what stands beside it: the column resolves
+ *  the Agent's owning task for Back while landing directly on Option A's live inspector (A-1). */
 export function TurnToItsTask({ agent: { mid, sid } }: { agent: AgentRef }) {
   const { needs, tasks: rows } = useMission();
   const todos = useStore((s) => s.todos);
@@ -22,6 +22,8 @@ export function TurnToItsTask({ agent: { mid, sid } }: { agent: AgentRef }) {
   }), [todos, mid, sid, manager, session, needs, rows]);
   const all = [...open, ...closed], stood = underEntry()?.task?.id;
   const { id, title } = all.find((todo) => todo.id === stood) ?? all[0] ?? {};
-  useLayoutEffect(() => { if (id) sayColumn({ task: { id, title: title! }, panel: column().panel }); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (id) sayColumn({ task: { id, title: title! }, inspector: true, panel: column().panel });
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
