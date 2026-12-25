@@ -2,9 +2,11 @@ package prompts
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestSessionRolloverRequestAsksForShortConfirmation(t *testing.T) {
@@ -76,6 +78,32 @@ func TestSessionRolloverTemplatesRenderAndEscapeContext(t *testing.T) {
 	}
 	if schema["additionalProperties"] != false {
 		t.Fatalf("schema must forbid unknown fields: %s", tool.InputSchema)
+	}
+}
+
+// A brief past its bound is cut the same way every time, its least important fields first, in whole runes.
+func TestAnOverlongRolloverBriefIsCutFromItsLeastImportantEnd(t *testing.T) {
+	t.Parallel()
+	brief := SessionRolloverBrief{
+		ActiveTasksSummary:    strings.Repeat("任务", 1000),
+		UserDecisionsVerbatim: []string{strings.Repeat("决", 1000), strings.Repeat("策", 1000)},
+		NonNegotiableRules:    []string{"Never force push."},
+		WaitingForUser:        []string{"Approve the release?"},
+		Notes:                 strings.Repeat("n", 10_000),
+	}
+	cut := brief.Within(10_000)
+	if cut.Size() > 10_000 || !utf8.ValidString(strings.Join(cut.fields(), "")) {
+		t.Fatalf("%d bytes, valid %v", cut.Size(), utf8.ValidString(strings.Join(cut.fields(), "")))
+	}
+	if cut.ActiveTasksSummary != brief.ActiveTasksSummary || !slices.Equal(cut.WaitingForUser, brief.WaitingForUser) ||
+		!slices.Equal(cut.NonNegotiableRules, brief.NonNegotiableRules) {
+		t.Fatalf("what waits, the tasks or the rules were cut: %+v", cut)
+	}
+	if d := cut.UserDecisionsVerbatim; len(d) != 2 || d[0] != brief.UserDecisionsVerbatim[0] || !strings.HasSuffix(d[1], "…") || cut.Notes != "" {
+		t.Fatalf("decisions %d, notes %d bytes", len(d), len(cut.Notes))
+	}
+	if !reflect.DeepEqual(cut, brief.Within(10_000)) || !reflect.DeepEqual(brief.Within(brief.Size()), brief) {
+		t.Error("the cut differs from one time to the next, or a brief that fits was changed")
 	}
 }
 

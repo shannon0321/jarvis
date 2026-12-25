@@ -1,6 +1,10 @@
 package prompts
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
 
 // SessionRolloverBrief is what the main conversation writes for its next native segment: session_rollover's arguments.
 type SessionRolloverBrief struct {
@@ -23,6 +27,32 @@ func (b SessionRolloverBrief) Empty() bool {
 
 // Size is how many bytes b's fields hold.
 func (b SessionRolloverBrief) Size() int { return len(strings.Join(b.fields(), "")) }
+
+// Within is b in at most n bytes of text. The fields take their room in the order of what a next segment can least do
+// without: what waits on the owner, the open tasks, the rules, the owner's decisions, the notes. A field or list entry
+// is clipped to the room left when it comes to it, and left out when there is none.
+func (b SessionRolloverBrief) Within(n int) SessionRolloverBrief {
+	take := func(s string) string {
+		s = textfmt.ClipBytes(s, n)
+		n -= len(s)
+		return s
+	}
+	list := func(in []string) (out []string) {
+		for _, s := range in {
+			if s = take(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	var out SessionRolloverBrief
+	out.WaitingForUser = list(b.WaitingForUser)
+	out.ActiveTasksSummary = take(b.ActiveTasksSummary)
+	out.NonNegotiableRules = list(b.NonNegotiableRules)
+	out.UserDecisionsVerbatim = list(b.UserDecisionsVerbatim)
+	out.Notes = take(b.Notes)
+	return out
+}
 
 // SessionRolloverHandoff is what the main conversation's next native segment starts with: the brief of the one before
 // it, the same records a compaction restores, and the last words of both sides.

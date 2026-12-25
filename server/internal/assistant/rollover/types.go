@@ -16,9 +16,9 @@ const (
 	// ToolName is the MCP wire name for main-conversation session rollover.
 	ToolName = "session_rollover"
 
-	// BriefBytes is the longest brief a rollover takes. A longer one is refused rather than cut, for its author knows
-	// what to leave out. A refusal costs a whole round over a full context, so the limit stands well above what briefs
-	// take (up to 20 KB seen) and only stops a runaway.
+	// BriefBytes is the most a rollover brief holds. A longer one is cut (SessionRolloverBrief.Within), not refused: a
+	// refusal nobody answers switches with no brief at all, and answering it costs a round over a full context. The limit
+	// stands above what briefs take (24 KB seen) and only stops a runaway.
 	BriefBytes = 32 * 1024
 
 	// cooldown is the least time between two rollovers.

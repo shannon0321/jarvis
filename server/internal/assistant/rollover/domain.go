@@ -116,7 +116,8 @@ func (d *Domain) RequestRollover(ctx context.Context, machine, sessionID string,
 		return RolloverAck{}, errors.New("session_rollover: provide at least one handoff field (active_tasks_summary, user_decisions_verbatim, non_negotiable_rules, waiting_for_user, notes) or reason")
 	}
 	if n := req.HandoffBrief.Size(); n > BriefBytes {
-		return RolloverAck{}, fmt.Errorf("session_rollover: the brief takes %d bytes, over %d; call again with the essentials only: tasks, rules, owner decisions and recent quotes are carried without it", n, BriefBytes)
+		req.HandoffBrief = req.HandoffBrief.Within(BriefBytes)
+		d.logf("assistant: rollover: brief of %d bytes cut to %d", n, req.HandoffBrief.Size())
 	}
 	target, ok := d.host.MainSession(ctx)
 	if !ok || !sameTarget(target, machine, sessionID) {

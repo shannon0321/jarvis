@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -259,22 +260,54 @@ func TestCutoverFailureIsFailOpenAndPreservesOriginalSession(t *testing.T) {
 	}
 }
 
-// A checkpoint that cannot be read, and a brief longer than one may be, leave the conversation as it was; the brief is
-// refused with its size, never cut.
-func TestAnUnreadableCheckpointOrAnOverlongBriefKeepsTheConversation(t *testing.T) {
+func TestAnUnreadableCheckpointKeepsTheConversation(t *testing.T) {
 	t.Parallel()
 	host := &fakeHost{hasMain: true, main: SessionTarget{MachineID: "node-a", SessionID: "main-1"}, checkpointErr: errors.New("records unavailable")}
 	d := New(Dependencies{Host: host, Clock: newFakeClock()})
-	long := Request{HandoffBrief: HandoffBrief{Notes: strings.Repeat("n", BriefBytes+1)}}
-	if _, err := d.RequestRollover(t.Context(), "node-a", "main-1", long); err == nil || !strings.Contains(err.Error(), "32769 bytes") || d.State().Pending != nil {
-		t.Fatalf("an overlong brief: %v, pending %+v", err, d.State().Pending)
-	}
-	long.Notes = long.Notes[:BriefBytes]
-	if _, err := d.RequestRollover(t.Context(), "node-a", "main-1", long); err != nil {
+	if _, err := d.RequestRollover(t.Context(), "node-a", "main-1", Request{HandoffBrief: HandoffBrief{Notes: "Verify again."}}); err != nil {
 		t.Fatal(err)
 	}
 	if out := d.OnTurnEnded(t.Context(), "node-a", "main-1"); !out.Failed || len(host.cutovers) != 0 || d.State().Pending != nil || host.main.SessionID != "main-1" {
 		t.Fatalf("switched without a checkpoint: %+v", out)
+	}
+}
+
+// An author that carries its whole brief forward and adds to it at every switch is the worst a brief can grow: it stops
+// at BriefBytes, no switch goes without one, and what waits on the owner and the open tasks stay whole.
+func TestACarriedForwardBriefStaysBoundedAcrossRollovers(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	host := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "node-a", SessionID: "main-1", ContextWindow: 200_000, Status: proto.StatusIdle}}}
+	d := New(Dependencies{Host: host, Clock: clk})
+	var carried HandoffBrief
+	for round := 1; round <= 10; round++ {
+		host.main.ContextTokens = 150_000
+		session := host.main.SessionID
+		d.OnTurnEnded(t.Context(), "node-a", session) // asks for the brief
+		next := HandoffBrief{
+			ActiveTasksSummary:    fmt.Sprintf("round %d: ship the open task", round),
+			WaitingForUser:        []string{fmt.Sprintf("approve release %d?", round)},
+			UserDecisionsVerbatim: append(carried.UserDecisionsVerbatim, strings.Repeat("决定", 200)),
+			Notes:                 carried.Notes + strings.Repeat("进展记录。", 300),
+		}
+		args, err := json.Marshal(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.HandleTool(t.Context(), "node-a", session, args); err != nil {
+			t.Fatalf("round %d: the brief was refused: %v", round, err)
+		}
+		if out := d.OnTurnEnded(t.Context(), "node-a", session); !out.Executed || out.Failed || len(host.checkpoints) != round {
+			t.Fatalf("round %d: cutover %+v", round, out)
+		}
+		carried = host.checkpoints[round-1].Brief
+		if carried.Size() > BriefBytes || carried.ActiveTasksSummary != next.ActiveTasksSummary || !slices.Equal(carried.WaitingForUser, next.WaitingForUser) {
+			t.Fatalf("round %d: %d bytes, summary %q, waiting %q", round, carried.Size(), carried.ActiveTasksSummary, carried.WaitingForUser)
+		}
+		clk.Advance(cooldown)
+	}
+	if carried.Size() < BriefBytes-8 {
+		t.Fatalf("the brief never reached its bound: %d bytes", carried.Size())
 	}
 }
 
