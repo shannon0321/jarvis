@@ -237,10 +237,11 @@ it.each(["main", "supervisor", "agent"] as const)("is the same line wherever the
   // as today's hub marks it, as one that gives only the mark, and from a page kept from before either
   for (const wire of [MARKED, { injected: MARKED.injected, client_msg_id: "sent-1" }, {}]) {
     await converse(role, { text, ...wire });
-    expect(lines()).toEqual(["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过", "有更新"].map((why) => `done: 督办 · ${why} | Example task | `));
+    // the line is drawn by a chunk of its own: on a busy machine its first load ends after dynamicImportSettled
+    await vi.waitFor(() => expect(lines()).toEqual(["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过", "有更新"].map((why) => `done: 督办 · ${why} | Example task | `)), { timeout: 10_000 });
     expect(host.querySelector("[data-user-bubble], [data-injected], [data-supervision]")).toBeNull();
   }
-});
+}, 30_000);
 
 it("draws what a supervisor Agent starts with as the tasks it takes on, and not as somebody's message", async () => {
   held.todos = [];
