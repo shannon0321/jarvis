@@ -142,12 +142,12 @@ describe("a view drawn again", () => {
       sections: [{ items: rs.map(([key, text, tone]) => ({ type: "row", key, title: key, badge: { text, tone } }) as UIItem) }],
     });
     draw(rows(["a", "在做", "caution"], ["b", "在做", "caution"]));
-    const pill = () => [...host.querySelectorAll("span")].find((s) => s.className.includes("rounded-full"))!;
-    expect(pill().className).toContain("transition-[background-color,color,box-shadow]");
+    const badge = (text: string) => [...host.querySelectorAll("span")].find((s) => !s.firstElementChild && s.textContent === text)!;
+    expect(badge("在做").className).toContain("transition-[background-color,color,box-shadow]");
     const moving = () => [...host.querySelectorAll<HTMLElement>("[style]")].map((e) => e.style.animation).filter((a) => a.includes("240ms"));
     expect(moving()).toEqual([]); // nothing comes in on the first draw
     draw(rows(["a", "等你", "danger"], ["c", "在做", "caution"]));
-    expect(pill().className).toContain("text-red");
+    expect(badge("等你").className).toContain("text-red");
     expect(host.textContent).toContain("等你");
     expect(host.textContent).toContain("b"); // b fades out where it was
     const animated = moving();

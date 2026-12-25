@@ -31,7 +31,7 @@ export function AlertChip({ alert, onOpen, selected, card, className }: { alert:
       aria-label={spoken}
       title={spoken}
       className={cx(
-        "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-label font-medium transition-[background-color,box-shadow] duration-150",
+        "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-chip px-2.5 text-label leading-none font-medium transition-[background-color,box-shadow] duration-150",
         selected ? "bg-surface text-ink shadow-btn" : "bg-field text-ink enabled:hover:bg-hover",
         className,
       )}

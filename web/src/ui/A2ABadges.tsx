@@ -12,7 +12,7 @@ export const A2A_TONE: Record<A2ATone, string> = {
   plain: "bg-field text-ink-3",
 };
 
-const PILL = "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-label font-medium";
+const PILL = "inline-flex h-5.5 shrink-0 items-center rounded-chip px-2 text-label leading-none font-medium";
 
 export function A2AStateBadge({ state }: { state: string }) {
   const key = a2aStateKey(state);
@@ -36,7 +36,7 @@ export function A2AV1StateBadge({ state }: { state: string }) {
 export function A2AChip({ children, mono, tone = "plain", title, ...data }: { children: ReactNode; mono?: boolean; tone?: "plain" | "attention" | "ok" | "bad"; title?: string } & { [k: `data-${string}`]: string | undefined }) {
   const tones = { plain: "bg-field text-ink-2", attention: "bg-field text-attention", ok: "bg-green-tint text-green", bad: "bg-red-tint text-red" };
   return (
-    <span {...data} title={title} className={cx("inline-flex h-5 max-w-full shrink-0 items-center rounded-chip px-2 text-label", tones[tone], mono && "font-mono")}>
+    <span {...data} title={title} className={cx("inline-flex h-5.5 max-w-full shrink-0 items-center rounded-chip px-2 text-label", tones[tone], mono && "font-mono")}>
       <span className="truncate">{children}</span>
     </span>
   );

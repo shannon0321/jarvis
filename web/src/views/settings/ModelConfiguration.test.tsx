@@ -156,7 +156,7 @@ describe("basics", () => {
       const headings = [...host.querySelectorAll("section h2")].map((h) => h.textContent);
       expect(headings).toEqual(["Persona 对话 · 后台进程", "Agents · 交互式", "后台处理 · 直接 API", "扩展"]);
       expect(purposeRow("lark.agent").textContent).toContain("后台进程 · claude -p");
-      expect(purposeRow("lark.agent").querySelector(".rounded-full")?.classList.contains("whitespace-normal")).toBe(true);
+      expect(purposeRow("lark.agent").querySelector(".rounded-chip")?.classList.contains("whitespace-normal")).toBe(true);
       expect(purposeRow("lark.agent").textContent).toContain("继承自 Agents 的模型 · 以后台进程运行");
       expect(purposeRow("assistant").closest("section")!.querySelector('[data-model-purpose="lark.agent"]')).not.toBeNull();
       expect(purposeRow("agent.new").textContent).toContain("新建 Agent");

@@ -69,7 +69,7 @@ export const Away = () => <StateGlyph state="away" size={12} data-away />;
 export const Here = () => <StateGlyph state="idle" size={12} className="text-green" data-here />;
 /** Whether it is there, in a word on its tint, with its mark. */
 export const Presence = ({ there, children }: { there: boolean; children: ReactNode }) => (
-  <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-submeta font-medium whitespace-nowrap ${there ? "bg-green-tint text-green" : "bg-field text-ink-3"}`}>
+  <span className={`inline-flex h-5.5 shrink-0 items-center gap-1.5 rounded-chip pl-1.5 pr-2 text-label leading-none font-medium whitespace-nowrap ${there ? "bg-green-tint text-green" : "bg-field text-ink-3"}`}>
     <StateGlyph state={there ? "idle" : "away"} size={11} plain />{children}
   </span>
 );

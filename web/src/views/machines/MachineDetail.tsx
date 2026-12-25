@@ -280,7 +280,7 @@ export function MachineDetail({ mid }: { mid: string }) {
               {canRename && <IconButton icon="pencil" label={t("machines-machinedetail.rename")} size={24} iconSize={12} onClick={() => setRenaming(true)} />}
               <Presence there={online}>{t(online ? "machines-machinedetail.online" : "machines-machinedetail.offline")}</Presence>
               {hub && (
-                <span className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full bg-inset px-1.5 text-[11px] font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>
+                <span className="inline-flex h-5.5 items-center gap-1.5 whitespace-nowrap rounded-chip bg-inset px-2 text-label leading-none font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>
                   <Icon name="hub" size={11} />
                   {hub}
                 </span>

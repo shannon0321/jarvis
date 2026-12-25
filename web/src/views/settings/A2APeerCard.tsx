@@ -30,7 +30,7 @@ export function A2APeerCard({ peer: p, focused, busy, onApprove, onDisable, onIs
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="break-all text-card-title font-semibold leading-5 text-ink">{p.name || p.id}</span>
         <span className="break-all font-mono text-label text-ink-3">{p.id}</span>
-        <span className={cx("inline-flex h-5 items-center rounded-full px-2 text-label font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
+        <span className={cx("inline-flex h-5.5 items-center rounded-chip px-2 text-label leading-none font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
           {t(!p.enabled ? "outbox.a2a_peer_disabled" : review ? "outbox.a2a_review_needed" : "outbox.a2a_peer_enabled")}
         </span>
         <A2ABindingBadge binding={p.binding} />

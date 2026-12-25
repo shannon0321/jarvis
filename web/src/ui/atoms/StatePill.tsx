@@ -13,9 +13,10 @@ export function StatePill({ state, awaiting = false, dot = true }: { state: Agen
     unknown: "bg-field text-ink-3",
   };
   const reply = awaiting && state === "idle";
+  const marked = dot && (state === "working" || state === "needs_you");
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[11px] font-medium tracking-[-0.005em] transition-colors duration-150 ${reply ? "bg-field text-green" : tone[state]}`} data-state-pill="">
-      {dot && (state === "working" || state === "needs_you") && <StatusMark state={state} size="sm" label={false} />}
+    <span className={`inline-flex h-5.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-chip ${marked ? "pl-2.5 pr-2" : "px-2"} text-label leading-none font-medium tracking-[-0.005em] transition-colors duration-150 ${reply ? "bg-field text-green" : tone[state]}`} data-state-pill="">
+      {marked && <StatusMark state={state} size="sm" label={false} />}
       {reply ? stateName("awaits_reply") : STATE_LABEL[state]}
     </span>
   );

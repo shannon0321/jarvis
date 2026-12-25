@@ -324,10 +324,10 @@ const MachineCard = memo(function MachineCard({ m, index, metrics: mm, hub, rout
           <Icon name={computerIcon(m)} size={16} />
         </span>
         <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="group/title min-w-0 flex-1 rounded-[6px] focus-ring-inset">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h2 className="truncate text-[14px] font-semibold text-ink group-hover/title:underline">{m.name}</h2>
             {hub && (
-              <span title={route ? `${hub} · ${route}` : hub} className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-field px-1.5 text-[11px] font-medium text-ink-2">
+              <span title={route ? `${hub} · ${route}` : hub} className="inline-flex h-5.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-chip bg-field px-2 text-label leading-none font-medium text-ink-2">
                 <Icon name="hub" size={11} />
                 {hub}
               </span>

@@ -54,7 +54,7 @@ export function BotmuxSwitch({ machineID }: { machineID: string }) {
       disabled={saving}
       onClick={() => void change(!on)}
       className={cx(
-        "touch-hit inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium shadow-hairline transition-colors disabled:opacity-60",
+        "touch-hit inline-flex h-5.5 items-center gap-1 whitespace-nowrap rounded-chip px-2 text-label leading-none font-medium shadow-hairline transition-colors disabled:opacity-60",
         on ? "bg-accent-tint text-accent-ink" : "bg-inset text-ink-2 enabled:hover:bg-hover",
       )}
     >
