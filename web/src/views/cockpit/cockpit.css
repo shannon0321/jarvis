@@ -42,6 +42,8 @@
 .ck-parts > i[data-part="rest"] { background: none; box-shadow: inset 0 0 0 1.2px var(--ink-3); }
 /* the mark of one that asks */
 .ck-ask { position: absolute; inset-block-start: 3px; inset-inline-start: 4px; width: 28px; height: 28px; border-radius: 50%; }
+/* its ring stands over the branch line that starts just under it */
+.ck-ask:focus-visible { z-index: 1; }
 .ck-ask:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); }
 /* a finger has the one target, and the room of one */
 @media (hover: none), (pointer: coarse) {
