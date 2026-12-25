@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
@@ -91,22 +92,13 @@ func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self 
 	views := s.openTodoViews(ctx, list)
 	facts := s.todoListFactsWithViews(ctx, list, views)
 	children := map[string][]Todo{}
-	if a.Sort == todoread.SortDefault {
-		match := map[string]bool{}
-		for _, t := range list {
-			match[t.ID] = true
-		}
-		if a.Query == "" && a.HasRepos == nil && a.NeedsOwner == nil && a.From.IsZero() && a.To.IsZero() {
-			list = slices.DeleteFunc(list, func(t Todo) bool {
-				if !match[t.PartOf] {
-					return false
-				}
-				if next := views[t.ID].NextActor; next == assistantwire.TodoNextActorMain || next == assistantwire.TodoNextActorOwner {
-					children[t.PartOf] = append(children[t.PartOf], t)
-				}
-				return true
+	if a.Sort == todoread.SortDefault && a.Query == "" && a.HasRepos == nil && a.NeedsOwner == nil && a.From.IsZero() && a.To.IsZero() {
+		list, children = pieces.Fold(list, func(t Todo) string { return t.ID }, func(t Todo) string { return t.PartOf },
+			func(t Todo) bool { return views[t.ID].Phase != assistantwire.TodoPhaseDone },
+			func(t Todo) bool {
+				next := views[t.ID].NextActor
+				return next == assistantwire.TodoNextActorMain || next == assistantwire.TodoNextActorOwner
 			})
-		}
 	}
 	page, total := todoread.Select(a, list, func(t Todo) todoread.Facts { return facts[t.ID] })
 	return todoread.RenderPage(a, page, total, loc, func(t Todo) string {
@@ -114,13 +106,19 @@ func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self 
 			t = visible(t)
 		}
 		line := todoread.ListLine(s.todoLineData(t), facts[t.ID], loc, toolTimeLayout) + s.taskLinksText(t, views[t.ID])
-		subs := children[t.ID]
-		slices.SortFunc(subs, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
-		for _, sub := range subs {
+		for _, sub := range orderedSubtasks(children[t.ID]) {
 			line += "\n  - " + s.todoLine(sub, loc) + s.taskLinksText(sub, views[sub.ID])
+			for _, leaf := range orderedSubtasks(children[sub.ID]) {
+				line += "\n    - " + s.todoLine(leaf, loc) + s.taskLinksText(leaf, views[leaf.ID])
+			}
 		}
 		return line
 	}, func(t Todo) string { return t.Notes })
+}
+
+func orderedSubtasks(rows []Todo) []Todo {
+	slices.SortFunc(rows, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+	return rows
 }
 
 // todoListFacts are what todo_list filters on and adds to each line: dates, stage, PR and delivery, the linked
@@ -738,10 +736,7 @@ func (s *Service) supervisorArg(ctx context.Context, self string, t Todo, raw js
 // supervisorChosen has choice of conversation self take effect for to-do id and its parts, and says who supervises what
 // now: where what self takes over stands, and which parts stay with it.
 func (s *Service) supervisorChosen(ctx context.Context, self, id string, choice taskleader.Choice) (string, error) {
-	of := func(t *Todo) bool {
-		return t.Supervision != nil && (t.ID == id && hasOwnWork(*t) || requestIDOf(t) == id)
-	}
-	before := s.openTodos(ctx, of)
+	before := s.openSupervisedParts(ctx, id)
 	if err := s.chooseSupervisor(ctx, id, choice, self); err != nil {
 		return "", fmt.Errorf("its supervisor could not be changed: %w", err)
 	}
@@ -763,7 +758,7 @@ func (s *Service) supervisorChosen(ctx context.Context, self, id string, choice 
 	} else if s.autoGate().Flying(seat.ID) {
 		said.Agent = "starting"
 	}
-	for _, t := range s.openTodos(ctx, of) {
+	for _, t := range s.openSupervisedParts(ctx, id) {
 		if s.seatOf(t) == seat.ID && s.sharesSeat(ctx, t, seat.ID) {
 			said.Count++
 		} else {

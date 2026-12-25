@@ -2,10 +2,6 @@ package taskleader
 
 import "fmt"
 
-// Who supervises an open to-do follows from one choice, on the to-do itself or on the one it is a part of. A to-do is a
-// part of at most one other, which is no part itself (todo/pieces), so two looks find it, and every open to-do has
-// exactly one supervisor: the supervisor Agent on its seat, or its conversation.
-
 // Choice is who the owner or the main conversation chose to supervise a to-do (todos.supervisor_choice).
 type Choice string
 
@@ -29,11 +25,25 @@ func ReadChoice(s string) (Choice, error) {
 // Seat is the to-do whose supervisor Agent is to supervise to-do id, "" for its conversation. request is the open to-do
 // it is a part of, "" for none: a closed one supervises nothing.
 func Seat(id string, own Choice, request string, requests Choice) string {
-	switch {
-	case own == ByAgent:
-		return id
-	case own == Follow && request != "" && requests == ByAgent:
-		return request
+	return SeatChain([]SeatChoice{{id, own}, {request, requests}})
+}
+
+type SeatChoice struct {
+	ID     string
+	Choice Choice
+}
+
+// SeatChain reads open to-dos from self to root. The nearest choice wins.
+func SeatChain(chain []SeatChoice) string {
+	for _, step := range chain {
+		switch step.Choice {
+		case ByAgent:
+			return step.ID
+		case Follow:
+			continue
+		default:
+			return ""
+		}
 	}
 	return ""
 }

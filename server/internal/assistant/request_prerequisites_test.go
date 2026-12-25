@@ -133,6 +133,50 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 	})
 }
 
+func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+		s, ctx := env.s, t.Context()
+		root := requestTestSetup(t, env)
+		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
+		prereq := requestTestPiece(t, s, root, "API")
+		answer := pieceTool(t, s, "conv1", "task_plan", map[string]any{
+			"part_of": root.ID, "group": "Client", "tasks": []map[string]any{{
+				"title": "Demo UI", "prompt": "Build the demo UI.", "machine": "server",
+				"cwd": "/code/demo", "done_when": []string{"The UI renders."}, "after": []string{prereq.ID},
+			}},
+		})
+		plan, err := s.loadPlan(ctx, regexp.MustCompile(`plan_[0-9a-f]+`).FindString(answer))
+		if err != nil || plan.Tasks[0].RequestGate != root.ID {
+			t.Fatalf("the new topic lost its root gate: %+v, %v", plan, err)
+		}
+		requestTestBlockers(t, s, plan.ID, 0, prereq.ID)
+		legacyOnly := requestTestPiece(t, s, root, "API reference")
+		oldPlan := PlanTask{TodoID: plan.Tasks[0].TodoID, After: []string{legacyOnly.ID}}
+		if !s.taskWaitsAfter(oldPlan, legacyOnly.ID) {
+			t.Fatal("the workspace queue lost a plan prerequisite under the root's gate")
+		}
+
+		// The top-level prerequisite was manually closed while a grandchild was still open.
+		other := env.create("Demo docs")
+		topic := requestTestPiece(t, s, other, "Guide")
+		leaf := requestTestPiece(t, s, topic, "Example")
+		for _, id := range []string{other.ID, topic.ID} {
+			if _, err := s.editTodo(ctx, id, dbTodoDoneEdit(true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if blockers := s.unaccepted(ctx, []string{other.ID}, false); !slices.Equal(blockers, []string{other.ID}) {
+			t.Fatalf("open grandchild did not block its root: %v", blockers)
+		}
+		if _, err := s.editTodo(ctx, leaf.ID, dbTodoDoneEdit(true)); err != nil {
+			t.Fatal(err)
+		}
+		if blockers := s.unaccepted(ctx, []string{other.ID}, false); len(blockers) != 0 {
+			t.Fatalf("finished hierarchy remains blocked: %v", blockers)
+		}
+	})
+}
+
 func TestRequestPrerequisitesMissingOrCancelledBlockEveryPlan(t *testing.T) {
 	for _, strict := range []bool{true, false} {
 		name := "legacy"

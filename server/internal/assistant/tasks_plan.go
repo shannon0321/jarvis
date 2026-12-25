@@ -159,7 +159,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	for i := range tasks {
 		t := &tasks[i]
 		ctx := batch.Context(ctx, probes.Scope{Launcher: t.Launcher, Model: t.Model, Tier: t.Tier, Permission: t.Permission, Directory: t.Cwd, Role: t.Role})
-		t.RequestGate = s.planRequestGate(*t)
+		t.RequestGate = s.planRequestGate(*t, parent)
 		if t.Machine == "" {
 			continue // the schema already reported a missing computer
 		}

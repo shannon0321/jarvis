@@ -66,15 +66,20 @@ func TestTodoPiecesTools(t *testing.T) {
 		}
 
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "part_of": "todo_nope"}, `no to-do "todo_nope"`)
-		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "part_of": api.ID}, "is itself a piece of")
+		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "part_of": api.ID}, "dependency cycle")
+		pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "part_of": api.ID, "after": []string{}})
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "after": []string{root.ID}}, "dependency cycle")
+		pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "part_of": root.ID, "after": []string{front.ID}})
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "after": "todo_a"}, "a list of to-do ids")
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": api.ID, "part_of": api.ID}, "the to-do itself")
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": api.ID, "after": []string{api.ID}}, "dependency cycle")
 		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": api.ID, "after": []string{tests.ID}}, "dependency cycle")
 		pieceTool(t, s, "conv1", "todo_create", map[string]any{"title": "Another request"})
 		other := mustTodo(t, s, "Another request")
-		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "part_of": other.ID}, "is a request with pieces")
+		pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "part_of": other.ID})
+		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": other.ID, "part_of": front.ID}, "cyclic")
+		pieceRefused(t, s, "conv1", "todo_update", map[string]any{"id": other.ID, "part_of": other.ID}, "the to-do itself")
+		pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "part_of": ""})
 
 		// Explicit [] and "" clear the respective links.
 		pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": tests.ID, "after": []string{front.ID, api.ID}})
@@ -182,12 +187,6 @@ func TestTaskPlanPieces(t *testing.T) {
 			t.Fatalf("planned prerequisite = %+v", api)
 		}
 
-		bad := inspectTestTask("")
-		bad.PartOf = api.ID
-		if _, err := s.planTasksIn(ctx, "conv1", bad); err == nil || !strings.Contains(err.Error(), "task 1: part_of") {
-			t.Fatalf("a piece of a piece: %v", err)
-		}
-
 		task := inspectTestTask("")
 		task.Title, task.PartOf, task.After = "Back end", root.ID, []string{api.ID}
 		task.DoneWhen = []string{"Describe the backend contract."}
@@ -204,4 +203,70 @@ func TestTaskPlanPieces(t *testing.T) {
 			t.Fatalf("%d to-dos: want one request and two planned tasks", count)
 		}
 	})
+}
+
+func TestTaskPlanGroupsCreateReuseAndFollowUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := dispatchTestService(t)
+		root := createRequestAndPiece(t, s, "conv1", "Demo release", "", "", nil)
+		task := func(title string) map[string]any {
+			out := part("", title, nil)
+			delete(out, "part_of")
+			return out
+		}
+		plan := func(parent, group string, titles ...string) {
+			args := map[string]any{"part_of": parent}
+			if group != "" {
+				args["group"] = group
+			}
+			var tasks []map[string]any
+			for _, title := range titles {
+				tasks = append(tasks, task(title))
+			}
+			args["tasks"] = tasks
+			pieceTool(t, s, "conv1", "task_plan", args)
+			synctest.Wait()
+		}
+		pieceRefused(t, s, "conv1", "task_plan", map[string]any{"group": "Visual polish", "tasks": []map[string]any{task("Invalid")}}, "group requires part_of")
+		pieceRefused(t, s, "conv1", "task_plan", map[string]any{
+			"part_of": root.ID, "group": "Invalid topic",
+			"tasks": []map[string]any{part(root.ID, "Invalid task", map[string]any{"after": []string{root.ID}})},
+		}, "dependency cycle")
+		if todoCount(s) != 1 {
+			t.Fatal("rejected plan left a group or a slice")
+		}
+		plan(root.ID, "Visual polish", "Layout", "Typography", "Contrast")
+		group := mustTodo(t, s, "Visual polish")
+		if group.PartOf != root.ID || group.PlanID != "" || group.Supervision != nil || len(group.Agents) != 0 {
+			t.Fatalf("group is not a pure container: %+v", group)
+		}
+		plan(root.ID, "visual POLISH", "Spacing")
+		plan(group.ID, "", "Icons")
+		plan(mustTodo(t, s, "Layout").ID, "", "Layout fix")
+		for _, title := range []string{"Layout", "Typography", "Contrast", "Spacing", "Icons", "Layout fix"} {
+			row := mustTodo(t, s, title)
+			if row.PartOf != group.ID || len(row.Agents) != 1 || row.Agents[0].Cwd != "/code/"+title {
+				t.Fatalf("slice %s: %+v", title, row)
+			}
+		}
+		plan(root.ID, "Docs topic", "Guide")
+		one := mustTodo(t, s, "Docs topic")
+		if mustTodo(t, s, "Guide").PartOf != one.ID {
+			t.Fatal("the first and only slice did not get a topic")
+		}
+		pieceRefused(t, s, "conv1", "task_plan", map[string]any{
+			"part_of": group.ID, "group": "Too deep", "tasks": []map[string]any{task("Invalid")},
+		}, root.ID)
+	})
+}
+
+func TestTodoToolsFoldNestedActionUnderItsTopic(t *testing.T) {
+	s, _ := newTodoReadyService(t, &memStore{})
+	root := createRequestAndPiece(t, s, "", "Demo release", "", "", nil)
+	topic := createRequestAndPiece(t, s, "", "Visual polish", "", root.ID, nil)
+	leaf := createRequestAndPiece(t, s, "", "Check contrast", "", topic.ID, nil)
+	out := pieceTool(t, s, "conv1", "todo_list", map[string]any{})
+	if !strings.Contains(out, "\n  - "+topic.ID) || !strings.Contains(out, "\n    - "+leaf.ID) {
+		t.Fatalf("the default list did not fold the topic and its action: %s", out)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -624,7 +625,7 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 	var placements []supervision.RepositoryPlace
 	if root != "" {
 		for _, row := range s.todosOf(ctx, "*") {
-			if row.ID != root && workerParentOf(row, root) != root {
+			if row.ID != root && workerParentOf(row, root) != root && !slices.Contains(s.ancestorsOf(row), root) {
 				continue
 			}
 			var sources []supervision.PlanLocation
@@ -650,7 +651,7 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 			}
 		}
 		for _, worker := range planned {
-			if worker.Role != roleLeader && (worker.PartOf == root || worker.ReuseTodo == root) {
+			if worker.Role != roleLeader && (worker.PartOf == root || worker.ReuseTodo == root || s.partOf(worker.PartOf) == root) {
 				work = append(work, supervision.PlacementWork{WorkerPlace: supervision.WorkerPlace{
 					Machine: worker.Machine, Directory: worker.Cwd, Primary: worker.ReuseTodo == root}})
 			}

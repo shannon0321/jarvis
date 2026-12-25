@@ -124,10 +124,7 @@ type rankKey struct {
 }
 
 func rankKeyOf(f *Facts, p *placement, now time.Time) rankKey {
-	k := rankKey{since: p.Since, wake: p.wake, back: p.back, created: f.CreatedAt, activity: lastActivity(f, now)}
-	for i := range f.Steps {
-		k.activity = latest(k.activity, lastActivity(&f.Steps[i], now))
-	}
+	k := rankKey{since: p.Since, wake: p.wake, back: p.back, created: f.CreatedAt, activity: latestStepActivity(f, now)}
 	if due, ok := dueEnd(f); ok {
 		k.due = due
 	}
@@ -139,6 +136,14 @@ func rankKeyOf(f *Facts, p *placement, now time.Time) rankKey {
 		k.priority = 1
 	}
 	return k
+}
+
+func latestStepActivity(f *Facts, now time.Time) time.Time {
+	at := lastActivity(f, now)
+	for i := range f.Steps {
+		at = latest(at, latestStepActivity(&f.Steps[i], now))
+	}
+	return at
 }
 
 // soonest compares two times where the earlier leads and none goes last.

@@ -1,6 +1,68 @@
 package todo
 
-import "slices"
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
+	"github.com/shannon0321/jarvis/server/internal/db"
+)
+
+func (q Inventory) ParentID(id string) string {
+	if t := q.Item(id); t != nil {
+		return t.PartOf
+	}
+	return ""
+}
+
+func (q Inventory) HasAncestor(id, ancestor string) bool {
+	return id != "" && id != ancestor && slices.Contains(pieces.Lineage(id, q.ParentID), ancestor)
+}
+
+func (q Inventory) RequestGateOf(parent string) string {
+	for _, id := range pieces.Lineage(parent, q.ParentID) {
+		if q.HasRequestGate(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// Around returns the to-dos in the same request trees as heads.
+func (q Inventory) Around(heads map[string]bool) map[string]bool {
+	if len(heads) == 0 {
+		return nil
+	}
+	ids := maps.Clone(heads)
+	for id := range heads {
+		for _, at := range pieces.Lineage(id, q.ParentID)[1:] {
+			if q.Item(at) != nil {
+				ids[at] = true
+			}
+		}
+	}
+	for id := range q.Entries() {
+		for _, at := range pieces.Lineage(id, q.ParentID)[1:] {
+			if ids[at] && q.Item(at) != nil {
+				ids[id] = true
+				break
+			}
+		}
+	}
+	return ids
+}
+
+func (q Inventory) OpenGroup(root, title string, pure func(Todo) bool) string {
+	var match string
+	for id, t := range q.Entries() {
+		if t.PartOf == root && t.DoneAt == nil && !t.Cancelled() && t.DoneBy != db.DoneBySuperseded &&
+			strings.EqualFold(t.Title, title) && (match == "" || id < match) && (q.HasChildren(id) || pure(*t)) {
+			match = id
+		}
+	}
+	return match
+}
 
 // ReplaceRelated changes both endpoints while the inventory is locked.
 func (w Edit) ReplaceRelated(id string, ids []string) {

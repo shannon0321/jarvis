@@ -78,6 +78,30 @@ func askingStep(parentDone *time.Time) (parent, step Facts) {
 	return parent, step
 }
 
+func TestNestedStepsCountLeavesAndExposeOwnerAction(t *testing.T) {
+	group, ask := askingStep(nil)
+	group.PartOf = "todo_root"
+	root := Facts{ID: group.PartOf, Title: "Release", Origin: "conv_main", UpdatedAt: hours(-4)}
+	work := Facts{ID: "todo_work", PartOf: group.ID, Origin: root.Origin,
+		Agents:   []Agent{{MachineID: "demo", SessionID: "run"}},
+		Sessions: []proto.Session{{MachineID: "demo", SessionID: "run", State: proto.StateWorking, StateSince: hours(-1)}}}
+	done := Facts{ID: "todo_done", PartOf: group.ID, DoneAt: at(hours(-2))}
+	list := []Facts{root, group, ask, work, done}
+	views := Views(list, testNow)
+	for _, view := range views[:2] {
+		if view.Steps == nil || view.Steps.Total != 3 || view.Steps.Done != 1 || view.Steps.Running != 1 {
+			t.Fatalf("nested progress: %+v", view.Steps)
+		}
+	}
+	if c := Counts(list, views); c.Open != 2 || c.NeedsYou != 1 || c.InProgress != 1 {
+		t.Fatalf("nested counts: %+v", c)
+	}
+	list[1].DoneAt = at(hours(-1))
+	if steps := Views(list, testNow)[0].Steps; steps.Done != 3 || steps.Total != 3 || steps.Running != 0 {
+		t.Fatalf("a closed topic counts its leaves as done: %+v", steps)
+	}
+}
+
 // A closed parent stays done whatever its steps do (6.2 invariant 1), and its open step is a row of its own then:
 // counted, where an open parent carries it and counts once.
 func TestClosedParentKeepsItsStepsApart(t *testing.T) {
@@ -106,8 +130,7 @@ func TestClosedParentKeepsItsStepsApart(t *testing.T) {
 	}
 }
 
-// A parent whose steps are all closed carries the manager's closeout state on its step count; one with an open step,
-// or one that is closed itself, carries none.
+// An open parent carries the manager's closeout state on its step count. A closed parent carries none.
 func TestFinishedStepsCarryTheCloseoutState(t *testing.T) {
 	parent, step := askingStep(at(hours(-2)))
 	done := hours(-1)
@@ -116,11 +139,11 @@ func TestFinishedStepsCarryTheCloseoutState(t *testing.T) {
 	if v := Views([]Facts{parent, step}, testNow)[0]; v.Steps == nil || v.Steps.Done != 1 || v.Steps.Closeout != "closing" {
 		t.Fatalf("finished steps: %+v", v.Steps)
 	}
-	step.DoneAt = nil
+	step.DoneAt, parent.Closeout = nil, ""
 	if v := Views([]Facts{parent, step}, testNow)[0]; v.Steps == nil || v.Steps.Closeout != "" {
 		t.Fatalf("an open step: %+v", v.Steps)
 	}
-	step.DoneAt, parent.DoneAt = &done, &done
+	step.DoneAt, parent.DoneAt, parent.Closeout = &done, &done, "closing"
 	if v := Views([]Facts{parent, step}, testNow)[0]; v.Steps == nil || v.Steps.Closeout != "" {
 		t.Fatalf("a closed parent: %+v", v.Steps)
 	}

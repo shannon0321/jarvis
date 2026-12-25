@@ -11,6 +11,7 @@ import (
 // Parent identifies a plan's parent. A legacy per-task ID names the parent
 // itself, while a top-level reference can group follow-up work.
 type Parent struct {
+	Group  string
 	Ref    string
 	Legacy bool
 }

@@ -185,29 +185,30 @@ func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]boo
 		}
 		return strings.Compare(a.ID, b.ID)
 	}
+	paths, visible := map[string][]BoardRow{}, map[string]bool{}
+	for _, row := range rows {
+		path := []BoardRow{row}
+		for parent := byID[row.Parent]; parent.ID != "" && len(path) < 3; parent = byID[parent.Parent] {
+			if slices.ContainsFunc(path, func(r BoardRow) bool { return r.ID == parent.ID }) {
+				break
+			}
+			path = append(path, parent)
+		}
+		slices.Reverse(path)
+		paths[row.ID] = path
+		if !row.Hidden {
+			for _, ancestor := range path {
+				visible[ancestor.ID] = true
+			}
+		}
+	}
 	slices.SortStableFunc(rows, func(a, b BoardRow) int {
-		home := func(row BoardRow) BoardRow {
-			if parent, ok := byID[row.Parent]; ok {
-				return parent
-			}
-			return row
-		}
-		pa, pb := home(a), home(b)
-		if order := compare(pa, pb); order != 0 {
-			return order
-		}
-		if (a.ID == pa.ID) != (b.ID == pb.ID) {
-			if a.ID == pa.ID {
-				return -1
-			}
-			return 1
-		}
-		return compare(a, b)
+		return slices.CompareFunc(paths[a.ID], paths[b.ID], compare)
 	})
 	all, open := make([]boardLine, 0, len(rows)), make(map[string]bool, len(rows))
 	for _, r := range rows {
 		open[r.ID] = true
-		if r.Hidden {
+		if !visible[r.ID] {
 			continue
 		}
 		line := prompts.BoardLine{ID: r.ID, Actor: r.Actor, Phase: r.Phase,
@@ -222,7 +223,11 @@ func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]boo
 		for _, dep := range r.Unblocks {
 			line.Unblocks = append(line.Unblocks, dep.ID)
 		}
-		all = append(all, boardLine{id: r.ID, text: prompts.RenderBoardLine(line)})
+		text := prompts.RenderBoardLine(line)
+		if len(paths[r.ID]) == 3 {
+			text = "  " + text
+		}
+		all = append(all, boardLine{id: r.ID, text: text})
 	}
 	n := 0 // the revision has a fixed width, so a stand-in measures the block
 	for n < len(all) && len(renderWhole(all[:n+1], boardView{rev: "00000000", more: len(all) - n - 1}, at)) <= BoardBytes {

@@ -156,9 +156,9 @@ func TestTodoPiecesConcurrentWrites(t *testing.T) {
 			)
 		})
 
-		// One level only: a new piece of X and X made a piece of another request, at once.
+		// Each edit is valid alone. Together they would put a new piece at depth three.
 		t.Run("assignment and a PATCH", func(t *testing.T) {
-			x := send("POST", "/api/v1/todos", `{"title":"Sell the car"}`)
+			x, other := piece("Sell the car"), piece("Clear the garage")
 			var newID string
 			oneEach(t, "assignment/PATCH",
 				func() bool {
@@ -168,15 +168,15 @@ func TestTodoPiecesConcurrentWrites(t *testing.T) {
 					}
 					return err == nil
 				},
-				func() bool { return patch(x.ID, `{"part_of":"`+root.ID+`"}`)() == http.StatusOK },
+				func() bool { return patch(x.ID, `{"part_of":"`+other.ID+`"}`)() == http.StatusOK },
 			)
 			reloadTodos(t, s)
 			xNow, _ := s.todoNow(x.ID)
 			if newID != "" {
-				if xNow.PartOf != "" {
-					t.Fatalf("two levels stored: %s is a piece of %s and has piece %s", x.ID, xNow.PartOf, newID)
+				if xNow.PartOf != root.ID {
+					t.Fatalf("depth overflow stored: %s is a piece of %s and has piece %s", x.ID, xNow.PartOf, newID)
 				}
-			} else if xNow.PartOf != root.ID {
+			} else if xNow.PartOf != other.ID {
 				t.Fatalf("the PATCH was the one stored, yet %s: %+v", x.ID, xNow)
 			}
 		})

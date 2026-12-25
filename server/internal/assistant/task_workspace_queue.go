@@ -54,7 +54,7 @@ func (s *Service) taskWaitsAfter(t PlanTask, targetID string) bool {
 	queue := cleanIDs(t.After)
 	if todoID := firstNonEmpty(t.TodoID, t.ReuseTodo); todoID != "" {
 		if td := todoRead.Item(todoID); td != nil {
-			queue = cleanIDs(t.prerequisites(td.After, todoRead.HasRequestGate(td.PartOf)))
+			queue = cleanIDs(t.prerequisites(td.After, todoRead.RequestGateOf(td.PartOf) != ""))
 		}
 	}
 	seen := map[string]bool{}

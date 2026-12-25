@@ -42,7 +42,7 @@ Use state alone: done for unsupervised items, open to reopen or deleted when ask
     },
     "part_of": {
       "type": "string",
-      "description": "Parent task ID. Preserves after. \"\" detaches."
+      "description": "Parent task ID; at most goal → group → task. Preserves after. \"\" detaches."
     },
     "after": {
       "type": "array",

@@ -344,30 +344,8 @@ func (s *Service) todosOnRuns(machines map[string]bool) map[string]bool {
 	return todosAround(todoRead, heads)
 }
 
-// todosAroundLocked are heads with the to-dos their views read: the to-do each is a step of, and every step of those
-// and of heads (a parent's view rolls its steps up; steps are one level deep, todo_pieces.go). nil without heads
-// (with the inventory pinned).
 func todosAround(todoRead todo.Inventory, heads map[string]bool) map[string]bool {
-	if len(heads) == 0 {
-		return nil
-	}
-	ids := make(map[string]bool, len(heads))
-	for id := range heads {
-		ids[id] = true
-		if t := todoRead.Item(id); t != nil && t.PartOf != "" && t.PartOf != id && todoRead.Item(t.PartOf) != nil {
-			ids[t.PartOf] = true
-		}
-	}
-	var steps []string
-	for id, t := range todoRead.Entries() {
-		if t.PartOf != "" && t.PartOf != id && ids[t.PartOf] {
-			steps = append(steps, id)
-		}
-	}
-	for _, id := range steps {
-		ids[id] = true
-	}
-	return ids
+	return todoRead.Around(heads)
 }
 
 // todoViewsCheck works out the views of ids (todoViewsOf) at now from to-dos read while gen pushes had gone out, and

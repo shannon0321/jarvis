@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -24,33 +25,40 @@ func (t PlanTask) prerequisiteGated() bool { return t.RequestGate != "" || len(t
 var errRequestGateRoot = errors.New("require_accepted_after can only be enabled on a request's root to-do")
 
 // planRequestGate finds the request for a task's existing or proposed edges, including deleted enforced roots.
-func (s *Service) planRequestGate(task PlanTask) string {
+func (s *Service) planRequestGate(task PlanTask, grouping ...taskParent) string {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
 	var root string
 	var after []string
 	if todo := todoRead.Item(firstNonEmpty(task.TodoID, task.ReuseTodo)); todo != nil {
-		if len(todo.After) != 0 && todoRead.HasRequestGate(todo.PartOf) {
-			return todo.PartOf
+		if gate := todoRead.RequestGateOf(todo.PartOf); len(todo.After) != 0 && gate != "" {
+			return gate
 		}
 		root, after = todo.PartOf, todo.After
 	}
 	if task.PartOf != "" {
 		root = task.PartOf
 	}
+	if len(grouping) != 0 && root == grouping[0].id && grouping[0].grandparent != "" {
+		root = grouping[0].grandparent
+	}
 	if len(task.After) != 0 {
 		after = task.After
 	}
-	if len(after) != 0 && todoRead.HasRequestGate(root) {
-		return root
+	if len(after) != 0 {
+		return todoRead.RequestGateOf(root)
 	}
 	return ""
 }
 
-func (s *Service) hasRequestGate(rootID string) bool {
+func (s *Service) hasRequestGate(parent string) bool {
+	return s.requestGateOf(parent) != ""
+}
+
+func (s *Service) requestGateOf(parent string) string {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
-	return todoRead.HasRequestGate(rootID)
+	return todoRead.RequestGateOf(parent)
 }
 
 // requestBlockers reads the live links and the plan prerequisites retained for review.
@@ -61,7 +69,7 @@ func (s *Service) requestBlockers(ctx context.Context, task PlanTask) []string {
 		todoRead.Close()
 		return []string{firstNonEmpty(task.RequestGate, task.TodoID)}
 	}
-	gated := todoRead.HasRequestGate(piece.PartOf)
+	gated := todoRead.RequestGateOf(piece.PartOf) != ""
 	after := task.prerequisites(piece.After, gated)
 	todoRead.Close()
 	return s.unaccepted(ctx, s.standIns(task.TodoID, after), task.requiresPrerequisiteReview(gated))
@@ -97,8 +105,8 @@ func (s *Service) prerequisiteTask(ctx context.Context, todo Todo, history func(
 		}
 	}
 	task := PlanTask{TodoID: todo.ID}
-	if len(todo.After) > 0 && s.hasRequestGate(todo.PartOf) {
-		task.RequestGate = todo.PartOf
+	if len(todo.After) > 0 {
+		task.RequestGate = s.requestGateOf(todo.PartOf)
 	}
 	return task, false, nil
 }
@@ -162,26 +170,32 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 		}
 		return true
 	}
-	for _, id := range after {
-		dep := todoRead.Item(id)
+	var ready func(dep *Todo, id string, depth int) bool
+	ready = func(dep *Todo, id string, depth int) bool {
 		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
-			blockers = append(blockers, id)
-			continue
+			return false
 		}
-		subtasks := children[id]
-		pieces := make([]parentcloseout.Piece, 0, len(subtasks))
+		subtasks := children[dep.ID]
+		if len(subtasks) == 0 {
+			return !reviewed || accepted(dep, id)
+		}
+		if depth == 0 {
+			return false
+		}
+		parts := make([]parentcloseout.Piece, 0, len(subtasks))
 		for _, child := range subtasks {
-			pieces = append(pieces, closeoutPieceOf(*child))
+			parts = append(parts, closeoutPieceOf(*child))
 		}
-		if !reviewed {
-			if len(pieces) != 0 && !parentcloseout.Ready(pieces) {
-				blockers = append(blockers, id)
-			}
-			continue
+		if reviewed && !parentcloseout.IsContainer(closeoutParentOf(*dep), parts) && !accepted(dep, id) ||
+			!reviewed && !parentcloseout.Ready(parts) {
+			return false
 		}
-		grouping := parentcloseout.IsContainer(closeoutParentOf(*dep), pieces)
-		if !grouping && !accepted(dep, id) ||
-			slices.ContainsFunc(subtasks, func(child *Todo) bool { return !accepted(child, id) }) {
+		return !slices.ContainsFunc(subtasks, func(child *Todo) bool {
+			return (reviewed || len(children[child.ID]) != 0) && !ready(child, id, depth-1)
+		})
+	}
+	for _, id := range after {
+		if !ready(todoRead.Item(id), id, pieces.MaxDepth) {
 			blockers = append(blockers, id)
 		}
 	}

@@ -297,7 +297,7 @@ func outsideDecisionRow(f Facts) bool { return strings.HasPrefix(f.ID, "todo_od_
 
 // relate fills in what a to-do's facts take from the rest of the list: its steps (the to-dos whose part_of names it,
 // oldest first) and whether a failed start is superseded (a Superseded already set stays). It returns a new list; the
-// steps it attaches carry no steps of their own (steps are one level deep).
+// steps it attaches include the group's leaves.
 func relate(list []Facts) []Facts {
 	out := slices.Clone(list)
 	superseded := Superseded(list)
@@ -310,10 +310,22 @@ func relate(list []Facts) []Facts {
 	}
 	for i := range out {
 		out[i].Superseded = out[i].Superseded || superseded[out[i].ID]
-		out[i].Steps = steps[out[i].ID]
-		slices.SortStableFunc(out[i].Steps, func(a, b Facts) int {
+	}
+	for _, children := range steps {
+		slices.SortStableFunc(children, func(a, b Facts) int {
 			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 		})
+	}
+	for i := range out {
+		out[i].Steps = slices.Clone(steps[out[i].ID])
+		for j := range out[i].Steps {
+			group := &out[i].Steps[j]
+			for _, leaf := range steps[group.ID] {
+				if leaf.ID != out[i].ID {
+					group.Steps = append(group.Steps, leaf)
+				}
+			}
+		}
 	}
 	return out
 }

@@ -97,13 +97,15 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 	if len(grouping) != 0 {
 		parent = grouping[0]
 	}
-	if parent.title != "" || parent.requestedTitle != "" {
+	if parent.title != "" || parent.requestedTitle != "" || parent.group != "" {
 		s.taskParentMu.Lock()
 		defer s.taskParentMu.Unlock()
 		// A concurrent plan may already have saved the first standalone task
 		// or created the parent since validation.
 		var err error
-		if ref := parent.requestedTitle; ref != "" {
+		if parent.group != "" {
+			parent, err = s.resolveTaskGroup(ctx, p.Conversation, parent.grandparent, parent.group)
+		} else if ref := parent.requestedTitle; ref != "" {
 			parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref})
 		} else {
 			parent, err = s.refreshTaskParent(ctx, p.Conversation, parent)
@@ -114,7 +116,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		for i := range p.Tasks {
 			task := &p.Tasks[i]
 			task.PartOf = parent.id
-			task.RequestGate = s.planRequestGate(*task)
+			task.RequestGate = s.planRequestGate(*task, parent)
 			supervisors[i] = s.planTaskSupervisor(ctx, p.Conversation, *task)
 		}
 		if parent.id == "" && parent.requestedTitle != "" {
@@ -320,7 +322,7 @@ func (s *Service) seatPlan(ctx context.Context, p *TaskPlan) {
 	for _, t := range p.Tasks {
 		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && t.Parent == "" {
 			seat := cmp.Or(todo.PartOf, todo.ID)
-			seats[seat], asked[seat] = todo, asked[seat] || t.AutoSupervisor
+			seats[seat], asked[seat] = todo, asked[seat] || t.AutoSupervisor && s.seatOf(todo) == ""
 		}
 	}
 	for seat, todo := range seats {
@@ -333,7 +335,7 @@ func (s *Service) seatPlan(ctx context.Context, p *TaskPlan) {
 func (s *Service) seatTask(ctx context.Context, t Todo, asked bool, self string) {
 	seat := cmp.Or(t.PartOf, t.ID)
 	if !asked {
-		s.reseat(ctx, seat, self)
+		s.reseat(ctx, s.rootOf(t), self)
 	} else if err := s.chooseSupervisor(ctx, seat, taskleader.ByAgent, self); err != nil {
 		s.logf("task %s: a supervisor Agent: %v", seat, err) // its conversation supervises it
 	}

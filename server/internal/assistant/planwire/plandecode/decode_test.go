@@ -30,6 +30,20 @@ func TestDecodeReadsTaskFieldsIncludingResources(t *testing.T) {
 	}
 }
 
+func TestDecodeTopicGroup(t *testing.T) {
+	schema := prompts.Tool("task_plan").InputSchema
+	tasks := `,"tasks":[{"title":"Demo","prompt":"Run the demo","machine":"box"}]}`
+	_, parent, errs := Decode(json.RawMessage(`{"part_of":" todo_root ","group":" Visual polish "`+tasks), schema, true)
+	if len(errs) != 0 || parent == nil || parent.Ref != "todo_root" || parent.Group != "Visual polish" || parent.Legacy {
+		t.Fatalf("parent = %+v, errors = %v", parent, errs)
+	}
+	for _, field := range []string{`"group":"   "`, `"group":1`, `"group":"` + strings.Repeat("a", 257) + `"`} {
+		if _, _, errs := Decode(json.RawMessage("{"+field+tasks), schema, true); len(errs) == 0 {
+			t.Errorf("accepted invalid %s", field)
+		}
+	}
+}
+
 // Each schema problem carries its refusal code: over a length or a count is too long, any other an invalid argument.
 func TestDecodeCodesSchemaProblems(t *testing.T) {
 	t.Parallel()

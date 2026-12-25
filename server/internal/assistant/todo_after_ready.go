@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -185,10 +186,8 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 			return cfg.Main
 		}
 	}
-	if root, ok := s.todoNow(candidate.PartOf); ok {
-		if _, hasSupervisor := todoSupervisorAgent(root); hasSupervisor {
-			return s.conversationAbove(ctx, root)
-		}
+	if seat, ok := s.todoNow(s.seatOf(candidate)); ok {
+		return s.conversationAbove(ctx, seat)
 	}
 	if orig := candidate.Origin; orig != "" {
 		if isLiveConversation(orig) {
@@ -246,12 +245,13 @@ func (s *Service) wakeDependentTodos(ctx context.Context, prereq string) {
 		return
 	}
 	var candidates []*Todo
+	targets := append([]string{prereq}, pieces.Ancestors(book, todoLinks, prereq)...)
 	for _, t := range book {
 		if !pendingTodoStart(*t) {
 			continue
 		}
 		after := effectiveAfter(t.ID, todoLinks(t))
-		if len(after) != 0 && (prereq == "" || slices.Contains(after, prereq)) {
+		if len(after) != 0 && (prereq == "" || slices.ContainsFunc(after, func(id string) bool { return slices.Contains(targets, id) })) {
 			candidates = append(candidates, t)
 		}
 	}

@@ -104,7 +104,7 @@ func (s *Service) doneSkip(t Todo, work time.Time, worked bool) string {
 		todoRead := s.todos.Read()
 		defer todoRead.Close()
 		for _, c := range todoRead.Entries() {
-			if c.PartOf == t.ID && c.DoneAt == nil && !c.Cancelled() {
+			if c.DoneAt == nil && !c.Cancelled() && todoRead.HasAncestor(c.ID, t.ID) {
 				return "supervisor"
 			}
 		}

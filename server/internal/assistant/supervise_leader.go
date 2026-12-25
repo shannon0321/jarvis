@@ -477,13 +477,43 @@ func requestIDOf(t *Todo) string {
 	return ""
 }
 
+func (s *Service) partOf(id string) string {
+	read := s.todos.Read()
+	defer read.Close()
+	return read.ParentID(id)
+}
+
+func (s *Service) ancestorsOf(t Todo) []string {
+	if t.ID == "" {
+		return nil
+	}
+	return pieces.Lineage(t.ID, func(id string) string {
+		if id == t.ID {
+			return requestIDOf(&t)
+		}
+		return s.partOf(id)
+	})[1:]
+}
+
+func (s *Service) rootOf(t Todo) string {
+	path := s.ancestorsOf(t)
+	if len(path) > 0 {
+		return path[len(path)-1]
+	}
+	return t.ID
+}
+
 // seatOf is the to-do whose supervisor Agent was chosen to supervise t, "" for its conversation.
 func (s *Service) seatOf(t Todo) string {
-	request, choice := "", taskleader.Follow
-	if r, ok := s.todoNow(requestIDOf(&t)); ok && s.leaderOpen(r) {
-		request, choice = r.ID, taskleader.Choice(r.SupervisorChoice)
+	chain := []taskleader.SeatChoice{{ID: t.ID, Choice: taskleader.Choice(t.SupervisorChoice)}}
+	for _, id := range s.ancestorsOf(t) {
+		r, _ := s.todoNow(id)
+		if !s.leaderOpen(r) {
+			break
+		}
+		chain = append(chain, taskleader.SeatChoice{ID: r.ID, Choice: taskleader.Choice(r.SupervisorChoice)})
 	}
-	return taskleader.Seat(t.ID, taskleader.Choice(t.SupervisorChoice), request, choice)
+	return taskleader.SeatChain(chain)
 }
 
 // sharesSeat: t is supervised with the others of request seat. One whose model profile has a supervisor of its own is
@@ -518,12 +548,15 @@ func (s *Service) openTodos(ctx context.Context, keep func(*Todo) bool) []Todo {
 	return out
 }
 
+func (s *Service) openSupervisedParts(ctx context.Context, id string) []Todo {
+	return slices.DeleteFunc(s.openTodos(ctx, func(t *Todo) bool { return t.Supervision != nil }), func(t Todo) bool {
+		return !(t.ID == id && hasOwnWork(t) || slices.Contains(s.ancestorsOf(t), id))
+	})
+}
+
 // underSeat are the open to-dos the supervisor Agent on seat is to supervise: its parts, and seat for its own work.
 func (s *Service) underSeat(ctx context.Context, seat Todo) []Todo {
-	list := s.openTodos(ctx, func(t *Todo) bool {
-		return t.Supervision != nil && (requestIDOf(t) == seat.ID || t.ID == seat.ID && hasOwnWork(*t))
-	})
-	return slices.DeleteFunc(list, func(t Todo) bool { return s.seatOf(t) != seat.ID || !s.sharesSeat(ctx, t, seat.ID) })
+	return slices.DeleteFunc(s.openSupervisedParts(ctx, seat.ID), func(t Todo) bool { return s.seatOf(t) != seat.ID || !s.sharesSeat(ctx, t, seat.ID) })
 }
 
 // unseated is the to-do whose seat waits for the supervisor Agent chosen for t; "" when t has whom it is to have.
@@ -564,16 +597,19 @@ func (s *Service) chooseSupervisor(ctx context.Context, id string, choice taskle
 // one the conversation was chosen over is let go. told is the conversation or supervisor Agent that hears otherwise where
 // the to-dos it takes over stand.
 func (s *Service) reseat(ctx context.Context, id, told string) {
-	of := func(t *Todo) bool { return id == "" || t.ID == id || requestIDOf(t) == id }
-	s.seatUnasked(ctx, of)
+	of := func(t Todo) bool { return id == "" || t.ID == id || slices.Contains(s.ancestorsOf(t), id) }
+	s.seatUnasked(ctx, id)
 	var moved []Todo
-	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.Supervision != nil }) {
-		if s.assignSupervisor(ctx, t) {
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return t.Supervision != nil }) {
+		if of(t) && s.assignSupervisor(ctx, t) {
 			moved = append(moved, t)
 		}
 	}
 	s.followSupervisors(ctx, moved, told)
-	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.SupervisorChoice != "" }) {
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return t.SupervisorChoice != "" }) {
+		if !of(t) {
+			continue
+		}
 		lead, seated := todoSupervisorAgent(t)
 		switch chosen := t.SupervisorChoice == string(taskleader.ByAgent); {
 		case chosen && !seated && slices.ContainsFunc(s.underSeat(ctx, t), wantsLook):
@@ -587,12 +623,24 @@ func (s *Service) reseat(ctx context.Context, id, told string) {
 // seatUnasked chooses a supervisor Agent for the requests in of that nobody chose for once so many of the parts it would
 // supervise are open (taskleader.SeatedFrom), and says so in one line of the conversation that supervised them. An Agent
 // that sits there already, from a manager that knew no choice, counts as chosen.
-func (s *Service) seatUnasked(ctx context.Context, of func(*Todo) bool) {
+func (s *Service) seatUnasked(ctx context.Context, id string) {
 	parts := map[string][]Todo{}
-	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.Supervision != nil && t.SupervisorChoice == "" }) {
-		parts[requestIDOf(&t)] = append(parts[requestIDOf(&t)], t)
+	openTodos := s.openTodos(ctx, func(t *Todo) bool { return t.SupervisorChoice == "" })
+	open := make(map[string]bool, len(openTodos))
+	for _, t := range openTodos {
+		open[t.ID] = true
 	}
-	for _, r := range s.openTodos(ctx, func(t *Todo) bool { return of(t) && t.SupervisorChoice == "" }) {
+	for _, t := range openTodos {
+		path := s.ancestorsOf(t)
+		if t.Supervision != nil && len(path) > 0 && !slices.ContainsFunc(path, func(id string) bool { return !open[id] }) && !s.todoHasChildren(t.ID) {
+			root := path[len(path)-1]
+			parts[root] = append(parts[root], t)
+		}
+	}
+	for _, r := range openTodos {
+		if (id != "" && id != r.ID) || len(s.ancestorsOf(r)) != 0 {
+			continue
+		}
 		_, seated := todoSupervisorAgent(r)
 		shared := parts[r.ID]
 		if len(shared) >= taskleader.SeatedFrom && !seated {
@@ -803,7 +851,8 @@ func (s *Service) unseatAgent(ctx context.Context, seat Todo, lead TodoAgent) {
 // or its request (waitersOf). The plans are read only when nothing else has Main close it.
 func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a taskleader.Acceptance, waiters []string) {
 	seat, _, sits := s.leaderTask(ctx, lead.MachineID, lead.SessionID)
-	a.Part = sits && t.ID != seat.ID && requestIDOf(&t) == seat.ID
+	ancestors := s.ancestorsOf(t)
+	a.Part = sits && slices.Contains(ancestors, seat.ID)
 	decision, err := s.decisions.OpenFor(ctx, t.ID)
 	a.Owner = t.Origin == "" || s.ownerWaits(t) || s.cardsWaitForOwner(t) || s.outsideBackingPending(t.ID) || decision || err != nil // one made by hand is the owner's
 	if !a.Part || a.Owner {
@@ -816,8 +865,12 @@ func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a tas
 		return a, nil
 	}
 	ends := []string{t.ID}
-	if _, parts := s.closeoutPieces(seat.ID); s.endsWith(seat, parts, t.ID) {
-		ends = append(ends, seat.ID)
+	for _, id := range ancestors {
+		parent, _ := s.todoNow(id)
+		if _, parts := s.closeoutPieces(id); !s.endsWith(parent, parts, ends[len(ends)-1]) {
+			break
+		}
+		ends = append(ends, id)
 	}
 	var read bool
 	a.Effects, read = s.everDeclared(t, plans)
@@ -861,11 +914,11 @@ func (s *Service) cardsWaitForOwner(t Todo) bool {
 
 // waitersOf are the open to-dos that name t or its request in their after, sorted.
 func (s *Service) waitersOf(t Todo) (ids []string) {
-	request := requestIDOf(&t)
+	targets := append([]string{t.ID}, s.ancestorsOf(t)...)
 	read := s.todos.Read()
 	defer read.Close()
 	for id, x := range read.Entries() {
-		if x.DoneAt == nil && (slices.Contains(x.After, t.ID) || request != "" && slices.Contains(x.After, request)) {
+		if x.DoneAt == nil && slices.ContainsFunc(x.After, func(id string) bool { return slices.Contains(targets, id) }) {
 			ids = append(ids, id)
 		}
 	}

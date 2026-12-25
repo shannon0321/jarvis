@@ -1,4 +1,4 @@
-Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work/references/task-plan.md.
+Dispatch tasks in the owner's language. See .claude/skills/persona-work/references/task-plan.md.
 
 ```json
 {
@@ -6,34 +6,35 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "Open parent's todo_ ID, even for one task; if none, a title for several. Follow-up: related task's ID."},
+    "part_of": {"type": "string", "description": "Open parent todo_ ID even for one task, or a title for several. Follow-up: related task ID."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse this topic under an open root part_of."},
     "tasks": {
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
-      "description": "1–8 tasks, numbered from #1.",
+      "description": "Slots #1–#8.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
-          "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank assignment."},
-          "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID; check machine_policy."},
-          "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "fixed (default) or flexible."},
+          "prompt": {"type": "string", "pattern": "\\S", "description": "Assignment."},
+          "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
+          "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "Default: fixed."},
           "repo": {"type": "string"},
           "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
           "create_dir": {"type": "boolean", "description": "Create cwd (1 level)."},
           "supervisor": {
             "type": "boolean",
-            "description": "true: attach Supervisor Agent."
+            "description": "Use a Supervisor Agent."
           },
           "done_when": {
             "type": "array",
             "minItems": 1,
             "maxItems": 6,
             "items": {"type": "string"},
-            "description": "1–6 checkable results. Put details in prompt."
+            "description": "Checkable results; details in prompt."
           },
           "tier": {"type": "string", "description": "machines_list preset."},
           "model": {
@@ -49,7 +50,7 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
             "type": "array",
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "maxItems": 32,
-            "description": "Main only: ≤32 todo_ IDs or #1–#8. No self."
+            "description": "Main only; no self."
           },
           "supersedes": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
@@ -60,7 +61,7 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "description": "Wait for todo_ IDs or #1–#8 to succeed."
           },
-          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify: test and report, no effects unless standing-authorized. effect: its effects after an accepted verify task."},
+          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify: test and report; effects need standing approval. effect: after accepted verification."},
           "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions it may take."},
           "resources": {
             "type": "array",
@@ -83,7 +84,7 @@ Plan and dispatch tasks in the owner's language. See .claude/skills/persona-work
             "type": "array",
             "maxItems": 8,
             "items": {"type": "integer", "minimum": 1},
-            "description": "Up to 8 owner files, numbered from 1 this turn."
+            "description": "Owner file numbers from this turn."
           }
         }
       }

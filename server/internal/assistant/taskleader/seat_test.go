@@ -2,6 +2,21 @@ package taskleader
 
 import "testing"
 
+func TestSeatChainWithTopic(t *testing.T) {
+	chain := []SeatChoice{{"slice", Follow}, {"topic", Follow}, {"root", ByAgent}}
+	if got := SeatChain(chain); got != "root" {
+		t.Fatalf("root seat: %q", got)
+	}
+	chain[1].Choice = ByAgent
+	if got := SeatChain(chain); got != "topic" {
+		t.Fatalf("topic seat: %q", got)
+	}
+	chain[0].Choice = ByMain
+	if got := SeatChain(chain); got != "" {
+		t.Fatalf("slice's Main choice lost to %q", got)
+	}
+}
+
 // The whole rule, cell by cell: the to-do's own choice, then the open request it is a part of.
 func TestEveryTodoHasOneSeatByTheNearestChoice(t *testing.T) {
 	t.Parallel()

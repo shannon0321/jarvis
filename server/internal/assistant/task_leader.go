@@ -667,13 +667,11 @@ func openTodoEscalation(t Todo) (*supervision.Escalation, string) { return t.Ope
 
 // openQuestions are the to-dos with an open question of their supervisor Agent: t, and t's parts.
 func (s *Service) openQuestions(ctx context.Context, t Todo) []Todo {
-	return s.openTodos(ctx, func(o *Todo) bool {
-		if o.ID != t.ID && requestIDOf(o) != t.ID {
-			return false
-		}
+	rows := s.openTodos(ctx, func(o *Todo) bool {
 		q, _ := o.OpenQuestion()
 		return q != nil
 	})
+	return slices.DeleteFunc(rows, func(o Todo) bool { return o.ID != t.ID && !slices.Contains(s.ancestorsOf(o), t.ID) })
 }
 
 // mainAdvancedTask ends the question open about t once the conversation it went to acted on t.
@@ -750,8 +748,12 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 		}
 		return lead, dest, true
 	}
-	if g.Kind == sigTodoReady && t.PartOf != "" && (t.Supervision == nil || !s.agentSupervised(t)) {
-		if root, found := s.todoNow(t.PartOf); found && root.DoneAt == nil {
+	if g.Kind == sigTodoReady && (t.Supervision == nil || !s.agentSupervised(t)) {
+		for _, id := range s.ancestorsOf(t) {
+			root, _ := s.todoNow(id)
+			if !s.leaderOpen(root) {
+				break
+			}
 			if lead, ok = todoSupervisorAgent(root); ok {
 				return lead, taskleader.ToMain, true
 			}

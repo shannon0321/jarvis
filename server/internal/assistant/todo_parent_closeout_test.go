@@ -349,6 +349,58 @@ func TestParentCloseoutContainerClosesItselfWithRollUp(t *testing.T) {
 	}
 }
 
+func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
+	s, _ := newTodoReadyService(t, &memStore{})
+	ctx := t.Context()
+	off := closeoutClock(s)
+	root := createRequestAndPiece(t, s, "conv1", "Demo release", "", "", nil)
+	group := createRequestAndPiece(t, s, "conv1", "Visual polish", "", root.ID, nil)
+	leaf := createRequestAndPiece(t, s, "conv1", "Contrast", "", group.ID, nil)
+	sibling := createRequestAndPiece(t, s, "conv1", "Guide", "", root.ID, nil)
+	draft := createRequestAndPiece(t, s, "conv1", "Example", "", sibling.ID, nil)
+	if _, err := s.editTodo(ctx, leaf.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+	setDelivery := func(state string) {
+		w := s.todos.Edit()
+		w.Item(leaf.ID).Delivery = &TodoDelivery{State: state}
+		w.Close()
+	}
+	setDelivery("merged")
+	*off = 2 * time.Minute
+	states := func() map[string]string {
+		var list []listedTodo
+		for _, item := range s.todosOf(ctx, "*") {
+			list = append(list, listedTodo{Todo: item})
+		}
+		return s.closeoutStates(ctx, list)
+	}
+	if got := states(); got[group.ID] != parentcloseout.StateHolding || got[root.ID] != "" {
+		t.Fatalf("a held topic and an unfinished topic: %v", got)
+	}
+	if _, err := s.editTodo(ctx, draft.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+	s.sweepParentCloseout(ctx)
+	if got := states(); got[group.ID] != parentcloseout.StateHolding || got[root.ID] != parentcloseout.StateHolding {
+		t.Fatalf("a held topic and a finished topic: %v", got)
+	}
+	if todoNow(s, group.ID).DoneAt != nil || todoNow(s, root.ID).DoneAt != nil {
+		t.Fatal("the merged slice closed a container ahead of live delivery")
+	}
+	setDelivery("live")
+	s.sweepParentCloseout(ctx)
+	g, r := todoNow(s, group.ID), todoNow(s, root.ID)
+	if g.DoneBy != db.DoneByAuto || r.DoneBy != db.DoneByAuto || g.DoneAt.After(*r.DoneAt) {
+		t.Fatalf("closeout order: group %v (%s), root %v (%s)", g.DoneAt, g.DoneBy, r.DoneAt, r.DoneBy)
+	}
+	s.accept.mu.Lock()
+	defer s.accept.mu.Unlock()
+	if s.accept.asks[group.ID] != nil || s.accept.asks[sibling.ID] != nil || s.accept.asks[root.ID] == nil {
+		t.Fatal("expected one owner conclusion for the root")
+	}
+}
+
 // P0-C1a: a supervisor Agent's row on the request is no work of the request's own (closeoutParentOf): with no ledger and
 // no working Agent besides it, the parent is still a container and closes by the hub's roll-up, with no wake.
 func TestParentCloseoutContainerWithASupervisorAgentRowStillClosesItself(t *testing.T) {

@@ -63,6 +63,25 @@ func boardLines(block string) []string {
 	return lines[2 : len(lines)-1] // the opening tag and the header sentence; the closing tag
 }
 
+func TestBoardShowsTheTopicOfAnActionableSlice(t *testing.T) {
+	b, _ := newBoardBook()
+	rows := []BoardRow{
+		{ID: "todo_leaf", Parent: "todo_topic", Actor: "main"},
+		{ID: "todo_other", Parent: "todo_root", Actor: "owner"},
+		{ID: "todo_topic", Parent: "todo_root", Actor: "supervisor", Hidden: true},
+		{ID: "todo_hidden", Parent: "todo_topic", Actor: "supervisor", Hidden: true},
+		{ID: "todo_root", Actor: "supervisor"},
+	}
+	block, _ := told(t, b, "main", rows, "", false)
+	var got []string
+	for _, l := range boardLines(block) {
+		got = append(got, strings.SplitN(l, " next=", 2)[0])
+	}
+	if want := []string{"todo_root", "  todo_other", "  todo_topic", "    todo_leaf"}; !slices.Equal(got, want) {
+		t.Fatalf("board order %q, want %q", got, want)
+	}
+}
+
 func TestTheBoardPutsMainsMovesFirstAndClipsEachLine(t *testing.T) {
 	t.Parallel()
 	b, _ := newBoardBook()

@@ -233,6 +233,41 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 	}
 }
 
+func TestSupervisorSeatInheritsAcrossTopics(t *testing.T) {
+	s, f, root, _ := seatRequest(t, todoTestDB(t))
+	group := createRequestAndPiece(t, s, "conv1", "Visual polish", "", root.ID, nil)
+	first := planWithTool(t, s, f, part(group.ID, "Layout", nil))
+	if out := pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "agent"}); !strings.Contains(out, "1 open to-do") {
+		t.Fatalf("choosing the root's supervisor omitted its grandchild: %s", out)
+	}
+	waitFor(t, "root supervisor assigned to its grandchild", func() bool { return s.agentSupervised(todoNow(s, first.ID)) })
+	lead, _ := supervisorAgentOf(s, root.ID)
+	second := planWithTool(t, s, f, part(group.ID, "Contrast", map[string]any{"supervisor": true}))
+	if s.seatOf(second) != root.ID || todoNow(s, group.ID).SupervisorChoice != "" {
+		t.Fatal("explicit supervisor spawned a duplicate inside the topic")
+	}
+	listAutoAgents(s, f)
+	if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, first.ID))); res.IsError || todoNow(s, first.ID).DoneAt == nil {
+		t.Fatalf("root supervisor could not independently close its grandchild: %s", resultText(res))
+	}
+	if todoNow(s, second.ID).DoneAt != nil {
+		t.Fatal("accepting a slice closed its sibling")
+	}
+	out := pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "main"})
+	if !strings.Contains(out, "Yours again") || !strings.Contains(out, second.ID) {
+		t.Fatalf("reclaiming supervision omitted the remaining grandchild: %s", out)
+	}
+	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "agent"})
+	attach(t, s, f, group.ID)
+	if got := s.seatOf(todoNow(s, second.ID)); got != group.ID {
+		t.Fatalf("topic seat: %q", got)
+	}
+	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": second.ID, "supervisor": "main"})
+	if got := s.seatOf(todoNow(s, second.ID)); got != "" {
+		t.Fatalf("slice's Main choice lost to %q", got)
+	}
+}
+
 // A question of the supervisor Agent holds the subtask it is about, and no other.
 func TestOneSubtasksQuestionHoldsNoOther(t *testing.T) {
 	s, f, root, parts := seatRequest(t, todoTestDB(t), "page", "tests")

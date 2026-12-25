@@ -112,9 +112,20 @@ func (s *Service) closeoutStates(ctx context.Context, list []listedTodo) map[str
 		}
 	}
 	out := map[string]string{}
-	for _, t := range list {
-		if v, _ := s.closeoutVerdict(ctx, t.Todo, pieces[t.ID]); v.State != "" {
-			out[t.ID] = v.State
+	for _, nested := range []bool{true, false} {
+		for _, t := range list {
+			parts := pieces[t.ID]
+			if (t.PartOf != "") != nested || len(parts) == 0 {
+				continue
+			}
+			for i := range parts {
+				if out[parts[i].ID] == parentcloseout.StateHolding {
+					parts[i].Done, parts[i].Held = true, true
+				}
+			}
+			if v, _ := s.closeoutVerdict(ctx, t.Todo, parts); v.State != "" {
+				out[t.ID] = v.State
+			}
 		}
 	}
 	return out
@@ -217,7 +228,11 @@ func (s *Service) closeContainer(ctx context.Context, parent Todo, children []To
 		}
 	}
 	text := parentcloseout.RollUp(s.lang(ctx), pieces)
-	same := func() bool { _, now := s.closeoutPieces(parent.ID); return parentcloseout.Unchanged(decided, now) }
+	card := s.requestRoot(parent) && !s.piecesCarded(children)
+	same := func() bool {
+		_, now := s.closeoutPieces(parent.ID)
+		return !parentcloseout.Holds(now) && parentcloseout.Unchanged(decided, now)
+	}
 	if done, err := s.autoDoneTodo(ctx, parent.ID, text, last, same); err != nil || !done {
 		if err != nil {
 			s.logf("parent_closeout: close %s: %v", parent.ID, err)
@@ -229,7 +244,7 @@ func (s *Service) closeContainer(ctx context.Context, parent Todo, children []To
 			s.logf("parent_closeout: feed for %s: %v", parent.ID, err)
 		}
 	}
-	s.completionUplink(ctx, parent.ID, !s.piecesCarded(children)) // the owner's card, unless every piece gave one
+	s.completionUplink(ctx, parent.ID, card)
 }
 
 // evaluateParentCloseoutForChild checks the part_of parent of childID, whose state or place just changed.
@@ -271,7 +286,13 @@ func (s *Service) sweepParentCloseout(ctx context.Context) {
 		}
 	}
 	todoRead.Close()
-	sort.Slice(parents, func(i, j int) bool { return parents[i].ID < parents[j].ID })
+	sort.Slice(parents, func(i, j int) bool {
+		a, b := parents[i], parents[j]
+		if (a.PartOf != "") != (b.PartOf != "") {
+			return a.PartOf != ""
+		}
+		return a.ID < b.ID
+	})
 	for _, p := range parents {
 		s.maybeEmitParentCloseout(ctx, p)
 	}

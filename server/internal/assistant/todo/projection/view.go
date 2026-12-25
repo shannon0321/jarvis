@@ -766,11 +766,10 @@ func (r *reading) holding() (placement, bool) {
 	if f.Closeout != closeoutHolding {
 		return placement{}, false
 	}
-	i := slices.IndexFunc(f.Steps, func(s Facts) bool { return s.DoneAt != nil && !cancelled(&s) && heldDelivery(&s) })
-	if i < 0 {
+	s := heldStep(f)
+	if s == nil {
 		return placement{}, false
 	}
-	s := &f.Steps[i]
 	p := r.at(assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonDelivering)
 	p.Line, p.Since, p.Gate = line(assistantwire.TodoLineKeyDelivering, "step", s.Title), utc(*s.DoneAt), deliveryGate(s)
 	p.Wait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindOutside, What: clip(s.Title, 80), Since: p.Since}
@@ -780,6 +779,21 @@ func (r *reading) holding() (placement, bool) {
 		p.Wait.What = prName(s.PRURL)
 	}
 	return p, true
+}
+
+func heldStep(f *Facts) *Facts {
+	for i := range f.Steps {
+		s := &f.Steps[i]
+		if s.DoneAt != nil && !cancelled(s) && heldDelivery(s) {
+			return s
+		}
+		if s.Closeout == closeoutHolding {
+			if leaf := heldStep(s); leaf != nil {
+				return leaf
+			}
+		}
+	}
+	return nil
 }
 
 // ---- row 12b: somebody looks again ----
@@ -863,16 +877,22 @@ func (r *reading) withSteps(own placement) placement {
 	if len(f.Steps) == 0 {
 		return own
 	}
-	own.Steps = &assistantwire.TodoStepCount{Total: len(f.Steps)}
+	own.Steps = &assistantwire.TodoStepCount{}
 	var steps []part
 	for i := range f.Steps {
 		s := &f.Steps[i]
+		total := max(1, len(s.Steps))
+		own.Steps.Total += total
 		if s.closed() {
-			own.Steps.Done++
+			own.Steps.Done += total
 		} else if !f.closed() {
 			sr := read(s, r.now)
 			view := sr.place()
 			switch {
+			case view.Steps != nil:
+				own.Steps.Done += view.Steps.Done
+				own.Steps.Running += view.Steps.Running
+				own.Steps.Queued += view.Steps.Queued
 			case view.Section == assistantwire.TodoListSectionWorking:
 				own.Steps.Running++
 			case view.Reason == assistantwire.TodoReasonQueued:
@@ -881,8 +901,8 @@ func (r *reading) withSteps(own placement) placement {
 			steps = append(steps, part{placement: view, step: s, last: sr.last})
 		}
 	}
-	if own.Steps.Done == own.Steps.Total && !f.closed() {
-		own.Steps.Closeout = f.Closeout // every step finished: closing or awaiting its closeout
+	if !f.closed() {
+		own.Steps.Closeout = f.Closeout
 	}
 	// The parts on the row: the one that leads it, then, on a row that lists asks, the others that are in Needs you or
 	// Can wait.

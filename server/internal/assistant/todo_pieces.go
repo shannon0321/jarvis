@@ -91,8 +91,10 @@ func (s *Service) pieceGraph(ctx context.Context) (map[string]*Todo, func(string
 	}
 	resolved := map[string]string{}
 	return book, func(id string, link pieces.Links) []string {
-		parent := book[link.PartOf]
-		gated := parent != nil && parent.RequireAcceptedAfter || deletedGates[link.PartOf]
+		path := append([]string{link.PartOf}, pieces.Ancestors(book, todoLinks, link.PartOf)...)
+		gated := slices.ContainsFunc(path, func(at string) bool {
+			return book[at] != nil && book[at].RequireAcceptedAfter || deletedGates[at]
+		})
 		after := reviewPlans[id].prerequisites(link.After, gated)
 		effective := make([]string, len(after))
 		for i, dep := range after {
@@ -175,15 +177,14 @@ func (s *Service) recheckPieces(ctx context.Context, id string, e db.TodoEdit) (
 		if enforced && (partOf != "" || cur.IsConcern()) {
 			return links, &pieceError{errRequestGateRoot}
 		}
-		if enforced && !cur.RequireAcceptedAfter {
-			// Enabling review can reactivate the saved prerequisites of each
-			// subtask. Validate those edges with the root's proposed links.
-			cur.RequireAcceptedAfter = true
+		if enforced && !cur.RequireAcceptedAfter || partOf != cur.PartOf {
+			// A link move or a newly enabled gate can reactivate saved prerequisites.
+			cur.PartOf, cur.RequireAcceptedAfter = partOf, enforced
 			if links.After != nil {
 				cur.After = *links.After
 			}
 			for child, t := range book {
-				if t.PartOf == id && t.DoneAt == nil {
+				if t.DoneAt == nil && slices.Contains(pieces.Ancestors(book, todoLinks, child), id) {
 					if _, err := checkPieceIn(book, child, pieceEdit{}, effectiveAfter); err != nil {
 						return links, err
 					}
@@ -202,7 +203,7 @@ func (s *Service) planPieces(ctx context.Context, tasks []PlanTask, slots []stri
 		return nil, []error{err}
 	}
 	if parent.title != "" {
-		book[parent.id] = &Todo{ID: parent.id, Title: parent.title}
+		book[parent.id] = &Todo{ID: parent.id, Title: parent.title, PartOf: parent.grandparent}
 		if existing := book[parent.first]; existing != nil {
 			subtask := *existing
 			subtask.PartOf = parent.id
@@ -296,8 +297,43 @@ func (s *Service) todoHasChildren(id string) bool {
 // taskParent is resolved before validation. A nonempty title means the
 // parent still needs to be created. first is the existing task to move into it.
 type taskParent struct {
-	id, title, first string
-	requestedTitle   string // a plan names a title even while its first task stays standalone
+	id, title, first   string
+	requestedTitle     string // a plan names a title even while its first task stays standalone
+	grandparent, group string
+}
+
+func (s *Service) resolveTaskGroup(ctx context.Context, self, rootID, group string) (taskParent, error) {
+	if !strings.HasPrefix(rootID, "todo_") {
+		return taskParent{}, errors.New("group requires part_of to name an open root todo_ ID; for a standalone group, put the title in part_of")
+	}
+	root, _ := s.todoNow(rootID)
+	if root.PartOf != "" {
+		return taskParent{}, fmt.Errorf("group requires an open root part_of; use %s", s.rootOf(root))
+	}
+	if !s.leaderOpen(root) || root.DoneBy == db.DoneBySuperseded || root.IsConcern() || isAskTodo(rootID) || isOutsideDecisionTodo(rootID) {
+		return taskParent{}, fmt.Errorf("group requires an open root part_of; %q is unavailable", rootID)
+	}
+	lead, _ := todoSupervisorAgent(root)
+	if root.Origin != self && !s.ownsTodo(ctx, self, root, false) && lead.SessionID != self && !(s.isMain(ctx, self) && s.canPlanUnder(ctx, self, root)) {
+		return taskParent{}, fmt.Errorf("part_of: %s is not a task this conversation opened or supervises", rootID)
+	}
+	group = oneLine(group)
+	read := s.todos.Read()
+	defer read.Close()
+	parent := taskParent{grandparent: rootID, group: group, id: read.OpenGroup(rootID, group, pureTaskContainer)}
+	if parent.id == "" {
+		parent.id, parent.title = "todo_"+randomHex(8), group
+	}
+	return parent, nil
+}
+
+func pureTaskContainer(t Todo) bool {
+	return !hasOwnWork(t) && t.PlanID == "" && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID)
+}
+
+func (s *Service) canPlanUnder(ctx context.Context, self string, t Todo) bool {
+	return t.Origin == self || s.isMain(ctx, self) && (t.Origin == "" || supervisesMembers(t) || s.agentSupervised(t)) ||
+		t.Supervision != nil && (t.Supervision.Supervisor == self || t.Supervision.Supervisor == s.settings(ctx).Main)
 }
 
 func (s *Service) resolveTaskParent(ctx context.Context, self, ref string, groupFollowUp bool) (taskParent, error) {
@@ -324,7 +360,7 @@ func (s *Service) resolveTaskParent(ctx context.Context, self, ref string, group
 	if !ok {
 		return taskParent{}, fmt.Errorf("part_of: no task %q (todo_list has task IDs)", ref)
 	}
-	if groupFollowUp && t.PartOf != "" {
+	if t.PartOf != "" && (len(s.ancestorsOf(t)) == pieces.MaxDepth || groupFollowUp && !s.todoHasChildren(t.ID) && !pureTaskContainer(t)) {
 		t, ok = s.todoNow(t.PartOf)
 		if !ok {
 			return taskParent{}, fmt.Errorf("part_of: the parent of %s is missing", ref)
@@ -333,11 +369,10 @@ func (s *Service) resolveTaskParent(ctx context.Context, self, ref string, group
 	if t.Cancelled() || t.DoneBy == db.DoneBySuperseded {
 		return taskParent{}, proto.RefuseWork(proto.WorkErrorTodoClosed, fmt.Errorf("part_of: %s was closed without completion; use a new parent title", t.ID))
 	}
-	if !(s.isMain(ctx, self) && (t.Origin == "" || supervisesMembers(t) || s.agentSupervised(t))) &&
-		t.Origin != self && (t.Supervision == nil || t.Supervision.Supervisor != self && t.Supervision.Supervisor != s.settings(ctx).Main) {
+	if !s.canPlanUnder(ctx, self, t) {
 		return taskParent{}, fmt.Errorf("part_of: %s is not a task this conversation opened or supervises", t.ID)
 	}
-	if groupFollowUp && !s.todoHasChildren(t.ID) && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && (t.PlanID != "" || t.Supervision != nil || todoHasAgents(t)) {
+	if groupFollowUp && t.PartOf == "" && !s.todoHasChildren(t.ID) && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && (t.PlanID != "" || t.Supervision != nil || todoHasAgents(t)) {
 		if t.RequireAcceptedAfter {
 			return taskParent{id: t.ID}, nil
 		}
@@ -406,7 +441,13 @@ func (s *Service) planParent(ctx context.Context, self string, tasks []PlanTask,
 			ref = ""
 		}
 	}
-	parent, err := s.resolveTaskParent(ctx, self, ref, partOf == nil || !partOf.Legacy)
+	var parent taskParent
+	var err error
+	if partOf != nil && partOf.Group != "" {
+		parent, err = s.resolveTaskGroup(ctx, self, ref, partOf.Group)
+	} else {
+		parent, err = s.resolveTaskParent(ctx, self, ref, partOf == nil || !partOf.Legacy)
+	}
 	if err != nil {
 		return taskParent{}, err
 	}
@@ -452,7 +493,9 @@ func (s *Service) createTaskParent(ctx context.Context, self, project string, pa
 	if first, ok := s.todoNow(parent.first); ok {
 		project = first.Project
 	}
-	if _, err := s.insertTodo(ctx, s.taskTodoRow(ctx, parent.id, parent.title, "", self, "", project)); err != nil {
+	row := s.taskTodoRow(ctx, parent.id, parent.title, "", self, "", project)
+	row.PartOf = parent.grandparent
+	if _, err := s.insertTodo(ctx, row); err != nil {
 		return err
 	}
 	if parent.first != "" {
@@ -498,6 +541,15 @@ func (s *Service) discardEmptyTaskParent(ctx context.Context, parent taskParent)
 }
 
 func (s *Service) reopenTaskParent(ctx context.Context, id string) error {
+	for _, at := range slices.Backward(pieces.Lineage(id, s.partOf)) {
+		if err := s.reopenTaskContainer(ctx, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) reopenTaskContainer(ctx context.Context, id string) error {
 	for {
 		parent, ok := s.todoNow(id)
 		if !ok {

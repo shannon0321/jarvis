@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"time"
 
@@ -160,7 +159,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 		s.closed(ctx, current, *row)
 	}
 	if e.PartOf != nil && row.PartOf != current.PartOf {
-		s.reseat(ctx, cmp.Or(row.PartOf, id), "")
+		s.reseat(ctx, s.rootOf(out), "")
 		if current.PartOf != "" {
 			s.evaluateParentCloseout(ctx, current.PartOf)
 		}

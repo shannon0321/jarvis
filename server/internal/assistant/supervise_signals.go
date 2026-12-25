@@ -942,7 +942,7 @@ func (s *Service) hasOpenParts(id string) bool {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
 	for _, t := range todoRead.Entries() {
-		if t.PartOf == id && t.ID != id && t.InPlay() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
+		if t.InPlay() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && todoRead.HasAncestor(t.ID, id) {
 			return true
 		}
 	}

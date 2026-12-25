@@ -43,8 +43,10 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		itemSchema["required"] = []any{"title", "prompt", "machine"}
 	}
 	var parent *planwire.Parent
-	if value, ok := top["part_of"].(string); ok {
-		parent = &planwire.Parent{Ref: strings.TrimSpace(value)}
+	ref, hasRef := top["part_of"].(string)
+	group, hasGroup := top["group"].(string)
+	if hasRef || hasGroup {
+		parent = &planwire.Parent{Ref: strings.TrimSpace(ref), Group: strings.TrimSpace(group)}
 	}
 	tasks := make([]planwire.Task, len(wire))
 	for i, raw := range wire {
