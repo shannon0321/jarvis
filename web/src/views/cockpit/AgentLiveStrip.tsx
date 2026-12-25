@@ -113,6 +113,7 @@ export function AgentLiveStrip({ agent }: { agent?: AgentRef }) {
     <div
       data-agent-live-strip
       data-flip="agent-live-strip"
+      data-sticky-unit=""
       className="sticky top-0 z-10 flex h-8 shrink-0 border-b border-line/70 bg-canvas [@media(pointer:coarse)]:h-11"
     >
       <button

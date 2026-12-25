@@ -19,7 +19,7 @@ const ICONS: Readonly<Partial<Record<MarkState, readonly [IconName, string]>>> =
 export function Mark({ state, inline, calm }: { state: MarkState; inline?: boolean; calm?: boolean }) {
   const [icon, tone] = ICONS[state] ?? [];
   return (
-    <span aria-hidden data-mark={state} data-inline={inline || undefined} className="ck-mark-cell">
+    <span aria-hidden data-mark={state} data-flip-mark="" data-inline={inline || undefined} className="ck-mark-cell">
       {state === "live" && !calm ? <Spinner size={inline ? 10 : 12} className="text-status-working" />
         : state === "unknown" ? <StateGlyph state="next" size={inline ? 11 : 13} />
           : icon ? <Icon name={icon} size={!inline ? 13 : icon === "clock" ? 11 : 12} className={tone} /> : <span className="ck-dot" data-s={state} />}

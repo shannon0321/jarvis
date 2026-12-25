@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { todoView } from "../test-support/todo-view";
+import { rowAlone } from "./mission";
+import type { SessionLookup, Todo, TodoAgent } from "./todos";
+import type { Machine, Session } from "./types";
+import { staticRunsLine, subtaskMembers } from "./unified-tree";
+
+const at = (minsAgo: number) => new Date(Date.now() - minsAgo * 60_000).toISOString();
+const agent = (id: string, patch: Partial<TodoAgent> = {}): TodoAgent =>
+  ({ machine_id: "box", session_id: id, linked_at: at(60), cwd: "/work/persona", ...patch }) as TodoAgent;
+const helper = (id: string, minsAgo: number, patch: Partial<TodoAgent> = {}): TodoAgent =>
+  agent(id, { source: "spawned", via: "box/work", linked_at: at(minsAgo), ...patch });
+const session = (id: string, patch: Partial<Session> = {}): Session =>
+  ({ machine_id: "box", session_id: id, title: id, cwd: "/work/persona", agent: "claude", model: "claude-sonnet-5-6", effort: "max", state: "working", status: "working", updated_at: at(1), ...patch }) as Session;
+
+const MACHINES: Machine[] = [
+  { id: "box", name: "dev-linux-01", online: true },
+  { id: "mac", name: "dev-mac-02", online: true },
+  { id: "off", name: "offline-box", online: false },
+];
+
+describe("unified-tree projection", () => {
+  it("groups recursive collaborating sub-agents into strict 3-tier order (running -> waiting -> done) with static metadata only", () => {
+    const todo: Todo = {
+      id: "t1", title: "Wait & terminal v2", origin: "main", created_at: at(120), updated_at: at(1),
+      view: todoView("agent_running"),
+      agents: [
+        agent("work"),
+        helper("probe-idle", 40, { title: "probe: self-wake order", agent: "agy", cwd: "/work/probe-lab" }),
+        helper("verify-run", 30, { title: "verify: codex telemetry", agent: "codex" }),
+        helper("deep-run", 20, { via: "box/verify-run", title: "deep: trace child", machine_id: "mac" }),
+        helper("old-done", 50, { title: "baseline: old diff", released_at: at(10) }),
+        helper("broken", 15, { start_error: "Launcher missing" }),
+      ],
+    } as Todo;
+
+    const sessions = new Map<string, Session>([
+      ["box/work", session("work", { activity: "Running go test ./..." })],
+      ["box/probe-idle", session("probe-idle", { agent: "agy", cwd: "/work/probe-lab", model: "Gemini Neon (XHigh)", effort: "xhigh", state: "idle", status: "idle" })],
+      ["box/verify-run", session("verify-run", { agent: "codex", model: "gpt-5.4", effort: "high", state: "working", status: "working", activity: "Calling a2a_send" })],
+      ["mac/deep-run", session("deep-run", { machine_id: "mac", state: "working", status: "working", activity: "Reading file" })],
+    ]);
+    const lookup: SessionLookup = (mid, sid) => sessions.get(`${mid}/${sid}`);
+    const task = rowAlone(todo, lookup, Date.now());
+    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup }, MACHINES);
+
+    expect(m.workers.map((w) => w.key)).toEqual(["box/work"]);
+    // Urgent (failed) pins before live within Running helpers
+    expect(m.runningHelpers.map((h) => [h.key, h.mark, h.nestedDepth])).toEqual([
+      ["box/broken", "failed", 0],
+      ["box/verify-run", "live", 0],
+      ["mac/deep-run", "live", 1],
+    ]);
+    expect(m.waitingHelpers.map((h) => [h.key, h.mark])).toEqual([["box/probe-idle", "agent"]]);
+    expect(m.doneHelpers.map((h) => [h.key, h.mark])).toEqual([["box/old-done", "done"]]);
+
+    // Static metadata never includes session.activity; remote machine includes computer name
+    expect(m.workers[0].staticMeta).not.toContain("go test");
+    expect(m.workers[0].staticMeta).toContain("persona");
+    expect(m.runningHelpers[1].staticMeta).not.toContain("a2a_send");
+    expect(m.runningHelpers[2].staticMeta).toContain("dev-mac-02");
+  });
+
+  it("preserves #45 lookup.gone: an Agent with no pushed hub row is classified as waiting/away, never running", () => {
+    const todo: Todo = {
+      id: "t2", title: "Release", origin: "main", created_at: at(60), updated_at: at(1),
+      view: todoView("agent_running"),
+      agents: [agent("work"), helper("gone-helper", 20), helper("off-helper", 10, { machine_id: "off" })],
+    } as Todo;
+    const lookup: SessionLookup = Object.assign(
+      (mid: string, sid: string) => (mid === "box" && sid === "work" ? session("work") : undefined),
+      { gone: (mid: string, sid: string) => mid === "box" && sid === "gone-helper" },
+    );
+    const task = rowAlone(todo, lookup, Date.now());
+    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup }, MACHINES);
+
+    expect(m.runningHelpers).toEqual([]);
+    expect(m.waitingHelpers.map((h) => [h.key, h.mark, h.gone, h.away])).toEqual([
+      ["box/gone-helper", "away", true, false],
+      ["off/off-helper", "away", false, true],
+    ]);
+  });
+
+  it("formats staticRunsLine cleanly with and without computer name", () => {
+    expect(staticRunsLine(["dev-linux-01", "persona", "Sonnet 5.6", "最高"], false)).toBe("persona · Sonnet 5.6 · 最高");
+    expect(staticRunsLine(["dev-mac-02", "persona", "Sonnet 5.6", "最高"], true)).toBe("dev-mac-02 · persona · Sonnet 5.6 · 最高");
+    expect(staticRunsLine(["dev-linux-01", "", "", ""], false)).toBe("dev-linux-01");
+  });
+});

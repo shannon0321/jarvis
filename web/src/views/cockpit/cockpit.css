@@ -77,6 +77,17 @@
 [data-leaving] { position: absolute; z-index: 1; pointer-events: none; }
 [data-leaving] * { animation: none !important; }
 
+/* ── Unified single-tree motion layer (Glide.tsx `tree` mode): opaque traveling plates, per-parent solid trunk lines and
+   head-answer wash. Everything moves by transform/opacity/clip-path on one DEPTH clock; nothing remains after settle(). ── */
+[data-glide-tree] { position: relative; isolation: isolate; }
+[data-plates] { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.ck-plate { position: absolute; top: 0; left: 0; overflow: hidden; border-radius: 10px; background: var(--card); pointer-events: none; }
+.ck-plate.ck-plate-closing { overflow: visible; border-radius: 0; background: none; }
+.ck-plate > .ck-plate-old { position: absolute; top: 0; right: 0; left: 0; width: 100%; background: none !important; pointer-events: none; }
+.ck-plate-closing > * { background: none !important; }
+.ck-trunk-line { position: absolute; top: 0; width: 1px; height: 100px; background: var(--line-strong); transform-origin: 0 0; pointer-events: none; }
+[data-head-lit] { position: absolute; inset: 0; border-radius: inherit; background: var(--lit); opacity: 0; pointer-events: none; }
+
 /* ── A question: the shared cards give up their own frame, the tray is the frame ── */
 .ck-need [data-card-frame] { margin: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
 .ck-need [data-card-frame] > :first-child { padding: 0; }

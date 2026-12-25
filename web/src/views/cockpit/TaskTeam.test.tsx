@@ -92,13 +92,18 @@ describe("the tree", () => {
     expect(tree()[0].slice(1)).toEqual(["waits", "Build box · w · Opus 5.6", ""]);
   });
 
-  it("has each under whoever brought it in, by its name alone, and under that what it runs on elsewhere or on another model, without live activity", async () => {
+  it("has each under whoever brought it in, in 3-tier order (running first, waiting collapsible, done collapsible), with static folder · model · effort", async () => {
     await open(task({ agents: [helper("tests", 30), agent("work"), helper("pictures", 50, { machine_id: "mac" }), helper("deep", 20, { via: "box/tests" })] }), [
       session("work", { title: "Export the bills" }), session("tests", { title: "协作 2 · Tests of the server", activity: "go test" }),
       session("pictures", { machine_id: "mac", title: "协作 1 · Every picture", state: "idle", status: "idle", model: "glm-4.6", cwd: "/w" }), session("deep", { title: "协作 3", cwd: "/v" })]);
-    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · GLM.4\.6$/i)],
-      ["2", "live", "Tests of the server", ""], ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v"]]);
-    expect(rows()[2].title.split("\n")).toEqual(["Tests of the server", "Build box · w · Opus 5.6", "/w"]);
+    // Running helpers (`tests`, `deep`) pin above Waiting helpers (`pictures`); all show static metadata only (never `go test`)
+    expect(tree()).toEqual([
+      ["1", "live", "Build box · w · Opus 5.6", ""],
+      ["2", "live", "Tests of the server", "w · Opus 5.6"],
+      ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v · Opus 5.6"],
+      ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · w · GLM.4\.6$/i)],
+    ]);
+    expect(rows()[1].title.split("\n")).toEqual(["Tests of the server", "Build box · w · Opus 5.6", "/w"]);
   });
 
   it("tells several that do the work apart by their names, each with its part and all it runs on", async () => {
@@ -109,11 +114,11 @@ describe("the tree", () => {
   it("folds those that are through with it, the last first, each with its time alone, and brings a helper in under nobody that left", async () => {
     await open(task({ agents: [agent("work"), helper("old", 90, { title: "First walk", released_at: at(40) }), helper("bare", 80, { released_at: at(20) }), helper("orphan", 60, { via: "box/old", title: "Still here" })] }),
       [session("work"), session("orphan", { title: "协作 3 · Still here", state: "idle", status: "idle" })]);
-    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["1", "agent", "Still here", ""]]);
+    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["2", "agent", "Still here", "w · Opus 5.6"]]);
     const fold = q("[data-team-ended]")!;
-    expect([fold.textContent, fold.getAttribute("aria-expanded"), tree("task-ended")]).toEqual([t("todos.workers_closed", { count: 2 }), "false", []]);
+    expect([fold.textContent, fold.getAttribute("aria-expanded"), tree("task-ended")]).toEqual([`${t("cockpit.collab_done")}·2`, "false", []]);
     await click(fold);
-    expect(rows("task-ended").map((el) => [text(el, "agent-name"), text(el, "agent-step"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), "", clock(at(20))], ["First walk", "", clock(at(40))]]);
+    expect(rows("task-ended").map((el) => [text(el, "agent-name"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), clock(at(20))], ["First walk", clock(at(40))]]);
   });
 
   it("says when it handed in, that it is out of reach, and why one did not start", async () => {
@@ -132,12 +137,12 @@ describe("the tree", () => {
     expect([tree()[0].slice(1), host.querySelectorAll("[data-spinner]").length]).toEqual([["live", "Build box · w · Opus 5.6", ""], 1]);
   });
 
-  it("has no line for a supervisor where nobody checks, and over a goal only who checks its parts until something is concluded", async () => {
+  it("puts Main at Root when no supervisor Agent is assigned, and over a goal shows who checks its parts", async () => {
     await open(task({ supervision: undefined, supervision_log: undefined }), [session("work")]);
-    expect([line(), tree()[0][0]]).toEqual([null, "0"]);
+    expect([line().dataset.supervisor, tree()[0][0]]).toEqual(["main", "1"]);
     const part = task({ id: "part", title: "Its part", part_of: "t", supervision_log: undefined });
     await open(task({ agents: [] }), [session("work")], [{ ...part, supervision: undefined } as Todo]);
-    expect(q("[data-task-team]")).toBeNull();
+    expect([line().dataset.supervisor, first()[2]]).toEqual(["main", t("todos.verdict_by_main")]);
     await open(task({ agents: [] }), [session("work")], [part]);
     expect([first()[1], first()[2]]).toEqual(["", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 })].join(" · ")]);
     // until something was concluded of the whole

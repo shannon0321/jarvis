@@ -16,7 +16,6 @@
   "palette_tasks": "任务",
   "anchor_dispatch": "派发",
   "subtask_path": "{parent} › {title}",
-  "subtasks_done": "{count} 项已完成",
   "prerequisite_ended": "前置已取消：{title} · 主对话在处理",
   "back_to_task": "返回 {title}",
   "arrange": "交给主对话安排",
@@ -74,7 +73,6 @@
   "role_collaborator_n": "协作 {number}",
   "turn_passed": "复核通过",
   "turn_sent_back": "已打回，等返工",
-  "subtasks_over": "{count} 项已结束",
   "team": "谁在做",
   "baton_rework": "第 {round} 轮返工",
   "baton_main_to_check": "等主对话验收",
@@ -93,5 +91,11 @@
   "inspector_open": "查看 Agent 实况",
   "inspector_bg_count": "{count} 后台",
   "inspector_subagent_count": "{count} 子代理",
-  "inspector_idle": "空闲"
+  "inspector_idle": "空闲",
+  "collab_waiting": "等待中协作",
+  "collab_done": "已完成协作",
+  "tree_actions": "树操作",
+  "tree_expand_all": "展开等待、已完成与全部协作",
+  "tree_collapse_all": "收起等待、已完成与全部协作",
+  "tree_no_running": "暂无运行中的子任务"
 }

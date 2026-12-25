@@ -26,9 +26,47 @@ export const DEPTH = spring(300, 34.7, 440);
 /** Something small that arrives: a hair of overshoot (`--spring-land`). */
 export const LAND = spring(260, 25.8, 480);
 
+/** Critically damped DEPTH spring (k=300, 440 ms) solved with an arbitrary starting velocity `s` of the way per second. */
+export const SPRING_K = 300;
+export const SPRING_W = Math.sqrt(SPRING_K);
+export const SPRING_END = 0.44;
+export const SPRING_STEP = 0.02;
+export const SPRING_TIMES = Array.from({ length: Math.round(SPRING_END / SPRING_STEP) + 1 }, (_, i) => i * SPRING_STEP);
+
+const springRaw = (t: number, s: number) => 1 - Math.exp(-SPRING_W * t) * (1 + (SPRING_W - s) * t);
+/** Share of the way completed after `t` seconds, begun with relative speed `s` (1/s). */
+export const springDone = (t: number, s = 0) => (t >= SPRING_END ? 1 : springRaw(t, s) / springRaw(SPRING_END, s));
+/** Derivative of `springDone` (1/s) at `t` seconds. */
+export const springSpeed = (t: number, s = 0) =>
+  t >= SPRING_END ? 0 : (Math.exp(-SPRING_W * t) * (s + SPRING_W * (SPRING_W - s) * t)) / springRaw(SPRING_END, s);
+
+/** One scalar on its way on the critically damped DEPTH spring, preserving its starting speed `v` (px/s). */
+export class Way {
+  readonly from: number;
+  readonly to: number;
+  readonly s: number;
+  constructor(from: number, to: number, v = 0) {
+    this.from = from;
+    this.to = to;
+    const d = to - from;
+    this.s = Math.abs(d) < 1 ? 0 : Math.max(-2 * SPRING_W, Math.min(SPRING_W, v / d));
+  }
+  at(t: number): number { return this.from + (this.to - this.from) * springDone(t, this.s); }
+  v(t: number): number { return (this.to - this.from) * springSpeed(t, this.s); }
+}
+
 export const TICK_MS = 220;
 export const COLLAPSE_MS = 460;
 export const ROLL_MS = 180;
+/** Finished work in the unified tree: tick (120 + 220 ms) + 360 ms to read before descending. */
+export const DONE_HOLD_MS = 700;
+/** Latest a batched completion leaves after the first one finished. */
+export const DONE_MAX_BATCH_MS = 1200;
+/** Longest a hovered or focused finished row stays before descending. */
+export const DONE_HOVER_MAX_MS = 2300;
+/** When a shut branch head rolls its count and lights its ground once. */
+export const HEAD_ANSWER_DELAY_MS = 220;
+export const HEAD_LIT_MS = 360;
 
 export function play(el: Element | null | undefined, frames: Keyframe[], options: KeyframeAnimationOptions): Animation | undefined {
   return el && exitsPlay() ? el.animate(frames, { easing: EASE, ...options }) : undefined;
@@ -59,13 +97,13 @@ export function playOut(el: HTMLElement, home: Element, frames: Keyframe[], opti
 }
 
 /** The value drawn a moment ago while `value` rolls over it, else undefined. */
-export function useRoll(value: number): number | undefined {
+export function useRoll(value: number, delay = 0): number | undefined {
   const [shown, setShown] = useState<{ value: number; from?: number }>({ value });
   if (shown.value !== value) setShown({ value, from: exitsPlay() ? shown.value : undefined });
   useLayoutEffect(() => {
     if (shown.from === undefined) return;
-    const timer = setTimeout(() => setShown((s) => s.value === shown.value ? { value: s.value } : s), ROLL_MS);
+    const timer = setTimeout(() => setShown((s) => s.value === shown.value ? { value: s.value } : s), delay + ROLL_MS);
     return () => clearTimeout(timer);
-  }, [shown]);
+  }, [shown, delay]);
   return shown.from;
 }

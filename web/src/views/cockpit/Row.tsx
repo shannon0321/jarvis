@@ -45,7 +45,7 @@ export function Row({ mark, lead, title, tip, more, end, branch, lit: held, onOp
     <div className="ck-row" data-held={branch ? held ? "lit" : "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
       <button type="button" data-rail-stop data-rail-task={task} data-agent-row={agent} aria-current={current || undefined} title={[title, more, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open">
         {mark}
-        <span className="ck-title">{lead}{title}{more && <span className="ck-more">{more}</span>}</span>
+        <span data-flip-title className="ck-title">{lead}{title}{more && <span className="ck-more">{more}</span>}</span>
         <span className={cx("ck-end", warn && "text-attention")}>{end}</span>
       </button>
       {onAsk && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={onAsk} className="ck-ask" />}

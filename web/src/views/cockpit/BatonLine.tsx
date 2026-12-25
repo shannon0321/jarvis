@@ -63,7 +63,7 @@ export function BatonLine({ row, why, baton: { has, works, checks, turns: under,
   };
   const done = timeMs(sup?.pending_since ?? sup?.progress?.at), who = holds ? [called, dots(...facts(holds))] : [has === "checks" && t("sidebar.main_chat")];
   return (
-    <button type="button" data-baton={has} data-agent-row={holds && agentKey(holds)} data-ask={has === "owner" && need ? "" : undefined} aria-label={dots(...who, words)} title={[...who, words].filter(Boolean).join("\n")} onClick={go} className="ck-holder">
+    <button type="button" data-baton={has} data-flip-sub="" data-agent-row={holds && agentKey(holds)} data-ask={has === "owner" && need ? "" : undefined} aria-label={dots(...who, words)} title={[...who, words].filter(Boolean).join("\n")} onClick={go} className="ck-holder">
       {works && <span data-side="works" data-slot={has === "works" || has === "nobody" ? "left" : "right"} title={has === "checks" ? dots(...own, dots(t("cockpit.turn_handed_in"), done > 0 && clock(done))) : undefined} className="ck-side">
         {has === "checks" && <Icon name="check" size={11} className="ck-tick" />}{session(works) ? <SessionMark s={session(works)!} size={14} decorative /> : <AgentMark agent={works.agent} size={14} decorative />}
       </span>}

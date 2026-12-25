@@ -16,7 +16,6 @@
   "palette_tasks": "Tasks",
   "anchor_dispatch": "Dispatched",
   "subtask_path": "{parent} › {title}",
-  "subtasks_done": "{count} done",
   "prerequisite_ended": "Prerequisite ended: {title} · Main chat is handling it",
   "back_to_task": "Back to {title}",
   "arrange": "Ask Main chat to arrange this",
@@ -74,7 +73,6 @@
   "role_collaborator_n": "Collaboration {number}",
   "turn_passed": "Checks passed",
   "turn_sent_back": "Sent back, waits for the next round",
-  "subtasks_over": "{count} over",
   "team": "Who is on it",
   "baton_rework": "Rework, round {round}",
   "baton_main_to_check": "Main chat is to check it",
@@ -93,5 +91,11 @@
   "inspector_open": "Open Agent live view",
   "inspector_bg_count": "{count} bg",
   "inspector_subagent_count": "{count} sub",
-  "inspector_idle": "Idle"
+  "inspector_idle": "Idle",
+  "collab_waiting": "Waiting collaborators",
+  "collab_done": "Completed collaborators",
+  "tree_actions": "Tree actions",
+  "tree_expand_all": "Expand waiting, completed and collaborators",
+  "tree_collapse_all": "Collapse waiting, completed and collaborators",
+  "tree_no_running": "No subtasks running"
 }

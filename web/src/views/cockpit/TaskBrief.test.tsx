@@ -115,7 +115,7 @@ describe("a task without parts", () => {
     const busy = [session("work", "working", { activity: "Running the tests" }), session("helper", "working", { activity: "Reading" })];
     await open([pair], busy);
     const before = people().map((el) => el.textContent);
-    expect(before).toEqual(["MacBook · w", "Title of helper"]);
+    expect(before).toEqual(["MacBook · w", "Title of helperw"]);
     for (const sid of ["helper", "work"]) {
       await click(q(`[data-agent-row="mac/${sid}"]`));
       expect([location.pathname, column().task]).toEqual([`/s/mac/${sid}`, null]);
@@ -152,10 +152,11 @@ describe("a task without parts", () => {
     expect(q("[data-verdict-meta]")!.textContent).toBe([t("todos.verdict_asked", { time: clock(at) }), t("todos.verdict_questions", { count: 2 })].join(" · "));
     await click(checks());
     expect(getCockpit()).toMatchObject({ openNeed: expect.stringContaining("one"), summoned: true, trayFolded: false });
+    // without a dedicated supervisor Agent, Main sits at Root and shows the question once
     await open([task("t", { agents: [link("work")] })], needs, [question("three", "work")]);
-    expect([mark(heading()), ends(), checks()]).toEqual(["needs", stateName("needs_you"), null]);
-    expect(host.textContent).not.toContain("Question three?");
-    await click(q("[data-task-end] [data-ask]"));
+    expect([mark(heading()), ends(), checks()!.dataset.supervisor]).toEqual(["needs", undefined, "main"]);
+    expect(q("[data-verdict-line]")!.textContent).toBe(t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Question three?" }));
+    await click(checks());
     expect(getCockpit().openNeed).toContain("three");
     expect(q("[data-need], [data-card-frame]")).toBeNull();
   });
@@ -220,15 +221,21 @@ describe("a goal", () => {
     expect([[...host.querySelectorAll<HTMLElement>("[data-task-heading] [data-part]")].map((dot) => dot.dataset.part), q("[data-task-parts-line]")!.textContent]).toEqual([["done", "live", "needs", "rest", "rest"],
       [t("cockpit.parts_done", { count: 1 }), t("cockpit.parts_at", { count: 1 }), t("cockpit.parts_needs", { count: 1 }), t("cockpit.parts_waiting", { count: 2 })].join(" · ")]);
     expect(parts()).toEqual(["asks", "busy", "next", "still"]);
-    // what asks or is under way stands on a ground of its own, what waits on the page
-    expect(["asks", "busy", "next", "still"].map((id) => row(id)!.closest(".ck-ground") !== null)).toEqual([true, true, false, false]);
+    // what asks or is under way stands on the unified running ground, what waits stands under the collapsible waiting branch
+    expect(["asks", "busy", "next", "still"].map((id) => row(id)!.closest('[data-zone="run"]') !== null)).toEqual([true, true, false, false]);
+    const waitHead = q<HTMLButtonElement>('[data-branch-head="wait"]')!;
+    expect([waitHead.getAttribute("aria-expanded"), waitHead.textContent]).toEqual(["true", `${stateName("waiting")}·2`]);
+    await click(waitHead);
+    expect([waitHead.getAttribute("aria-expanded"), row("next"), row("still")]).toEqual(["false", null, null]);
+    await click(waitHead);
+    expect([waitHead.getAttribute("aria-expanded"), row("next") !== null]).toEqual(["true", true]);
     expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["w", "Title of work"]);
     expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "waits", "waits"]);
     expect([end("busy"), row("still")!.parentElement!.querySelector(".ck-words")!.textContent]).toEqual(["", `w · ${shortDuration(44 * 60_000)}`]);
     // neither the goal's mark nor a part's turns: whoever is at it does
     expect(turning()).toEqual(["mac/work"]);
     const over = q<HTMLButtonElement>("[data-rail-more=over]")!;
-    expect([over.textContent, over.getAttribute("aria-expanded"), row("past")]).toEqual([t("cockpit.subtasks_done", { count: 1 }), "false", null]);
+    expect([over.textContent, over.getAttribute("aria-expanded"), row("past")]).toEqual([`${t("cockpit.finished")}·1`, "false", null]);
     await click(over);
     expect(over.compareDocumentPosition(row("past")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([mark(row("past")), end("past")]).toEqual(["done", expect.stringMatching(/^\d\d:\d\d$/)]);
@@ -303,12 +310,44 @@ describe("a goal", () => {
     expect(standalone.textContent).not.toContain("read_file");
   });
 
-  it("a part's row opens the part, and the line under it goes to its Agent", async () => {
+  it("a part's row opens the part, and the line under it goes to its Agent (with zero duplicate right supervisor icon)", async () => {
     await open([goal, busy], sessions);
-    await click(q(".ck-holder"));
+    expect(host.querySelector('[data-side="checks"]')).toBeNull();
+    await click(q("[data-baton]"));
     expect([location.pathname, column().task]).toEqual(["/s/mac/work", null]);
     await click(row("busy"));
     expect(column().task).toEqual({ id: "busy", title: "Task busy" });
+  });
+
+  it("shows recursive collaborating sub-agents in P1 goals with 3-tier order and collapsible waiting/done branches", async () => {
+    const withCollabs = task("collab-part", {
+      part_of: "p",
+      agents: [
+        link("work"),
+        link("live-h", { source: "spawned", via: "mac/work", title: "verify: telemetry", linked_at: ago(20) }),
+        link("wait-h", { source: "spawned", via: "mac/work", title: "probe: self-wake", linked_at: ago(30) }),
+        link("done-h", { source: "spawned", via: "mac/work", title: "old: baseline", linked_at: ago(40), released_at: ago(5) }),
+      ],
+    });
+    const collabSessions = [
+      session("work", "working", { cwd: "/code/persona", model: "claude-sonnet-5-6", effort: "max", activity: "Calling bash" }),
+      session("live-h", "working", { title: "verify: telemetry", cwd: "/code/persona", model: "gpt-5.4", effort: "high", activity: "Reading file" }),
+      session("wait-h", "idle", { title: "probe: self-wake", cwd: "/code/probe", model: "Gemini Neon (XHigh)", effort: "xhigh" }),
+      session("lead", "idle"),
+    ];
+    await open([goal, withCollabs], collabSessions);
+    // Running collab is visible straight out on top with static folder·model·effort (never session.activity)
+    const liveRow = q<HTMLElement>('[data-agent-row="mac/live-h"]')!;
+    expect(liveRow).not.toBeNull();
+    expect(liveRow.textContent).toContain("verify: telemetry");
+    expect(liveRow.textContent).not.toContain("Reading file");
+    // Waiting & Done collabs start collapsed inside P1 goal and expand inline on click
+    expect(q('[data-agent-row="mac/wait-h"]')).toBeNull();
+    expect(q('[data-agent-row="mac/done-h"]')).toBeNull();
+    await click(q('[data-toggle-collab="cwait:collab-part"]'));
+    expect(q('[data-agent-row="mac/wait-h"]')!.textContent).toContain("probe: self-wake");
+    await click(q('[data-toggle-collab="cdone:collab-part"]'));
+    expect(q('[data-agent-row="mac/done-h"]')!.textContent).toContain("old: baseline");
   });
 
   it("an Agent that goes on after its part was closed stands among those at work, whenever that is known", async () => {
@@ -355,13 +394,13 @@ describe("a goal", () => {
     await open([supervisorIsTheAgent, page, busy, kept], sessions);
     expect(checks()!.dataset.supervisor).toBe("mac/lead");
     expect(line()).toEqual(["verified", t("todos.verdict_line", { word: t("todos.verdict_checked"), says: "Page" }),
-      [t("todos.verdict_by_agent"), clock(page.supervision!.reviews![0].at), t("todos.verdict_parts", { count: 2 })].join(" · ")]);
+      [t("todos.verdict_by_agent"), t("todos.verdict_parts", { count: 2 }), clock(page.supervision!.reviews![0].at)].join(" · ")]);
     // without a supervisor Agent Main checks what is not an Agent's
     await open([goal, page, kept], sessions);
-    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["main", [t("todos.verdict_by_main"), clock(page.supervision!.reviews![0].at), t("todos.verdict_parts", { count: 1 })].join(" · ")]);
-    // and a goal that nobody checks a part of, and none was concluded of, has no line
+    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["main", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 }), clock(page.supervision!.reviews![0].at)].join(" · ")]);
+    // and a goal without a dedicated supervisor Agent still puts Main at Root of the unified tree
     await open([goal, next], sessions);
-    expect(checks()).toBeNull();
+    expect(checks()!.dataset.supervisor).toBe("main");
   });
 });
 

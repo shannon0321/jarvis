@@ -1,0 +1,656 @@
+/* Unified single tree (UnifiedTree.tsx / TreeRows.tsx): one Root (Supervisor Agent or Main Conversation), one continuous
+   solid trunk across four narrow-rail axes (x0 = 16 px -> x1 = 36 px -> x2 = 52 px -> x3 = 68 px; depth >= 4 clamped at
+   x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting collapsible below, completed
+   (green check) collapsible at the very bottom.
+   At rest each row draws its own trunk segment in CSS; while moving, [data-moving] hides every vertical segment and
+   Glide's per-parent 1 px solid .ck-trunk-line takes over with zero gap and zero doubled line. */
+
+.ut-tree {
+  --ut-x0: 15.5px;
+  --ut-x1: 35.5px;
+  --ut-x2: 51.5px;
+  position: relative;
+  isolation: isolate;
+}
+
+/* Running ground: covers Root + Running rows at rest; while moving Glide animates clip-path: inset(... round 14px).
+   When Waiting or Completed sits below, a 4 px bottom margin + unbroken x0 connector gives clean breathing room while
+   keeping every branch head's elbow at the exact same 10.5 px offset (zero 4 px overshoot when Waiting vanishes). */
+.ut-run-wrap {
+  position: relative;
+  overflow: visible;
+}
+
+.ut-run-wrap[data-has-below] {
+  margin-bottom: 4px;
+}
+
+.ut-run-wrap[data-has-below]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: var(--ut-x0);
+  height: 4px;
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+.ut-ground {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 14px;
+  background: var(--rail-tint);
+  pointer-events: none;
+}
+
+/* Every tree unit sits above the ground so opaque plates (z:3) glide cleanly over rows (z:1) and trunks (z:2). */
+.ut-u {
+  position: relative;
+  z-index: 1;
+}
+
+/* Vertical solid trunk segment for depth-1 (x0), depth-2 (x1), and depth-3 (x2).
+   Truncated cleanly at 10.5 px on [data-last] and hidden on ALL units while [data-moving] is active. */
+.ut-u[data-up]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--ut-at, var(--ut-x0));
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+/* Compact 6 px curved turn-off from y+10 to y+16 so it never doubles over the vertical trunk above y+10. */
+.ut-u[data-up]::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: var(--ut-at, var(--ut-x0));
+  width: 11px;
+  height: 6px;
+  border: 0 solid var(--line-strong);
+  border-left-width: 1px;
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+
+.ut-u[data-last]::before {
+  bottom: auto;
+  height: 10.5px;
+}
+
+.ut-u[data-d="2"] {
+  --ut-at: var(--ut-x1);
+}
+
+.ut-u[data-d="3"] {
+  --ut-at: var(--ut-x2);
+}
+
+.ut-u[data-d="3"]::after {
+  width: 10px;
+}
+
+/* Ancestor continuation rail at rest when nested collaborators sit beside an ongoing x0 or x1 parent trunk. */
+.ut-ancestor-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+/* Root stem from bottom of root socket (34 px) down to the first child. */
+.ut-root-stem {
+  position: absolute;
+  top: 34px;
+  bottom: 0;
+  left: var(--ut-x0);
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+/* Branch head stem from bottom of head mark (26 px) down to the first expanded child. */
+.ut-head-stem {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  left: var(--ut-stem-x, var(--ut-x1));
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+/* Worker stem down from a running or waiting subtask into its collaborating sub-agents (x2 = 51.5 px). */
+.ut-worker-stem {
+  position: absolute;
+  top: var(--ut-worker-stem-top, 50px);
+  bottom: 0;
+  left: var(--ut-x2);
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+.ut-child-row > .ut-worker-stem {
+  top: 40px;
+}
+
+/* Expanded branch sheets bridge outer trunks at rest. */
+.ut-sheet {
+  position: relative;
+  z-index: 1;
+}
+
+.ut-sheet[data-has-next]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: var(--ut-x0);
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+/* While Glide animates a transaction, per-row vertical trunks hide so one continuous line per parent owns the spine. */
+[data-moving] .ut-u::before,
+[data-moving] .ut-run-wrap[data-has-below]::after,
+[data-moving] .ut-root-stem,
+[data-moving] .ut-head-stem,
+[data-moving] .ut-worker-stem,
+[data-moving] .ut-ancestor-rail,
+[data-moving] .ut-sheet::before {
+  visibility: hidden;
+}
+
+/* Traveling opaque plates never carry static vertical trunks or branch turn-offs (closing sheets keep turn-offs). */
+.ck-plate .ut-u::before,
+.ck-plate:not(.ck-plate-closing) .ut-u::after,
+.ck-plate .ut-root-stem,
+.ck-plate .ut-head-stem,
+.ck-plate .ut-worker-stem,
+.ck-plate .ut-ancestor-rail,
+.ck-plate .ut-sheet::before {
+  display: none;
+}
+
+/* Internal hairline dividers between running rows inside the ground, clear of the left trunk gutter. */
+.ut-divider {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  left: 34px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+/* Restrained single --lit flash for supervision verdict changes (480 ms opacity only, zero layout). */
+@keyframes ut-lit-once {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.ut-lit-wash {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background: var(--lit);
+  pointer-events: none;
+  animation: ut-lit-once 480ms var(--ease-out-strong) both;
+}
+
+/* ── Root Node (Supervisor Agent or Main Conversation) ──────────────────────── */
+.ut-root-wrap {
+  position: relative;
+}
+
+.ut-root-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px 8px 4px;
+  border-radius: 14px 14px 8px 8px;
+  text-align: start;
+  transition: background-color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-root-row[data-has-menu] {
+  padding-inline-end: 34px;
+}
+
+.ut-root-row:hover {
+  background: var(--hover);
+}
+
+.ut-root-row[aria-current="true"] {
+  background: var(--side-on);
+  box-shadow: var(--side-on-edge);
+}
+
+.ut-root-row:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.ut-socket {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink-2);
+}
+
+.ut-root-menu {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  z-index: 3;
+}
+
+.ut-more-btn {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--ink-3);
+  opacity: 0.55;
+  transition: opacity var(--dur-touch) var(--ease-out-strong), background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-root-wrap:hover .ut-more-btn,
+.ut-more-btn:focus-visible,
+.ut-more-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.ut-more-btn:hover {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+/* ── Subtask Row (Running Axis 1 = 36 px / Waiting & Done Axis 2 = 52 px) ──── */
+.ut-part-row {
+  position: relative;
+  padding-inline-start: 28px;
+}
+
+.ut-child-row {
+  position: relative;
+  padding-inline-start: 44px;
+}
+
+.ut-task-btn {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 10px 4px 0;
+  border-radius: 8px;
+  text-align: start;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink);
+  transition: background-color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-task-btn[data-solo] {
+  padding-block: 6px;
+}
+
+.ut-task-btn[data-faint] {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.ut-task-btn[data-waiting] {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ut-task-btn:hover {
+  background: var(--hover);
+}
+
+.ut-task-btn[data-current] {
+  background: var(--side-on);
+  box-shadow: var(--side-on-edge);
+}
+
+.ut-task-btn[data-lit] {
+  background: var(--lit);
+}
+
+.ut-task-btn:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.ut-task-ask {
+  position: absolute;
+  top: 2px;
+  left: 22px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+.ut-child-row .ut-task-ask {
+  left: 38px;
+}
+
+.ut-task-ask:hover {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+
+/* Primary worker / wait-reason branch line directly beneath a subtask (Axis 2: logo centered at x2 = 52 px).
+   No duplicate right-side supervisor icon: full remaining width belongs to static `folder · model · effort`. */
+.ut-sub-wrap {
+  position: relative;
+  padding-bottom: 5px;
+}
+
+.ut-sub-elbow {
+  position: absolute;
+  top: -3px;
+  left: 7.5px;
+  width: 10px;
+  height: 15px;
+  border: 0 solid var(--line-strong);
+  border-left-width: 1px;
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
+}
+
+.ut-sub-elbow[data-live] {
+  border-color: color-mix(in srgb, var(--status-working) 58%, var(--line-strong));
+}
+
+.ut-worker-btn {
+  position: relative;
+  inset: auto;
+  display: flex;
+  width: calc(100% - 17px);
+  min-width: 0;
+  height: auto;
+  margin-inline-start: 17px;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px 2px 3px;
+  border-radius: 7px;
+  container-type: normal;
+  text-align: start;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-3);
+  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-worker-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ut-worker-btn[aria-current="true"] {
+  background: var(--side-on);
+  color: var(--ink);
+  box-shadow: var(--side-on-edge);
+}
+
+.ut-worker-btn:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.ut-worker-logo {
+  display: inline-flex;
+  width: 14px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.ut-wait-line {
+  display: block;
+  margin-inline: 19px 10px;
+  padding-block: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ink-3);
+}
+
+/* ── Branch Heads (Waiting / Completed / Collab Fold Heads) ─────────────────── */
+.ut-branch-head {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 28px;
+  border-radius: 8px;
+  text-align: start;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-branch-head:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ut-branch-head[data-tone="done"] {
+  color: var(--ink-3);
+}
+
+.ut-branch-head[data-tone="done"]:hover {
+  color: var(--ink);
+}
+
+.ut-branch-head:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* Collab branch fold head (Axis 3 = 68 px in goal, Axis 2 = 52 px in single task) */
+.ut-collab-head {
+  position: relative;
+  display: flex;
+  width: calc(100% - 62px);
+  min-width: 0;
+  height: 28px;
+  margin-inline-start: 62px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 4px;
+  border-radius: 7px;
+  text-align: start;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-u[data-d="1"] > .ut-collab-head {
+  width: calc(100% - 28px);
+  margin-inline-start: 28px;
+}
+
+.ut-u[data-d="2"] > .ut-collab-head {
+  width: calc(100% - 46px);
+  margin-inline-start: 46px;
+}
+
+.ut-collab-head:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ut-collab-head:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* ── Collaborating Sub-Agent Row (Axis 3 = 68 px; Depth >= 4 clamped with ↳) ─ */
+.ut-collab-btn {
+  position: relative;
+  display: flex;
+  width: calc(100% - 62px);
+  min-width: 0;
+  margin-inline-start: 62px;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 8px;
+  text-align: start;
+  transition: background-color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-u[data-d="1"] > .ut-collab-btn {
+  width: calc(100% - 28px);
+  margin-inline-start: 28px;
+}
+
+.ut-u[data-d="2"] > .ut-collab-btn {
+  width: calc(100% - 46px);
+  margin-inline-start: 46px;
+}
+
+.ut-collab-btn:hover {
+  background: var(--hover);
+}
+
+.ut-collab-btn[aria-current="true"] {
+  background: var(--side-on);
+  box-shadow: var(--side-on-edge);
+}
+
+.ut-collab-btn:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.ut-collab-icons {
+  display: inline-flex;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ── Single-task Primary Worker Row (Axis 1 = 36 px) ────────────────────────── */
+.ut-member-btn {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px 6px 28px;
+  border-radius: 9px;
+  text-align: start;
+  transition: background-color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-member-btn:hover {
+  background: var(--hover);
+}
+
+.ut-member-btn[aria-current="true"] {
+  background: var(--side-on);
+  box-shadow: var(--side-on-edge);
+}
+
+.ut-member-btn:focus-visible {
+  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* Tree chevrons match DEPTH (440 ms --spring-settle) per physics spec section 3. */
+.ut-tree .i-chevron {
+  transition-duration: var(--dur-settle);
+  transition-timing-function: var(--spring-settle);
+}
+
+.ut-empty-running {
+  position: relative;
+  padding: 7px 12px 9px 36px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Compact inner Row padding for released AgentRow in a goal */
+.ut-tree .ut-part-row .ck-open {
+  padding-inline: 0 10px;
+}
+
+/* Touch targets >= 44 px on coarse pointers */
+@media (hover: none), (pointer: coarse) {
+  .ut-root-row,
+  .ut-branch-head,
+  .ut-task-btn,
+  .ut-member-btn,
+  .ut-collab-btn,
+  .ut-collab-head {
+    min-height: 44px;
+  }
+  .ut-u[data-up]::after {
+    top: 16px;
+  }
+  .ut-u[data-last]::before {
+    height: 16.5px;
+  }
+  .ut-worker-stem {
+    top: 66px;
+  }
+  .ut-child-row > .ut-worker-stem {
+    top: 58px;
+  }
+  .ut-sub-elbow {
+    top: -8px;
+    height: 26px;
+  }
+  .ut-worker-btn {
+    min-height: 36px;
+    padding-block: 6px;
+    pointer-events: auto;
+  }
+  .ut-task-ask {
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ut-root-row,
+  .ut-branch-head,
+  .ut-task-btn,
+  .ut-worker-btn,
+  .ut-member-btn,
+  .ut-collab-btn,
+  .ut-collab-head,
+  .ut-more-btn,
+  .ut-tree .i-chevron {
+    transition-duration: 1ms;
+  }
+  .ut-lit-wash {
+    animation-duration: 1ms;
+  }
+}
