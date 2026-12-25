@@ -3,11 +3,11 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,17 +16,25 @@ type archiveFailStore struct {
 	failRead, failWrite bool
 }
 
-func (s *archiveFailStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == agentArchivesKey && s.failRead {
-		return false, errors.New("archive read failed")
+func (s *archiveFailStore) SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error) {
+	if s.failRead {
+		return nil, errors.New("archive read failed")
 	}
-	return s.fleetMem.Setting(ctx, key, out)
+	return s.fleetMem.SessionArchives(ctx, machine)
 }
-func (s *archiveFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == agentArchivesKey && s.failWrite {
+
+func (s *archiveFailStore) SessionArchive(ctx context.Context, machine, session string) (db.SessionArchive, bool, error) {
+	if s.failRead {
+		return db.SessionArchive{}, false, errors.New("archive read failed")
+	}
+	return s.fleetMem.SessionArchive(ctx, machine, session)
+}
+
+func (s *archiveFailStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+	if s.failWrite {
 		return errors.New("archive write failed")
 	}
-	return s.fleetMem.PutSetting(ctx, key, value)
+	return s.fleetMem.PutSessionArchives(ctx, rows, wish)
 }
 
 func TestAgentSessionArchiveStorageFailure(t *testing.T) {
@@ -53,7 +61,7 @@ func TestAgentSessionArchiveStorageFailure(t *testing.T) {
 	if w := archiveRequest(h, mid, "codex-session", roleFull, false); w.Code != 500 {
 		t.Fatalf("failed restore: %d", w.Code)
 	}
-	if !h.agentArchives.records[runtimeListID(mid, "codex-session")].Archived {
+	if !(*h.agentArchives.snapshot(mid))[runtimeListID(mid, "codex-session")].Archived {
 		t.Fatal("failed restore committed in memory")
 	}
 	// A failed automatic restore must be retried even after the source goes idle.
@@ -84,18 +92,20 @@ func (s *archiveDeadlineStore) check(ctx context.Context) error {
 	}
 	return context.DeadlineExceeded
 }
-func (s *archiveDeadlineStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == agentArchivesKey && s.read {
-		return false, s.check(ctx)
+func (s *archiveDeadlineStore) SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error) {
+	if s.read {
+		return nil, s.check(ctx)
 	}
-	return s.fleetMem.Setting(ctx, key, out)
+	return s.fleetMem.SessionArchives(ctx, machine)
 }
-func (s *archiveDeadlineStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == agentArchivesKey && !s.read {
+
+func (s *archiveDeadlineStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+	if !s.read {
 		return s.check(ctx)
 	}
-	return s.fleetMem.PutSetting(ctx, key, value)
+	return s.fleetMem.PutSessionArchives(ctx, rows, wish)
 }
+
 func TestAgentSessionArchiveHTTPStorageDeadline(t *testing.T) {
 	for _, read := range []bool{true, false} {
 		ft, _ := archiveTestService(t)
@@ -119,7 +129,7 @@ func TestAgentSessionArchiveHTTPStorageDeadline(t *testing.T) {
 func TestAgentSessionArchiveStoreBecomesReady(t *testing.T) {
 	ft, rows := archiveTestService(t)
 	key := runtimeListID("mac", rows[0].SessionID)
-	persisted := map[string]agentArchive{key: {Session: agentguard.ArchiveSnapshot(rows[0]), Archived: true, ChangedAt: time.Now().UTC()}}
+	persisted := map[string]agentArchive{key: {Session: archiveSummary(rows[0]), Archived: true, ChangedAt: time.Now().UTC()}}
 	if err := ft.st.PutSetting(t.Context(), agentArchivesKey, persisted); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +142,7 @@ func TestAgentSessionArchiveStoreBecomesReady(t *testing.T) {
 	if w.Code != 500 {
 		t.Fatalf("unready store reported an empty success: %d %s", w.Code, w.Body)
 	}
-	if ft.s.agentArchives.loaded || ft.s.agentArchives.snapshot.Load() != nil {
+	if ft.s.agentArchives.snapshot("mac") != nil {
 		t.Fatal("unready store cached an empty archive")
 	}
 	ft.s.store = func() Store { return ft.st }

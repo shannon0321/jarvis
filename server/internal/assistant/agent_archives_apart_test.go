@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"net/http"
 	"reflect"
 	"sort"
@@ -55,7 +54,7 @@ func apartService(t *testing.T) (*fleetTest, []proto.Session) {
 	}
 	records := map[string]agentArchive{}
 	put := func(s proto.Session, archived bool) {
-		records[runtimeListID("mac", s.SessionID)] = agentArchive{Session: agentguard.ArchiveSnapshot(s), Archived: archived, ChangedAt: at.Add(time.Hour)}
+		records[runtimeListID("mac", s.SessionID)] = agentArchive{Session: archiveSummary(s), Archived: archived, ChangedAt: at.Add(time.Hour)}
 	}
 	put(rows[1], true)
 	put(rows[2], false)
@@ -76,7 +75,7 @@ func wholeBefore(t *testing.T, s *Service, machine string) []proto.Session {
 	t.Helper()
 	mark := s.archiveMark()
 	var records map[string]agentArchive
-	if _, err := s.archiveStore().Setting(context.Background(), agentArchivesKey, &records); err != nil {
+	if _, err := s.store().Setting(context.Background(), agentArchivesKey, &records); err != nil {
 		t.Fatal(err)
 	}
 	list := overlayBefore(machine, s.decoratedUnarchived(machine), records, nil, mark)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -91,11 +90,10 @@ func (svc *Service) archiveAndCloseAgentSession(ctx context.Context, mid, sid st
 }
 
 func (svc *Service) archiveCloseRequested(machine, sid string) bool {
-	if records := svc.agentArchives.snapshot.Load(); records != nil {
-		rec := (*records)[runtimeListID(machine, sid)]
-		return rec.Archived && !rec.ClosedAt.IsZero()
-	}
-	return false
+	ctx, cancel := context.WithTimeout(context.Background(), agentArchiveTimeout)
+	defer cancel()
+	rec, ok, _ := svc.readAgentArchive(ctx, machine, sid)
+	return ok && rec.Archived && !rec.ClosedAt.IsZero()
 }
 
 func (svc *Service) releaseFinishedArchiveLinks(ctx context.Context, row proto.Session) {
@@ -170,23 +168,23 @@ func (svc *Service) noteAgentArchiveClosed(ctx context.Context, s proto.Session,
 		return 0, err
 	}
 	defer b.unlock()
-	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
-		return 0, err
-	}
 	sid := archiveSessionOf(s) // where noteAgentArchiveAt kept it
 	key := runtimeListID(s.MachineID, sid)
-	rec, ok := b.records[key]
+	rec, ok, err := svc.readAgentArchive(ctx, s.MachineID, sid)
+	if err != nil {
+		return 0, err
+	}
 	if !ok || !rec.Archived || s.ArchiveChangedAt == nil || !rec.ChangedAt.Equal(*s.ArchiveChangedAt) {
 		return 0, nil
 	}
 	rec.ClosedAt = at
-	next := maps.Clone(b.records)
-	next[key] = rec
-	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
-		return 0, err
-	}
+	var wish *agentNativeArchive
 	if retryNative {
-		svc.nativeArchiveWanted(proto.Session{MachineID: s.MachineID, SessionID: sid}, true) // its terminal is gone: the tool's archive goes through now
+		rec := newNativeArchiveWish(s.MachineID, sid, true)
+		wish = &rec
+	}
+	if err := svc.saveAgentArchivesLocked(ctx, s.MachineID, map[string]agentArchive{key: rec}, wish); err != nil {
+		return 0, err
 	}
 	return b.writes.Load(), nil
 }
@@ -201,12 +199,9 @@ func (svc *Service) retryNativeArchiveClosed(ctx context.Context, s proto.Sessio
 		return
 	}
 	defer b.unlock()
-	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
-		return
-	}
 	sid := archiveSessionOf(s)
-	rec, ok := b.records[runtimeListID(s.MachineID, sid)]
-	if !ok || !rec.Archived || s.ArchiveChangedAt == nil || !rec.ChangedAt.Equal(*s.ArchiveChangedAt) {
+	rec, ok, err := svc.readAgentArchive(ctx, s.MachineID, sid)
+	if err != nil || !ok || !rec.Archived || s.ArchiveChangedAt == nil || !rec.ChangedAt.Equal(*s.ArchiveChangedAt) {
 		return
 	}
 	svc.nativeArchiveWanted(proto.Session{MachineID: s.MachineID, SessionID: sid}, true)

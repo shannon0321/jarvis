@@ -64,7 +64,7 @@ type Record struct {
 	Tries     int       `json:"tries,omitempty"`
 	Blocked   *Owner    `json:"blocked,omitempty"`
 	Wish      uint64    `json:"-"`
-	legacy    bool
+	Legacy    bool      `json:"-"`
 }
 
 type Answer struct {
@@ -74,7 +74,7 @@ type Answer struct {
 }
 
 func (r Record) Result(now time.Time, owner Owner, method string, answer Answer, err error) Record {
-	r.At, r.Blocked, r.legacy = now.UTC(), nil, false
+	r.At, r.Blocked, r.Legacy = now.UTC(), nil, false
 	r.Error, r.Via = "", ""
 	var refusal *rpc.Error
 	errors.As(err, &refusal)
@@ -96,7 +96,7 @@ func (r Record) Result(now time.Time, owner Owner, method string, answer Answer,
 				r.Blocked = &owner
 			}
 			// Old peers have no method code. Preserve their presentation only.
-			r.legacy = refusal.Code == "" && refusal.Message == "unknown method "+method
+			r.Legacy = refusal.Code == "" && refusal.Message == "unknown method "+method
 		}
 	}
 	return r
@@ -112,7 +112,7 @@ func terminalRefusal(code string) bool {
 
 func (r Record) View() *proto.NativeArchive {
 	v := &proto.NativeArchive{Archived: r.Archived, State: r.State, Error: r.Error}
-	if r.legacy {
+	if r.Legacy {
 		v.State, v.Error = Unsupported, ""
 	}
 	return v

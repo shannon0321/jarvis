@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,14 +17,12 @@ type archiveGenerationCloseFailureStore struct {
 	archiveWrites int
 }
 
-func (s *archiveGenerationCloseFailureStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == agentArchivesKey {
-		s.archiveWrites++
-		if s.archiveWrites == 2 {
-			return errors.New("close metadata write failed")
-		}
+func (s *archiveGenerationCloseFailureStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+	s.archiveWrites++
+	if s.archiveWrites == 2 {
+		return errors.New("close metadata write failed")
 	}
-	return s.fleetMem.PutSetting(ctx, key, value)
+	return s.fleetMem.PutSessionArchives(ctx, rows, wish)
 }
 
 func archiveGenerationDrainNative(s *Service, sid string) {
@@ -75,7 +74,7 @@ func TestAgentArchiveGenerationOrdinaryCloseReadErrorDoesNotReplaceRestore(t *te
 		ft.s.nativeArchiveAwaited(context.Background(), "mac", row.SessionID)
 		store := &archiveFailStore{fleetMem: ft.st, failRead: true}
 		ft.s.store = func() Store { return store }
-		ft.s.agentArchives.loaded = false // force close completion to fail before it can inspect the newer restore
+		ft.s.agentArchives.snapshots.Delete("mac") // force close completion to fail before it can inspect the newer restore
 		return map[string]any{"closed": true}, nil
 	})
 	res, err := ft.s.archiveAndCloseAgentSession(t.Context(), "mac", row.SessionID)

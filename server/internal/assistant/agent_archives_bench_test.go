@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +29,7 @@ func BenchmarkPublishListWithArchive(b *testing.B) {
 				archive := map[string]agentArchive{}
 				for i := range records {
 					at := time.Unix(1600000000+int64(i), 0)
-					sess := agentguard.ArchiveSnapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
+					sess := archiveSummary(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
 						Cwd: "/code/example", Agent: "claude", UpdatedAt: at, LastText: strings.Repeat("x", 180)})
 					archive[runtimeListID("box", sess.SessionID)] = agentArchive{Session: sess, Archived: true, ChangedAt: at}
 				}

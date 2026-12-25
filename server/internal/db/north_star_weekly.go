@@ -95,6 +95,36 @@ func (d *DB) NorthStarWeeklyTodoAgents(ctx context.Context) ([]TodoAgentRow, boo
 	return links, true, err
 }
 
+// NorthStarWeeklyArchiveCount reads only the activity timestamps the age metric uses.
+func (d *DB) NorthStarWeeklyArchiveCount(ctx context.Context, cutoff time.Time) (int, error) {
+	ready, err := northStarWeeklySchema(ctx, d, "session_archives", "archived", "session_updated_at")
+	if err != nil {
+		return 0, err
+	}
+	query := `SELECT session_updated_at FROM session_archives WHERE archived = 1`
+	if !ready {
+		// The CLI also reads pre-migration databases without opening them for writes.
+		query = `SELECT item.value ->> '$.session.updated_at' FROM settings, json_each(settings.value) AS item
+			WHERE settings.key = 'sessions.archived' AND item.value ->> '$.archived' = 1`
+	}
+	rows, err := d.Query(ctx, query)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var updated archiveTime
+		if err := rows.Scan(&updated); err != nil {
+			return 0, err
+		}
+		if time.Time(updated).Before(cutoff) {
+			count++
+		}
+	}
+	return count, rows.Err()
+}
+
 // KnowledgeRead is one row of knowledge_reads for weekly north-star reporting.
 type KnowledgeRead struct {
 	MachineID string

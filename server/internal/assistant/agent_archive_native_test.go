@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -83,6 +85,21 @@ func archivedRow(t *testing.T, s *Service, sid string) (proto.Session, bool) {
 	return proto.Session{}, false
 }
 
+type nativeArchiveListStore struct {
+	*fleetMem
+	points, batches atomic.Int32
+}
+
+func (s *nativeArchiveListStore) NativeSessionArchive(ctx context.Context, machine, session string) (db.NativeSessionArchive, bool, error) {
+	s.points.Add(1)
+	return s.fleetMem.NativeSessionArchive(ctx, machine, session)
+}
+
+func (s *nativeArchiveListStore) NativeSessionArchives(ctx context.Context, machine string, sessions []string) ([]db.NativeSessionArchive, error) {
+	s.batches.Add(1)
+	return s.fleetMem.NativeSessionArchives(ctx, machine, sessions)
+}
+
 // Archiving a Codex session archives it in Codex too; once Codex has it archived, the node no longer lists it, and
 // Persona keeps showing it as archived and restorable. Restoring it restores it in Codex.
 func TestNativeArchiveFollowsPersonaArchive(t *testing.T) {
@@ -111,9 +128,6 @@ func TestNativeArchiveFollowsPersonaArchive(t *testing.T) {
 	// Persona's records survive a restart, the tool's with them.
 	restarted, _ := archiveTestService(t)
 	restarted.s.store = func() Store { return ft.st }
-	if err := restarted.s.loadNativeArchives(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	if v := restarted.s.nativeArchiveView("mac", "codex-session"); v == nil || v.Archived || v.State != nativeArchiveDone {
 		t.Fatalf("after a restart: %+v", v)
 	}
@@ -152,6 +166,8 @@ func TestNativeArchivePendingIsRetried(t *testing.T) {
 // A tool with no archive of its own (Claude Code), and a node older than native archive: Persona's archive alone.
 func TestNativeArchiveUnsupported(t *testing.T) {
 	ft, _ := archiveTestService(t)
+	store := &nativeArchiveListStore{fleetMem: ft.st}
+	ft.s.store = func() Store { return store }
 	nn := playNativeNode(ft, "mac")
 	nn.set(func(string) (any, error) {
 		return map[string]any{"native": "unsupported", "reason": "claude has no archive of its own"}, nil
@@ -163,8 +179,15 @@ func TestNativeArchiveUnsupported(t *testing.T) {
 	if got := archiveNative(t, ft.s, "codex-session", true); got == nil || got.State != nativeArchiveUnsupported {
 		t.Fatalf("old node: %+v", got)
 	}
-	if row, ok := archivedRow(t, ft.s, "codex-session"); !ok || !row.Archived {
-		t.Fatalf("Persona's archive: %+v", row)
+	points := store.points.Load()
+	rows := archiveRows(t, ft.s)
+	if len(rows) != 2 || store.batches.Load() != 1 || store.points.Load() != points {
+		t.Fatalf("archive list: %d rows, %d batches, %d point lookups", len(rows), store.batches.Load(), store.points.Load()-points)
+	}
+	for _, row := range rows {
+		if !row.Archived || row.NativeArchive == nil || row.NativeArchive.State != nativeArchiveUnsupported {
+			t.Fatalf("Persona's archive: %+v", row)
+		}
 	}
 }
 
@@ -263,9 +286,6 @@ func TestTerminalNativeArchiveRefusalsSurviveManagerReload(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := ft.s.loadNativeArchives(t.Context()); err != nil {
-				t.Fatal(err)
-			}
 			ft.s.nativeArchivesListed(d)
 			if got := ft.s.nativeArchiveAwaited(t.Context(), "mac", row.SessionID); len(nn.calls()) != 1 || got == nil || got.State != nativeArchiveUnsupported {
 				t.Fatalf("terminal refusal: %+v, calls %v", got, nn.calls())
@@ -274,9 +294,6 @@ func TestTerminalNativeArchiveRefusalsSurviveManagerReload(t *testing.T) {
 			restarted, _ := archiveTestService(t)
 			restarted.s.store = func() Store { return ft.st }
 			fresh := playNativeNode(restarted, "mac")
-			if err := restarted.s.loadNativeArchives(t.Context()); err != nil {
-				t.Fatal(err)
-			}
 			d.Connected = d.Connected.Add(time.Hour)
 			d.Sessions = nil
 			restarted.s.nativeArchivesListed(d)

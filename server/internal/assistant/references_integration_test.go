@@ -62,19 +62,16 @@ func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed decision: %v", err)
 	}
-	archKey := runtimeListID("box-1", "agy-aa11bb22-1111-2222-3333-444444444444")
-	if err := store.PutSetting(ctx, agentArchivesKey, map[string]agentArchive{
-		archKey: {
-			Session: proto.Session{
-				MachineID: "box-1",
-				SessionID: "agy-aa11bb22-1111-2222-3333-444444444444",
-				Title:     "Archived agent",
-				UpdatedAt: now.Add(-3 * time.Hour),
-			},
-			Archived:  true,
-			ChangedAt: now.Add(-3 * time.Hour),
+	if err := store.PutSessionArchives(ctx, []db.SessionArchive{{
+		Session: db.ArchiveSummary{
+			MachineID: "box-1",
+			SessionID: "agy-aa11bb22-1111-2222-3333-444444444444",
+			Title:     "Archived agent",
+			UpdatedAt: now.Add(-3 * time.Hour),
 		},
-	}); err != nil {
+		Archived:  true,
+		ChangedAt: now.Add(-3 * time.Hour),
+	}}, nil); err != nil {
 		t.Fatalf("seed archive: %v", err)
 	}
 

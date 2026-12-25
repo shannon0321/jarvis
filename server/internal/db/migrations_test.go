@@ -76,6 +76,9 @@ func TestMigrateFreshSets(t *testing.T) {
 				if !table(part.want) || table(part.exclude) || !table("sent_messages") {
 					t.Fatal("database does not contain exactly its owner's schema")
 				}
+				if table("session_archives") != (part.sets == ManagerSet) {
+					t.Fatal("session_archives does not belong exclusively to the Manager")
+				}
 				var applied, name string
 				if err := store.QueryRow(ctx, `SELECT part, name FROM schema_migrations WHERE version=1`).Scan(&applied, &name); err != nil || applied != part.name || name != "0001_baseline.sql" {
 					t.Fatalf("baseline ledger: %q %q: %v", applied, name, err)

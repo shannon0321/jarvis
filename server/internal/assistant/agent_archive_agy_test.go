@@ -215,9 +215,14 @@ func TestAgyForceArchiveFenceIsTheConversations(t *testing.T) {
 	if _, err := ft.s.confirmationArchiveFenceAt(t.Context(), pane, true); err != nil {
 		t.Fatal(err)
 	}
-	records := *ft.s.agentArchives.snapshot.Load()
-	_, conversation := records[runtimeListID("mac", agyTestConversation)]
-	_, paneID := records[runtimeListID("mac", pane.SessionID)]
+	_, conversation, err := ft.st.SessionArchive(t.Context(), "mac", agyTestConversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, paneID, err := ft.st.SessionArchive(t.Context(), "mac", pane.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !conversation || paneID {
 		t.Fatalf("fence under the conversation %v, under the pane %v", conversation, paneID)
 	}

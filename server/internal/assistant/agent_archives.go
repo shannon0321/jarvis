@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"maps"
 	"net/http"
 	"slices"
@@ -15,19 +14,20 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
 )
 
-const agentArchivesKey = "sessions.archived"
 const agentArchiveTimeout = 3 * time.Second
 
 type agentArchive struct {
-	Session         proto.Session `json:"session"`
-	Archived        bool          `json:"archived"`
-	ExplicitRestore bool          `json:"explicit_restore,omitempty"`
-	ChangedAt       time.Time     `json:"changed_at"`
+	Session         db.ArchiveSummary `json:"session"`
+	Archived        bool              `json:"archived"`
+	ExplicitRestore bool              `json:"explicit_restore,omitempty"`
+	ChangedAt       time.Time         `json:"changed_at"`
 	// ClosedAt: "Archive and close" closed its agent then (agent_archive_close.go). Whatever the agent wrote while it
 	// was being closed is not new activity: only activity after this moment restores the session.
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -78,11 +78,11 @@ func (rec agentArchive) active(s proto.Session, mark uint64) bool {
 }
 
 type agentArchiveBook struct {
-	once     sync.Once
-	gate     chan struct{}
-	snapshot atomic.Pointer[map[string]agentArchive]
-	loaded   bool
-	records  map[string]agentArchive
+	once      sync.Once
+	gate      chan struct{}
+	snapshots sync.Map // machine ID → immutable archive rows
+	// Keep the read fence for writes preceding the first inventory for a machine.
+	uncachedWrites map[string]map[string]uint64
 	// Pending automatic restores survive subsequent idle snapshots if a database
 	// write fails. They are retried; they are never reported as persisted success.
 	pending map[string]bool
@@ -138,45 +138,101 @@ func (b *agentArchiveBook) lock(ctx context.Context) error {
 }
 func (b *agentArchiveBook) unlock() { <-b.gate }
 
-func (svc *Service) loadAgentArchivesLocked(ctx context.Context) error {
-	b := &svc.agentArchives
-	if b.loaded {
-		return nil
-	}
-	store := svc.archiveStore()
-	if store == nil {
-		return errors.New("no database")
-	}
-	records := map[string]agentArchive{}
-	if _, err := store.Setting(ctx, agentArchivesKey, &records); err != nil {
-		return err
-	}
-	if records == nil {
-		records = map[string]agentArchive{}
-	}
-	b.records, b.pending, b.loaded = records, map[string]bool{}, true
-	b.snapshot.Store(&records)
-	return nil
+func (b *agentArchiveBook) snapshot(machine string) *map[string]agentArchive {
+	records, _ := b.snapshots.Load(machine)
+	out, _ := records.(*map[string]agentArchive)
+	return out
 }
 
-func (svc *Service) saveAgentArchivesLocked(ctx context.Context, records map[string]agentArchive) error {
+func (svc *Service) loadAgentArchivesLocked(ctx context.Context, machine string) (*map[string]agentArchive, error) {
+	b := &svc.agentArchives
+	if records := b.snapshot(machine); records != nil {
+		return records, nil
+	}
+	store := svc.archiveStore()
+	if store == nil {
+		return nil, errors.New("no database")
+	}
+	rows, err := store.SessionArchives(ctx, machine)
+	if err != nil {
+		return nil, err
+	}
+	records := make(map[string]agentArchive, len(rows))
+	for _, row := range rows {
+		key := runtimeListID(machine, row.Session.SessionID)
+		rec := archiveRecord(row)
+		rec.wrote = b.uncachedWrites[machine][key]
+		records[key] = rec
+	}
+	delete(b.uncachedWrites, machine)
+	b.snapshots.Store(machine, &records)
+	return &records, nil
+}
+
+func (svc *Service) readAgentArchive(ctx context.Context, machine, session string) (agentArchive, bool, error) {
+	if records := svc.agentArchives.snapshot(machine); records != nil {
+		rec, ok := (*records)[runtimeListID(machine, session)]
+		return rec, ok, nil
+	}
+	store := svc.archiveStore()
+	if store == nil {
+		return agentArchive{}, false, errors.New("no database")
+	}
+	row, ok, err := store.SessionArchive(ctx, machine, session)
+	return archiveRecord(row), ok, err
+}
+
+func archiveRecord(row db.SessionArchive) agentArchive {
+	return agentArchive{Session: row.Session, Archived: row.Archived, ExplicitRestore: row.ExplicitRestore,
+		ChangedAt: row.ChangedAt, ClosedAt: row.ClosedAt, ForcedWaitStatus: row.ForcedWaitStatus}
+}
+
+func archiveSummary(s proto.Session) db.ArchiveSummary {
+	return db.SummarizeArchive(agentguard.ArchiveSnapshot(s))
+}
+
+func (svc *Service) saveAgentArchivesLocked(ctx context.Context, machine string, changed map[string]agentArchive, wish *agentNativeArchive) error {
 	store := svc.archiveStore()
 	if store == nil {
 		return errors.New("no database")
 	}
-	n := svc.agentArchives.writes.Add(1)
-	for key, rec := range records {
-		if old, ok := svc.agentArchives.records[key]; !ok || old.Archived != rec.Archived ||
-			!old.ChangedAt.Equal(rec.ChangedAt) || !old.ClosedAt.Equal(rec.ClosedAt) {
-			rec.wrote = n
-			records[key] = rec
-		}
+	b := &svc.agentArchives
+	n := b.writes.Add(1)
+	rows := make([]db.SessionArchive, 0, len(changed))
+	for key, rec := range changed {
+		rec.wrote = n
+		changed[key] = rec
+		rows = append(rows, db.SessionArchive{Session: rec.Session, Archived: rec.Archived, ExplicitRestore: rec.ExplicitRestore,
+			ChangedAt: rec.ChangedAt, ClosedAt: rec.ClosedAt, ForcedWaitStatus: rec.ForcedWaitStatus})
 	}
-	if err := store.PutSetting(ctx, agentArchivesKey, records); err != nil {
+	var native *db.NativeSessionArchive
+	if wish != nil {
+		svc.agentNative.saveMu.Lock()
+		defer svc.agentNative.saveMu.Unlock()
+		row := nativeArchiveRow(*wish)
+		native = &row
+	}
+	if err := store.PutSessionArchives(ctx, rows, native); err != nil {
 		return err
 	}
-	svc.agentArchives.records = records
-	svc.agentArchives.snapshot.Store(&records)
+	if records := b.snapshot(machine); records != nil {
+		next := maps.Clone(*records)
+		maps.Copy(next, changed)
+		b.snapshots.Store(machine, &next)
+	} else {
+		if b.uncachedWrites == nil {
+			b.uncachedWrites = map[string]map[string]uint64{}
+		}
+		if b.uncachedWrites[machine] == nil {
+			b.uncachedWrites[machine] = map[string]uint64{}
+		}
+		for key := range changed {
+			b.uncachedWrites[machine][key] = n
+		}
+	}
+	if wish != nil {
+		svc.enqueueNativeArchiveWish(*wish)
+	}
 	return nil
 }
 
@@ -237,7 +293,7 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 	// listed stays a variable of its own until the result is made: escape analysis follows a struct as one, and
 	// listed leaks (tailKeys keeps parts of it), which would take the caller's list to the heap with it.
 	if err := b.lock(ctx); err != nil {
-		records := b.snapshot.Load()
+		records := b.snapshot(machine)
 		if records == nil {
 			return archiveApplied{list: list}, false, err
 		}
@@ -252,16 +308,18 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 			archived: t.archived}, false, err
 	}
 	defer b.unlock()
-	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
+	of, err := svc.loadAgentArchivesLocked(ctx, machine)
+	if err != nil {
 		return archiveApplied{list: list}, false, err
 	}
-	if len(b.records) == 0 {
-		return archiveApplied{list: agentguard.SuppressManagedMirrors(list, nil), of: b.snapshot.Load()}, false, nil
+	records := *of
+	if len(records) == 0 {
+		return archiveApplied{list: agentguard.SuppressManagedMirrors(list, nil), of: of}, false, nil
 	}
-	list = suppressManagedMirrors(machine, list, b.records)
+	list = suppressManagedMirrors(machine, list, records)
 	var next map[string]agentArchive
 	for _, s := range list {
-		rec, ok := rowArchive(machine, s, b.records, nil)
+		rec, ok := rowArchive(machine, s, records, nil)
 		if !ok || !rec.Archived {
 			continue
 		}
@@ -270,37 +328,39 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 		sid := archiveSessionOf(s)
 		key := runtimeListID(machine, sid)
 		if rec.active(s, mark) {
+			if b.pending == nil {
+				b.pending = map[string]bool{}
+			}
 			b.pending[key] = true
 		}
 		if b.pending[key] {
 			rec.Archived = false
 			rec.ChangedAt = nextAgentArchiveChangedAt(rec.ChangedAt)
-			rec.Session = agentguard.ArchiveSnapshot(s)
+			rec.Session = archiveSummary(s)
 			rec.Session.MachineID, rec.Session.SessionID = machine, sid
 			if next == nil {
-				next = maps.Clone(b.records)
+				next = map[string]agentArchive{}
 			}
 			next[key] = rec
 		}
 	}
 	var saveErr error
 	if next != nil {
-		saveErr = svc.saveAgentArchivesLocked(ctx, next)
+		saveErr = svc.saveAgentArchivesLocked(ctx, machine, next, nil)
 		if saveErr == nil {
-			for key := range b.pending {
-				if rec, ok := next[key]; ok && !rec.Archived {
-					delete(b.pending, key)
-				}
+			for key := range next {
+				delete(b.pending, key)
 			}
+			of = b.snapshot(machine)
+			records = *of
 		}
 	}
-	of := b.snapshot.Load()
-	listed := markAgentArchives(machine, list, b.records, b.pending, mark)
+	listed := markAgentArchives(machine, list, records, b.pending, mark)
 	var t archiveTail
 	if rest {
-		t = b.tailFor(machine, of, b.records, listed)
+		t = b.tailFor(machine, of, records, listed)
 	}
-	return archiveApplied{list: list, records: b.records, of: of, listed: listed, tail: t.keys, restored: t.restored,
+	return archiveApplied{list: list, records: records, of: of, listed: listed, tail: t.keys, restored: t.restored,
 		archived: t.archived}, next != nil && saveErr == nil, saveErr
 }
 
@@ -326,18 +386,19 @@ func (svc *Service) archivedRow(ctx context.Context, machine, sid string) (proto
 	defer cancel()
 	b := &svc.agentArchives
 	if err := b.lock(ctx); err != nil { // as archivedSessions: the records last published
-		if records := b.snapshot.Load(); records != nil {
+		if records := b.snapshot(machine); records != nil {
 			row, ok := archiveRowOf(machine, sid, *records)
 			return row, ok && !svc.sessionNotes(ctx, machine).Hidden(row), err
 		}
 		return proto.Session{}, false, err
 	}
 	defer b.unlock()
-	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
+	rec, ok, err := svc.readAgentArchive(ctx, machine, sid)
+	if !ok {
 		return proto.Session{}, false, err
 	}
-	row, ok := archiveRowOf(machine, sid, b.records)
-	return row, ok && !svc.sessionNotes(ctx, machine).Hidden(row), nil
+	row := archiveRow(rec)
+	return row, !svc.sessionNotes(ctx, machine).Hidden(row), err
 }
 
 // archiveRowOf is the row overlayAgentArchives appends for machine's session sid, when records has one.
@@ -351,7 +412,7 @@ func archiveRowOf(machine, sid string, records map[string]agentArchive) (proto.S
 
 // archiveRow is a record's row in its machine's list.
 func archiveRow(rec agentArchive) proto.Session {
-	s := rec.Session
+	s := rec.Session.OfflineSession()
 	s.Archived = rec.Archived
 	s.ArchiveChangedAt = archiveChangedAt(rec.ChangedAt)
 	s.SetExplicitArchiveRestore(rec.ExplicitRestore)
@@ -385,7 +446,9 @@ func markAgentArchives(machine string, list []proto.Session, records map[string]
 func suppressManagedMirrors(machine string, list []proto.Session, records map[string]agentArchive) []proto.Session {
 	return agentguard.SuppressManagedMirrors(list, func(yield func(proto.Session) bool) {
 		for _, rec := range records {
-			if rec.Archived && rec.Session.MachineID == machine && !yield(rec.Session) {
+			s := rec.Session
+			if rec.Archived && s.MachineID == machine && s.SourceKind == proto.SourceRuntime && !s.IsSubagent && len(s.Aliases) > 0 &&
+				!yield(s.OfflineSession()) {
 				return
 			}
 		}
@@ -492,11 +555,24 @@ type archivedPart struct {
 	listed  string
 }
 
-func (svc *Service) archiveStore() Store {
+type sessionArchiveStore interface {
+	SessionArchive(context.Context, string, string) (db.SessionArchive, bool, error)
+	SessionArchives(context.Context, string) ([]db.SessionArchive, error)
+	PutSessionArchives(context.Context, []db.SessionArchive, *db.NativeSessionArchive) error
+	NativeSessionArchive(context.Context, string, string) (db.NativeSessionArchive, bool, error)
+	NativeSessionArchives(context.Context, string, []string) ([]db.NativeSessionArchive, error)
+	NativeSessionArchiveWork(context.Context, string) ([]db.NativeArchiveWork, error)
+	PutNativeSessionArchive(context.Context, db.NativeSessionArchive) error
+}
+
+var _ sessionArchiveStore = (*db.DB)(nil)
+
+func (svc *Service) archiveStore() sessionArchiveStore {
 	if svc.store == nil {
 		return nil
 	}
-	return svc.store()
+	store, _ := svc.store().(sessionArchiveStore)
+	return store
 }
 
 func runtimeListID(machine, session string) string {
@@ -557,12 +633,18 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 		if changed {
 			svc.publishList(m.ID)
 		}
+		first := len(out)
+		var ids []string
 		for _, row := range list {
 			if row.Archived && !row.Assistant && (!row.HiddenByDirectory() || r.URL.Query().Get("include_hidden") == "1") && !(ext && svc.extensionHides(ctx, runSpace(row))) {
 				row.Manager = svc.id
-				row.NativeArchive = svc.nativeArchiveView(m.ID, archiveSessionOf(row))
 				out = append(out, row)
+				ids = append(ids, archiveSessionOf(row))
 			}
+		}
+		views := svc.nativeArchiveViews(ctx, m.ID, ids)
+		for i, id := range ids {
+			out[first+i].NativeArchive = views[id]
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -710,24 +792,24 @@ func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, arc
 		return time.Time{}, err
 	}
 	defer b.unlock()
-	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
-		return time.Time{}, err
-	}
-	snapshot := agentguard.ArchiveSnapshot(s)
+	snapshot := archiveSummary(s)
 	snapshot.SessionID = archiveSessionOf(s) // a pane's row: its conversation's own id
 	key := runtimeListID(s.MachineID, snapshot.SessionID)
-	next := maps.Clone(b.records)
-	previous := b.records[key].ChangedAt
+	rec, _, err := svc.readAgentArchive(ctx, s.MachineID, snapshot.SessionID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	previous := rec.ChangedAt
 	if s.ExplicitArchiveRestore() && s.ArchiveChangedAt != nil && s.ArchiveChangedAt.After(previous) {
 		previous = *s.ArchiveChangedAt
 	}
 	changedAt := nextAgentArchiveChangedAt(previous)
-	next[key] = agentArchive{Session: snapshot, Archived: archived, ChangedAt: changedAt, ClosedAt: closedAt, ExplicitRestore: s.ExplicitArchiveRestore() || b.records[key].ExplicitRestore}
-	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
+	next := agentArchive{Session: snapshot, Archived: archived, ChangedAt: changedAt, ClosedAt: closedAt, ExplicitRestore: s.ExplicitArchiveRestore() || rec.ExplicitRestore}
+	wish := newNativeArchiveWish(s.MachineID, snapshot.SessionID, archived)
+	if err := svc.saveAgentArchivesLocked(ctx, s.MachineID, map[string]agentArchive{key: next}, &wish); err != nil {
 		return time.Time{}, err
 	}
 	delete(b.pending, key)
-	svc.nativeArchiveWanted(snapshot, archived) // the tool's own archive follows (agent_archive_native.go)
 	return changedAt, nil
 }
 

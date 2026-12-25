@@ -3,8 +3,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
-	"maps"
 	"net/http"
 	"time"
 
@@ -107,19 +105,18 @@ func (s *Service) confirmationArchiveFenceAt(ctx context.Context, row proto.Sess
 		return time.Time{}, err
 	}
 	defer b.unlock()
-	if err := s.loadAgentArchivesLocked(ctx); err != nil {
-		return time.Time{}, err
-	}
-	snapshot := agentguard.ArchiveSnapshot(row)
+	snapshot := archiveSummary(row)
 	snapshot.SessionID = archiveSessionOf(row) // where noteAgentArchiveAt keeps it
 	key := runtimeListID(row.MachineID, snapshot.SessionID)
-	next := maps.Clone(b.records)
+	rec, ok, err := s.readAgentArchive(ctx, row.MachineID, snapshot.SessionID)
+	if err != nil {
+		return time.Time{}, err
+	}
 	if closing {
-		changedAt := nextAgentArchiveChangedAt(b.records[key].ChangedAt)
-		next[key] = agentArchive{Session: snapshot, Archived: true, ChangedAt: changedAt,
+		changedAt := nextAgentArchiveChangedAt(rec.ChangedAt)
+		rec = agentArchive{Session: snapshot, Archived: true, ChangedAt: changedAt,
 			ClosedAt: time.Now().UTC().Add(agentArchiveCloseTimeout + agentArchiveTimeout), ForcedWaitStatus: row.Status}
 	} else {
-		rec, ok := b.records[key]
 		if !ok || row.ArchiveChangedAt == nil || !rec.ChangedAt.Equal(*row.ArchiveChangedAt) {
 			return rec.ChangedAt, nil
 		}
@@ -127,14 +124,12 @@ func (s *Service) confirmationArchiveFenceAt(ctx context.Context, row proto.Sess
 		rec.ClosedAt = time.Time{}
 		rec.ForcedWaitStatus = ""
 		rec.ChangedAt = nextAgentArchiveChangedAt(rec.ChangedAt)
-		next[key] = rec
 	}
-	changedAt := next[key].ChangedAt
-	if err := s.saveAgentArchivesLocked(ctx, next); err != nil {
+	if err := s.saveAgentArchivesLocked(ctx, row.MachineID, map[string]agentArchive{key: rec}, nil); err != nil {
 		return time.Time{}, err
 	}
 	delete(b.pending, key)
-	return changedAt, nil
+	return rec.ChangedAt, nil
 }
 
 // An idle session does not qualify for force cancellation, even if plain archive

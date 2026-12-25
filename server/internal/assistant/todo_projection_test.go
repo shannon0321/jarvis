@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"reflect"
 	"strings"
 	"testing"
@@ -197,7 +196,7 @@ func TestProjectionReadsOnlyTheLinkedRunsOnTheFleet(t *testing.T) {
 	gone := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
 	archive := map[string]agentArchive{}
 	for _, sid := range []string{"gone", "old1", "old2"} {
-		archive[runtimeListID("box", sid)] = agentArchive{Session: agentguard.ArchiveSnapshot(proto.Session{MachineID: "box", SessionID: sid,
+		archive[runtimeListID("box", sid)] = agentArchive{Session: archiveSummary(proto.Session{MachineID: "box", SessionID: sid,
 			Title: "Shuttle booking", UpdatedAt: gone}), Archived: true, ChangedAt: gone}
 	}
 	if err := st.PutSetting(ctx, agentArchivesKey, archive); err != nil {

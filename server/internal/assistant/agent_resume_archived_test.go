@@ -3,7 +3,6 @@ package assistant
 import (
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"maps"
 	"strings"
 	"testing"
@@ -36,7 +35,7 @@ func TestArchivedAgentResumeUsesNodeStopCause(t *testing.T) {
 			c := stoppedBoxAgent("stop0001")
 			c.Capabilities.StopCause = tc.snapshot
 			// The hub inventory contains only the retained archive snapshot, not a current node row.
-			rec := agentArchive{Session: agentguard.ArchiveSnapshot(c), Archived: true, ChangedAt: time.Now()}
+			rec := agentArchive{Session: archiveSummary(c), Archived: true, ChangedAt: time.Now()}
 			f.setSessions("box", archiveRow(rec))
 			todo := onBoxTask(t, s, c.SessionID, "conv1", false, "finish the fix")
 			resumingNode(f)
@@ -96,7 +95,7 @@ func TestArchivedStoppedAgentResumeWithExplicitTask(t *testing.T) {
 	c := stoppedBoxAgent("stop0001")
 	c.Agent, c.SourceKind = "codex", "codex_history"
 	c.Capabilities.StopCause = proto.StopUnknown // The snapshot was taken before the system stop.
-	f.setSessions("box", archiveRow(agentArchive{Session: agentguard.ArchiveSnapshot(c), Archived: true}))
+	f.setSessions("box", archiveRow(agentArchive{Session: archiveSummary(c), Archived: true}))
 	resumingNode(f)
 	f.answerNode("session.info", func(string, json.RawMessage) (any, error) {
 		return map[string]any{"stop_cause": proto.StopTaskCompleted}, nil

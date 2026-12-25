@@ -146,8 +146,9 @@ func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager, hub *db.D
 	if err != nil {
 		return weeklyNorthStar{}, err
 	}
-	archives := map[string]agentArchive{}
-	if _, err := manager.Setting(ctx, agentArchivesKey, &archives); err != nil {
+	archiveCutoff := now.Add(-30 * 24 * time.Hour)
+	archived, err := manager.NorthStarWeeklyArchiveCount(ctx, archiveCutoff)
+	if err != nil {
 		return weeklyNorthStar{}, err
 	}
 	knowledgeReads := make([][]db.KnowledgeRead, len(out.Weeks))
@@ -170,7 +171,7 @@ func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager, hub *db.D
 		weeklyDispatchedTasks(out.Weeks, dispatched),
 		weeklyConversationNotFound(days, now),
 		weeklyContinuations(out.Weeks, continuations, continuationsReady),
-		weeklySessionsThatMayBeGone(agents, archives, agentsReady, now),
+		weeklySessionsThatMayBeGone(agents, archived, agentsReady, archiveCutoff),
 		weeklyWorkersAgentDifference(out.Weeks, agents, agentsReady),
 		weeklyKnowledge(ctx, store, knowledgeReads, knowledgeReadsReady, plans, plansReady, agents, agentsReady, aboutMeBytes, now),
 	}
@@ -354,14 +355,13 @@ func weeklyWorkersAgentDifference(weeks []northStarWeek, agents []db.TodoAgentRo
 	return row
 }
 
-func weeklySessionsThatMayBeGone(agents []db.TodoAgentRow, archives map[string]agentArchive, ready bool, now time.Time) northStarRowOut {
+func weeklySessionsThatMayBeGone(agents []db.TodoAgentRow, archived int, ready bool, cutoff time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "sessions_that_may_be_gone"}
 	if !ready {
 		row.Snapshot = "unknown"
 		return row
 	}
-	cutoff := now.Add(-30 * 24 * time.Hour)
-	counts := map[string]int{"claude": 0, "agent_empty": 0, "reviewers": 0, "archived": 0}
+	counts := map[string]int{"claude": 0, "agent_empty": 0, "reviewers": 0}
 	for _, agent := range agents {
 		if !agent.LinkedAt.Before(cutoff) {
 			continue
@@ -375,14 +375,9 @@ func weeklySessionsThatMayBeGone(agents []db.TodoAgentRow, archives map[string]a
 			counts["agent_empty"]++
 		}
 	}
-	for _, record := range archives {
-		if record.Archived && record.Session.UpdatedAt.Before(cutoff) {
-			counts["archived"]++
-		}
-	}
 	row.Snapshot = map[string]any{
 		"claude": counts["claude"], "agent_empty": counts["agent_empty"], "reviewers": counts["reviewers"],
-		"archived": counts["archived"], "upper_bound": true,
+		"archived": archived, "upper_bound": true,
 	}
 	return row
 }

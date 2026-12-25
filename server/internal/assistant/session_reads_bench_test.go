@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
-	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -65,19 +63,13 @@ func archiveRecords(tb testing.TB, s *Service, n int, at time.Time) {
 		tb.Fatal(err)
 	}
 	defer b.unlock()
-	if err := s.loadAgentArchivesLocked(ctx); err != nil {
-		tb.Fatal(err)
-	}
-	next := maps.Clone(b.records)
-	if next == nil {
-		next = map[string]agentArchive{}
-	}
+	next := map[string]agentArchive{}
 	for i := range n {
 		row := proto.Session{MachineID: "mac", SessionID: fmt.Sprintf("gone-%05d", i), Agent: "claude", Cwd: "/code/example",
 			Title: "Fix the login page crash", LastText: strings.Repeat("Example result. ", 12), UpdatedAt: at}
-		next[runtimeListID("mac", row.SessionID)] = agentArchive{Session: agentguard.ArchiveSnapshot(row), Archived: true, ChangedAt: at}
+		next[runtimeListID("mac", row.SessionID)] = agentArchive{Session: archiveSummary(row), Archived: true, ChangedAt: at}
 	}
-	if err := s.saveAgentArchivesLocked(ctx, next); err != nil {
+	if err := s.saveAgentArchivesLocked(ctx, "mac", next, nil); err != nil {
 		tb.Fatal(err)
 	}
 }
@@ -171,12 +163,9 @@ func readsGoldenFleet(t *testing.T) *Service {
 	if err := b.lock(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.loadAgentArchivesLocked(ctx); err != nil {
-		t.Fatal(err)
-	}
 	rec := func(sess proto.Session, archived bool) agentArchive {
 		sess.MachineID = "mac"
-		return agentArchive{Session: agentguard.ArchiveSnapshot(sess), Archived: archived, ChangedAt: at.Add(-time.Hour)}
+		return agentArchive{Session: archiveSummary(sess), Archived: archived, ChangedAt: at.Add(-time.Hour)}
 	}
 	next := map[string]agentArchive{
 		runtimeListID("mac", "archived-listed"): rec(list[3], true),
@@ -186,8 +175,10 @@ func readsGoldenFleet(t *testing.T) *Service {
 			Cwd: "/code/app", Title: "Restored", ParentSessionID: "plain", UpdatedAt: at.Add(-72 * time.Hour)}, false),
 	}
 	other := proto.Session{MachineID: "other", SessionID: "elsewhere", Agent: "claude", Title: "Another machine's", UpdatedAt: at}
-	next[runtimeListID("other", "elsewhere")] = agentArchive{Session: agentguard.ArchiveSnapshot(other), Archived: true, ChangedAt: at}
-	if err := s.saveAgentArchivesLocked(ctx, next); err != nil {
+	if err := s.saveAgentArchivesLocked(ctx, "other", map[string]agentArchive{runtimeListID("other", "elsewhere"): {Session: archiveSummary(other), Archived: true, ChangedAt: at}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveAgentArchivesLocked(ctx, "mac", next, nil); err != nil {
 		t.Fatal(err)
 	}
 	b.unlock()

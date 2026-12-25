@@ -91,7 +91,7 @@ func (s *Service) sessionNotes(ctx context.Context, machine string) sessionlist.
 
 // hiddenSessions uses immutable snapshots of Hub tombstones and explicit restores.
 func (s *Service) hiddenSessions(ctx context.Context, machine string) func(proto.Session) bool {
-	notes, records := s.sessionNotes(ctx, machine), s.agentArchives.snapshot.Load()
+	notes, records := s.sessionNotes(ctx, machine), s.agentArchives.snapshot(s.canonical(machine))
 	return func(row proto.Session) bool {
 		if !notes.Hidden(row) {
 			return false

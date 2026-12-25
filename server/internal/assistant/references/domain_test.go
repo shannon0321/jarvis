@@ -19,7 +19,7 @@ type fakeClock struct{ now time.Time }
 func (c fakeClock) Now() time.Time { return c.now }
 
 type fakeStore struct {
-	archives    map[string]any
+	archives    []db.SessionArchive
 	archivesErr error
 	decisions   map[string]db.ExternalDecision
 	decisionErr error
@@ -29,22 +29,16 @@ type fakeStore struct {
 	todosErr    error
 	todoAgents  []db.TodoAgentRow
 	supervision []db.TodoSupervisionRow
-	settingGets int
 }
 
-func (f *fakeStore) Setting(_ context.Context, key string, out any) (bool, error) {
-	f.settingGets++
-	if f.archivesErr != nil {
-		return false, f.archivesErr
+func (f *fakeStore) SessionArchives(_ context.Context, machine string) ([]db.SessionArchive, error) {
+	var rows []db.SessionArchive
+	for _, row := range f.archives {
+		if row.Session.MachineID == machine {
+			rows = append(rows, row)
+		}
 	}
-	if key != "sessions.archived" || f.archives == nil {
-		return false, nil
-	}
-	raw, err := json.Marshal(f.archives)
-	if err != nil {
-		return false, err
-	}
-	return true, json.Unmarshal(raw, out)
+	return rows, f.archivesErr
 }
 
 func (f *fakeStore) ExternalDecision(_ context.Context, id string) (db.ExternalDecision, bool, error) {
@@ -109,11 +103,6 @@ func (f *fakeSource) IsDeleted(_ context.Context, machineID, sessionID string) b
 	return f.deleted[[2]string{machineID, sessionID}]
 }
 
-func archiveMapKey(machineID, sessionID string) string {
-	raw, _ := json.Marshal([2]string{machineID, sessionID})
-	return string(raw)
-}
-
 func TestResolveTodosExactPrefixClosedAndAmbiguous(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
@@ -172,18 +161,16 @@ func TestResolveAgentsCrossMachinePrefixWrongMachineAndArchived(t *testing.T) {
 	aliased.SetAliases([]string{"pane-alias-99998888"})
 
 	store := &fakeStore{
-		archives: map[string]any{
-			archiveMapKey("box-b", "codex-deadbeef-1111-2222-3333-444444444444"): map[string]any{
-				"session": proto.Session{
-					MachineID: "box-b",
-					SessionID: "codex-deadbeef-1111-2222-3333-444444444444",
-					Title:     "Archived codex worker",
-					UpdatedAt: now.Add(-3 * time.Hour),
-				},
-				"archived":   true,
-				"changed_at": now.Add(-2 * time.Hour),
+		archives: []db.SessionArchive{{
+			Session: db.ArchiveSummary{
+				MachineID: "box-b",
+				SessionID: "codex-deadbeef-1111-2222-3333-444444444444",
+				Title:     "Archived codex worker",
+				UpdatedAt: now.Add(-3 * time.Hour),
 			},
-		},
+			Archived:  true,
+			ChangedAt: now.Add(-2 * time.Hour),
+		}},
 	}
 	src := &fakeSource{
 		machinesComplete: true,
@@ -258,18 +245,16 @@ func TestResolveIncompleteCoverageNeverPretendsSingleHitIsGloballyUnique(t *test
 	t.Parallel()
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	store := &fakeStore{
-		archives: map[string]any{
-			archiveMapKey("box-offline", "agy-11223344-aaaa-bbbb-cccc-ddddeeeeffff"): map[string]any{
-				"session": proto.Session{
-					MachineID: "box-offline",
-					SessionID: "agy-11223344-aaaa-bbbb-cccc-ddddeeeeffff",
-					Title:     "Archived on offline machine",
-					UpdatedAt: now.Add(-time.Hour),
-				},
-				"archived":   true,
-				"changed_at": now.Add(-time.Hour),
+		archives: []db.SessionArchive{{
+			Session: db.ArchiveSummary{
+				MachineID: "box-offline",
+				SessionID: "agy-11223344-aaaa-bbbb-cccc-ddddeeeeffff",
+				Title:     "Archived on offline machine",
+				UpdatedAt: now.Add(-time.Hour),
 			},
-		},
+			Archived:  true,
+			ChangedAt: now.Add(-time.Hour),
+		}},
 	}
 	src := &fakeSource{
 		machinesComplete: true,
@@ -420,19 +405,16 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 	}); err != nil {
 		t.Fatalf("seed plan: %v", err)
 	}
-	archiveKey := archiveMapKey("box-a", "agy-99887766-1111-2222-3333-444444444444")
-	if err := store.PutSetting(ctx, "sessions.archived", map[string]any{
-		archiveKey: map[string]any{
-			"session": proto.Session{
-				MachineID: "box-a",
-				SessionID: "agy-99887766-1111-2222-3333-444444444444",
-				Title:     "Kept archived",
-				UpdatedAt: now.Add(-time.Hour),
-			},
-			"archived":   true,
-			"changed_at": now.Add(-time.Hour),
+	if err := store.PutSessionArchives(ctx, []db.SessionArchive{{
+		Session: db.ArchiveSummary{
+			MachineID: "box-a",
+			SessionID: "agy-99887766-1111-2222-3333-444444444444",
+			Title:     "Kept archived",
+			UpdatedAt: now.Add(-time.Hour),
 		},
-	}); err != nil {
+		Archived:  true,
+		ChangedAt: now.Add(-time.Hour),
+	}}, nil); err != nil {
 		t.Fatalf("seed archive: %v", err)
 	}
 
@@ -481,12 +463,8 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 		t.Fatalf("archived agent result = %+v", r)
 	}
 
-	// Verify archive persisted setting stayed archived=true (never auto-restored).
-	var after map[string]struct {
-		Archived bool `json:"archived"`
-	}
-	ok, err := store.Setting(ctx, "sessions.archived", &after)
-	if err != nil || !ok || !after[archiveKey].Archived {
-		t.Fatalf("archive setting mutated or restored: ok=%v err=%v after=%+v", ok, err, after)
+	after, ok, err := store.SessionArchive(ctx, "box-a", "agy-99887766-1111-2222-3333-444444444444")
+	if err != nil || !ok || !after.Archived {
+		t.Fatalf("archive row mutated or restored: ok=%v err=%v after=%+v", ok, err, after)
 	}
 }

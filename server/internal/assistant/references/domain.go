@@ -26,14 +26,13 @@ const (
 	// MaxCandidates bounds how many candidates one query returns.
 	MaxCandidates = 20
 
-	agentArchivesSettingKey = "sessions.archived"
-	minAgentPrefixLen       = 8
-	maxAgentQueryLen        = 128
+	minAgentPrefixLen = 8
+	maxAgentQueryLen  = 128
 )
 
 // Store reads durable records directly without mutating any table or setting.
 type Store interface {
-	Setting(ctx context.Context, key string, out any) (bool, error)
+	SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error)
 	ExternalDecision(ctx context.Context, id string) (db.ExternalDecision, bool, error)
 	TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error)
 	ListTodos(ctx context.Context) ([]db.TodoRow, error)
@@ -138,14 +137,6 @@ func New(deps Dependencies) *Domain {
 	return d
 }
 
-// archivedRecord mirrors assistant's persisted sessions.archived JSON shape
-// for strictly read-only inspection without triggering auto-restore.
-type archivedRecord struct {
-	Session   proto.Session `json:"session"`
-	Archived  bool          `json:"archived"`
-	ChangedAt time.Time     `json:"changed_at"`
-}
-
 // batchCache avoids repeated reads of the same inventory within one request.
 type batchCache struct {
 	todosLoaded bool
@@ -155,10 +146,6 @@ type batchCache struct {
 	machinesLoaded bool
 	machines       []assistantwire.Device
 	machinesOK     bool
-
-	archivesLoaded bool
-	archives       map[string]archivedRecord
-	archivesOK     bool
 
 	sessions map[string]machineSessionSnap
 }
@@ -338,25 +325,6 @@ func (d *Domain) loadMachines(ctx context.Context, cache *batchCache) ([]assista
 	return list, ok
 }
 
-func (d *Domain) loadArchives(ctx context.Context, cache *batchCache) (map[string]archivedRecord, bool) {
-	if cache.archivesLoaded {
-		return cache.archives, cache.archivesOK
-	}
-	cache.archivesLoaded = true
-	st := d.store()
-	if st == nil {
-		return nil, true
-	}
-	records := map[string]archivedRecord{}
-	if _, err := st.Setting(ctx, agentArchivesSettingKey, &records); err != nil {
-		d.logf("references: archives: %v", err)
-		return nil, false
-	}
-	cache.archives = records
-	cache.archivesOK = true
-	return records, true
-}
-
 func (d *Domain) resolveTodo(ctx context.Context, q assistantwire.ReferenceQuery, cache *batchCache) assistantwire.ReferenceResult {
 	res := assistantwire.ReferenceResult{
 		Kind:   assistantwire.ReferenceKindTodo,
@@ -476,10 +444,6 @@ func (d *Domain) resolveAgent(ctx context.Context, q assistantwire.ReferenceQuer
 		return res
 	}
 	complete := machinesComplete
-	archives, archivesOK := d.loadArchives(ctx, cache)
-	if !archivesOK {
-		complete = false
-	}
 	todos, _ := d.loadTodos(ctx, cache)
 
 	lowerQuery := strings.ToLower(q.Raw)
@@ -488,7 +452,7 @@ func (d *Domain) resolveAgent(ctx context.Context, q assistantwire.ReferenceQuer
 	seen := map[[2]string]bool{}
 
 	for _, m := range targets {
-		snap := d.loadMachineSessions(ctx, m, archives, todos, cache)
+		snap := d.loadMachineSessions(ctx, m, todos, cache)
 		if !snap.complete {
 			complete = false
 		}
@@ -560,12 +524,25 @@ func (d *Domain) resolveAgent(ctx context.Context, q assistantwire.ReferenceQuer
 	return res
 }
 
-func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device, archives map[string]archivedRecord, todos []TodoEntry, cache *batchCache) machineSessionSnap {
+func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device, todos []TodoEntry, cache *batchCache) machineSessionSnap {
 	if snap, ok := cache.sessions[m.ID]; ok {
 		return snap
 	}
 	machineOnline := m.Online || m.Reachable
 	complete := machineOnline
+	var archives []db.SessionArchive
+	if st := d.store(); st != nil {
+		rows, err := st.SessionArchives(ctx, m.ID)
+		if err != nil {
+			d.logf("references: archives %s: %v", m.ID, err)
+			complete = false
+		}
+		archives = rows
+	}
+	byID := make(map[string]db.SessionArchive, len(archives))
+	for _, rec := range archives {
+		byID[rec.Session.SessionID] = rec
+	}
 	var live []proto.Session
 	if d.source != nil {
 		rows, ok, err := d.source.Sessions(ctx, m.ID)
@@ -592,7 +569,7 @@ func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device
 		}
 		archived := row.Archived
 		if !row.Assistant && len(archives) > 0 {
-			if rec, ok := archiveForRow(m.ID, row, archives); ok {
+			if rec, ok := archiveForRow(row, byID); ok {
 				archived = rec.Archived
 			}
 		}
@@ -627,7 +604,7 @@ func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device
 	// strictly read-only: never mutate or auto-restore archive entries.
 	if len(archives) > 0 {
 		for _, rec := range archives {
-			row := rec.Session
+			row := rec.Session.OfflineSession()
 			if row.MachineID != m.ID || row.SessionID == "" || row.Assistant {
 				continue
 			}
@@ -711,22 +688,17 @@ func sessionTitle(row proto.Session) string {
 	return cmp.Or(strings.TrimSpace(row.Title), strings.TrimSpace(row.AgentLabel), strings.TrimSpace(row.Agent))
 }
 
-func archiveKey(machineID, sessionID string) string {
-	raw, _ := json.Marshal([2]string{machineID, sessionID})
-	return string(raw)
-}
-
-func archiveForRow(machineID string, row proto.Session, records map[string]archivedRecord) (archivedRecord, bool) {
-	var best archivedRecord
+func archiveForRow(row proto.Session, records map[string]db.SessionArchive) (db.SessionArchive, bool) {
+	var best db.SessionArchive
 	var ok bool
 	for _, alias := range row.Aliases() {
-		if r, found := records[archiveKey(machineID, alias)]; found {
+		if r, found := records[alias]; found {
 			if !ok || r.ChangedAt.After(best.ChangedAt) {
 				best, ok = r, true
 			}
 		}
 	}
-	if r, found := records[archiveKey(machineID, row.SessionID)]; found {
+	if r, found := records[row.SessionID]; found {
 		if !ok || !best.ChangedAt.After(r.ChangedAt) {
 			best, ok = r, true
 		}

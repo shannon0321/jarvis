@@ -1022,9 +1022,11 @@ func (st *memStore) Tracks(context.Context) ([]db.Track, error) { return []db.Tr
 
 type memStore struct {
 	noPlans
-	mu   sync.Mutex
-	vals map[string][]byte
-	puts int
+	archivesMu    sync.Mutex
+	archiveLegacy map[string]bool
+	mu            sync.Mutex
+	vals          map[string][]byte
+	puts          int
 	// failSetting: what reading a setting fails with (nil: it reads; set through setFailSetting).
 	failSetting error
 	// failPut: what writing settings fails with (nil: it writes); nothing is written then.
