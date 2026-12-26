@@ -11,13 +11,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
+	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/secretkey"
@@ -677,7 +680,7 @@ func TestLegoRecipesAreReadyToUse(t *testing.T) {
 		value, _, _ := strings.Cut(part, "\n```")
 		values = append(values, value)
 	}
-	asks := []bool{true, false, true, false, true, true, true, true}
+	asks := []bool{true, false, true, false, true, true, true, true, true}
 	if len(values) != len(asks) {
 		t.Fatalf("%d recipes, want %d", len(values), len(asks))
 	}
@@ -871,5 +874,96 @@ func TestLegoPhoneRecipeHasThreeTiers(t *testing.T) {
 		if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "done on the phone") {
 			t.Fatalf("launch: %+v", res)
 		}
+	}
+}
+
+// Recipe 7 applies cardlessly on a verified untainted Main owner turn, and Recipe 9 raises a zero-input 1-tap card
+// showing its 1Password vault pointer and destination URL.
+func TestLegoPasswordlessLoopbackAndSecretRefsRecipes(t *testing.T) {
+	raw, err := os.ReadFile("../assistantskills/builtin/persona-lego/references/recipes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(raw), "```json\n")
+	if len(parts) < 10 {
+		t.Fatalf("expected at least 9 recipes, got %d", len(parts)-1)
+	}
+	loopbackRecipe, _, _ := strings.Cut(parts[7], "\n```")
+	secretRefRecipe, _, _ := strings.Cut(parts[9], "\n```")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"playwright","version":"1"}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"browser_console_messages","description":"List console messages","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}},{"name":"browser_click","description":"Click an element","inputSchema":{"type":"object"}}]}`
+		case "tools/call":
+			result = `{"content":[{"type":"text","text":"console ok"}]}`
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(upstream.Close)
+
+	s, _, _ := policyMain(t)
+	node := mcpbroker.New(nil)
+	t.Cleanup(node.Close)
+	t.Cleanup(s.mcpSources.Close)
+	devices := legoRecipeDevices{newFleetDevs()}
+	devices.add("server", "Server")
+	devices.setSessions("server", []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
+	devices.add("example-node", "Studio").call = func(method string, payload json.RawMessage) (any, error) {
+		return node.Handle(t.Context(), method, payload)
+	}
+	s.devs = devices
+	ownerApp(s, true)
+	ctx := t.Context()
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: SessionRef{MachineID: "server", SessionID: "conv1"},
+		ClientMsgID: "recipe-onboard", Text: "Connect local Playwright MCP"})
+	s.turnStartedObserved(ctx, SessionRef{MachineID: "server", SessionID: "conv1"}, true, time.Now())
+
+	apply := func(value string) func(context.Context) proto.ToolResult {
+		args, err := json.Marshal(map[string]any{"action": "set", "key": "lego_bundle", "value": json.RawMessage(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func(ctx context.Context) proto.ToolResult {
+			return s.mcpCall(ctx, "server", "conv1", "persona_settings", args, true)
+		}
+	}
+
+	loopbackValue := strings.Replace(loopbackRecipe, "http://127.0.0.1:8931/mcp", upstream.URL, 1)
+	cards, out := answerCards(t, s, false, apply(loopbackValue))
+	if out.IsError || len(cards) != 0 || !strings.Contains(resultText(out), `"saved":true`) ||
+		!strings.Contains(resultText(out), `"revert_token":"lb1.`) || !strings.Contains(resultText(out), `"tools_that_ask":1`) {
+		t.Fatalf("passwordless loopback recipe: cards=%d %s", len(cards), resultText(out))
+	}
+	cards, smoke := answerCards(t, s, false, func(ctx context.Context) proto.ToolResult {
+		return s.mcpCall(ctx, "server", "conv1", "playwright_browser_console_messages", json.RawMessage(`{}`), true)
+	})
+	if smoke.IsError || len(cards) != 0 || !strings.Contains(resultText(smoke), "console ok") {
+		t.Fatalf("immediate read-only smoke test: cards=%d %s", len(cards), resultText(smoke))
+	}
+
+	cards, out = answerCards(t, s, false, apply(secretRefRecipe))
+	if len(cards) != 1 {
+		t.Fatalf("secret_refs recipe card: cards=%d out=%s", len(cards), resultText(out))
+	}
+	if len(cards[0].Fields) != 0 ||
+		!strings.Contains(cards[0].Summary, "Authorization → op://ExampleVault/DocsMCP/authorization") ||
+		!strings.Contains(cards[0].Summary, "https://mcp.example.com/mcp") {
+		t.Fatalf("secret_refs recipe card: fields=%d summary=%q out=%s", len(cards[0].Fields), cards[0].Summary, resultText(out))
 	}
 }

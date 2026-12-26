@@ -740,3 +740,71 @@ func TestSyncDoesNotLinkTheRetiredKnowledgeCLIInstall(t *testing.T) {
 		t.Fatalf("independent skill link: %q, %v", got, err)
 	}
 }
+
+func TestPersonaLegoSkillCoversAINativeOnboarding(t *testing.T) {
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
+	dir := t.TempDir()
+	if err := Sync(dir, t.TempDir(), Selection{}, quiet); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := LocalCatalog([]Root{{Path: dir, Source: "project"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, e := range entries {
+		if e.Name != "persona-lego" {
+			continue
+		}
+		found = true
+		e.Path = "/example/assistant/.claude/skills/persona-lego/SKILL.md"
+		b, err := json.Marshal(e)
+		if err != nil || len(b) > 512 {
+			t.Fatalf("persona-lego catalog entry %d bytes (want <= 512): %v", len(b), err)
+		}
+	}
+	if !found {
+		t.Fatal("persona-lego missing from LocalCatalog")
+	}
+	read := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "persona-lego", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	skillBody := read("SKILL.md")
+	for _, want := range []string{
+		"machines_list",
+		"machine_exec",
+		"built-in `android` capability",
+		`"action": "probe"`,
+		"`raw`",
+		"`wire_name`",
+		"`read_only_hint`",
+		"`lego_bundle`",
+		`"dry_run": true`,
+		"`secret_refs`",
+		"`op://",
+		"`persona_call`",
+		"`revert_token`",
+		"](references/recipes.md)",
+	} {
+		if !strings.Contains(skillBody, want) {
+			t.Errorf("persona-lego SKILL.md missing %q", want)
+		}
+	}
+	recipesBody := read("references/recipes.md")
+	for _, want := range []string{
+		"built-in `android` capability",
+		`"action": "probe"`,
+		`"secret_refs"`,
+		"op://ExampleVault/DocsMCP/authorization",
+		"0 cards",
+	} {
+		if !strings.Contains(recipesBody, want) {
+			t.Errorf("persona-lego recipes.md missing %q", want)
+		}
+	}
+}

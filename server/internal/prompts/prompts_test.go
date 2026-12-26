@@ -473,3 +473,46 @@ func TestScopedReadsKeepExecutionEvidenceAcrossRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPSourceSettingsMatchesMainSettingsSchema(t *testing.T) {
+	t.Parallel()
+	text := RenderMCPSourceSettings()
+	var schema struct {
+		Properties struct {
+			Action struct {
+				Enum []string `json:"enum"`
+			} `json:"action"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(Tool("main_persona_settings").InputSchema, &schema); err != nil {
+		t.Fatalf("main_persona_settings schema: %v", err)
+	}
+	for _, action := range []string{"set", "add", "remove", "import", "export", "revert", "probe", "reload"} {
+		if !slices.Contains(schema.Properties.Action.Enum, action) {
+			t.Errorf("main_persona_settings schema missing action %q", action)
+		}
+		if !strings.Contains(text, action) {
+			t.Errorf("mcp_source_settings missing action %q", action)
+		}
+	}
+	for _, want := range []string{
+		"secret_refs",
+		"op://",
+		"raw",
+		"wire_name",
+		"read_only_hint",
+		"discovered_tools",
+		"revert_token",
+		"0 cards",
+		"built-in android capability",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("mcp_source_settings missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"~/.persona", ".claude/", "persona-work"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("mcp_source_settings must not name %q", forbidden)
+		}
+	}
+}
