@@ -12,7 +12,7 @@ import { Icon } from "../../../ui/icons";
 import { Chevron } from "../../../ui/icons/IconTurn";
 import { Away, Here, StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
-import { Chip, CHIP_STYLE, chipClass, Chips, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
+import { Chip, chipClass, Chips, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
 import { kb, kindName, originName, sourceTitle, stateWords, toolName, transportName } from "./words";
 
 /** The kinds with a chip of their own; a menu holds the rest. */
@@ -43,7 +43,7 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
         <Chips label={t("wiring.kinds")} value={kind} onPick={pick} items={PICKS.map((k) => ({ key: k, label: kindName(k) }))}
           trailing={rest.length > 0 && (
             <button type="button" aria-haspopup="menu" aria-expanded={menu !== null} aria-pressed={away ? true : undefined}
-              onClick={(e) => setMenu(menu ? null : e.currentTarget)} className={chipClass(away)} style={CHIP_STYLE}>
+              onClick={(e) => setMenu(menu ? null : e.currentTarget)} className={chipClass(away)}>
               {away ? kindName(kind) : t("wiring.more_kinds")}
               <Chevron open={menu !== null} from="down" size={12} className="text-ink-3" />
             </button>
@@ -192,7 +192,7 @@ function SourceDetail({ row, kind }: { row: WiringRow; kind: string }) {
       <LateBody ready={Boolean(tools)} error={read.error} onRetry={read.reload}>
         {tools && (
           <div className="flex flex-col gap-3">
-            {tools.items.length > 0 && <ul className="divide-y divide-line rounded-control border border-line">{tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} />)}</ul>}
+            {tools.items.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">{tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} />)}</ul>}
             {tools.folded_lazy_count > 0 && (
               <div><Button size="sm" tone="quiet" onClick={() => { setLazy(true); setPage(1); }}>{t("wiring.more_lazy", { count: tools.folded_lazy_count })}</Button></div>
             )}

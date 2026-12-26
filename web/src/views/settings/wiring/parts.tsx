@@ -289,8 +289,8 @@ export function Folded({ count, children }: { count: number; children: ReactNode
 /** A word on a flat ground; `tone` colours only the word. */
 export function Chip({ children, tone }: { children: ReactNode; tone?: "attention" | "red" }) {
   return (
-    <span className={cx("inline-flex h-5.5 shrink-0 items-center rounded-chip bg-field px-2 text-label",
-      tone === "attention" ? "text-attention" : tone === "red" ? "text-red" : "text-ink-3")}>
+    <span className={cx("inline-flex h-5.5 shrink-0 items-center rounded-chip bg-field px-2 text-label shadow-hairline",
+      tone === "attention" ? "text-attention" : tone === "red" ? "text-red" : "text-ink-2")}>
       {children}
     </span>
   );
@@ -320,16 +320,10 @@ export function Pager({ list, folded, onPage }: { list: Pick<WiringList, "page" 
   );
 }
 
-/** Inline transition for filter chips so bg-accent-tint and shadow-btn animate together with zero new CSS rules. */
-export const CHIP_STYLE = {
-  transitionProperty: "color, background-color, box-shadow",
-  transitionTimingFunction: "var(--ease-out-strong)",
-} as const;
-
 /** A filter's chip, and the look of any button that stands in a row of them. */
 export const chipClass = (on: boolean) => cx(
-  "touch-hit inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-meta whitespace-nowrap duration-(--dur-state) motion-reduce:transition-none pointer-coarse:h-9",
-  on ? "bg-accent-tint text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink active:bg-hover-2",
+  "touch-hit inline-flex h-7 shrink-0 items-center gap-1.5 rounded-chip px-2.5 text-meta whitespace-nowrap transition-colors duration-(--dur-state) motion-reduce:transition-none pointer-coarse:h-9",
+  on ? "bg-accent-tint font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink active:bg-hover-2",
 );
 
 /** Choices, on as many rows as they need: none is cut off at the edge of a phone. */
@@ -339,7 +333,7 @@ export function Chips<K extends string>({ label, items, value, onPick, trailing 
   return (
     <div role="group" aria-label={label} className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5">
       {items.map((item) => (
-        <button key={item.key} type="button" aria-pressed={value === item.key} onClick={() => onPick(item.key)} className={chipClass(value === item.key)} style={CHIP_STYLE}>
+        <button key={item.key} type="button" aria-pressed={value === item.key} onClick={() => onPick(item.key)} className={chipClass(value === item.key)}>
           {item.label}
           {item.count !== undefined && <span className="text-label text-ink-3 tabular-nums">{item.count}</span>}
         </button>

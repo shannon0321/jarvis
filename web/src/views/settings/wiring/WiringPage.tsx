@@ -113,7 +113,7 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
               onPointerLeave={() => setPressedTab(null)}
               onPointerCancel={() => setPressedTab(null)}
               className={cx(
-                "relative z-[1] flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-2 text-meta leading-tight transition-colors duration-(--dur-state) motion-reduce:transition-none pointer-coarse:min-h-11",
+                "relative z-[1] flex min-h-8 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 text-label leading-tight transition-colors duration-(--dur-state) motion-reduce:transition-none pointer-coarse:min-h-11 sm:flex-1 sm:px-3 sm:text-meta",
                 section === s ? "font-medium text-ink" : pressedTab === s ? "text-ink" : "text-ink-2 hover:text-ink",
               )}>
               {sectionLabel[s]}
@@ -187,20 +187,29 @@ function Alerts({ alerts, section, onGo }: { alerts: Wiring["exceptions"]; secti
   const [last, setLast] = useState(alerts);
   if (alerts.length > 0 && alerts !== last) setLast(alerts);
   // real 44 px boxes on a touch screen: these wrap, and centred touch squares would cover one another's press
-  const look = "inline-flex items-center text-accent-ink underline-offset-2 hover:underline pointer-coarse:min-h-11";
+  const look = "inline-flex items-center text-link pointer-coarse:min-h-11";
   return (
-    <div data-wiring-alerts="" role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card border border-line bg-surface px-3 py-2 text-label">
-      <span className="text-attention">{t("wiring.alerts")}</span>
-      {last.map((a) => {
-        const words = t(`wiring.alert_${a.kind}`, { count: a.count });
-        const mid = section === "trace" && a.kind === "offline_nodes" && a.count === 1 ? a.links[0]?.id : undefined;
-        if (mid) {
-          const to = { name: "machine", mid } as const;
-          return <a key={a.kind} href={href(to)} onClick={(e) => onLinkClick(e, to)} className={look}>{words}</a>;
-        }
-        return <button key={a.kind} type="button" onClick={() => onGo(ALERT_SECTION[a.kind] ?? "tools")} className={look}>{words}</button>;
-      })}
-    </div>
+    <Notice
+      tone="attention"
+      compact
+      role="status"
+      className="mb-3"
+      data-wiring-alerts=""
+      message={
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-medium text-ink max-sm:basis-full">{t("wiring.alerts")}</span>
+          {last.map((a) => {
+            const words = t(`wiring.alert_${a.kind}`, { count: a.count });
+            const mid = section === "trace" && a.kind === "offline_nodes" && a.count === 1 ? a.links[0]?.id : undefined;
+            if (mid) {
+              const to = { name: "machine", mid } as const;
+              return <a key={a.kind} href={href(to)} onClick={(e) => onLinkClick(e, to)} className={look}>{words}</a>;
+            }
+            return <button key={a.kind} type="button" onClick={() => onGo(ALERT_SECTION[a.kind] ?? "tools")} className={look}>{words}</button>;
+          })}
+        </span>
+      }
+    />
   );
 }
 

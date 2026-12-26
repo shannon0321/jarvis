@@ -500,7 +500,7 @@ describe("Settings › Capabilities", () => {
     expect(chips.className.split(" ")).toEqual(expect.arrayContaining(["flex", "max-w-full", "flex-wrap"]));
   });
 
-  const offlineAlert = (count: number) => all("[data-wiring-alerts] > :is(a, button)").find((e) => e.textContent === t("wiring.alert_offline_nodes", { count }))!;
+  const offlineAlert = (count: number) => all("[data-wiring-alerts] :is(a, button)").find((e) => e.textContent === t("wiring.alert_offline_nodes", { count }))!;
 
   it("names an offline computer by a link to its page, and from the record the alert goes straight there", async () => {
     await mount();
@@ -681,5 +681,42 @@ describe("Settings › Capabilities", () => {
     expect($(`[data-wiring-row="${first.id}"]`)!.textContent).toContain("demo_search");
     await act(async () => vi.advanceTimersByTime(500));
     expect($(`[data-wiring-row="${first.id}"] [data-spinner]`)).toBeNull();
+  });
+
+  it("renders unified attention Notice alerts, responsive tabs, flat filter chips and recessed tool lists", async () => {
+    vi.mocked(readWiring).mockImplementation(async () => {
+      const data = toolsSample();
+      data.tools!.role_options = [{ kind: "main" }, { kind: "supervisor" }, { kind: "worker" }, { kind: "scheduled" }, { kind: "assistant" }];
+      return data;
+    });
+    await mount();
+
+    // Alerts use the shared attention Notice surface (same grammar as paused_all) with a warning icon and link buttons.
+    const alertBar = $("[data-wiring-alerts]")!;
+    expect(alertBar.getAttribute("role")).toBe("status");
+    expect(alertBar.hasAttribute("data-notice")).toBe(true);
+    expect(alertBar.getAttribute("data-notice-tone")).toBe("attention");
+    expect(alertBar.querySelector("svg")).toBeTruthy();
+
+    // Segmented tabs adapt padding and typography for 390px viewports while keeping desktop sm: tokens.
+    expect(tab("tools").className.split(" ")).toEqual(expect.arrayContaining(["flex-auto", "px-1.5", "text-label", "sm:flex-1", "sm:px-3", "sm:text-meta"]));
+
+    // Role filter chips and more_kinds trigger are flat rounded-chip controls without shadow-btn.
+    const activeChip = button(t("wiring.kind_main"));
+    expect(activeChip.className.split(" ")).toEqual(expect.arrayContaining(["rounded-chip", "bg-accent-tint", "font-medium", "text-ink"]));
+    expect(activeChip.className).not.toContain("shadow-btn");
+    expect(activeChip.className).not.toContain("rounded-control");
+    const moreBtn = $(`[role="group"][aria-label="${t("wiring.kinds")}"] button[aria-haspopup="menu"]`)!;
+    expect(moreBtn.className.split(" ")).toContain("rounded-chip");
+    expect(moreBtn.className).not.toContain("shadow-btn");
+
+    // Expanded source tool list steps into a recessed bg-inset well with crisp hairline chips.
+    const [first] = toolsSample().tools!.roles[0].server_summaries;
+    await click(rowButton(first.id));
+    const toolList = $(`[data-wiring-row="${first.id}"] ul`)!;
+    expect(toolList.className.split(" ")).toEqual(expect.arrayContaining(["overflow-hidden", "rounded-control", "bg-inset", "shadow-hairline"]));
+    expect(toolList.className).not.toContain("border-line");
+    const chip = toolList.querySelector("span.rounded-chip")!;
+    expect(chip.className.split(" ")).toEqual(expect.arrayContaining(["bg-field", "shadow-hairline"]));
   });
 });
