@@ -258,7 +258,8 @@ describe("a group", () => {
   });
 
   it("draws a hundred of its Agents, more when asked, and always the one that is open", async () => {
-    await show(Array.from({ length: 250 }, (_, i) => agent(String(i).padStart(3, "0"), { started_at: ago(5 + i / 100) })));
+    // all at work: a crowded folder keeps only the last few of those that only did something within the day
+    await show(Array.from({ length: 250 }, (_, i) => agent(String(i).padStart(3, "0"), { started_at: ago(5 + i / 100), state: "working", status: "working" })));
     const drawn = () => host.querySelectorAll("[data-sidebar-session]").length, more = () => [...host.querySelectorAll<HTMLButtonElement>("[data-sidebar-agents] button:not([aria-expanded])")];
     expect([drawn(), more()[0]!.textContent]).toEqual([100, "加载更多150"]);
     await act(async () => { more()[0]!.click(); });
@@ -501,7 +502,7 @@ describe("before the hub has answered", () => {
 });
 
 it("brings the open row into sight when it is opened elsewhere, and leaves a list alone that somebody is at", async () => {
-  const many = Array.from({ length: 40 }, (_, i) => agent(String(i), { started_at: ago(5 + i / 100) }));
+  const many = Array.from({ length: 40 }, (_, i) => agent(String(i), { started_at: ago(5 + i / 100), state: "working", status: "working" }));
   const scroller = () => host.querySelector<HTMLElement>("[data-row-scroller]")!;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const at = [...host.querySelectorAll("[data-sidebar-session]")].indexOf(this), top = at < 0 ? 0 : at * 30 - scroller().scrollTop;

@@ -46,29 +46,62 @@ export function projectKeys(sessions: readonly Session[]): (s: Session) => strin
   return (s) => { const { folder, named } = placedAt(s); return folder || (known.get(named) ?? named); };
 }
 
+/** Whether an Agent is at something: it works, asks or starts, or goes on by itself once what it waits for is there. */
+function atWork(s: Session): boolean {
+  const state = sessionListState(s);
+  return state === "needs_you" || state === "working" || Boolean(s.starting || s.wait) || moves(s);
+}
+
 /** Whether an Agent is under way: it works, asks or starts, or goes on by itself once what it waits for is there. `away`: its computer
  *  is out of reach, and what it was doing there says nothing of now. */
 export function underWay(s: Session, now: number, away = false): boolean {
-  const state = sessionListState(s);
-  return !away && (state === "needs_you" || state === "working" || Boolean(s.starting || s.wait) || moves(s)) || usageLimitAgent(s, now);
+  return !away && atWork(s) || usageLimitAgent(s, now);
 }
 
 const DAY_MS = 86_400_000;
-/** Whether an Agent stands in the list by itself: it is under way or pinned, has a task that is open, also one that waits, or did
- *  something within the last day. Finished and never opened is no reason: most Agents were started by the assistant, and it has told
- *  what came of them. */
-export const inSight = (s: Session, pins: AgentPins, now: number, away = false): boolean =>
-  underWay(s, now, away) || Boolean(s.todo) || pins.sessions.includes(agentKey(s)) || now - Date.parse(s.updated_at ?? "") < DAY_MS;
+/** Why an Agent stands in the list by itself, if it does. `true`: it is under way or pinned, or has a task that is open, also one that
+ *  waits. "lately": it only did something within the last day, and a crowded folder keeps just the last of those (`standing`).
+ *  Finished and never opened is no reason: most Agents were started by the assistant, and it has told what came of them. */
+export type Sight = boolean | "lately";
+export const inSight = (s: Session, pins: AgentPins, now: number, away = false): Sight =>
+  underWay(s, now, away) || Boolean(s.todo) || pins.sessions.includes(agentKey(s)) || (now - Date.parse(s.updated_at ?? "") < DAY_MS && "lately");
 
-/** The Agents (`agentKey`) that stand in the list: everybody with a reason to. `before`: who stood there. While somebody is at the
- *  list nobody goes (`watched`), and one that is on the screen under an opened line (`unfolded`) stays under the pointer. */
-export function standing(sessions: readonly Session[], before: ReadonlySet<string>, reason: (s: Session) => boolean, watched: boolean, unfolded: (s: Session) => boolean): ReadonlySet<string> {
+/** A folder with more than CROWD in sight hides who is at work: of those there only "lately" it shows the KEPT that did something
+ *  last. */
+const CROWD = 12, KEPT = 6;
+
+/** The Agents (`agentKey`) that stand in the list: everybody with a reason to, but for those a crowded folder has no room for.
+ *  `before`: who stood there. While somebody is at the list nobody goes (`watched`), and one that is on the screen under an opened
+ *  line (`unfolded`) stays under the pointer. */
+export function standing(sessions: readonly Session[], before: ReadonlySet<string>, reason: (s: Session) => Sight, watched: boolean, unfolded: (s: Session) => boolean): ReadonlySet<string> {
+  const why = new Map(sessions.map((s) => [s, reason(s)])), out = noRoom(sessions, why, before, watched);
   const now = new Set<string>();
   for (const s of sessions) {
-    const key = agentKey(s);
-    if (before.has(key) ? watched || reason(s) : reason(s) && !unfolded(s)) now.add(key);
+    const key = agentKey(s), stands = Boolean(why.get(s)) && !out.has(s);
+    if (before.has(key) ? watched || stands : stands && !unfolded(s)) now.add(key);
   }
   return now.size === before.size && [...now].every((key) => before.has(key)) ? before : now;
+}
+
+/** Those a folder leaves out. Of its Agents that are there only "lately", a crowded one shows the KEPT that did something last. And
+ *  while somebody is at the list (`watched`), none of them comes into a folder that already stands there, or rows would move under
+ *  the pointer. */
+function noRoom(sessions: readonly Session[], why: ReadonlyMap<Session, Sight>, before: ReadonlySet<string>, watched: boolean): ReadonlySet<Session> {
+  const keyOf = projectKeys(sessions), folders = new Map<string, Session[]>(), out = new Set<Session>();
+  for (const s of sessions) {
+    const key = keyOf(s), folder = folders.get(key);
+    if (folder) folder.push(s); else folders.set(key, [s]);
+  }
+  for (const folder of folders.values()) {
+    const seen = folder.filter((s) => why.get(s));
+    const crowded = seen.length > CROWD, lookedAt = watched && folder.some((s) => before.has(agentKey(s)));
+    if (!crowded && !lookedAt) continue;
+    // what was at work on a computer out of reach is not a thing of the past: one that only blinks moves nothing
+    const lately = seen.filter((s) => why.get(s) === "lately" && !atWork(s)).sort((a, b) => Date.parse(b.updated_at ?? "") - Date.parse(a.updated_at ?? "") || byName(a, b));
+    if (crowded) for (const s of lately.slice(KEPT)) out.add(s);
+    if (lookedAt) for (const s of lately) if (!before.has(agentKey(s))) out.add(s);
+  }
+  return out;
 }
 
 export interface AgentProject {

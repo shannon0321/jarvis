@@ -483,9 +483,10 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   stands in the column (the owner, 2026-12-25): what is chosen once in a while does not take a line of its own. Between that line and the list there is no
   edge: rows fade where they scroll under (`sidebar-scroll`).
 - **An Agent's row stays where it is, whatever the Agent does.** By folder the one started last is first, after those that are pinned. In
-  sight is who asks, works or goes on by itself, who is pinned or open, and who did something within a day; the others are one line at the
-  end of their project, **Earlier** and their number, and projects with nobody in sight the last line of their computer. By time a row
-  moves only when its Agent starts or comes to rest, or a day ends. Nobody leaves or moves while the pointer or the focus is there.
+  sight is who asks, works or goes on by itself, who is pinned or open, and who did something within a day (a folder with more than twelve
+  in sight keeps the six of these that did something last); the others are one line at the end of their project, **Earlier** and their
+  number, and projects with nobody in sight the last line of their computer. By time a row moves only when its Agent starts or comes to
+  rest, or a day ends. Nobody leaves or moves while the pointer or the focus is there.
 - One chevron button (`FoldAllButton`) is a list's only Collapse all / Expand all and shows the next action. A flat list gets
   no invented heading. A fold is a button with `aria-expanded`; a destination is a link with `aria-current` when selected.
 - A row shows its most urgent state once, and one that needs the user is in sight without opening anything. A child or side
