@@ -134,6 +134,12 @@ func CheckEvent(rule hookwire.RuleConfig) error {
 			return errors.New("coalesce, limits and agent delivery require InboxReceived observe mode")
 		}
 	}
+	if rule.Event.A2A() {
+		return checkA2A(rule)
+	}
+	if key := a2aKey(rule.Match); key != "" {
+		return fmt.Errorf("match.%s is a key of %s and %s alone", key, hookwire.A2ASend, hookwire.A2AReceived)
+	}
 	if rule.Event.Channel() {
 		return checkChannel(rule)
 	}
@@ -277,6 +283,89 @@ func checkFiling(raw json.RawMessage) error {
 		return errors.New("transform_payload: tier is action, fyi or noise")
 	}
 	return nil
+}
+
+// a2aKeys are the match keys of A2ASend and A2AReceived, as their errors name them.
+const a2aKeys = "peer_kinds, peer_ids, intents, text_regex, roles, harnesses, cwd_globs"
+
+// checkA2A: a rule of A2ASend or A2AReceived takes an exchange by a2aKeys and any. A gate of A2AReceived names
+// peer_kinds ["external"]: what arrives between the owner's own sessions is only observed. A declarative rule passes,
+// denies or, on A2ASend, asks: a rewrite is a handler's, which is shown the words.
+func checkA2A(rule hookwire.RuleConfig) error {
+	other := withoutA2AKeys(rule.Match)
+	if key := cmp.Or(inboxKey(other), toolKey(other)); key != "" {
+		return fmt.Errorf("match.%s is not a key of %s, whose keys are %s and any", key, rule.Event, a2aKeys)
+	}
+	if kind, found := unknownPeerKind(rule.Match); found {
+		return fmt.Errorf("match.peer_kinds is internal or external, not %q", kind)
+	}
+	if rule.Observes() {
+		return nil
+	}
+	if rule.Event == hookwire.A2AReceived && !externalOnly(rule.Match) {
+		return errors.New(`a gate of A2AReceived names match.peer_kinds ["external"]: what arrives between the owner's ` +
+			`own sessions is only observed (mode "observe")`)
+	}
+	h := rule.Handler
+	if h.Type != hookwire.Declarative {
+		return nil
+	}
+	if h.TransformPayload != nil || len(h.InjectContext) > 0 || len(h.EmitMessages) > 0 {
+		return fmt.Errorf("a declarative %s rule changes and adds nothing: a command, http or extension handler rewrites the text", rule.Event)
+	}
+	return validateDecision(rule.Event, h.Decision)
+}
+
+// a2aKey names a match key m has, in any branch, that only A2ASend and A2AReceived take, "" for none. text_regex is
+// an Inbox key too.
+func a2aKey(m hookwire.Matcher) string {
+	switch {
+	case m.PeerKinds != nil:
+		return "peer_kinds"
+	case m.PeerIds != nil:
+		return "peer_ids"
+	case m.Intents != nil:
+		return "intents"
+	}
+	for _, branch := range m.Any {
+		if key := a2aKey(branch); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// withoutA2AKeys is m without the keys an exchange is taken by, in every branch: what is left it has nothing for.
+func withoutA2AKeys(m hookwire.Matcher) hookwire.Matcher {
+	m.PeerKinds, m.PeerIds, m.Intents, m.TextRegex = nil, nil, nil, ""
+	m.Roles, m.Harnesses, m.CwdGlobs = nil, nil, nil
+	m.Any = slices.Clone(m.Any)
+	for i := range m.Any {
+		m.Any[i] = withoutA2AKeys(m.Any[i])
+	}
+	return m
+}
+
+func unknownPeerKind(m hookwire.Matcher) (string, bool) {
+	for _, kind := range m.PeerKinds {
+		if kind != hookwire.PeerInternal && kind != hookwire.PeerExternal {
+			return kind, true
+		}
+	}
+	for _, branch := range m.Any {
+		if kind, found := unknownPeerKind(branch); found {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+// externalOnly: m takes nothing but an exchange with a registered Agent.
+func externalOnly(m hookwire.Matcher) bool {
+	if len(m.PeerKinds) > 0 && !slices.ContainsFunc(m.PeerKinds, func(k string) bool { return k != hookwire.PeerExternal }) {
+		return true
+	}
+	return len(m.Any) > 0 && !slices.ContainsFunc(m.Any, func(b hookwire.Matcher) bool { return !externalOnly(b) })
 }
 
 // inboxKey names a match key m has, in any branch, that only InboxReceived or the channel events take, "" for none.
@@ -532,7 +621,8 @@ func checkHandler(rule hookwire.RuleConfig) error {
 // emptyList: a list of m or of a branch is there but empty.
 func emptyList(m hookwire.Matcher) bool {
 	for _, list := range [][]string{m.Roles, m.Harnesses, m.ToolKinds, m.ToolNames, m.SignalKinds, m.CwdGlobs, m.PathGlobs,
-		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds, m.ChannelIds} {
+		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds, m.ChannelIds,
+		m.PeerKinds, m.PeerIds, m.Intents} {
 		if list != nil && len(list) == 0 {
 			return true
 		}

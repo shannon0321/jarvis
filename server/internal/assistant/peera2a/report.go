@@ -33,30 +33,35 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 	if err != nil {
 		return Task{}, false, err
 	}
+	if d.deps.Hooks != nil {
+		// A2AReceived judges the words outside a transaction, once: a report recorded before, or one the task cannot
+		// take, is not judged.
+		var r db.PeerTask
+		var seen bool
+		if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+			var err error
+			r, seen, err = reported(tx, id, rep, may)
+			return err
+		}); err != nil {
+			return Task{}, false, err
+		}
+		if !seen && CanTransition(r.State, rep.State) {
+			if err := d.admitCallback(ctx, r, &rep); err != nil {
+				return Task{}, false, err
+			}
+		}
+	}
 	now := d.now()
 	var row db.PeerTask
 	dup := false
 	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
-		r, found, err := tx.Task(id)
+		r, seen, err := reported(tx, id, rep, may)
 		if err != nil {
 			return err
 		}
-		if !found {
-			return errNotFound
-		}
-		if may != nil && !may(r.PeerID) {
-			return newError(http.StatusForbidden, CodeForbidden, "this credential reports for another peer's tasks")
-		}
-		if r.Binding != "" && r.Binding != string(a2awire.BindingPersonaPush) {
-			return newError(http.StatusConflict, CodeWrongState, "task "+id+" is not reported by callback ("+r.Binding+")")
-		}
-		if _, err := taskPeer(tx, r); err != nil {
-			return err
-		}
-		row = r
-		if _, seen, err := tx.EventByKey(id, rep.IdempotencyKey); err != nil || seen {
-			dup = seen
-			return err
+		row, dup = r, seen
+		if seen {
+			return nil
 		}
 		if err := setState(&r, rep, now); err != nil {
 			return err
@@ -76,6 +81,26 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 		d.route(ctx, row)
 	}
 	return toTask(row), dup, nil
+}
+
+// reported is task id, which rep reports on with may's leave, and whether it did before under rep's key.
+func reported(tx *db.PeerA2ATx, id string, rep Report, may func(peer string) bool) (db.PeerTask, bool, error) {
+	r, found, err := tx.Task(id)
+	switch {
+	case err != nil:
+		return r, false, err
+	case !found:
+		return r, false, errNotFound
+	case may != nil && !may(r.PeerID):
+		return r, false, newError(http.StatusForbidden, CodeForbidden, "this credential reports for another peer's tasks")
+	case r.Binding != "" && r.Binding != string(a2awire.BindingPersonaPush):
+		return r, false, newError(http.StatusConflict, CodeWrongState, "task "+id+" is not reported by callback ("+r.Binding+")")
+	}
+	if _, err := taskPeer(tx, r); err != nil {
+		return r, false, err
+	}
+	_, seen, err := tx.EventByKey(id, rep.IdempotencyKey)
+	return r, seen, err
 }
 
 // Cancel withdraws a task that has not ended: Persona stops waiting for it. A standard agent is asked to cancel it

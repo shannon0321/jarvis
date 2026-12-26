@@ -462,6 +462,8 @@ func failurePolicy(event hookwire.Event, policy hookwire.FailurePolicy) hookwire
 	case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned, hookwire.TaskReviewed,
 		hookwire.ChannelReceived, hookwire.ChannelSend:
 		return hookwire.FailClosed
+	case hookwire.A2ASend, hookwire.A2AReceived: // what cannot be judged does not cross
+		return hookwire.FailClosed
 	}
 	return hookwire.FailOpen
 }
@@ -831,6 +833,9 @@ func validateDecision(event hookwire.Event, d hookwire.Decision) error {
 	if event.Channel() && !slices.Contains([]hookwire.Action{hookwire.Pass, hookwire.Deny, hookwire.TransformPayload}, d.Action) {
 		return fmt.Errorf("invalid hook action for %s", event)
 	}
+	if event.A2A() && !a2aAction(event, d.Action) {
+		return fmt.Errorf("invalid hook action for %s", event)
+	}
 	switch d.Action {
 	case hookwire.Pass, hookwire.Deny, hookwire.AskOwner, hookwire.AskSupervisor, hookwire.InjectContext, hookwire.EmitMessages:
 		return nil
@@ -848,4 +853,15 @@ func validateDecision(event hookwire.Event, d hookwire.Decision) error {
 		}
 	}
 	return fmt.Errorf("invalid hook action for %s", event)
+}
+
+// a2aAction: an exchange between Agents passes, is refused or rewritten, and only a send may wait for a yes.
+func a2aAction(event hookwire.Event, action hookwire.Action) bool {
+	switch action {
+	case hookwire.Pass, hookwire.Deny, hookwire.TransformPayload:
+		return true
+	case hookwire.AskOwner, hookwire.AskSupervisor:
+		return event == hookwire.A2ASend
+	}
+	return false
 }

@@ -14,7 +14,8 @@ func LifecycleHookPlane(event string) string {
 		return wire.LifecycleHookPlaneNode
 	case wire.LifecycleHookEventTaskPlanned, wire.LifecycleHookEventTaskSignalRaised, wire.LifecycleHookEventTaskReviewed,
 		wire.LifecycleHookEventOwnerEscalated, wire.LifecycleHookEventInboxReceived,
-		wire.LifecycleHookEventChannelReceived, wire.LifecycleHookEventChannelSend:
+		wire.LifecycleHookEventChannelReceived, wire.LifecycleHookEventChannelSend,
+		wire.LifecycleHookEventA2ASend, wire.LifecycleHookEventA2AReceived:
 		return wire.LifecycleHookPlaneManager
 	}
 	return ""

@@ -19,5 +19,6 @@
   "err_scheme_unsupported": "Persona can't use this sign-in method of the external Agent: {detail}",
   "err_token_url_unconfirmed": "The token address is on another site than the Agent. Confirm it before Persona sends the client secret there: {detail}",
   "err_pairing_unknown": "That pairing request isn't waiting any more: it was handled or it expired.",
-  "err_pairing_limited": "Too many pairing requests right now. Wait a little and try again."
+  "err_pairing_limited": "Too many pairing requests right now. Wait a little and try again.",
+  "err_refused": "One of the owner's rules refused this: {detail}"
 }

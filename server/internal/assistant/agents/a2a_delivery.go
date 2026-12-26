@@ -456,6 +456,19 @@ func (s *Domain) fail(ctx context.Context, st Store, m *message, why string) err
 	return s.a2aBounce(ctx, st, m)
 }
 
+// received tells the observe rules of A2AReceived that m reached its session, after that is stored. It is work a rule
+// may make no more of (dispatch generation 1), so that two sessions' rules cannot answer each other for ever.
+// Persona's own notices are no message between sessions.
+func (s *Domain) received(ctx context.Context, m *message) {
+	if s.hooks == nil || m.Owner == noticeOwner || m.SourceSession == "" {
+		return
+	}
+	cause := causalContext(m.Causal)
+	cause.DispatchGen = 1
+	s.hooks.Received(context.WithoutCancel(ctx), m.target(), cause, hookwire.A2APayload{PeerKind: hookwire.PeerInternal,
+		PeerID: m.SourceSession, PeerMachineID: m.SourceMachine, Text: m.Text})
+}
+
 // a2aBounce tells the sender of failed message m, as a message of Persona's own, that it was not delivered and why,
 // so that it does not wait for an answer. A notice is never bounced.
 func (s *Domain) a2aBounce(ctx context.Context, st Store, m *message) error {

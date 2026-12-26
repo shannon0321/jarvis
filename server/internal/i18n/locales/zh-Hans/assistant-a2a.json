@@ -19,5 +19,6 @@
   "err_scheme_unsupported": "Persona 无法使用这个外部 Agent 的这种认证方式：{detail}",
   "err_token_url_unconfirmed": "令牌地址与这个 Agent 不在同一站点，请先确认，Persona 才会把客户端密钥发送到那里：{detail}",
   "err_pairing_unknown": "这条配对申请已不在等待中（已处理或已过期）。",
-  "err_pairing_limited": "配对申请太频繁了，请稍等再试。"
+  "err_pairing_limited": "配对申请太频繁了，请稍等再试。",
+  "err_refused": "主人的一条规则拒绝了它：{detail}"
 }

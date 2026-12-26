@@ -99,6 +99,11 @@ func (d *Domain) registerV1Routes(handle func(string, http.HandlerFunc), owner f
 		if !decodeLimit(w, r, &in, maxReportBody) {
 			return
 		}
+		// A2AReceived judges the report's words before it is recorded.
+		if err := d.admitLease(r.Context(), r.PathValue("task_id"), may, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
 		out, err := d.Report(r.Context(), r.PathValue("task_id"), may, in)
 		reply(w, out, err)
 	})

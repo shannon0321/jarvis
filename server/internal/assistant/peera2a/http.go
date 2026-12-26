@@ -167,6 +167,7 @@ var personText = map[string]string{
 	CodeLeaseMismatch:       "assistant-a2a.err_lease_mismatch",
 	CodePairingUnknown:      "assistant-a2a.err_pairing_unknown",
 	CodePairingLimited:      "assistant-a2a.err_pairing_limited",
+	CodeRefused:             "assistant-a2a.err_refused",
 }
 
 func writeErr(w http.ResponseWriter, err error) {

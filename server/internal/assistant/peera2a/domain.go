@@ -93,6 +93,8 @@ type Dependencies struct {
 	// Egress adjusts the guarded client's options for a request to a standard agent (tests: the httptest roots, a
 	// resolver); nil leaves them as the peer's policy makes them.
 	Egress func(egressguard.Options) egressguard.Options
+	// Hooks: nil runs no lifecycle hooks.
+	Hooks Hooks
 }
 
 // Domain is the external A2A collaboration.

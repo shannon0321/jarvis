@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -357,11 +358,15 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 	if err := s.outbound.AllowSend(ctx, c.Ref); err != nil {
 		return nil, err
 	}
+	text, err := s.judgeSend(ctx, st, c, to, a.Text)
+	if err != nil {
+		return nil, err
+	}
 	var m *message
 	var old bool
-	if err := s.dispatchInternal(ctx, c.Ref, to, sess, a.Text, func(ctx context.Context) (a2aengine.Outcome, error) {
+	if err := s.dispatchInternal(ctx, c.Ref, to, sess, text, func(ctx context.Context) (a2aengine.Outcome, error) {
 		var err error
-		if m, old, err = s.a2aPost(ctx, st, c, to, a.Text); err != nil {
+		if m, old, err = s.a2aPost(ctx, st, c, to, a.Text, text); err != nil {
 			return a2aengine.Outcome{}, err
 		}
 		if !old {
@@ -401,6 +406,23 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 			"; it was not sent again. " + out.Note)
 	}
 	return out, nil
+}
+
+// judgeSend puts text from c, about to be queued for session to, to the A2ASend rules: what to store. The same text
+// sent again is the message stored first, which no rule judges again.
+func (s *Domain) judgeSend(ctx context.Context, st Store, c Caller, to Ref, text string) (string, error) {
+	if s.hooks == nil {
+		return text, nil
+	}
+	if m, _, err := s.a2aFind(ctx, st, c, to, text, nil); m != nil || err != nil {
+		return text, err
+	}
+	cause, err := s.a2aLineage(ctx, st, c)
+	if err != nil {
+		return "", err
+	}
+	return s.hooks.Send(ctx, c.Ref, causalContext(cause), hookwire.A2APayload{PeerKind: hookwire.PeerInternal,
+		PeerID: to.Session, PeerMachineID: to.Machine, Text: text}, a2aValidText)
 }
 
 // a2aTitle is what to call session sess (at ref) to another Agent: its title, or its folder, or its id.

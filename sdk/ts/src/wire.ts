@@ -349,14 +349,17 @@ export interface Contributes {
   [key: string]: unknown;
 }
 
-export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | "ChannelReceived" | "ChannelSend" | "PreCompact" | "NodeUpgrade" | (string & {});
-export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade"] as const;
+export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | "ChannelReceived" | "ChannelSend" | "PreCompact" | "NodeUpgrade" | "A2ASend" | "A2AReceived" | (string & {});
+export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade", "A2ASend", "A2AReceived"] as const;
 
 export type LifecycleHookPlane = "node" | "manager" | (string & {});
 export const LIFECYCLE_HOOK_PLANES = ["node", "manager"] as const;
 
 export type LifecycleHookFailure = "fail_open" | "fail_closed" | "ask_owner" | (string & {});
 export const LIFECYCLE_HOOK_FAILURES = ["fail_open", "fail_closed", "ask_owner"] as const;
+
+export type LifecycleHookPeerKind = "internal" | "external" | (string & {});
+export const LIFECYCLE_HOOK_PEER_KINDS = ["internal", "external"] as const;
 
 export interface LifecycleHookMatcher {
   roles?: string[];
@@ -381,6 +384,13 @@ export interface LifecycleHookMatcher {
   title_regex?: string;
   text_regex?: string;
   channel_ids?: string[];
+  /**
+   * A2ASend and A2AReceived only, as peer_ids and intents; text_regex matches their words too. internal: one of the
+   * owner's own sessions, external: a registered Agent.
+   */
+  peer_kinds?: LifecycleHookPeerKind[];
+  peer_ids?: string[];
+  intents?: string[];
   any?: LifecycleHookMatcher[];
 }
 

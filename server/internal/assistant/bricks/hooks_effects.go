@@ -117,6 +117,8 @@ func grants(r hookwire.RuleConfig) []string {
 		case hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.OwnerEscalated,
 			hookwire.ChannelReceived, hookwire.ChannelSend:
 			out = append(out, whyCutsOff)
+		case hookwire.A2AReceived: // a refused report keeps a peer's news from the conversation that asked, Main's too
+			out = append(out, whyCutsOff)
 		}
 	}
 	return out
@@ -246,7 +248,11 @@ func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
 	default:
 		switch h.Action {
 		case hookwire.Deny:
-			parts = append(parts, t("denies", nil))
+			key := "denies"
+			if rule.Event == hookwire.A2AReceived {
+				key = "denies_report"
+			}
+			parts = append(parts, t(key, nil))
 		case hookwire.AskOwner:
 			parts = append(parts, t("asks_owner", nil))
 		case hookwire.AskSupervisor:

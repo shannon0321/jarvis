@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -138,6 +139,8 @@ type Dependencies struct {
 	StartTimeout    func() time.Duration
 	// Peers: nil leaves external peers out of the A2A tools.
 	Peers Peers
+	// Hooks: nil runs no lifecycle hooks.
+	Hooks Hooks
 	// Standing: nil hands the owner's rules to no peer.
 	Standing Standing
 	// Roles: nil gives no peer a derived role.
@@ -151,6 +154,15 @@ type Standing interface {
 	// Brief is the rules of the work prompt, titled title, gives a new peer in cwd on machine, on repository repo when
 	// named; told records that the peer got them.
 	Brief(ctx context.Context, machine, cwd, repo, title, prompt string) (rules string, told func(Ref))
+}
+
+// Hooks are the owner's lifecycle hooks over the messages between their sessions (A2ASend, A2AReceived).
+type Hooks interface {
+	// Send puts the words session from is about to send to the A2ASend rules and returns what to send, as written or
+	// as a rule rewrote them; the error is why nothing is sent. fits says whether rewritten words can be sent.
+	Send(ctx context.Context, from Ref, cause hookwire.CausalContext, p hookwire.A2APayload, fits func(string) bool) (string, error)
+	// Received tells the observe rules that a message reached session to. It waits for none of them.
+	Received(ctx context.Context, to Ref, cause hookwire.CausalContext, p hookwire.A2APayload)
 }
 
 // Domain owns the A2A messages between peer sessions and the delivery worker's wake signal.
@@ -169,6 +181,7 @@ type Domain struct {
 	newID           func() string
 	launchConfirmed func(context.Context, string, proto.Session)
 	startTimeout    func() time.Duration
+	hooks           Hooks
 	logf            func(string, ...any)
 	peers           Peers
 	standing        Standing
@@ -182,7 +195,7 @@ func New(deps Dependencies) *Domain {
 	}
 	return &Domain{
 		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
-		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission,
+		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission, hooks: deps.Hooks,
 		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
 		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, roles: deps.Roles,
 		wake: make(chan struct{}, 1),

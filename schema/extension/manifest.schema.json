@@ -370,10 +370,11 @@
     },
     "LifecycleHookEvent": {
       "type": "string",
-      "enum": ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade"]
+      "enum": ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade", "A2ASend", "A2AReceived"]
     },
     "LifecycleHookPlane": {"type": "string", "enum": ["node", "manager"]},
     "LifecycleHookFailure": {"type": "string", "enum": ["fail_open", "fail_closed", "ask_owner"]},
+    "LifecycleHookPeerKind": {"type": "string", "enum": ["internal", "external"]},
     "LifecycleHookMatcher": {
       "type": "object", "additionalProperties": false,
       "properties": {
@@ -395,6 +396,9 @@
         "title_regex": {"type": "string"},
         "text_regex": {"type": "string"},
         "channel_ids": {"type": "array", "items": {"type": "string"}},
+        "peer_kinds": {"description": "A2ASend and A2AReceived only, as peer_ids and intents; text_regex matches their words too. internal: one of the owner's own sessions, external: a registered Agent.", "type": "array", "items": {"$ref": "#/$defs/LifecycleHookPeerKind"}},
+        "peer_ids": {"type": "array", "items": {"type": "string"}},
+        "intents": {"type": "array", "items": {"type": "string"}},
         "any": {"type": "array", "items": {"$ref": "#/$defs/LifecycleHookMatcher"}}
       }
     },

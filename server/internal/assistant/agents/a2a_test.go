@@ -327,7 +327,7 @@ func TestA2AUnknownOutcomeIsSettledByItsEcho(t *testing.T) {
 func TestA2AUndeliverableMessageIsBouncedToItsSenderOnce(t *testing.T) {
 	t.Parallel()
 	s, h, st, cfg, from, to := a2aFixture(t)
-	m, _, err := s.a2aPost(t.Context(), st, from, to, "Ship it.")
+	m, _, err := s.a2aPost(t.Context(), st, from, to, "Ship it.", "Ship it.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestA2AUndeliverableMessageIsBouncedToItsSenderOnce(t *testing.T) {
 	}
 	// The sender is gone too: its notice fails without another.
 	h.deleted = from.Ref
-	n, _, _ := s.a2aPost(t.Context(), st, Caller{Ref: to, Owner: noticeOwner}, from.Ref, "A second notice.")
+	n, _, _ := s.a2aPost(t.Context(), st, Caller{Ref: to, Owner: noticeOwner}, from.Ref, "A second notice.", "A second notice.")
 	if err := s.ProcessMessage(t.Context(), n.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +678,7 @@ func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
 func TestA2AConcurrentAttemptsSendAMessageOnce(t *testing.T) {
 	t.Parallel()
 	s, h, st, cfg, from, to := a2aFixture(t)
-	m, _, err := s.a2aPost(t.Context(), st, from, to, "Once.")
+	m, _, err := s.a2aPost(t.Context(), st, from, to, "Once.", "Once.")
 	if err != nil {
 		t.Fatal(err)
 	}

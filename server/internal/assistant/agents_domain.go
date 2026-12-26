@@ -23,7 +23,7 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 	return agents.New(agents.Dependencies{
 		Store: storeOf[agents.Store](s),
 		Nodes: agentNodes{s}, Machines: agentMachines{s}, Visibility: agentVisibility{s},
-		Outbound: agentOutbound{s}, Launches: agentLaunches{s}, Admission: agentAdmission{s},
+		Outbound: agentOutbound{s}, Launches: agentLaunches{s}, Admission: agentAdmission{s}, Hooks: agentHooks{s},
 		RunContext: s.runCtx, NewSessionID: newStartSessionID, NewID: func() string { return randomHex(16) },
 		LaunchConfirmed: func(ctx context.Context, machine string, row proto.Session) {
 			s.nameStartedPeer(ctx, machine, row.SessionID)

@@ -10,6 +10,7 @@
   "posts": "把匹配的事件发到 {url}",
   "calls": "调用扩展 {extension}",
   "denies": "拒绝它",
+  "denies_report": "拒收匹配的外部 Agent 回报，发起的对话不会收到",
   "asks_owner": "先问你",
   "asks_supervisor": "先问督办 Agent",
   "rewrites": "改写为 {input}",

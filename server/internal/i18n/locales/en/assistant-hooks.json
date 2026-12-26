@@ -10,6 +10,7 @@
   "posts": "posts each matching event to {url}",
   "calls": "calls the extension {extension}",
   "denies": "refuses it",
+  "denies_report": "refuses matching reports from external Agents, so the conversation that asked isn't told",
   "asks_owner": "asks you first",
   "asks_supervisor": "asks the supervising Agent first",
   "rewrites": "rewrites it to {input}",

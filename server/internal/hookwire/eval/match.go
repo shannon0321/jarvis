@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
@@ -42,6 +43,11 @@ type matchPayload struct {
 		FilePath string   `json:"file_path"`
 		Paths    []string `json:"paths"`
 	} `json:"tool_input"`
+	// An exchange between Agents (hookwire.A2APayload), whose words are Text.
+	PeerKind  string   `json:"peer_kind"`
+	PeerID    string   `json:"peer_id"`
+	Intent    string   `json:"intent"`
+	OtherText []string `json:"other_text"`
 }
 
 type predicate func(hookwire.SessionContext, matchPayload) bool
@@ -49,7 +55,7 @@ type predicate func(hookwire.SessionContext, matchPayload) bool
 // compileMatcher is m as it matches, nil when m says nothing and so matches everything.
 func compileMatcher(m hookwire.Matcher) (predicate, error) {
 	if m.Roles == nil && m.Harnesses == nil && m.ToolKinds == nil && m.ToolNames == nil && m.SignalKinds == nil &&
-		m.CommandRegex == "" && m.CwdGlobs == nil && m.PathGlobs == nil && m.Any == nil && inboxKey(m) == "" {
+		m.CommandRegex == "" && m.CwdGlobs == nil && m.PathGlobs == nil && m.Any == nil && inboxKey(m) == "" && a2aKey(m) == "" {
 		return nil, nil
 	}
 	return compilePredicate(m)
@@ -113,7 +119,11 @@ func compilePredicate(m hookwire.Matcher) (predicate, error) {
 			!(listed(m.Conversations, p.Conversation.ID) || listed(m.Conversations, p.Conversation.Name)) ||
 			!listed(m.Senders, p.Sender) || !listed(m.AddressedTo, p.AddressedTo) || !listed(m.Kinds, p.Kind) ||
 			!listed(m.ChannelIds, p.ChannelID) ||
-			title != nil && !title.MatchString(p.Title) || text != nil && !text.MatchString(p.Text) {
+			title != nil && !title.MatchString(p.Title) ||
+			text != nil && !text.MatchString(p.Text) && !slices.ContainsFunc(p.OtherText, text.MatchString) {
+			return false
+		}
+		if !listed(m.PeerKinds, p.PeerKind) || !peerListed(m.PeerIds, p) || !listed(m.Intents, p.Intent) {
 			return false
 		}
 		if len(path) != 0 && !matchesGlob(path, p.Path, p.ToolInput.Path, p.ToolInput.FilePath) &&
@@ -126,6 +136,11 @@ func compilePredicate(m hookwire.Matcher) (predicate, error) {
 
 func listed(list []string, value string) bool {
 	return len(list) == 0 || slices.Contains(list, value)
+}
+
+// peerListed: a registered Agent goes by its id and by peer:<id>, as a2a_sessions lists it.
+func peerListed(list []string, p matchPayload) bool {
+	return listed(list, p.PeerID) || p.PeerKind == hookwire.PeerExternal && slices.Contains(list, a2awire.PeerPrefix+p.PeerID)
 }
 
 func compileGlobs(globs []string) ([]*regexp.Regexp, error) {

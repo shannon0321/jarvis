@@ -4,6 +4,7 @@ package hookwire
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -377,4 +378,47 @@ type NodeUpgradePayload struct {
 	Phase   string `json:"phase,omitempty"`
 	Version string `json:"version"`
 	Error   string `json:"error,omitempty"`
+}
+
+// A2ASend is a message or a task one of the owner's Agents is about to send, to one of the owner's sessions or to a
+// registered Agent; A2AReceived is one that reached its session, or a registered Agent's report on its way in. Their
+// payload is A2APayload.
+const (
+	A2ASend     Event = wire.LifecycleHookEventA2ASend
+	A2AReceived Event = wire.LifecycleHookEventA2AReceived
+)
+
+// A2A says whether the event is an exchange between Agents.
+func (e Event) A2A() bool { return e == A2ASend || e == A2AReceived }
+
+// The kinds of the other side of an exchange (A2APayload.PeerKind).
+const (
+	PeerInternal = wire.LifecycleHookPeerKindInternal // one of the owner's own sessions
+	PeerExternal = wire.LifecycleHookPeerKindExternal // a registered Agent
+)
+
+// A2APayload is the payload of A2ASend and A2AReceived: the other side of the exchange and what is said.
+type A2APayload struct {
+	PeerKind string `json:"peer_kind"`
+	// PeerID is the other session's session_id, or the registered Agent's id; PeerMachineID is the session's computer.
+	PeerID        string `json:"peer_id"`
+	PeerMachineID string `json:"peer_machine_id,omitempty"`
+	Intent        string `json:"intent,omitempty"` // a task's for a registered Agent
+	// Text is the words, the one part a rule may rewrite.
+	Text string `json:"text"`
+	// OtherText is what goes or came with the words, such as a task's input or a report's artifacts: a rule reads it
+	// and may not change it.
+	OtherText []string `json:"other_text,omitempty"`
+}
+
+// A2ATransform is the one rule for a rewritten exchange, and returns its words: the whole payload again with nothing
+// but another text, so that no rule redirects a send or changes what it came with. An exchange with words keeps some:
+// deny holds one back.
+func A2ATransform(p A2APayload, raw json.RawMessage) (string, bool) {
+	var next A2APayload
+	if json.Unmarshal(raw, &next) != nil || strings.TrimSpace(next.Text) == "" && p.Text != "" {
+		return "", false
+	}
+	return next.Text, next.PeerKind == p.PeerKind && next.PeerID == p.PeerID && next.PeerMachineID == p.PeerMachineID &&
+		next.Intent == p.Intent && slices.Equal(next.OtherText, p.OtherText)
 }

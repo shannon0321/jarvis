@@ -13,7 +13,9 @@ import (
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
@@ -251,6 +253,65 @@ func (s *Service) askHook(meta toolreg.ModelSession, name string) hookengine.Ask
 		}
 		return nil
 	}
+}
+
+// agentHooks puts the messages between the owner's own sessions to the lifecycle hooks (assistant/agents).
+type agentHooks struct{ s *Service }
+
+func (h agentHooks) Send(ctx context.Context, from agents.Ref, cause hookwire.CausalContext, p hookwire.A2APayload,
+	fits func(string) bool) (string, error) {
+	return h.s.sendA2A(ctx, from.Machine, from.Session, cause, p, fits)
+}
+
+func (h agentHooks) Received(ctx context.Context, to agents.Ref, cause hookwire.CausalContext, p hookwire.A2APayload) {
+	h.s.hooks(ctx).ReceivedA2A(h.s.hookSession(ctx, to.Machine, to.Session), cause, p)
+}
+
+// peerHooks puts the exchanges with the registered Agents to the lifecycle hooks (assistant/peera2a).
+type peerHooks struct{ s *Service }
+
+func (h peerHooks) Send(ctx context.Context, machine, session string, p hookwire.A2APayload, fits func(string) bool) (string, error) {
+	cause := causality.FromContext(ctx)
+	if cause.Trust == "" {
+		var err error
+		if cause, err = h.s.causal.ForToolCall(ctx, h.s.canonical(machine), session); err != nil {
+			return "", err
+		}
+	}
+	return h.s.sendA2A(ctx, machine, session, cause, p, fits)
+}
+
+func (h peerHooks) Admit(ctx context.Context, machine, session string, cause hookwire.CausalContext, p hookwire.A2APayload,
+	fits func(string) bool) (string, error) {
+	return h.s.hooks(ctx).AdmitA2A(ctx, h.s.hookSession(ctx, machine, session), cause, p, fits)
+}
+
+// sendA2A puts what conversation (machine, session) is about to send to the A2ASend rules, their questions on its card.
+func (s *Service) sendA2A(ctx context.Context, machine, session string, cause hookwire.CausalContext, p hookwire.A2APayload,
+	fits func(string) bool) (string, error) {
+	ask := s.askHook(toolreg.ModelSession{Call: toolreg.CallContext{MachineID: machine, SessionID: session}}, "a2a_send")
+	return s.hooks(ctx).SendA2A(ctx, s.hookSession(ctx, machine, session), cause, p, fits, ask)
+}
+
+// hookSession is conversation (machine, session) as the hooks of an exchange match it, "" session for none.
+func (s *Service) hookSession(ctx context.Context, machine, session string) hookwire.SessionContext {
+	info := hookwire.SessionContext{MachineID: s.canonical(machine), SessionID: session}
+	if session == "" {
+		return info
+	}
+	info.TodoID = s.activeTodoOf(info.MachineID, session)
+	assistant := s.isMain(ctx, session)
+	if row, ok := s.nodeSession(info.MachineID, session); ok {
+		info.Harness, info.Cwd = row.Agent, row.Cwd
+		assistant = assistant || row.Assistant
+	}
+	// The role is the one its tool calls run under, whether or not the rest of that reading failed.
+	meta, err := s.toolSession(ctx, info.MachineID, session, assistant, false)
+	if err != nil {
+		s.logf("hooks: the role of %s: %v", session, err)
+	}
+	info.Role = meta.Call.Role
+	return info
 }
 
 // pauseBook is what hookPauses read last, and the stored rules' revision it read them at.

@@ -365,10 +365,12 @@ const (
 	LifecycleHookEventChannelSend          = "ChannelSend"
 	LifecycleHookEventPreCompact           = "PreCompact"
 	LifecycleHookEventNodeUpgrade          = "NodeUpgrade"
+	LifecycleHookEventA2ASend              = "A2ASend"
+	LifecycleHookEventA2AReceived          = "A2AReceived"
 )
 
 // LifecycleHookEvents are the values of LifecycleHookEvent, in order.
-var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade"}
+var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade", "A2ASend", "A2AReceived"}
 
 // Values of LifecycleHookPlane.
 const (
@@ -389,6 +391,15 @@ const (
 // LifecycleHookFailures are the values of LifecycleHookFailure, in order.
 var LifecycleHookFailures = []string{"fail_open", "fail_closed", "ask_owner"}
 
+// Values of LifecycleHookPeerKind.
+const (
+	LifecycleHookPeerKindInternal = "internal"
+	LifecycleHookPeerKindExternal = "external"
+)
+
+// LifecycleHookPeerKinds are the values of LifecycleHookPeerKind, in order.
+var LifecycleHookPeerKinds = []string{"internal", "external"}
+
 type LifecycleHookMatcher struct {
 	Roles        []string `json:"roles,omitempty"`
 	Harnesses    []string `json:"harnesses,omitempty"`
@@ -400,17 +411,22 @@ type LifecycleHookMatcher struct {
 	SignalKinds  []string `json:"signal_kinds,omitempty"`
 	// InboxReceived only, as the keys up to text_regex: a connector's id, or http:<source> for a push. ChannelReceived
 	// and ChannelSend take channel_ids, channel_kinds and text_regex.
-	Sources       []string               `json:"sources,omitempty"`
-	AdapterIds    []string               `json:"adapter_ids,omitempty"`
-	ChannelKinds  []string               `json:"channel_kinds,omitempty"`
-	Conversations []string               `json:"conversations,omitempty"`
-	Senders       []string               `json:"senders,omitempty"`
-	AddressedTo   []string               `json:"addressed_to,omitempty"`
-	Kinds         []string               `json:"kinds,omitempty"`
-	TitleRegex    string                 `json:"title_regex,omitempty"`
-	TextRegex     string                 `json:"text_regex,omitempty"`
-	ChannelIds    []string               `json:"channel_ids,omitempty"`
-	Any           []LifecycleHookMatcher `json:"any,omitempty"`
+	Sources       []string `json:"sources,omitempty"`
+	AdapterIds    []string `json:"adapter_ids,omitempty"`
+	ChannelKinds  []string `json:"channel_kinds,omitempty"`
+	Conversations []string `json:"conversations,omitempty"`
+	Senders       []string `json:"senders,omitempty"`
+	AddressedTo   []string `json:"addressed_to,omitempty"`
+	Kinds         []string `json:"kinds,omitempty"`
+	TitleRegex    string   `json:"title_regex,omitempty"`
+	TextRegex     string   `json:"text_regex,omitempty"`
+	ChannelIds    []string `json:"channel_ids,omitempty"`
+	// A2ASend and A2AReceived only, as peer_ids and intents; text_regex matches their words too. internal: one of the
+	// owner's own sessions, external: a registered Agent.
+	PeerKinds []string               `json:"peer_kinds,omitempty"`
+	PeerIds   []string               `json:"peer_ids,omitempty"`
+	Intents   []string               `json:"intents,omitempty"`
+	Any       []LifecycleHookMatcher `json:"any,omitempty"`
 }
 
 // LifecycleHookItem: an enabled extension receives hook.<event> for matching lifecycle invocations. The event

@@ -151,50 +151,38 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 	if err != nil {
 		return Delegation{}, err
 	}
-	now := d.now()
 	hash := requestHash(req, ref)
+	if d.deps.Hooks != nil {
+		// A2ASend judges the words outside a transaction, once: a task made before is answered as it is, and one that
+		// cannot be made is refused unjudged.
+		var made bool
+		if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+			_, peer, found, err := delegable(tx, req, hash)
+			if made = found; err != nil || found {
+				return err
+			}
+			return d.withinBudget(tx, peer, d.now())
+		}); err != nil {
+			return Delegation{}, err
+		}
+		if !made {
+			if req.Instruction, err = d.judgeSend(ctx, o, req); err != nil {
+				return Delegation{}, err
+			}
+		}
+	}
+	now := d.now() // after the rules: a card can wait long
 	var row db.PeerTask
 	var peerRow db.A2APeer
 	var dup bool
 	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
-		existing, found, err := tx.TaskByIdempotencyKey(req.IdempotencyKey)
+		existing, peer, found, err := delegable(tx, req, hash)
 		if err != nil {
 			return err
 		}
 		if found {
-			if existing.RequestSHA256 != hash {
-				return newError(http.StatusConflict, CodeIdempotencyConflict, "idempotency_key was used for a different request")
-			}
-			if _, err := taskPeer(tx, existing); err != nil {
-				return err
-			}
 			row, dup = existing, true
 			return nil
-		}
-		peer, found, err := tx.Peer(req.PeerID)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return errPeerUnknown
-		}
-		if !peer.Enabled {
-			return newError(http.StatusConflict, CodePeerDisabled, "the owner disabled peer "+peer.ID)
-		}
-		if standard(peer.Binding) && peer.ReviewState != ReviewApproved {
-			return errCardReview
-		}
-		if leased(peer.Binding) {
-			a, err := tx.Identity(peer.ID, peer.IdentityGeneration)
-			if err != nil {
-				return err
-			}
-			if a.RevokedAt != nil || a.CredentialID != "" && a.VerifiedAt == nil {
-				return newError(http.StatusConflict, CodePeerDisabled, "the agent has not connected yet")
-			}
-		}
-		if err := checkSkill(peer, req.SkillHint); err != nil {
-			return err
 		}
 		peerRow = peer
 		id := assistantwire.PeerTaskPrefix + d.random(12)
@@ -258,6 +246,40 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 		}
 	}
 	return Delegation{Task: toTask(row)}, nil
+}
+
+// delegable is the task made before under req's idempotency key (found), else the peer a new one may go to.
+func delegable(tx *db.PeerA2ATx, req DelegateRequest, hash string) (existing db.PeerTask, peer db.A2APeer, found bool, err error) {
+	if existing, found, err = tx.TaskByIdempotencyKey(req.IdempotencyKey); err != nil {
+		return
+	}
+	if found {
+		if existing.RequestSHA256 != hash {
+			err = newError(http.StatusConflict, CodeIdempotencyConflict, "idempotency_key was used for a different request")
+			return
+		}
+		_, err = taskPeer(tx, existing)
+		return
+	}
+	peer, known, err := tx.Peer(req.PeerID)
+	switch {
+	case err != nil:
+	case !known:
+		err = errPeerUnknown
+	case !peer.Enabled:
+		err = newError(http.StatusConflict, CodePeerDisabled, "the owner disabled peer "+peer.ID)
+	case standard(peer.Binding) && peer.ReviewState != ReviewApproved:
+		err = errCardReview
+	case leased(peer.Binding):
+		a, identityErr := tx.Identity(peer.ID, peer.IdentityGeneration)
+		if err = identityErr; err == nil && (a.RevokedAt != nil || a.CredentialID != "" && a.VerifiedAt == nil) {
+			err = newError(http.StatusConflict, CodePeerDisabled, "the agent has not connected yet")
+		}
+	}
+	if err == nil {
+		err = checkSkill(peer, req.SkillHint)
+	}
+	return
 }
 
 // withinBudget refuses a task over the peer's sliding windows: its hourly budget, and a few a minute.

@@ -305,6 +305,7 @@ const (
 	CodeForbidden           = "a2a_forbidden"
 	CodeUnavailable         = "a2a_unavailable"
 	CodeCardFailed          = "a2a_card_failed"
+	CodeRefused             = "a2a_refused" // the owner's rule (A2AReceived) refused a report
 )
 
 func badRequest(msg string) *Error { return newError(http.StatusBadRequest, CodeInvalid, msg) }

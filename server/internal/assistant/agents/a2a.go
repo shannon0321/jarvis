@@ -6,6 +6,7 @@ package agents
 // recipient sees who sent it and answers, when it decides to, with a2a_send of its own.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -158,13 +159,17 @@ func (s *Domain) save(ctx context.Context, st Store, m *message, next time.Durat
 		return errA2AConflict
 	}
 	m.Revision++
+	if m.State == a2aDelivered {
+		s.received(ctx, m) // a delivered message is settled, so it is saved, and told of, once
+	}
 	return nil
 }
 
-// a2aPost stores text from c to session to for delivery. The same text posted again within a2aRetryWindow is the
-// message stored first, which a2aPost returns with old true.
-func (s *Domain) a2aPost(ctx context.Context, st Store, c Caller, to Ref, text string) (m *message, old bool, err error) {
-	m, keys, err := s.a2aFind(ctx, st, c, to, text, nil)
+// a2aPost stores text from c to session to for delivery, under asked: the words c sends, which a rule may have
+// rewritten as text. The same words sent again within a2aRetryWindow are the message stored first, which a2aPost
+// returns with old true.
+func (s *Domain) a2aPost(ctx context.Context, st Store, c Caller, to Ref, asked, text string) (m *message, old bool, err error) {
+	m, keys, err := s.a2aFind(ctx, st, c, to, asked, nil)
 	if m != nil || err != nil {
 		return m, m != nil, err
 	}
@@ -198,23 +203,13 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	if start != nil {
 		m.AssignedRole = start.Role
 	}
-	m.Causal = db.CausalFrom(ctx)
-	if m.Causal.Trust == "" && c.Ref.Session != "" {
-		// Older entry points can reach the delivery domain without a tool snapshot.
-		state, err := st.CausalState(ctx, c.Ref.Machine, c.Ref.Session)
-		if err != nil {
-			return nil, err
-		}
-		m.Causal = state.CausalLineage
-		if m.Causal.Trust == "" {
-			m.Causal.DispatchGen = 1
-		}
+	cause, err := s.a2aLineage(ctx, st, c)
+	if err != nil {
+		return nil, err
 	}
+	m.Causal = cause
 	if m.Causal.RootID == "" {
 		m.Causal.RootID = "sys:" + m.ID
-	}
-	if m.Causal.Trust == "" || m.Causal.Trust == string(hookwire.TrustOwner) {
-		m.Causal.Trust = string(hookwire.TrustInternal)
 	}
 	if start == nil {
 		m.Permission = devicewire.SourcePermissionFrom(ctx)
@@ -227,6 +222,31 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 		err = errA2AConflict
 	}
 	return stored, err
+}
+
+// a2aLineage is the work a message from c belongs to: the call's, else its session's, never the owner's own trust.
+func (s *Domain) a2aLineage(ctx context.Context, st Store, c Caller) (db.CausalLineage, error) {
+	cause := db.CausalFrom(ctx)
+	if cause.Trust == "" && c.Ref.Session != "" {
+		// Older entry points can reach the delivery domain without a tool snapshot.
+		state, err := st.CausalState(ctx, c.Ref.Machine, c.Ref.Session)
+		if err != nil {
+			return db.CausalLineage{}, err
+		}
+		cause = state.CausalLineage
+		if cause.Trust == "" {
+			cause.DispatchGen = 1
+		}
+	}
+	if cause.Trust == "" || cause.Trust == string(hookwire.TrustOwner) {
+		cause.Trust = string(hookwire.TrustInternal)
+	}
+	return cause, nil
+}
+
+// causalContext is lineage as a hook reads it.
+func causalContext(c db.CausalLineage) hookwire.CausalContext {
+	return hookwire.CausalContext{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: hookwire.Trust(cmp.Or(c.Trust, string(hookwire.TrustInternal)))}
 }
 
 // a2aRetryKeys are the request keys a message is stored and found under: its fingerprint in this ten-minute window,

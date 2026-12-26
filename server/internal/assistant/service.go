@@ -418,7 +418,8 @@ func New(o Options) *Service {
 	s.chans.domain = s.newChannelDomain()
 	credentials, _ := o.Hub.(peera2a.Credentials)
 	s.peerA2A = peera2a.New(peera2a.Dependencies{Control: peera2a.Control{Credentials: credentials, Current: s.connectionCaller, Present: s.presentConnection, Signal: func() { s.conditions.Signal() }}, Store: storeOf[peera2a.Store](s), Router: func() peera2a.Router { return s.decisions },
-		Inbox: s.inboxView(), HubBase: s.webBase, Sealer: func() peera2a.Sealer { return s.models.secret }, PairingChanged: s.todosPushSoon, Logf: s.logf})
+		Inbox: s.inboxView(), HubBase: s.webBase, Sealer: func() peera2a.Sealer { return s.models.secret }, PairingChanged: s.todosPushSoon, Logf: s.logf,
+		Hooks: peerHooks{s}})
 	s.peerA2A.RegisterRoutes(s.handle) // external A2A peers: news back through the decisions' delivery and the Inbox view
 	a2aproject.New(a2aproject.Dependencies{Store: storeOf[a2aproject.Store](s), Logf: s.logf}).RegisterRoutes(s.handle)
 	references.New(references.Dependencies{Store: storeOf[references.Store](s), Source: refSource{s}, Logf: s.logf}).RegisterRoutes(s.handle)
