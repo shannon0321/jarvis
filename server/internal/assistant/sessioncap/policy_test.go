@@ -9,6 +9,47 @@ import (
 	"testing"
 )
 
+func TestMachineSourcePinsOnlyInDerivedAllows(t *testing.T) {
+	for _, bad := range []string{
+		`"worker":{"allow":["source:android@one"]}`,
+		`"phone":{"extends":"worker","deny":["source:android@one"]}`,
+		`"phone":{"extends":"worker","allow":["source:android@one","source:android@two"]}`,
+		`"phone":{"extends":"worker","allow":["source:android@"]}`,
+	} {
+		if _, err := ParseToolPolicy([]byte(`{"version":1,"roles":{` + bad + `}}`)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	for _, deny := range []bool{false, true} {
+		base := `{}`
+		if deny {
+			base = `{"deny":["source:android"]}`
+		}
+		doc := `{"version":1,"roles":{"worker":` + base + `,"phone":{"extends":"worker","allow":["source:android@one","source:android@one"]}}}`
+		p, err := ParseToolPolicy([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		role := p.Derived("phone")
+		if got := role.RemoteSources()["android"]; got != "one" || len(role.Allow) != 1 {
+			t.Fatalf("normalized machine grant = %q, allow = %v", got, role.Allow)
+		}
+		under := Builtin(Worker, nil).Under(role)
+		if _, _, allows := under.Select("android_list", []string{"mcp", "source:android", "tag:read"}, false); allows == deny {
+			t.Fatalf("machine grant allowed=%t with inherited source denial=%t", allows, deny)
+		}
+	}
+	p, err := ParseToolPolicy([]byte(`{"version":1,"roles":{"worker":{"deny":["android_mobile_launch_app"]},"phone":{"extends":"worker","allow":["source:android@one"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := Builtin(Worker, nil).Under(p.Derived("phone"))
+	tags := []string{"mcp", "source:android", "tag:write"}
+	if allows(role, "android_mobile_launch_app", tags, false) || !allows(role, "android_mobile_swipe", tags, false) {
+		t.Fatal("the pin must preserve the inherited exact denial and allow the other tool")
+	}
+}
+
 // The demo tool of a brokered source: its name, its source and its tags, as toolreg passes them.
 const demoTool = "demo_write_item"
 

@@ -197,10 +197,11 @@ func (p Policy) Select(name string, tags []string, workNode bool) (template stri
 	own := p.base.selected(name, tags, workNode)
 	verdict := p.owner.eligible(name, tags)
 	if slices.Contains(tags, "mcp") {
-		if !p.owner.admitsBrokered(name, tags) {
+		builtin := slices.Contains(tags, "source_builtin") && p.base.ID != Guest && p.grants(tags, workNode)
+		if !builtin && !p.owner.admitsBrokered(name, tags) {
 			return "", nil, false
 		}
-		own = false
+		own = builtin
 	}
 	if p.base.ID == Guest && !p.guestMay(name, tags) || !own && (verdict <= 0 || !p.grants(tags, workNode)) {
 		return "", nil, false

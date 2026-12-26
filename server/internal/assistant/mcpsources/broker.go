@@ -15,6 +15,7 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -49,7 +50,9 @@ type Runner interface {
 
 type Call struct {
 	Machine, Session, Role string
+	TargetMachine          string
 	Name, ApprovalKey      string
+	Once                   bool
 	Arguments              json.RawMessage
 	Progress               func(mcpclient.Progress)
 }
@@ -60,6 +63,7 @@ type Dependencies struct {
 	NodeCall    func(context.Context, string, string, any, any) error
 	Announced   func(string, string) bool
 	Canonical   func(string) string
+	Trust       func(context.Context, string) error
 	Work        func(string) bool
 	Main        func(context.Context, assistantwire.ToolCall) bool
 	OwnerTurn   func(context.Context, assistantwire.ToolCall) bool
@@ -85,19 +89,21 @@ type Domain struct {
 	deps    Dependencies
 	http    *http.Transport
 	mu      sync.Mutex
-	sources map[string]*source
+	sources map[sourceKey]*source
 	closed  bool
 }
 
 func New(deps Dependencies) *Domain {
 	transport := &http.Transport{ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second}
-	return &Domain{deps: deps, http: transport, sources: map[string]*source{}}
+	return &Domain{deps: deps, http: transport, sources: map[sourceKey]*source{}}
 }
 
 type Tool struct {
 	proto.Tool
 	Source, raw             string
 	WorkComputers, ReadOnly bool
+	AllowedMachines         []string
+	Builtin                 bool
 	revision                int64
 }
 
@@ -123,13 +129,24 @@ func toolCatalog(rows []db.ExtensionBrick) ([]Tool, error) {
 		if err != nil {
 			return nil, err
 		}
+		var machines []string
+		if def.placement().Scope() == assistantwire.MCPSourceMachine {
+			machines = def.placement().IDs()
+			if len(machines) == 0 {
+				continue
+			}
+		}
 		var listed []declaredTool
 		if err := json.Unmarshal([]byte(b.ToolCatalog), &listed); err != nil {
 			return nil, err
 		}
 		for _, t := range listed {
+			if def.isAndroid() && builtinmcp.AndroidDenied(t.Raw) {
+				continue
+			}
 			out = append(out, Tool{Tool: t.Tool, Source: b.ID, raw: t.Raw, revision: b.Revision,
-				WorkComputers: def.WorkComputers, ReadOnly: slices.Contains(def.ReadOnlyTools, t.Raw)})
+				WorkComputers: def.WorkComputers, ReadOnly: slices.Contains(def.ReadOnlyTools, t.Raw),
+				AllowedMachines: machines, Builtin: def.isAndroid()})
 		}
 	}
 	return out, nil
@@ -150,8 +167,11 @@ type sourceClient interface {
 }
 
 func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBrick) (*connection, error) {
+	if def.MachineID == "" && (def.isAndroid() || len(def.Machines) > 0) {
+		return nil, i18n.Err("assistant-mcp_sources.node_unavailable")
+	}
 	if def.MachineID != "" {
-		if err := d.nodeTarget(def); err != nil {
+		if err := d.nodeTarget(ctx, def); err != nil {
 			return nil, discoveryFault(ctx, err, newRedactor())
 		}
 	}
@@ -177,7 +197,10 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 	var client sourceClient
 	var list []mcpclient.Tool
 	var launch Launch
-	if def.Transport != streamableHTTP {
+	switch def.Transport {
+	case builtin:
+		launch = Launch{ID: def.ID, Builtin: def.ID}
+	case stdio, script:
 		env := make(map[string]string, len(def.Env)+len(secretEnv))
 		for k, v := range def.Env {
 			env[k] = v
@@ -187,7 +210,7 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 		}
 		launch = Launch{ID: def.ID, Command: def.Command, Env: env, AllowedHosts: def.AllowedHosts,
 			Script: def.Script, ScriptSHA256: def.ScriptSHA256, Args: def.Args}
-	} else {
+	case streamableHTTP:
 		headers := make(http.Header)
 		for k, v := range def.Headers {
 			headers.Set(k, v)
@@ -263,18 +286,115 @@ type attempt struct {
 	err  error
 }
 
+type sourceKey struct{ ID, MachineID string }
+
 func (d *Domain) state(id string) *source {
+	return d.targetState(sourceKey{ID: id})
+}
+
+func (d *Domain) targetState(key sourceKey) *source {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return nil
 	}
-	s := d.sources[id]
+	s := d.sources[key]
 	if s == nil {
 		s = &source{}
-		d.sources[id] = s
+		d.sources[key] = s
 	}
 	return s
+}
+
+// ReloadConfigured refreshes the exact approved node. With several enabled
+// machines only the first usable catalog is published by a single-node reload.
+func (d *Domain) ReloadConfigured(ctx context.Context, id, machine string) (assistantwire.MCPSourceReloadResult, error) {
+	var out assistantwire.MCPSourceReloadResult
+	st := d.deps.Store()
+	if st == nil {
+		return out, i18n.Err("assistant-mcp_sources.store")
+	}
+	b, _, err := st.ExtensionBrick(ctx, db.BrickSource, id)
+	if err != nil {
+		return out, err
+	}
+	if !b.Approved() {
+		return out, ErrReloadInactive
+	}
+	if b.Paused {
+		return out, i18n.Err("assistant-mcp_sources.paused")
+	}
+	def, err := sourceFrom(b)
+	if err != nil {
+		return out, err
+	}
+	ids := def.placement().IDs()
+	if len(ids) == 0 && !def.isAndroid() && machine == "" {
+		return d.Reload(ctx, id)
+	}
+	if machine == "" && len(ids) == 1 {
+		machine = ids[0]
+	}
+	if !slices.Contains(ids, machine) {
+		return out, i18n.Err("assistant-mcp_sources.node_unavailable")
+	}
+	def.MachineID = machine
+	s := d.targetState(sourceKey{ID: id, MachineID: machine})
+	if s == nil {
+		return out, mcpclient.ErrClosed
+	}
+	s.mu.Lock()
+	if s.retired >= b.Revision || s.revision > b.Revision || s.users != 0 || s.opening != nil || s.pausing {
+		s.mu.Unlock()
+		return out, i18n.Err("assistant-mcp_sources.busy")
+	}
+	a := &attempt{done: make(chan struct{})}
+	old := s.conn
+	s.conn, s.opening, s.revision = nil, a, b.Revision
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	s.mu.Unlock()
+	if old != nil {
+		_ = old.client.Close()
+	}
+	deadline, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
+	defer cancel()
+	conn, err := d.connect(deadline, def, b)
+	var tools []declaredTool
+	if err == nil {
+		tools = *conn.catalog.Load()
+		if len(ids) == 1 || b.ToolCatalog == "" {
+			err = publishReload(deadline, st, b, tools)
+		}
+	}
+	s.mu.Lock()
+	if err == nil && s.retired >= b.Revision {
+		err = db.ErrBrickChanged
+	}
+	if err == nil {
+		s.conn, s.failures, s.retryAt = conn, nil, time.Time{}
+		if s.users == 0 {
+			s.armIdle(time.Duration(def.IdleTimeoutSec) * time.Second)
+		}
+	}
+	a.err, s.opening = err, nil
+	close(a.done)
+	s.mu.Unlock()
+	if err != nil {
+		if conn != nil {
+			_ = conn.client.Close()
+		}
+		return out, err
+	}
+	d.deps.Changed()
+	out = assistantwire.MCPSourceReloadResult{ID: id, Tools: make([]string, 0, len(tools))}
+	for _, tool := range tools {
+		if !def.isAndroid() || !builtinmcp.AndroidDenied(tool.Raw) {
+			out.Tools = append(out.Tools, tool.Name)
+		}
+	}
+	return out, nil
 }
 
 func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto.ToolResult, error) {
@@ -290,13 +410,30 @@ func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
+	if def.isAndroid() && builtinmcp.AndroidDenied(t.raw) {
+		return proto.ToolResult{}, i18n.Err("assistant-mcp_sources.stale_schema")
+	}
+	if placement := def.placement(); placement.Scope() == assistantwire.MCPSourceMachine {
+		machines := placement.IDs()
+		if call.TargetMachine == "" || !slices.Contains(machines, call.TargetMachine) {
+			return proto.ToolResult{}, i18n.Err("assistant-mcp_sources.node_unavailable")
+		}
+		def.Machines, def.MachineID = machines, call.TargetMachine
+	} else if call.TargetMachine != "" {
+		return proto.ToolResult{}, i18n.Err("assistant-mcp_sources.node_unavailable")
+	}
+	key := sourceKey{ID: b.ID, MachineID: def.MachineID}
 	if def.MachineID != "" {
-		if err := d.nodeTarget(def); err != nil {
+		if err := d.nodeTarget(ctx, def); err != nil {
 			return proto.ToolResult{}, err
 		}
 	}
 	if ask {
 		call.Name, call.ApprovalKey = t.Name, "mcp:"+t.Source+":"+t.raw
+		if def.MachineID != "" {
+			call.ApprovalKey += "@" + def.MachineID
+		}
+		call.TargetMachine, call.Once = def.MachineID, def.isAndroid()
 		if err := d.deps.Approve(ctx, call); err != nil {
 			return proto.ToolResult{}, err
 		}
@@ -310,7 +447,7 @@ func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
 	defer cancel()
-	s := d.state(b.ID)
+	s := d.targetState(key)
 	if s == nil {
 		return proto.ToolResult{}, mcpclient.ErrClosed
 	}
@@ -403,11 +540,14 @@ func (d *Domain) refreshCatalog(ctx context.Context, st Store, b db.ExtensionBri
 	if err != nil {
 		return
 	}
+	c.catalog.Store(&tools)
+	if len(t.AllowedMachines) > 1 {
+		return // One node cannot replace the approved catalog shared by the other machines.
+	}
 	changed, err := st.PublishExtensionSourceCatalog(ctx, b.ID, b.Revision, jsonString(tools))
 	if err != nil {
 		return
 	}
-	c.catalog.Store(&tools)
 	if changed {
 		d.deps.Changed()
 	}
@@ -475,7 +615,7 @@ func (d *Domain) openSource(ctx context.Context, st Store, s *source, a *attempt
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
 	defer cancel()
 	c, err := d.connect(ctx, def, b)
-	if err == nil {
+	if err == nil && len(def.placement().IDs()) <= 1 {
 		var changed bool
 		changed, err = st.PublishExtensionSourceCatalog(ctx, b.ID, b.Revision, jsonString(*c.catalog.Load()))
 		if changed {
@@ -567,8 +707,15 @@ func (s *source) armIdle(delay time.Duration) {
 }
 
 func (d *Domain) retire(id string, revision int64) {
-	s := d.state(id)
-	if s != nil {
+	d.mu.Lock()
+	var states []*source
+	for key, s := range d.sources {
+		if key.ID == id {
+			states = append(states, s)
+		}
+	}
+	d.mu.Unlock()
+	for _, s := range states {
 		s.retire(revision)
 	}
 }

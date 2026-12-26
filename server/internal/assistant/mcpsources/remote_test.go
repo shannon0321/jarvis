@@ -124,7 +124,7 @@ func TestRemoteMCPSourceReplaysManagerPolicyAndNodeReap(t *testing.T) {
 			return machine
 		}
 		r.broker.deps.Work = func(string) bool { return true }
-		def := definition{ID: "demo", Transport: stdio, MachineID: "alias", Command: []string{"/demo"},
+		def := definition{ID: "demo", Transport: stdio, MachineID: "alias", MachineScope: "source_machine", Command: []string{"/demo"},
 			SecretEnv: []string{"DEMO_TOKEN"}, AllowedHosts: []string{"api.example.com"}, IdleTimeoutSec: 1}
 		if res := r.settings("add", def, nil); !res.IsError {
 			t.Fatal("old node accepted a remote source")
@@ -143,12 +143,18 @@ func TestRemoteMCPSourceReplaysManagerPolicyAndNodeReap(t *testing.T) {
 			t.Fatalf("remote route or secret persisted incorrectly: %v", err)
 		}
 		tool := r.catalog()[0]
-		r.deny.Store(true)
+		invoke := func() (proto.ToolResult, error) {
+			return r.broker.Invoke(t.Context(), tool, Call{TargetMachine: "remote", Arguments: json.RawMessage(`{"item":"demo"}`)}, true)
+		}
 		if _, err := r.invoke(tool, `{"item":"demo"}`, true); err == nil || launches.Load() != 1 {
+			t.Fatal("a node source accepted an invocation without a server-selected machine")
+		}
+		r.deny.Store(true)
+		if _, err := invoke(); err == nil || launches.Load() != 1 {
 			t.Fatal("Manager-denied call reached the node")
 		}
 		r.deny.Store(false)
-		result, err := r.invoke(tool, `{"item":"demo"}`, true)
+		result, err := invoke()
 		if err != nil || !strings.Contains(jsonString(result), "[redacted]") || strings.Contains(jsonString(result), secret) {
 			t.Fatalf("redacted remote reply: %+v %v", result, err)
 		}
@@ -156,12 +162,12 @@ func TestRemoteMCPSourceReplaysManagerPolicyAndNodeReap(t *testing.T) {
 		if reaped.Load() != 2 {
 			t.Fatalf("drain returned before reaping: %d", reaped.Load())
 		}
-		if _, err := r.invoke(tool, `{"item":"demo"}`, true); err == nil || launches.Load() != 2 {
+		if _, err := invoke(); err == nil || launches.Load() != 2 {
 			t.Fatal("a call lost across drain must not be replayed")
 		}
 		// A new call can connect after the resident reopens admission.
 		time.Sleep(time.Second)
-		if _, err := r.invoke(tool, `{"item":"demo"}`, true); err != nil {
+		if _, err := invoke(); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
@@ -270,6 +276,11 @@ func TestNodeHTTPSourceReplaysApprovedCallAndImageOverRPC(t *testing.T) {
 	r.add(def, map[string]string{"demo.header.Authorization": secret})
 	tool := r.catalog()[0]
 	call := Call{Machine: "caller", Arguments: json.RawMessage(`{"item":"demo"}`)}
+	spoofed := call
+	spoofed.TargetMachine = "caller"
+	if _, err := r.broker.Invoke(t.Context(), tool, spoofed, false); err == nil || u.calls.Load() != 0 {
+		t.Fatal("a target override reached the legacy Node endpoint")
+	}
 	r.deny.Store(true)
 	if _, err := r.broker.Invoke(t.Context(), tool, call, true); err == nil || u.calls.Load() != 0 {
 		t.Fatal("Manager-denied call reached the Node endpoint")

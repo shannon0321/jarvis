@@ -1,10 +1,12 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,11 +19,289 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	store "github.com/shannon0321/jarvis/server/internal/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/mcpclient"
+	"github.com/shannon0321/jarvis/server/internal/mcpserver"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
 )
+
+func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
+	ctx, st := t.Context(), todoTestDB(t)
+	hub := &causalReplayHub{fakeHub: newFakeHub(), cards: make(chan proto.Interaction, 8)}
+	hub.hello.Assistant.MachineID, hub.hello.Locale = "server", "en"
+	devs := &androidReplayDevices{newFleetDevs()}
+	const read = "android_mobile_list_apps"
+	const write = "android_mobile_launch_app"
+	const denied = "android_mobile_uninstall_app"
+	const schema = `{"type":"object"}`
+	for _, id := range []string{"server", "phone-a", "phone-b", "phone-unready", "office"} {
+		node := devs.add(id, id)
+		if id == "office" {
+			node.trust = "work"
+		}
+		node.call = func(method string, raw json.RawMessage) (any, error) {
+			switch method {
+			case nodeproto.AndroidStatus:
+				if id == "phone-unready" {
+					return proto.AndroidStatus{Enabled: true, State: proto.AndroidMissingADB}, nil
+				}
+				return proto.AndroidStatus{Enabled: true, State: proto.AndroidReady, Ready: true}, nil
+			case nodeproto.MCPSourceDiscover:
+				var req proto.MCPSourceDiscoverRequest
+				if err := json.Unmarshal(raw, &req); err != nil || req.Launch == nil || req.Launch.Builtin != "android" {
+					return nil, fmt.Errorf("unexpected Android launch on %s: %s", id, raw)
+				}
+				return []mcpclient.Tool{
+					{Name: "mobile_list_apps", Description: "List installed apps.", InputSchema: json.RawMessage(schema)},
+					{Name: "mobile_launch_app", Description: "Launch an installed app.", InputSchema: json.RawMessage(schema)},
+					{Name: "mobile_uninstall_app", Description: "Uninstall an app.", InputSchema: json.RawMessage(schema)},
+				}, nil
+			case nodeproto.MCPSourceCall:
+				return mcpclient.ToolResult{Content: []json.RawMessage{mustJSON(map[string]string{"type": "text", "text": id})}}, nil
+			}
+			return nil, nil
+		}
+	}
+	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	hub.setSessions("server", main)
+	devs.setSessions("server", []proto.Session{
+		main,
+		{SessionID: "limited", MachineID: "server", PaneID: "limited-pane"},
+		{SessionID: "blocked", MachineID: "server", PaneID: "blocked-pane"},
+	})
+	s := New(Options{Hub: hub, Store: func() Store { return st }, Logf: testLogf(t), Devices: devs})
+	s.SetExtensions(nil)
+	s.causal = replayDomain(st)
+	t.Cleanup(s.mcpSources.Close)
+	t.Cleanup(s.fleet.q.Close)
+	setSettings(t, s, func(v *Settings) { v.Main = main.SessionID })
+	const policy = `{"version":1,"roles":{
+		"phone_driver":{"extends":"worker","allow":["source:android@phone-a"],"allow_exec":["source:android"]},
+		"blocked_phone":{"extends":"worker","allow":["source:android@phone-a"],"deny":["source:android"]},
+		"phone_reader":{"extends":"worker","allow":["source:android@phone-unready"]},
+		"phone_exec":{"extends":"worker","allow":["source:android@phone-unready"],"allow_exec":["source:android"]}
+	}}`
+	policyBrick, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", policy, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := st.CommitExtensionBrick(ctx, db.BrickHook, "phone-deny", `{"id":"phone-deny","event":"PreToolCall","match":{"tool_names":["android_mobile_launch_app"]},"handler":{"type":"declarative","action":"deny","reason":"phone writes blocked"}}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.hookRules.Moved()
+	var off assistantwire.Wiring
+	wiringGet(t, s, "/api/v1/assistant/wiring?kind=main&status=inactive", &off)
+	rows := off.Tools.Roles[0].ServerSummaries
+	i := slices.IndexFunc(rows, func(r assistantwire.WiringRow) bool { return r.ServerID == "android" })
+	if i < 0 || rows[i].Enabled || !rows[i].ConfigurableByMachine {
+		t.Fatalf("disabled Android row = %+v", rows)
+	}
+	sourceRow := rows[i].ID
+	toggle := func(role, machine string, enabled bool, want int) {
+		t.Helper()
+		body := mustJSON(assistantwire.WiringPauseRequest{Target: assistantwire.WiringMachineSource, ID: sourceRow,
+			MachineID: machine, Enabled: &enabled})
+		res := serveAs(s, role, http.MethodPost, "/api/v1/assistant/wiring/pause", string(body))
+		if res.Code != want {
+			t.Fatalf("%s %s=%t: %d %s", role, machine, enabled, res.Code, res.Body)
+		}
+	}
+	tools := func(machine, session string, assistant bool) []byte {
+		t.Helper()
+		snapshot := s.sessionMCPToolsSince(ctx, machine, session, assistant, false, "")
+		list, ok := snapshot["tools"].([]proto.Tool)
+		if !ok || assistant && snapshot["assistant"] != true {
+			t.Fatalf("%s/%s snapshot: %+v", machine, session, snapshot)
+		}
+		var deferred []string
+		for _, tool := range list {
+			if tool.DeferLoading {
+				deferred = append(deferred, tool.Name)
+			}
+		}
+		return mustJSON(map[string]any{"tools": list, "gateway": mcpserver.PersonaCallDeclaration(deferred), "disabled": snapshot["disabled"]})
+	}
+	workerBefore, mainBefore := tools("server", "worker", false), tools("server", main.SessionID, true)
+	toggle("extension", "phone-a", true, http.StatusForbidden)
+	toggle("full", "phone-unready", true, http.StatusOK)
+	s.roles.Reserve("server", "limited", "phone_reader")
+	if wire := tools("server", "limited", false); bytes.Contains(wire, []byte("android_")) {
+		t.Fatal("the unready computer published an Android catalog")
+	}
+	if _, err := s.spawnRole(ctx, "server", "limited", "server", "phone_exec"); err == nil || !strings.Contains(err.Error(), "without asking the owner") {
+		t.Fatalf("a grant that requires approval delegated execution without approval: %v", err)
+	}
+	toggle("full", "phone-unready", false, http.StatusOK)
+	toggle("full", "phone-a", true, http.StatusOK)
+	toggle("full", "phone-b", true, http.StatusOK)
+	if wire := tools("phone-a", "worker", false); !bytes.Contains(wire, []byte(read)) ||
+		!bytes.Contains(wire, []byte(write)) || bytes.Contains(wire, []byte(denied)) {
+		t.Fatalf("enabled worker wire = %s", wire)
+	}
+	for _, tc := range []struct {
+		session   string
+		assistant bool
+		before    []byte
+	}{{"worker", false, workerBefore}, {main.SessionID, true, mainBefore}} {
+		after := tools("server", tc.session, tc.assistant)
+		t.Logf("%s tool wire before=%d B after=%d B delta=%d B", tc.session, len(tc.before), len(after), len(after)-len(tc.before))
+		if !bytes.Equal(tc.before, after) || bytes.Contains(after, []byte("android_")) {
+			t.Fatalf("%s gained Android declarations", tc.session)
+		}
+		res := s.mcpCallRun(ctx, "server", tc.session, read, nil, tc.assistant)
+		if !res.IsError || resultText(res) != "unknown tool "+read {
+			t.Fatalf("%s guessed a scoped tool: %+v", tc.session, res)
+		}
+	}
+	call := func(machine, session, name string) proto.ToolResult {
+		return s.mcpCallRun(ctx, machine, session, name, json.RawMessage(`{"machine_id":"server"}`), false)
+	}
+	s.roles.Reserve("server", "borrower", "phone_driver")
+	s.roles.Reserve("server", "blocked", "blocked_phone")
+	s.roles.Reserve("phone-b", "borrower", "phone_driver")
+	s.roles.Reserve("office", "borrower", "phone_driver")
+	if got := tools("server", "borrower", false); !bytes.Contains(got, []byte(read)) {
+		t.Fatal("explicit borrower received no tools")
+	}
+	for _, tc := range []struct{ machine, session, want string }{
+		{"server", "borrower", "phone-a"}, {"phone-b", "worker", "phone-b"}, {"phone-a", "worker", "phone-a"},
+	} {
+		if got := call(tc.machine, tc.session, read); got.IsError || resultText(got) != tc.want {
+			t.Fatalf("%s/%s dialed the wrong computer: %+v", tc.machine, tc.session, got)
+		}
+	}
+	if _, err := s.spawnRole(ctx, "phone-a", "worker", "server", "phone_driver"); err == nil || !strings.Contains(err.Error(), "role_escalation_refused") {
+		t.Fatalf("local access was delegated as an explicit borrow: %v", err)
+	}
+	if _, err := s.spawnRole(ctx, "server", "blocked", "server", "phone_driver"); err == nil || !strings.Contains(err.Error(), "role_escalation_refused") {
+		t.Fatalf("a denied pin was delegated as an explicit borrow: %v", err)
+	}
+	if _, err := s.spawnRole(ctx, "server", main.SessionID, "server", "phone_driver"); err != nil {
+		t.Fatalf("Main could not grant the derived role: %v", err)
+	}
+	for _, tc := range []struct{ machine, session, name string }{
+		{"server", "blocked", read}, {"office", "borrower", read}, {"server", "borrower", denied},
+	} {
+		if got := call(tc.machine, tc.session, tc.name); !got.IsError {
+			t.Fatalf("%s/%s bypassed the ceiling or policy for %s: %+v", tc.machine, tc.session, tc.name, got)
+		}
+	}
+	if got := call("server", "borrower", write); !got.IsError || !strings.Contains(resultText(got), "phone writes blocked") {
+		t.Fatalf("Android write bypassed the owner's hook: %+v", got)
+	}
+	if stored, _, err := st.ExtensionBrick(ctx, db.BrickHook, hook.ID); err != nil || stored != hook {
+		t.Fatalf("machine toggles changed the owner's hook: %+v %v", stored, err)
+	}
+	if err := st.ApplyExtensionBricks(ctx, db.BrickHook, []db.BrickChange{{ID: hook.ID, Revision: hook.Revision, Remove: true}}); err != nil {
+		t.Fatal(err)
+	}
+	s.hookRules.Moved()
+	s.fleet.mu.Lock()
+	s.fleet.clients.Elicitation = true
+	s.fleet.mu.Unlock()
+	if err := s.causal.Admit(ctx, "server", "borrower", "external", hookwire.CausalContext{
+		RootID: "external", DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("server", "borrower", read); got.IsError {
+		t.Fatalf("read-only action in a tainted turn: %+v", got)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	result := make(chan proto.ToolResult, 1)
+	go func() { result <- s.mcpCallRun(callCtx, "server", "borrower", write, nil, false) }()
+	select {
+	case card := <-hub.cards:
+		if card.ToolName != write || card.HookRoute != "ask_owner" || len(card.AlwaysKeys) != 0 || !strings.Contains(card.Summary, "phone-a") {
+			t.Fatalf("tainted write card = %+v", card)
+		}
+		if err := s.resolveApproved(devicewire.WithOwnerAnswer(ctx), card.ID, proto.Resolution{Allow: new(true)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	case got := <-result:
+		t.Fatalf("tainted write finished before approval: %+v", got)
+	case <-callCtx.Done():
+		t.Fatal("tainted write did not ask the owner")
+	}
+	if got := <-result; got.IsError || resultText(got) != "phone-a" {
+		t.Fatalf("approved write: %+v", got)
+	}
+	for machine, want := range map[string]int{"server": 0, "phone-a": 4, "phone-b": 1, "office": 0} {
+		if got := len(devs.callsTo(machine, nodeproto.MCPSourceCall)); got != want {
+			t.Fatalf("%s received %d calls, want %d", machine, got, want)
+		}
+	}
+	_, active := wiringTools(t, s, "main")
+	i = slices.IndexFunc(active.ServerSummaries, func(r assistantwire.WiringRow) bool { return r.ServerID == "android" })
+	if i < 0 {
+		t.Fatalf("no enabled Android row: %+v", active.ServerSummaries)
+	}
+	row := active.ServerSummaries[i]
+	if row.RunOn != "computers" || row.MachineScope != assistantwire.MCPSourceMachine || row.Eager+row.Lazy != 2 ||
+		!row.ConfigurableByMachine || !slices.Equal(row.Machines, []string{"phone-a", "phone-b"}) {
+		t.Fatalf("incorrect wiring placement: %+v", row.WiringSourceFacts)
+	}
+	toggle("full", "phone-a", false, http.StatusOK)
+	for _, machine := range []string{"server", "phone-b"} {
+		if got := call(machine, "borrower", read); !got.IsError || resultText(got) != "unknown tool "+read {
+			t.Fatalf("revocation on %s left the pin callable: %+v", machine, got)
+		}
+	}
+	toggle("full", "phone-b", false, http.StatusOK)
+	if got := tools("phone-b", "worker", false); bytes.Contains(got, []byte("android_")) {
+		t.Fatal("turning off the last machine left tools in its catalog")
+	}
+	var afterOff assistantwire.Wiring
+	wiringGet(t, s, "/api/v1/assistant/wiring?kind=main&status=inactive", &afterOff)
+	rows = afterOff.Tools.Roles[0].ServerSummaries
+	i = slices.IndexFunc(rows, func(r assistantwire.WiringRow) bool { return r.ServerID == "android" })
+	if i < 0 || rows[i].Enabled || rows[i].Pausable {
+		t.Fatalf("disabled Android row after the last machine was turned off = %+v", rows)
+	}
+	if stored, _, err := st.ExtensionBrick(ctx, db.BrickPolicy, "roles"); err != nil || stored != policyBrick {
+		t.Fatalf("machine toggles changed the owner's tool policy: %+v %v", stored, err)
+	}
+
+	// Roles may reach a legacy single-node source from other computers. An explicit scope limits that same grant.
+	if _, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:legacy","source:scoped"]},"worker":{"allow":["source:legacy","source:scoped"]}}}`, policyBrick.Revision); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"id":"legacy","transport":"stdio","command":["/demo"],"machine_id":"phone-a"}`
+	const scoped = `{"id":"scoped","transport":"stdio","command":["/demo"],"machine_id":"phone-a","machine_scope":"source_machine"}`
+	changes := []db.SourceChange{
+		{ID: "legacy", Body: legacy, Catalog: `[{"name":"legacy_list","raw":"list","input_schema":{"type":"object"}}]`},
+		{ID: "scoped", Body: scoped, Catalog: `[{"name":"scoped_list","raw":"list","input_schema":{"type":"object"}}]`},
+	}
+	if err := st.StageExtensionSources(ctx, changes, "custom-sources"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveExtensionSources(ctx, changes, "custom-sources"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		session   string
+		assistant bool
+	}{{"worker", false}, {main.SessionID, true}} {
+		wire := tools("server", tc.session, tc.assistant)
+		if !bytes.Contains(wire, []byte("legacy_list")) || bytes.Contains(wire, []byte("scoped_list")) {
+			t.Fatalf("legacy and scoped sources were not distinguished for %s", tc.session)
+		}
+		res := s.mcpCallRun(ctx, "server", tc.session, "scoped_list", nil, tc.assistant)
+		if !res.IsError || resultText(res) != "unknown tool scoped_list" {
+			t.Fatalf("%s guessed a scoped custom tool: %+v", tc.session, res)
+		}
+	}
+	if wire := tools("phone-a", "worker", false); !bytes.Contains(wire, []byte("scoped_list")) {
+		t.Fatal("the custom source's Worker cannot discover it on its own computer")
+	}
+}
 
 // A connector advertises tools available to the current conversation. Shared runner tools appear while a runner is
 // registered. A2A is available to Agents, and the tool-set revision changes when advertised connector tools change.

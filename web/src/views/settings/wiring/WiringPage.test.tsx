@@ -167,6 +167,7 @@ describe("Settings › Capabilities", () => {
   it("holds every hook from the menu and lets go of them from the notice", async () => {
     let held = false;
     vi.mocked(pauseWiring).mockImplementation(async (req) => {
+      if (req.target !== "all_hooks") throw new Error("Expected an all-hooks pause request");
       held = req.paused;
       return { target: req.target, paused: req.paused, all_hooks_paused: held };
     });

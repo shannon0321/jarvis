@@ -31,6 +31,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -52,17 +53,17 @@ func (s *Service) toolRegistry(shared, assistantOnly []proto.Tool) toolreg.Regis
 
 func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolManifest) toolreg.Handler, invoke toolreg.Handler, dynamic ...toolreg.ToolProvider) toolreg.Registry {
 	return toolreg.New(slices.Concat(
-		toolreg.BuiltinProviders(bind), []toolreg.ToolProvider{
+		toolreg.BuiltinProviders(bind), dynamic, []toolreg.ToolProvider{
 			toolreg.Extensions(shared, "extension:shared", invoke),
 			toolreg.Extensions(assistantOnly, "extension:assistant", invoke),
-		}, dynamic,
+		},
 	)...)
 }
 
 func (s *Service) newMCPSources() *mcpsources.Domain {
 	return mcpsources.New(s.bundleSinks(mcpsources.Dependencies{
 		Store: storeOf[mcpsources.Store](s), Runner: mcpsources.SandboxRunner{},
-		NodeCall: s.nodeCall, Work: s.isWorkMachine,
+		NodeCall: s.nodeCall, Work: s.isWorkMachine, Trust: s.machineTrust,
 		Canonical: func(id string) string {
 			if nodes := s.physicalDevices(); nodes != nil {
 				return nodes.Canonical(id)
@@ -107,8 +108,9 @@ func (s *Service) mcpOnboardingPolicy(ctx context.Context, ids []string) (bool, 
 		policy = proposed
 	}
 	namesSource := func(selector string) bool {
+		source, _, qualified := sessioncap.SourceSelectorID(selector)
 		return slices.ContainsFunc(ids, func(id string) bool {
-			return selector == "source:"+id || strings.HasPrefix(selector, id+"_")
+			return qualified && source == id || strings.HasPrefix(selector, id+"_")
 		})
 	}
 	skipsAsk := func(selector string) bool {
@@ -200,16 +202,33 @@ func (p bundleSourcePort) Active(ctx context.Context) ([]string, error) {
 // newLegoBundle is persona_settings' lego_bundle over the policy, the hooks and the MCP sources' port.
 func (s *Service) newLegoBundle() *bricks.Bundle {
 	return bricks.NewBundle(bricks.BundleDependencies{Store: storeOf[bricks.BundleStore](s), Policy: s.toolPolicy, Hooks: s.hookRules,
-		Sources: bundleSourcePort{s}, Main: s.fromMainConversation, Approve: s.waitPreparedCard, Language: s.lang, Now: time.Now,
+		Sources: bundleSourcePort{s}, SourceSelectorID: sessioncap.SourceSelectorID, Main: s.fromMainConversation,
+		Approve: s.waitPreparedCard, Language: s.lang, Now: time.Now,
 		Random: func() string { return randomHex(12) }, Logf: func(format string, args ...any) { s.logf(format, args...) }})
 }
 
 func (c toolPolicyCompiler) ReloadMCPSource(ctx context.Context, id string) (assistantwire.MCPSourceReloadResult, error) {
-	out, err := c.s.mcpSources.Reload(ctx, id)
+	return c.ReloadMCPSourceOn(ctx, id, "")
+}
+
+func (c toolPolicyCompiler) ReloadMCPSourceOn(ctx context.Context, id, machine string) (assistantwire.MCPSourceReloadResult, error) {
+	out, err := c.s.mcpSources.ReloadConfigured(ctx, id, machine)
 	if errors.Is(err, mcpsources.ErrReloadInactive) {
 		return out, wiring.ErrNotFound
 	}
 	return out, err
+}
+
+func (c toolPolicyCompiler) SetMCPSourceMachine(ctx context.Context, id, machine string, enabled bool) ([]string, error) {
+	if id != builtinmcp.Android {
+		return nil, wiring.ErrNotFound
+	}
+	if enabled {
+		if m, ok := c.s.fleetMachine(machine); !ok || m.ID != machine {
+			return nil, wiring.ErrNotFound
+		}
+	}
+	return c.s.mcpSources.SetBuiltinMachine(ctx, id, machine, enabled)
 }
 
 func (c toolPolicyCompiler) PreviewMCPImport(ctx context.Context, value json.RawMessage) (json.RawMessage, error) {
@@ -257,10 +276,16 @@ func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) er
 	now := time.Now().UTC()
 	ix := proto.Interaction{ID: "ix_" + randomHex(12), MachineID: call.Machine, SessionID: call.Session,
 		Kind: proto.IxPermission, ToolName: call.Name, ToolInput: call.Arguments, CreatedAt: now,
-		ExpiresAt: now.Add(15 * time.Minute), AlwaysKeys: []string{call.ApprovalKey},
-		Summary: i18n.T(s.lang(ctx), "assistant-tool_policy.ask", i18n.Args{"tool": call.Name})}
-	if _, ok := s.alwaysAllowed(ctx, ix); ok {
-		return nil
+		ExpiresAt: now.Add(15 * time.Minute),
+		Summary:   i18n.T(s.lang(ctx), "assistant-tool_policy.ask", i18n.Args{"tool": call.Name})}
+	if call.TargetMachine != "" {
+		ix.Summary += "\n" + i18n.T(s.lang(ctx), "assistant-mcp_sources.card_machine", i18n.Args{"machine": s.machineName(call.TargetMachine)})
+	}
+	if !call.Once {
+		ix.AlwaysKeys = []string{call.ApprovalKey}
+		if _, ok := s.alwaysAllowed(ctx, ix); ok {
+			return nil
+		}
 	}
 	ix = s.ownCard(ctx, ix)
 	kept := s.fleetStore() != nil && alwaysCard(ix)
@@ -303,12 +328,17 @@ func (s *Service) mcpSourceProvider(list []mcpsources.Tool, policy sessioncap.Po
 		tools = append(tools, t.Tool)
 		targets[t.Name] = t
 		m := toolreg.ToolManifest{Name: t.Name, Domain: "mcp",
-			CapabilitiesTag: []string{"mcp", "source:" + t.Source}, AllowWorkNode: t.WorkComputers, MutatesExternal: !t.ReadOnly}
+			CapabilitiesTag: []string{"mcp", "source:" + t.Source}, AllowWorkNode: t.WorkComputers, MutatesExternal: !t.ReadOnly,
+			SourceID: t.Source, AllowedMachines: t.AllowedMachines}
+		if t.Builtin {
+			m.CapabilitiesTag = append(m.CapabilitiesTag, "source_builtin")
+		}
 		manifests = append(manifests, m)
 		asks[t.Name] = policy.Asks(t.Name, m.Labels())
 	}
 	return toolreg.Dynamic(manifests, tools, func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-		request := mcpsources.Call{Machine: call.MachineID, Session: call.SessionID, Role: call.Role, Arguments: args}
+		request := mcpsources.Call{Machine: call.MachineID, TargetMachine: call.TargetMachine,
+			Session: call.SessionID, Role: call.Role, Arguments: args}
 		return s.mcpSources.Invoke(ctx, targets[name], request, asks[name])
 	})
 }
@@ -370,7 +400,8 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	}); ok {
 		contributions = func() []json.RawMessage { return source.RoleProfiles(ctx) }
 	}
-	access, err := sessioncap.LoadToolAccess(identity.HomeDir(), sessioncap.Session{Machine: s.canonical(machine), ID: session},
+	canonicalMachine := s.canonical(machine)
+	access, err := sessioncap.LoadToolAccess(identity.HomeDir(), sessioncap.Session{Machine: canonicalMachine, ID: session},
 		role, allowed, assistant, work, contributions)
 	if skipped := access.Skipped(); skipped != nil {
 		s.logf("roles: left out: %v", skipped)
@@ -389,9 +420,10 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	}
 	err = errors.Join(err, unread)
 	return toolreg.ModelSession{
-		Session: toolreg.Session{Policy: access.Policy, Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
-		Call:    toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},
-		Custom:  access.Custom(),
+		Session: toolreg.Session{Policy: access.Policy, MachineID: canonicalMachine, RemoteSources: access.Policy.Owner().RemoteSources(),
+			Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
+		Call:   toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},
+		Custom: access.Custom(),
 	}, err
 }
 
@@ -564,7 +596,8 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 		}
 	}
 	call := ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID, Arguments: args}
-	fence := causalToolFence{class: compat.Tool(name), mutates: !offered || entry.MutatesExternal}
+	target, _ := meta.Session.Target(entry.ToolManifest)
+	fence := causalToolFence{class: compat.Tool(name), mutates: !offered || entry.MutatesExternal, target: target}
 	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" || scopedPlan {
 		fence.class = ""
 	}
@@ -596,6 +629,7 @@ type causalToolCheckKey struct{}
 type causalToolFence struct {
 	class       string
 	mutates     bool
+	target      string
 	unavailable error
 }
 
@@ -659,6 +693,9 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 			input, _ = json.Marshal(string(input))
 		}
 		summary := i18n.T(s.lang(ctx), "assistant-causality.approval", args)
+		if fence.target != "" {
+			summary += "\n" + i18n.T(s.lang(ctx), "assistant-mcp_sources.card_machine", i18n.Args{"machine": s.machineName(fence.target)})
+		}
 		if fence.class == "persona_settings" {
 			input, summary = settingsFenceCard(call.Arguments, input, summary)
 		}

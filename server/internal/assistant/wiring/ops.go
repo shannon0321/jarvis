@@ -14,14 +14,22 @@ import (
 
 func (d *Domain) reload(ctx context.Context, req assistantwire.WiringPauseRequest) (assistantwire.MCPSourceReloadResult, error) {
 	var out assistantwire.MCPSourceReloadResult
-	if req.Paused != nil {
-		return out, fmt.Errorf("%w: reload takes no paused field", ErrInvalid)
+	if req.Paused != nil || req.Enabled != nil {
+		return out, fmt.Errorf("%w: reload takes no paused or enabled field", ErrInvalid)
 	}
 	prefix, id, ok := rowOf(req.ID)
 	if !ok || prefix != sourceRow {
 		return out, ErrNotFound
 	}
 	if d.ops == nil {
+		return out, ErrUnavailable
+	}
+	if req.MachineID != "" {
+		if ops, ok := d.ops.(interface {
+			ReloadMCPSourceOn(context.Context, string, string) (assistantwire.MCPSourceReloadResult, error)
+		}); ok {
+			return ops.ReloadMCPSourceOn(ctx, id, req.MachineID)
+		}
 		return out, ErrUnavailable
 	}
 	return d.ops.ReloadMCPSource(ctx, id)
@@ -135,6 +143,12 @@ func (d *Domain) TracePage(ctx context.Context, q TraceQuery) (assistantwire.Wir
 // definition the owner did not approve into force.
 func (d *Domain) Pause(ctx context.Context, req assistantwire.WiringPauseRequest) (assistantwire.WiringPauseResult, error) {
 	var out assistantwire.WiringPauseResult
+	if req.Target == assistantwire.WiringMachineSource {
+		return d.setSourceMachine(ctx, req)
+	}
+	if req.Enabled != nil || req.MachineID != "" {
+		return out, ErrInvalid
+	}
 	if req.Paused == nil {
 		return out, fmt.Errorf("%w: paused is true or false", ErrInvalid)
 	}
@@ -210,6 +224,31 @@ func (d *Domain) Pause(ctx context.Context, req assistantwire.WiringPauseRequest
 	}
 	d.deps.Trace.Publish(row)
 	return out, nil
+}
+
+func (d *Domain) setSourceMachine(ctx context.Context, req assistantwire.WiringPauseRequest) (assistantwire.WiringPauseResult, error) {
+	var out assistantwire.WiringPauseResult
+	if req.Enabled == nil || req.Paused != nil || req.MachineID == "" {
+		return out, ErrInvalid
+	}
+	prefix, id, ok := rowOf(req.ID)
+	if !ok || prefix != sourceRow {
+		return out, ErrNotFound
+	}
+	ops, ok := d.ops.(interface {
+		SetMCPSourceMachine(context.Context, string, string, bool) ([]string, error)
+	})
+	if !ok {
+		return out, ErrUnavailable
+	}
+	machines, err := ops.SetMCPSourceMachine(ctx, id, req.MachineID, *req.Enabled)
+	if err != nil {
+		return out, err
+	}
+	if machines == nil {
+		machines = []string{}
+	}
+	return assistantwire.WiringPauseResult{Target: req.Target, ID: req.ID, Machines: &machines}, nil
 }
 
 // pausableHook: a rule can be held when the manager or an extension declares it, or it is kept in the store; letting a

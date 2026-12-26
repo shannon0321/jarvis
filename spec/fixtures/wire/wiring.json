@@ -143,6 +143,7 @@
                 "active_revision": 1,
                 "pending_revision": 2,
                 "coverage": "unobserved",
+                "machine_scope": "all",
                 "server_id": "demo",
                 "transport": "streamable-http",
                 "run_on": "manager",
@@ -202,10 +203,10 @@
       "list": {
         "name": "sources",
         "counts": {
-          "total": 3,
+          "total": 4,
           "exceptions": 2,
           "regular": 1,
-          "inactive": 0
+          "inactive": 1
         },
         "page": 1,
         "total_pages": 1,

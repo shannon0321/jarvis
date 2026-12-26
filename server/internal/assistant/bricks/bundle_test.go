@@ -51,7 +51,8 @@ func newBundleRig(t *testing.T) bundleRig {
 	hooks.deps.Store = func() HookStore { return r.store }
 	n := 0
 	r.b = NewBundle(BundleDependencies{Store: func() BundleStore { return r.store }, Policy: r.d, Hooks: hooks, Sources: r.sources,
-		Main: func(context.Context, assistantwire.ToolCall) bool { return r.main },
+		SourceSelectorID: func(sel string) (string, string, bool) { return "demo", "", sel == "source:demo" },
+		Main:             func(context.Context, assistantwire.ToolCall) bool { return r.main },
 		Approve: func(_ context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 			r.cards = append(r.cards, card{ix, op})
 			return approvalops.Outcome{Clarifying: true, Text: approvalops.WaitingText}, nil

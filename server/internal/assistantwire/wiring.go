@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -22,6 +23,7 @@ func init() {
 
 // FeatureSettingsWiring is in the hello's features while the manager serves the routes above.
 const FeatureSettingsWiring = "settings_wiring_v1"
+const FeatureWiringSourceMachines = "wiring_source_machines_v1"
 
 // The codes of a wiring request that cannot be answered.
 const (
@@ -56,7 +58,40 @@ const (
 	WiringPauseSource   = "source"
 	WiringPauseAllHooks = "all_hooks"
 	WiringReloadSource  = "reload"
+	WiringMachineSource = "source_machine"
 )
+
+const (
+	MCPSourceMachine = "source_machine"
+	MCPSourceAll     = "all"
+)
+
+// MCPSourceMachines describes where an MCP source runs and which sessions can see it.
+type MCPSourceMachines struct {
+	MachineID    string   `json:"machine_id,omitempty"`
+	Machines     []string `json:"machines,omitempty"`
+	MachineScope string   `json:"machine_scope,omitempty"`
+}
+
+func (m MCPSourceMachines) IDs() []string {
+	ids := slices.Clone(m.Machines)
+	if m.MachineID != "" {
+		ids = append(ids, m.MachineID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func (m MCPSourceMachines) Scope() string {
+	if m.MachineScope != "" {
+		return m.MachineScope
+	}
+	if len(m.Machines) > 0 {
+		return MCPSourceMachine
+	}
+	// The legacy machine ID sets the execution host; access still comes from the role.
+	return MCPSourceAll
+}
 
 // Wiring is GET /api/v1/assistant/wiring: a header every section shares and one section's page. Nil and unobserved
 // values are not zero: what has no evidence yet says so.
@@ -225,16 +260,19 @@ type WiringRow struct {
 // WiringSourceFacts is a tool source: where its tools come from and how many are declared up front (eager), loaded
 // through persona_call (lazy), turned off by the owner's policy (off) or asked about before they run (ask).
 type WiringSourceFacts struct {
-	ServerID       string `json:"server_id"`
-	Transport      string `json:"transport"` // builtin | connector | extension | stdio | streamable-http
-	RunOn          string `json:"run_on"`    // manager | computers
-	Health         string `json:"health"`    // ready | stopped | disabled | unauthenticated | limited | error | tripped | unobserved
-	SecretIsolated bool   `json:"secret_isolated,omitempty"`
-	Eager          int    `json:"eager"`
-	Lazy           int    `json:"lazy"`
-	Off            int    `json:"off"`
-	Ask            int    `json:"ask"`
-	Overrides      int    `json:"overrides"` // tools the owner's policy moved or asks about
+	Machines              []string `json:"machines,omitempty"`
+	MachineScope          string   `json:"machine_scope,omitempty"`
+	ConfigurableByMachine bool     `json:"configurable_by_machine,omitempty"`
+	ServerID              string   `json:"server_id"`
+	Transport             string   `json:"transport"` // builtin | connector | extension | stdio | streamable-http
+	RunOn                 string   `json:"run_on"`    // manager | computers
+	Health                string   `json:"health"`    // ready | stopped | disabled | unauthenticated | limited | error | tripped | unobserved
+	SecretIsolated        bool     `json:"secret_isolated,omitempty"`
+	Eager                 int      `json:"eager"`
+	Lazy                  int      `json:"lazy"`
+	Off                   int      `json:"off"`
+	Ask                   int      `json:"ask"`
+	Overrides             int      `json:"overrides"` // tools the owner's policy moved or asks about
 }
 
 // WiringHookFacts is a hook rule. A counter is there only when something was recorded: none is not zero.
@@ -473,18 +511,21 @@ type WiringCoverage struct {
 // WiringPauseRequest is POST .../pause: a hook or a tool source by its row id, or every user hook. Resuming restores
 // only what the owner had approved.
 type WiringPauseRequest struct {
-	Target string `json:"target"`
-	ID     string `json:"id,omitempty"`
-	Paused *bool  `json:"paused"`
+	Target    string `json:"target"`
+	ID        string `json:"id,omitempty"`
+	Paused    *bool  `json:"paused"`
+	MachineID string `json:"machine_id,omitempty"`
+	Enabled   *bool  `json:"enabled,omitempty"`
 }
 
 // WiringPauseResult is what holds afterwards.
 type WiringPauseResult struct {
-	Target          string `json:"target"`
-	ID              string `json:"id,omitempty"`
-	Paused          bool   `json:"paused"`
-	ActivationState string `json:"activation_state,omitempty"`
-	AllHooksPaused  bool   `json:"all_hooks_paused"`
+	Target          string    `json:"target"`
+	ID              string    `json:"id,omitempty"`
+	Paused          bool      `json:"paused"`
+	ActivationState string    `json:"activation_state,omitempty"`
+	AllHooksPaused  bool      `json:"all_hooks_paused"`
+	Machines        *[]string `json:"machines,omitempty"`
 }
 
 // MCPSourceReloadResult is the approved source and the tools discovered at its existing revision.

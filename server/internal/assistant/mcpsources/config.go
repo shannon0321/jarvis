@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
@@ -33,6 +34,7 @@ const (
 	stdio          = "stdio"
 	script         = "script"
 	streamableHTTP = "streamable-http"
+	builtin        = "builtin"
 )
 
 type definition struct {
@@ -43,6 +45,8 @@ type definition struct {
 	ScriptSHA256   string            `json:"script_sha256,omitempty"`
 	Args           []string          `json:"args,omitempty"`
 	MachineID      string            `json:"machine_id,omitempty"`
+	Machines       []string          `json:"machines,omitempty"`
+	MachineScope   string            `json:"machine_scope,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	SecretEnv      []string          `json:"secret_env,omitempty"`
 	AllowedHosts   []string          `json:"allowed_hosts,omitempty"`
@@ -113,6 +117,29 @@ func invalidField(path, code string) error {
 	return fieldError{path, i18n.Err("assistant-mcp_sources." + code)}
 }
 
+func (s definition) placement() assistantwire.MCPSourceMachines {
+	placement := assistantwire.MCPSourceMachines{MachineID: s.MachineID, Machines: s.Machines, MachineScope: s.MachineScope}
+	if s.isAndroid() {
+		placement.MachineScope = assistantwire.MCPSourceMachine
+	}
+	return placement
+}
+
+func (s definition) isAndroid() bool { return s.ID == builtinmcp.Android && s.Transport == builtin }
+
+func (s definition) targets() []definition {
+	ids := s.placement().IDs()
+	if len(ids) == 0 {
+		return []definition{s}
+	}
+	targets := make([]definition, 0, len(ids))
+	for _, id := range ids {
+		s.MachineID = id
+		targets = append(targets, s)
+	}
+	return targets
+}
+
 func (s *definition) check(connector func(string) bool) error {
 	if !sourceID.MatchString(s.ID) || slices.Contains(reserved, s.ID) || connector(s.ID) {
 		return invalidField("$.id", "source_id")
@@ -129,6 +156,24 @@ func (s *definition) check(connector func(string) bool) error {
 	if s.Transport != script && (s.Script != "" || s.ScriptSHA256 != "" || len(s.Args) > 0) ||
 		strings.ContainsFunc(s.MachineID, unicode.IsControl) {
 		return i18n.Err("assistant-mcp_sources.invalid")
+	}
+	bound := s.MachineID != "" || len(s.Machines) > 0
+	switch s.placement().Scope() {
+	case assistantwire.MCPSourceAll:
+		if len(s.Machines) > 0 {
+			return invalidField("$.machine_scope", "invalid")
+		}
+	case assistantwire.MCPSourceMachine:
+		if !bound {
+			return invalidField("$.machines", "invalid")
+		}
+	default:
+		return invalidField("$.machine_scope", "invalid")
+	}
+	for _, id := range s.Machines {
+		if id == "" || strings.ContainsFunc(id, unicode.IsControl) {
+			return invalidField("$.machines", "invalid")
+		}
 	}
 	switch s.Transport {
 	case stdio, script:
@@ -150,7 +195,7 @@ func (s *definition) check(connector func(string) bool) error {
 			}
 		}
 	case streamableHTTP:
-		u, err := mcpclient.ParseHTTPEndpoint(s.URL, s.MachineID != "")
+		u, err := mcpclient.ParseHTTPEndpoint(s.URL, bound)
 		if err != nil || len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 {
 			return invalidField("$.url", "http")
 		}
@@ -216,7 +261,7 @@ func (s definition) references() (env, headers map[string]string) {
 }
 
 func (s definition) passwordlessLoopback() bool {
-	if s.Transport != streamableHTTP || s.MachineID == "" || s.WorkComputers || s.Approval != "ask" ||
+	if s.Transport != streamableHTTP || s.MachineID == "" || len(s.Machines) != 0 || s.WorkComputers || s.Approval != "ask" ||
 		len(s.SecretEnv)+len(s.SecretHeaders)+len(s.SecretRefs)+len(s.Headers) != 0 {
 		return false
 	}

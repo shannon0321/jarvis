@@ -18,8 +18,10 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
@@ -37,11 +39,12 @@ func (d *Domain) Setting() assistantwire.Setting {
 }
 
 type settingsArgs struct {
-	Action string          `json:"action"`
-	Key    string          `json:"key"`
-	ID     string          `json:"id"`
-	Value  json.RawMessage `json:"value"`
-	DryRun bool            `json:"dry_run"`
+	Action    string          `json:"action"`
+	Key       string          `json:"key"`
+	ID        string          `json:"id"`
+	MachineID string          `json:"machine_id"`
+	Value     json.RawMessage `json:"value"`
+	DryRun    bool            `json:"dry_run"`
 	// The schema's paging arguments. This key does not page, but models send them empty, and decode refuses undeclared ones.
 	readview.Window
 	Prefix string `json:"prefix"`
@@ -83,7 +86,7 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 		if a.DryRun || len(a.Value) > 0 && !bytes.Equal(bytes.TrimSpace(a.Value), []byte("null")) {
 			return settingsResult("", i18n.Err("assistant-mcp_sources.invalid"))
 		}
-		out, err := d.Reload(ctx, a.ID)
+		out, err := d.ReloadConfigured(ctx, a.ID, a.MachineID)
 		if errors.Is(err, ErrReloadInactive) {
 			err = i18n.Err("assistant-wiring.err_not_found")
 		}
@@ -231,11 +234,86 @@ type sourceDiscovery struct {
 
 func (e edit) reusesSecrets() bool {
 	return !e.rotateSecrets && e.old.ID != "" && e.old.Transport == e.next.Transport && e.old.URL == e.next.URL &&
-		e.old.MachineID == e.next.MachineID && e.old.Script == e.next.Script && e.old.ScriptSHA256 == e.next.ScriptSHA256 &&
+		slices.Equal(e.old.placement().IDs(), e.next.placement().IDs()) &&
+		e.old.Script == e.next.Script && e.old.ScriptSHA256 == e.next.ScriptSHA256 &&
 		slices.Equal(e.old.Args, e.next.Args) &&
 		slices.Equal(e.old.Command, e.next.Command) && !slices.ContainsFunc(e.next.AllowedHosts, func(host string) bool {
 		return !slices.Contains(e.old.AllowedHosts, host)
 	})
+}
+
+// SetBuiltinMachine changes only the machine list of a built-in source. Its
+// caller is the full-access Wiring action, which carries the owner's choice.
+func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enabled bool) ([]string, error) {
+	st := d.deps.Store()
+	if st == nil {
+		return nil, i18n.Err("assistant-mcp_sources.store")
+	}
+	if id != builtinmcp.Android || machine == "" {
+		return nil, i18n.Err("assistant-wiring.err_not_found")
+	}
+	row, _, err := st.ExtensionBrick(ctx, db.BrickSource, id)
+	if err != nil {
+		return nil, err
+	}
+	def, err := sourceFrom(row)
+	if err != nil {
+		return nil, err
+	}
+	if def.ID != "" && (!def.isAndroid() || !row.Approved()) || row.PendingCardID != "" {
+		return nil, db.ErrBrickChanged
+	}
+	if def.ID == "" {
+		def = definition{ID: id, Transport: builtin, MachineScope: assistantwire.MCPSourceMachine,
+			Meta: metadata{Title: builtinmcp.AndroidName}, Approval: "ask", ReadOnlyTools: builtinmcp.AndroidReadOnly(),
+			TimeoutSec: 120, IdleTimeoutSec: 300}
+	}
+	if slices.Contains(def.Machines, machine) == enabled {
+		return def.Machines, nil
+	}
+	change := db.SourceChange{ID: id, Revision: row.Revision, Catalog: row.ToolCatalog, OwnerOnboarding: true}
+	if enabled {
+		target := def
+		target.MachineID = machine
+		if err := d.nodeTarget(ctx, target); err != nil {
+			return nil, err
+		}
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var status proto.AndroidStatus
+		err := d.deps.NodeCall(probe, machine, nodeproto.AndroidStatus, proto.AndroidStatusRequest{
+			Enabled: true, Language: string(d.deps.Language(ctx)),
+		}, &status)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		switch status.State {
+		case proto.AndroidMissingADB, proto.AndroidMissingRuntime:
+			// Keep the owner's enablement so the machine can show its missing dependency.
+		default:
+			deadline, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
+			conn, err := d.connect(deadline, target, row)
+			cancel()
+			if err != nil {
+				return nil, err
+			}
+			tools := *conn.catalog.Load()
+			_ = conn.client.Close()
+			if change.Catalog == "" || len(def.Machines) == 0 {
+				change.Catalog = jsonString(tools)
+			}
+		}
+		def.Machines = sorted(append(def.Machines, machine))
+	} else {
+		def.Machines = slices.DeleteFunc(def.Machines, func(id string) bool { return id == machine })
+	}
+	change.Body = jsonString(def)
+	if err := st.SaveExtensionSources(ctx, []db.SourceChange{change}, ""); err != nil {
+		return nil, err
+	}
+	d.retire(id, row.Revision)
+	d.deps.Changed()
+	return def.Machines, nil
 }
 
 func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []db.ExtensionBrick, a settingsArgs, check *importCheck) (string, error) {
@@ -265,6 +343,9 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			if err != nil {
 				return "", err
 			}
+		}
+		if old.isAndroid() {
+			return "", invalidField("$.id", "invalid")
 		}
 		if a.Action == "revert" && b.Revision != target.Revision ||
 			a.Action == "add" && b.Body != "" {
@@ -395,16 +476,27 @@ func (d *Domain) checkEdit(ctx context.Context, e *edit) error {
 	}
 	if e.next.MachineID != "" {
 		e.next.MachineID = d.deps.Canonical(e.next.MachineID)
-		if err := d.nodeTarget(e.next); err != nil {
-			return err
-		}
 	}
-	if e.next.Transport == script {
-		info, err := d.inspectScript(ctx, e.next)
-		if err != nil {
-			return err
+	for i := range e.next.Machines {
+		e.next.Machines[i] = d.deps.Canonical(e.next.Machines[i])
+	}
+	e.next.Machines = sorted(e.next.Machines)
+	for _, def := range e.next.targets() {
+		if def.MachineID != "" {
+			if err := d.nodeTarget(ctx, def); err != nil {
+				return err
+			}
 		}
-		e.next.Script, e.next.ScriptSHA256, e.preview = info.Path, info.SHA256, info.Preview
+		if def.Transport == script {
+			info, err := d.inspectScript(ctx, def)
+			if err != nil {
+				return err
+			}
+			if e.preview != "" && (e.next.ScriptSHA256 != info.SHA256 || e.next.Script != info.Path) {
+				return i18n.Err("assistant-mcp_sources.script_modified")
+			}
+			e.next.Script, e.next.ScriptSHA256, e.preview = info.Path, info.SHA256, info.Preview
+		}
 	}
 	e.change.Body = jsonString(e.next)
 	if len(e.change.Body) > db.MaxBrickBody {
@@ -502,6 +594,13 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *import
 		if a.Action == "set" {
 			for _, b := range rows {
 				if !seen[b.ID] && (b.Body != "" || b.PendingDigest != "") {
+					def, err := sourceFrom(b)
+					if err != nil {
+						return nil, err
+					}
+					if def.isAndroid() {
+						continue
+					}
 					targets = append(targets, target{ID: b.ID})
 				}
 			}
@@ -557,7 +656,7 @@ func approvalReasons(e edit) []string {
 		before.Script != after.Script || before.ScriptSHA256 != after.ScriptSHA256 || !slices.Equal(before.Args, after.Args) {
 		reasons = append(reasons, "command")
 	}
-	if before.MachineID != after.MachineID {
+	if before.MachineScope != after.MachineScope || !slices.Equal(before.placement().IDs(), after.placement().IDs()) {
 		reasons = append(reasons, "machine_id")
 	}
 	if before.URL != after.URL || !maps.Equal(before.Headers, after.Headers) {
@@ -595,7 +694,7 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 		env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
 		headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
 		fields = append(append(fields, env...), headers...)
-		e.machine = d.machineName(e.next.MachineID)
+		e.machine = d.machineNames(e.next)
 		summaries = append(summaries, e.summary(lang, roles, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
 	}
 	if err := st.StageExtensionSources(ctx, changes, id); err != nil {
@@ -634,11 +733,14 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 	return out.Text, err
 }
 
-func (d *Domain) machineName(id string) string {
-	if id != "" && d.deps.MachineName != nil {
-		return d.deps.MachineName(id)
+func (d *Domain) machineNames(def definition) string {
+	names := def.placement().IDs()
+	if d.deps.MachineName != nil {
+		for i, id := range names {
+			names[i] = cmp.Or(d.deps.MachineName(id), id)
+		}
 	}
-	return id
+	return strings.Join(names, ", ")
 }
 
 // summary names the source, where it runs and what changes. The card collects new secrets in their own fields.
@@ -709,8 +811,8 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 	if def.WorkComputers {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_work_computers"))
 	}
-	if def.MachineID != "" {
-		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_machine", i18n.Args{"machine": cmp.Or(e.machine, def.MachineID)}))
+	if e.machine != "" {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_machine", i18n.Args{"machine": e.machine}))
 	}
 	if ids := roles.Added[def.ID]; len(ids) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_roles", i18n.Args{"roles": roleList(ids)}))
@@ -775,15 +877,11 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 				return "", err
 			}
 			if !planning && slices.Contains(report.PendingDiscovery, change.ID) && (card != "" || change.OwnerOnboarding) {
-				deadline, cancel := context.WithTimeout(ctx, time.Duration(e.next.TimeoutSec)*time.Second)
 				b.SealedEnv, b.SealedHeaders = change.SealedEnv, change.SealedHeaders
-				conn, err := d.connect(deadline, e.next, b)
-				cancel()
+				tools, err := d.discoverTargets(ctx, e.next, b)
 				if err != nil {
 					return "", err
 				}
-				tools := *conn.catalog.Load()
-				_ = conn.client.Close()
 				change.Catalog = jsonString(tools)
 				readOnly := []string{}
 				for _, tool := range tools {
@@ -792,7 +890,7 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 					}
 				}
 				report.Discovered = append(report.Discovered, sourceDiscovery{describeDiscovery(e.next.ID, tools),
-					d.machineName(e.next.MachineID), readOnly, len(tools) - len(readOnly)})
+					d.machineNames(e.next), readOnly, len(tools) - len(readOnly)})
 			}
 		}
 		changes = append(changes, change)
@@ -826,6 +924,30 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 	return jsonString(report), nil
 }
 
+func (d *Domain) discoverTargets(ctx context.Context, def definition, b db.ExtensionBrick) ([]declaredTool, error) {
+	deadline, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
+	defer cancel()
+	var tools []declaredTool
+	for i, target := range def.targets() {
+		conn, err := d.connect(deadline, target, b)
+		if err != nil {
+			return nil, err
+		}
+		listed := *conn.catalog.Load()
+		_ = conn.client.Close()
+		if i == 0 {
+			tools = listed
+		} else {
+			tools = slices.DeleteFunc(tools, func(tool declaredTool) bool {
+				return !slices.ContainsFunc(listed, func(other declaredTool) bool {
+					return tool.Raw == other.Raw && bytes.Equal(tool.InputSchema, other.InputSchema)
+				})
+			})
+		}
+	}
+	return tools, nil
+}
+
 func (d *Domain) export(rows []db.ExtensionBrick, dryRun bool) (string, error) {
 	doc := document{Version: 1, Sources: []definition{}}
 	for _, b := range rows {
@@ -834,7 +956,9 @@ func (d *Domain) export(rows []db.ExtensionBrick, dryRun bool) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			doc.Sources = append(doc.Sources, def)
+			if !def.isAndroid() {
+				doc.Sources = append(doc.Sources, def)
+			}
 		}
 	}
 	body := jsonString(doc)

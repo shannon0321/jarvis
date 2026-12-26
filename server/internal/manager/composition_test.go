@@ -37,7 +37,7 @@ func TestWiringShowsDisabledMachineExtensions(t *testing.T) {
 	}()
 	t.Cleanup(func() { <-done })
 	<-ext.Started()
-	svc := assistant.New(assistant.Options{Hub: &readinessHub{}, Wiring: wiringWithUnconfiguredConnector{ext}})
+	svc := assistant.New(assistant.Options{Hub: &readinessHub{}, Wiring: wiringWithUnconfiguredConnector{ext}, MachineControls: ext})
 	svc.SetExtensions(ext)
 	read := func(filter string) []assistantwire.WiringRow {
 		t.Helper()
@@ -51,7 +51,7 @@ func TestWiringShowsDisabledMachineExtensions(t *testing.T) {
 		return out.Tools.Roles[0].ServerSummaries
 	}
 	active, inactive := read(""), read("&status=inactive")
-	for _, id := range []string{"cua", "ego"} {
+	for _, id := range []string{"cua", "ego", "android"} {
 		matches := func(row assistantwire.WiringRow) bool { return row.ServerID == id }
 		i := slices.IndexFunc(inactive, matches)
 		if i < 0 || slices.ContainsFunc(active, matches) {
@@ -61,6 +61,9 @@ func TestWiringShowsDisabledMachineExtensions(t *testing.T) {
 		row := inactive[i]
 		if row.Enabled || row.Partition != assistantwire.WiringInactive || row.State != "disabled" || row.Health != "disabled" || row.Coverage != "observed" {
 			t.Errorf("unexpected inactive row: %+v, facts: %+v", row, row.WiringSourceFacts)
+		}
+		if row.RunOn != "computers" || !row.ConfigurableByMachine || len(row.Machines) != 0 {
+			t.Errorf("unexpected machine placement: %+v", row.WiringSourceFacts)
 		}
 	}
 	for _, rows := range [][]assistantwire.WiringRow{active, inactive} {

@@ -173,7 +173,21 @@ func (c toolPolicyCompiler) compile(ctx context.Context, kind sessioncap.Kind, o
 		shared, own = c.s.extensionCatalog(ctx, role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Guest)
 	}
 	builtin := sessioncap.Builtin(role, nil)
-	out := compiled{registry: newToolRegistry(shared, own, nil, nil, c.s.mcpSourceProvider(sources, builtin)), builtin: builtin}
+	// An owner view covers every configured computer. Resolve each source's
+	// placement before projecting its declarations into that view.
+	pins := owner.RemoteSources()
+	configured := make([]mcpsources.Tool, 0, len(sources))
+	for _, tool := range sources {
+		if pin := pins[tool.Source]; pin != "" && !slices.Contains(tool.AllowedMachines, pin) {
+			continue
+		}
+		if tool.AllowedMachines != nil && len(tool.AllowedMachines) == 0 {
+			continue
+		}
+		tool.AllowedMachines = nil
+		configured = append(configured, tool)
+	}
+	out := compiled{registry: newToolRegistry(shared, own, nil, nil, c.s.mcpSourceProvider(configured, builtin)), builtin: builtin}
 	if role == sessioncap.Guest {
 		out.builtin = sessioncap.Builtin(role, out.registry.Names()) // a guest may be granted any of them
 	}
@@ -316,7 +330,7 @@ func mcpSourceMayDisclose(kind sessioncap.Kind, owner *sessioncap.KindPolicy, id
 	source := "source:" + id
 	for _, selector := range owner.Allow {
 		name := selector
-		if selector == source {
+		if selected, _, ok := sessioncap.SourceSelectorID(selector); ok && selected == id {
 			name = "" // only a source-wide selector can match before a specific tool name is known
 		} else if !strings.HasPrefix(selector, id+"_") {
 			continue
@@ -600,6 +614,21 @@ func (s *Service) setLoadAllTools(ctx context.Context, v json.RawMessage) (*ownC
 // WiringSourcePort reads the extension manager's current tool and inbox sources.
 type WiringSourcePort interface {
 	WiringSources(context.Context) ([]extwire.WiringSource, bool)
+}
+
+// WiringMachineSources reads the extensions' stored machine switches for Wiring.
+func (c toolPolicyCompiler) WiringMachineSources() map[string]assistantwire.MCPSourceMachines {
+	var computer, browser assistantwire.MCPSourceMachines
+	for id, controls := range c.s.machineControls() {
+		if controls.ComputerUse != "" {
+			computer.Machines = append(computer.Machines, id)
+		}
+		if controls.Browser {
+			browser.Machines = append(browser.Machines, id)
+		}
+	}
+	computer.MachineScope, browser.MachineScope = assistantwire.MCPSourceAll, assistantwire.MCPSourceAll
+	return map[string]assistantwire.MCPSourceMachines{"cua": computer, "ego": browser}
 }
 
 func (s *Service) extensionWiring(ctx context.Context) []extwire.WiringSource {

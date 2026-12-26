@@ -84,10 +84,11 @@ type BundleStore interface {
 
 // BundleDependencies are what a bundle needs: the policy and the hooks it changes beside the sources' port.
 type BundleDependencies struct {
-	Store   func() BundleStore // nil: no database
-	Policy  *Domain
-	Hooks   *Hooks
-	Sources SourceBundlePort
+	Store            func() BundleStore // nil: no database
+	Policy           *Domain
+	Hooks            *Hooks
+	Sources          SourceBundlePort
+	SourceSelectorID func(selector string) (id, machine string, ok bool)
 	// Main: the call is the main conversation's own.
 	Main     func(context.Context, assistantwire.ToolCall) bool
 	Approve  func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
@@ -470,7 +471,7 @@ type sourceRef struct{ path, id, key string }
 
 var policyLists = []string{"allow", "deny", "eager", "lazy", "ask", "allow_exec"}
 
-func policyRefs(doc []byte, at string) []sourceRef {
+func (b *Bundle) policyRefs(doc []byte, at string) []sourceRef {
 	var p struct {
 		Roles map[string]map[string]json.RawMessage `json:"roles"`
 	}
@@ -485,7 +486,7 @@ func policyRefs(doc []byte, at string) []sourceRef {
 				continue
 			}
 			for i, s := range selectors {
-				if id, ok := strings.CutPrefix(s, "source:"); ok {
+				if id, _, ok := b.deps.SourceSelectorID(s); ok {
 					out = append(out, sourceRef{fmt.Sprintf("%s.roles.%s.%s[%d]", at, role, list, i), id, role + " " + list + " " + s})
 				}
 			}
@@ -511,10 +512,10 @@ func (b *Bundle) crossCheck(ctx context.Context, parts bundleParts, p bundlePlan
 	var refs []sourceRef
 	known := map[string]bool{}
 	if p.policy != nil {
-		for _, r := range policyRefs([]byte(p.policy.before), "$.tool_policy") {
+		for _, r := range b.policyRefs([]byte(p.policy.before), "$.tool_policy") {
 			known[r.key] = true
 		}
-		refs = policyRefs(parts.policy, "$.tool_policy")
+		refs = b.policyRefs(parts.policy, "$.tool_policy")
 	}
 	if p.hooks != nil {
 		for i, c := range parts.hooks {

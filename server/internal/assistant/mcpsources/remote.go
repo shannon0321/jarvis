@@ -17,9 +17,15 @@ import (
 
 // The Manager owns trust and approval. A stored machine ID cannot follow an alias
 // to a different computer after approval.
-func (d *Domain) nodeTarget(def definition) error {
+func (d *Domain) nodeTarget(ctx context.Context, def definition) error {
 	capability := nodeproto.MCPSourceBroker
-	if def.Transport == streamableHTTP {
+	switch {
+	case def.isAndroid():
+		capability = nodeproto.AndroidMCP
+		if d.deps.Trust == nil || d.deps.Trust(ctx, def.MachineID) != nil {
+			return i18n.Err("assistant-mcp_sources.node_unavailable")
+		}
+	case def.Transport == streamableHTTP:
 		capability = nodeproto.MCPSourceLoopbackHTTP
 	}
 	if d.deps.Canonical(def.MachineID) != def.MachineID || !d.deps.Announced(def.MachineID, capability) {
@@ -73,7 +79,7 @@ func (d *Domain) connectNode(ctx context.Context, def definition, launch Launch)
 }
 
 func (c *nodeClient) ListTools(ctx context.Context) ([]mcpclient.Tool, error) {
-	if err := c.d.nodeTarget(c.def); err != nil {
+	if err := c.d.nodeTarget(ctx, c.def); err != nil {
 		return nil, err
 	}
 	var tools []mcpclient.Tool
@@ -85,7 +91,7 @@ func (c *nodeClient) ListTools(ctx context.Context) ([]mcpclient.Tool, error) {
 
 func (c *nodeClient) CallTool(ctx context.Context, tool string, args json.RawMessage, _ func(mcpclient.Progress)) (mcpclient.ToolResult, error) {
 	var result mcpclient.ToolResult
-	if err := c.d.nodeTarget(c.def); err != nil {
+	if err := c.d.nodeTarget(ctx, c.def); err != nil {
 		return result, err
 	}
 	id := c.d.deps.Random()

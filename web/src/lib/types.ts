@@ -939,6 +939,9 @@ export interface WiringRow {
   server_id?: string;
   transport?: "builtin" | "connector" | "extension" | "stdio" | "script" | "streamable-http" | "streamable_http" | "";
   run_on?: "manager" | "computers";
+  machines?: string[];
+  machine_scope?: "source_machine" | "all";
+  configurable_by_machine?: boolean;
   health?: string;
   secret_isolated?: boolean;
   eager?: number;
@@ -1116,9 +1119,30 @@ export interface WiringTrace {
   };
 }
 
-export interface WiringPauseRequest { target: "hook" | "source" | "all_hooks"; id?: string; paused: boolean }
+export type WiringPauseRequest =
+  | {
+    target: "hook" | "source" | "all_hooks";
+    id?: string;
+    paused: boolean;
+    machine_id?: never;
+    enabled?: never;
+  }
+  | {
+    target: "source_machine";
+    id: string;
+    machine_id: string;
+    enabled: boolean;
+    paused?: never;
+  };
 
-export interface WiringPauseResult { target: string; id?: string; paused: boolean; activation_state?: string; all_hooks_paused: boolean }
+export interface WiringPauseResult {
+  target: string;
+  id?: string;
+  paused: boolean;
+  activation_state?: string;
+  all_hooks_paused: boolean;
+  machines?: string[];
+}
 
 export interface WiringSourceReloadResult { id: string; tools: string[] }
 

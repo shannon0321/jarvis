@@ -79,11 +79,12 @@ func (s *Service) spawnRole(ctx context.Context, machine, session, target, role 
 	if derived != nil {
 		child = sessioncap.Builtin(kind.Role(), nil).Under(derived)
 	}
-	held, err := s.effectiveTools(ctx, meta.Session.Policy.(sessioncap.Policy), meta.Session.WorkNode, meta.Call.Assistant)
+	held, err := s.effectiveTools(ctx, meta.Session, meta.Call.Assistant)
 	if err != nil {
 		return "", err
 	}
-	given, err := s.effectiveTools(ctx, child, s.isWorkMachine(target), kind == sessioncap.KindGuest)
+	given, err := s.effectiveTools(ctx, toolreg.Session{Policy: child, MachineID: s.canonical(target),
+		RemoteSources: child.Owner().RemoteSources(), WorkNode: s.isWorkMachine(target), Knowledge: s.knowledge.Mounted()}, kind == sessioncap.KindGuest)
 	if err != nil {
 		return "", err
 	}
@@ -95,9 +96,10 @@ func (s *Service) spawnRole(ctx context.Context, machine, session, target, role 
 
 // effectiveTools are the tools policy lists for a session on a computer for work or not, each with whether a call of
 // it waits for the owner; assistant: its extension tools are the assistant conversations' too.
-func (s *Service) effectiveTools(ctx context.Context, policy sessioncap.Policy, work, assistant bool) (sessioncap.Effective, error) {
+func (s *Service) effectiveTools(ctx context.Context, session toolreg.Session, assistant bool) (sessioncap.Effective, error) {
+	policy := session.Policy.(sessioncap.Policy)
 	var shared, own []proto.Tool
-	if !work {
+	if !session.WorkNode {
 		shared, own = s.extensionCatalog(ctx, assistant)
 	}
 	brokered, err := s.mcpSources.Catalog(ctx)
@@ -107,8 +109,24 @@ func (s *Service) effectiveTools(ctx context.Context, policy sessioncap.Policy, 
 	// Only listed, never called: no handlers are bound.
 	registry := newToolRegistry(shared, own, nil, nil, s.mcpSourceProvider(brokered, policy))
 	out := sessioncap.Effective{}
-	for _, t := range registry.Catalog(toolreg.Session{Policy: policy, Knowledge: s.knowledge.Mounted(), WorkNode: work}, nil) {
-		out[t.Name] = policy.Asks(t.Name, registry.Tags(t.Name))
+	for source, machine := range session.RemoteSources {
+		// Check the explicit grant even when the source currently declares no tools.
+		selector := "source:" + source
+		for _, effect := range []string{"tag:read", "tag:write"} {
+			tags := []string{"mcp", "tag:mcp", selector, effect}
+			if _, _, allowed := policy.Select("", tags, session.WorkNode); allowed {
+				out[selector+"@"+machine+":"+effect] = policy.Asks("", tags)
+			}
+		}
+	}
+	for _, t := range registry.Catalog(session, nil) {
+		entry, _ := registry.Resolve(session, t.Name)
+		target, _ := session.Target(entry.ToolManifest)
+		name := t.Name
+		if target != "" {
+			name += "@" + target
+		}
+		out[name] = policy.Asks(t.Name, entry.Labels())
 	}
 	return out, nil
 }

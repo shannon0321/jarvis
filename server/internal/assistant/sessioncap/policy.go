@@ -75,9 +75,36 @@ func (p *ToolPolicy) For(kind Kind) *KindPolicy {
 
 var (
 	policyName   = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
-	policySource = lazyre.New(`^source:[a-z][a-z0-9]{0,15}$`)
+	policySource = lazyre.New(`^source:[a-z][a-z0-9]{0,15}(@[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?$`)
 	policyTag    = lazyre.New(`^tag:[a-z][a-z0-9_]*(:[a-z0-9_]+)?$`)
 )
+
+func sourceSelectorID(sel string) (id, machine string, ok bool) {
+	if !policySource.MatchString(sel) {
+		return "", "", false
+	}
+	id, machine, _ = strings.Cut(sel[len("source:"):], "@")
+	return id, machine, true
+}
+
+// SourceSelectorID is the source named by a policy selector, with its optional machine pin.
+func SourceSelectorID(sel string) (id, machine string, ok bool) { return sourceSelectorID(sel) }
+
+// RemoteSources returns the explicit machine grants of this derived role.
+func (k *KindPolicy) RemoteSources() map[string]string {
+	var pins map[string]string
+	if k != nil && k.Extends != "" {
+		for _, sel := range k.Allow {
+			if id, machine, ok := sourceSelectorID(sel); ok && machine != "" {
+				if pins == nil {
+					pins = make(map[string]string)
+				}
+				pins[id] = machine
+			}
+		}
+	}
+	return pins
+}
 
 func (k *KindPolicy) lists() []struct {
 	name string
@@ -128,16 +155,27 @@ func ParseToolPolicy(raw []byte) (ToolPolicy, error) {
 			continue
 		}
 		empty := true
+		pins := map[string]string{}
 		for _, l := range k.lists() {
 			var kept []string
 			for i, s := range *l.list {
-				valid := policyName.MatchString(s) || policySource.MatchString(s) || policyTag.MatchString(s) && !strings.HasPrefix(s, "tag:source:")
+				id, machine, source := sourceSelectorID(s)
+				valid := policyName.MatchString(s) || source || policyTag.MatchString(s) && !strings.HasPrefix(s, "tag:source:")
 				if !valid {
 					faults.add(fmt.Errorf("tool_policy: roles.%s.%s: %q is not a tool name, source:<id> or tag:<label>",
 						safeName(string(kind)), l.name, shown(s)),
 						fmt.Sprintf("%s.%s[%d]", at, l.name, i), "not a tool name, source:<id> or tag:<label>",
 						"a tool name, source:<id> or tag:<label>", "source:demo")
 					continue
+				}
+				if machine != "" {
+					if prior := pins[id]; builtin || l.name != "allow" || prior != "" && prior != machine {
+						issue := "one machine per source, only in a derived role's allow list"
+						faults.add(fmt.Errorf("tool_policy: roles.%s.%s: %s", kind, l.name, issue),
+							fmt.Sprintf("%s.%s[%d]", at, l.name, i), issue, "", "")
+						continue
+					}
+					pins[id] = machine
 				}
 				if !slices.Contains(kept, s) {
 					kept = append(kept, s)
@@ -260,11 +298,12 @@ func (p ToolPolicy) Notes(known func(string) bool) (floorImmune, unknown []Selec
 func closeness(selectors []string, name string, tags []string) int {
 	best := 0
 	for _, s := range selectors {
+		id, _, source := sourceSelectorID(s)
 		switch {
 		case s == name:
 			return 3
-		case strings.HasPrefix(s, "source:"):
-			if slices.Contains(tags, s) {
+		case source:
+			if slices.Contains(tags, "source:"+id) {
 				best = max(best, 2)
 			}
 		case strings.HasPrefix(s, "tag:"):
@@ -302,6 +341,18 @@ func (k *KindPolicy) decide(lists func(*KindPolicy) (yes, no []string), name str
 
 // eligible: +1 the policy allows name, -1 it denies it, 0 it says nothing.
 func (k *KindPolicy) eligible(name string, tags []string) int {
+	// A routing pin leaves source denials and inherited exact tool denials in force.
+	if k != nil && slices.ContainsFunc(k.Allow, func(sel string) bool {
+		id, machine, ok := sourceSelectorID(sel)
+		source := "source:" + id
+		if !ok || machine == "" || !slices.Contains(tags, source) {
+			return false
+		}
+		return slices.Contains(k.Deny, source) || k.under != nil && (slices.Contains(k.under.Deny, source) ||
+			slices.Contains(k.under.Deny, name) && !slices.Contains(k.Allow, name))
+	}) {
+		return -1
+	}
 	return k.decide(func(k *KindPolicy) ([]string, []string) { return k.Allow, k.Deny }, name, tags)
 }
 
@@ -334,8 +385,9 @@ func (k *KindPolicy) widens() bool {
 // admitsBrokered: an allow list names the brokered tool or its source. A tag never admits one.
 func (k *KindPolicy) admitsBrokered(name string, tags []string) bool {
 	for ; k != nil; k = k.under {
-		if slices.Contains(k.Allow, name) || slices.ContainsFunc(tags, func(tag string) bool {
-			return strings.HasPrefix(tag, "source:") && slices.Contains(k.Allow, tag)
+		if slices.Contains(k.Allow, name) || slices.ContainsFunc(k.Allow, func(sel string) bool {
+			id, _, ok := sourceSelectorID(sel)
+			return ok && slices.Contains(tags, "source:"+id)
 		}) {
 			return true
 		}

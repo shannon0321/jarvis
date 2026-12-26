@@ -20,12 +20,15 @@ type ToolManifest struct {
 	SchemaName      string   `json:"schema_name,omitempty"`
 	CapabilitiesTag []string `json:"capabilities_tag,omitempty"`
 	TargetChannel   string   `json:"target_channel,omitempty"`
+	SourceID        string   `json:"source_id,omitempty"`
+	AllowedMachines []string `json:"allowed_machines,omitempty"`
 	AllowWorkNode   bool     `json:"allow_work_node,omitempty"`
 	MutatesExternal bool     `json:"mutates_external,omitempty"`
 }
 
 type CallContext struct {
 	MachineID, SessionID, Role, SpaceID string
+	TargetMachine                       string
 	Assistant                           bool
 }
 
@@ -97,6 +100,8 @@ func (r Registry) Builtin(name string) (Entry, bool) {
 
 type Session struct {
 	Policy        Policy
+	MachineID     string
+	RemoteSources map[string]string
 	WorkNode      bool
 	Knowledge     bool
 	ExtensionTags []string
@@ -112,9 +117,24 @@ func (m ToolManifest) Labels() []string {
 	return append(slices.Clone(m.CapabilitiesTag), "tag:"+m.Domain, effect)
 }
 
-// ceiling is what no policy changes: a work computer takes only what may run there, and knowledge needs its store.
+// Target resolves a scoped source's routing grant using only the authenticated session.
+func (s Session) Target(m ToolManifest) (string, bool) {
+	if m.AllowedMachines == nil {
+		return "", s.RemoteSources[m.SourceID] == ""
+	}
+	target := s.RemoteSources[m.SourceID]
+	if target == "" {
+		target = s.MachineID
+	}
+	return target, target != "" && slices.Contains(m.AllowedMachines, target)
+}
+
 func (s Session) ceiling(e Entry) bool {
-	return !(s.WorkNode && !e.AllowWorkNode || e.Domain == "knowledge" && !s.Knowledge)
+	if s.WorkNode && !e.AllowWorkNode || e.Domain == "knowledge" && !s.Knowledge {
+		return false
+	}
+	_, allowed := s.Target(e.ToolManifest)
+	return allowed
 }
 
 func (s Session) permits(e Entry) (string, json.RawMessage, bool) {
@@ -333,6 +353,7 @@ func (r Registry) Invoke(ctx context.Context, session Session, call CallContext,
 	if assistant != nil && entry.Domain != "extension" && slices.Contains(entry.CapabilitiesTag, "assistant") {
 		return assistant(ctx, call, name, args)
 	}
+	call.TargetMachine, _ = session.Target(entry.ToolManifest)
 	return entry.Invoke(ctx, call, args)
 }
 
