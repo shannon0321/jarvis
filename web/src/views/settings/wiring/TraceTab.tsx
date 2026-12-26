@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { t } from "../../../i18n";
 import { tRich } from "../../../i18n/rich";
 import { errorText } from "../../../lib/api";
-import { ago, clock, duration } from "../../../lib/format";
+import { ago, clock } from "../../../lib/format";
 import { prefillPersona } from "../../../lib/outbox";
 import { href, onLinkClick } from "../../../lib/router";
 import type { WiringTrace, WiringTraceRow } from "../../../lib/types";
@@ -14,7 +14,7 @@ import { Icon } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
 import { Chips, dotted, Fact, OpenRow, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
-import { eventName, outcomeName, ruleTitle, toolName } from "./words";
+import { eventName, outcomeName, ruleTitle, stageName, toolName, traceDuration } from "./words";
 
 const FILTERS = ["all", "blocked", "attention", "inbox", "a2a"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -160,16 +160,17 @@ function Coverage({ coverage }: { coverage: WiringTrace["coverage"] }) {
 }
 
 function Detail({ row }: { row: WiringTraceRow }) {
+  const took = traceDuration(row.duration_ms);
   return (
     <>
       <dl className="flex flex-col gap-1">
-        <Fact name={t("wiring.detail_event")}><span className="font-mono">{row.event}</span></Fact>
+        <Fact name={t("wiring.detail_event")}>{eventName(row.event)}</Fact>
         <Fact name={t("wiring.detail_plane")}>{t(row.plane === "node" ? "wiring.plane_node" : "wiring.plane_manager")}</Fact>
         {row.rule_id && row.rule_id !== "*" && <Fact name={t("wiring.detail_rule")}><span className="font-mono">{row.rule_id}</span></Fact>}
-        <Fact name={t("wiring.detail_stage")}><span className="font-mono">{row.stage}</span></Fact>
+        {row.stage && <Fact name={t("wiring.detail_stage")}>{stageName(row.stage)}</Fact>}
         <Fact name={t("wiring.detail_order")}><span className="font-mono tabular-nums">#{row.seq}</span></Fact>
         {row.causation_id && <Fact name={t("wiring.detail_causation")}><span className="font-mono">{row.causation_id}</span></Fact>}
-        {row.duration_ms !== undefined && <Fact name={t("wiring.detail_duration")}>{duration(row.duration_ms)}</Fact>}
+        {took && <Fact name={t("wiring.detail_duration")}><span className="tabular-nums">{took}</span></Fact>}
       </dl>
       <div className="flex justify-end">
         <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_trace_text", { what: traceSentence(row) }))}>{t("wiring.ask_trace")}</Button>

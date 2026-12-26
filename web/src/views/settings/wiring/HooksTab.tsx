@@ -56,7 +56,7 @@ export function HooksTab({ turn, arrive = false, onHeader, onOpenTab }: { turn: 
       )}
       {phase === "a2a" && (
         <p className="mb-3 text-label">
-          <button type="button" className="touch-hit text-accent-ink" onClick={() => onOpenTab("connections")}>{t("wiring.external_link")} ›</button>
+          <button type="button" className="touch-hit text-accent-ink underline-offset-2 hover:underline" onClick={() => onOpenTab("connections")}>{t("wiring.external_link")} ›</button>
         </p>
       )}
       {read.error && <Unread error={read.error} onRetry={read.reload} />}
@@ -165,7 +165,7 @@ function HookDetail({ row, busy, onRetry }: { row: WiringRow; busy: boolean; onR
               <Chevron open={shown} size={11} />{t("wiring.declaration")}
             </button>
             <Collapse open={shown} lazy>
-              <pre className="mt-2 max-h-64 overflow-auto rounded-control bg-inset p-2.5 font-mono text-label whitespace-pre-wrap break-words text-ink">{hook.raw_declaration}</pre>
+              <pre className="mt-2 max-h-64 overflow-auto rounded-control bg-inset p-2.5 font-mono text-label whitespace-pre-wrap break-words text-ink shadow-hairline">{hook.raw_declaration}</pre>
               {hook.declaration_truncated && <p className="mt-1 text-ink-3">{t("wiring.declaration_truncated")}</p>}
             </Collapse>
           </div>
@@ -212,16 +212,16 @@ function DryRun({ row, event }: { row: WiringRow; event: string }) {
   const [lastVerdict, setLastVerdict] = useState("");
   if (verdictText && verdictText !== lastVerdict) setLastVerdict(verdictText);
   return (
-    <form data-wiring-dry-run="" className="flex flex-col gap-2 rounded-control border border-line p-2.5" onSubmit={(e) => { e.preventDefault(); void run(); }}>
+    <form data-wiring-dry-run="" className="flex flex-col gap-2 rounded-control bg-inset p-3 shadow-hairline" onSubmit={(e) => { e.preventDefault(); void run(); }}>
       <p className="font-medium text-ink">{t("wiring.dry_title")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <SearchField icon={false} value={tool} onChange={(v) => { setTool(v); setResult(null); }} placeholder={t("wiring.dry_tool")} className="min-w-48 flex-1 pointer-coarse:h-11" />
-        <SearchField icon={false} value={command} onChange={(v) => { setCommand(v); setResult(null); }} placeholder={t("wiring.dry_command")} className="min-w-48 flex-1 pointer-coarse:h-11" />
+        <SearchField icon={false} value={tool} onChange={(v) => { setTool(v); setResult(null); }} placeholder={t("wiring.dry_tool")} className="min-w-0 max-w-full flex-1 basis-48 pointer-coarse:h-11" />
+        <SearchField icon={false} value={command} onChange={(v) => { setCommand(v); setResult(null); }} placeholder={t("wiring.dry_command")} className="min-w-0 max-w-full flex-1 basis-48 pointer-coarse:h-11" />
         <Button type="submit" busy={busy}>{t("wiring.dry_run")}</Button>
       </div>
       <p className="text-ink-3">{t("wiring.dry_note")}</p>
       <Collapse open={Boolean(result)} lazy>
-        <p role={result ? "status" : undefined} data-wiring-verdict={result ? "" : undefined} className="text-meta text-ink">{lastVerdict}</p>
+        <p role={result ? "status" : undefined} data-wiring-verdict={result ? "" : undefined} className="border-t border-line pt-2 text-meta text-ink">{lastVerdict}</p>
       </Collapse>
     </form>
   );

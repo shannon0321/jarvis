@@ -1,6 +1,7 @@
 // The words for the codes Settings › Wiring is sent. A code with no words of its own shows as it is only where the
 // details are opened; a row says something a person can read.
 import { formatNumber, t } from "../../../i18n";
+import { duration } from "../../../lib/format";
 import type { WiringRow } from "../../../lib/types";
 
 const known = (key: string, fallback: string) => {
@@ -8,14 +9,39 @@ const known = (key: string, fallback: string) => {
   return words === key ? fallback : words;
 };
 
+const EVENT_ALIAS: Record<string, string> = {
+  BeforeToolCall: "PreToolCall",
+  AfterToolCall: "PostToolCall",
+};
+
 export const kindName = (kind: string) => known(`wiring.kind_${kind}`, kind);
 export const toolName = (name: string) => known(`wiring.tool_${name}`, name);
-export const eventName = (event: string) => known(`wiring.event_${event}`, t("wiring.event_other"));
+export const eventName = (event: string) => known(`wiring.event_${EVENT_ALIAS[event] ?? event}`, t("wiring.event_other"));
 export const effectName = (action?: string, handler?: string) => known(`wiring.effect_${action || handler}`, t("wiring.effect_declarative"));
 export const outcomeName = (outcome: string) => known(`wiring.outcome_${outcome}`, outcome);
 export const channelState = (state: string) => known(`wiring.channel_${state}`, state);
 export const runState = (state: string) => known(`wiring.run_${state}`, state);
 export const runReason = (reason: string) => known(`wiring.reason_${reason}`, "");
+
+export function stageName(stage?: string): string {
+  if (!stage) return "—";
+  switch (stage) {
+    case "gate": return t("wiring.mode_gate");
+    case "observe": return t("wiring.mode_observe");
+    case "pre_tool": return t("wiring.event_PreToolCall");
+    case "post_tool":
+    case "after_tool": return t("wiring.event_PostToolCall");
+  }
+  return known(`wiring.stage_${stage}`, stage);
+}
+
+/** Sub-second durations stay in milliseconds instead of rounding to 0s; non-positive values are omitted. */
+export function traceDuration(ms?: number): string {
+  if (ms === undefined || !Number.isFinite(ms)) return "";
+  const rounded = Math.round(ms);
+  if (rounded <= 0) return "";
+  return rounded < 1000 ? t("wiring.duration_ms", { ms: rounded }) : duration(rounded);
+}
 
 export function sourceTitle(row: WiringRow): string {
   switch (row.server_id) {
@@ -49,13 +75,16 @@ export function stateWords(state: string, health?: string): string {
   return "";
 }
 
-export const transportName = (transport?: string) => {
+export const transportName = (transport?: string, runOn?: string) => {
   switch (transport) {
     case "builtin": return t("wiring.transport_builtin");
     case "connector": return t("wiring.transport_connector");
     case "extension": return t("wiring.transport_extension");
     case "stdio": return t("wiring.transport_stdio");
-    case "streamable-http": return t("wiring.transport_streamable");
+    case "script": return t("wiring.transport_script");
+    case "streamable-http":
+    case "streamable_http":
+      return t(runOn === "computers" ? "wiring.transport_loopback" : "wiring.transport_streamable");
   }
   return "—";
 };
@@ -64,6 +93,7 @@ export function originName(origin?: string): string {
   if (!origin) return "—";
   if (origin === "builtin") return t("wiring.from_builtin");
   if (origin === "store") return t("wiring.from_store");
+  if (origin === "custom_mcp") return t("wiring.from_custom_mcp");
   if (origin.startsWith("extension:")) return t("wiring.from_extension", { name: origin.slice("extension:".length) });
   return origin;
 }

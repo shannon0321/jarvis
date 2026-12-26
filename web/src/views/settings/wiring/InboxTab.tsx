@@ -194,23 +194,30 @@ function OffChannels({ cls, turn, onPick, onChanged }: { cls: Class; turn: numbe
 function Flow({ inbox }: { inbox: WiringInbox }) {
   const f = inbox.flow;
   const inboxRoute = { name: "inbox" } as const;
+  const metrics = f ? [
+    { key: "received", text: t("wiring.flow_received", { count: f.received }), tone: "text-ink" },
+    { key: "muted", text: t("wiring.flow_muted", { count: f.muted }), tone: "text-ink" },
+    { key: "waiting", text: t("wiring.flow_waiting", { count: f.waiting }), tone: "text-ink" },
+    { key: "delivered", text: t("wiring.flow_delivered", { count: f.delivered }), tone: "text-ink" },
+    { key: "attention", text: t("wiring.flow_attention", { count: f.attention }), tone: f.attention ? "font-medium text-attention" : "text-ink" },
+    { key: "unrouted", text: t("wiring.flow_unrouted", { count: f.unrouted }), tone: "text-ink-3" },
+  ] : [];
   return (
     <div data-wiring-flow="" className="mb-3 rounded-card bg-surface p-3 shadow-card">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className="text-label text-ink-3">{t("wiring.flow_title", { days: inbox.settled_days })}</span>
-        <a className="touch-hit text-label text-accent-ink" href={href(inboxRoute)} onClick={(e) => onLinkClick(e, inboxRoute)}>{t("wiring.open_inbox")} ›</a>
+        <a className="touch-hit text-label text-accent-ink underline-offset-2 hover:underline" href={href(inboxRoute)} onClick={(e) => onLinkClick(e, inboxRoute)}>{t("wiring.open_inbox")} ›</a>
       </div>
-      {f && (
-        <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-meta text-ink tabular-nums">
-          <span>{t("wiring.flow_received", { count: f.received })}</span>
-          <span>{t("wiring.flow_muted", { count: f.muted })}</span>
-          <span>{t("wiring.flow_waiting", { count: f.waiting })}</span>
-          <span>{t("wiring.flow_delivered", { count: f.delivered })}</span>
-          <span className={f.attention ? "text-attention" : ""}>{t("wiring.flow_attention", { count: f.attention })}</span>
-          <span className="text-ink-3">{t("wiring.flow_unrouted", { count: f.unrouted })}</span>
-        </p>
+      {metrics.length > 0 && (
+        <ul data-wiring-flow-metrics="" className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-control bg-inset px-3 py-2 text-meta tabular-nums shadow-hairline sm:grid-cols-3">
+          {metrics.map((m) => (
+            <li key={m.key} className="min-w-0">
+              <span className={cx("block truncate", m.tone)}>{m.text}</span>
+            </li>
+          ))}
+        </ul>
       )}
-      {inbox.next_flush_at && <p className="mt-1 text-label text-ink-3">{t("wiring.next_flush", { time: clock(inbox.next_flush_at) })}</p>}
+      {inbox.next_flush_at && <p className="mt-2 text-label text-ink-3">{t("wiring.next_flush", { time: clock(inbox.next_flush_at) })}</p>}
     </div>
   );
 }
@@ -294,17 +301,19 @@ function Runs({ row, retry }: { row: WiringRow; retry: boolean }) {
       {runs && (
         <div className="flex flex-col gap-3">
           {sources.length > 0 && <dl><Fact name={t("wiring.detail_from")}>{sources.join(" · ")}</Fact></dl>}
-          <ul className="flex flex-col gap-2">
-            {runs.map((run) => (
-              <li key={`${run.item_id} ${run.version}`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <Chip tone={run.state === "failed" ? "red" : run.state === "uncertain" ? "attention" : undefined}>{runState(run.state)}</Chip>
-                <span className="min-w-0 flex-1 truncate text-ink-3">{dotted([ago(run.created_at), run.reason && runReason(run.reason)])}</span>
-                {retry && run.run_id && (run.state === "failed" || run.state === "uncertain") && (
-                  <Button size="sm" busy={busy === run.run_id} onClick={() => void again(run)}>{t("wiring.retry")}</Button>
-                )}
-              </li>
-            ))}
-          </ul>
+          {runs.length > 0 && (
+            <ul data-wiring-runs="" className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+              {runs.map((run) => (
+                <li key={`${run.item_id} ${run.version}`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+                  <Chip tone={run.state === "failed" ? "red" : run.state === "uncertain" ? "attention" : undefined}>{runState(run.state)}</Chip>
+                  <span className="min-w-0 flex-1 truncate text-ink-3">{dotted([ago(run.created_at), run.reason && runReason(run.reason)])}</span>
+                  {retry && run.run_id && (run.state === "failed" || run.state === "uncertain") && (
+                    <Button size="sm" busy={busy === run.run_id} onClick={() => void again(run)}>{t("wiring.retry")}</Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex justify-end">
             <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_rule_text", { name: ruleTitle(row.title) }))}>{t("wiring.ask_change")}</Button>
           </div>
