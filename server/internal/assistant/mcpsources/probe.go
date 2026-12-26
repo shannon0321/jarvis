@@ -72,12 +72,16 @@ func (d *Domain) probe(ctx context.Context, call assistantwire.ToolCall, a setti
 		if st == nil {
 			return settingsResult("", i18n.Err("assistant-mcp_sources.store"))
 		}
+		var found bool
 		var err error
-		row, _, err = st.ExtensionBrick(ctx, db.BrickSource, a.ID)
+		row, found, err = st.ExtensionBrick(ctx, db.BrickSource, a.ID)
 		if err != nil {
 			return proto.TextResult("protocol", true)
 		}
-		if !row.Approved() || row.Paused {
+		if !found || !row.Approved() {
+			return settingsResult("", i18n.Err("assistant-wiring.err_not_found"))
+		}
+		if row.Paused {
 			return settingsResult("", i18n.Err("assistant-mcp_sources.paused"))
 		}
 		def, err = sourceFrom(row)

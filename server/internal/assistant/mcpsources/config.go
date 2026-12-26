@@ -184,8 +184,9 @@ func (s *definition) check(connector func(string) bool) error {
 		}
 	}
 	for _, name := range s.ReadOnlyTools {
-		if name == "" || pasteparse.SecretValue(name) || strings.ContainsFunc(name, unicode.IsControl) {
-			return i18n.Err("assistant-mcp_sources.invalid")
+		if name == "" || pasteparse.SecretValue(name) || strings.ContainsAny(name, "*?[]") ||
+			strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+			return invalidField("$.read_only_tools", "invalid")
 		}
 	}
 	envRefs, headerRefs := s.references()

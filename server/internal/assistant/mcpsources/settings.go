@@ -378,7 +378,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 func (d *Domain) safeLocalOnboarding(ctx context.Context, edits []edit) (bool, error) {
 	var ids []string
 	for _, e := range edits {
-		if !e.next.passwordlessLoopback() || len(e.old.SecretEnv)+len(e.old.SecretHeaders)+len(e.old.SecretRefs) != 0 {
+		if !e.next.passwordlessLoopback() || e.old.ID != "" && !e.old.passwordlessLoopback() {
 			return false, nil
 		}
 		ids = append(ids, e.next.ID)
@@ -700,12 +700,8 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 	if len(keep) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_keep", i18n.Args{"keep": strings.Join(keep, ", ")}))
 	}
-	if len(def.SecretRefs) > 0 {
-		var refs []string
-		for _, name := range slices.Sorted(maps.Keys(def.SecretRefs)) {
-			refs = append(refs, name+" → "+def.SecretRefs[name])
-		}
-		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_keep", i18n.Args{"keep": strings.Join(refs, ", ")}))
+	for _, name := range slices.Sorted(maps.Keys(def.SecretRefs)) {
+		lines = append(lines, name+" → "+def.SecretRefs[name])
 	}
 	if len(def.ReadOnlyTools) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_read_only", i18n.Args{"read_only": strings.Join(def.ReadOnlyTools, ", ")}))

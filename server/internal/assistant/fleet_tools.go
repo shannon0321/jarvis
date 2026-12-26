@@ -106,16 +106,19 @@ func (s *Service) mcpOnboardingPolicy(ctx context.Context, ids []string) (bool, 
 	if proposed, ok := proposedPolicy(ctx); ok {
 		policy = proposed
 	}
+	namesSource := func(selector string) bool {
+		return slices.ContainsFunc(ids, func(id string) bool {
+			return selector == "source:"+id || strings.HasPrefix(selector, id+"_")
+		})
+	}
+	skipsAsk := func(selector string) bool {
+		return selector == "tag:mcp" || selector == "tag:write" || namesSource(selector)
+	}
 	if policy != nil {
 		for kind, role := range policy.Roles {
-			if kind == sessioncap.KindMain || role.Extends != "" && live.For(kind) == nil {
-				continue
-			}
-			if slices.ContainsFunc(role.Allow, func(selector string) bool {
-				return slices.ContainsFunc(ids, func(id string) bool {
-					return selector == "source:"+id || strings.HasPrefix(selector, id+"_")
-				})
-			}) {
+			// Every role can supply an exception, including a base inherited by a new derived role.
+			if slices.ContainsFunc(role.AllowExec, skipsAsk) || kind != sessioncap.KindMain &&
+				(role.Extends == "" || live.For(kind) != nil) && slices.ContainsFunc(role.Allow, namesSource) {
 				return false, nil
 			}
 		}

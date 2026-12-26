@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -69,17 +70,34 @@ func TestProbeRejectsNonlocalAndUnapprovedProcesses(t *testing.T) {
 		}
 	}
 	const id = "demo"
+	probeByID := func() proto.ToolResult { return r.settings("probe", nil, map[string]any{"id": id}) }
+	assertRefusal := func(key string) {
+		t.Helper()
+		if out := probeByID(); !out.IsError || out.Content[0].Text != i18n.T(i18n.En, key) {
+			t.Fatalf("expected %s: %+v", key, out)
+		}
+	}
+	assertRefusal("assistant-wiring.err_not_found")
 	source := db.SourceChange{ID: id, Body: `{"id":"demo","transport":"streamable-http","url":"https://example.com/mcp"}`}
 	if err := r.db.StageExtensionSources(t.Context(), []db.SourceChange{source}, "card"); err != nil {
 		t.Fatal(err)
 	}
+	assertRefusal("assistant-wiring.err_not_found")
 	if err := r.db.SaveExtensionSources(t.Context(), []db.SourceChange{source}, "card"); err != nil {
 		t.Fatal(err)
 	}
-	out := r.settings("probe", nil, map[string]any{"id": id})
+	out := probeByID()
 	if !out.IsError || out.Content[0].Text != "probe_scope_denied" {
 		t.Fatalf("approved external probe: %+v", out)
 	}
+	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.db.PauseExtensionBrick(t.Context(), db.BrickSource, id, "owner", "demo", row.Revision); err != nil || !ok {
+		t.Fatalf("pause approved source: %t (%v)", ok, err)
+	}
+	assertRefusal("assistant-mcp_sources.paused")
 	out = r.settings("probe", json.RawMessage(`{"id":123,"transport":"stdio"}`), nil)
 	var validation assistantwire.ValidationReport
 	if !out.IsError || json.Unmarshal(out.StructuredContent, &validation) != nil || len(validation.Issues) != 1 || validation.Issues[0].Path != "$.id" {

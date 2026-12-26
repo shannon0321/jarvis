@@ -165,11 +165,42 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 			if len(cards) != 1 || len(cards[0].Fields) != 0 {
 				t.Fatalf("expected one zero-input card: cards=%d %s", len(cards), resultText(out))
 			}
-			if test.name == "reference" && (!strings.Contains(cards[0].Summary, "op://demo/item/field") || !strings.Contains(cards[0].Summary, "Studio")) {
+			if test.name == "reference" && (!strings.Contains(cards[0].Summary, "Authorization → op://demo/item/field") || !strings.Contains(cards[0].Summary, "Studio")) {
 				t.Fatalf("reference summary: %s", cards[0].Summary)
 			}
 			if test.name != "script" && len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
 				t.Fatal("an unapproved candidate reached discovery")
+			}
+		})
+	}
+	for _, raw := range []string{"*", "fetch-*", "fetch?item", "fetch[item]", "fetch item"} {
+		value := strings.Replace(source, `"fetch-item"`, fmt.Sprintf("%q", raw), 1)
+		cards, out := answerCards(t, s, false, settings("set", "mcp_sources", value))
+		if len(cards) != 0 || !out.IsError || !strings.Contains(string(out.StructuredContent), `"$.read_only_tools"`) {
+			t.Fatalf("non-exact read-only name %q reached approval or was accepted: %s", raw, resultText(out))
+		}
+	}
+	for _, test := range []struct{ id, config string }{
+		{"priorhttp", `"transport":"streamable-http","url":"https://example.com/mcp"`},
+		{"priorstdio", `"transport":"stdio","command":["/demo"]`},
+		{"priorscript", `"transport":"script","script":"/demo"`},
+	} {
+		t.Run("replace_"+test.id, func(t *testing.T) {
+			body := fmt.Sprintf(`{"id":%q,"approval":"ask",%s}`, test.id, test.config)
+			change := []db.SourceChange{{ID: test.id, Body: body}}
+			if err := st.StageExtensionSources(ctx, change, "prior"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SaveExtensionSources(ctx, change, "prior"); err != nil {
+				t.Fatal(err)
+			}
+			value := strings.Replace(source, `"id":"demo"`, fmt.Sprintf(`"id":%q`, test.id), 1)
+			before := len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+			cards, out := answerCards(t, s, false, settings("set", "mcp_sources", value))
+			row, _, err := st.ExtensionBrick(ctx, db.BrickSource, test.id)
+			if len(cards) != 1 || len(cards[0].Fields) != 0 || err != nil || row.Body != body ||
+				len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+				t.Fatalf("replacement must wait for approval: cards=%d %s (%v)", len(cards), resultText(out), err)
 			}
 		})
 	}
@@ -182,6 +213,31 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 	cards, out = answerCards(t, s, false, settings("set", "mcp_sources", source))
 	if len(cards) != 1 || len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
 		t.Fatalf("an existing derived role would gain access without approval: cards=%d %s", len(cards), resultText(out))
+	}
+	for _, selector := range []string{"source:demo", "demo_save_item", "tag:mcp", "tag:write"} {
+		t.Run("allow_exec_"+selector, func(t *testing.T) {
+			policy := fmt.Sprintf(`{"version":1,"roles":{"main":{"allow":["source:demo"],"allow_exec":[%q]}}}`, selector)
+			cards, out := answerCards(t, s, true, settings("set", "tool_policy", policy))
+			if len(cards) != 1 || out.IsError {
+				t.Fatalf("approve the execution policy: cards=%d %s", len(cards), resultText(out))
+			}
+			before := len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+			cards, out = answerCards(t, s, false, settings("set", "mcp_sources", source))
+			if len(cards) != 1 || len(cards[0].Fields) != 0 || len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+				t.Fatalf("execution policy would bypass approval: cards=%d %s", len(cards), resultText(out))
+			}
+		})
+	}
+	const baseRole = `"worker":{"allow_exec":["tag:write"]}`
+	cards, out = answerCards(t, s, true, settings("set", "tool_policy", `{"version":1,"roles":{`+baseRole+`}}`))
+	if len(cards) != 1 || out.IsError {
+		t.Fatalf("approve the base role policy: cards=%d %s", len(cards), resultText(out))
+	}
+	withBase := strings.Replace(bundle, `"roles":{`, `"roles":{`+baseRole+`,`, 1)
+	before = len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+	cards, out = answerCards(t, s, false, settings("set", "lego_bundle", withBase))
+	if len(cards) != 1 || len(cards[0].Fields) != 0 || len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+		t.Fatalf("an inherited execution policy would bypass approval: cards=%d %s", len(cards), resultText(out))
 	}
 	taint(t, s, "server", "conv1")
 	before = len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
