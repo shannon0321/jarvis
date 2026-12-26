@@ -21,7 +21,7 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 // hub's Web Push).
 var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/browserlogin", "internal/hub/itemframes",
 	"internal/hub/itemview", "internal/hub/liveframes", "internal/hub/overlap", "internal/hub/releaseplan",
-	"internal/hub/syncrows", "internal/hub/userlang", "internal/hub/webbuild", "internal/hubcli", "internal/hubclient", "internal/hubedge",
+	"internal/hub/syncrows", "internal/hub/userlang", "internal/hub/webbuild", "internal/hub/wsrelay", "internal/hubcli", "internal/hubclient", "internal/hubedge",
 	"internal/mdns", "internal/passwordpake", "internal/proxyproto",
 	"internal/webasset", "internal/webpush"}
 

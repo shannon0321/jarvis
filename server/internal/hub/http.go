@@ -26,6 +26,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/hub/itemframes"
+	"github.com/shannon0321/jarvis/server/internal/hub/wsrelay"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -1444,22 +1445,12 @@ func (h *Hub) toSubscribersWith(machineID, sessionID, feature string, v any) {
 
 func (h *Hub) toSubscribersLocked(machineID, sessionID, feature string, v any) {
 	key := [2]string{machineID, sessionID}
-	var b []byte
-	for c := range h.clients {
+	wsrelay.QueueSubscribers(h.clients, v, func(c *client) bool {
 		c.mu.Lock()
 		sub := c.subs[key]
 		c.mu.Unlock()
-		if !sub || (feature != "" && !c.wants(feature)) {
-			continue
-		}
-		if b == nil {
-			var err error
-			if b, err = json.Marshal(v); err != nil {
-				return
-			}
-		}
-		c.queue(b) // a full queue drops the client (it asks again from its cursor), never just this message (#3036)
-	}
+		return sub && (feature == "" || c.wants(feature))
+	}, (*client).queue) // a full queue drops the client; it asks again from its cursor
 }
 
 // The live per-session pushes (session.delta, session.screen, session.live from a node), typed so a push costs no map
@@ -1495,54 +1486,31 @@ func (h *Hub) itemsToSubscribers(machineID, sessionID string, items []proto.Item
 	clients := h.clientSnapshot(local[:0])
 	h.retireBeforeInput(key, items, clients)
 	h.publishItemUpserts(clients, key, items, span, moreAfter)
-	msg := func(items []proto.Item) []byte {
-		out := span.Into(map[string]any{"type": "items", "machine_id": machineID, "session_id": sessionID, "items": items})
-		if moreAfter {
-			out["more_after"] = true
-		}
-		b, _ := marshalItems(out)
-		return b
-	}
-	type form struct {
-		itemReaderForm
-		lazy bool
-	}
-	msgs := map[form][]byte{}
-	type delivery struct {
-		client *client
-		body   []byte
-	}
-	var deliveries []delivery
-	for _, c := range clients {
-		c.mu.Lock()
-		sub, wantsLazy := c.subs[key], c.lazy
-		upserts := c.itemWatches[key] != nil
-		c.mu.Unlock()
-		if !sub || upserts {
-			continue
-		}
-		f := form{readerForm(c), wantsLazy}
-		b, encoded := msgs[f]
-		if !encoded {
-			its := f.items(items)
-			if f.lazy {
-				its = proto.WithoutImageData(its)
+	fanout := wsrelay.ItemFanout[*client, itemReaderForm]{
+		Reader: func(c *client) (itemReaderForm, bool, bool) {
+			c.mu.Lock()
+			sub, lazy, upserts := c.subs[key], c.lazy, c.itemWatches[key] != nil
+			c.mu.Unlock()
+			if !sub || upserts {
+				return itemReaderForm{}, false, false
 			}
-			b = msg(its)
-			msgs[f] = b
-		}
-		deliveries = append(deliveries, delivery{c, b})
+			return readerForm(c), lazy, true
+		},
+		Project: itemReaderForm.items,
+		Stamp:   span.Into,
+		Encode:  marshalItems,
 	}
+	deliveries := fanout.Frames(clients, key, items, moreAfter)
 	// Commit only to current subscriptions. Disconnect, unsubscribe, or deletion may have
 	// won while a large batch was being encoded; socket queues are non-blocking.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, d := range deliveries {
-		c := d.client
+		c := d.Client
 		if _, connected := h.clients[c]; connected {
 			c.mu.Lock()
 			if c.subs[key] {
-				c.queue(d.body)
+				c.queue(d.Body)
 			}
 			c.mu.Unlock()
 		}
@@ -1560,14 +1528,13 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	defer h.wsHandlers.Done()
 	upgrade := &wsUpgrade{ResponseWriter: w}
-	conn, err := websocket.Accept(upgrade, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	socket, err := wsrelay.New(upgrade, r)
 	if err != nil {
 		return
 	}
-	conn.SetReadLimit(64 << 20)
-	ctx, cancel := context.WithCancel(r.Context())
+	conn, ctx := socket.Conn, socket.Context
 	who := principalOf(r.Context())
-	c := &client{cancel: cancel, done: ctx.Done(), hub: h, conn: conn, out: make(chan []byte, 512), subs: map[[2]string]bool{},
+	c := &client{cancel: socket.Cancel, done: ctx.Done(), hub: h, conn: conn, out: make(chan []byte, 512), subs: map[[2]string]bool{},
 		device: who.ID, role: who.Role, delta: who.Role != roleScoped && wantsFeature(r, featureSessionsDelta), listMode: who.Role != roleScoped && wantsFeature(r, featureSessionsList), have: map[string]map[string][]byte{},
 		urlFeatures: urlFeatures(r), acceptLang: i18n.FromRequest(r), meta: clientMeta{updates: make(chan heartbeatConfig, 512), done: ctx.Done()}}
 	c.traffic = h.requestTrafficAttribution(r, who)
@@ -1581,8 +1548,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	if h.wsStopping || h.isDeviceRevoked(c.device) {
 		h.mu.Unlock()
-		cancel()
-		_ = conn.CloseNow()
+		socket.Close()
 		return
 	}
 	if h.wsConnections == nil {
@@ -1591,13 +1557,8 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.wsConnections[c] = struct{}{}
 	h.mu.Unlock()
 	var session *deviceSessionConnection
-	var writerDone chan struct{}
 	defer func() {
-		cancel()
-		_ = conn.CloseNow()
-		if writerDone != nil {
-			<-writerDone
-		}
+		socket.Close()
 		session.disconnected(err)
 		h.dropClient(c)
 		c.mu.Lock()
@@ -1642,17 +1603,14 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	go h.fleetClientsChanged() // an app that takes elicitations (fleet_link.go)
 
-	writerDone = make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		defer cancel()
+	socket.StartWriter(func() {
 		session.writerStopped(c.writeWS(ctx, conn, func(hb heartbeatConfig) {
 			session.heartbeat(hb)
 			if err := setHeartbeatKeepAlive(upgrade.conn, hb); err != nil {
 				h.logf("websocket keepalive: %v", err)
 			}
 		}))
-	}()
+	})
 
 	c.sendJSON(map[string]any{"type": "machines", "machines": localizedMachines(c.lang(), h.machineList())})
 	switch {
@@ -1675,58 +1633,15 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sendPendingInteractions(c, false)
 
-	for {
-		_, data, readErr := conn.Read(ctx)
-		if readErr != nil {
-			err = readErr
-			s := websocket.CloseStatus(readErr)
-			c.clean = s == websocket.StatusNormalClosure || s == websocket.StatusGoingAway
-			return
-		}
+	c.clean, err = socket.Read(func(data []byte) {
 		c.recordSocketTraffic("websocket_frame", "received", int64(len(data)), 0)
 		h.onClientMessage(ctx, c, data)
-	}
+	})
 }
 
 func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
-	var msg struct {
-		Type       string `json:"type"`
-		MachineID  string `json:"machine_id"`
-		SessionID  string `json:"session_id"`
-		SinceSeq   int    `json:"since_seq"`
-		ItemCursor string `json:"item_cursor"`
-		LazyImages bool   `json:"lazy_images"`
-		FoldWork   bool   `json:"fold_work"`
-		DeviceName string `json:"device_name"`
-		DeviceID   string `json:"device_id"` // register_desktop: the app's id for pushes
-		Epoch      string `json:"epoch"`
-		AfterSeq   int    `json:"after_seq"`
-		// terminal_subscribe, terminal_input: the grid the app drives the terminal at
-		Control  *termCtl `json:"control"`
-		Takeover bool     `json:"takeover"`
-		Text     string   `json:"text"`
-		// terminal_input: the wheel over a terminal the app drives, in lines (> 0 back in history, < 0 forward), over
-		// the cell of its screen where the finger went down ([column, row], 0-based)
-		Scroll int   `json:"scroll"`
-		At     []int `json:"at"`
-		// terminal_input: a tap on a terminal the app drives, at a cell of its screen ([column, row], 0-based)
-		Click []int `json:"click"`
-		// fs_watch: the folders of machine_id this browser has open, and whether it shows cwd's Git status (fswatch.go)
-		Cwd   string   `json:"cwd"`
-		Paths []string `json:"paths"`
-		Git   bool     `json:"git"`
-		// herdr_open, herdr_input, herdr_resize, herdr_ack, herdr_focus: the web's full herdr view (herdrclient.go)
-		ID    string `json:"id"`
-		Data  string `json:"data"`
-		B64   string `json:"b64"`
-		Cols  int    `json:"cols"`
-		Rows  int    `json:"rows"`
-		Bytes int64  `json:"bytes"`
-		Focus bool   `json:"focus"`
-		// terminal_input: one mouse event on a terminal the app drives (feature terminal_mouse)
-		Mouse *termMouse `json:"mouse"`
-	}
-	if json.Unmarshal(data, &msg) != nil {
+	msg, err := wsrelay.DecodeCommand[termCtl, termMouse](data)
+	if err != nil {
 		return
 	}
 	if c.role == roleScoped && !scopedSocketCommand(msg.Type) {
@@ -1848,7 +1763,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	}
 }
 
-const backlogPages = 8 // capped catch-up resumes from the last sequence sent
+const backlogPages = wsrelay.BacklogPages
 
 func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string, since int) {
 	if h.readItemBacklog(ctx, c, m, sid, since, nil) {
@@ -1857,76 +1772,49 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 }
 
 func (h *Hub) readItemBacklog(ctx context.Context, c *client, m *Machine, sid string, since int, watch *itemUpsertWatch) bool {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	c.mu.Lock()
-	lazy, fold := c.lazy || watch != nil, c.fold
-	c.mu.Unlock()
 	address := [2]string{m.cfg.ID, sid}
-	after := since
-	for page := 0; ; page++ {
-		params := map[string]any{"session_id": sid, "turns": 2, "lazy_images": lazy}
-		if since > 0 {
-			params["after_seq"] = after
-		} else if fold {
-			params["fold_work"] = true
-		}
-		if since == 0 && c.wants(proto.FeatureVisibleExchanges) {
-			params["turns"], params["visible_exchanges"] = 6, true
-		}
-		var res struct {
-			Items     []proto.Item `json:"items"`
-			HasMore   bool         `json:"has_more"`
-			MoreAfter bool         `json:"more_after"`
-			Partial   bool         `json:"partial,omitempty"`
-			itemSpan
-		}
-		if err := m.call(ctx, "session.items", params, &res); err != nil {
+	backlog := wsrelay.Backlog{
+		View: func() (bool, bool, bool) {
+			c.mu.Lock()
+			lazy, fold := c.lazy || watch != nil, c.fold
+			c.mu.Unlock()
+			return lazy, fold, since == 0 && c.wants(proto.FeatureVisibleExchanges)
+		},
+		Read: func(ctx context.Context, params map[string]any) (wsrelay.BacklogPage, error) {
+			var res struct {
+				wsrelay.BacklogPage
+				itemSpan
+			}
+			if err := m.call(ctx, "session.items", params, &res); err != nil {
+				return wsrelay.BacklogPage{}, err
+			}
+			if watch != nil && res.History != "" {
+				watch.history = res.History
+			}
+			res.Stamp, res.BacklogPage.ToSeq = res.itemSpan.Into, res.itemSpan.ToSeq
+			return res.BacklogPage, nil
+		},
+		Project: func(items []proto.Item) []proto.Item {
+			h.retireBeforeInput(address, items, nil)
+			return readerForm(c).items(h.withInjectedIn(sid, items))
+		},
+		Queue: func(out map[string]any) bool {
+			if watch != nil {
+				return h.queueUpsertBacklog(c, m, address, watch, out)
+			}
+			b, err := marshalItems(out)
+			return err != nil || m.queueConversationBacklog(sid, func() { c.queue(b) })
+		},
+		Failure: func(err error) map[string]any {
 			_, raw := callErrBytes(c.lang(), err)
 			var failure map[string]any
 			_ = json.Unmarshal(raw, &failure)
-			failure["type"], failure["machine_id"], failure["session_id"] = "error", m.cfg.ID, sid
-			c.sendJSON(failure)
-			return false
-		}
-		if watch != nil && res.History != "" {
-			watch.history = res.History
-		}
-		h.retireBeforeInput(address, res.Items, nil)
-		res.Items = readerForm(c).items(h.withInjectedIn(sid, res.Items))
-		if lazy {
-			res.Items = proto.WithoutImageData(res.Items)
-		}
-		out := res.itemSpan.Into(map[string]any{"type": "items", "machine_id": m.cfg.ID, "session_id": sid, "items": res.Items, "backlog": true})
-		if res.Partial {
-			out["partial"] = true
-		}
-		if since == 0 {
-			out["has_more"] = res.HasMore
-		}
-		more := since > 0 && res.MoreAfter && len(res.Items) > 0
-		if more && page+1 >= backlogPages {
-			out["more_after"] = true
-			more = false
-		}
-		if watch == nil {
-			b, err := marshalItems(out)
-			if err == nil && !m.queueConversationBacklog(sid, func() { c.queue(b) }) {
-				c.sendJSON(deletedConversationEvent(m.cfg.ID, sid))
-				return false
-			}
-		} else if !h.queueUpsertBacklog(c, m, address, watch, out) {
-			c.sendJSON(deletedConversationEvent(m.cfg.ID, sid))
-			return false
-		}
-		if !more {
-			return true
-		}
-		after = res.Items[len(res.Items)-1].Seq
-		if res.ToSeq != nil && *res.ToSeq > after {
-			after = *res.ToSeq
-		}
+			return failure
+		},
+		Send:    c.sendJSON,
+		Deleted: func() { c.sendJSON(deletedConversationEvent(m.cfg.ID, sid)) },
 	}
+	return backlog.Replay(ctx, address, since)
 }
 
 type itemSpan = itemframes.Span
