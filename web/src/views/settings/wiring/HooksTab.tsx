@@ -1,19 +1,19 @@
 // Hooks: the rules in force, the ones that want a look first, filtered by moment. Opening one shows its declaration,
 // its latest records and a match check that runs nothing.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { prefillPersona } from "../../../lib/outbox";
 import type { Tab } from "../../../lib/settings-href";
 import type { Wiring, WiringDryRun, WiringRow } from "../../../lib/types";
 import { dryRunWiring, pauseWiring, readWiring, readWiringBrick } from "../../../lib/wiring";
-import { Button, Collapse, Switch, toast } from "../../../ui/atoms";
+import { Button, Collapse, cx, Switch, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { Chevron } from "../../../ui/icons/IconTurn";
 import { SearchField } from "../../../ui/SearchField";
 import { StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
-import { Chip, Chips, dotted, Fact, Folded, OpenRow, Pager, Rows, Unread, useRead } from "./parts";
+import { Chip, Chips, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
 import { TraceLine } from "./TraceTab";
 import { effectName, eventName, originName, stateWords } from "./words";
 
@@ -21,7 +21,7 @@ const PHASES = ["all", "tools", "session", "task", "inbox", "a2a"];
 /** Fewer rules than this need no filters or search. */
 const MANY = 8;
 
-export function HooksTab({ turn, onHeader, onOpenTab }: { turn: number; onHeader: (h: Wiring) => void; onOpenTab: (tab: Tab) => void }) {
+export function HooksTab({ turn, arrive = false, onHeader, onOpenTab }: { turn: number; arrive?: boolean; onHeader: (h: Wiring) => void; onOpenTab: (tab: Tab) => void }) {
   const [phase, setPhase] = useState("all");
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
@@ -29,20 +29,24 @@ export function HooksTab({ turn, onHeader, onOpenTab }: { turn: number; onHeader
   const [open, setOpen] = useState("");
   // the words are asked for once the typing stops
   useEffect(() => {
-    const timer = setTimeout(() => { setAsked(query.trim()); setPage(1); }, 250);
+    const trimmed = query.trim();
+    if (trimmed === asked) return;
+    const timer = setTimeout(() => { setAsked(trimmed); setPage(1); }, 250);
     return () => clearTimeout(timer);
-  }, [query]);
-  const read = useRead(`${phase} ${asked} ${page} ${turn}`, (signal) => readWiring({ section: "hooks", phase, q: asked, page }, signal));
+  }, [query, asked]);
+  const read = useRead(`hooks:${phase}:${asked}:${page}`, (signal) => readWiring({ section: "hooks", phase, q: asked, page }, signal), turn);
   const data = read.data;
-  useEffect(() => { if (data) onHeader(data); }, [data]);
+  useLayoutEffect(() => { if (data) onHeader(data); }, [data, onHeader]);
   const total = data?.hooks?.phase_counts.all ?? 0;
   const list = data?.list;
   const rows = list ? [...(list.exceptions ?? []), ...(list.items ?? [])] : [];
   const filtered = phase !== "all" || asked !== "";
   const count = (p: string) => data?.hooks?.phase_counts[p] ?? 0;
+  const waiting = read.stale && !read.error;
+  const dim = useDelayed(waiting, STALE_DIM_MS);
   if (!data) return <Unread error={read.error} onRetry={read.reload} />;
   return (
-    <div data-wiring-hooks="">
+    <div data-wiring-hooks="" className={arrive ? "motion-arrive motion-reduce:animate-none!" : undefined}>
       {(total >= MANY || filtered) && (
         <div className="mb-3 flex flex-col gap-2">
           <Chips label={t("wiring.phases")} value={phase} onPick={(p) => { setPhase(p); setPage(1); setOpen(""); }}
@@ -56,12 +60,14 @@ export function HooksTab({ turn, onHeader, onOpenTab }: { turn: number; onHeader
         </p>
       )}
       {read.error && <Unread error={read.error} onRetry={read.reload} />}
-      {rows.length === 0 && !list?.counts.inactive && <Group anchor="wiring-no-hooks"><SettingsHint>{t(filtered ? "wiring.no_match" : "wiring.no_hooks")}</SettingsHint></Group>}
-      {rows.length > 0 && <HookRows rows={rows} braked={data.alerts.all_hooks_paused === true} open={open} onOpen={setOpen} onChanged={read.reload} />}
-      {list && <Pager list={list} onPage={(p) => { setPage(p); setOpen(""); }} />}
-      <Folded count={list?.counts.inactive ?? 0}>
-        <InactiveRows key={`${phase} ${asked}`} phase={phase} q={asked} turn={turn} open={open} onOpen={setOpen} />
-      </Folded>
+      <div aria-busy={waiting || undefined} className={cx("transition-opacity duration-(--dur-state) motion-reduce:transition-none", dim && "opacity-70")}>
+        {rows.length === 0 && !list?.counts.inactive && <Group anchor="wiring-no-hooks"><SettingsHint>{t(filtered ? "wiring.no_match" : "wiring.no_hooks")}</SettingsHint></Group>}
+        {rows.length > 0 && <HookRows rows={rows} braked={data.alerts.all_hooks_paused === true} open={open} onOpen={setOpen} onChanged={read.reload} />}
+        {list && <Pager list={list} onPage={(p) => { setPage(p); setOpen(""); }} />}
+        <Folded count={list?.counts.inactive ?? 0}>
+          <InactiveRows key={`${phase} ${asked}`} phase={phase} q={asked} turn={turn} open={open} onOpen={setOpen} />
+        </Folded>
+      </div>
     </div>
   );
 }
@@ -117,7 +123,7 @@ function HookRows({ rows, braked, open, onOpen, onChanged }: { rows: WiringRow[]
             </>}
             inset={switches}
             trailing={row.pausable && row.enabled && <Switch on={on(row)} disabled={busy === row.id || stuck(row)} label={t("wiring.pause_label", { name: row.title })} onChange={(next) => void pause(row, !next)} />}>
-            {open === row.id && <HookDetail row={row} busy={busy === row.id} onRetry={() => void pause(row, false)} />}
+            <HookDetail row={row} busy={busy === row.id} onRetry={() => void pause(row, false)} />
           </OpenRow>
         );
       })}
@@ -133,45 +139,48 @@ function trippedWords(row: WiringRow): string {
 }
 
 function HookDetail({ row, busy, onRetry }: { row: WiringRow; busy: boolean; onRetry: () => void }) {
-  const read = useRead(row.id, (signal) => readWiringBrick(row.id, {}, signal));
+  const read = useRead(`brick:hook:${row.id}`, (signal) => readWiringBrick(row.id, {}, signal));
   const [shown, setShown] = useState(false);
   const hook = read.data?.hook;
-  if (!hook) return <Unread error={read.error} onRetry={read.reload} />;
   return (
-    <>
-      <dl className="flex flex-col gap-1">
-        <Fact name={t("wiring.detail_event")}>{eventName(hook.event)}</Fact>
-        <Fact name={t("wiring.detail_plane")}>{t(hook.plane === "node" ? "wiring.plane_node" : "wiring.plane_manager")}</Fact>
-        <Fact name={t("wiring.detail_from")}>{originName(hook.origin_file)}</Fact>
-      </dl>
-      {row.state === "tripped" && (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-48 flex-1 text-attention">{t(trippedWords(row))}</p>
-          {row.origin === "store" && <Button size="sm" icon="retry" busy={busy} onClick={onRetry}>{t("wiring.untrip")}</Button>}
+    <LateBody ready={Boolean(hook)} error={read.error} onRetry={read.reload}>
+      {hook && (
+        <div className="flex flex-col gap-3">
+          <dl className="flex flex-col gap-1">
+            <Fact name={t("wiring.detail_event")}>{eventName(hook.event)}</Fact>
+            <Fact name={t("wiring.detail_plane")}>{t(hook.plane === "node" ? "wiring.plane_node" : "wiring.plane_manager")}</Fact>
+            <Fact name={t("wiring.detail_from")}>{originName(hook.origin_file)}</Fact>
+          </dl>
+          {row.state === "tripped" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-48 flex-1 text-attention">{t(trippedWords(row))}</p>
+              {row.origin === "store" && <Button size="sm" icon="retry" busy={busy} onClick={onRetry}>{t("wiring.untrip")}</Button>}
+            </div>
+          )}
+          {!row.pausable && <p className="text-ink-3">{t("wiring.file_rule")}</p>}
+          {/* an inbox rule takes by sender, source and title, which the check's tool and command cannot say */}
+          {row.enabled && hook.event !== "InboxReceived" && <DryRun row={row} event={hook.event} />}
+          <div>
+            <button type="button" aria-expanded={shown} onClick={() => setShown((s) => !s)} className="touch-hit flex items-center gap-1 text-label text-ink-2 hover:text-ink">
+              <Chevron open={shown} size={11} />{t("wiring.declaration")}
+            </button>
+            <Collapse open={shown} lazy>
+              <pre className="mt-2 max-h-64 overflow-auto rounded-control bg-inset p-2.5 font-mono text-label whitespace-pre-wrap break-words text-ink">{hook.raw_declaration}</pre>
+              {hook.declaration_truncated && <p className="mt-1 text-ink-3">{t("wiring.declaration_truncated")}</p>}
+            </Collapse>
+          </div>
+          {hook.recent.length > 0 && (
+            <div>
+              <p className="mb-1 text-ink-3">{t("wiring.recent")}</p>
+              <ul className="flex flex-col gap-0.5">{hook.recent.map((r) => <li key={r.seq}><TraceLine row={r} /></li>)}</ul>
+            </div>
+          )}
+          <div className="flex justify-end">
+            <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_hook_text", { name: row.title }))}>{t("wiring.ask_hook")}</Button>
+          </div>
         </div>
       )}
-      {!row.pausable && <p className="text-ink-3">{t("wiring.file_rule")}</p>}
-      {/* an inbox rule takes by sender, source and title, which the check's tool and command cannot say */}
-      {row.enabled && hook.event !== "InboxReceived" && <DryRun row={row} event={hook.event} />}
-      <div>
-        <button type="button" aria-expanded={shown} onClick={() => setShown((s) => !s)} className="touch-hit flex items-center gap-1 text-label text-ink-2 hover:text-ink">
-          <Chevron open={shown} size={11} />{t("wiring.declaration")}
-        </button>
-        <Collapse open={shown} lazy>
-          <pre className="mt-2 max-h-64 overflow-auto rounded-control bg-inset p-2.5 font-mono text-label whitespace-pre-wrap break-words text-ink">{hook.raw_declaration}</pre>
-          {hook.declaration_truncated && <p className="mt-1 text-ink-3">{t("wiring.declaration_truncated")}</p>}
-        </Collapse>
-      </div>
-      {hook.recent.length > 0 && (
-        <div>
-          <p className="mb-1 text-ink-3">{t("wiring.recent")}</p>
-          <ul className="flex flex-col gap-0.5">{hook.recent.map((r) => <li key={r.seq}><TraceLine row={r} /></li>)}</ul>
-        </div>
-      )}
-      <div className="flex justify-end">
-        <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_hook_text", { name: row.title }))}>{t("wiring.ask_hook")}</Button>
-      </div>
-    </>
+    </LateBody>
   );
 }
 
@@ -192,14 +201,16 @@ function DryRun({ row, event }: { row: WiringRow; event: string }) {
     }
   };
   const match = result?.matches[0];
-  const verdict = () => {
+  const verdictText = (() => {
     if (!result) return "";
     if (result.invalid.length > 0) return t("wiring.dry_broken");
     if (!match) return t("wiring.dry_miss");
     if (match.paused) return t("wiring.dry_paused");
     const effect = effectName(match.action, match.would_execute_handler);
     return t(match.would_execute_handler ? "wiring.dry_would" : "wiring.dry_hit", { effect });
-  };
+  })();
+  const [lastVerdict, setLastVerdict] = useState("");
+  if (verdictText && verdictText !== lastVerdict) setLastVerdict(verdictText);
   return (
     <form data-wiring-dry-run="" className="flex flex-col gap-2 rounded-control border border-line p-2.5" onSubmit={(e) => { e.preventDefault(); void run(); }}>
       <p className="font-medium text-ink">{t("wiring.dry_title")}</p>
@@ -209,20 +220,25 @@ function DryRun({ row, event }: { row: WiringRow; event: string }) {
         <Button type="submit" busy={busy}>{t("wiring.dry_run")}</Button>
       </div>
       <p className="text-ink-3">{t("wiring.dry_note")}</p>
-      {result && <p role="status" data-wiring-verdict="" className="text-meta text-ink">{verdict()}</p>}
+      <Collapse open={Boolean(result)} lazy>
+        <p role={result ? "status" : undefined} data-wiring-verdict={result ? "" : undefined} className="text-meta text-ink">{lastVerdict}</p>
+      </Collapse>
     </form>
   );
 }
 
 function InactiveRows({ phase, q, turn, open, onOpen }: { phase: string; q: string; turn: number; open: string; onOpen: (id: string) => void }) {
   const [page, setPage] = useState(1);
-  const read = useRead(`${page} ${turn}`, (signal) => readWiring({ section: "hooks", phase, q, status: "inactive", page }, signal));
+  const read = useRead(`hooks:inactive:${phase}:${q}:${page}`, (signal) => readWiring({ section: "hooks", phase, q, status: "inactive", page }, signal), turn);
   const list = read.data?.list;
-  if (!list) return <div className="px-4 py-3"><Unread error={read.error} onRetry={read.reload} /></div>;
   return (
-    <>
-      <HookRows rows={list.items ?? []} braked={read.data?.alerts.all_hooks_paused === true} open={open} onOpen={onOpen} onChanged={read.reload} />
-      <Pager list={list} folded onPage={(p) => { setPage(p); onOpen(""); }} />
-    </>
+    <LateBody ready={Boolean(list)} error={read.error} onRetry={read.reload} unreadClassName="px-4 py-3">
+      {list && (
+        <>
+          <HookRows rows={list.items ?? []} braked={read.data?.alerts.all_hooks_paused === true} open={open} onOpen={onOpen} onChanged={read.reload} />
+          <Pager list={list} folded onPage={(p) => { setPage(p); onOpen(""); }} />
+        </>
+      )}
+    </LateBody>
   );
 }

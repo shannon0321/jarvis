@@ -67,6 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   document.body.querySelectorAll("[role=menu]").forEach((m) => m.remove());
 });
@@ -426,6 +427,123 @@ describe("Settings › Capabilities", () => {
     expect($("[data-wiring-dry-run]")).toBeNull();
   });
 
+  // A row's fold shrinks what is under it, so that stays in the page until the fold has shut: taken out at the press,
+  // the row snapped shut and an empty box did the folding.
+  it.each([
+    { section: "tools", id: toolsSample().tools!.roles[0].server_summaries[0].id, inside: "demo_search" },
+    { section: "hooks", id: hooksSample().list.items![0].id, inside: t("wiring.ask_hook") },
+    { section: "inbox", id: sample<Wiring>("wiring_inbox").inbox!.flows[0].id, inside: t("wiring.retry") },
+    { section: "trace", id: "t1", inside: t("wiring.ask_trace") },
+  ])("keeps an opened $section row drawn until it has folded shut, and reads nothing before it opens", async ({ section, id, inside }) => {
+    await mount(section);
+    const row = () => $(`[data-wiring-row="${id}"]`)!;
+    expect(readWiringBrick).not.toHaveBeenCalled();
+    expect(row().textContent).not.toContain(inside);
+    await click(rowButton(id));
+    expect(row().textContent).toContain(inside);
+    const reads = vi.mocked(readWiringBrick).mock.calls.length;
+    vi.useFakeTimers();
+    await click(rowButton(id));
+    expect(rowButton(id).getAttribute("aria-expanded")).toBe("false");
+    expect(row().textContent).toContain(inside);
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(row().textContent).not.toContain(inside);
+    expect(vi.mocked(readWiringBrick).mock.calls).toHaveLength(reads);
+  });
+
+  it("keeps the switched-off rows drawn until their fold has shut", async () => {
+    vi.mocked(readWiring).mockImplementation(async (p) => {
+      const data = toolsSample();
+      data.list.counts = { ...data.list.counts, inactive: 1 };
+      const [first] = data.tools!.roles[0].server_summaries;
+      if (p.status === "inactive") data.tools!.roles[0].server_summaries = [{ ...first, id: "off_source", enabled: false, state: "disabled", partition: "inactive" }];
+      return data;
+    });
+    await mount();
+    const toggle = () => $("[data-wiring-folded] > button")!;
+    const reads = () => vi.mocked(readWiring).mock.calls.filter(([p]) => p.status === "inactive").length;
+    expect(reads()).toBe(0);
+    await click(toggle());
+    expect($('[data-wiring-row="off_source"]')).toBeTruthy();
+    vi.useFakeTimers();
+    await click(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect($('[data-wiring-row="off_source"]')).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(500));
+    expect($('[data-wiring-row="off_source"]')).toBeNull();
+    expect(reads()).toBe(1);
+  });
+
+  it("folds the ask bar open and shut", async () => {
+    await mount();
+    expect($("#wiring-build")).toBeNull();
+    await click(button(t("wiring.ask_build")));
+    expect(document.activeElement).toBe($("#wiring-build input"));
+    vi.useFakeTimers();
+    await click(button(t("wiring.ask_build")));
+    expect($("#wiring-build")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(500));
+    expect($("#wiring-build")).toBeNull();
+  });
+
+  it("lets a tool's chips wrap under its name instead of running off a narrow card", async () => {
+    const [source] = toolsSample().tools!.roles[0].server_summaries;
+    vi.mocked(readWiringBrick).mockImplementation(async () => ({
+      row: source,
+      tools: { kind: "main", items: [{ name: "demo_search", exposure: "eager", approval: "ask", floor: true, override: true, overflow: true }], total: 1, folded_lazy_count: 0, page: 1, total_pages: 1 },
+    }) as unknown as WiringBrick);
+    await mount();
+    await click(rowButton(source.id));
+    const [name, chips] = [...$(`[data-wiring-row="${source.id}"] ul > li`)!.children] as HTMLElement[];
+    expect(chips.children).toHaveLength(5);
+    expect(name.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "flex-1", "basis-48"]));
+    expect(chips.className.split(" ")).toEqual(expect.arrayContaining(["flex", "max-w-full", "flex-wrap"]));
+  });
+
+  const offlineAlert = (count: number) => all("[data-wiring-alerts] > :is(a, button)").find((e) => e.textContent === t("wiring.alert_offline_nodes", { count }))!;
+
+  it("names an offline computer by a link to its page, and from the record the alert goes straight there", async () => {
+    await mount();
+    expect(offlineAlert(1).tagName).toBe("BUTTON");
+    await click(offlineAlert(1));
+    expect(tab("trace").getAttribute("aria-pressed")).toBe("true");
+    const link = $("[data-wiring-coverage] a")!;
+    expect([link.textContent, link.getAttribute("href")]).toEqual(["laptop", "/machines/m_laptop"]);
+    expect(offlineAlert(1).getAttribute("href")).toBe("/machines/m_laptop");
+    await click(link);
+    expect(location.pathname).toBe("/machines/m_laptop");
+  });
+
+  it("names each of several offline computers on the record, and its alert goes to no single one", async () => {
+    vi.mocked(readWiring).mockImplementation(async () => {
+      const data = toolsSample();
+      data.exceptions = [{ kind: "offline_nodes", count: 2, links: [{ type: "node", id: "m_laptop" }, { type: "node", id: "m_desk" }] }];
+      return data;
+    });
+    vi.mocked(readWiringTrace).mockImplementation(async () => {
+      const page = sample<WiringTrace>("wiring_trace");
+      page.coverage.offline_nodes = [{ id: "m_laptop", name: "laptop" }, { id: "m_desk", name: "desk" }];
+      return page;
+    });
+    await mount("trace");
+    expect(all("[data-wiring-coverage] a").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["laptop", "/machines/m_laptop"], ["desk", "/machines/m_desk"]]);
+    // the sentences stand apart as they did before the names became links: a Chinese full stop needs no space after it
+    const receipts = t("wiring.coverage_receipts", { days: 30 });
+    const gap = receipts.endsWith("。") ? "" : " ";
+    expect($("[data-wiring-coverage]")!.textContent).toContain([receipts, t("wiring.coverage_offline", { name: "laptop" }), t("wiring.coverage_offline", { name: "desk" })].join(gap));
+    expect(offlineAlert(2).tagName).toBe("BUTTON");
+  });
+
+  it("reads the header for the record only when no section holds it, or after a brake or a refresh", async () => {
+    const headerReads = () => vi.mocked(readWiring).mock.calls.filter(([p]) => p.section === "hooks" && p.limit === 1).length;
+    await mount();
+    await click(tab("trace"));
+    expect(headerReads()).toBe(0);
+    await click($(`button[aria-label="${t("wiring.menu")}"]`));
+    await click([...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].find((m) => m.textContent?.includes(t("wiring.refresh"))));
+    expect(headerReads()).toBe(1);
+  });
+
   it("takes one line of what to build to the main conversation", async () => {
     await mount();
     await click(button(t("wiring.ask_build")));
@@ -433,5 +551,135 @@ describe("Settings › Capabilities", () => {
     await type(field, "read my demo tracker");
     await click(button(t("wiring.build_send")));
     expect(prefillPersona).toHaveBeenCalledWith(t("wiring.build_text", { what: "read my demo tracker" }));
+  });
+
+  it("gates motion-arrive to active tab switches and reuses the page SWR cache on revisit without flashing a loader", async () => {
+    await mount();
+    // Initial entry skips motion-arrive so it does not stack with Settings.tsx's outer fade-up.
+    expect($("[data-wiring-tools]")!.className).not.toContain("motion-arrive");
+
+    await click(tab("hooks"));
+    expect($("[data-wiring-hooks]")!.className).toContain("motion-arrive");
+    expect($("[data-wiring-hooks]")!.className).toContain("motion-reduce:animate-none!");
+
+    // Returning to tools with a pending revalidation still shows cached tools immediately with 0 spinner.
+    let resolveRevalidate!: (w: Wiring) => void;
+    vi.mocked(readWiring).mockImplementationOnce(() => new Promise<Wiring>((r) => { resolveRevalidate = r; }));
+    await click(tab("tools"));
+    expect($("[data-wiring-tools]")!.className).toContain("motion-arrive");
+    expect($("[data-wiring-budget]")!.textContent).toContain("7.6 KB");
+    expect($("[data-spinner]")).toBeNull();
+
+    await act(async () => resolveRevalidate(toolsSample()));
+    // Refresh clears the page SWR cache so visiting another tab reads fresh data instead of stale cache.
+    let resolveFreshHooks!: (w: Wiring) => void;
+    vi.mocked(readWiring).mockImplementation((p) => {
+      if (p.section === "hooks") return new Promise<Wiring>((r) => { resolveFreshHooks = r; });
+      return Promise.resolve(toolsSample());
+    });
+    await click($(`button[aria-label="${t("wiring.menu")}"]`));
+    await click([...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].find((m) => m.textContent?.includes(t("wiring.refresh"))));
+    await click(tab("hooks"));
+    expect($("[data-wiring-hooks]")).toBeNull();
+    expect($("[data-spinner]")).toBeNull();
+    await act(async () => resolveFreshHooks(hooksSample()));
+    expect($("[data-wiring-hooks]")).toBeTruthy();
+  });
+
+  it("keeps role budget and rows mounted across role switches, dims only after 150ms, and slides the budget bar via translateX", async () => {
+    vi.useFakeTimers();
+    let resolveSupervisor!: (w: Wiring) => void;
+    const supervisor = toolsSample();
+    supervisor.tools!.kind = "supervisor";
+    supervisor.tools!.roles[0].kind = "supervisor";
+    supervisor.tools!.roles[0].eager_bytes = 3072;
+    supervisor.tools!.roles[0].overflow_count = 0;
+
+    await mount();
+    const bar = $<HTMLElement>("[data-wiring-budget] [aria-hidden] > div")!;
+    expect(bar.style.transitionProperty).toBe("transform, background-color");
+    expect(bar.style.transitionTimingFunction).toBe("var(--ease-out-strong)");
+    expect(bar.style.transform).toMatch(/^translateX\(/);
+
+    vi.mocked(readWiring).mockImplementationOnce(() => new Promise<Wiring>((r) => { resolveSupervisor = r; }));
+    await click(button(t("wiring.kind_supervisor")));
+
+    // Top chip highlights supervisor immediately while budget & rows stay atomically on main (no unmount/spinner).
+    expect(button(t("wiring.kind_supervisor")).getAttribute("aria-pressed")).toBe("true");
+    expect($("[data-wiring-budget]")!.textContent).toContain(t("wiring.kind_main"));
+    expect($("[data-spinner]")).toBeNull();
+    const body = $("[data-wiring-tools] [aria-busy]")!;
+    expect(body.getAttribute("aria-busy")).toBe("true");
+    expect(body.className).not.toContain("opacity-70");
+
+    await act(async () => vi.advanceTimersByTime(160));
+    expect(body.className).toContain("opacity-70");
+
+    await act(async () => resolveSupervisor(supervisor));
+    expect($("[data-wiring-budget]")!.textContent).toContain(t("wiring.kind_supervisor"));
+    expect($("[data-wiring-tools] [aria-busy]")).toBeNull();
+
+    // Switching back to main hits SWR cache immediately with zero aria-busy wait.
+    vi.mocked(readWiring).mockImplementationOnce(() => new Promise<Wiring>(() => {}));
+    await click(button(t("wiring.kind_main")));
+    expect($("[data-wiring-budget]")!.textContent).toContain(t("wiring.kind_main"));
+    expect($("[data-wiring-tools] [aria-busy]")).toBeNull();
+  });
+
+  it("keeps coverage and rows mounted across trace filter changes and dims only after 150ms", async () => {
+    vi.useFakeTimers();
+    await mount("trace");
+    const filtered = sample<WiringTrace>("wiring_trace");
+    filtered.items = [filtered.items[0]];
+    let resolveFiltered!: (w: WiringTrace) => void;
+    vi.mocked(readWiringTrace).mockImplementationOnce(() => new Promise<WiringTrace>((r) => { resolveFiltered = r; }));
+
+    await click(button(t("wiring.filter_blocked")));
+    expect($("[data-wiring-coverage]")).toBeTruthy();
+    expect(all("[data-wiring-trace] [data-wiring-row]")).toHaveLength(3);
+    expect($("[data-spinner]")).toBeNull();
+    const body = $("[data-wiring-trace] [aria-busy]")!;
+    expect(body.className).not.toContain("opacity-70");
+
+    await act(async () => vi.advanceTimersByTime(160));
+    expect(body.className).toContain("opacity-70");
+
+    await act(async () => resolveFiltered(filtered));
+    expect(all("[data-wiring-trace] [data-wiring-row]")).toHaveLength(1);
+    expect($("[data-wiring-trace] [aria-busy]")).toBeNull();
+  });
+
+  it("holds a slow row at 0fr for 120ms, delays its loader to 160ms, and reveals late tools via inner Collapse", async () => {
+    vi.useFakeTimers();
+    await mount();
+    const [first] = toolsSample().tools!.roles[0].server_summaries;
+    let resolveBrick!: (b: WiringBrick) => void;
+    vi.mocked(readWiringBrick).mockImplementationOnce(() => new Promise<WiringBrick>((r) => { resolveBrick = r; }));
+
+    await click(rowButton(first.id));
+    expect(rowButton(first.id).getAttribute("aria-expanded")).toBe("true");
+    const outerGrid = $<HTMLElement>(`[data-wiring-row="${first.id}"] > div:last-child > div`)!;
+    expect(outerGrid.style.gridTemplateRows).toBe("0fr");
+    expect($(`[data-wiring-row="${first.id}"] [data-spinner]`)).toBeNull();
+
+    // At 120ms the outer fold opens with synchronous facts, still before the 160ms spinner delay.
+    await act(async () => vi.advanceTimersByTime(125));
+    expect(outerGrid.style.gridTemplateRows).toBe("1fr");
+    expect($(`[data-wiring-row="${first.id}"] dl`)).toBeTruthy();
+    expect($(`[data-wiring-row="${first.id}"] [data-spinner]`)).toBeNull();
+
+    // Past 160ms the delayed loader appears.
+    await act(async () => vi.advanceTimersByTime(45));
+    expect($(`[data-wiring-row="${first.id}"] [data-spinner]`)).toBeTruthy();
+
+    // When the slow brick lands at 300ms, the late tool list renders inside its inner Collapse,
+    // and the loader unmounts cleanly once its Collapse folds shut (zero lingering spinners).
+    await act(async () => resolveBrick({
+      row: first,
+      tools: { items: [{ name: "demo_search", exposure: "lazy", approval: "ask", bytes: 900 }], total: 1, folded_lazy_count: 0, page: 1, total_pages: 1 },
+    } as unknown as WiringBrick));
+    expect($(`[data-wiring-row="${first.id}"]`)!.textContent).toContain("demo_search");
+    await act(async () => vi.advanceTimersByTime(500));
+    expect($(`[data-wiring-row="${first.id}"] [data-spinner]`)).toBeNull();
   });
 });

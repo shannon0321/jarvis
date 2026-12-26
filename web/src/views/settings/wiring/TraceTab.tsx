@@ -1,17 +1,19 @@
 // The record: what the manager saw since it started, newest first and redacted, with what it does not cover said
 // first. Older pages are added under it, on request.
-import { useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { t } from "../../../i18n";
+import { tRich } from "../../../i18n/rich";
 import { errorText } from "../../../lib/api";
 import { ago, clock, duration } from "../../../lib/format";
 import { prefillPersona } from "../../../lib/outbox";
+import { href, onLinkClick } from "../../../lib/router";
 import type { WiringTrace, WiringTraceRow } from "../../../lib/types";
 import { readWiringTrace } from "../../../lib/wiring";
-import { Button } from "../../../ui/atoms";
+import { Button, cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
-import { Chips, dotted, Fact, OpenRow, Rows, Unread } from "./parts";
+import { Chips, dotted, Fact, OpenRow, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
 import { eventName, outcomeName, ruleTitle, toolName } from "./words";
 
 const FILTERS = ["all", "blocked", "attention", "inbox", "a2a"] as const;
@@ -56,89 +58,105 @@ export function TraceLine({ row }: { row: WiringTraceRow }) {
   );
 }
 
-export function TraceTab({ turn }: { turn: number }) {
+export function TraceTab({ turn, arrive = false }: { turn: number; arrive?: boolean }) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [pages, setPages] = useState<WiringTrace[]>([]);
-  const [error, setError] = useState("");
+  // Keep previous coverage and rows on screen across filter changes; seed from the page SWR cache when revisiting.
+  const read = useRead(`trace:${filter}`, (signal) => readWiringTrace(PARAMS[filter], signal), turn);
+  const newest = read.data;
+  const [more, setMore] = useState<{ after: number; pages: WiringTrace[] } | null>(null);
+  const [olderError, setOlderError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [again, setAgain] = useState(0);
   const [open, setOpen] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setPages([]);
-    setError("");
-    readWiringTrace(PARAMS[filter], controller.signal).then(
-      (page) => { if (!controller.signal.aborted) setPages([page]); },
-      (e: unknown) => { if (!controller.signal.aborted) setError(errorText(e)); },
-    );
-    return () => controller.abort();
-  }, [filter, turn, again]);
-
-  const newest = pages[0];
+  const pages = newest ? [newest, ...(more?.after === read.version ? more.pages : [])] : [];
   const last = pages[pages.length - 1];
   const rows = pages.flatMap((p) => p.items);
+  const error = read.error || olderError;
+  const waiting = read.stale && !read.error;
+  const dim = useDelayed(waiting, STALE_DIM_MS);
+  const again = () => {
+    setOlderError("");
+    read.reload();
+  };
   const older = async () => {
     setBusy(true);
+    setOlderError("");
+    const after = read.version;
     try {
-      const page = await readWiringTrace({ ...PARAMS[filter], cursor: last.next_cursor });
-      setPages((p) => [...p, page]);
+      const page = await readWiringTrace({ ...PARAMS[filter], cursor: last!.next_cursor });
+      setMore((m) => ({ after, pages: [...(m?.after === after ? m.pages : []), page] }));
     } catch (e) {
-      setError(errorText(e));
+      setOlderError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
+  if (!newest) return <Unread error={error} onRetry={again} />;
   return (
-    <div data-wiring-trace="">
-      {newest && <Coverage coverage={newest.coverage} />}
+    <div data-wiring-trace="" className={arrive ? "motion-arrive motion-reduce:animate-none!" : undefined}>
+      <Coverage coverage={newest.coverage} />
       <div className="mb-3">
-        <Chips label={t("wiring.trace_filters")} value={filter} onPick={(f) => { setFilter(f); setOpen(0); }}
+        <Chips label={t("wiring.trace_filters")} value={filter} onPick={(f) => { setFilter(f); setOpen(0); setOlderError(""); }}
           items={FILTERS.map((f) => ({ key: f, label: t(`wiring.filter_${f}`) }))} />
       </div>
-      {error && <Unread error={error} onRetry={() => setAgain((n) => n + 1)} />}
-      {!newest && !error && <Unread error="" onRetry={() => {}} />}
-      {newest && rows.length === 0 && <Group anchor="wiring-no-records"><SettingsHint>{t("wiring.no_records")}</SettingsHint></Group>}
-      {rows.length > 0 && (
-        <Rows label={t("wiring.tab_trace")}>
-          {rows.map((r) => (
-            <OpenRow key={r.seq} id={`t${r.seq}`} open={open === r.seq} onToggle={() => setOpen(open === r.seq ? 0 : r.seq)}
-              lead={outcomeMark(r.outcome)}
-              title={traceSentence(r)} sub={dotted([clock(r.at), r.domain === "hook" && r.rule_id && eventName(r.event)])}>
-              {open === r.seq && <Detail row={r} />}
-            </OpenRow>
-          ))}
-        </Rows>
-      )}
-      {last?.coverage.resnapshot_required && (
-        <div className="mt-2 flex items-center gap-2 text-label text-ink-2">
-          <span className="min-w-0 flex-1">{t("wiring.reset_notice")}</span>
-          <Button size="sm" onClick={() => setAgain((n) => n + 1)}>{t("wiring.show_latest")}</Button>
-        </div>
-      )}
-      {last?.next_cursor && (
-        <div className="mt-2 flex justify-end">
-          <Button size="sm" busy={busy} onClick={() => void older()}>{t("wiring.load_older")}</Button>
-        </div>
-      )}
+      {error && <Unread error={error} onRetry={again} />}
+      <div aria-busy={waiting || undefined} className={cx("transition-opacity duration-(--dur-state) motion-reduce:transition-none", dim && "opacity-70")}>
+        {rows.length === 0 && <Group anchor="wiring-no-records"><SettingsHint>{t("wiring.no_records")}</SettingsHint></Group>}
+        {rows.length > 0 && (
+          <Rows label={t("wiring.tab_trace")}>
+            {rows.map((r) => (
+              <OpenRow key={r.seq} id={`t${r.seq}`} open={open === r.seq} onToggle={() => setOpen(open === r.seq ? 0 : r.seq)}
+                lead={outcomeMark(r.outcome)}
+                title={traceSentence(r)} sub={dotted([clock(r.at), r.domain === "hook" && r.rule_id && eventName(r.event)])}>
+                <Detail row={r} />
+              </OpenRow>
+            ))}
+          </Rows>
+        )}
+        {last?.coverage.resnapshot_required && (
+          <div className="mt-2 flex items-center gap-2 text-label text-ink-2">
+            <span className="min-w-0 flex-1">{t("wiring.reset_notice")}</span>
+            <Button size="sm" onClick={again}>{t("wiring.show_latest")}</Button>
+          </div>
+        )}
+        {last?.next_cursor && (
+          <div className="mt-2 flex justify-end">
+            <Button size="sm" busy={busy} disabled={waiting} onClick={() => void older()}>{t("wiring.load_older")}</Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/** What the record holds and what it cannot: said before the rows, not after them. */
+/** What the record holds and what it cannot: said before the rows, not after them. A computer that is offline is named
+ *  by a link to its page. */
 function Coverage({ coverage }: { coverage: WiringTrace["coverage"] }) {
+  // names in one paragraph would share their 44 px touch squares, so several take a row each on a touch screen
+  const several = coverage.offline_nodes.length > 1;
+  const offline = coverage.offline_nodes.map((n) => {
+    const to = { name: "machine", mid: n.id } as const;
+    const name = <a href={href(to)} onClick={(e) => onLinkClick(e, to)} className="touch-hit text-accent-ink underline-offset-2 hover:underline">{n.name}</a>;
+    const said = n.last_observed_at
+      ? tRich("wiring.coverage_offline_since", { name, time: ago(n.last_observed_at) })
+      : tRich("wiring.coverage_offline", { name });
+    return several ? <span className="pointer-coarse:block pointer-coarse:py-3">{said}</span> : said;
+  });
+  const receipts = t("wiring.coverage_receipts", { days: 30 });
   const lines = [
     t("wiring.coverage_since", { time: ago(coverage.started_at) }),
-    t("wiring.coverage_receipts", { days: 30 }),
+    receipts,
     coverage.ring_wrapped ? t("wiring.coverage_wrapped") : "",
-    ...coverage.offline_nodes.map((n) => n.last_observed_at
-      ? t("wiring.coverage_offline_since", { name: n.name, time: ago(n.last_observed_at) })
-      : t("wiring.coverage_offline", { name: n.name })),
+    ...offline,
     coverage.unobserved.length > 0 ? t("wiring.coverage_unobserved") : "",
   ].filter(Boolean);
   // a Chinese full stop needs no space after it
-  const said = lines.reduce((all, line) => all + (all && !all.endsWith("。") ? " " : "") + line, ""); // i18n-ignore: punctuation, not text
-  return <p data-wiring-coverage="" className="mb-3 text-label leading-relaxed text-ink-3">{said}</p>;
+  const space = receipts.endsWith("。") ? "" : " "; // i18n-ignore: punctuation, not text
+  return (
+    <p data-wiring-coverage="" className="mb-3 text-label leading-relaxed text-ink-3">
+      {lines.map((line, i) => <Fragment key={i}>{i > 0 && space}{line}</Fragment>)}
+    </p>
+  );
 }
 
 function Detail({ row }: { row: WiringTraceRow }) {

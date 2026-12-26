@@ -1,6 +1,6 @@
 // Channels & inbox: the ways in, the last day's flow and the rules over it, on one page; choosing a way in shows its
 // rules below.
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { ago, clock } from "../../../lib/format";
@@ -8,50 +8,56 @@ import { prefillPersona } from "../../../lib/outbox";
 import { href, onLinkClick } from "../../../lib/router";
 import type { Wiring, WiringInbox, WiringRow, WiringRunSummary } from "../../../lib/types";
 import { readWiring, readWiringBrick, retryInboxRun, setContribution } from "../../../lib/wiring";
-import { Button, Switch, toast } from "../../../ui/atoms";
+import { Button, cx, Switch, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { Away, Here, StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
-import { Chip, dotted, Fact, Folded, OpenRow, Pager, Rows, Unread, useRead } from "./parts";
+import { Chip, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useClearCache, useDelayed, useHeld, useRead, WaitContext } from "./parts";
 import { channelState, ruleTitle, runReason, runState } from "./words";
 
 const CLASSES = ["chat_plugins", "connectors", "http_push"] as const;
 type Class = (typeof CLASSES)[number];
 const classTitle = (c: Class) => t(c === "chat_plugins" ? "wiring.chat_title" : c === "connectors" ? "wiring.pull_title" : "wiring.push_title");
 
-export function InboxTab({ turn, onHeader }: { turn: number; onHeader: (h: Wiring) => void }) {
+export function InboxTab({ turn, arrive = false, onHeader }: { turn: number; arrive?: boolean; onHeader: (h: Wiring) => void }) {
   const [source, setSource] = useState<{ id: string; name: string } | null>(null);
   const [page, setPage] = useState(1);
   const [listed, setListed] = useState<Class | null>(null);
   const [open, setOpen] = useState("");
-  const read = useRead(`${source?.id ?? ""} ${page} ${turn}`, (signal) => readWiring({ section: "inbox", source: source?.id, page }, signal));
+  const read = useRead(`inbox:${source?.id ?? ""}:${page}`, (signal) => readWiring({ section: "inbox", source: source?.id, page }, signal), turn);
   const data = read.data;
-  useEffect(() => { if (data) onHeader(data); }, [data]);
+  useLayoutEffect(() => { if (data) onHeader(data); }, [data, onHeader]);
+  const views = useHeld();
+  const show = (next: Class | null) => { views.hold(); setListed(next); };
   const inbox = data?.inbox;
+  const waiting = read.stale && !read.error;
+  const dim = useDelayed(waiting, STALE_DIM_MS);
   if (!inbox) return <Unread error={read.error} onRetry={read.reload} />;
   const pick = (id: string, name: string) => {
     setSource({ id, name });
     setPage(1);
     setOpen("");
-    setListed(null);
+    show(null);
   };
   return (
-    <div data-wiring-inbox="">
-      {read.error && <Unread error={read.error} onRetry={read.reload} />}
-      {listed ? <ChannelList cls={listed} turn={turn} onBack={() => { setListed(null); read.reload(); }} onPick={pick} /> : (
-        <>
-          <Ways inbox={inbox} onPick={pick} onList={setListed} onChanged={read.reload} />
-          <Flow inbox={inbox} />
-          {source && (
-            <p className="mb-2 flex items-center gap-2 text-label text-ink-2">
-              <span className="min-w-0 truncate">{t("wiring.source_filter", { name: source.name })}</span>
-              <Button size="sm" tone="quiet" onClick={() => { setSource(null); setPage(1); }}>{t("wiring.show_all")}</Button>
-            </p>
-          )}
-          <Flows key={data.list.page} rows={inbox.flows} retry={data.capabilities.inbox_retry} open={open} onOpen={setOpen} />
-          <Pager list={data.list} onPage={(p) => { setPage(p); setOpen(""); }} />
-        </>
-      )}
+    <div data-wiring-inbox="" ref={views.box} style={views.style} className={arrive ? "motion-arrive motion-reduce:animate-none!" : undefined}>
+      <WaitContext.Provider value={views.wait}>
+        {read.error && <Unread error={read.error} onRetry={read.reload} />}
+        {listed ? <ChannelList cls={listed} turn={turn} onBack={() => { show(null); read.reload(); }} onPick={pick} /> : (
+          <div aria-busy={waiting || undefined} className={cx("transition-opacity duration-(--dur-state) motion-reduce:transition-none", dim && "opacity-70")}>
+            <Ways inbox={inbox} onPick={pick} onList={show} onChanged={read.reload} />
+            <Flow inbox={inbox} />
+            {source && (
+              <p className="mb-2 flex items-center gap-2 text-label text-ink-2">
+                <span className="min-w-0 truncate">{t("wiring.source_filter", { name: source.name })}</span>
+                <Button size="sm" tone="quiet" onClick={() => { setSource(null); setPage(1); }}>{t("wiring.show_all")}</Button>
+              </p>
+            )}
+            <Flows key={data.list.page} rows={inbox.flows} retry={data.capabilities.inbox_retry} open={open} onOpen={setOpen} />
+            <Pager list={data.list} onPage={(p) => { setPage(p); setOpen(""); }} />
+          </div>
+        )}
+      </WaitContext.Provider>
     </div>
   );
 }
@@ -146,8 +152,9 @@ function ChannelList({ cls, turn, onBack, onPick }: { cls: Class; turn: number; 
   const [page, setPage] = useState(1);
   // a switch moves a way in between the list and the fold, so both are read again
   const [moved, setMoved] = useState(0);
-  const onChanged = () => setMoved((n) => n + 1);
-  const read = useRead(`${cls} ${page} ${turn} ${moved}`, (signal) => readWiring({ section: "inbox", list: "channels", class: cls, page }, signal));
+  const clearCache = useClearCache();
+  const onChanged = () => { clearCache(); setMoved((n) => n + 1); };
+  const read = useRead(`inbox:channels:${cls}:${page}`, (signal) => readWiring({ section: "inbox", list: "channels", class: cls, page }, signal), turn + moved);
   const list = read.data?.list;
   const rows = [...(list?.exceptions ?? []), ...(list?.items ?? [])];
   return (
@@ -160,23 +167,26 @@ function ChannelList({ cls, turn, onBack, onPick }: { cls: Class; turn: number; 
         <>
           {rows.length > 0 && <ChannelRows rows={rows} label={classTitle(cls)} onPick={onPick} onChanged={onChanged} />}
           <Pager list={list} onPage={setPage} />
-          <Folded count={list.counts.inactive}><OffChannels cls={cls} turn={`${turn} ${moved}`} onPick={onPick} onChanged={onChanged} /></Folded>
+          <Folded count={list.counts.inactive}><OffChannels cls={cls} turn={turn + moved} onPick={onPick} onChanged={onChanged} /></Folded>
         </>
       )}
     </div>
   );
 }
 
-function OffChannels({ cls, turn, onPick, onChanged }: { cls: Class; turn: string; onPick: (id: string, name: string) => void; onChanged: () => void }) {
+function OffChannels({ cls, turn, onPick, onChanged }: { cls: Class; turn: number; onPick: (id: string, name: string) => void; onChanged: () => void }) {
   const [page, setPage] = useState(1);
-  const read = useRead(`${page} ${turn}`, (signal) => readWiring({ section: "inbox", list: "channels", class: cls, status: "inactive", page }, signal));
+  const read = useRead(`inbox:channels:inactive:${cls}:${page}`, (signal) => readWiring({ section: "inbox", list: "channels", class: cls, status: "inactive", page }, signal), turn);
   const list = read.data?.list;
-  if (!list) return <div className="px-4 py-3"><Unread error={read.error} onRetry={read.reload} /></div>;
   return (
-    <>
-      <ChannelRows rows={list.items ?? []} label={classTitle(cls)} onPick={onPick} onChanged={onChanged} />
-      <Pager list={list} folded onPage={setPage} />
-    </>
+    <LateBody ready={Boolean(list)} error={read.error} onRetry={read.reload} unreadClassName="px-4 py-3">
+      {list && (
+        <>
+          <ChannelRows rows={list.items ?? []} label={classTitle(cls)} onPick={onPick} onChanged={onChanged} />
+          <Pager list={list} folded onPage={setPage} />
+        </>
+      )}
+    </LateBody>
   );
 }
 
@@ -232,7 +242,7 @@ function Flows({ rows, retry, open, onOpen }: { rows: WiringRow[]; retry: boolea
           lead={row.partition === "exception" ? <StatusMark state="needs_you" size="sm" /> : row.paused ? <Icon name="pause" size={12} className="text-ink-3" /> : <span aria-hidden="true" className="size-1.5 rounded-full bg-ink-3" />}
           title={ruleTitle(row.title)} sub={flowCounts(row)}
           chips={row.paused ? <Chip>{t("wiring.state_paused")}</Chip> : undefined}>
-          {open === row.id && <Runs row={row} retry={retry} />}
+          <Runs row={row} retry={retry} />
         </OpenRow>
       ))}
     </Rows>
@@ -262,7 +272,7 @@ function Flows({ rows, retry, open, onOpen }: { rows: WiringRow[]; retry: boolea
 }
 
 function Runs({ row, retry }: { row: WiringRow; retry: boolean }) {
-  const read = useRead(row.id, (signal) => readWiringBrick(row.id, {}, signal));
+  const read = useRead(`brick:flow:${row.id}`, (signal) => readWiringBrick(row.id, {}, signal));
   const [busy, setBusy] = useState("");
   const again = async (run: WiringRunSummary) => {
     setBusy(run.run_id!);
@@ -277,26 +287,29 @@ function Runs({ row, retry }: { row: WiringRow; retry: boolean }) {
     }
   };
   const runs = read.data?.flow?.runs;
-  if (!runs) return <Unread error={read.error} onRetry={read.reload} />;
   // the sources it takes; a pushing one is named as it names itself
   const sources = (row.sources ?? []).map((s) => s.replace(/^http:/, ""));
   return (
-    <>
-      {sources.length > 0 && <dl><Fact name={t("wiring.detail_from")}>{sources.join(" · ")}</Fact></dl>}
-      <ul className="flex flex-col gap-2">
-        {runs.map((run) => (
-          <li key={`${run.item_id} ${run.version}`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <Chip tone={run.state === "failed" ? "red" : run.state === "uncertain" ? "attention" : undefined}>{runState(run.state)}</Chip>
-            <span className="min-w-0 flex-1 truncate text-ink-3">{dotted([ago(run.created_at), run.reason && runReason(run.reason)])}</span>
-            {retry && run.run_id && (run.state === "failed" || run.state === "uncertain") && (
-              <Button size="sm" busy={busy === run.run_id} onClick={() => void again(run)}>{t("wiring.retry")}</Button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <div className="flex justify-end">
-        <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_rule_text", { name: ruleTitle(row.title) }))}>{t("wiring.ask_change")}</Button>
-      </div>
-    </>
+    <LateBody ready={Boolean(runs)} error={read.error} onRetry={read.reload}>
+      {runs && (
+        <div className="flex flex-col gap-3">
+          {sources.length > 0 && <dl><Fact name={t("wiring.detail_from")}>{sources.join(" · ")}</Fact></dl>}
+          <ul className="flex flex-col gap-2">
+            {runs.map((run) => (
+              <li key={`${run.item_id} ${run.version}`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <Chip tone={run.state === "failed" ? "red" : run.state === "uncertain" ? "attention" : undefined}>{runState(run.state)}</Chip>
+                <span className="min-w-0 flex-1 truncate text-ink-3">{dotted([ago(run.created_at), run.reason && runReason(run.reason)])}</span>
+                {retry && run.run_id && (run.state === "failed" || run.state === "uncertain") && (
+                  <Button size="sm" busy={busy === run.run_id} onClick={() => void again(run)}>{t("wiring.retry")}</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end">
+            <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_rule_text", { name: ruleTitle(row.title) }))}>{t("wiring.ask_change")}</Button>
+          </div>
+        </div>
+      )}
+    </LateBody>
   );
 }

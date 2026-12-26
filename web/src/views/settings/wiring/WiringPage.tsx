@@ -1,14 +1,15 @@
 // Settings › Capabilities: what the owner's Agents have wired up — tools and MCP, hooks, channels and the inbox, and
 // the record — read only, with the brakes. Every change is asked of the main conversation.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { prefillPersona } from "../../../lib/outbox";
+import { href, onLinkClick } from "../../../lib/router";
 import { useStore } from "../../../lib/store";
 import type { Tab } from "../../../lib/settings-href";
 import type { Wiring } from "../../../lib/types";
 import { pauseWiring, readWiring } from "../../../lib/wiring";
-import { Button, cx, IconButton, Loading, Menu, toast } from "../../../ui/atoms";
+import { Button, Collapse, cx, IconButton, Menu, toast } from "../../../ui/atoms";
 import { Notice } from "../../../ui/ErrorNotice";
 import { SearchField } from "../../../ui/SearchField";
 import { SegmentedTrack } from "../../../ui/Segmented";
@@ -16,6 +17,7 @@ import { SettingsHint, Group } from "../SettingsParts";
 import { WIRING_FEATURE } from "../nav";
 import { HooksTab } from "./HooksTab";
 import { InboxTab } from "./InboxTab";
+import { Unread, useHeld, WaitContext, WiringCache } from "./parts";
 import { ToolsTab } from "./ToolsTab";
 import { TraceTab } from "./TraceTab";
 
@@ -41,22 +43,36 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
   const supported = useStore((s) => s.features.includes(WIRING_FEATURE));
   const connected = useStore((s) => s.features.length > 0);
   const [section, setSection] = useState<Section>(sectionNamed);
+  const [switchCount, setSwitchCount] = useState(0);
+  const [pressedTab, setPressedTab] = useState<Section | null>(null);
   const [header, setHeader] = useState<Wiring | null>(null);
-  // Bumped by a brake or a refresh: the open section reads again.
+  // Bumped by a brake or a refresh: clears the page's SWR cache and re-reads the open section.
   const [turn, setTurn] = useState(0);
   const [building, setBuilding] = useState(false);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const cacheRef = useRef<Map<string, unknown> | null>(null);
+  if (!cacheRef.current) cacheRef.current = new Map();
+  const area = useHeld();
+
   const go = (next: Section) => {
+    if (next === section) return;
+    area.hold();
+    setSwitchCount((n) => n + 1);
     setSection(next);
     nameSection(next);
   };
+  const refresh = useCallback(() => {
+    cacheRef.current?.clear();
+    setTurn((n) => n + 1);
+  }, []);
   const paused = header?.alerts.all_hooks_paused === true;
 
   const pauseAll = useCallback(async (on: boolean) => {
     setBusy(true);
     try {
       await pauseWiring({ target: "all_hooks", paused: on });
+      cacheRef.current?.clear();
       setTurn((n) => n + 1);
       setHeader((h) => h && { ...h, alerts: { ...h.alerts, all_hooks_paused: on } });
       toast(t(on ? "wiring.paused_toast" : "wiring.resumed_toast"), "ok", { label: t("wiring.undo"), run: () => void pauseAll(!on) });
@@ -72,56 +88,81 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
   }
   const alerts = (header?.exceptions ?? []).filter((a) => a.kind !== "all_hooks_paused");
   const brake = header?.capabilities.global_hook_pause !== false;
+  const arrive = switchCount > 0;
   return (
-    <div data-wiring-page="">
-      <div className="mb-3 flex items-center justify-end gap-2">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink max-sm:hidden">{t("wiring.title")}</h2>
-        <Button size="sm" icon="plus" expanded={building} aria-controls="wiring-build" onClick={() => setBuilding((b) => !b)}>{t("wiring.ask_build")}</Button>
-        <IconButton icon="more" label={t("wiring.menu")} onClick={(e) => setMenu(menu ? null : e.currentTarget)} />
-        {menu && <Menu anchor={menu} align="right" width={264} onClose={() => setMenu(null)} items={[
-          { key: "pause", label: t(paused ? "wiring.resume_all" : "wiring.pause_all"), icon: paused ? "play" : "pause", disabled: busy || !brake, onSelect: () => void pauseAll(!paused) },
-          { key: "refresh", label: t("wiring.refresh"), icon: "retry", onSelect: () => setTurn((n) => n + 1) },
-        ]} />}
+    <WiringCache.Provider value={cacheRef.current}>
+      <div data-wiring-page="">
+        <div className="mb-3 flex items-center justify-end gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink max-sm:hidden">{t("wiring.title")}</h2>
+          <Button size="sm" icon="plus" expanded={building} aria-controls="wiring-build" onClick={() => setBuilding((b) => !b)}>{t("wiring.ask_build")}</Button>
+          <IconButton icon="more" label={t("wiring.menu")} onClick={(e) => setMenu(menu ? null : e.currentTarget)} />
+          {menu && <Menu anchor={menu} align="right" width={264} onClose={() => setMenu(null)} items={[
+            { key: "pause", label: t(paused ? "wiring.resume_all" : "wiring.pause_all"), icon: paused ? "play" : "pause", disabled: busy || !brake, onSelect: () => void pauseAll(!paused) },
+            { key: "refresh", label: t("wiring.refresh"), icon: "retry", onSelect: refresh },
+          ]} />}
+        </div>
+
+        <Collapse open={building} lazy><BuildBar /></Collapse>
+
+        <SegmentedTrack role="group" label={t("wiring.tabs")} className="mb-3 flex rounded-control p-0.5" thumbClassName="rounded-chip">
+          {SECTIONS.map((s) => (
+            <button key={s} type="button" data-wiring-tab={s} data-selected={section === s} aria-pressed={section === s}
+              onClick={() => go(s)}
+              onPointerDown={() => setPressedTab(s)}
+              onPointerUp={() => setPressedTab(null)}
+              onPointerLeave={() => setPressedTab(null)}
+              onPointerCancel={() => setPressedTab(null)}
+              className={cx(
+                "relative z-[1] flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-2 text-meta leading-tight transition-colors duration-(--dur-state) motion-reduce:transition-none pointer-coarse:min-h-11",
+                section === s ? "font-medium text-ink" : pressedTab === s ? "text-ink" : "text-ink-2 hover:text-ink",
+              )}>
+              {sectionLabel[s]}
+            </button>
+          ))}
+        </SegmentedTrack>
+
+        {/* Mounted once the first header lands so initial entry never bounces, and later changes glide open/shut. */}
+        {header && (
+          <>
+            <Collapse open={paused} lazy>
+              <Notice tone="attention" compact className="mb-3" message={t("wiring.paused_all")} data-wiring-paused=""
+                actions={<Button size="sm" busy={busy} onClick={() => void pauseAll(false)}>{t("wiring.resume")}</Button>} />
+            </Collapse>
+            <Collapse open={alerts.length > 0} lazy>
+              <Alerts alerts={alerts} section={section} onGo={go} />
+            </Collapse>
+          </>
+        )}
+
+        <div ref={area.box} data-wiring-panel="" style={area.style}>
+          <WaitContext.Provider value={area.wait}>
+            {section === "tools" && <ToolsTab turn={turn} arrive={arrive} onHeader={setHeader} />}
+            {section === "hooks" && <HooksTab turn={turn} arrive={arrive} onHeader={setHeader} onOpenTab={onOpenTab} />}
+            {section === "inbox" && <InboxTab turn={turn} arrive={arrive} onHeader={setHeader} />}
+            {section === "trace" && <Record turn={turn} known={header !== null} arrive={arrive} onHeader={setHeader} />}
+          </WaitContext.Provider>
+        </div>
+
+        {header && header.kernel_invariants.length > 0 && (
+          <p data-wiring-invariants="" className="mt-5 flex flex-wrap gap-x-3 gap-y-0.5 text-label leading-relaxed text-ink-3">
+            <span className="font-medium">{t("wiring.always_on")}</span>
+            {header.kernel_invariants.map((k) => <span key={k}>{t(`wiring.invariant_${k}`)}</span>)}
+          </p>
+        )}
       </div>
-
-      {building && <BuildBar />}
-
-      <SegmentedTrack role="group" label={t("wiring.tabs")} className="mb-3 flex rounded-control p-0.5" thumbClassName="rounded-chip">
-        {SECTIONS.map((s) => (
-          <button key={s} type="button" data-wiring-tab={s} data-selected={section === s} aria-pressed={section === s} onClick={() => go(s)}
-            className={cx("relative z-[1] flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-2 text-meta leading-tight transition-colors duration-150 pointer-coarse:min-h-11",
-              section === s ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}>
-            {sectionLabel[s]}
-          </button>
-        ))}
-      </SegmentedTrack>
-
-      {paused && (
-        <Notice tone="attention" compact className="mb-3" message={t("wiring.paused_all")} data-wiring-paused=""
-          actions={<Button size="sm" busy={busy} onClick={() => void pauseAll(false)}>{t("wiring.resume")}</Button>} />
-      )}
-      {alerts.length > 0 && <Alerts alerts={alerts} onGo={go} />}
-
-      {section === "tools" && <ToolsTab turn={turn} onHeader={setHeader} />}
-      {section === "hooks" && <HooksTab turn={turn} onHeader={setHeader} onOpenTab={onOpenTab} />}
-      {section === "inbox" && <InboxTab turn={turn} onHeader={setHeader} />}
-      {section === "trace" && <Record turn={turn} known={header !== null} onHeader={setHeader} />}
-
-      {header && header.kernel_invariants.length > 0 && (
-        <p data-wiring-invariants="" className="mt-5 flex flex-wrap gap-x-3 gap-y-0.5 text-label leading-relaxed text-ink-3">
-          <span className="font-medium">{t("wiring.always_on")}</span>
-          {header.kernel_invariants.map((k) => <span key={k}>{t(`wiring.invariant_${k}`)}</span>)}
-        </p>
-      )}
-    </div>
+    </WiringCache.Provider>
   );
 }
 
 /** The record's read carries no header, so one is read beside it: what is in force stands over the record too. Opened by
  *  its address, the two show together, so nothing moves under a finger. */
-function Record({ turn, known, onHeader }: { turn: number; known: boolean; onHeader: (h: Wiring) => void }) {
+function Record({ turn, known, arrive, onHeader }: { turn: number; known: boolean; arrive: boolean; onHeader: (h: Wiring) => void }) {
   const [ready, setReady] = useState(known);
+  const wait = useContext(WaitContext);
+  useLayoutEffect(() => (!ready ? wait?.register() : undefined), [ready, wait]);
   useEffect(() => {
+    // another section's read holds the header already: only a brake or a refresh since makes it old
+    if (known && turn === 0) return;
     const controller = new AbortController();
     const settle = (h?: Wiring) => {
       if (controller.signal.aborted) return;
@@ -131,7 +172,7 @@ function Record({ turn, known, onHeader }: { turn: number; known: boolean; onHea
     readWiring({ section: "hooks", limit: 1 }, controller.signal).then(settle, () => settle());
     return () => controller.abort();
   }, [turn]);
-  return ready ? <TraceTab turn={turn} /> : <Loading />;
+  return ready ? <TraceTab turn={turn} arrive={arrive} /> : <Unread error="" onRetry={() => {}} />;
 }
 
 const ALERT_SECTION: Record<string, Section> = {
@@ -139,17 +180,26 @@ const ALERT_SECTION: Record<string, Section> = {
   awaiting_approval: "tools", definition_changed: "tools", config_error: "tools", source_error: "tools",
 };
 
-/** What wants a look, each a press that goes to it. */
-function Alerts({ alerts, onGo }: { alerts: Wiring["exceptions"]; onGo: (s: Section) => void }) {
+/** What wants a look, each a press that goes to it. The record names an offline computer by a link, so from the record a
+ *  single one's press goes straight on to its page. */
+function Alerts({ alerts, section, onGo }: { alerts: Wiring["exceptions"]; section: Section; onGo: (s: Section) => void }) {
+  // Keep the last non-empty alert set visible while the strip folds shut.
+  const [last, setLast] = useState(alerts);
+  if (alerts.length > 0 && alerts !== last) setLast(alerts);
+  // real 44 px boxes on a touch screen: these wrap, and centred touch squares would cover one another's press
+  const look = "inline-flex items-center text-accent-ink underline-offset-2 hover:underline pointer-coarse:min-h-11";
   return (
     <div data-wiring-alerts="" role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card border border-line bg-surface px-3 py-2 text-label">
       <span className="text-attention">{t("wiring.alerts")}</span>
-      {alerts.map((a) => (
-        <button key={a.kind} type="button" onClick={() => onGo(ALERT_SECTION[a.kind] ?? "tools")}
-          className="touch-hit text-accent-ink underline-offset-2 hover:underline">
-          {t(`wiring.alert_${a.kind}`, { count: a.count })}
-        </button>
-      ))}
+      {last.map((a) => {
+        const words = t(`wiring.alert_${a.kind}`, { count: a.count });
+        const mid = section === "trace" && a.kind === "offline_nodes" && a.count === 1 ? a.links[0]?.id : undefined;
+        if (mid) {
+          const to = { name: "machine", mid } as const;
+          return <a key={a.kind} href={href(to)} onClick={(e) => onLinkClick(e, to)} className={look}>{words}</a>;
+        }
+        return <button key={a.kind} type="button" onClick={() => onGo(ALERT_SECTION[a.kind] ?? "tools")} className={look}>{words}</button>;
+      })}
     </div>
   );
 }
