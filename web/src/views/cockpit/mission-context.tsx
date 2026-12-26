@@ -11,6 +11,7 @@ import { justFinished, missionOf, taskLook, type Mission, type MissionRow, type 
 import { EMPTY_MISSION as EMPTY, MissionContext, missionStore, useMissionPart, type MissionView } from "../../lib/mission-store";
 import { useNeedsYou } from "../../lib/needs-you";
 import { sharedClock } from "../../lib/shared-clock";
+import { useStableValue } from "../../lib/stable-lines";
 import { useStore } from "../../lib/store";
 import { useTodoLookup, useTodoMinute } from "../../lib/todo-owner-needs";
 import { useShownOffline } from "../ManagerParts";
@@ -105,11 +106,13 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [fresh, reopened]);
 
+  // A push makes every question anew. While they say the same they stay the same objects, so what reads them is not drawn again for them.
+  const needs = useStableValue(mission.needs);
   const view = useMemo<MissionView>(() => {
     const now = new Set(fresh);
     const active = reopened.size ? mission.active.map((row) => ({ ...row, added: reopened.get(row.id) })) : mission.active;
-    return { ...mission, active, fresh: mission.done.filter((row) => now.has(row.id)), done: now.size ? mission.done.filter((row) => !now.has(row.id)) : mission.done, online, known: loaded && !failed && !offline, reading: !loaded && !failed && !offline, hold };
-  }, [mission, fresh, reopened, online, loaded, failed, offline, hold]);
+    return { ...mission, needs, active, fresh: mission.done.filter((row) => now.has(row.id)), done: now.size ? mission.done.filter((row) => !now.has(row.id)) : mission.done, online, known: loaded && !failed && !offline, reading: !loaded && !failed && !offline, hold };
+  }, [mission, needs, fresh, reopened, online, loaded, failed, offline, hold]);
   const [store] = useState(() => missionStore(view));
   // before the browser paints: the rail and the chat change in one frame
   useLayoutEffect(() => store.publish(view), [store, view]);

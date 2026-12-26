@@ -48,10 +48,11 @@ export function useFolds(): { folded: (key: string, initial?: boolean) => boolea
     if (!kept.folds.has(key)) kept.folds.set(key, localStorage.getItem(`fold:${key}`));
     return foldedNow(kept.folds.get(key)!, initial);
   };
-  const fold = (keys: readonly string[], shut: boolean) => {
+  // one for the list's life: a group that is drawn again only when it changes takes it as a prop
+  const [fold] = useState(() => (keys: readonly string[], shut: boolean) => {
     const value = shut ? "1" : "0";
     for (const key of keys) keepFold(key, value);
     setKept(({ folds }) => ({ folds: new Map([...folds, ...keys.map((key) => [key, value] as const)]) }));
-  };
+  });
   return { folded, fold };
 }

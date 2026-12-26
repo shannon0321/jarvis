@@ -1,7 +1,7 @@
 // The sidebar's Agents: everybody by name, a line each, in groups that fold: by the computer and the folder they work in
 // (lib/agent-projects.ts), or by when they last did something (lib/agent-times.ts). The menu over the list has both.
 // The page holds every row (lib/sessions.ts), so nothing is asked of the hub here.
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { AGENT_ARCHIVES_FEATURE, useKnownArchivedIdentities } from "../../lib/agent-archives";
 import { isSupervisorRow, withoutBotmux } from "../../lib/agent-filter";
@@ -22,6 +22,7 @@ import { sessionListState } from "../../lib/session-list-state";
 import { placeWords } from "../../lib/session-place";
 import { retryFullAgentSessions, useFullAgentSessions } from "../../lib/sessions";
 import { onFoldAll } from "../../lib/sidebar-api";
+import { sameValue } from "../../lib/stable-lines";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";
 import { useHubUnreachable, useStore } from "../../lib/store";
 import { allSupervisorSessionKeys } from "../../lib/todo-members";
@@ -82,7 +83,7 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
   const told = useStore((s) => s.pins), kept = useRef(NO_PINS);
   if (before) kept.current = before.pins;
   const pins = told === NO_PINS ? kept.current : told;
-  const todos = useStore((s) => s.todos), supervisors = useMemo(() => allSupervisorSessionKeys(todos), [todos]);
+  const todos = useStore((s) => s.todos), supervisors = allSupervisorSessionKeys(todos);
   const known = useStore(selectSidebarMachines), machines = known.length ? known : before?.computers ?? known, lost = useHubUnreachable();
   // out of reach, nothing pretends to go on; while the page only starts, the list stands as it stood
   const cut = useStore((s) => s.conn !== "online") && loaded || lost;
@@ -100,14 +101,14 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
   const [byTime, setByTime] = useState(() => storedValue(BY_TIME) === "1"), { folded, fold } = useFolds();
   // the lines of those out of sight that are open, by the project's key or, for its projects with nobody in sight, the computer's
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (key: string) => setOpen((was) => { const next = new Set(was); if (!next.delete(key)) next.add(key); return next; });
+  const toggle = useCallback((key: string) => setOpen((was) => { const next = new Set(was); if (!next.delete(key)) next.add(key); return next; }), []);
   // a computer that could be reached neither on the page before nor since starts folded; one that only blinks, as every release and each
   // new version of its node makes it, moves nothing
   const [met] = useState(() => new Set<string>());
   for (const { id, online } of machines) if (online) met.add(id);
   const computerFold = (id: string): FoldAt => [`${FOLD}group:computer:${id}`, away.has(id) && !met.has(id)];
 
-  const isOpen = (s: Session) => rowKey(s) === activeKey, asks = (s: Session) => sessionListState(s) === "needs_you" && !away.has(s.machine_id);
+  const isOpen = useCallback((s: Session) => rowKey(s) === activeKey, [activeKey]);
   // a supervisor reports to the assistant: it is here for the owner only when it asks them something
   const wanted = (s: Session) => isOpen(s) || sessionListState(s) === "needs_you" || isPinned(s, pins);
   // one arrangement or the other, each goes over everybody there is
@@ -153,29 +154,18 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
     const m = machines.find((x) => x.id === id), reach = !m || cut ? null : m.online ? "here" as const : "away" as const, ago = now - Date.parse(m?.last_seen ?? "");
     return { icon: computerIcon(m), title: computer(id), reach, gone: reach === "away" && !(ago < 60_000) ? [t("sidebar.offline"), ago >= 0 && restedFor(ago)].filter(Boolean).join(" · ") : undefined };
   };
-  const draw = (s: Session, later = false) => {
+  // a push changes none of what draws a row, so that a group whose Agents stay as they were stays still (Group)
+  const litKey = menu ? agentKey(menu.s) : "";
+  const draw = useCallback((s: Session, later = false) => {
     const key = agentKey(s);
-    return <SessionRow key={key} s={s} active={isOpen(s)} go={go} onMenu={onMenu} lit={menu !== null && agentKey(menu.s) === key} place={placeWords(s, several ? computer(s.machine_id) : "")} away={away.has(s.machine_id)} cut={cut} later={later} />;
-  };
-  /** What a group's heading says of its Agents, and its fold. */
-  const heading = (at: FoldAt, held: readonly Session[], earlier = 0) => {
-    const here = held.find(isOpen), shut = folded(...at);
-    return {
-      n: held.length, label: [t("sidebar.agent_count", { count: held.length }), earlier && `${t("sidebar.earlier")} ${earlier}`].filter(Boolean).join(" · "),
-      asks: held.filter(asks).length, folded: shut, onToggle: () => fold([at[0]], !shut), kept: here && draw(here),
-    };
-  };
-  const earlier = (project: AgentProject, label: string) => project.earlier.length > 0 && (
-    <Earlier key={project.key} label={label} count={project.earlier.length} open={open.has(project.key)} onToggle={() => toggle(project.key)}>{() => <Rows of={project.earlier} isOpen={isOpen} draw={(s) => draw(s, true)} />}</Earlier>
-  );
+    return <SessionRow key={key} s={s} active={isOpen(s)} go={go} onMenu={onMenu} lit={litKey === key} place={placeWords(s, several ? machineWithHub(s.machine_id, machines) : "")} away={away.has(s.machine_id)} cut={cut} later={later} />;
+  }, [isOpen, go, onMenu, litKey, several, machines, away, cut]);
+  /** What a group draws with, and its fold as it stands. */
+  const groupProps = (at: FoldAt) => ({ draw, isOpen, away, fold, at: at[0], shut: folded(...at) });
   const nameOf = ({ name, above }: AgentProject) => [name || t("sidebar.no_folder"), above].filter(Boolean).join(" · ");
   const folders = ({ id, projects, old }: AgentComputer) => <>
-    {projects.map((project) => (
-      <Section key={project.key} data-session-group={project.key} icon="folder" title={nameOf(project)} {...heading(projectFold(project), project.rows, project.earlier.length)}>
-        {() => <><Rows of={project.rows} isOpen={isOpen} draw={draw} />{earlier(project, t("sidebar.earlier"))}</>}
-      </Section>
-    ))}
-    {old.length > 0 && <Earlier label={t("sidebar.earlier_projects")} count={old.length} open={open.has(id)} onToggle={() => toggle(id)}>{() => old.map((project) => earlier(project, nameOf(project)))}</Earlier>}
+    {projects.map((project) => <Group key={project.key} {...groupProps(projectFold(project))} data-session-group={project.key} icon="folder" title={nameOf(project)} rows={project.rows} project={project} opened={open.has(project.key)} toggle={toggle} />)}
+    {old.length > 0 && <Earlier label={t("sidebar.earlier_projects")} count={old.length} open={open.has(id)} onToggle={() => toggle(id)}>{() => old.map((project) => earlierOf(project, nameOf(project), open.has(project.key), toggle, isOpen, draw))}</Earlier>}
   </>;
   return <>
     {/* the line stays for the archived ones: their one way in, when the last Agent here has been archived */}
@@ -192,13 +182,11 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
         <ListNotices />
         {loaded && !rows.length && !error && !lost && <p className="px-2.5 pt-2 text-label text-ink-3">{t("sidebar.no_agents")}</p>}
         {rows.length || loaded ? byTime ? times.map(({ time, rows }) => (
-          <Section key={time} data-session-group={`time:${time}`} icon={TIME_ICON[time]} title={t(`sidebar.time_${time}`)} {...heading(timeFold(time), rows)}>
-            {() => <Rows of={rows} isOpen={isOpen} draw={(s) => draw(s, time === "week" || time === "earlier")} />}
-          </Section>
+          <Group key={time} {...groupProps(timeFold(time))} data-session-group={`time:${time}`} icon={TIME_ICON[time]} title={t(`sidebar.time_${time}`)} rows={rows} later={time === "week" || time === "earlier"} />
         )) : computers.map((c) => several ? (
-          <Section key={c.id} data-session-computer={c.id} {...computerSaid(c.id)} {...heading(computerFold(c.id), c.projects.flatMap((p) => p.rows))}>
+          <Group key={c.id} {...groupProps(computerFold(c.id))} data-session-computer={c.id} {...computerSaid(c.id)} rows={c.projects.flatMap((p) => p.rows)}>
             {() => folders(c)}
-          </Section>
+          </Group>
         ) : <Fragment key={c.id}>{folders(c)}</Fragment>)
           : lost ? <p className="px-2.5 pt-4 text-label text-ink-3">{t("sidebar.agents_offline")}</p>
           : error ? <div className="pt-2"><ListError text={t("sidebar.agents_read_failed", { error })} onRetry={retryFullAgentSessions} /></div>
@@ -216,6 +204,33 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
     {deleting && <DeleteSessionDialog open session={deleting} machineName={computer(deleting.machine_id)} onClose={() => setDeleting(null)} />}
   </>;
 });
+
+/** A project's Agents that are out of sight, as the line under it that they open from. */
+const earlierOf = (project: AgentProject, label: string, opened: boolean | undefined, toggle: (key: string) => void, isOpen: (s: Session) => boolean, draw: (s: Session, later: boolean) => ReactNode) => project.earlier.length > 0 && (
+  <Earlier key={project.key} label={label} count={project.earlier.length} open={Boolean(opened)} onToggle={() => toggle(project.key)}>{() => <Rows of={project.earlier} isOpen={isOpen} draw={(s) => draw(s, true)} />}</Earlier>
+);
+
+/** A group, its heading and fold. A push makes every group anew, most of them holding the rows they held before: those are not drawn
+ *  again, so everything a group draws comes through its props, compared by what they hold. A computer's folders come as `children`. */
+const Group = memo(function Group({ rows, at, shut, fold, draw, isOpen, away, project, opened, toggle, later, children, ...head }: {
+  rows: readonly Session[];
+  /** Its fold's key, and whether it is folded. */
+  at: string; shut: boolean; fold: (keys: readonly string[], shut: boolean) => void;
+  draw: (s: Session, later?: boolean) => ReactNode; isOpen: (s: Session) => boolean; away: ReadonlySet<string>;
+  /** A project: its Agents out of sight, and whether their line is open. */
+  project?: AgentProject; opened?: boolean; toggle?: (key: string) => void;
+  /** Its rows are drawn as they come into view (the days long past). */
+  later?: boolean;
+  children?: () => ReactNode;
+} & Pick<ComponentProps<typeof Section>, "icon" | "title" | "reach" | "gone">) {
+  const here = rows.find(isOpen), out = project?.earlier.length;
+  return (
+    <Section {...head} n={rows.length} label={[t("sidebar.agent_count", { count: rows.length }), out && `${t("sidebar.earlier")} ${out}`].filter(Boolean).join(" · ")}
+      asks={rows.filter((s) => sessionListState(s) === "needs_you" && !away.has(s.machine_id)).length} folded={shut} onToggle={() => fold([at], !shut)} kept={here && draw(here)}>
+      {children ?? (() => <><Rows of={rows} isOpen={isOpen} draw={(s) => draw(s, later)} />{project && earlierOf(project, t("sidebar.earlier"), opened, toggle!, isOpen, draw)}</>)}
+    </Section>
+  );
+}, sameValue);
 
 const STEP = 100;
 /** A group's Agents, a hundred at a time and as far as the one that is open: a folder may hold more than a thousand. */
