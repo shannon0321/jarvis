@@ -18,6 +18,7 @@ import type { Todo } from "../../lib/todos";
 import { mediaMatches, PHONE } from "../../lib/viewport";
 import { toast } from "../../ui/atoms";
 import { END, leaveAt } from "../chat/chat-scroll-place";
+import { ownerOnly } from "../chat/PermissionCard";
 import { pullOut } from "./pull-out";
 
 /** How long the task's card stays lit once the words have landed. */
@@ -31,10 +32,11 @@ const taskRef = (todo: Todo) => ({ kind: "context" as const, title: todo.title, 
 /** The message Main gets: the task it is about, then the words; `pictures` go with it, and need none. */
 export const aboutTask = (todo: Todo, words: string, pictures = false) => withContexts([taskRef(todo)], words, pictures);
 
-/** The task whose question in the tray can be left to Main: a worker's, not a reminder of the owner's own, nor work that stopped, which has
- *  a way of its own (Recovery.tsx). */
+/** The task whose question in the tray can be left to Main: a worker's, not a reminder of the owner's own, nor one only the owner answers,
+ *  nor work that stopped, which has a way of its own (Recovery.tsx). */
 export function askedTask({ action, todo }: MissionNeed): Todo | undefined {
-  if (!todo || isPersonalTodo(todo) || action.kind === "task_action" && action.action.kind !== "question") return undefined;
+  if (!todo || isPersonalTodo(todo) || action.kind === "task_action" && action.action.kind !== "question"
+    || action.kind === "interaction" && ownerOnly(action.interaction)) return undefined;
   return todo;
 }
 
