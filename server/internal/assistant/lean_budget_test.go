@@ -18,9 +18,9 @@ import (
 // sessions have it. Keep the static prompts and schemas lean.
 const (
 	// These two and supervisorRoleBytesBudget rose by exactly the sentences on a continuous-iteration done_when, which is
-	// never accepted or closed, and on writing the owner's new directives into the to-do its supervisor checks.
-	bareStandingRulesBytesBudget         = 2_066
-	standingRulesWithGuidanceBytesBudget = 2_469
+	// never accepted or closed, and on getting the owner's new directives to a goal's supervisor.
+	bareStandingRulesBytesBudget         = 2_152
+	standingRulesWithGuidanceBytesBudget = 2_555
 	// assistantToolsBudget caps the assistant conversation's total builtin tool list (toolNames). The owner asked for
 	// schedule_update, which edits a routine or follow-up in place; it loads through persona_call, not up front.
 	assistantToolsBudget = 21

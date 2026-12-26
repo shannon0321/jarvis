@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
@@ -59,13 +60,13 @@ func (s *Service) hookRecovery(ctx context.Context, p ContextParams) ContextResu
 }
 
 // supervisorCompactRecovery returns the current ledger standings for a task supervisor Agent after natural CLI
-// compaction, reusing RenderTaskSupervisorAttached, and the owner's recorded decisions on those to-dos. Non-supervisor
-// sessions receive an empty settled answer.
+// compaction, reusing RenderTaskSupervisorAttached, and the owner's recorded decisions on those to-dos and on the one
+// it sits on. Non-supervisor sessions receive an empty settled answer.
 func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, session, recoveryID string) ContextResult {
 	if recoveryID != "" {
 		s.told.Lost(ctx, continuity.Reader{Machine: machine, Session: session})
 	}
-	_, lead, ok := s.leaderTask(ctx, machine, session)
+	seat, lead, ok := s.leaderTask(ctx, machine, session)
 	if !ok {
 		return ContextResult{RecoveryID: recoveryID}
 	}
@@ -77,8 +78,13 @@ func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, sessio
 		return ContextResult{RecoveryID: recoveryID}
 	}
 	recovery := prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)})
-	// All that was decided on them, as for a worker, the newest first within a worker's recovery budget.
-	if decisions, _ := s.recoveryDecisions(ctx, list, true); len(decisions) > 0 {
+	// All that was decided on them, as for a worker, the newest first within a worker's recovery budget. The goal it sits
+	// on counts, though Main may supervise that one.
+	decided := list
+	if !slices.ContainsFunc(list, func(t Todo) bool { return t.ID == seat.ID }) {
+		decided = append(slices.Clone(list), seat)
+	}
+	if decisions, _ := s.recoveryDecisions(ctx, decided, true); len(decisions) > 0 {
 		recovery += "\n" + prompts.RenderBoundedCompactRecovery(prompts.CompactRecovery{ID: recoveryID, Decisions: decisions}, continuity.WorkerBytes)
 	}
 	return ContextResult{RecoveryID: recoveryID, Recovery: recovery}

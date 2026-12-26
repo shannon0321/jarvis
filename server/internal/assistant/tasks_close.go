@@ -130,11 +130,9 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 			continue
 		}
 		c, ok := s.doneTaskAgentRow(ctx, lists, a)
+		known := s.doneSessionsKnown(lists, a.machine) // where what runs is not known, the worktree stays
 		if !ok {
-			if list, read := lists[a.machine]; read && list == nil {
-				continue // its list could not be read: what runs there is unknown, so the worktree stays
-			}
-			if a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
+			if known && a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
 				wtCandidates = append(wtCandidates, idlereap.WorktreeCandidate{TodoID: a.todo, Machine: a.machine, Dir: a.cwd, DoneAt: a.doneAt})
 			}
 			continue
@@ -143,7 +141,7 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 		w := seen.See(key, a.doneAt, idlereap.SessionRecovering(c), running, now)
 		if running && a.cwd != "" {
 			activeDirs[[2]string{a.machine, proto.NodeClean(a.cwd)}] = true
-		} else if idlereap.SessionWorktreeIdle(c) && a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
+		} else if known && idlereap.SessionWorktreeIdle(c) && a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
 			wtCandidates = append(wtCandidates, idlereap.WorktreeCandidate{TodoID: a.todo, Machine: a.machine, Dir: a.cwd, DoneAt: a.doneAt})
 		}
 		if w.Resumed || w.Running.IsZero() || !policy.On {
@@ -192,6 +190,19 @@ func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[str
 	}
 	c, ok := list[a.session]
 	return c, ok
+}
+
+// doneSessionsKnown: what runs on machine is known, so that a closed task's worktree there may go. With the fleet in
+// this process its node's list is current, past the reconnect wait: a computer is reachable before it has sent one.
+// Otherwise doneTaskAgentRow read the list this pass. A list not known is never an empty one.
+func (s *Service) doneSessionsKnown(lists map[string]map[string]proto.Session, machine string) bool {
+	if !s.fleetOn() || machine == DeviceAll {
+		return lists[machine] != nil
+	}
+	inventory, ok := s.physicalDevices().(interface {
+		SessionInventoryCurrent(string, time.Duration) bool
+	})
+	return ok && inventory.SessionInventoryCurrent(machine, orphanReconnectWait)
 }
 
 // retireAgent asks c's node to stop its agent and keep its terminal (session.stop with retire) and remembers a

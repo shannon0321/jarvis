@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -506,6 +507,71 @@ func TestCloseDoneTaskAgentsKeepsAWorktreeWhileTheSessionListIsUnread(t *testing
 	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
 	if removed != 1 {
 		t.Fatalf("removed %d worktrees once the list was read and had no such Agent, want 1", removed)
+	}
+}
+
+// currentFleet is fleetDevs that also say, as devices.Devices does, whether a computer's session list is current: the
+// one of its present connection, past the reconnect wait.
+type currentFleet struct {
+	*fleetDevs
+	current atomic.Bool
+	wait    atomic.Int64 // the reconnect wait it was last asked about
+}
+
+func (d *currentFleet) SessionInventoryCurrent(_ string, wait time.Duration) bool {
+	d.wait.Store(int64(wait))
+	return d.current.Load()
+}
+
+// With the fleet in process, a computer is reachable before its session list arrives, and may still show the one of its
+// last connection: a closed task's worktree stays until the list is current, whether its Agent is on it or not.
+func TestCloseDoneTaskAgentsKeepsAWorktreeUntilTheFleetsListIsCurrent(t *testing.T) {
+	old := taskCloseIdle
+	taskCloseIdle = 0
+	t.Cleanup(func() { taskCloseIdle = old })
+	const cwd = "/wt/app/persona-clean"
+	for name, listed := range map[string][]proto.Session{
+		"no list yet":    nil,
+		"the last one's": {{SessionID: "s-clean", Cwd: cwd, Agent: "claude", Status: proto.StatusOffline}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f, d := newFakeHub(), &currentFleet{fleetDevs: newFleetDevs()}
+			d.add("box", "Box")
+			d.setSessions("box", listed)
+			f.setSessions("box") // the hub knows the computer for its node calls; the list is the fleet's
+			f.devices = []Device{{ID: "box", Name: "Box", Online: true, Reachable: true}}
+			store := repositorystore.New(todoTestDB(t))
+			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return store }, Devices: d, Logf: testLogf(t)}))
+			td, err := s.createTaskTodo(ctx, "Clean merged", "notes", "conv1", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.linkTodoAgent(ctx, td.ID, "box", "s-clean", "Clean merged", cwd, "claude"); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.autoDoneTodo(ctx, td.ID, "done", time.Now().Add(-time.Hour)); err != nil || !ok {
+				t.Fatalf("auto done: %v %v", ok, err)
+			}
+			removed := 0
+			f.answerNode("worktree.status", func(string, json.RawMessage) (any, error) {
+				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: cwd, Root: "/code/app", Branch: "persona/clean", MainBranch: "main"}, nil
+			})
+			f.answerNode("worktree.remove", func(string, json.RawMessage) (any, error) {
+				removed++
+				return proto.WorktreeRemoved{Removed: true}, nil
+			})
+
+			s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
+			if removed != 0 {
+				t.Fatalf("removed %d worktrees while the computer's list was not current", removed)
+			}
+			d.current.Store(true)
+			s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
+			if removed != 1 || time.Duration(d.wait.Load()) != orphanReconnectWait {
+				t.Fatalf("removed %d worktrees once it was, after a wait of %v", removed, time.Duration(d.wait.Load()))
+			}
+		})
 	}
 }
 

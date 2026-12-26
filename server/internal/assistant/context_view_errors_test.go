@@ -332,8 +332,9 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 	}
 }
 
-// A supervisor Agent re-briefed after a compaction gets what the owner decided on the to-dos it supervises, newest
-// first and within a worker's recovery budget: not on others, and not the buttons of a turn-recovery card.
+// A supervisor Agent re-briefed after a compaction gets what the owner decided on the to-dos it supervises and on the
+// goal it sits on, newest first and within a worker's recovery budget: not on others, and not the buttons of a
+// turn-recovery card.
 func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 	ctx := t.Context()
 	database := todoTestDB(t)
@@ -372,6 +373,7 @@ func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 	decide("old", part.ID, "Use the second route.", db.DecisionThread, 30*24*time.Hour)
 	decide("button", part.ID, answerSkip, db.DecisionCard, 2*time.Hour)
 	decide("elsewhere", other.ID, "A choice on another to-do.", db.DecisionManual, time.Minute)
+	decide("goal", seat.ID, "Ship the whole goal behind a flag.", db.DecisionManual, 3*time.Hour)
 
 	recovered := func(id string) string {
 		t.Helper()
@@ -382,7 +384,8 @@ func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 		return got.Recovery
 	}
 	got := recovered("rec-1")
-	for _, want := range []string{part.ID, "tests green", "[owner decision | todo/" + part.ID + "/decision/new", "Keep this seat open after every round.", "Use the second route."} {
+	for _, want := range []string{part.ID, "tests green", "[owner decision | todo/" + part.ID + "/decision/new", "Keep this seat open after every round.", "Use the second route.",
+		"[owner decision | todo/" + seat.ID + "/decision/goal", "Ship the whole goal behind a flag."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("re-briefing lacks %q:\n%s", want, got)
 		}
@@ -391,6 +394,13 @@ func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("re-briefing has %q:\n%s", unwanted, got)
 		}
+	}
+
+	if err := s.superviseTodo(ctx, seat.ID, "box/lead-1", []string{"the goal is live"}, 15); err != nil {
+		t.Fatal(err)
+	}
+	if got := recovered("rec-seat"); !strings.Contains(got, "the goal is live") || strings.Count(got, "Ship the whole goal behind a flag.") != 1 {
+		t.Errorf("a supervised goal's decision is not there once:\n%s", got)
 	}
 
 	for i := range 40 {
