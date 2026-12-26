@@ -149,6 +149,16 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.KnowledgeRules{}
 	case "knowledge_page":
 		target = &assistantwire.KnowledgePage{}
+	case "wiring":
+		target = &assistantwire.Wiring{}
+	case "wiring_brick":
+		target = &assistantwire.WiringBrick{}
+	case "wiring_trace":
+		target = &assistantwire.WiringTrace{}
+	case "wiring_pause":
+		target = &assistantwire.WiringPauseResult{}
+	case "wiring_dry_run":
+		target = &assistantwire.WiringDryRun{}
 	case "inbox_flow":
 		target = &assistantwire.InboxFlowSnapshot{}
 	case "inbox_flow_runs":
@@ -367,6 +377,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		return wireReceive(t, c)
 	}
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	wiringWireSamples(t, add, now)
 	add("inbox_flow", "inbox_flow_snapshot", "What became of the items that arrived in the last day, each counted in one bucket.", "inbox_flow",
 		httpJSON(assistantwire.InboxFlowSnapshot{Since: now.Add(-24 * time.Hour), Received: 6, Muted: 1, Waiting: 1, Delivered: 2, Attention: 1, Unrouted: 1}),
 		map[string]any{"/received": 6, "/muted": 1, "/unrouted": 1}, "server/internal/assistantwire/inbox_consumers.go")

@@ -548,3 +548,6 @@ func marshal(v any) string {
 	}
 	return string(b)
 }
+
+// CardLive says the card of a candidate that waits can still be answered: this manager raised it and it is open.
+func (d *Domain) CardLive(card string) bool { return card != "" && d.held(card) }

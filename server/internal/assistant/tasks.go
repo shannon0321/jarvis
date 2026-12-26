@@ -378,7 +378,7 @@ func (s *Service) hookPlan(ctx context.Context, machine string, p *TaskPlan) err
 		texts[i] = hookengine.TaskText{Title: t.Title, Prompt: t.Prompt}
 	}
 	info := hookwire.SessionContext{MachineID: machine, SessionID: p.Conversation, Role: "assistant"}
-	texts, err := s.lifecycleHooks.Plan(ctx, info, p, texts)
+	texts, err := s.hooks(ctx).Plan(ctx, info, p, texts)
 	for i, text := range texts {
 		p.Tasks[i].Title, p.Tasks[i].Prompt = text.Title, text.Prompt
 	}

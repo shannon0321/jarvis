@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
@@ -15,8 +18,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -135,11 +140,12 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 func (s *Service) wireLifecycleHooks(ext hookengine.ExtensionSource) {
 	d := hookengine.Dependencies{Home: identity.HomeDir(), Logf: s.logf,
 		Commands: eval.Process{Path: eval.HookPath(os.Getenv("PATH")), Dir: s.hookDir}, HTTP: eval.Webhook{}, Extensions: ext,
-		Store: s.hookRules, Tripped: s.hookRules.Trip}
+		Store: s.hookRules, Tripped: s.hookRules.Trip, Observe: s.traceHook}
 	if ext != nil {
-		d.Rules = ext.HookRules
+		d.Rules = s.heldRules(ext.HookRules)
 	}
 	s.lifecycleHooks = hookengine.New(d)
+	s.hookPauses(context.Background()) // the brake is known before the Inbox's first round
 }
 
 // hookDir is where a hook command of the manager's runs: the conversation's folder when the conversation is on the
@@ -165,9 +171,12 @@ func (s *Service) newHookRules() *bricks.Hooks {
 
 // hookRelay answers a node's hook calls: the rules of its events as its build runs them, and extension hooks.
 func (s *Service) hookRelay(ctx context.Context, machine string) hookengine.Relay {
-	ext, _ := s.ext.(hookengine.ExtensionSource)
+	var ext hookengine.ExtensionSource
+	if source, ok := s.ext.(hookengine.ExtensionSource); ok {
+		ext = computerHooks{s, source} // the owner's pauses hold on every computer
+	}
 	nodes, ok := s.physicalDevices().(nodeAnnouncer)
-	return hookengine.Relay{Extensions: ext, Store: s.hookRules, Modern: ok && nodes.NodeAnnounced(machine, nodeproto.HooksV2),
+	return hookengine.Relay{Extensions: ext, Store: relayedRules{ctx, s}, Modern: ok && nodes.NodeAnnounced(machine, nodeproto.HooksV2),
 		Owned: func() func(string) bool { return s.ownedToolNames(ctx) }}
 }
 
@@ -213,7 +222,7 @@ func (s *Service) judgedCall(ctx context.Context, registry toolreg.Registry, met
 		info.Harness, info.Cwd = row.Agent, row.Cwd
 	}
 	call := hookengine.ToolCall{Session: info, Name: compat.Tool(name), Args: args}
-	if !s.lifecycleHooks.Judges(call) {
+	if !s.hooks(ctx).Judges(call) {
 		return call, false
 	}
 	if _, ok := registry.Resolve(meta.Session, name); !ok {
@@ -239,6 +248,170 @@ func (s *Service) askHook(meta toolreg.ModelSession, name string) hookengine.Ask
 		}
 		return nil
 	}
+}
+
+// pauseBook is what hookPauses read last, and the stored rules' revision it read them at.
+type pauseBook struct {
+	mu       sync.Mutex
+	read     bool
+	revision uint64
+	all      bool
+	rules    map[string]bool // never changed once read
+	braked   atomic.Bool     // all, for the Inbox's gate, which may not wait
+}
+
+// hookPauses is what the owner's pauses (Settings › Wiring) hold back: every user hook, or the rules named. It is read
+// again only when the stored rules move, which every pause does. A store that cannot be read holds nothing back: a gate
+// is never silently lost.
+func (s *Service) hookPauses(ctx context.Context) (all bool, rules map[string]bool) {
+	s.pauses.mu.Lock()
+	defer s.pauses.mu.Unlock()
+	revision := s.hookRules.Revision()
+	if s.pauses.read && s.pauses.revision == revision {
+		return s.pauses.all, s.pauses.rules
+	}
+	st, ok := wiringstore.Of(s.store())
+	if !ok {
+		return false, nil
+	}
+	held, err := st.PausedHooks(ctx)
+	if err != nil {
+		s.logf("hooks: pauses: %v", err)
+		return false, nil
+	}
+	rules = map[string]bool{}
+	for _, id := range held {
+		if id == wiringstore.AllHooks {
+			all = true
+		} else {
+			rules[id] = true
+		}
+	}
+	s.pauses.read, s.pauses.revision, s.pauses.all, s.pauses.rules = true, revision, all, rules
+	s.pauses.braked.Store(all)
+	return all, rules
+}
+
+// hooks is the manager's hook engine, or while the owner's brake holds every user hook, none (a nil engine passes).
+func (s *Service) hooks(ctx context.Context) *hookengine.Engine {
+	if all, _ := s.hookPauses(ctx); all {
+		return nil
+	}
+	return s.lifecycleHooks
+}
+
+// heldRules drops the extension rules the owner paused, for the manager's hooks and for a computer's alike; nothing is
+// read when there are none.
+func (s *Service) heldRules(rules func(context.Context, hookwire.Invocation) []hookwire.RuleConfig) func(context.Context, hookwire.Invocation) []hookwire.RuleConfig {
+	return func(ctx context.Context, in hookwire.Invocation) []hookwire.RuleConfig {
+		out := rules(ctx, in)
+		if len(out) == 0 {
+			return out
+		}
+		all, paused := s.hookPauses(ctx)
+		if all {
+			return nil
+		}
+		return slices.DeleteFunc(out, func(r hookwire.RuleConfig) bool { return paused[r.ID] })
+	}
+}
+
+// relayedRules are the stored rules a computer is sent: none while the owner's brake holds every user hook (the store
+// leaves a rule the owner paused out by itself).
+type relayedRules struct {
+	ctx context.Context
+	s   *Service
+}
+
+func (r relayedRules) Revision() uint64 { return r.s.hookRules.Revision() }
+
+func (r relayedRules) Rules() ([]eval.Stored, error) {
+	if all, _ := r.s.hookPauses(r.ctx); all {
+		return nil, nil
+	}
+	return r.s.hookRules.Rules()
+}
+
+// computerHooks are the extensions' hooks as a computer's node is given them: without the paused ones, a call of a
+// paused one passing, and each one run recorded.
+type computerHooks struct {
+	s   *Service
+	ext hookengine.ExtensionSource
+}
+
+func (c computerHooks) HookRules(ctx context.Context, in hookwire.Invocation) []hookwire.RuleConfig {
+	return c.s.heldRules(c.ext.HookRules)(ctx, in)
+}
+
+func (c computerHooks) CallExtension(ctx context.Context, rule hookwire.HandlerConfig, in hookwire.Invocation) ([]byte, error) {
+	id := rule.ExtensionID + "/" + rule.ContributionID
+	if all, paused := c.s.hookPauses(ctx); all || paused[id] {
+		return []byte("{}"), nil // passes: the node may hold a list from before the pause
+	}
+	started := time.Now()
+	out, err := c.ext.CallExtension(ctx, rule, in)
+	c.s.traceComputerHook(in, id, out, err, time.Since(started))
+	return out, err
+}
+
+// traceHook records what the manager's own hooks decided about an invocation; one they only passed is not recorded.
+func (s *Service) traceHook(in hookwire.Invocation, r eval.Result, err error) {
+	outcome := hookOutcome(r.Action)
+	switch {
+	case err != nil: // the rules could not be put to it: the caller refuses it
+		outcome = assistantwire.WiringOutcomeFailed
+	case r.Action == "" || r.Action == hookwire.Pass:
+		return
+	}
+	s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainHook, Event: string(in.Event),
+		Plane: string(hookwire.Manager), Stage: "decision", RuleID: r.RuleID, Session: in.Session.SessionID, Outcome: outcome})
+}
+
+// traceComputerHook records an extension's handler the manager ran for a computer.
+func (s *Service) traceComputerHook(in hookwire.Invocation, rule string, out []byte, err error, took time.Duration) {
+	outcome := assistantwire.WiringOutcomeFailed
+	var d hookwire.Decision
+	if err == nil && (len(out) == 0 || json.Unmarshal(out, &d) == nil) {
+		outcome = hookOutcome(d.Action)
+	}
+	s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainHook, Event: string(in.Event),
+		Plane: string(hookwire.Node), Stage: "run", RuleID: rule, Session: in.Session.SessionID, InvocationID: in.InvocationID,
+		Outcome: outcome, DurationMS: took.Milliseconds()})
+}
+
+// hookOutcome is a hook's action as the trace names it.
+func hookOutcome(action hookwire.Action) string {
+	switch action {
+	case hookwire.Deny:
+		return assistantwire.WiringOutcomeDenied
+	case hookwire.AskOwner, hookwire.AskSupervisor:
+		return assistantwire.WiringOutcomeAsked
+	case hookwire.Suppress:
+		return assistantwire.WiringOutcomeSuppressed
+	case hookwire.TransformPayload, hookwire.InjectContext:
+		return assistantwire.WiringOutcomeTransformed
+	}
+	return assistantwire.WiringOutcomePassed
+}
+
+// wiringRules are the hook rules the manager can read: the extensions' for every event, and its own files'.
+type wiringRules struct{ s *Service }
+
+func (w wiringRules) Rules(ctx context.Context) ([]wiring.Rule, error) {
+	var out []wiring.Rule
+	if ext, ok := w.s.ext.(hookengine.ExtensionSource); ok {
+		for _, event := range wiring.HookEvents {
+			for _, r := range ext.HookRules(ctx, hookwire.Invocation{Event: event, Plane: event.Plane()}) {
+				out = append(out, wiring.Rule{Config: r, From: wiring.FromExtension, Origin: "extension:" + r.Handler.ExtensionID})
+			}
+		}
+	}
+	files, err := wiring.FileRules(filepath.Join(identity.HomeDir(), "hooks"))
+	out = append(out, files...)
+	for i := range out {
+		out[i].Tripped = w.s.lifecycleHooks.Paused(out[i].Config)
+	}
+	return out, err
 }
 
 // AskCard is askHub for the extensions in this process: a card of theirs (a mail send, Cua's apps, persona_settings),

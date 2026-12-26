@@ -1,55 +1,40 @@
 // Settings: appearance and language, this browser, "Notifications" (this browser's), "Models" (settings/models: who works
-// with which model and what can be used), the other devices, the owner's rules and the external assistants. Everything else
-// is changed by telling the main conversation.
+// with which model and what can be used), the other devices, the owner's rules, what is wired up (settings/wiring) and the
+// external assistants. Everything else is changed by telling the main conversation. Each category but General loads its
+// own code when it is opened.
 import { BASE, stripBase } from "../lib/base";
 import { pushInner } from "../lib/entry";
 import { useScrollMemory } from "../lib/scroll-memory";
 import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, errorText } from "../lib/api";
-import { revokeDeviceToken, SCOPED_DEVICE_MINT, splitDevices } from "../lib/devices";
-import { ago } from "../lib/format";
+import { lazyPage } from "../lib/lazy-page";
 import { install, useInstall, type InstallState } from "../lib/pwa";
 import { useStore } from "../lib/store";
-import { Button, cx, EASE, Loading, toast } from "../ui/atoms";
+import { Button, cx, EASE, Loading } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
 import { SegmentedTrack } from "../ui/Segmented";
 import { setTheme, useTheme, type Theme } from "./theme";
-import { Group, Row, Pill, RowConfirm } from "./settings/SettingsParts";
+import { Group, Row, Pill } from "./settings/SettingsParts";
 import { LanguageRow } from "./settings/LanguageRow";
 import { DeviceOnlyRow } from "./settings/DeviceOnlyRow";
 import { useDisconnect } from "./DisconnectBrowser";
-import { ModelsPage } from "./settings/models/ModelsPage";
-import { NotificationSettings } from "./settings/NotificationSettings";
 import { DesktopSettings } from "./settings/DesktopSettings";
-import { ConnectDevice } from "./settings/ConnectDevice";
-import { ScopedDeviceToken } from "./settings/ScopedDeviceToken";
 import { otherManager, pinManagerAt, useChosenManager } from "../lib/manager-choice";
-import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_GROUPS, TAB_INFO } from "./settings/nav";
+import { ASSISTANT_TABS, redirectLegacySettings, settingsAt, TAB_GROUPS, TAB_INFO, WIRING_FEATURE } from "./settings/nav";
 import { settingsHref, type Tab } from "../lib/settings-href";
 import { SHEET_QUERY, useMedia } from "../ui/overlay";
 import { usePageTurn } from "../ui/page-turn";
 import { PageBar, PageHead } from "../ui/PageHead";
 import { t } from "../i18n";
 
-// ── types ───────────────────────────
-
-interface DeviceToken {
-  id: string;
-  name: string;
-  kind: string;
-  role: string;
-  scopes?: string[];
-  created_at?: string;
-  last_seen?: string;
-  /** Set once revoked: the hub keeps listing it (lib/devices.ts). */
-  revoked_at?: string;
-}
-
 /** What the current assistant's pages ask of its manager besides their merged lists and configuration editors (which
  *  name it themselves): model providers and external connections. */
 const ASSISTANT_PREFIXES = ["/launchers", "/a2a"];
 const Connections = lazy(() => import("./settings/Connections").then((m) => ({ default: m.Connections })));
 const KnowledgeRules = lazy(() => import("./settings/KnowledgeRules").then((m) => ({ default: m.KnowledgeRules })));
+const ModelsPage = lazyPage(() => import("./settings/models/ModelsPage").then((m) => m.ModelsPage));
+const NotificationSettings = lazyPage(() => import("./settings/NotificationSettings").then((m) => m.NotificationSettings));
+const Devices = lazyPage(() => import("./settings/Devices").then((m) => m.Devices));
+const WiringPage = lazyPage(() => import("./settings/wiring/WiringPage").then((m) => m.WiringPage));
 
 // ── page ────────────────────────────────────────────────
 
@@ -99,15 +84,29 @@ export function Settings() {
   }, [tab, sub, phone]);
   useEffect(() => {
     if (!at.section || listed) return;
-    const section = document.getElementById(`settings-${at.section}`);
-    if (!section) return;
-    section.scrollIntoView?.({ block: "start" });
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => section.scrollIntoView?.({ block: "start" }));
-    observer.observe(section);
-    if (scroller.current) observer.observe(scroller.current);
-    const timer = setTimeout(() => observer.disconnect(), 500);
-    return () => { clearTimeout(timer); observer.disconnect(); };
+    const id = `settings-${at.section}`;
+    let resize: ResizeObserver | undefined, watch: MutationObserver | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+    const land = (section: HTMLElement) => {
+      section.scrollIntoView?.({ block: "start" });
+      if (typeof ResizeObserver === "undefined") return;
+      resize = new ResizeObserver(() => section.scrollIntoView?.({ block: "start" }));
+      resize.observe(section);
+      if (scroller.current) resize.observe(scroller.current);
+      timer = setTimeout(() => resize?.disconnect(), 500);
+    };
+    const section = document.getElementById(id);
+    if (section) land(section);
+    else if (scroller.current && typeof MutationObserver !== "undefined") {
+      // its page's code is still on the way: land once the section is there
+      watch = new MutationObserver(() => {
+        const there = document.getElementById(id);
+        if (!there) return;
+        watch?.disconnect();
+        land(there);
+      });
+      watch.observe(scroller.current, { childList: true, subtree: true });
+    }
+    return () => { watch?.disconnect(); resize?.disconnect(); clearTimeout(timer); };
   }, [tab, at.section, listed]);
   const contentId = useId();
   const pick = (k: Tab, id: string | null = null) => {
@@ -138,11 +137,12 @@ export function Settings() {
           ) : (
             <div key={ASSISTANT_TABS.has(tab) ? `${tab}@${picked ?? ""}` : tab} className="mx-auto max-w-[760px] px-5 py-6 sm:px-8" style={phone ? undefined : { animation: `fade-up 320ms ${EASE} both` }}>
               {tab === "general" && <General onOpenRules={() => drill("rules")} />}
-              {tab === "notifications" && <NotificationSettings />}
-              {tab === "models" && <ModelsPage purpose={sub} onPurpose={(id) => pick("models", id)} />}
+              {tab === "notifications" && <Suspense fallback={<Loading />}><NotificationSettings /></Suspense>}
+              {tab === "models" && <Suspense fallback={<Loading />}><ModelsPage purpose={sub} onPurpose={(id) => pick("models", id)} /></Suspense>}
               {tab === "connections" && <Suspense fallback={<Loading />}><Connections focus={sub} /></Suspense>}
-              {tab === "devices" && <Devices />}
+              {tab === "devices" && <Suspense fallback={<Loading />}><Devices /></Suspense>}
               {tab === "rules" && <Suspense fallback={<Loading />}><KnowledgeRules /></Suspense>}
+              {tab === "wiring" && <Suspense fallback={<Loading />}><WiringPage onOpenTab={drill} /></Suspense>}
             </div>
           )}
         </div>
@@ -151,12 +151,19 @@ export function Settings() {
   );
 }
 
+/** The categories this server has: Capabilities only where it serves them. */
+function useTabGroups() {
+  const wired = useStore((s) => s.features.includes(WIRING_FEATURE));
+  return wired ? TAB_GROUPS : TAB_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((k) => k !== "wiring") }));
+}
+
 /** The desktop category list. */
 function SettingsNav({ tab, onPick, contentId }: { tab: Tab; onPick: (k: Tab) => void; contentId: string }) {
+  const groups = useTabGroups();
   return (
     <aside className="relative z-10 flex w-46 shrink-0 flex-col bg-inset">
       <nav aria-label={t("settings.categories")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-        {TAB_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label} role="group" aria-label={group.label} className="pt-3 first:pt-1">
             <p aria-hidden="true" className="px-2.5 pb-1 text-label text-ink-3">{group.label}</p>
             {group.tabs.map((k) => <NavRow key={k} k={k} selected={tab === k} contentId={contentId} onPick={onPick} />)}
@@ -188,9 +195,10 @@ function NavRow({ k, selected, contentId, onPick }: { k: Tab; selected: boolean;
 
 /** The phone's first page of Settings: the categories in a grouped card, each opening its page (as on iOS). */
 function SettingsList({ onPick }: { onPick: (k: Tab) => void }) {
+  const groups = useTabGroups();
   return (
     <nav aria-label={t("settings.categories")}>
-      {TAB_GROUPS.map((group) => (
+      {groups.map((group) => (
         <Group key={group.label} title={group.label} anchor="nav">
           {group.tabs.map((k) => (
             <Row key={k} icon={TAB_INFO[k].icon} label={TAB_INFO[k].label} hint={TAB_INFO[k].hint} onClick={() => onPick(k)} />
@@ -289,117 +297,5 @@ function InstallRow() {
         </Button>
       )}
     </Row>
-  );
-}
-
-// ── Models ──────────────────────────────────────────────
-
-function deviceScopeLabel(scope: string) {
-  const [kind, id] = scope.split(":");
-  if (kind === "a2a.lease") return t("settings-scoped-device.scope_a2a_lease") + " · " + id;
-  if (kind === "a2a.callback") return id ? t("settings-scoped-device.scope_a2a_callback_peer") + " · " + id : t("settings-scoped-device.scope_a2a_callback");
-  return scope;
-}
-
-function Devices() {
-  const canMint = useStore((s) => s.features.includes(SCOPED_DEVICE_MINT));
-  const [data, setData] = useState<{ tokens: DeviceToken[]; current?: string } | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(false);
-  const load = () => {
-    setLoading(true);
-    return api<{ tokens: DeviceToken[]; current?: string }>("/auth/tokens")
-      .then((r) => (setData({ tokens: r.tokens ?? [], current: r.current }), setError("")))
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setLoading(false));
-  };
-  useEffect(() => void load(), []);
-
-  const revoke = async (id: string) => {
-    try {
-      await revokeDeviceToken(id);
-      toast(t("settings.revoked_toast"), "ok");
-      setConfirm(null);
-      void load();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-  const kind: Record<string, string> = { phone: t("settings.kind_phone"), watch: t("settings.kind_watch"), other: t("settings.kind_cli"), web: t("settings.kind_web") };
-  const roles: Record<string, string> = { answer: t("settings.role_answer"), scoped: t("settings.role_scoped") };
-  const { active, revoked } = splitDevices(data?.tokens ?? [], data?.current);
-  const current = active.find((device) => device.id === data?.current);
-
-  // A revoked credential is shown greyed, with when it was revoked and no "Revoke" (iOS DeviceCredentials.swift).
-  const row = (tok: DeviceToken, gone: boolean) => (
-    <div key={tok.id} className="flex items-center gap-3 px-4 py-2.5">
-      <Icon name={tok.kind === "phone" ? "phone" : tok.kind === "watch" ? "watch" : "web"} size={15} className="shrink-0 text-ink-3" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className={cx("truncate text-[13px]", gone ? "text-ink-3" : "text-ink")}>{tok.name || tok.id}</span>
-          {tok.id === data?.current && <Pill tone="green">{t("settings.this_browser")}</Pill>}
-          {tok.role !== "full" && <Pill>{roles[tok.role] ?? tok.role}</Pill>}
-        </div>
-        <div className="mt-0.5 truncate text-[11.5px] text-ink-3">
-          {kind[tok.kind] ?? tok.kind}
-          {gone && tok.revoked_at ? ` · ${t("settings.revoked_ago", { time: ago(tok.revoked_at) })}` : ""}
-          {!gone && tok.last_seen ? ` · ${t("settings.used_ago", { time: ago(tok.last_seen) })}` : ""}
-          {tok.created_at ? ` · ${t("settings.added_ago", { time: ago(tok.created_at) })}` : ""}
-        </div>
-        {tok.scopes?.length ? (
-          <div className="mt-0.5 break-words text-xs text-ink-3">{tok.scopes.map(deviceScopeLabel).join(" · ")}</div>
-        ) : null}
-        {/* the bare a2a.callback reports on every external Agent's tasks: older tokens hold it */}
-        {!gone && tok.scopes?.includes("a2a.callback") && (
-          <div className="mt-0.5 break-words text-xs text-attention" data-broad-scope="a2a.callback">{t("settings-scoped-device.broad_callback")}</div>
-        )}
-      </div>
-      {!gone && tok.id !== data?.current && (
-        <RowConfirm
-          open={confirm === tok.id}
-          confirm={t("settings.confirm_revoke")}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => void revoke(tok.id)}
-          trigger={
-            <Button tone="quiet" onClick={() => setConfirm(tok.id)} className="text-red enabled:hover:text-red">
-              {t("settings.revoke")}
-            </Button>
-          }
-        />
-      )}
-    </div>
-  );
-
-  return (
-    <>
-      {!data && !error && <Loading />}
-      {error && <div className="mb-4 flex items-center gap-3">
-        <p role="alert" className="min-w-0 flex-1 text-[13px] break-words text-red">{error}</p>
-        <Button icon="retry" onClick={() => void load()} busy={loading}>{t("settings.retry")}</Button>
-      </div>}
-      {data && (
-        <Group
-          anchor="devices"
-          title={t("settings.devices_title", { count: active.length })}
-          footer={t("settings.devices_footer")}
-          right={
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-              <Button tone="quiet" icon="plus" onClick={() => setConnecting(true)} className="whitespace-nowrap">
-                {t("settings-connectdevice.add")}
-              </Button>
-            </div>
-          }
-        >
-          {active.length === 0 && <p className="px-4 py-3 text-[12.5px] text-ink-3">{t("settings.no_devices")}</p>}
-          {active.map((tok) => row(tok, false))}
-        </Group>
-      )}
-      {canMint && (data?.current === "" || current?.role === "full" && current.kind === "web") &&
-        <ScopedDeviceToken onCreated={() => void load()} />}
-      {data && revoked.length > 0 && <Group title={t("settings.revoked_title", { count: revoked.length })}>{revoked.map((tok) => row(tok, true))}</Group>}
-      <ConnectDevice open={connecting} onClose={() => setConnecting(false)} onPaired={() => void load()} />
-    </>
   );
 }

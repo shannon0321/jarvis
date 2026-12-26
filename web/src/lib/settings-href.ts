@@ -1,6 +1,5 @@
-// Settings URLs can be built without loading the category list.
-export const TABS = ["general", "notifications", "models", "devices", "rules", "connections"] as const;
-export type Tab = (typeof TABS)[number];
+// Settings URLs can be built without loading the category list (settings/nav.ts).
+export type Tab = "general" | "notifications" | "models" | "devices" | "rules" | "wiring" | "connections";
 export type SettingsSection = "providers" | "model-config";
 
 // The tab whose page opens one of its items, and the query parameter that names it.

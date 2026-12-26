@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -37,6 +38,27 @@ func (s *Service) fleetMachines() []fleetMachine {
 	var out []fleetMachine
 	for _, d := range s.devs.List() {
 		out = append(out, fleetMachine{ID: d.ID, Name: d.Name, Home: d.Home, HomeReal: d.HomeReal, DataDir: d.DataDir, manager: s.id})
+	}
+	return out
+}
+
+// wiringFleet is the computers as Settings › Wiring has them: when each away one was last seen, from what the manager
+// keeps; no node is asked.
+type wiringFleet struct{ s *Service }
+
+func (f wiringFleet) Computers(context.Context) []wiring.Computer {
+	if f.s.devs == nil {
+		return nil
+	}
+	var out []wiring.Computer
+	for _, d := range f.s.devs.List() {
+		c := wiring.Computer{ID: d.ID, Name: d.Name, Online: d.Online}
+		if !d.Online {
+			if m, _, _ := f.s.devs.MachineResources(d.ID); m != nil {
+				c.LastSeen = m.LastSeen
+			}
+		}
+		out = append(out, c)
 	}
 	return out
 }

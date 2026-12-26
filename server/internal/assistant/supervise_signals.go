@@ -591,7 +591,7 @@ func (s *Service) superviseTimings() superviseTimings {
 // goes out when it is due.
 func (s *Service) signal(g superviseSignal) {
 	info := hookwire.SessionContext{MachineID: g.Machine, SessionID: g.Session, TodoID: g.Todo}
-	updated, result := s.lifecycleHooks.Signal(context.Background(), info, g.Kind, g.Detail, g.Evidence)
+	updated, result := s.hooks(context.Background()).Signal(context.Background(), info, g.Kind, g.Detail, g.Evidence)
 	if result.Action == hookwire.Suppress {
 		return
 	}

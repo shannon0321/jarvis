@@ -9,7 +9,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxconsumers"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/channel"
+	"github.com/shannon0321/jarvis/server/internal/connector"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
+	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -18,7 +24,7 @@ import (
 
 func (s *Service) inboxRoutes() {
 	// A change of the stored rules applies to the next item, not at the consumers' next look.
-	s.hookRules.OnChange(func() { s.lifecycleHooks.Refresh() })
+	s.hookRules.OnChange(inboxRules{s}.Refresh)
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
 	s.consumers.RegisterRoutes(s.handle)
@@ -26,19 +32,26 @@ func (s *Service) inboxRoutes() {
 
 // newInboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers).
 func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
-	return inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](s), Book: inboxReader{s},
+	return inboxconsumers.New(inboxconsumers.Dependencies{Store: s.tracedDeliveries(storeOf[inboxconsumers.Store](s)), Book: inboxReader{s},
 		Agents: inboxAgents{s}, Rules: inboxRules{s}, Clock: inboxClock{}, Logf: s.logf})
 }
 
 // inboxRules are the manager's lifecycle hooks, the one evaluator, as the Inbox's consumers read them. The hooks are
-// wired after the consumers and again with the extensions, so each call reads them as they are.
+// wired after the consumers and again with the extensions, so each call reads them as they are. While the owner's brake
+// holds every hook the gate passes everything: it asks the flag the pauses keep, reading nothing under the Inbox's lock.
 type inboxRules struct{ s *Service }
 
 func (a inboxRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
+	if a.s.pauses.braked.Load() {
+		return hookwire.Decision{Action: hookwire.Pass}, ""
+	}
 	return a.s.lifecycleHooks.InboxGate(in)
 }
 
-func (a inboxRules) Refresh() { a.s.lifecycleHooks.Refresh() }
+func (a inboxRules) Refresh() {
+	a.s.hookPauses(context.Background())
+	a.s.lifecycleHooks.Refresh()
+}
 
 // inboxReader reads the Inbox, which is built after its consumers.
 type inboxReader struct{ s *Service }
@@ -84,12 +97,59 @@ func (s *Service) inboxView() *inboxview.Domain {
 func (s *Service) newInboxIngestDomain() *inboxingest.Domain {
 	a := inboxIngestAdapter{s: s}
 	return inboxingest.New(inboxingest.Dependencies{
-		Store:     storeOf[inboxingest.Store](s),
+		Store:     s.tracedReceipts(storeOf[inboxingest.Store](s)),
 		Book:      s.inbox,
 		Deliverer: a,
 		Language:  func(ctx context.Context) string { return answerLanguage(s.hello(ctx).Locale) },
 		Logf:      s.logf,
 	})
+}
+
+// tracedReceipts and tracedDeliveries record each delivery's outcome in the wiring's record as it is settled, by a
+// push's own hand-off and by the consumers' runner alike.
+func (s *Service) tracedReceipts(store func() inboxingest.Store) func() inboxingest.Store {
+	return func() inboxingest.Store {
+		if st := store(); st != nil {
+			return receiptStore{st, s}
+		}
+		return nil
+	}
+}
+
+func (s *Service) tracedDeliveries(store func() inboxconsumers.Store) func() inboxconsumers.Store {
+	return func() inboxconsumers.Store {
+		if st := store(); st != nil {
+			return deliveryStore{st, s}
+		}
+		return nil
+	}
+}
+
+type receiptStore struct {
+	inboxingest.Store
+	s *Service
+}
+
+func (r receiptStore) SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error {
+	return r.s.traceDelivery(row, r.Store.SettleInboxDelivery(ctx, row))
+}
+
+type deliveryStore struct {
+	inboxconsumers.Store
+	s *Service
+}
+
+func (d deliveryStore) SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error {
+	return d.s.traceDelivery(row, d.Store.SettleInboxDelivery(ctx, row))
+}
+
+// traceDelivery records a delivery that was settled; one that waits to go again has no outcome yet.
+func (s *Service) traceDelivery(row db.InboxDelivery, err error) error {
+	if err == nil && row.State != assistantwire.InboxDeliveryPending {
+		s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainInbox, Event: "InboxDelivery",
+			Plane: string(hookwire.Manager), Stage: "deliver", RuleID: row.RuleID, ReceiptID: row.RunID, Outcome: row.State})
+	}
+	return err
 }
 
 type inboxIngestAdapter struct{ s *Service }
@@ -142,4 +202,117 @@ func (a inboxIngestAdapter) DeliverMain(ctx context.Context, msg inboxingest.Mai
 		return inboxingest.MainTarget{}, "", err
 	}
 	return inboxingest.MainTarget{MachineID: machine, SessionID: cfg.Main}, "", nil
+}
+
+// wiringInbox is the Inbox as Settings › Wiring reads it: its flow, its ledger's rules, and the ways into it.
+type wiringInbox struct{ s *Service }
+
+func (w wiringInbox) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, error) {
+	return w.s.consumers.Flow(ctx)
+}
+
+func (w wiringInbox) Facts(ctx context.Context, since time.Time) (wiringstore.InboxFacts, error) {
+	st, ok := wiringstore.Of(w.s.store())
+	if !ok {
+		return wiringstore.InboxFacts{}, errors.New("no database on this manager")
+	}
+	return st.InboxWiring(ctx, since)
+}
+
+func (w wiringInbox) Runs(ctx context.Context, ruleID string, limit int) ([]assistantwire.InboxDeliverySummary, error) {
+	runs, err := w.s.consumers.Runs(ctx, ruleID, limit)
+	return runs.Runs, err
+}
+
+// Channels are the chat plugins that talk with the assistant, the connectors the Inbox can pull from and the sources
+// that pushed in the last seven days, from what the manager holds: no program or account is asked.
+func (w wiringInbox) Channels(ctx context.Context) ([]wiring.Channel, error) {
+	var out []wiring.Channel
+	views, err := w.s.channelsNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range views {
+		if !v.Installed || v.Source != channel.SourcePlugin || v.Kind != channel.KindIM && v.Kind != channel.KindMention {
+			continue
+		}
+		c := wiring.Channel{Class: wiring.ChatPlugins, ID: v.ID, Title: v.Name, Coverage: "observed", State: "enabled",
+			DirectMain: w.directMain(ctx, v), Toggle: &assistantwire.WiringToggle{Extension: v.Plugin, Point: "channel", ID: v.ID}}
+		switch v.State {
+		case channel.StateNotConnected:
+			c.State = "unauthenticated"
+		case channel.StateDisabled:
+			c.State = "disabled"
+		case channel.StateError:
+			c.State = "read_error"
+		}
+		if !v.LastEventAt.IsZero() {
+			at := v.LastEventAt.UTC()
+			c.LastEventAt = &at
+		}
+		out = append(out, c)
+	}
+	if ext, ok := w.s.ext.(interface {
+		WiringSources(context.Context) ([]extmgr.WiringSource, bool)
+	}); ok {
+		sources, _ := ext.WiringSources(ctx)
+		for _, src := range sources {
+			if src.Kind == extmgr.WiringConnector && src.Pulls {
+				out = append(out, wiringConnectorChannel(src))
+			}
+		}
+	}
+	pushes, err := w.s.inbox.PushSources(ctx, time.Now().Add(-7*24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pushes {
+		at := p.LastAt.UTC()
+		// The push route is open; whether the sender is well nothing here can tell, and its name is what it says.
+		out = append(out, wiring.Channel{Class: wiring.HTTPPush, ID: p.Name, Title: p.Name, State: "enabled",
+			Source: assistantwire.InboxPushSource + p.Name, Coverage: "unobserved", TrustSelfReported: true, Received: p.Received,
+			LastEventAt: &at})
+	}
+	return out, nil
+}
+
+// directMain: the channel talks with the main conversation: the owner's choice of target, else a chat's default.
+func (w wiringInbox) directMain(ctx context.Context, v channel.View) bool {
+	c := &w.s.chans
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	w.s.loadChannelsLocked(ctx)
+	target := w.s.channelPrefLocked(v.ID).Target
+	if target == nil {
+		return v.Kind == channel.KindIM
+	}
+	return target.Kind == channel.TargetMain
+}
+
+// wiringConnectorChannel is a connector's way into the Inbox, by its last read: enabled but never read is unobserved.
+func wiringConnectorChannel(src extmgr.WiringSource) wiring.Channel {
+	c := wiring.Channel{Class: wiring.Connectors, ID: src.ID, Title: src.Name, Source: src.ID, Coverage: "observed",
+		State: "enabled"}
+	switch {
+	case !src.Enabled, !src.Inbox, src.State == connector.StateDisabled, src.State == connector.StateNotConfigured:
+		c.State = "disabled"
+	case src.State == connector.StateNotSignedIn, src.State == connector.StateNoPermission:
+		c.State = "unauthenticated"
+	case src.State == connector.StateError, src.State == connector.StateRateLimited:
+		c.State = "read_error"
+	case src.State != connector.StateOK || src.LastSync.IsZero():
+		c.State, c.Coverage = "unobserved", "unobserved"
+	}
+	if !src.LastSync.IsZero() {
+		at := src.LastSync.UTC()
+		c.LastObservedAt = &at
+	}
+	if !src.LastEvent.IsZero() {
+		at := src.LastEvent.UTC()
+		c.LastEventAt = &at
+	}
+	if src.Extension != "" {
+		c.Toggle = &assistantwire.WiringToggle{Extension: src.Extension, Point: src.Point, ID: src.ID}
+	}
+	return c
 }

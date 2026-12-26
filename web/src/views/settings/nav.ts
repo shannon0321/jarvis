@@ -4,7 +4,7 @@
 // Settings root.
 import { t } from "../../i18n";
 import type { IconName } from "../../ui/icons";
-import { SUB, TABS, type SettingsSection, type Tab } from "../../lib/settings-href";
+import { SUB, type SettingsSection, type Tab } from "../../lib/settings-href";
 
 // Links from before the categories were combined keep their extra provider parameters. A fragment is the legacy
 // category's destination within its new page, so a shared link still lands on the same section.
@@ -19,18 +19,25 @@ export const TAB_INFO: Record<Tab, { label: string; icon: IconName; hint: string
   models: { label: t("settings-nav.tab_models"), icon: "layers", hint: t("settings-nav.hint_models") },
   devices: { label: t("settings-nav.tab_devices"), icon: "key", hint: t("settings-nav.hint_devices") },
   rules: { label: t("settings-nav.tab_rules"), icon: "bookmark", hint: t("settings-nav.hint_rules") },
+  wiring: { label: t("settings-nav.tab_wiring"), icon: "sliders", hint: t("settings-nav.hint_wiring") },
   connections: { label: t("settings-nav.tab_connections"), icon: "link", hint: t("settings-nav.hint_connections") },
 };
+
+/** The hello's feature of a server that serves Capabilities (settings/wiring); one from before it has no such page. */
+export const WIRING_FEATURE = "settings_wiring_v1";
+
+/** Every category, in the order shown. */
+export const TABS = Object.keys(TAB_INFO) as Tab[];
 
 /** The categories in the two groups that the wide list and the phone's first page show them in. */
 export const TAB_GROUPS: { label: string; tabs: Tab[] }[] = [
   { label: t("settings-nav.group_basic"), tabs: ["general", "notifications", "models", "devices"] },
-  { label: t("settings-nav.group_yours"), tabs: ["rules", "connections"] },
+  { label: t("settings-nav.group_yours"), tabs: ["rules", "wiring", "connections"] },
 ];
 
 /** The current assistant's pages: they read and write that assistant only (its model providers and configuration), and
  *  an item opened in one goes back to its list when the pick changes. */
-export const ASSISTANT_TABS: ReadonlySet<Tab> = new Set<Tab>(["models", "connections"]);
+export const ASSISTANT_TABS: ReadonlySet<Tab> = new Set<Tab>(["models", "wiring", "connections"]);
 
 /** The category and item a URL's query names; `tab` is null when it names none (the phone's list). */
 export function settingsAt(search: string, hash = ""): { tab: Tab | null; sub: string | null; section: SettingsSection | null } {

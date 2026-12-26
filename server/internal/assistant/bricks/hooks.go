@@ -92,6 +92,9 @@ func (h *Hooks) moved() {
 // is set before the hooks are used.
 func (h *Hooks) OnChange(f func()) { h.changed = f }
 
+// Moved is for a change to the stored rules made another way (Settings' pause): they are read again.
+func (h *Hooks) Moved() { h.moved() }
+
 // Rules are the stored rules in force: approved, and not paused by the owner. One the breaker paused stays, marked, so a
 // closed gate keeps refusing.
 func (h *Hooks) Rules() ([]eval.Stored, error) {
@@ -621,6 +624,9 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 	}
 	return out.Text, nil
 }
+
+// CardLive says the card of a candidate that waits can still be answered: this manager raised it and it is open.
+func (h *Hooks) CardLive(card string) bool { return card != "" && h.held(card) }
 
 func (h *Hooks) hold(card string) {
 	h.mu.Lock()

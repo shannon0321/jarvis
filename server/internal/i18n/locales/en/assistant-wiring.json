@@ -1,0 +1,5 @@
+{
+  "err_not_found": "That entry is no longer there.",
+  "err_not_pausable": "That one can't be paused from here.",
+  "err_unavailable": "Settings can't be read right now. Try again in a moment."
+}

@@ -412,3 +412,20 @@ func TestConfirm(t *testing.T) {
 		t.Fatalf("card: %+v", ix)
 	}
 }
+
+// A card can be answered only while this manager holds it: Settings › Wiring shows a candidate as waiting then, and as a
+// changed definition once it cannot.
+func TestCardLive(t *testing.T) {
+	r := newRig(t)
+	if r.d.CardLive("") || r.d.CardLive("ix_none") {
+		t.Fatal("an unknown card is live")
+	}
+	r.d.hold("ix_1")
+	if !r.d.CardLive("ix_1") {
+		t.Fatal("a held card is not live")
+	}
+	r.d.release("ix_1")
+	if r.d.CardLive("ix_1") {
+		t.Fatal("a released card is live")
+	}
+}

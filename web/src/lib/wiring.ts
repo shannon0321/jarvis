@@ -1,0 +1,35 @@
+// Settings › Wiring's requests (server/internal/assistant/wiring). `/assistant/…` goes to the current assistant by
+// itself; a channel's switch and the Inbox's retry name it.
+import { api } from "./api";
+import { chosenManager, itemHeaders, otherManager } from "./manager-choice";
+import type { Wiring, WiringBrick, WiringDryRun, WiringDryRunRequest, WiringPauseRequest, WiringPauseResult, WiringToggle, WiringTrace } from "./types";
+
+const enc = encodeURIComponent;
+const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+};
+
+export const readWiring = (params: Record<string, string | number | undefined>, signal?: AbortSignal) =>
+  api<Wiring>(`/assistant/wiring${query(params)}`, { signal });
+
+export const readWiringBrick = (id: string, params: { kind?: string; include_lazy?: "1"; page?: number }, signal?: AbortSignal) =>
+  api<WiringBrick>(`/assistant/wiring/bricks/${enc(id)}${query(params)}`, { signal });
+
+export const readWiringTrace = (params: Record<string, string | undefined>, signal?: AbortSignal) =>
+  api<WiringTrace>(`/assistant/wiring/trace${query(params)}`, { signal });
+
+export const pauseWiring = (req: WiringPauseRequest) => api<WiringPauseResult>("/assistant/wiring/pause", { method: "POST", json: req });
+
+export const dryRunWiring = (req: WiringDryRunRequest) => api<WiringDryRun>("/assistant/wiring/dry-run", { method: "POST", json: req });
+
+const assistant = () => itemHeaders(otherManager(chosenManager() ?? undefined));
+
+/** A channel's or connector's switch, where its extension contributes it. */
+export const setContribution = ({ extension, point, id }: WiringToggle, enabled: boolean) =>
+  api<unknown>(`/extensions/${enc(extension)}/-/contributions/${enc(point)}/${enc(id)}`, { method: "PUT", json: { enabled }, headers: assistant() });
+
+/** Sends a failed or uncertain Inbox run again, under the same run id. */
+export const retryInboxRun = (runId: string) => api<unknown>(`/inbox/runs/${enc(runId)}/retry`, { method: "POST", headers: assistant() });

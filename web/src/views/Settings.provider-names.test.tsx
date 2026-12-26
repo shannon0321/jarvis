@@ -4,7 +4,7 @@
 // without one keeps its ID. Deleting, hiding or restoring one forgets the names other pages read.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -35,6 +35,7 @@ vi.mock("../ui/atoms", async (original) => ({ ...(await original<typeof import("
 const forgotten = vi.hoisted(() => ({ n: 0 }));
 vi.mock("../lib/provider-names", async (original) => ({ ...(await original<typeof import("../lib/provider-names")>()), forgetProviderNames: () => void forgotten.n++ }));
 
+import { loadPages } from "../lib/lazy-page";
 import { Settings } from "./Settings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +53,8 @@ const show = async (name?: string) => {
   await flush();
 };
 
+// Settings' categories are chunks of their own, whose dialogs register theirs as they load: two rounds bring all.
+beforeAll(async () => { await loadPages(); await loadPages(); });
 beforeEach(() => {
   calls.length = 0;
   toasts.length = 0;

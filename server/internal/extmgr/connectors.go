@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/connector/github"
+	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -386,4 +388,105 @@ func (h *Manager) ghToken(machine string) github.TokenSource {
 		}
 		return out.Token, nil
 	}
+}
+
+// ---- where tools and inbox items come from, for Settings › Wiring ----
+
+// The kinds of a WiringSource.
+const (
+	WiringConnector = "connector"
+	WiringComputer  = "computer" // computer use (Cua)
+	WiringBrowser   = "browser"  // the browser (ego)
+	WiringNativeMCP = "native"   // an extension's own MCP server, which the assistant's Claude runs itself
+)
+
+// WiringSource is one of them, as the manager already holds it: no computer, program or account is asked.
+type WiringSource struct {
+	ID, Name, Kind string
+	// Extension contributes it ("" built in), and can switch it with the point's contribution.
+	Extension, Point string
+	State            string // a connector's state; "" when nothing says
+	Enabled          bool
+	Inbox            bool // a connector the inbox pulls from, with that switched on
+	Pulls            bool // a connector the inbox can pull from
+	LastSync         time.Time
+	LastEvent        time.Time
+	Tools            []string // every tool it offers, listed or not
+	Confirm          []string // the tools that always ask first
+	Machines         []string // the computers computer use or the browser is switched on for
+}
+
+// WiringSources are the connectors, computer use, the browser and the extensions' own MCP servers. false: the
+// extensions are not loaded yet, so there is nothing to say either way.
+func (h *Manager) WiringSources(ctx context.Context) ([]WiringSource, bool) {
+	select {
+	case <-h.started:
+	default:
+		return nil, false
+	}
+	var out []WiringSource
+	contributed := map[string]string{} // connector id → the extension that contributes it
+	var native []WiringSource
+	if h.extensions != nil && h.extensions.reg != nil {
+		for _, p := range h.extensions.reg.List() {
+			if p.Manifest == nil {
+				continue
+			}
+			for _, id := range p.Manifest.Items("connectors") {
+				contributed[id] = p.Record.ID
+			}
+			if !p.Record.Enabled || p.Problem != "" {
+				continue
+			}
+			for _, m := range p.Manifest.MCPServers() {
+				if !slices.ContainsFunc(native, func(s WiringSource) bool { return s.ID == m.ID }) {
+					native = append(native, WiringSource{ID: m.ID, Name: m.ID, Kind: WiringNativeMCP, Extension: p.Record.ID, Enabled: true})
+				}
+			}
+		}
+	}
+	if h.connectors != nil {
+		for _, c := range h.connectors.All() {
+			st := connector.StatusOf(ctx, c) // held in memory or saved by the connector: no connector is asked
+			m := c.Manifest()
+			s := WiringSource{ID: c.ID(), Name: connector.DisplayName(ctx, c), Kind: WiringConnector, State: st.State,
+				Enabled: h.connectors.Enabled(c.ID()), LastSync: st.LastSync, LastEvent: st.LastEvent,
+				Pulls: m.Has(connector.CapInbox) || m.InboxSwitch, Tools: connector.ToolNames(c)}
+			s.Inbox = s.Pulls && h.connectors.Feeds(c.ID(), connector.FeedInbox)
+			for _, t := range s.Tools {
+				if m.AlwaysConfirms(t) {
+					s.Confirm = append(s.Confirm, t)
+				}
+			}
+			if ext := contributed[c.ID()]; ext != "" {
+				s.Extension, s.Point = ext, "connectors"
+			}
+			out = append(out, s)
+		}
+	}
+	for _, p := range []struct {
+		id, kind, name string
+		tools          []string
+	}{
+		{cuaExtensionID, WiringComputer, "Cua", []string{"computer_state", "computer_run"}},
+		{egoExtensionID, WiringBrowser, "ego", []string{"browser_run", "browser_look"}},
+	} {
+		if s := h.machineExtension(p.id); s.On {
+			name := p.name
+			if x := h.extensionRecord(p.id); x != nil && x.Manifest != nil && x.Manifest.Name != "" {
+				name = x.Manifest.Name
+			}
+			out = append(out, WiringSource{ID: p.id, Name: name, Kind: p.kind, Extension: p.id, Enabled: true,
+				Tools: p.tools, Machines: slices.Clone(s.Machines)})
+		}
+	}
+	return append(out, native...), true
+}
+
+// extensionRecord is a snapshot of the extension id, nil when there is none.
+func (h *Manager) extensionRecord(id string) *extension.Extension {
+	if h.extensions == nil || h.extensions.reg == nil {
+		return nil
+	}
+	return h.extensions.reg.Snapshot(id)
 }

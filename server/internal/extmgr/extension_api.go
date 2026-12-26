@@ -79,7 +79,7 @@ func (h *Manager) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Hand
 
 // features includes manager-owned transports and the running extensions' API features.
 func (h *Manager) features() []string {
-	out := []string{localWebReportsFeature}
+	out := append([]string{localWebReportsFeature}, h.opts.Features...)
 	if h.extensions == nil {
 		return out
 	}

@@ -94,6 +94,9 @@ func scanBrick(row Row) (ExtensionBrick, error) {
 	return b, err
 }
 
+// BrickLimit bounds how many bricks of kind there are; 0 for a kind there is not.
+func BrickLimit(kind string) int { return brickLimits[kind] }
+
 // ExtensionBrick is the brick kind/id; false when there is none.
 func (d *DB) ExtensionBrick(ctx context.Context, kind, id string) (ExtensionBrick, bool, error) {
 	b, err := scanBrick(d.pool.QueryRow(ctx, `SELECT `+brickColumns+` FROM extension_bricks WHERE kind = $1 AND id = $2`,

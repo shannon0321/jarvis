@@ -6,6 +6,7 @@ import { ApiError } from "../lib/api";
 import { resetManagerChoice, settleRosterDefault } from "../lib/manager-choice";
 import { resetRoster } from "../lib/managers";
 import { t } from "../i18n";
+import { loadPages } from "../lib/lazy-page";
 import { Settings } from "./Settings";
 import { SCOPED_DEVICE_MINT } from "../lib/devices";
 import { getState } from "../lib/store";
@@ -43,6 +44,9 @@ vi.mock("../lib/api", async (importOriginal) => swapped.mock("../lib/api", await
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // A launcher's technical details, in place: what is done there is done to the launcher they are of.
+// Settings' categories are chunks of their own, whose dialogs register theirs as they load: two rounds bring all.
+beforeAll(async () => { await loadPages(); await loadPages(); });
+
 describe("launcher details", () => {
   isolateBlock({ swapped });
 

@@ -64,11 +64,15 @@ func (e *Engine) compile(cfg hookwire.RuleConfig, order int) *rule {
 	if cfg.Handler.Type == hookwire.Extension {
 		order = fromManager
 	}
+	// Reserve the final priority for built-in execution gates that must see the final input.
+	return &rule{cfg: cfg, order: order, priority: min(cfg.Priority, math.MaxInt-1), match: match, key: breakerKey(cfg)}
+}
+
+// breakerKey names a rule as it is written, so an edit starts its count again.
+func breakerKey(cfg hookwire.RuleConfig) string {
 	written, _ := json.Marshal(cfg)
 	sum := sha256.Sum256(written)
-	// Reserve the final priority for built-in execution gates that must see the final input.
-	return &rule{cfg: cfg, order: order, priority: min(cfg.Priority, math.MaxInt-1), match: match,
-		key: cfg.ID + "\x00" + string(sum[:8])}
+	return cfg.ID + "\x00" + string(sum[:8])
 }
 
 func (e *Engine) compileAll(configs []hookwire.RuleConfig, order int) []*rule {

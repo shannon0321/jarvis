@@ -893,3 +893,252 @@ export interface UIPrefsDoc {
   prefs: UIPrefs;
   updated_at?: string;
 }
+
+/** Settings › Wiring (server/internal/assistantwire/wiring.go): what the owner's Agents have wired up, read only, under
+ *  hello feature `settings_wiring_v1`. Null and unobserved values are not zero. */
+export type WiringSection = "tools" | "hooks" | "inbox";
+
+export interface WiringLink { type: "brick" | "section" | "inbox" | "node"; id?: string }
+
+export interface WiringNodeRef { id: string; name: string; last_observed_at?: string }
+
+export interface WiringActivation {
+  activation_state: "active" | "inactive" | "awaiting_approval" | "definition_changed";
+  active_revision?: number;
+  pending_revision?: number;
+  paused?: boolean;
+}
+
+export interface WiringCounts { total: number; exceptions: number; regular: number; inactive: number }
+
+/** One row of any collection; the facts of its `kind` are beside the common ones. */
+export interface WiringRow {
+  id: string;
+  kind: "tool_source" | "hook" | "inbox_rule" | "channel_plugin" | "inbox_connector" | "http_ingest" | "role" | "node";
+  title: string;
+  name?: string;
+  summary?: string;
+  enabled: boolean;
+  paused?: boolean;
+  pausable?: boolean;
+  state: string;
+  origin?: string;
+  author?: string;
+  exception_reason?: string;
+  partition?: "exception" | "regular" | "inactive";
+  links?: WiringLink[];
+  activation_state?: WiringActivation["activation_state"];
+  active_revision?: number;
+  pending_revision?: number;
+  coverage?: "observed" | "partial" | "unobserved";
+  last_observed_at?: string;
+  rule_id?: string;
+  eager_bytes?: number;
+  // tool_source
+  server_id?: string;
+  transport?: "builtin" | "connector" | "extension" | "stdio" | "streamable-http" | "";
+  run_on?: "manager" | "computers";
+  health?: string;
+  secret_isolated?: boolean;
+  eager?: number;
+  lazy?: number;
+  off?: number;
+  ask?: number;
+  overrides?: number;
+  // hook
+  event?: string;
+  plane?: "node" | "manager";
+  mode?: "gate" | "observe";
+  handler?: "declarative" | "command" | "http" | "extension";
+  action?: string;
+  closed?: boolean; // stopped by the breaker, and still refusing what it matches
+  hits_since_start?: number;
+  runs_since_start?: number;
+  blocked_since_start?: number;
+  last_hit_at?: string;
+  counter_window?: "since_start" | "retained";
+  // inbox_rule
+  sources?: string[];
+  group?: "gate" | "consume";
+  delivered?: number;
+  waiting?: number;
+  uncertain?: number;
+  failed?: number;
+  gated?: number;
+  // ways in
+  class?: "chat_plugins" | "connectors" | "http_push";
+  source?: string;
+  toggle?: WiringToggle;
+  trust_self_reported?: boolean;
+  rules_count?: number;
+  direct_main?: boolean;
+  received?: number;
+  last_event_at?: string;
+  // role / node
+  lazy_count?: number;
+  overflow_count?: number;
+  online?: boolean;
+}
+
+export interface WiringToggle { extension: string; point: string; id: string }
+
+export interface WiringList {
+  name: "sources" | "hooks" | "flows" | "roles" | "nodes" | "channels" | "repositories";
+  counts: WiringCounts;
+  exceptions?: WiringRow[];
+  items?: WiringRow[];
+  page: number;
+  total_pages: number;
+  has_more: boolean;
+  next_cursor?: string;
+  reset?: boolean;
+}
+
+export interface WiringRole {
+  kind: string;
+  role: string;
+  launcher?: string;
+  scope: "discovery";
+  eager_bytes: number;
+  lazy_count: number;
+  budget_bytes?: number;
+  budget_kind?: "agy_declarations";
+  budget_applies: boolean;
+  overflow: string[];
+  overflow_count: number;
+  token_status: "unobserved" | "estimated" | "observed";
+  server_summaries: WiringRow[];
+}
+
+export interface WiringFlowSnapshot { since: string; received: number; muted: number; waiting: number; delivered: number; attention: number; unrouted: number }
+
+export interface WiringRunSummary {
+  rule_id: string;
+  item_id: string;
+  version: string;
+  run_id?: string;
+  state: "pending" | "running" | "delivered" | "failed" | "uncertain" | "skipped";
+  reason?: string;
+  outcome?: string;
+  ref?: string;
+  error?: string;
+  not_before: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+export interface WiringInbox {
+  flow?: WiringFlowSnapshot;
+  window: "24h";
+  uncertain_open?: number;
+  next_flush_at?: string;
+  settled_days: number;
+  attention_days: number;
+  source?: string;
+  groups: { class: NonNullable<WiringRow["class"]>; count: number; attention?: number }[];
+  channels?: WiringRow[];
+  flows: WiringRow[];
+  coverage: { flow: "observed" | "unobserved"; channels: "observed" | "unobserved" };
+}
+
+export interface Wiring {
+  section: WiringSection;
+  revision: string;
+  policy_revision: number;
+  declaration_revision: string;
+  started_at: string;
+  floor: string[];
+  kernel_invariants: string[];
+  capabilities: { dry_run: boolean; global_hook_pause: boolean; hook_pause_scope?: ("manager" | "extensions" | "computers")[]; inbox_retry: boolean };
+  alerts: {
+    tripped_hooks: number | null;
+    offline_nodes: number | null;
+    uncertain_inbox: number | null;
+    overflow_roles: number | null;
+    all_hooks_paused: boolean | null;
+    awaiting_approval: number | null;
+    definition_changed: number | null;
+  };
+  exceptions: { kind: string; count: number; links: WiringLink[] }[];
+  launchers: { name: string; capability: string; capability_status: "confirmed" | "absent" | "unobserved"; observed_at?: string }[];
+  nodes: { total: number; online: number; offline: number; offline_list: WiringNodeRef[] };
+  rules: { coverage: "observed" | "unobserved" };
+  config_error?: string;
+  policy?: WiringActivation;
+  tools?: { kind: string; role?: string; role_options: { kind: string }[]; roles: WiringRole[] };
+  hooks?: { phase: string; phase_counts: Record<string, number> };
+  inbox?: WiringInbox;
+  list: WiringList;
+}
+
+export interface WiringTool { name: string; exposure: "eager" | "lazy" | "off"; approval: "allow" | "ask"; floor?: boolean; override?: boolean; overflow?: boolean; bytes?: number }
+
+export interface WiringBrick {
+  row: WiringRow;
+  tools?: { kind: string; items: WiringTool[]; total: number; folded_lazy_count: number; page: number; total_pages: number };
+  hook?: { event: string; plane: string; mode: string; origin_file: string; raw_declaration: string; declaration_truncated?: boolean; recent: WiringTraceRow[] };
+  flow?: { runs: WiringRunSummary[] };
+}
+
+export interface WiringTraceRow {
+  seq: number;
+  at: string;
+  domain: "tool" | "hook" | "inbox" | "a2a" | "wiring";
+  source_id?: string;
+  event: string;
+  plane: string;
+  policy_revision?: number;
+  stage: string;
+  rule_id?: string;
+  brick_id?: string;
+  session?: string;
+  causation_id?: string;
+  invocation_id?: string;
+  receipt_id?: string;
+  duration_ms?: number;
+  outcome: string;
+}
+
+export interface WiringTrace {
+  items: WiringTraceRow[];
+  next_cursor?: string;
+  coverage: {
+    started_at: string;
+    ring_wrapped: boolean;
+    restarted: boolean;
+    offline_nodes: WiringNodeRef[];
+    offline_count: number;
+    earliest_seq: number;
+    newest_seq: number;
+    resnapshot_required: boolean;
+    unobserved: string[];
+  };
+}
+
+export interface WiringPauseRequest { target: "hook" | "source" | "all_hooks"; id?: string; paused: boolean }
+
+export interface WiringPauseResult { target: string; id?: string; paused: boolean; activation_state?: string; all_hooks_paused: boolean }
+
+export interface WiringDryRunRequest {
+  event: string;
+  rule_id?: string;
+  tool_name?: string;
+  tool_kind?: string;
+  command?: string;
+  path?: string;
+  cwd?: string;
+  role?: string;
+  harness?: string;
+  signal_kind?: string;
+}
+
+export interface WiringDryRun {
+  event: string;
+  plane: string;
+  matches: { id: string; rule_id: string; title: string; order: number; handler: string; action?: string; failure_policy?: string; would_execute_handler?: string; paused?: boolean }[];
+  evaluated: number;
+  invalid: string[];
+  all_hooks_paused: boolean;
+  unobserved: string[];
+  executed: false;
+}

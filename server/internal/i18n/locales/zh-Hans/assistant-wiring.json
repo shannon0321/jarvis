@@ -1,0 +1,5 @@
+{
+  "err_not_found": "这一项已经不在了。",
+  "err_not_pausable": "这一项不能在这里暂停。",
+  "err_unavailable": "暂时读不到这些设置，请稍后再试。"
+}

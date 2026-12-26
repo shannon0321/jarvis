@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/connector"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
+	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
@@ -26,7 +34,7 @@ import (
 // its whole grant. Antigravity takes declarations in rank order within its byte budget. Setting changes wake the MCP
 // tool watch.
 func (s *Service) withToolLoading(ctx context.Context, registry toolreg.Registry, tools []proto.Tool, policy sessioncap.Policy, kind sessioncap.Kind) []proto.Tool {
-	settings := s.settings(ctx)
+	settings, _ := s.settingsLastGood(ctx) // the loading settings are the owner's saved ones: nothing to resolve
 	all := kind == sessioncap.KindGuest || settings.LoadAllTools != nil && *settings.LoadAllTools
 	names := make([]string, len(tools))
 	for i, t := range tools {
@@ -58,6 +66,37 @@ func (s *Service) ownerPolicy(ctx context.Context) (*sessioncap.ToolPolicy, int6
 		return nil, 0, err
 	}
 	return sessioncap.Shut(), revision, nil
+}
+
+// newWiring is Settings › Wiring (assistant/wiring) over what this manager holds.
+func (s *Service) newWiring() *wiring.Domain {
+	return wiring.New(wiring.Dependencies{Clock: scheduleClock{}, Catalog: toolPolicyCompiler{s}, Rules: wiringRules{s},
+		Inbox: wiringInbox{s}, Fleet: wiringFleet{s}, Store: s.wiringStore, CardLive: s.wiringCardLive,
+		Trace: s.wiringTrace, Changed: s.mcpChanges.notify, HooksChanged: s.hookRules.Moved,
+		// The Inbox's retry, once this manager has it.
+		InboxRetry: slices.Contains(assistantwire.InboxRoutes, assistantwire.InboxRunRetryRoute),
+		Logf:       func(format string, args ...any) { s.logf(format, args...) }})
+}
+
+// wiringCardLive says whether a candidate's card can still be answered, as the domain that raised it sees it: the
+// tool policy and the stored hooks hold theirs, an MCP source's is the card while it waits.
+func (s *Service) wiringCardLive(kind, card string) bool {
+	switch kind {
+	case db.BrickPolicy:
+		return s.toolPolicy.CardLive(card)
+	case db.BrickHook:
+		return s.hookRules.CardLive(card)
+	}
+	_, ok := s.pendingIx(card)
+	return ok
+}
+
+// wiringStore is the wiring's view of the manager's database, nil without one.
+func (s *Service) wiringStore() wiring.Store {
+	if st, ok := wiringstore.Of(s.store()); ok {
+		return st
+	}
+	return nil
 }
 
 // newToolPolicy is persona_settings' tool_policy, its cards raised like any other of the manager's.
@@ -114,6 +153,40 @@ func (c toolPolicyCompiler) Views(ctx context.Context, body string) ([]bricks.Vi
 	return views, nil
 }
 
+// compiled is what a new conversation of a kind lists under owner: its registry, its role's built-in profile, that with
+// the owner's policy over it, the session and the declarations.
+type compiled struct {
+	registry        toolreg.Registry
+	builtin, policy sessioncap.Policy
+	session         toolreg.Session
+	tools           []proto.Tool
+}
+
+// compile is that catalog as discovery lists it, with the owner's MCP sources, on a computer for work or not, and no
+// session's own narrowing (dispatch guard, a2a).
+func (c toolPolicyCompiler) compile(ctx context.Context, kind sessioncap.Kind, owner *sessioncap.KindPolicy, sources []mcpsources.Tool, work, knowledge bool) compiled {
+	role := kind.Role()
+	var shared, own []proto.Tool
+	if !work && (role != sessioncap.Supervisor || owner != nil && len(owner.Allow) > 0) {
+		shared, own = c.s.extensionCatalog(ctx, role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Guest)
+	}
+	builtin := sessioncap.Builtin(role, nil)
+	out := compiled{registry: newToolRegistry(shared, own, nil, nil, c.s.mcpSourceProvider(sources, builtin)), builtin: builtin}
+	if role == sessioncap.Guest {
+		out.builtin = sessioncap.Builtin(role, out.registry.Names()) // a guest may be granted any of them
+	}
+	out.policy = out.builtin.Under(owner)
+	out.session = toolreg.Session{Policy: out.policy, Knowledge: knowledge, WorkNode: work}
+	out.tools = c.s.withToolLoading(ctx, out.registry, out.registry.Catalog(out.session, nil), out.policy, kind)
+	return out
+}
+
+// antigravity is which declarations of tools Antigravity takes up front within its byte budget.
+func antigravity(kind sessioncap.Kind, tools []proto.Tool) []string {
+	assistant := kind.Role() == sessioncap.Main || kind.Role() == sessioncap.Assistant
+	return mcpserver.Declared(proto.MCPToolsSnapshot{Tools: tools, Assistant: &assistant}, true)
+}
+
 func (c toolPolicyCompiler) view(ctx context.Context, kind sessioncap.Kind, owner *sessioncap.KindPolicy) bricks.View {
 	sources, err := c.s.mcpSources.Catalog(ctx)
 	if err != nil {
@@ -123,32 +196,20 @@ func (c toolPolicyCompiler) view(ctx context.Context, kind sessioncap.Kind, owne
 }
 
 func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap.Kind, owner *sessioncap.KindPolicy, sources []mcpsources.Tool, work bool) bricks.View {
-	role := kind.Role()
-	assistant := role == sessioncap.Main || role == sessioncap.Assistant
-	var shared, own []proto.Tool
-	if !work && (role != sessioncap.Supervisor || owner != nil && len(owner.Allow) > 0) {
-		shared, own = c.s.extensionCatalog(ctx, assistant || role == sessioncap.Guest)
-	}
-	policy := sessioncap.Builtin(role, nil)
-	registry := newToolRegistry(shared, own, nil, nil, c.s.mcpSourceProvider(sources, policy))
-	if role == sessioncap.Guest {
-		policy = sessioncap.Builtin(role, registry.Names()) // a guest may be granted any of them
-	}
-	policy = policy.Under(owner)
-	tools := c.s.withToolLoading(ctx, registry, registry.Catalog(toolreg.Session{Policy: policy, Knowledge: true, WorkNode: work}, nil), policy, kind)
+	k := c.compile(ctx, kind, owner, sources, work, true) // the knowledge store counted as mounted
 	view := bricks.View{Role: string(kind)}
 	if work {
 		view.Role = "work_node"
 	}
-	agy := mcpserver.Declared(proto.MCPToolsSnapshot{Tools: tools, Assistant: &assistant}, true)
+	agy := antigravity(kind, k.tools)
 	deferred := false
 	weigh := func(name, description string, schema json.RawMessage) {
 		wire, _ := json.Marshal(map[string]any{"name": name, "description": description, "input_schema": schema})
 		view.EagerBytes += len(wire)
 		view.AgyBytes += toolpriority.AgyDeclaredSize(name, description, schema)
 	}
-	for _, t := range tools {
-		view.Tools = append(view.Tools, bricks.Tool{Name: t.Name, Eager: !t.DeferLoading, Asks: policy.Asks(t.Name, registry.Tags(t.Name))})
+	for _, t := range k.tools {
+		view.Tools = append(view.Tools, bricks.Tool{Name: t.Name, Eager: !t.DeferLoading, Asks: k.policy.Asks(t.Name, k.registry.Tags(t.Name))})
 		if t.DeferLoading {
 			deferred = true
 			continue
@@ -223,6 +284,148 @@ func mcpSourceMayDisclose(kind sessioncap.Kind, owner *sessioncap.KindPolicy, id
 		}
 	}
 	return false
+}
+
+// Kind is a kind's catalog for Settings › Wiring, as view compiles it, with where each tool comes from, what the
+// owner's policy decides about it and what no policy takes away.
+func (c toolPolicyCompiler) Kind(ctx context.Context, name string) (wiring.KindCatalog, error) {
+	s, kind := c.s, sessioncap.Kind(name)
+	role := kind.Role()
+	owner, revision, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return wiring.KindCatalog{}, err
+	}
+	out := wiring.KindCatalog{Role: string(role), PolicyRevision: revision}
+	if body, _, _, err := s.toolPolicy.InForce(ctx); err != nil && body == "" {
+		out.ConfigError = err.Error() // the stored policy is not what is in force
+	}
+	if role == sessioncap.Main || role == sessioncap.Assistant { // the launcher new conversations start with
+		name, configured := s.configuredAssistantLauncher(ctx)
+		if !configured {
+			saved, _ := s.settingsLastGood(ctx)
+			name = cmp.Or(saved.Launcher, s.hello(ctx).Assistant.Launcher, "claude")
+		}
+		out.Launcher, out.BudgetApplies = name, s.declaresWithinBudget(ctx, name)
+	}
+	brokered, err := s.mcpSources.Catalog(ctx) // the owner's MCP sources, as approved
+	if err != nil {
+		s.logf("wiring: mcp sources: %v", err)
+	}
+	k := c.compile(ctx, kind, owner.For(kind), brokered, false, s.knowledge.Mounted())
+	names := make([]string, len(k.tools))
+	for i, t := range k.tools {
+		names[i] = t.Name
+	}
+	_, chosen := k.policy.Ranks(kind, names, k.registry.Tags)
+	var sources []extmgr.WiringSource
+	if ext, ok := s.ext.(interface {
+		WiringSources(context.Context) ([]extmgr.WiringSource, bool)
+	}); ok {
+		sources, _ = ext.WiringSources(ctx)
+	}
+	sourceOf := func(name string) (id string, asks bool) {
+		if _, own := k.registry.Builtin(name); own {
+			return wiring.PersonaSource, false
+		}
+		for _, t := range brokered {
+			if t.Name == name {
+				return t.Source, false
+			}
+		}
+		for _, src := range sources {
+			if slices.Contains(src.Tools, name) {
+				return src.ID, slices.Contains(src.Confirm, name)
+			}
+		}
+		id, _, _ = strings.Cut(name, "_")
+		return id, false
+	}
+	// The floor is what stays even where the policy shuts everything.
+	shut := k.builtin.Under(sessioncap.Shut().For(kind))
+	agy := antigravity(kind, k.tools)
+	deferred := false
+	for _, t := range k.tools {
+		source, confirms := sourceOf(t.Name)
+		tags := k.registry.Tags(t.Name)
+		_, chose := chosen[t.Name]
+		_, _, before := k.builtin.Select(t.Name, tags, false)
+		_, _, kept := shut.Select(t.Name, tags, false)
+		tool := wiring.Tool{Name: t.Name, Source: source, Eager: !t.DeferLoading, Asks: confirms || k.policy.Asks(t.Name, tags),
+			Floor: kept, Override: chose || !before || k.policy.Owner().Approval(t.Name, tags) != "",
+			Bytes: toolpriority.AgyDeclaredSize(t.Name, t.Description, t.InputSchema)}
+		out.Tools = append(out.Tools, tool)
+		if t.DeferLoading {
+			deferred = true
+			continue
+		}
+		out.EagerBytes += tool.Bytes
+		if !slices.Contains(agy, t.Name) {
+			out.Overflow = append(out.Overflow, t.Name)
+		}
+	}
+	if deferred {
+		gateway := prompts.Tool(prompts.PersonaCall)
+		out.EagerBytes += toolpriority.AgyDeclaredSize(prompts.PersonaCall, gateway.Description, gateway.InputSchema)
+	}
+	for _, name := range k.registry.DisabledNames(k.session) {
+		source, _ := sourceOf(name)
+		out.Tools = append(out.Tools, wiring.Tool{Name: name, Source: source, Off: true, Override: true})
+	}
+	for _, src := range sources {
+		out.Sources = append(out.Sources, wiringSource(src, s.fleetMachine))
+	}
+	return out, nil
+}
+
+// declaresWithinBudget: launcher name runs Antigravity, which takes only its byte budget up front.
+func (s *Service) declaresWithinBudget(ctx context.Context, name string) bool {
+	if m, ok := s.managedNamed(ctx, name); ok {
+		return m.AgentType() == proto.HostAgy
+	}
+	e, ok := harnesspolicy.EngineOf(name)
+	return ok && e.ID == proto.HostAgy
+}
+
+// wiringSource is a source as Settings › Wiring shows it: what the manager holds of it, nothing asked.
+func wiringSource(src extmgr.WiringSource, machine func(string) (fleetMachine, bool)) wiring.Source {
+	out := wiring.Source{ID: src.ID, Name: src.Name, RunOn: "manager", Origin: "builtin", Coverage: "observed",
+		Disabled: !src.Enabled}
+	if src.Extension != "" {
+		out.Origin = "extension:" + src.Extension
+	}
+	switch src.Kind {
+	case extmgr.WiringNativeMCP: // the assistant's Claude runs it: nothing here sees it
+		out.Transport, out.RunOn, out.Health, out.Coverage = "stdio", "computers", "unobserved", "unobserved"
+		return out
+	case extmgr.WiringComputer, extmgr.WiringBrowser:
+		out.Transport, out.RunOn, out.Health, out.Coverage = "extension", "computers", "unobserved", "unobserved"
+		for _, id := range src.Machines {
+			if _, ok := machine(id); ok {
+				out.Health, out.Coverage = "ready", "observed"
+			}
+		}
+		return out
+	}
+	out.Transport = "connector"
+	switch {
+	case !src.Enabled, src.State == connector.StateDisabled, src.State == connector.StateNotConfigured:
+		out.Health, out.Disabled = "disabled", true
+	case src.State == connector.StateOK:
+		out.Health = "ready"
+	case src.State == connector.StateNotSignedIn, src.State == connector.StateNoPermission:
+		out.Health = "unauthenticated"
+	case src.State == connector.StateRateLimited:
+		out.Health = "limited"
+	case src.State == connector.StateError:
+		out.Health = "error"
+	default:
+		out.Health, out.Coverage = "unobserved", "unobserved"
+	}
+	if !src.LastSync.IsZero() {
+		at := src.LastSync.UTC()
+		out.LastObservedAt = &at
+	}
+	return out
 }
 
 // everyTool is every tool there is now, live extensions' included.

@@ -65,7 +65,7 @@ func (e *Engine) BeforeTool(ctx context.Context, call ToolCall, ask Ask) (Verdic
 		return v, nil
 	}
 	tool := call.payload(nil)
-	result, err := e.evaluator.Run(ctx, in, func(raw json.RawMessage) bool { return hookwire.ValidToolTransform(tool, raw) })
+	result, err := e.decide(ctx, in, func(raw json.RawMessage) bool { return hookwire.ValidToolTransform(tool, raw) })
 	if err != nil {
 		return v, err
 	}
@@ -103,7 +103,7 @@ func (e *Engine) AfterTool(ctx context.Context, call ToolCall, v Verdict, res pr
 	out := v.notes
 	if call.Floor {
 		e.evaluator.Watch(in)
-	} else if after, err := e.evaluator.Run(ctx, in, nil); err == nil {
+	} else if after, err := e.decide(ctx, in, nil); err == nil {
 		out = append(out, notes(after.InjectContext, after.EmitMessages)...)
 	}
 	res.Content = slices.Clip(res.Content)

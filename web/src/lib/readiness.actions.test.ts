@@ -13,7 +13,7 @@ import {
 } from "./readiness";
 import { resetMainRecovery } from "./main-recovery";
 import { parse } from "./router";
-import { TABS } from "./settings-href";
+import { TABS } from "../views/settings/nav";
 import { strategy } from "./sw-routes";
 import { getState } from "./store";
 import { toast } from "./toast";

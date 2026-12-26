@@ -13,5 +13,7 @@
   "group_basic": "基础设置",
   "group_yours": "你的 Persona",
   "tab_connections": "外部助手",
-  "hint_connections": "管理能接收你委托的助手、连接方式和访问权限。"
+  "hint_connections": "管理能接收你委托的助手、连接方式和访问权限。",
+  "tab_wiring": "能力与流转",
+  "hint_wiring": "工具与 MCP、钩子、收件箱与记录"
 }

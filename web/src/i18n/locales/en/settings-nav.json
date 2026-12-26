@@ -13,5 +13,7 @@
   "group_basic": "Basics",
   "group_yours": "Your Persona",
   "tab_connections": "External assistants",
-  "hint_connections": "Manage connections and access for assistants you delegate to."
+  "hint_connections": "Manage connections and access for assistants you delegate to.",
+  "tab_wiring": "Capabilities",
+  "hint_wiring": "Tools, hooks, inbox and the record"
 }

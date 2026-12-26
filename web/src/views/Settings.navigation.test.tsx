@@ -2,7 +2,7 @@
 // Settings category navigation: the categories in their two groups, their URLs, and the phone's list and history.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const viewport = vi.hoisted(() => ({ phone: false }));
 vi.hoisted(() => {
@@ -30,6 +30,7 @@ vi.mock("../lib/pwa", async (original) => ({ ...(await original<typeof import(".
 vi.mock("../lib/api", async (original) => ({ ...(await original<typeof import("../lib/api")>()), api: () => Promise.resolve({ launchers: [], tokens: [] }) }));
 
 import { t } from "../i18n";
+import { loadPages } from "../lib/lazy-page";
 import { Settings } from "./Settings";
 import { underEntry } from "../lib/entry";
 
@@ -37,6 +38,8 @@ import { underEntry } from "../lib/entry";
 let host: HTMLDivElement;
 let root: Root;
 
+// Settings' categories are chunks of their own, whose dialogs register theirs as they load: two rounds bring all.
+beforeAll(async () => { await loadPages(); await loadPages(); });
 beforeEach(() => {
   viewport.phone = false;
   localStorage.clear();

@@ -108,6 +108,8 @@ type Options struct {
 	// Lang and Timezone are the user's language and zone ("" when not known).
 	Lang     func() i18n.Lang
 	Timezone func() string
+	// Features are what this manager process announces beside the extensions' (the hello's and health's features).
+	Features []string
 }
 
 // Manager is the extensions, connectors and bots as the manager runs them.

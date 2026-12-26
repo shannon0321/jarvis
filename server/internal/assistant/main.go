@@ -399,7 +399,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			return nil
 		},
 		Lang:     func() i18n.Lang { return svc.lang(context.Background()) },
-		Timezone: func() string { return svc.userTZ() }})
+		Timezone: func() string { return svc.userTZ() },
+		// The assistant's routes the app shows only when this manager serves them.
+		Features: []string{assistantwire.FeatureSettingsWiring}})
 	o.Errors.ext.Store(ext)
 	bh = NewBusHub(BusOptions{ID: o.ID, Hub: hub, Token: token, HTTPClient: httpClient, Version: version, Deploy: deploy,
 		ConfigFile: o.ConfigFile, Outbox: database,

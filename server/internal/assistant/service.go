@@ -65,6 +65,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -247,6 +248,8 @@ type Service struct {
 	// hookRules is persona_settings' hooks and the stored rules the lifecycle hooks run (extensions.go).
 	hookRules    *bricks.Hooks
 	policies     sessioncap.Compiled
+	wiringTrace  *wiring.Trace     // what this manager saw since it started, for Settings › Wiring
+	pauses       pauseBook         // the owner's hook pauses as last read (extensions.go)
 	guard        dispatchGuardBook // dispatch_guard.go
 	main         mainBook          // start.go
 	archived     archiveBook       // conversations.go
@@ -384,7 +387,8 @@ func storeOf[T any](s *Service) func() T { return func() T { st, _ := s.store().
 func New(o Options) *Service {
 	s := &Service{agentReach: agentReachPolicy{attempts: 3, backoff: 300 * time.Millisecond, max: 2 * time.Second},
 		acceptanceFetcher: acceptance.HTTP{}, hub: o.Hub, store: o.Store, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
-		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig}
+		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
+		wiringTrace: wiring.NewTrace(scheduleClock{})}
 	s.remoteImages = remoteimage.New(remoteimage.Options{CacheDir: o.RemoteImageCache, Logf: o.Logf, DoH: s.remoteImageDoH})
 	if s.store == nil {
 		s.store = func() Store { return nil }
@@ -490,6 +494,7 @@ func New(o Options) *Service {
 	s.uiPrefs = uiprefs.New(uiprefs.Dependencies{Store: storeOf[uiprefs.Store](s), Event: s.event, Handle: s.handle, Full: fullRole})
 	s.channelRoutes()
 	s.inboxRoutes()
+	s.newWiring().RegisterRoutes(s.handle)
 	s.modelConfigRoutes()
 	s.launcherRoutes()
 	s.machineLauncherRoutes()

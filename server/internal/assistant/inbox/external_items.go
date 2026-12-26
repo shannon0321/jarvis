@@ -15,7 +15,7 @@ import (
 // when a rule filed it (doneAt, archivedByGate) and the ledger rows written in that transaction.
 func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []db.InboxDelivery, archivedByGate bool, err error) {
 	it := InboxItem{
-		ID: spec.ID, Source: "http", Kind: "external", Account: "http:" + spec.Source, AccountName: spec.Source,
+		ID: spec.ID, Source: pushedSource, Kind: "external", Account: "http:" + spec.Source, AccountName: spec.Source,
 		Where: spec.Source, Title: spec.Title, Sender: spec.SenderDisplay, Preview: spec.Preview, Context: spec.Context,
 		StartedAt: spec.Timestamp, UpdatedAt: spec.Timestamp, Count: 1, Last: spec.Last, Tier: TierAction,
 		TriagedBy: "rules", TriagedAt: spec.Last, TriageRev: 1, FolderOf: spec.Last,

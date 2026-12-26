@@ -45,7 +45,8 @@ const wizard = () => seen.wizard as WizardProps;
 const importer = () => seen.import as ImportProps;
 const DRAFT: EditDraft = { step: "models", models: [{ id: "example-5-air" }] };
 
-beforeAll(() => loadPages());
+// Settings' categories are chunks of their own, whose dialogs register theirs as they load: two rounds bring all.
+beforeAll(async () => { await loadPages(); await loadPages(); });
 beforeEach(async () => {
   toasts.length = 0;
   LIST.fail = "";

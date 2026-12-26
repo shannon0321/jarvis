@@ -282,6 +282,14 @@ func TestTheBreakerNeverOpensAClosedGate(t *testing.T) {
 				t.Fatalf("trips %+v", trips)
 			}
 			// An edited rule starts again.
+			var was, edited hookwire.RuleConfig
+			if err := errors.Join(json.Unmarshal([]byte(commandRule("broken", tc.policy, "")), &was),
+				json.Unmarshal([]byte(commandRule("broken", tc.policy, "gate")), &edited)); err != nil {
+				t.Fatal(err)
+			}
+			if e.Paused(was) == "" || e.Paused(edited) != "" {
+				t.Fatalf("held: %q, edited: %q", e.Paused(was), e.Paused(edited))
+			}
 			hooksFile(t, dir, commandRule("broken", tc.policy, "gate"))
 			runner.answer = exits(0)
 			if got := run(t, e, toolCall("Bash")); got.Action != hookwire.Pass || runner.count() != breakerFailures+1 {

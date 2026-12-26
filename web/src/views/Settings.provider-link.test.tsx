@@ -95,7 +95,8 @@ async function detail(name: string) {
 const copyLink = () => buttons().find((b) => b.textContent?.includes(t("settings-providerlink.copy_link")));
 const dialog = () => document.body.querySelector('[role="dialog"]');
 
-beforeAll(() => loadPages());
+// Settings' categories are chunks of their own, whose dialogs register theirs as they load: two rounds bring all.
+beforeAll(async () => { await loadPages(); await loadPages(); });
 beforeEach(() => {
   seen.wizard = seen.import = null;
   LIST.launchers = [GW, CODEX, ALIAS];

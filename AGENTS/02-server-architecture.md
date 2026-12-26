@@ -62,6 +62,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/inbox`, `assistant/channels` | Source state, item handling, grouping, delivery and channel receipts |
 | `assistant/inboxconsumers` | What handles an Inbox item's new version, the delivery ledger and its flow view |
 | `assistant/bricks` | The owner's configuration bricks (the tool policy, compiled by `assistant/sessioncap`, and lifecycle hooks, run by `hookwire/eval`): what a change does, the candidate beside the one in force and its card |
+| `assistant/wiring`, `db/wiringstore` | Settings › Capabilities: what is wired up, read from what the manager holds (no computer asked, nothing written), its pauses and dry run, and the record since the restart |
 | `assistant/rowsync`, `hub/syncrows` | The changed rows of the shared lists: what the manager sends of them, and the hub's bounded in-memory relay to the apps |
 | `assistant/uiprefs` | The extension cards' arrangement and the browser preferences every app follows, their revisions and checks |
 | `assistant/tasks`, `assistant/supervision`, `assistant/conversation` | Placement, brief clocks and launch, supervisor queues and review, conversation relays |

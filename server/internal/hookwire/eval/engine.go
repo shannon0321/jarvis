@@ -432,6 +432,14 @@ func (e *Engine) Unread() error {
 	return nil
 }
 
+// Paused is why this process's breaker holds the rule written as cfg back, "" when it does not.
+func (e *Engine) Paused(cfg hookwire.RuleConfig) string {
+	if e == nil {
+		return ""
+	}
+	return e.breaker.why(breakerKey(cfg))
+}
+
 // Tripped are the rules the breaker paused in this process.
 func (e *Engine) Tripped() []Trip {
 	if e == nil {

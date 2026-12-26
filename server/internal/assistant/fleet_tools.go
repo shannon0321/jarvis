@@ -98,7 +98,14 @@ func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) er
 	if call.Role == string(sessioncap.Worker) {
 		origin = cardOfMCPWorker
 	}
+	asked := time.Now()
 	r, err := s.waitCard(ctx, ix, nil, origin)
+	outcome := assistantwire.WiringOutcomeAllowed
+	if err != nil || !r.UserAllowed() {
+		outcome = assistantwire.WiringOutcomeDenied
+	}
+	s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainTool, SourceID: call.Name, Event: "PreToolCall",
+		Plane: string(hookwire.Manager), Stage: "source", Session: call.Session, Outcome: outcome, DurationMS: time.Since(asked).Milliseconds()})
 	if err != nil {
 		return err
 	}
@@ -378,7 +385,9 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}
+	started := time.Now()
 	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
+	s.traceMessage(meta, compat.Tool(name), err != nil || result.IsError, time.Since(started))
 	if judged {
 		return s.lifecycleHooks.AfterTool(ctx, hooked, verdict, toolreg.Result(result, err))
 	}
@@ -508,6 +517,7 @@ func (s *Service) policyGate(ctx context.Context, registry toolreg.Registry, met
 		var callable, disabled bool
 		tags, callable, disabled = s.unlistedToolTags(registry, meta.Session, name)
 		if disabled {
+			s.tracePolicy(ctx, meta, name, assistantwire.WiringOutcomeDenied, 0)
 			return false, toolreg.Disabled(name)
 		}
 		if !callable {
@@ -517,7 +527,35 @@ func (s *Service) policyGate(ctx context.Context, registry toolreg.Registry, met
 	if !policy.Asks(name, tags) || s.hasCausalApproval(ctx, call.MachineID, call.SessionID, name, call.Arguments) {
 		return false, nil
 	}
-	return true, s.toolPolicy.Confirm(ctx, call, name, call.Arguments)
+	started := time.Now()
+	err := s.toolPolicy.Confirm(ctx, call, name, call.Arguments)
+	outcome := assistantwire.WiringOutcomeAllowed
+	if err != nil {
+		outcome = assistantwire.WiringOutcomeDenied
+	}
+	s.tracePolicy(ctx, meta, name, outcome, time.Since(started))
+	return true, err
+}
+
+// traceMessage records what became of a message to another Agent: the tool's name, never its words.
+func (s *Service) traceMessage(meta toolreg.ModelSession, name string, failed bool, took time.Duration) {
+	if name != "a2a_send" && name != "a2a_create" {
+		return
+	}
+	outcome := assistantwire.WiringOutcomeSent
+	if failed {
+		outcome = assistantwire.WiringOutcomeFailed
+	}
+	s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainA2A, SourceID: name, Event: "AgentMessage",
+		Plane: string(hookwire.Manager), Stage: "send", Session: meta.Call.SessionID, Outcome: outcome, DurationMS: took.Milliseconds()})
+}
+
+// tracePolicy records what became of a call the owner's tool policy held: the tool's name, never its arguments.
+func (s *Service) tracePolicy(ctx context.Context, meta toolreg.ModelSession, name, outcome string, took time.Duration) {
+	_, _, revision, _ := s.toolPolicy.InForce(ctx)
+	s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainTool, SourceID: name, Event: "PreToolCall",
+		Plane: string(hookwire.Manager), PolicyRevision: revision, Stage: "policy", Session: meta.Call.SessionID, Outcome: outcome,
+		DurationMS: took.Milliseconds()})
 }
 
 func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {

@@ -252,7 +252,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		verdict = supervision.MainCloseout
 		criteria.OrderChecks(current, checks)
 	}
-	if err := s.lifecycleHooks.Check(ctx, hookwire.TaskReviewed, hookwire.SessionContext{SessionID: self, TodoID: t.ID},
+	if err := s.hooks(ctx).Check(ctx, hookwire.TaskReviewed, hookwire.SessionContext{SessionID: self, TodoID: t.ID},
 		map[string]any{"verdict": verdict, "outcome": a.Outcome, "checks": checks, "note": note}).Err(); err != nil {
 		return "", err
 	}

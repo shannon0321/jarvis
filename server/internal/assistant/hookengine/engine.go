@@ -26,9 +26,14 @@ type Dependencies struct {
 	// Store holds the rules the owner approved; Tripped is told of one the breaker paused, and says whether it kept it.
 	Store   eval.Source
 	Tripped func(id string, revision int64, why string) bool
+	// Observe is told what the rules decided about each invocation they judged here (nil: nobody).
+	Observe func(hookwire.Invocation, eval.Result, error)
 }
 
-type Engine struct{ evaluator *eval.Engine }
+type Engine struct {
+	evaluator *eval.Engine
+	observe   func(hookwire.Invocation, eval.Result, error)
+}
 
 type ExtensionSource interface {
 	eval.ExtensionCaller
@@ -178,9 +183,26 @@ func New(d Dependencies) *Engine {
 	}
 	e := &Engine{evaluator: eval.New(eval.Dependencies{ConfigDir: dir, Clock: d.Clock, Commands: d.Commands,
 		HTTP: d.HTTP, Extensions: d.Extensions, Logf: d.Logf, Rules: d.Rules, Emit: d.Emit, Store: d.Store,
-		Tripped: d.Tripped})}
+		Tripped: d.Tripped}), observe: d.Observe}
 	e.evaluator.Refresh() // the Inbox's gate reads what is compiled, under the Inbox's lock
 	return e
+}
+
+// decide runs the rules on in and tells the observer what they decided.
+func (e *Engine) decide(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (eval.Result, error) {
+	result, err := e.evaluator.Run(ctx, in, valid)
+	if e.observe != nil {
+		e.observe(in, result, err)
+	}
+	return result, err
+}
+
+// Paused is why the breaker holds the rule written as cfg back in this manager, "" when it does not.
+func (e *Engine) Paused(cfg hookwire.RuleConfig) string {
+	if e == nil {
+		return ""
+	}
+	return e.evaluator.Paused(cfg)
 }
 
 // Preview is what in would meet with stored in place of the store's rules: matched only, nothing run.
@@ -215,7 +237,7 @@ func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(jso
 		return eval.Result{Decision: hookwire.Decision{Action: hookwire.Pass}}, nil
 	}
 	in.Plane = hookwire.Manager
-	return e.evaluator.Run(ctx, in, valid)
+	return e.decide(ctx, in, valid)
 }
 
 // Result is the orchestration outcome after the hook's payload has been validated.

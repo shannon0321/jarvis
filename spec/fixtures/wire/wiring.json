@@ -1,0 +1,928 @@
+[
+  {
+    "name": "wiring_tools",
+    "description": "The Tools section: the header's alerts and one kind's budget with its sources, one of them down and one waiting on the owner's card.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring",
+    "input": {
+      "section": "tools",
+      "revision": "25360871cde12dfc",
+      "policy_revision": 2,
+      "declaration_revision": "21212028070f0606",
+      "started_at": "2026-01-01T13:04:05Z",
+      "floor": [
+        "persona_settings"
+      ],
+      "kernel_invariants": [
+        "floor_tools",
+        "external_untrusted",
+        "widening_needs_card",
+        "hooks_end_turns",
+        "updates_keep_work"
+      ],
+      "capabilities": {
+        "dry_run": true,
+        "global_hook_pause": true,
+        "hook_pause_scope": [
+          "manager",
+          "extensions"
+        ],
+        "inbox_retry": true
+      },
+      "alerts": {
+        "tripped_hooks": null,
+        "offline_nodes": 1,
+        "uncertain_inbox": 1,
+        "overflow_roles": 0,
+        "all_hooks_paused": false,
+        "awaiting_approval": 1,
+        "definition_changed": 0
+      },
+      "exceptions": [
+        {
+          "kind": "awaiting_approval",
+          "count": 1,
+          "links": []
+        },
+        {
+          "kind": "offline_nodes",
+          "count": 1,
+          "links": [
+            {
+              "type": "node",
+              "id": "m_laptop"
+            }
+          ]
+        },
+        {
+          "kind": "uncertain_inbox",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "inbox"
+            }
+          ]
+        },
+        {
+          "kind": "source_error",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "tools"
+            }
+          ]
+        }
+      ],
+      "launchers": [
+        {
+          "name": "claude",
+          "capability": "tool_list_refresh",
+          "capability_status": "unobserved"
+        }
+      ],
+      "nodes": {
+        "total": 2,
+        "online": 1,
+        "offline": 1,
+        "offline_list": [
+          {
+            "id": "m_laptop",
+            "name": "laptop",
+            "last_observed_at": "2026-01-02T02:26:05Z"
+          }
+        ]
+      },
+      "rules": {
+        "coverage": "unobserved"
+      },
+      "tools": {
+        "kind": "main",
+        "role": "main",
+        "role_options": [
+          {
+            "kind": "main"
+          },
+          {
+            "kind": "assistant"
+          },
+          {
+            "kind": "scheduled"
+          },
+          {
+            "kind": "supervisor"
+          },
+          {
+            "kind": "worker"
+          },
+          {
+            "kind": "guest"
+          }
+        ],
+        "roles": [
+          {
+            "kind": "main",
+            "role": "main",
+            "launcher": "claude",
+            "scope": "discovery",
+            "eager_bytes": 7600,
+            "lazy_count": 1,
+            "budget_bytes": 18800,
+            "budget_kind": "agy_declarations",
+            "budget_applies": false,
+            "overflow": [],
+            "overflow_count": 0,
+            "token_status": "unobserved",
+            "server_summaries": [
+              {
+                "id": "s_ZGVtbw",
+                "kind": "tool_source",
+                "title": "Demo tracker",
+                "name": "Demo tracker",
+                "enabled": true,
+                "pausable": true,
+                "state": "awaiting_approval",
+                "origin": "store",
+                "exception_reason": "awaiting_approval",
+                "partition": "exception",
+                "activation_state": "awaiting_approval",
+                "active_revision": 1,
+                "pending_revision": 2,
+                "coverage": "unobserved",
+                "server_id": "demo",
+                "transport": "streamable-http",
+                "run_on": "manager",
+                "health": "unobserved",
+                "eager": 0,
+                "lazy": 0,
+                "off": 0,
+                "ask": 0,
+                "overrides": 0
+              },
+              {
+                "id": "s_Z2l0aHVi",
+                "kind": "tool_source",
+                "title": "GitHub",
+                "name": "GitHub",
+                "enabled": true,
+                "state": "unauthenticated",
+                "origin": "builtin",
+                "exception_reason": "source_error",
+                "partition": "exception",
+                "coverage": "observed",
+                "server_id": "github",
+                "transport": "connector",
+                "run_on": "manager",
+                "health": "unauthenticated",
+                "eager": 0,
+                "lazy": 0,
+                "off": 0,
+                "ask": 0,
+                "overrides": 0
+              },
+              {
+                "id": "s_cGVyc29uYQ",
+                "kind": "tool_source",
+                "title": "Persona",
+                "name": "Persona",
+                "enabled": true,
+                "state": "ready",
+                "origin": "builtin",
+                "partition": "regular",
+                "coverage": "observed",
+                "eager_bytes": 5200,
+                "server_id": "persona",
+                "transport": "builtin",
+                "run_on": "manager",
+                "health": "ready",
+                "eager": 3,
+                "lazy": 1,
+                "off": 0,
+                "ask": 1,
+                "overrides": 1
+              }
+            ]
+          }
+        ]
+      },
+      "list": {
+        "name": "sources",
+        "counts": {
+          "total": 3,
+          "exceptions": 2,
+          "regular": 1,
+          "inactive": 0
+        },
+        "page": 1,
+        "total_pages": 1,
+        "has_more": false
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/alerts/awaiting_approval": 1,
+        "/alerts/offline_nodes": 1,
+        "/alerts/tripped_hooks": null,
+        "/capabilities/inbox_retry": true,
+        "/section": "tools",
+        "/tools/roles/0/budget_bytes": 18800,
+        "/tools/roles/0/server_summaries/0/activation_state": "awaiting_approval",
+        "/tools/roles/0/server_summaries/0/server_id": "demo"
+      }
+    }
+  },
+  {
+    "name": "wiring_pause",
+    "description": "Holding back one extension rule.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_pause",
+    "input": {
+      "target": "hook",
+      "id": "h_ZGVtby9jb25maXJt",
+      "paused": true,
+      "all_hooks_paused": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/all_hooks_paused": false,
+        "/paused": true,
+        "/target": "hook"
+      }
+    }
+  },
+  {
+    "name": "wiring_hooks",
+    "description": "The Hooks section: a paused extension rule with its recorded counts and a rule of a hook file.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring",
+    "input": {
+      "section": "hooks",
+      "revision": "85399a5686541bbd",
+      "policy_revision": 2,
+      "declaration_revision": "21212028070f0606",
+      "started_at": "2026-01-01T13:04:05Z",
+      "floor": [
+        "persona_settings"
+      ],
+      "kernel_invariants": [
+        "floor_tools",
+        "external_untrusted",
+        "widening_needs_card",
+        "hooks_end_turns",
+        "updates_keep_work"
+      ],
+      "capabilities": {
+        "dry_run": true,
+        "global_hook_pause": true,
+        "hook_pause_scope": [
+          "manager",
+          "extensions"
+        ],
+        "inbox_retry": true
+      },
+      "alerts": {
+        "tripped_hooks": null,
+        "offline_nodes": 1,
+        "uncertain_inbox": 1,
+        "overflow_roles": 0,
+        "all_hooks_paused": false,
+        "awaiting_approval": 1,
+        "definition_changed": 0
+      },
+      "exceptions": [
+        {
+          "kind": "awaiting_approval",
+          "count": 1,
+          "links": []
+        },
+        {
+          "kind": "offline_nodes",
+          "count": 1,
+          "links": [
+            {
+              "type": "node",
+              "id": "m_laptop"
+            }
+          ]
+        },
+        {
+          "kind": "uncertain_inbox",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "inbox"
+            }
+          ]
+        },
+        {
+          "kind": "source_error",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "tools"
+            }
+          ]
+        }
+      ],
+      "launchers": [
+        {
+          "name": "claude",
+          "capability": "tool_list_refresh",
+          "capability_status": "unobserved"
+        }
+      ],
+      "nodes": {
+        "total": 2,
+        "online": 1,
+        "offline": 1,
+        "offline_list": [
+          {
+            "id": "m_laptop",
+            "name": "laptop",
+            "last_observed_at": "2026-01-02T02:26:05Z"
+          }
+        ]
+      },
+      "rules": {
+        "coverage": "unobserved"
+      },
+      "hooks": {
+        "phase": "all",
+        "phase_counts": {
+          "all": 2,
+          "tools": 2
+        }
+      },
+      "list": {
+        "name": "hooks",
+        "counts": {
+          "total": 2,
+          "exceptions": 0,
+          "regular": 2,
+          "inactive": 0
+        },
+        "items": [
+          {
+            "id": "h_YXNrLWJlZm9yZS1wdXNo",
+            "kind": "hook",
+            "title": "ask-before-push",
+            "enabled": true,
+            "state": "active",
+            "origin": "hooks/demo.json",
+            "partition": "regular",
+            "coverage": "unobserved",
+            "rule_id": "ask-before-push",
+            "event": "PreToolCall",
+            "plane": "node",
+            "mode": "gate",
+            "handler": "declarative",
+            "action": "ask_owner",
+            "counter_window": "since_start"
+          },
+          {
+            "id": "h_ZGVtby9jb25maXJt",
+            "kind": "hook",
+            "title": "demo/confirm",
+            "enabled": true,
+            "paused": true,
+            "pausable": true,
+            "state": "paused",
+            "origin": "extension:demo",
+            "partition": "regular",
+            "coverage": "partial",
+            "rule_id": "demo/confirm",
+            "event": "PreToolCall",
+            "plane": "node",
+            "mode": "gate",
+            "handler": "extension",
+            "hits_since_start": 1,
+            "runs_since_start": 1,
+            "blocked_since_start": 1,
+            "last_hit_at": "2026-01-01T13:04:05Z",
+            "counter_window": "since_start"
+          }
+        ],
+        "page": 1,
+        "total_pages": 1,
+        "has_more": false
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/hooks/phase_counts/tools": 2,
+        "/list/counts/total": 2,
+        "/section": "hooks"
+      }
+    }
+  },
+  {
+    "name": "wiring_inbox",
+    "description": "The Channels and inbox section: the last day's flow, the rules and the ways in.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring",
+    "input": {
+      "section": "inbox",
+      "revision": "85399a5686541bbd",
+      "policy_revision": 2,
+      "declaration_revision": "21212028070f0606",
+      "started_at": "2026-01-01T13:04:05Z",
+      "floor": [
+        "persona_settings"
+      ],
+      "kernel_invariants": [
+        "floor_tools",
+        "external_untrusted",
+        "widening_needs_card",
+        "hooks_end_turns",
+        "updates_keep_work"
+      ],
+      "capabilities": {
+        "dry_run": true,
+        "global_hook_pause": true,
+        "hook_pause_scope": [
+          "manager",
+          "extensions"
+        ],
+        "inbox_retry": true
+      },
+      "alerts": {
+        "tripped_hooks": null,
+        "offline_nodes": 1,
+        "uncertain_inbox": 1,
+        "overflow_roles": 0,
+        "all_hooks_paused": false,
+        "awaiting_approval": 1,
+        "definition_changed": 0
+      },
+      "exceptions": [
+        {
+          "kind": "awaiting_approval",
+          "count": 1,
+          "links": []
+        },
+        {
+          "kind": "offline_nodes",
+          "count": 1,
+          "links": [
+            {
+              "type": "node",
+              "id": "m_laptop"
+            }
+          ]
+        },
+        {
+          "kind": "uncertain_inbox",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "inbox"
+            }
+          ]
+        },
+        {
+          "kind": "source_error",
+          "count": 1,
+          "links": [
+            {
+              "type": "section",
+              "id": "tools"
+            }
+          ]
+        }
+      ],
+      "launchers": [
+        {
+          "name": "claude",
+          "capability": "tool_list_refresh",
+          "capability_status": "unobserved"
+        }
+      ],
+      "nodes": {
+        "total": 2,
+        "online": 1,
+        "offline": 1,
+        "offline_list": [
+          {
+            "id": "m_laptop",
+            "name": "laptop",
+            "last_observed_at": "2026-01-02T02:26:05Z"
+          }
+        ]
+      },
+      "rules": {
+        "coverage": "unobserved"
+      },
+      "inbox": {
+        "flow": {
+          "since": "2026-01-01T03:04:05Z",
+          "received": 5,
+          "muted": 2,
+          "waiting": 1,
+          "delivered": 1,
+          "attention": 1,
+          "unrouted": 0
+        },
+        "window": "24h",
+        "uncertain_open": 1,
+        "next_flush_at": "2026-01-02T03:06:05Z",
+        "settled_days": 30,
+        "attention_days": 90,
+        "groups": [
+          {
+            "class": "chat_plugins",
+            "count": 1
+          },
+          {
+            "class": "connectors",
+            "count": 1,
+            "attention": 1
+          },
+          {
+            "class": "http_push",
+            "count": 1
+          }
+        ],
+        "channels": [
+          {
+            "id": "c_Y29ubmVjdG9ycwBnaXRodWI",
+            "kind": "inbox_connector",
+            "title": "GitHub",
+            "enabled": true,
+            "state": "unauthenticated",
+            "exception_reason": "source_error",
+            "partition": "exception",
+            "links": [
+              {
+                "type": "inbox"
+              }
+            ],
+            "coverage": "observed",
+            "class": "connectors",
+            "source": "github",
+            "rules_count": 1
+          },
+          {
+            "id": "c_aHR0cF9wdXNoAGNp",
+            "kind": "http_ingest",
+            "title": "ci",
+            "enabled": true,
+            "state": "enabled",
+            "partition": "regular",
+            "links": [
+              {
+                "type": "inbox"
+              }
+            ],
+            "coverage": "unobserved",
+            "class": "http_push",
+            "source": "http:ci",
+            "trust_self_reported": true,
+            "rules_count": 1,
+            "received": 3,
+            "last_event_at": "2026-01-02T02:59:05Z"
+          },
+          {
+            "id": "c_Y2hhdF9wbHVnaW5zAGV4YW1wbGU",
+            "kind": "channel_plugin",
+            "title": "Example Chat",
+            "enabled": true,
+            "state": "enabled",
+            "partition": "regular",
+            "links": [
+              {
+                "type": "inbox"
+              }
+            ],
+            "coverage": "observed",
+            "class": "chat_plugins",
+            "toggle": {
+              "extension": "example-chat",
+              "point": "channel",
+              "id": "example"
+            },
+            "direct_main": true
+          }
+        ],
+        "flows": [
+          {
+            "id": "f_YnVpbHRpbi9kZWxpdmVyLXRvLW1haW4",
+            "kind": "inbox_rule",
+            "title": "builtin/deliver-to-main",
+            "enabled": true,
+            "state": "attention",
+            "exception_reason": "uncertain_inbox",
+            "partition": "exception",
+            "links": [
+              {
+                "type": "inbox"
+              }
+            ],
+            "coverage": "observed",
+            "rule_id": "builtin/deliver-to-main",
+            "sources": [
+              "http:ci"
+            ],
+            "group": "consume",
+            "delivered": 1,
+            "waiting": 0,
+            "uncertain": 1,
+            "failed": 0,
+            "gated": 0
+          },
+          {
+            "id": "f_ZGVtby9kaWdlc3Q",
+            "kind": "inbox_rule",
+            "title": "demo/digest",
+            "enabled": true,
+            "state": "active",
+            "partition": "regular",
+            "links": [
+              {
+                "type": "inbox"
+              }
+            ],
+            "coverage": "observed",
+            "rule_id": "demo/digest",
+            "sources": [
+              "github"
+            ],
+            "group": "consume",
+            "delivered": 0,
+            "waiting": 1,
+            "uncertain": 0,
+            "failed": 0,
+            "gated": 0
+          }
+        ],
+        "coverage": {
+          "flow": "observed",
+          "channels": "observed"
+        }
+      },
+      "list": {
+        "name": "flows",
+        "counts": {
+          "total": 2,
+          "exceptions": 1,
+          "regular": 1,
+          "inactive": 0
+        },
+        "page": 1,
+        "total_pages": 1,
+        "has_more": false
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/inbox/channels/0/partition": "exception",
+        "/inbox/flow/received": 5,
+        "/inbox/flows/0/rule_id": "builtin/deliver-to-main",
+        "/inbox/flows/0/uncertain": 1
+      }
+    }
+  },
+  {
+    "name": "wiring_brick_rule",
+    "description": "A rule of a hook file opened: its declaration as far as it may be shown.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_brick",
+    "input": {
+      "row": {
+        "id": "h_YXNrLWJlZm9yZS1wdXNo",
+        "kind": "hook",
+        "title": "ask-before-push",
+        "enabled": true,
+        "state": "active",
+        "origin": "hooks/demo.json",
+        "partition": "regular",
+        "coverage": "unobserved",
+        "rule_id": "ask-before-push",
+        "event": "PreToolCall",
+        "plane": "node",
+        "mode": "gate",
+        "handler": "declarative",
+        "action": "ask_owner",
+        "counter_window": "since_start"
+      },
+      "hook": {
+        "event": "PreToolCall",
+        "plane": "node",
+        "mode": "gate",
+        "origin_file": "hooks/demo.json",
+        "raw_declaration": "{\n  \"event\": \"PreToolCall\",\n  \"handler\": {\n    \"action\": \"ask_owner\",\n    \"reason\": \"Pushing needs the owner.\",\n    \"type\": \"declarative\"\n  },\n  \"id\": \"ask-before-push\",\n  \"match\": {\n    \"tool_names\": [\n      \"Bash\"\n    ],\n    \"command_regex\": \"\\\\bgit\\\\s+push\\\\b\"\n  }\n}",
+        "recent": []
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/hook/event": "PreToolCall",
+        "/hook/origin_file": "hooks/demo.json"
+      }
+    }
+  },
+  {
+    "name": "wiring_brick_flow",
+    "description": "An inbox rule opened: its latest receipts.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_brick",
+    "input": {
+      "row": {
+        "id": "f_YnVpbHRpbi9kZWxpdmVyLXRvLW1haW4",
+        "kind": "inbox_rule",
+        "title": "builtin/deliver-to-main",
+        "enabled": true,
+        "state": "attention",
+        "exception_reason": "uncertain_inbox",
+        "partition": "exception",
+        "links": [
+          {
+            "type": "inbox"
+          }
+        ],
+        "coverage": "observed",
+        "rule_id": "builtin/deliver-to-main",
+        "sources": [
+          "http:ci"
+        ],
+        "group": "consume",
+        "delivered": 1,
+        "waiting": 0,
+        "uncertain": 1,
+        "failed": 0,
+        "gated": 0
+      },
+      "flow": {
+        "runs": [
+          {
+            "rule_id": "builtin/deliver-to-main",
+            "item_id": "http:00112233445566778899aabbccddeeff",
+            "version": "0011223344556677",
+            "run_id": "http-inbox-0011",
+            "state": "uncertain",
+            "not_before": "2026-01-02T03:04:05Z",
+            "created_at": "2026-01-02T03:04:05Z"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/flow/runs/0/state": "uncertain"
+      }
+    }
+  },
+  {
+    "name": "wiring_trace",
+    "description": "The record: newest first, and what it does not cover.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_trace",
+    "input": {
+      "items": [
+        {
+          "seq": 3,
+          "at": "2026-01-01T13:04:05Z",
+          "domain": "wiring",
+          "event": "pause",
+          "plane": "manager",
+          "stage": "owner",
+          "rule_id": "demo/confirm",
+          "outcome": "paused"
+        },
+        {
+          "seq": 2,
+          "at": "2026-01-01T13:04:05Z",
+          "domain": "tool",
+          "source_id": "machine_exec",
+          "event": "PreToolCall",
+          "plane": "manager",
+          "policy_revision": 2,
+          "stage": "policy",
+          "session": "s_example",
+          "duration_ms": 4200,
+          "outcome": "allowed"
+        },
+        {
+          "seq": 1,
+          "at": "2026-01-01T13:04:05Z",
+          "domain": "hook",
+          "event": "PreToolCall",
+          "plane": "node",
+          "stage": "run",
+          "rule_id": "demo/confirm",
+          "session": "s_example",
+          "invocation_id": "hk_example",
+          "duration_ms": 12,
+          "outcome": "denied"
+        }
+      ],
+      "coverage": {
+        "started_at": "2026-01-01T13:04:05Z",
+        "ring_wrapped": false,
+        "restarted": false,
+        "offline_nodes": [
+          {
+            "id": "m_laptop",
+            "name": "laptop",
+            "last_observed_at": "2026-01-02T02:26:05Z"
+          }
+        ],
+        "offline_count": 1,
+        "earliest_seq": 1,
+        "newest_seq": 3,
+        "resnapshot_required": false,
+        "unobserved": [
+          "computer_hooks",
+          "passed_calls"
+        ]
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/coverage/offline_count": 1,
+        "/coverage/ring_wrapped": false,
+        "/items/0/domain": "wiring",
+        "/items/1/outcome": "allowed"
+      }
+    }
+  },
+  {
+    "name": "wiring_dry_run",
+    "description": "A dry run: which rules would take a push in; nothing runs.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_dry_run",
+    "input": {
+      "event": "PreToolCall",
+      "plane": "node",
+      "matches": [
+        {
+          "id": "h_ZGVtby9jb25maXJt",
+          "rule_id": "demo/confirm",
+          "title": "demo/confirm",
+          "order": 1,
+          "handler": "extension",
+          "failure_policy": "fail_closed",
+          "would_execute_handler": "extension",
+          "paused": true
+        },
+        {
+          "id": "h_YXNrLWJlZm9yZS1wdXNo",
+          "rule_id": "ask-before-push",
+          "title": "ask-before-push",
+          "order": 2,
+          "handler": "declarative",
+          "action": "ask_owner"
+        }
+      ],
+      "evaluated": 2,
+      "invalid": [],
+      "all_hooks_paused": false,
+      "unobserved": [
+        "computer_files",
+        "workspace_files"
+      ],
+      "executed": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/executed": false,
+        "/matches/1/action": "ask_owner"
+      }
+    }
+  }
+]

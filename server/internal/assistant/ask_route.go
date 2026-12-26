@@ -347,7 +347,7 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 	if err != nil {
 		return "", err
 	}
-	a, result := s.lifecycleHooks.Escalation(ctx, hookwire.SessionContext{SessionID: self, TodoID: t.ID}, a)
+	a, result := s.hooks(ctx).Escalation(ctx, hookwire.SessionContext{SessionID: self, TodoID: t.ID}, a)
 	if err := result.Err(); err != nil {
 		return "", err
 	}
