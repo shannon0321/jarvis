@@ -47,7 +47,7 @@ beforeEach(() => {
     if (detail && u.pathname.endsWith(`/todos/${detail.id}`)) return down ? Response.json({ error: "away" }, { status: 503 }) : Response.json({ todo: detail });
     return Response.json({});
   });
-  Object.assign(getState(), { machines: [{ id: "mac", name: "MacBook", online: true }] });
+  Object.assign(getState(), { machines: [{ id: "mac", name: "MacBook", online: true }], features: ["git_review"] });
   history.replaceState(null, "", "/");
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -75,6 +75,8 @@ describe("on the card that asks", () => {
   it("says how the work stands in one line, then keeps the place of its pictures until they are known", async () => {
     await draw(<ProofStrip todo={task("t1")} compact />);
     expect(facts()!.textContent).toBe([checked, "PR #7" + t("todos.delivery_pr"), t("cockpit.view_changes")].join("·"));
+    // the link stands in the line itself: a box around it could shrink under it on a narrow card (measured in a browser)
+    expect(facts()!.querySelector("a")!.parentElement).toBe(facts());
     expect([waits()?.style.height, tiles()]).toEqual(["48px", []]);
     await answered();
     expect([waits(), names()]).toEqual([null, ["home.png", "dark.png"]]);
@@ -91,10 +93,18 @@ describe("on the card that asks", () => {
     expect(column().panel).toEqual({ kind: "review", mid: "mac", sid: "w", cwd: "/w/app", scope: "branch" });
   });
 
+  it("offers the changes only where the hub can show them", async () => {
+    Object.assign(getState(), { features: ["file_thumb"] });
+    await draw(<ProofStrip todo={task("t11")} compact />);
+    expect([facts()?.textContent?.startsWith(checked), host.querySelector("[data-proof-changes]")]).toEqual([true, null]);
+  });
+
   it("says in red only that it was sent back", async () => {
     const sent = task("t3");
     await draw(<ProofStrip todo={{ ...sent, supervision: { ...sent.supervision!, state: "rework", round: 2 } }} compact />);
     expect([...host.querySelectorAll(".text-red")].map((el) => el.textContent)).toEqual([t("assistant-tasks.review_rework", { round: 2 })]);
+    // first in its line, so that a narrow card cuts the counts before the warning
+    expect(facts()!.textContent!.startsWith(t("assistant-tasks.review_rework", { round: 2 }) + "·" + t("todos.criteria_checked", { count: "1/2" }))).toBe(true);
   });
 
   it("keeps no place for pictures that are gone, nor on a computer that is away", async () => {

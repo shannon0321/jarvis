@@ -39,6 +39,11 @@ LOST_RECEIPT = False
 CATALOG = os.environ.get("MOCK_SESSIONS_CATALOG") == "1" and os.environ.get("MOCK_SESSIONS_LIST") == "1"
 
 
+# MOCK_PROOF=1 opens its worker's branch review, as a hub with git_review does (mock_review.py).
+if os.environ.get("MOCK_PROOF") == "1":
+    os.environ.setdefault("MOCK_REVIEW", "1")
+
+
 def features():
     # Match proto.Features, retaining the existing terminal fixture switches.
     return ["error_codes", "client_hello", "heartbeat", "app_ping", "client_msg_id", "send_refusals",
@@ -26470,7 +26475,7 @@ if MOCK_PROOF:
                              {"id": "hold", "label": "先不合", "on_pick": "answer"}]}})
 MOCK_HELP.append("MOCK_PROOF=1  A task waiting for the owner with its proof: a decision in the tray over Main, checks whose "
                  "evidence names three screenshots and a note on the MacBook, delivery `pr`; its row in the list is light "
-                 "(no evidence), GET /api/v1/todos/{id} has it")
+                 "(no evidence), GET /api/v1/todos/{id} has it; turns MOCK_REVIEW=1 on, so its worker's changes open")
 
 
 # ---------- the mock's domains (scripts/mock/mock_domains.py) ----------

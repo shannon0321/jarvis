@@ -12,15 +12,17 @@ import { openPanel } from "../../lib/panel";
 import { askPaths, pathStat } from "../../lib/path-presence";
 import { prLink } from "../../lib/pr-link";
 import { proofPaths, shipped, type ProofPaths } from "../../lib/proof";
-import { useStore } from "../../lib/store";
+import { hubHas, useStore } from "../../lib/store";
 import { checkStanding } from "../../lib/supervision";
 import { ownerAgent } from "../../lib/todo-members";
 import { todoDetail } from "../../lib/todo-rows";
 import { heldDelivery, type Todo } from "../../lib/todos";
 import { mediaKindOf } from "../../lib/turn-labels";
+import { REVIEW_FEATURE } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StateGlyph } from "../../ui/icons/StateGlyph";
+import { YIELDS } from "../chat/ComposerBar";
 import { FileCards, useNamedFiles } from "../chat/FileCards";
 import { TurnImages } from "../chat/TurnImages";
 import { DeliveryFact } from "../todos/DeliveryFact";
@@ -71,22 +73,31 @@ function useWhole(row: Todo): Todo | undefined {
 export function ProofStrip({ todo, compact = false }: { todo: Todo; compact?: boolean }) {
   const whole = useWhole(todo);
   const proof = whole ? proofPaths(whole) : [];
+  // a hub without it cannot show the changes
+  const reviews = useStore((s) => hubHas(s.features, REVIEW_FEATURE));
   if (!compact) return <>{proof.map((named) => <Computer key={named.mid} {...named} />)}</>;
   const standing = checkStanding(todo.supervision), held = heldDelivery(todo), pr = prLink(todo.pr_url);
   const live = !held && Boolean(shipped(todo));
   if (!standing && !held && !live && !pr && !proof.length) return null;
   // what the one who does the task changed, on the branch of their directory
-  const worker = ownerAgent(todo), changes = worker?.cwd ? { mid: worker.machine_id, sid: worker.session_id, cwd: worker.cwd } : undefined;
+  const worker = ownerAgent(todo), changes = reviews && worker?.cwd ? { mid: worker.machine_id, sid: worker.session_id, cwd: worker.cwd } : undefined;
+  // A narrow card cuts the delivery's words first (YIELDS), then the standing from its end: sent back, it says so first, so
+  // that what is cut is the counts and never the warning.
   const facts = [
-    standing && <span className="min-w-0 truncate">{t("todos.criteria_checked", { count: standing.count })}</span>,
-    standing?.claimed ? <span className="min-w-0 truncate">{t("todos.criteria_claimed", { count: standing.claimed })}</span> : null,
-    standing?.is === "rework" && <span className="shrink-0 text-red">{t("assistant-tasks.review_rework", { round: todo.supervision?.round || 1 })}</span>,
-    (pr || held || live) && <span className="flex min-w-0 shrink-100 items-center gap-1">
-      {pr && <a href={pr.url} target="_blank" rel="noreferrer noopener" aria-label={pr.label} className="touch-hit shrink-0 rounded-chip text-accent-ink hover:underline">{pr.text}</a>}
-      {/* the words of its page; the link stands before them, outside what a narrow card cuts */}
-      {held && <DeliveryFact todo={{ ...todo, pr_url: undefined }} />}
-      {live && <span className="flex shrink-0 items-center gap-1"><StateGlyph state="done" size={13} className="text-green" />{t("cockpit.shipped")}</span>}
+    standing && <span className="min-w-0 truncate">
+      {standing.is === "rework" && <><span className="text-red">{t("assistant-tasks.review_rework", { round: todo.supervision?.round || 1 })}</span>{within}</>}
+      {t("todos.criteria_checked", { count: standing.count })}
+      {standing.claimed > 0 && <>{within}{t("todos.criteria_claimed", { count: standing.claimed })}</>}
     </span>,
+    // the link and the words stand in the line itself: a box around them could shrink under the link, and it did
+    (pr || held || live) && <>
+      {pr && <a href={pr.url} target="_blank" rel="noreferrer noopener" aria-label={pr.label} className="touch-hit shrink-0 rounded-chip text-link">{pr.text}</a>}
+      {/* The words of its page, their link standing before them, outside what a narrow card cuts. Sent back, they give way
+          altogether; else they start from their first words and grow into what room there is: a gate's long name is cut
+          before the counts, and no card shows a letter or two of them. */}
+      {held && <DeliveryFact todo={{ ...todo, pr_url: undefined }} className={standing?.is === "rework" ? YIELDS : "max-w-max grow basis-[4em]"} />}
+      {live && <span className="flex shrink-0 items-center gap-1"><StateGlyph state="done" size={13} className="text-green" />{t("cockpit.shipped")}</span>}
+    </>,
     changes && <button type="button" data-proof-changes onClick={() => openPanel({ kind: "review", ...changes, scope: "branch" })}
       className="touch-hit flex shrink-0 items-center gap-0.5 rounded-chip text-accent-ink hover:underline">
       {t("cockpit.view_changes")}<Icon name="chevronRight" size={12} />
@@ -94,13 +105,16 @@ export function ProofStrip({ todo, compact = false }: { todo: Todo; compact?: bo
   ].filter(Boolean);
   return (
     <div data-proof data-scroll-x onPointerDown={keepViewerPress} className="mb-1 flex min-w-0 flex-col gap-1">
-      {facts.length > 0 && <div data-proof-facts className="-mx-ring flex min-w-0 items-center gap-1.5 overflow-x-clip px-ring text-label leading-4 whitespace-nowrap text-ink-3">
+      {facts.length > 0 && <div data-proof-facts className="-mx-ring flex min-w-0 items-center gap-1 overflow-x-clip px-ring text-label leading-4 whitespace-nowrap text-ink-3">
         {facts.map((fact, i) => <Fragment key={i}>{i > 0 && <span aria-hidden>·</span>}{fact}</Fragment>)}
       </div>}
       {proof.length > 0 && <div className={cx("flex min-w-0 gap-2 empty:hidden *:min-w-0", RING_ROOM)}>{proof.map((named) => <Computer key={named.mid} compact {...named} />)}</div>}
     </div>
   );
 }
+
+/** The dot between two parts of one item of the line, as far apart as the items are. */
+const within = <span aria-hidden className="mx-1">·</span>;
 
 /** A press in the viewer a tile opened, which stands elsewhere in the page, stays with it: the tray's swipe would take it
  *  along the tree of components. */
