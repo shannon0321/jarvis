@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { exitsPlay } from "../lib/busy-motion";
 import { onBeforeFold } from "../lib/layout";
+import { EASE } from "../ui/atoms/easing";
 import { DEPTH, LAND, play } from "./cockpit/motion";
 
 /** The dock's width. */
@@ -15,6 +16,24 @@ const PARTS = "[data-chat-title-row], [data-chat-title-row] + div > *, [data-str
 const WORDS = "[data-assistant-switcher] > span:last-of-type, [data-sidebar-head] .sidebar-row > :not(:first-child), [data-new-agent], [data-fold-sidebar], [data-agents-view], [data-row-scroller], [data-usage-bars]";
 /** The dock's own, that the open sidebar has elsewhere or nowhere. */
 const DOCKED = ".dock-count, .dock-list > *, .dock > [data-fold-sidebar]";
+/** The same on their way out: they all go at once, so the list goes as one. */
+const LEAVING = ".dock-count, .dock-list, .dock > [data-fold-sidebar]";
+/** How far out of sight a row of the sidebar's list is still whole in its likeness. */
+const SPARE = 80;
+
+/** A likeness of the sidebar. A row of its list that is far out of sight is empty in it (`.sidebar-row` keeps the height), so what
+ *  is seen stands where it stood, and the likeness's style and layout cost about what is in sight, however long the list is. */
+function likeness(side: HTMLElement) {
+  const copy = side.cloneNode(true) as HTMLElement, list = side.querySelector("[data-row-scroller]");
+  if (list) {
+    const view = list.getBoundingClientRect(), rows = copy.querySelectorAll("[data-row-scroller] .sidebar-row");
+    list.querySelectorAll(".sidebar-row").forEach((row, i) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      if (bottom < view.top - SPARE || top > view.bottom + SPARE) rows[i].replaceChildren();
+    });
+  }
+  return copy;
+}
 
 /** Where the page is seen: its middle, and the left edge of each of its parts, of the one that scrolls its words'. */
 export function seePage() {
@@ -50,7 +69,7 @@ export function useSidebarFold(column: RefObject<HTMLElement | null>, folded: bo
     stop.current?.();
     stop.current = undefined;
     // what leaves is shown by a likeness: React draws the other one in its place
-    was.current = { folded: drawn.current, width: el.offsetWidth, page: seePage(), side: side.cloneNode(true) as HTMLElement, scrolled: side.querySelector("[data-row-scroller]")?.scrollTop ?? 0 };
+    was.current = { folded: drawn.current, width: el.offsetWidth, page: seePage(), side: likeness(side), scrolled: side.querySelector("[data-row-scroller]")?.scrollTop ?? 0 };
   }), [column]);
   useEffect(() => () => stop.current?.(), []);
   useLayoutEffect(() => {
@@ -86,14 +105,18 @@ export function useSidebarFold(column: RefObject<HTMLElement | null>, folded: bo
       if (rows) rows.scrollTop = from.scrolled;
       run(canvas, [still, out], { fill: "forwards" });
       run(words, [{ ...still, opacity: 1 }, { opacity: 1, offset: .55 }, { ...back, opacity: 0 }], { fill: "forwards" });
-      words.querySelectorAll(WORDS).forEach((word) => run(word, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-out", fill: "forwards" }));
-      side.querySelectorAll(DOCKED).forEach((item, i) => run(item, [{ opacity: 0, transform: "translateX(-8px) scale(.86)" }, { opacity: 1, transform: "none" }], { ...LAND, delay: 120 + Math.min(i, 3) * 35, fill: "backwards" }, landing));
+      words.querySelectorAll(WORDS).forEach((word) => run(word, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: EASE, fill: "forwards" }));
+      // an Agent below what the dock's list shows would land unseen: it gets no track, so a hundred cost no more than fill the
+      // list. Where each stands is read for all of them before the first one moves, so no style pass comes between two of them.
+      const list = side.querySelector(".dock-list"), under = list?.getBoundingClientRect().bottom ?? 0;
+      const landed = [...side.querySelectorAll(DOCKED)].map((item) => item.parentElement !== list || item.getBoundingClientRect().top < under ? item : null);
+      landed.forEach((item, i) => run(item, [{ opacity: 0, transform: "translateX(-8px) scale(.86)" }, { opacity: 1, transform: "none" }], { ...LAND, delay: 120 + Math.min(i, 3) * 35, fill: "backwards" }, landing));
     } else {
       run(el, [out, still]);
       run(side, [back, still]);
       const dock = add(from.side, "fold-ghost", from.width, el);
       run(dock, [back, still]);
-      dock.querySelectorAll(DOCKED).forEach((item) => run(item, [{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }));
+      dock.querySelectorAll(LEAVING).forEach((item) => run(item, [{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: EASE, fill: "forwards" }));
       side.querySelectorAll(WORDS).forEach((word, i) =>
         run(word, [{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: 60 + Math.min(i, 8) * 16, fill: "backwards" }));
     }

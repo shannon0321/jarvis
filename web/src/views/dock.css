@@ -43,9 +43,9 @@
 :is([data-folding], [data-sliding]) main { overflow: visible; }
 :is([data-folding], [data-sliding]) main ~ :is([data-rail="standing"], aside) { position: relative; z-index: 1; }
 /* A column that comes: the page has its new width at once, so the line under its header goes on to where the column still is. */
-:is([data-folding="out"], [data-sliding="in"]) main :has(> [data-chat-title-row]) { border-image: linear-gradient(color-mix(in oklab, var(--line) 70%, transparent) 0 0) 1 / 0 0 1px; }
-[data-folding="out"] main :has(> [data-chat-title-row]) { border-image-outset: 0 0 0 100vw; }
-[data-sliding="in"] main :has(> [data-chat-title-row]) { border-image-outset: 0 100vw 0 0; }
+:is([data-folding="out"], [data-sliding="in"]) main header:has(> [data-chat-title-row]) { border-image: linear-gradient(color-mix(in oklab, var(--line) 70%, transparent) 0 0) 1 / 0 0 1px; }
+[data-folding="out"] main header:has(> [data-chat-title-row]) { border-image-outset: 0 0 0 100vw; }
+[data-sliding="in"] main header:has(> [data-chat-title-row]) { border-image-outset: 0 100vw 0 0; }
 [data-folding] [data-sidebar-column] { z-index: 2; }
 [data-folding="in"] [data-sidebar-column] { border-color: transparent; }
 [data-folding="out"] [data-sidebar-column] { overflow: hidden; }

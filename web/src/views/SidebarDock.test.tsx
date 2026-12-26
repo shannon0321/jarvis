@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // The dock, the sidebar folded to 56 px: the Agents that ask or are at work on it, the ring that turns only when one of them
 // has done something, the one tip that slides, and the fold itself, which leaves nothing behind (sidebar-fold.ts).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +15,7 @@ import { resetCachedDecisions } from "../lib/decisions";
 import { getLayout, toggleSidebarColumn, useLayout } from "../lib/layout";
 import type { Route } from "../lib/router";
 import { getState, reset, upsertSession } from "../lib/store";
+import { EASE } from "../ui/atoms/easing";
 import { cockpitFixture, type CockpitFixture } from "../test-support/cockpit-fixture";
 import { MissionProvider } from "./cockpit/mission-context";
 import { useSidebarFold } from "./sidebar-fold";
@@ -137,32 +140,36 @@ describe("the Agents on the dock", () => {
 });
 
 describe("the fold", () => {
-  interface Run { target: Element; frames: Keyframe[]; end: () => void; cancelled: boolean }
+  interface Run { target: Element; frames: Keyframe[]; options: KeyframeAnimationOptions; end: () => void; cancelled: boolean }
   let runs: Run[];
   let reduced = false;
+  /** How many Agents the open list and the dock have. */
+  let many = 1;
   function Column() {
     const column = useRef<HTMLDivElement>(null), folded = useLayout().sidebarCollapsed;
     useSidebarFold(column, folded);
     return <div data-app-shell>
       <div ref={column} data-sidebar-column>{folded
-        ? <aside className="dock"><a className="dock-item" href="/">main</a><nav className="dock-list"><a href="/a">agent</a></nav><button data-fold-sidebar>open</button></aside>
-        : <aside data-sidebar-rows><div data-sidebar-head><a className="sidebar-row" href="/"><svg /><span>main</span></a></div><div data-row-scroller><a className="sidebar-row" href="/a"><svg /><span>agent</span></a></div><div data-usage-bars /></aside>}</div>
+        ? <aside className="dock"><a className="dock-item" href="/">main<span className="dock-count">1</span></a><nav className="dock-list">{Array.from({ length: many }, (_, i) => <a key={i} href="/a">agent</a>)}</nav><button data-fold-sidebar>open</button></aside>
+        : <aside data-sidebar-rows><div data-sidebar-head><a className="sidebar-row" href="/"><svg /><span>main</span></a></div><div data-row-scroller>{Array.from({ length: many }, (_, i) => <a key={i} className="sidebar-row" href="/a"><svg /><span>agent</span></a>)}</div><div data-usage-bars /></aside>}</div>
       <main><div data-chat-title-row /></main>
     </div>;
   }
   const copies = () => host.querySelectorAll(".fold-canvas, .fold-ghost");
   const folding = () => host.querySelector("[data-folding]");
+  const show = (agents: number) => { many = agents; act(() => root.render(<Column />)); };
   const settle = async () => { for (const run of runs) run.end(); await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
   beforeEach(() => {
     runs = [];
     reduced = false;
+    many = 1;
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion") && reduced, addEventListener() {}, removeEventListener() {} }));
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => getLayout().sidebarCollapsed ? 56 : 284);
-    Element.prototype.animate = function (this: Element, frames) {
+    Element.prototype.animate = function (this: Element, frames, options) {
       let end!: () => void;
       const finished = new Promise<Animation>((resolve) => { end = () => resolve({} as Animation); });
-      const run: Run = { target: this, frames: frames as Keyframe[], end, cancelled: false };
+      const run: Run = { target: this, frames: frames as Keyframe[], options: options as KeyframeAnimationOptions, end, cancelled: false };
       runs.push(run);
       return { finished, cancel: () => { run.cancelled = true; end(); } } as unknown as Animation;
     };
@@ -212,6 +219,65 @@ describe("the fold", () => {
     expect(copies()).toHaveLength(0);
     expect(folding()).toBeNull();
     expect(host.querySelectorAll("[data-sidebar-column] > aside")).toHaveLength(1);
+  });
+
+  const box = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect;
+  const nth = (el: Element) => [...el.parentElement!.children].indexOf(el);
+
+  it("carries in its likeness only the rows that can be seen, each at its place", () => {
+    // the list is seen from 100 to 400 and stands scrolled by 150 px: row i is at -50 + 30 i
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("[data-row-scroller]")) return box(100, 300);
+      return this.matches("[data-row-scroller] > .sidebar-row") ? box(-50 + 30 * nth(this), 30) : box(0, 0);
+    });
+    show(40);
+    act(() => toggleSidebarColumn());
+    const rows = [...host.querySelectorAll(".fold-ghost [data-row-scroller] > .sidebar-row")];
+    // every row is there, so the list is as long as it was; with 80 px to spare above and below, rows 2 to 17 are whole
+    expect(rows).toHaveLength(40);
+    expect(rows.flatMap((row, i) => row.childElementCount ? [i] : [])).toEqual(Array.from({ length: 16 }, (_, i) => i + 2));
+  });
+
+  it("lands on the dock only what its list shows, so a hundred Agents cost no more tracks than fill it", async () => {
+    // the dock's list is seen down to 400, and its Agent i stands at 100 + 30 i
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches(".dock-list")) return box(80, 320);
+      return this.matches(".dock-list > *") ? box(100 + 30 * nth(this), 30) : box(0, 0);
+    });
+    for (const [agents, seen] of [[7, 7], [10, 10], [40, 10]]) {
+      show(agents);
+      act(() => toggleSidebarColumn());
+      const dock = host.querySelector("[data-sidebar-column] > .dock")!;
+      const on = (selector: string) => runs.filter((run) => dock.contains(run.target) && run.target.matches(selector));
+      expect(on(".dock-list > *").map((run) => run.options.delay)).toEqual([155, 190, 225, 225, 225, 225, 225, 225, 225, 225].slice(0, seen));
+      expect(on(".dock-count, [data-fold-sidebar]")).toHaveLength(2);
+      expect(on(".dock-list")).toHaveLength(0);
+      await settle();
+      act(() => toggleSidebarColumn());
+      await settle();
+      runs = [];
+    }
+  });
+
+  it("fades the dock's likeness away with its list as one, however many Agents are on it, and every fade is on `--ease-out-strong`", async () => {
+    const offCurve = () => runs.filter((run) => run.frames.every((frame) => String(Object.keys(frame)) === "opacity") && run.options.easing !== EASE);
+    show(40);
+    act(() => toggleSidebarColumn());
+    expect(offCurve()).toEqual([]);
+    await settle();
+    runs = [];
+    act(() => toggleSidebarColumn());
+    const ghost = host.querySelector(".fold-ghost")!;
+    expect(runs.filter((run) => run.target !== ghost && ghost.contains(run.target)).map((run) => run.target))
+      .toEqual([".dock-count", ".dock-list", "[data-fold-sidebar]"].map((part) => ghost.querySelector(part)));
+    expect(offCurve()).toEqual([]);
+  });
+
+  it("looks for the title row under its header: a bare `:has()` has the whole page restyled at every fold", () => {
+    const rules = readFileSync(join(__dirname, "dock.css"), "utf8").split("\n").filter((line) => line.includes("data-chat-title-row"));
+    expect(rules).toHaveLength(3);
+    // a `:has()` with no tag, class or attribute of its own leaves the browser nothing to go by but everything
+    expect(rules.filter((line) => !line.includes("main header:has(> [data-chat-title-row])"))).toEqual([]);
   });
 
   it("is at once where motion is reduced", () => {
