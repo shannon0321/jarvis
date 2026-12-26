@@ -119,6 +119,60 @@ func TestRuntimeLauncherSwitchResumesTheSameConversation(t *testing.T) {
 	}
 }
 
+func TestIdleStoppedRuntimeSwitchSendsFirstMessageToNewEngine(t *testing.T) {
+	n, cwd := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	n.runtimeHost = &RuntimeHost{reg: n.runtimes, autoCompanions: true}
+	n.setManaged([]proto.ManagedLauncher{{Name: "claude-relay", Agent: "claude", BaseURL: "https://example.com/v1"}})
+	row := proto.Session{SessionID: identity.NewUUID(), Agent: "codex", Launcher: "codex", Cwd: cwd,
+		StartedByPersona: true, Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{
+			StopCause: proto.StopIdle,
+			Harness:   &proto.HarnessCapabilities{LauncherSwitchPolicy: proto.LauncherSwitchPolicyResume, EngineHandoffTarget: "claude"},
+		}}
+	type delivery struct {
+		engine string
+		input  map[string]any
+	}
+	deliveries := make(chan delivery, 2)
+	source := switchRuntimeFixture(t, n, "codex", func(method string, input map[string]any) (any, error) {
+		switch method {
+		case "session.items":
+			return map[string]any{"items": []proto.Item{}}, nil
+		case "session.close":
+			return nil, nil
+		case "session.send":
+			deliveries <- delivery{"codex", input}
+			return nil, nil
+		}
+		return nil, &rpc.Error{Code: "unsupported"}
+	})
+	switchRuntimeFixture(t, n, "claude", func(method string, input map[string]any) (any, error) {
+		switch method {
+		case "session.start":
+			return map[string]any{"session": proto.Session{SessionID: str(input["session_id"]), Agent: "claude",
+				Launcher: str(input["launcher"]), Cwd: cwd, StartedByPersona: true, Status: proto.StatusIdle}}, nil
+		case "session.send":
+			deliveries <- delivery{"claude", input}
+			return nil, nil
+		}
+		return nil, &rpc.Error{Code: "unsupported"}
+	})
+	n.runtimes.setSessions(source, []proto.Session{row})
+	if _, err := request(t, n, "session.modes", map[string]any{"session_id": row.SessionID, "launcher": "claude-relay", "from": "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	const message = "Continue with the selected engine."
+	result, err := request(t, n, "session.send", map[string]any{"session_id": row.SessionID, "text": message, "apply_switch": true})
+	if err != nil || len(deliveries) != 1 {
+		t.Fatalf("first wake sent %d messages: %v", len(deliveries), err)
+	}
+	got := <-deliveries
+	if got.engine != "claude" || got.input["session_id"] != result["session_id"] || got.input["session_id"] == row.SessionID ||
+		!strings.HasSuffix(str(got.input["text"]), message) {
+		t.Fatalf("first wake reached %s with %v, response %v", got.engine, got.input, result)
+	}
+}
+
 // Switching a running terminal Agent between Claude Code and Codex with the user's next message (engine_switch.go,
 // #5054), against a fake herdr as launcher_switch_test.go does. The handoff's text is engine_handoff.go's: these tests
 // look at the block it is carried in and at the user's words after it, not at its wording.

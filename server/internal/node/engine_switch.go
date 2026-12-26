@@ -410,7 +410,9 @@ func (n *Node) runtimeSwitch(ctx context.Context, source *runtimeConn, row proto
 		n.putPendingSwitch(id, nil)
 		return source, id, text, nil
 	}
-	if row.Status != proto.StatusIdle && row.Status != proto.StatusDone || len(row.Background) != 0 ||
+	quiet := row.Status == proto.StatusIdle || row.Status == proto.StatusDone ||
+		row.Status == proto.StatusOffline && cmp.Or(n.stopCause(id), row.Capabilities.StopCause) == proto.StopIdle
+	if !quiet || len(row.Background) != 0 ||
 		len(row.Queued) != 0 || row.PendingInteractions != 0 ||
 		slices.ContainsFunc(row.Subagents, func(agent proto.Subagent) bool { return agent.Running }) {
 		return source, id, text, nil
