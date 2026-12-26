@@ -28,6 +28,7 @@ import { resetPathPresence } from "../../lib/path-presence";
 import { clearInteractionDrafts } from "../../lib/interaction-drafts";
 import { getContexts, removeContext } from "../../lib/links";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { outboxKey } from "../../lib/outbox";
 import { SEAL_MS } from "../../lib/seal";
 import { applyCompleteSessions, getState, refresh, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
@@ -39,6 +40,7 @@ import { DecisionFocus } from "./DecisionFocus";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
 import { RailContext } from "./rail-context";
+import { aboutTask } from "./to-main";
 import "./DecisionDock"; // it comes late, and reading its modules is not on the first test's time
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1276,6 +1278,125 @@ describe("a worker's question left to Main", () => {
       if (toMain()) offered.push(shown());
     }
     expect([segments().length, offered]).toEqual([4, ["Pick a day for one"]]);
+  });
+});
+
+describe("a second opinion on the work, from the same control", () => {
+  const box = "mac/main";
+  afterEach(() => { for (const { id } of getContexts(box)) removeContext(box, id); });
+  const toMain = () => byId("tray-to-main")!;
+  const entries = () => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+  const pick = async (label: string) => { await click(toMain()); await click(entries().find((row) => row.textContent === label)); };
+  /** A task with something to check, so that the control has two ways. */
+  const checked = (patch: Partial<Todo> = {}) => work("held", "Ship it", { supervision: { supervisor: "main", done_when: ["It ships"] }, ...patch });
+  const words = () => aboutTask(todos[0], t("cockpit.second_opinion_words"));
+  const queued = () => (getState().outbox[outboxKey("mac", "main")] ?? []).map(({ state, text }) => [state, text]);
+  const hubSays = (reply: () => Response | Promise<Response>) => { answer = (path) => path.endsWith("/messages") ? reply() : undefined; };
+  const refusal = () => Response.json({ error: "The computer is away", delivered: "none" }, { status: 400 });
+
+  it("is one control, not a button more: its first way puts the words in Main's box as before", async () => {
+    todos = [checked()];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    expect([...dock()!.querySelectorAll("header button")].map((b) => b.getAttribute("data-testid") ?? b.getAttribute("aria-label") ?? b.textContent))
+      .toEqual(["Ship it", "tray-to-main", t("decisions.fold")]);
+    expect([toMain().textContent, toMain().getAttribute("aria-haspopup"), toMain().getAttribute("aria-expanded")]).toEqual([t("cockpit.hand_to_main"), "menu", "false"]);
+    await click(toMain());
+    expect([entries().map((row) => row.textContent), toMain().getAttribute("aria-expanded"), sent(), storedDraft(box)])
+      .toEqual([[t("cockpit.send_to_main"), t("cockpit.second_opinion")], "true", [], ""]);
+    await click(entries()[0]);
+    expect([entries(), mode(), storedDraft(box), sent()]).toEqual([[], "folded", t("cockpit.hand_to_main_words", { question: "Pick a day for one" }), []]);
+  });
+
+  it.each([
+    ["a decision", () => { decisions = [question("one", {}, { todo_id: "held" })]; return []; }],
+    ["a worker's permission", () => [{ id: "p1", machine_id: "mac", session_id: "s1", kind: "permission", created_at: at, tool_name: "Bash", tool_input: { command: "npm test" } } as Interaction]],
+    // the question of a task that cannot be done as it is: its card's version is when it was asked, not when the task began to wait
+    ["the task's own question", () => {
+      const asked = ranOut("q", "Which way?", {}, revision);
+      todos = [{ ...todos[0], view: asked.view, ask: { ...asked.ask!, outcome: "cannot" } }];
+      return [];
+    }],
+  ])("sends the words at once and takes %s out of the tray", async (_kind, asks) => {
+    todos = [checked()];
+    await show(asks());
+    expect(mode()).toBe("one");
+    await pick(t("cockpit.second_opinion"));
+    // to the letter what `aboutTask` says, and nothing left in the box for the owner to send
+    expect([queued(), storedDraft(box), getContexts(box), dock()]).toEqual([[["sent", words()]], "", [], null]);
+    expect(sent().map(([path, body]) => [path, body.text.replace(/(<\/?)\w+(-context)/g, "$1persona$2")])).toEqual([["/sessions/mac/main/messages", words()]]);
+  });
+
+  it("follows the card that shows: one name of whose it is and one control in the head, whichever it was before", async () => {
+    todos = [checked(), work("plain", "Rename a file")];
+    decisions = [question("one", {}, { todo_id: "held" }), question("two", {}, { todo_id: "plain" })];
+    await show();
+    const head = () => [...dock()!.querySelectorAll("header [data-need-source], header [data-testid=tray-to-main]")].map((b) => [b.textContent, b.getAttribute("aria-haspopup")]);
+    const lead = t("cockpit.hand_to_main");
+    expect(head()).toEqual([["Ship it", null], [lead, "menu"]]);
+    await click(toMain());
+    expect(entries()).toHaveLength(2);
+    // to the next card, with the first one's list open: the list was that card's, and the head is the new one's
+    await click(segments()[1]);
+    expect([entries().length, head()]).toEqual([0, [["Rename a file", null], [lead, null]]]);
+    await click(segments()[0]);
+    expect(head()).toEqual([["Ship it", null], [lead, "menu"]]);
+  });
+
+  it("takes only the card it was asked on; the manager still asking it, it is back once the hub has had the words", async () => {
+    todos = [checked()];
+    decisions = [question("one", {}, { todo_id: "held" }), question("two")];
+    await show();
+    await pick(t("cockpit.second_opinion"));
+    expect([mode(), shown()]).toEqual(["one", "Pick a day for two"]);
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await settle();
+    expect([mode(), segments().map((seg) => seg.title)]).toEqual(["deck", ["Pick a day for one", "Pick a day for two"]]);
+  });
+
+  it("is back as it was where the words are refused, and goes again as that message", async () => {
+    todos = [checked()];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    const before = dock()!.textContent;
+    let arrive!: (reply: Response) => void;
+    hubSays(() => new Promise((done) => { arrive = done; }));
+    await pick(t("cockpit.second_opinion"));
+    // gone before the hub has said anything
+    expect(dock()).toBeNull();
+    await act(async () => arrive(refusal()));
+    await settle();
+    expect([dock()!.textContent, queued()]).toEqual([before, [["failed", words()]]]);
+    answer = undefined;
+    await pick(t("cockpit.second_opinion"));
+    expect([dock(), queued()]).toEqual([null, [["sent", words()]]]);
+  });
+
+  it("keeps the tray's digit keys to itself while its list is open", async () => {
+    todos = [checked()];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    await click(toMain());
+    wait();
+    await press("1");
+    expect([sent(), entries().length, shown()]).toEqual([[], 2, "Pick a day for one"]);
+    await press("Escape");
+    await press("1");
+    expect([sent().map(([path]) => path), dock()]).toEqual([["/decisions/one/resolve"], null]);
+  });
+
+  it.each([
+    ["nothing checked and nothing to show", {}, null],
+    ["a pull request alone", { pr_url: "https://example.com/pull/3" }, "menu"],
+  ])("offers it only where there is work to check: %s", async (_what, patch, haspopup) => {
+    todos = [work("held", "Ship it", patch)];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    expect(toMain().getAttribute("aria-haspopup")).toBe(haspopup);
+    if (haspopup) return;
+    // the one press it was: the words go into Main's box, with no list on the way
+    await click(toMain());
+    expect([entries(), mode(), storedDraft(box)]).toEqual([[], "folded", t("cockpit.hand_to_main_words", { question: "Pick a day for one" })]);
   });
 });
 

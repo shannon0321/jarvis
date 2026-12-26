@@ -75,21 +75,22 @@ export async function carryToMain({ id, sid, todo, words, lift }: { id: string; 
 }
 
 /** Leaves the question a task asks to Main, in `words`, with one press. It is answered with that: it goes from the tray as any answer does and is
- *  back there if the message is refused, which the message says. Whose it is once Main has it is the manager's to say: Main's until it has
- *  answered, then the owner's again if nothing changed. */
-export function useHandOver(todo: Todo, words: string) {
+ *  back there if the message is refused, which the message says. Whose it is once Main has it is the manager's to say: a start that failed or a
+ *  run that was cut off is Main's until it has answered, then the owner's again if nothing changed; any other question stays the owner's, so its
+ *  card comes back once the hub has had the words. `card`: the one in the tray that goes, by default that of work that broke off. */
+export function useHandOver(todo: Todo, words: string, card = { id: todo.id, revision: todo.view?.since ?? "" }) {
   const main = mainConversation(useStore((s) => s.assistant));
-  const text = aboutTask(todo, words), version = todo.view?.since ?? "";
+  const text = aboutTask(todo, words), { id, revision } = card;
   const messageIn = (s: State) => main?.mid ? s.outbox[outboxKey(main.mid, main.sid)]?.findLast((entry) => entry.text === text) : undefined;
   const message = useStore(messageIn);
-  const away = useAway()({ id: todo.id, revision: version });
+  const away = useAway()(card);
 
   const hand = () => {
     // as it is now: pressed twice, the first press is not drawn yet
     const last = messageIn(getState());
     if (!main?.mid || last?.state === "sending") return;
-    const { mid, sid } = main, asked = new Set([todo.id]);
-    const answer = sendEcho([{ id: todo.id, version, tells: [] }]);
+    const { mid, sid } = main, asked = new Set([id]);
+    const answer = sendEcho([{ id, version: revision, tells: [] }]);
     dropEcho(answer); // the message is all that Main shows of it
     const { sent } = last?.state === "failed" ? retryOutboxEntry(mid, sid, last.id) : queueToSession(mid, sid, { text });
     void sent.then((went) => went ? setTimeout(leaveToList, WORD_MS, asked) : settleEcho(answer, asked));

@@ -2,8 +2,8 @@
 // card whose choice is sent by the click. Several are a deck that shows one card: a choice slides on to the next question with
 // none, its place in the run opens them all to jump to, and the foot sends what is chosen in one go while the rest goes on waiting. What
 // is sent leaves the tray at once and becomes the receipt in Main (carry.ts); refused, it comes back with its choice. A worker's question
-// can be left to Main instead, as words in its box (to-main.ts). The tray opens by itself and never takes the keyboard: a question asked
-// for (revealNeed) does.
+// can be left to Main instead, as words in its box, and where there is work to check, Main can be asked to have another model look at it
+// (to-main.ts). The tray opens by itself and never takes the keyboard: a question asked for (revealNeed) does.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
@@ -13,9 +13,12 @@ import { clearChoice, isChosen } from "../../lib/decision-batch";
 import { onMoves, useAway } from "../../lib/decision-echo";
 import type { MissionNeed } from "../../lib/mission";
 import { MissionContext } from "../../lib/mission-store";
+import type { OwnerAction } from "../../lib/owner-actions";
+import { hasProof } from "../../lib/proof";
 import { composing } from "../../lib/send-history";
 import { EDITABLE } from "../../lib/shortcuts";
 import { TAP_GUARD_MS } from "../../lib/tap-guard";
+import type { Todo } from "../../lib/todos";
 import { hasFinePointer } from "../../lib/viewport";
 import { Button, cx, IconButton, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -32,7 +35,7 @@ import { play, playOut } from "./motion";
 import { NeedBody } from "./NeedCard";
 import { useRailControls } from "./rail-context";
 import { askerOf, NeedSource } from "./NeedSource";
-import { askedTask, draftToMain } from "./to-main";
+import { askedTask, draftToMain, useHandOver } from "./to-main";
 import { useTrayItems, type TrayItem } from "./tray-items";
 import { useSwipe } from "./use-swipe";
 
@@ -214,11 +217,12 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     foldTray(false);
   };
 
-  // The tray's keys, wherever on the page nothing is being typed.
+  // The tray's keys, wherever on the page nothing is being typed. While a menu is open the keys are its own, the digits and arrows it does not
+  // take too: the focus stays on the button that opened it, and a digit would answer the card under it.
   const onKey = (e: KeyboardEvent) => {
     const box = root.current, at = e.target instanceof Element ? e.target : document.body;
     if (!box || folded || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || composing(e)) return;
-    if (escapeLayerOpen() || box.closest("[inert]") || at.closest(ELSEWHERE) || document.querySelector("[aria-modal=true]")) return;
+    if (escapeLayerOpen() || box.closest("[inert]") || at.closest(ELSEWHERE) || document.querySelector("[aria-modal=true], [role=menu]")) return;
     const near = at === document.body || at === document.documentElement || box.contains(at);
     if (e.key === "Escape" && near) fold();
     else if (e.key === "Enter" && near && many && ready && !at.closest(PRESSED)) send();
@@ -282,10 +286,8 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
           {many && chosen.length > 0 && <span data-tray-count className="sr-only">{t("decisions.chosen_of", { chosen: chosen.length, total: items.length })}</span>}
         </h3>
         <NeedSource key={opened} need={open} className="ck-swap" />
-        {/* in a narrow tray the run needs the room, and the button is its mark alone, its words still heard */}
-        {toMain && <Button size="sm" tone="quiet" icon="main" testId="tray-to-main" title={t("cockpit.hand_to_main")} onClick={toMain} className={cx("z-2 ml-auto", many && "@max-md:px-2")}>
-          <span className={many ? "@max-md:sr-only" : undefined}>{t("cockpit.hand_to_main")}</span>
-        </Button>}
+        {/* a list left open was the card's before: each card has its own, under a key that is not its name's beside it */}
+        {task && toMain && <HandOver key={`to-main:${opened}`} task={task} action={open.action} many={many} draft={toMain} />}
         {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} className={cx(!toMain && "ml-auto")} />}
         {many && <QueuePeek items={items} at={at} opened={opened} onOpen={go} />}
         <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx("z-2", !many && !toMain && "ml-auto")} />
@@ -303,6 +305,29 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
         <Button size="sm" tone={sendsAll ? "primary" : "secondary"} testId="tray-send" onClick={send}>{t(sendsAll ? "decisions.send_all" : "decisions.send_chosen", { count: chosen.length })}</Button>
       </footer>}
     </section>
+  );
+}
+
+/** The head's way to leave a worker's question to Main: its words go into Main's box, unsent (`draft`). Where the task has checks or proof
+ *  there is a second way, in the same button: another model checks the work before the owner answers, asked of Main at once. In a narrow
+ *  tray the run needs the room, and the button is its mark alone, its words still heard. */
+function HandOver({ task, action, many, draft }: { task: Todo; action: OwnerAction; many: boolean; draft: () => void }) {
+  const menu = useMenu(), button = useRef<HTMLButtonElement>(null);
+  const { hand } = useHandOver(task, t("cockpit.second_opinion_words"), action);
+  const review = hasProof(task) ? hand : undefined;
+  const label = t("cockpit.hand_to_main");
+  return (
+    <>
+      <Button ref={button} size="sm" tone="quiet" icon="main" testId="tray-to-main" title={label} onClick={review ? () => menu.openAt(menu.anchor ? null : button.current) : draft}
+        aria-haspopup={review ? "menu" : undefined} expanded={review ? Boolean(menu.anchor) : undefined} className={cx("z-2 ml-auto", many && "@max-md:px-2")}>
+        <span className={many ? "@max-md:sr-only" : undefined}>{label}</span>
+        {review && <Chevron from="down" open={Boolean(menu.anchor)} className="text-ink-3" />}
+      </Button>
+      {menu.anchor && review && <Menu anchor={menu.anchor} align="right" onClose={menu.close} items={[
+        { key: "main", label: t("cockpit.send_to_main"), icon: "main", onSelect: draft },
+        { key: "review", label: t("cockpit.second_opinion"), icon: "review", onSelect: review },
+      ]} />}
+    </>
   );
 }
 
