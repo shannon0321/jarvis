@@ -15,13 +15,9 @@ const (
 	KindGuest      Kind = "guest"
 )
 
-// mainUpFront is Main's table after its floor, in the order Antigravity, which can declare only so many, takes it:
-// reading knowledge, then the tools Main calls most (the 30-day record, when its ranking by use was retired), then
-// knowledge writes, planning and the owner's decisions.
-var mainUpFront = []string{"knowledge_search", "knowledge_read", "agent_read", "todo_get", "agent_archive", "task_review",
-	"agent_send", "agents_list", "machine_exec", "task_plan", "knowledge_patch", "knowledge_create", "todo_list",
-	"todo_create", "list_followups", "decision_request", "decision_get", "decision_complete", "todo_update",
-	"machines_list"}
+// mainUpFront keeps Main's most-used tools within Antigravity's declaration budget alongside the floor and persona_call.
+var mainUpFront = []string{"agent_read", "todo_get", "task_review", "agent_send", "task_plan", "agents_list", "machine_exec",
+	"decision_request", "todo_list", "machines_list", "knowledge_read", "knowledge_search"}
 
 // upFront is the disclosure table: what each kind of conversation declares after its floor, in that order. Every
 // other tool it may call waits behind persona_call. A guest declares all it was granted.
@@ -29,7 +25,7 @@ var upFront = map[Kind][]string{
 	KindMain: mainUpFront,
 	// The owner's decisions are Main's own work: a side conversation loads them when it needs them.
 	KindAssistant: slices.DeleteFunc(slices.Clone(mainUpFront), func(name string) bool {
-		return name == "decision_request" || name == "decision_get" || name == "decision_complete"
+		return name == "decision_request"
 	}),
 	// A patrol's tools, so that no run loads them one by one.
 	KindScheduled: {"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",

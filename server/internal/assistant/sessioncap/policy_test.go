@@ -297,7 +297,7 @@ func TestRanksUnderThePolicy(t *testing.T) {
 	policy := Builtin(Main, nil).Under(&KindPolicy{Eager: []string{"demo_c", "source:demo"},
 		Lazy: []string{"knowledge_search", "persona_settings", "demo_b"}})
 	ranks, chosen := policy.Ranks(KindMain, names, tags)
-	want := map[string]int{"persona_settings": 1, "demo_c": 2, "knowledge_read": 3, "agent_read": 4, "todo_get": 5, "demo_a": 6}
+	want := map[string]int{"persona_settings": 1, "demo_c": 2, "agent_read": 3, "todo_get": 4, "knowledge_read": 5, "demo_a": 6}
 	if !maps.Equal(ranks, want) {
 		t.Fatalf("ranks %v, want %v", ranks, want)
 	}

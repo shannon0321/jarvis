@@ -20,21 +20,18 @@ import (
 // What each kind of conversation declares up front, with its ranks (Antigravity takes them from the first): adding,
 // dropping or moving one is a reviewed change (#7317). Each is still a tool of its role under that name, so a rename
 // cannot silently leave it behind persona_call.
-func TestEachKindsDisclosureIsPinned(t *testing.T) {
+func TestToolLoadingPinsEachKindsDisclosure(t *testing.T) {
 	registry := newToolRegistry(nil, nil, nil, nil)
 	for _, tc := range []struct {
 		role sessioncap.Role
 		kind sessioncap.Kind
 		want []string
 	}{
-		{sessioncap.Main, sessioncap.KindMain, []string{"persona_settings", "knowledge_search", "knowledge_read",
-			"agent_read", "todo_get", "agent_archive", "task_review", "agent_send", "agents_list", "machine_exec",
-			"task_plan", "knowledge_patch", "knowledge_create", "todo_list", "todo_create", "list_followups",
-			"decision_request", "decision_get", "decision_complete", "todo_update", "machines_list"}},
-		{sessioncap.Assistant, sessioncap.KindAssistant, []string{"knowledge_search", "knowledge_read", "agent_read",
-			"todo_get", "agent_archive", "task_review", "agent_send", "agents_list", "machine_exec", "task_plan",
-			"knowledge_patch", "knowledge_create", "todo_list", "todo_create", "list_followups", "todo_update",
-			"machines_list"}},
+		{sessioncap.Main, sessioncap.KindMain, []string{"persona_settings", "agent_read", "todo_get", "task_review",
+			"agent_send", "task_plan", "agents_list", "machine_exec", "decision_request", "todo_list", "machines_list",
+			"knowledge_read", "knowledge_search"}},
+		{sessioncap.Assistant, sessioncap.KindAssistant, []string{"agent_read", "todo_get", "task_review", "agent_send",
+			"task_plan", "agents_list", "machine_exec", "todo_list", "machines_list", "knowledge_read", "knowledge_search"}},
 		{sessioncap.Assistant, sessioncap.KindScheduled, []string{"agents_list", "agent_read", "agent_send",
 			"agent_archive", "todo_get", "task_review", "schedule_state_set", "knowledge_search", "knowledge_read"}},
 		{sessioncap.Supervisor, sessioncap.KindSupervisor, []string{"task_review", "report_to_supervisor",
@@ -81,7 +78,7 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 	got := mcpToolList(t, s, "o1", true, false)
 	for name, deferred := range map[string]bool{
 		"agent_read": false, "task_plan": false, "machine_exec": false,
-		"todo_list": false, "todo_create": false, "list_followups": false, "machine_redeploy": true,
+		"todo_list": false, "todo_create": true, "list_followups": true, "machine_redeploy": true,
 		"computer_run": true, "schedule_followup": true, "schedule_update": true, "schedule_state_set": true,
 		"schedule_cancel": true, "watch_register": true, "lease_acquire": true,
 		"lark_chats": true, "lark_agent_reply": true, "conn_read": true,
@@ -382,7 +379,7 @@ func TestAgentsListStaysEagerWithTheWorkGuide(t *testing.T) {
 	}
 }
 
-func TestDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *testing.T) {
+func TestToolLoadingDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	s.SetExtensions(leanBudgetExt{})
 	ctx := t.Context()
@@ -440,28 +437,28 @@ func TestDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *testing.T) {
 		}
 	}
 
+	rulesKnowledge(t, s)
 	mainCatalog := s.sessionMCPTools(ctx, "server", "conv1", true, false)
 	for _, deferredName := range []string{"computer_run", "computer_state", "browser_look", "browser_run",
-		"schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "machine_redeploy", "watch_register", "lease_acquire"} {
+		"schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "machine_redeploy", "watch_register", "lease_acquire",
+		"todo_update", "agent_archive", "knowledge_patch", "knowledge_create", "decision_complete", "todo_create", "decision_get", "list_followups"} {
 		idx := slices.IndexFunc(mainCatalog, func(tool proto.Tool) bool { return tool.Name == deferredName })
 		if idx < 0 || !mainCatalog[idx].DeferLoading {
 			t.Errorf("main %s: idx=%d, want present and deferred", deferredName, idx)
 		}
 	}
-	// The main conversation's planning tools load up front; neither the supervisor nor the worker gains them.
-	for _, name := range []string{"task_plan", "todo_list", "todo_create", "list_followups"} {
+	for _, name := range []string{"task_plan", "todo_list", "machine_exec", "decision_request", "machines_list"} {
 		idx := slices.IndexFunc(mainCatalog, func(tool proto.Tool) bool { return tool.Name == name })
 		if idx < 0 || mainCatalog[idx].DeferLoading || mainCatalog[idx].CoreRank == 0 {
 			t.Errorf("main %s: idx=%d, want present, eager and ranked", name, idx)
 		}
+	}
+	for _, name := range []string{"task_plan", "todo_list", "todo_create", "list_followups"} {
 		for role, catalog := range map[string][]proto.Tool{"supervisor": supCatalog, "worker": workerCatalog} {
 			if i := slices.IndexFunc(catalog, func(tool proto.Tool) bool { return tool.Name == name }); i >= 0 && !catalog[i].DeferLoading {
 				t.Errorf("%s gained eager planning tool %s", role, name)
 			}
 		}
-	}
-	if idx := slices.IndexFunc(mainCatalog, func(tool proto.Tool) bool { return tool.Name == "machine_exec" }); idx < 0 || mainCatalog[idx].DeferLoading || mainCatalog[idx].CoreRank == 0 {
-		t.Errorf("main machine_exec was not promoted into eager core: idx=%d", idx)
 	}
 	if res := s.mcpCall(ctx, "server", "conv1", "list_followups", json.RawMessage(`{}`), true); res.IsError {
 		t.Fatalf("main could not call list_followups: %+v", res)
@@ -487,12 +484,11 @@ func TestDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *testing.T) {
 	}
 }
 
-// The main conversation declares the owner's decision tools and Persona's settings up front, its own larger settings
-// schema included, so a new or rolled-over Main never pays persona_call rounds to reach them.
-func TestMainDeclaresItsDecisionAndSettingsToolsUpFront(t *testing.T) {
+// Main declares the owner's decision request and Persona's larger settings schema up front.
+func TestToolLoadingMainDeclaresDecisionRequestAndSettingsUpFront(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
 	catalog := s.sessionMCPTools(t.Context(), "server", "conv1", true, false)
-	for _, name := range []string{"decision_request", "decision_get", "decision_complete", "persona_settings"} {
+	for _, name := range []string{"decision_request", "persona_settings"} {
 		i := slices.IndexFunc(catalog, func(tool proto.Tool) bool { return tool.Name == name })
 		if i < 0 || catalog[i].DeferLoading || catalog[i].CoreRank == 0 {
 			t.Fatalf("%s is not declared up front for Main: %+v", name, catalog)

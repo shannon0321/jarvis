@@ -210,7 +210,7 @@ func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap
 		view.Role = "work_node"
 	}
 	agy := antigravity(kind, k.tools)
-	deferred := false
+	var deferred []string
 	weigh := func(name, description string, schema json.RawMessage) {
 		wire, _ := json.Marshal(map[string]any{"name": name, "description": description, "input_schema": schema})
 		view.EagerBytes += len(wire)
@@ -219,7 +219,7 @@ func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap
 	for _, t := range k.tools {
 		view.Tools = append(view.Tools, bricks.Tool{Name: t.Name, Eager: !t.DeferLoading, Asks: k.policy.Asks(t.Name, k.registry.Tags(t.Name))})
 		if t.DeferLoading {
-			deferred = true
+			deferred = append(deferred, t.Name)
 			continue
 		}
 		if !slices.Contains(agy, t.Name) {
@@ -227,9 +227,9 @@ func (c toolPolicyCompiler) viewWithSources(ctx context.Context, kind sessioncap
 		}
 		weigh(t.Name, t.Description, t.InputSchema)
 	}
-	if deferred {
-		gateway := prompts.Tool(prompts.PersonaCall)
-		weigh(prompts.PersonaCall, gateway.Description, gateway.InputSchema)
+	if len(deferred) > 0 {
+		gateway := mcpserver.PersonaCallDeclaration(deferred)
+		weigh(gateway.Name, gateway.Description, gateway.InputSchema)
 	}
 	return view
 }
@@ -387,7 +387,7 @@ func (c toolPolicyCompiler) Kind(ctx context.Context, name string) (wiring.KindC
 	// The floor is what stays even where the policy shuts everything.
 	shut := k.builtin.Under(sessioncap.Shut().For(kind))
 	agy := antigravity(kind, k.tools)
-	deferred := false
+	var deferred []string
 	for _, t := range k.tools {
 		source, confirms := sourceOf(t.Name)
 		tags := k.registry.Tags(t.Name)
@@ -399,7 +399,7 @@ func (c toolPolicyCompiler) Kind(ctx context.Context, name string) (wiring.KindC
 			Bytes: toolpriority.AgyDeclaredSize(t.Name, t.Description, t.InputSchema)}
 		out.Tools = append(out.Tools, tool)
 		if t.DeferLoading {
-			deferred = true
+			deferred = append(deferred, t.Name)
 			continue
 		}
 		out.EagerBytes += tool.Bytes
@@ -407,9 +407,9 @@ func (c toolPolicyCompiler) Kind(ctx context.Context, name string) (wiring.KindC
 			out.Overflow = append(out.Overflow, t.Name)
 		}
 	}
-	if deferred {
-		gateway := prompts.Tool(prompts.PersonaCall)
-		out.EagerBytes += toolpriority.AgyDeclaredSize(prompts.PersonaCall, gateway.Description, gateway.InputSchema)
+	if len(deferred) > 0 {
+		gateway := mcpserver.PersonaCallDeclaration(deferred)
+		out.EagerBytes += toolpriority.AgyDeclaredSize(gateway.Name, gateway.Description, gateway.InputSchema)
 	}
 	for _, name := range k.registry.DisabledNames(k.session) {
 		source, _ := sourceOf(name)

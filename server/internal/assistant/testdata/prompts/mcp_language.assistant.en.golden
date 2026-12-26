@@ -323,8 +323,8 @@
       "type": "object",
       "properties": {}
     },
-    "core_rank": 11,
-    "exposure": "eager"
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "machines_list",
@@ -338,7 +338,7 @@
         }
       }
     },
-    "core_rank": 13,
+    "core_rank": 9,
     "exposure": "eager"
   },
   {
@@ -622,7 +622,7 @@
         }
       }
     },
-    "core_rank": 5,
+    "core_rank": 4,
     "exposure": "eager"
   },
   {
@@ -652,8 +652,8 @@
         }
       }
     },
-    "core_rank": 3,
-    "exposure": "eager"
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "interaction_answer",
@@ -1047,7 +1047,7 @@
         }
       }
     },
-    "core_rank": 8,
+    "core_rank": 5,
     "exposure": "eager"
   },
   {
@@ -1213,7 +1213,7 @@
         }
       }
     },
-    "core_rank": 4,
+    "core_rank": 3,
     "exposure": "eager"
   },
   {
@@ -1279,7 +1279,7 @@
         }
       }
     },
-    "core_rank": 9,
+    "core_rank": 8,
     "exposure": "eager"
   },
   {
@@ -1369,8 +1369,8 @@
         }
       }
     },
-    "core_rank": 10,
-    "exposure": "eager"
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "todo_update",
@@ -1491,8 +1491,8 @@
         }
       }
     },
-    "core_rank": 12,
-    "exposure": "eager"
+    "defer_loading": true,
+    "exposure": "lazy"
   },
   {
     "name": "watch_register",

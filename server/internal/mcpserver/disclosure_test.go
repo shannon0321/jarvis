@@ -133,8 +133,8 @@ func TestAgyDeclaresEachKindsTableFromTheTop(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"persona_settings", "knowledge_search", "knowledge_read", "agent_read", "todo_get", "agent_archive",
-		"task_review", "agent_send", "agents_list", "machine_exec", "task_plan", "knowledge_patch", "list_followups",
+	if want := []string{"persona_settings", "agent_read", "todo_get", "task_review", "agent_send", "task_plan", "agents_list",
+		"machine_exec", "decision_request", "todo_list", "machines_list", "knowledge_read", "knowledge_search",
 		prompts.PersonaCall}; !slices.Equal(declared[sessioncap.KindMain], want) {
 		t.Errorf("main declares %v, want %v", declared[sessioncap.KindMain], want)
 	}
@@ -164,19 +164,15 @@ func TestStaticMainTableSendsNoMoreCallsThroughPersonaCall(t *testing.T) {
 		}
 		return n
 	}
-	before, after := through(retired), through(toolNames(clientList(t, main, true, true)))
+	agy := toolNames(clientList(t, main, true, true))
+	before, after := through(retired), through(agy)
 	if after > before {
 		t.Errorf("through persona_call: %d with the table, %d with the retired ranking", after, before)
 	}
 	t.Logf("through persona_call on Antigravity: %d, was %d", after, before)
-	// A runtime without the byte budget still declares everything the retired static list did.
-	claude := toolNames(clientList(t, main, true, false))
-	for _, name := range []string{"agent_read", "agents_list", "todo_get", "machine_exec", "task_review", "task_plan",
-		"agent_send", "machines_list", "todo_update", "todo_list", "todo_create", "list_followups",
-		"decision_request", "decision_get", "decision_complete", "persona_settings"} {
-		if !slices.Contains(claude, name) {
-			t.Errorf("Claude no longer declares %s", name)
-		}
+	// Main's eager table fits in Antigravity, so both projections declare the same tools.
+	if uncapped := toolNames(clientList(t, main, true, false)); !slices.Equal(uncapped, agy) {
+		t.Errorf("uncapped list %v differs from Antigravity's %v", uncapped, agy)
 	}
 }
 

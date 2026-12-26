@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
 // These ceilings track what conversations carry in every request, measured with a knowledge store mounted as live
@@ -27,23 +31,23 @@ const (
 	// agentToolsBudget: the Agents' own tools an Agent always lists (AgentTools).
 	agentToolsBudget = 1
 	// Main's eager tools (its floor and table, sessioncap) and their wire bytes ({name, description, input_schema} as
-	// JSON) with persona_call, its own larger persona_settings and knowledge write schemas included.
-	mainEagerToolsBudget     = 21
-	mainEagerWireBytesBudget = 27_572
+	// JSON) with persona_call's deferred names and Main's larger persona_settings schema included.
+	mainEagerToolsBudget     = 13
+	mainEagerWireBytesBudget = 18_036
 	// A scheduled task's run: the patrol's tools and persona_call.
 	scheduledEagerToolsBudget     = 9
-	scheduledEagerWireBytesBudget = 11_211
+	scheduledEagerWireBytesBudget = 11_165
 	// Role text in the first-message context block, in bytes.
 	workerRoleBytesBudget     = 221
 	supervisorRoleBytesBudget = 615
 	// The Supervisor Agent's eager review tools and full wire declaration (including persona_call).
 	leaderToolsBudget          = 9
 	leaderToolBytesBudget      = 7_282
-	leaderEagerWireBytesBudget = 8_308
+	leaderEagerWireBytesBudget = 8_005
 	// A standalone worker Agent's actual eager tools and their wire bytes with persona_call (ConditionTools and
 	// A2AToolNames stay behind persona_call).
 	workerEagerToolsBudget = 3
-	workerToolBytesBudget  = 3_920
+	workerToolBytesBudget  = 3_846
 	// mainSettingsToolBytesBudget: Main's persona_settings declaration in wire bytes; its launcher and connection
 	// details and every key's schema are behind describe (progressive disclosure), so it must not grow back.
 	mainSettingsToolBytesBudget = 3_645
@@ -53,10 +57,14 @@ const (
 	mainBoardBytesBudget = 2_048
 )
 
-type leanBudgetExt struct{}
+type leanBudgetExt struct{ androidTools int }
 
-func (leanBudgetExt) AgentTools(context.Context, bool) (agents, assistantOnly []proto.Tool) {
-	return nil, toolsNamed([]string{"computer_run", "computer_state", "browser_look", "browser_run"})
+func (e leanBudgetExt) AgentTools(context.Context, bool) (agents, assistantOnly []proto.Tool) {
+	assistantOnly = toolsNamed([]string{"computer_run", "computer_state", "browser_look", "browser_run"})
+	for i := range e.androidTools {
+		assistantOnly = append(assistantOnly, proto.Tool{Name: fmt.Sprintf("android_action_%02d", i)})
+	}
+	return nil, assistantOnly
 }
 
 func (leanBudgetExt) CallTool(context.Context, string, string, string, json.RawMessage, bool) (proto.ToolResult, bool) {
@@ -100,22 +108,21 @@ func TestLeanBudgets(t *testing.T) {
 		}
 		return n
 	}
-	eagerOf := func(catalog []proto.Tool) (eager []proto.Tool, hasDeferred bool) {
+	eagerOf := func(catalog []proto.Tool) (eager []proto.Tool, deferredNames []string) {
 		for _, tool := range catalog {
 			if tool.DeferLoading {
-				hasDeferred = true
+				deferredNames = append(deferredNames, tool.Name)
 				continue
 			}
 			eager = append(eager, tool)
 		}
-		return eager, hasDeferred
+		return eager, deferredNames
 	}
-	withGateway := func(eager []proto.Tool, hasDeferred bool) []proto.Tool {
-		if !hasDeferred {
+	withGateway := func(eager []proto.Tool, deferredNames []string) []proto.Tool {
+		if len(deferredNames) == 0 {
 			return eager
 		}
-		spec := prompts.Tool(prompts.PersonaCall)
-		return append(slices.Clone(eager), proto.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema})
+		return append(slices.Clone(eager), mcpserver.PersonaCallDeclaration(deferredNames))
 	}
 
 	mainSettings := prompts.Tool("main_persona_settings")
@@ -130,11 +137,41 @@ func TestLeanBudgets(t *testing.T) {
 
 	mainCatalog := s.sessionMCPTools(ctx, "server", "conv1", true, false)
 	mainEager, mainDeferred := eagerOf(mainCatalog)
-	if !mainDeferred || !slices.ContainsFunc(mainCatalog, func(tool proto.Tool) bool { return assistantwire.IsConditionTool(tool.Name) }) {
+	if !slices.ContainsFunc(mainDeferred, assistantwire.IsConditionTool) {
 		t.Fatal("main catalog lacked deferred condition tools")
 	}
 	check("main eager tools", len(mainEager), mainEagerToolsBudget)
 	check("main eager tools + persona_call (wire bytes)", wire(withGateway(mainEager, mainDeferred)), mainEagerWireBytesBudget)
+	checkMainAgy := func(label string, eager []proto.Tool, deferred []string) {
+		t.Helper()
+		declarations := withGateway(eager, deferred)
+		bytes := 0
+		for _, tool := range declarations {
+			bytes += toolpriority.AgyDeclaredSize(tool.Name, tool.Description, tool.InputSchema)
+		}
+		// The declaration list adds its brackets and commas to the per-tool weights.
+		check(label+" (AGY bytes)", bytes+len(declarations)+1, toolpriority.AgyDeclareBytes)
+		_, role := wiringTools(t, s, "main")
+		t.Logf("%s: OverflowCount=%d", label, role.OverflowCount)
+		if role.OverflowCount != 0 || role.EagerBytes != bytes {
+			t.Errorf("%s: Wiring reports %d bytes and %d overflow; want %d bytes and zero overflow", label, role.EagerBytes, role.OverflowCount, bytes)
+		}
+		view := (toolPolicyCompiler{s}).view(ctx, sessioncap.KindMain, nil)
+		if wireBytes := wire(declarations); view.AgyBytes != bytes || view.EagerBytes != wireBytes {
+			t.Errorf("%s: policy view reports %d AGY / %d wire bytes; want %d / %d", label, view.AgyBytes, view.EagerBytes, bytes, wireBytes)
+		}
+	}
+	checkMainAgy("main", mainEager, mainDeferred)
+	s.SetExtensions(leanBudgetExt{androidTools: 36})
+	androidEager, androidDeferred := eagerOf(s.sessionMCPTools(ctx, "server", "conv1", true, false))
+	if len(androidDeferred) != len(mainDeferred)+36 || len(androidEager) != len(mainEager) {
+		t.Fatal("the Android catalog did not add 36 deferred tools")
+	}
+	if gateway := mcpserver.PersonaCallDeclaration(androidDeferred); !strings.Contains(gateway.Description, "android_* (36)") {
+		t.Fatalf("persona_call did not index the Android tools: %q", gateway.Description)
+	}
+	checkMainAgy("main with 36 deferred Android tools", androidEager, androidDeferred)
+	s.SetExtensions(leanBudgetExt{})
 
 	s.originSet(ctx, "server", "patrol", OriginTask, "patrol", "")
 	scheduled, scheduledDeferred := eagerOf(s.sessionMCPTools(ctx, "server", "patrol", true, false))
@@ -144,7 +181,7 @@ func TestLeanBudgets(t *testing.T) {
 	root := startTaskLeader(t, s, f)
 	supCatalog := s.sessionMCPTools(ctx, "box", root.Agents[0].SessionID, false, false)
 	supEager, supDeferred := eagerOf(supCatalog)
-	if !supDeferred || !slices.ContainsFunc(supCatalog, func(tool proto.Tool) bool { return assistantwire.IsConditionTool(tool.Name) }) {
+	if !slices.ContainsFunc(supDeferred, assistantwire.IsConditionTool) {
 		t.Fatal("supervisor catalog lacked deferred condition tools")
 	}
 	check("a to-do supervisor's eager tools", len(supEager), leaderToolsBudget)
@@ -153,9 +190,7 @@ func TestLeanBudgets(t *testing.T) {
 
 	workerCatalog := s.sessionMCPTools(ctx, "box", "standalone-worker", false, false)
 	workerEager, workerDeferred := eagerOf(workerCatalog)
-	if !workerDeferred ||
-		!slices.ContainsFunc(workerCatalog, func(tool proto.Tool) bool { return assistantwire.IsConditionTool(tool.Name) }) ||
-		!slices.ContainsFunc(workerCatalog, func(tool proto.Tool) bool { return assistantwire.IsA2ATool(tool.Name) }) {
+	if !slices.ContainsFunc(workerDeferred, assistantwire.IsConditionTool) || !slices.ContainsFunc(workerDeferred, assistantwire.IsA2ATool) {
 		t.Fatal("standalone worker catalog lacked deferred condition or A2A tools")
 	}
 	check("a standalone worker's eager tools", len(workerEager), workerEagerToolsBudget)

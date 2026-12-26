@@ -653,8 +653,8 @@ func TestKnowledgeMountedSessionCatalogAndCalls(t *testing.T) {
 		s.runtimeLeaderTools(ctx, "box", lead, false),
 	} {
 		for _, name := range prompts.KnowledgeTools {
-			// Main writes knowledge; a rare write of an Agent's or a supervisor's loads first.
-			lazy := name == "knowledge_scan" || i > 0 && (name == "knowledge_patch" || name == "knowledge_create")
+			// Every role declares knowledge reads and search up front. Scans and writes load on demand.
+			lazy := name != "knowledge_read" && name != "knowledge_search"
 			if !slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == name && t.DeferLoading == lazy }) {
 				t.Fatalf("%d: missing or wrongly deferred %s", i, name)
 			}
