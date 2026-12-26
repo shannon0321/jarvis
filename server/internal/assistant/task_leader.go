@@ -1518,7 +1518,7 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 		return res, err
 	}
 	sent, err := s.sendTaskInput(ownerfence.WithObserver(ctx, s.ownerInputRef(lead.MachineID, lead.SessionID)),
-		onlyMember(w, member), a.Text, false, nil, true, "agent-send-"+randomHex(16))
+		onlyMember(w, member), a.Text, false, true, "agent-send-"+randomHex(16))
 	if errors.Is(err, errTaskAgentsStopped) {
 		return proto.ToolResult{}, fmt.Errorf("worker %s was stopped by the owner and cannot receive messages. The main conversation handles new dispatch", w.ID)
 	}

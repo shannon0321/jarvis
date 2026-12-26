@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
-
-	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 // New Inbox messages about a supervised task reach its supervisor (#4293, supervise_inbox.go).
@@ -68,10 +66,4 @@ func TestInboxWorkerDeliverySetting(t *testing.T) {
 	if code, out := inboxCall(t, s, "PUT", "/api/v1/assistant", `{"inbox_signals":false}`); code != http.StatusOK || out["inbox_signals"] != false {
 		t.Fatalf("PUT off: %d %v", code, out["inbox_signals"])
 	}
-}
-
-// The note a task's agent gets for a new comment on its GitHub thread (#7346).
-func TestGoldenInboxToAgent(t *testing.T) {
-	golden(t, "inbox_to_agent", prompts.RenderInboxToAgent(prompts.InboxToAgent{Sender: "maintainer",
-		Preview: "Please merge current main into this branch", URL: "https://github.com/example/repo/pull/12", Count: 2}))
 }

@@ -7,22 +7,22 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/taskrefs"
 )
 
-// linkInboxTaskURLs runs after deterministic forwarding: exact task links need neither triage nor a model. Keep
-// existing links, skip ambiguous matches, and persist new links before forwarding comments to a worker. An
-// existing link of a GitHub item to an open task that does not name its repository (inbox_task_scope.go, #6424) is
-// cleared instead: persisted like any item write, and nothing is told about it.
+// linkInboxTaskURLs is the Inbox's task routing: exact task links need neither triage nor a model. Keep existing
+// links, skip ambiguous matches, and persist new links before bound_todo plans what goes to the to-dos. An existing link
+// of a GitHub item to an open task that does not name its repository (inbox_task_scope.go, #6424) is cleared instead:
+// persisted like any item write, and nothing is told about it.
 func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return
 	}
 	idx := taskrefs.IndexTasks(s.openTodoRepositoryReferences())
 	pass := s.inbox.LinkTaskURLs(ctx, idx)
-	s.deliverTaskInbox(ctx, pass)
+	s.routeTaskInbox(ctx, pass)
 	s.fileTaskDone(ctx, pass)
 	s.inbox.FollowFiledTasks(ctx, pass, s.currentTaskOf)
 }
 
-// fileTaskDone files the open items still linked, after deliverTaskInbox followed any continuation, to a to-do that is
+// fileTaskDone files the open items still linked, after routeTaskInbox followed any continuation, to a to-do that is
 // done (not cancelled). A failed save undoes the filing.
 func (s *Service) fileTaskDone(ctx context.Context, pass inbox.TaskLinkPass) {
 	pending := map[string]bool{}

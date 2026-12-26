@@ -182,39 +182,6 @@ func TestInboxChainMergeDoesNotGrowFullChain(t *testing.T) {
 	}
 }
 
-// Direct Inbox delivery uses the item count even when a merge keeps the chain ID: every batch is counted once, including the
-// first batch after the process-local cursor is restored from a stored item.
-func TestInboxChainMergeDeliveryCounts(t *testing.T) {
-	b := newInbox()
-	at := time.Now().Add(-time.Hour)
-	it := chainMergeItem(at)
-	it.Kind, it.Source, it.TodoID = KindMention, "github", "todo"
-	it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/123"}
-	b.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
-	if got, ok := inboxDeliveryOf(it, true); !ok || got.Count != 1 || it.taskSignal.count != 1 {
-		t.Fatalf("first signal: %+v, ok %v, watermark %d", got, ok, it.taskSignal.count)
-	}
-
-	prev := seenOf(it)
-	it.Count, it.Last, it.UpdatedAt = 3, "3", at.Add(time.Minute)
-	b.noteReceived(it, prev, chainMergeMessages(2, 3))
-	if len(it.Chain) != 1 {
-		t.Fatalf("batches did not merge: %+v", it.Chain)
-	}
-	if got, ok := inboxDeliveryOf(it, false); !ok || got.Count != 2 || it.taskSignal.count != 3 {
-		t.Fatalf("merged signal: %+v, ok %v, watermark %d", got, ok, it.taskSignal.count)
-	}
-
-	_, it.taskSignal.count = receivedSince(it, 0, false) // as loading a stored item leaves it (inboxBook.stored)
-	it.taskSignal.last = it.Last
-	prev = seenOf(it)
-	it.Count, it.Last, it.UpdatedAt = 5, "5", at.Add(2*time.Minute)
-	b.noteReceived(it, prev, chainMergeMessages(4, 5))
-	if got, ok := inboxDeliveryOf(it, false); !ok || got.Count != 2 || it.taskSignal.count != 5 {
-		t.Fatalf("first signal after loading: %+v, ok %v, watermark %d", got, ok, it.taskSignal.count)
-	}
-}
-
 // A merged Feishu run opens the chat at its first batch's first message, not at the first message of its latest batch.
 func TestInboxChainMergedLarkKeepsFirstPosition(t *testing.T) {
 	b := newInbox()
@@ -294,19 +261,5 @@ func TestInboxChainMergesIntoSynthesizedReceived(t *testing.T) {
 	}
 	if e := old.Chain[0]; e.ID != "c1" || e.Count != 4 || len(e.Messages) != 2 {
 		t.Fatalf("merged backfill: %+v", e)
-	}
-}
-
-// The supervisor's watermark is the item count, which mail sets to its unread count: when mails were read elsewhere
-// between two batches the count can fall below it, and the next batch is then counted as one (the known deviation, at
-// least one message, and the signal still goes out).
-func TestInboxChainMergeSupervisorMailCountFalls(t *testing.T) {
-	it := &InboxItem{ID: "mail:1", Source: "mail", Kind: KindMail, Count: 5, Last: "5"}
-	if _, seq := receivedSince(it, 0, false); seq != 5 {
-		t.Fatalf("watermark %d", seq)
-	}
-	it.Count, it.Last = 3, "6" // two mails read elsewhere, one new
-	if n, seq := receivedSince(it, 5, false); n != 1 || seq != 3 {
-		t.Fatalf("after the count fell: %d messages, watermark %d", n, seq)
 	}
 }

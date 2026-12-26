@@ -86,12 +86,13 @@ type InboxItem struct {
 	// Connector: a thread of a connector's (GitHub…), Source being its id (connectors.go).
 	Connector *InboxConnector `json:"connector,omitempty"`
 	// TodoID links the item to the task handling it. SentOf records the source position Persona answered.
-	TodoID     string `json:"todo_id,omitempty"`
-	SentOf     string `json:"sent_of,omitempty"`
-	taskSignal inboxTaskSignal
+	TodoID string `json:"todo_id,omitempty"`
+	SentOf string `json:"sent_of,omitempty"`
+	// heldAtLoad is Last of an item linked to a to-do when it was read: no news to that to-do's worker (bound.go).
+	heldAtLoad string
 	// pendingReceive is what came in that no write has stored the consumers' plan of yet (consume.go).
 	pendingReceive *inboxArrival
-	// TodoForward records deterministic PR/Issue auto-forwarding of this item to a bound open to-do (#12492, forward_items.go).
+	// TodoForward is what became of the version bound_todo last sent to a bound open to-do (#12492, bound.go).
 	TodoForward *InboxTodoForward `json:"todo_forward,omitempty"`
 	// Mutes are what it can be muted by (listed only; mutes.go).
 	Mutes []MuteOption `json:"mutes,omitempty"`

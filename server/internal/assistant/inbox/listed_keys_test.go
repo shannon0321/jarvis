@@ -38,7 +38,7 @@ var listedDrops = map[string]string{
 	"pre_merge_title":    "kept for Undo of a merge",
 	"pre_merge_title_by": "kept for Undo of a merge",
 	"merge_title":        "kept for Undo of a merge",
-	// Deterministic PR/Issue to-do auto-forward bookkeeping (inbox_forward.go: InboxTodoForward).
+	// What bound_todo sent to a to-do (bound.go: InboxTodoForward).
 	"todo_forward.last": "bookkeeping: the item's Last when deterministic auto-forward last acted",
 	"chain[].turn_at":   "node-side dedup bookkeeping (listedChain)",
 	"connector.avatar":  "the source's own value: the apps load avatar_url instead",

@@ -1,5 +1,5 @@
-// Package taskurl reads a GitHub pull request or issue address as the one canonical form a to-do links it by. It takes plain
-// text, keeps no state and imports neither the assistant root nor a sibling domain.
+// Package taskurl reads a GitHub pull request or issue address as the one canonical form a to-do links it by. It takes
+// plain text and keeps no state.
 package taskurl
 
 import (

@@ -215,6 +215,27 @@ func TestCCPluginTakesTheOwnersMessage(t *testing.T) {
 	}
 }
 
+// A send its sender may repeat under one once_id goes once, without a client_msg_id that would make the line read as
+// the owner's (bound_todo's Inbox sends, the manager's relays).
+func TestSessionSendHonoursOnceID(t *testing.T) {
+	n, f, home := herdrNode(t)
+	noPaneEnv(n)
+	shortPeerWait(t, 2*time.Second)
+	p := bgTranscript(t, home, home, sidA, "plan")
+	inbox := newFakeInbox(t, p)
+	writeOutsideClaude(t, home, sidA, "cli", "idle", inbox, nil)
+	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+
+	for _, id := range []string{"inbox-run-1", "inbox-run-1", "inbox-run-2"} {
+		if _, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "new review comment", "once_id": id}); err != nil {
+			t.Fatalf("send %s: %v", id, err)
+		}
+	}
+	if got := len(inbox.users()); got != 2 {
+		t.Fatalf("the inbox got %d messages, want 2", got)
+	}
+}
+
 // Everyone else's message keeps the inbox, the plugin there or not: one without owner_input never reaches the plugin
 // and its answer says nothing of the way it went.
 func TestCCPluginOnlyForTheOwner(t *testing.T) {

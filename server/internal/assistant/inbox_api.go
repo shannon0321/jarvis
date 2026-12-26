@@ -1,9 +1,11 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -39,7 +41,7 @@ func (s *Service) inboxRoutes() {
 func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
 	rules := &inboxRules{s: s}
 	return inboxconsumers.New(inboxconsumers.Dependencies{Store: s.tracedDeliveries(storeOf[inboxconsumers.Store](s)), Book: inboxReader{s},
-		Agents: inboxAgents{s}, Rules: rules, Clock: inboxClock{}, Logf: s.logf, NextCron: rules.nextCron,
+		Agents: inboxAgents{s}, Rules: rules, Clock: inboxClock{}, Logf: s.logf, NextCron: rules.nextCron, Todos: inboxTodos{s}, Lang: s.lang,
 		Handle:  func(ctx context.Context, id, version string) error { return s.inbox.Handle(ctx, id, version) },
 		Changed: func(ctx context.Context) { s.hub.InboxChanged(ctx, assistantwire.InboxChanged{}) }})
 }
@@ -110,12 +112,27 @@ func (a inboxReader) Event(ctx context.Context, id string) (assistantwire.InboxE
 	return a.s.inbox.Event(ctx, id)
 }
 
+func (a inboxReader) BoundItems(ctx context.Context, ids ...string) ([]assistantwire.InboxBoundItem, []string, error) {
+	return a.s.inbox.BoundItems(ctx, ids...)
+}
+
+func (a inboxReader) Sent(ctx context.Context, id string, sent assistantwire.InboxTodoForward) bool {
+	return a.s.inbox.Sent(ctx, id, sent)
+}
+
 // inboxAgents sends Inbox items to conversations for their consumers.
 type inboxAgents struct{ s *Service }
 
-// Deliver sends an item the owner asked the main conversation to take, by "Send to Main" or a retry: fenced as outside
-// content, once under the run's id, the way a push's own delivery goes.
-func (a inboxAgents) Deliver(ctx context.Context, _ inboxconsumers.AgentTarget, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
+// Deliver sends an item where to says, fenced as outside content, once under the run's id: bound_todo's message to a
+// to-do's agent or its supervisor, else to the main conversation (the owner's "Send to Main", a retry or an observe
+// rule), the way a push's own delivery goes.
+func (a inboxAgents) Deliver(ctx context.Context, to inboxconsumers.AgentTarget, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
+	switch to.Kind {
+	case inboxconsumers.TargetBoundTodo:
+		return a.s.sendBoundAgent(ctx, to, req)
+	case inboxconsumers.TargetSupervisor:
+		return a.s.tellBoundSupervisor(ctx, to.TodoID, req)
+	}
 	ev := req.Event
 	text := prompts.RenderOwnerSentInboxMessage(prompts.ExternalInboxMessage{Language: answerLanguage(a.s.hello(ctx).Locale),
 		ID: req.RunID, ItemID: ev.ItemID, Source: ev.Source, Sender: ev.Sender, Title: ev.Title,
@@ -143,6 +160,157 @@ func (a inboxAgents) Deliver(ctx context.Context, _ inboxconsumers.AgentTarget, 
 		return "", false, inboxconsumers.Refused{Err: errors.New(i18n.Localize(err, a.s.lang(ctx)))}
 	}
 	return "", errors.As(err, &lost), err
+}
+
+// sendBoundAgent sends bound_todo's message to a to-do's agent: queued while it works, resumed first when it stopped,
+// and only after a stop the owner did not make. It reads as the Inbox's, never the owner's, and its turn is outside
+// content one dispatch on.
+func (s *Service) sendBoundAgent(ctx context.Context, to inboxconsumers.AgentTarget, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
+	task, ok := s.todoNow(to.TodoID)
+	if !ok || !taskOpen(task) {
+		return "", false, errors.New("the to-do is closed")
+	}
+	c := to.Conversation
+	am, ok := s.device(ctx, c.MachineID)
+	if !ok {
+		return "", false, errors.New("its machine is offline")
+	}
+	source := &proto.MessageSource{Kind: proto.SourceInbox, Title: clip(oneLine(req.Event.Source+": "+req.Event.Title), 80), TurnID: req.RunID}
+	text := prompts.MessageSourceText(req.Text, source)
+	params := map[string]any{"session_id": c.SessionID, "text": text, "once_id": req.RunID, "resume_only": true, "message_source": source}
+	cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: req.RunID, Trust: hookwire.TrustExternalUntrusted})
+	ctx = causality.WithContext(ctx, cause)
+	self := cmp.Or(supervisorOf(task), task.Origin)
+	if to.Stopped {
+		if err := s.resumeAllowed(ctx, self, am, c, nil); err != nil {
+			return "", false, err
+		}
+	}
+	// Its turn is followed like any the task's agent is given: one with no output is noted (inbox_no_output.go).
+	known, err := s.recordTaskInboxEvent(ctx, taskInboxEvent{ID: req.RunID, Key: req.Event.ItemID + "@" + req.Event.Version,
+		Todo: task.ID, Machine: c.MachineID, Session: c.SessionID, Prompt: text, Inbox: taskInboxSource{Item: req.Event.ItemID,
+			Sender: req.Event.Sender, Preview: clip(oneLine(req.Event.Text), 140), URL: req.URL, Count: 1}})
+	if err != nil {
+		return "", false, err
+	}
+	if to.Stopped {
+		_, err = s.resumeAndSend(ctx, self, am, c, false, params, "auto-forwarded Inbox event for "+req.URL, req.Text, "", nil)
+	} else {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+		defer cancel()
+		err = s.call(sctx, c.MachineID, DeviceSessionSend, params, nil)
+	}
+	uncertain := err != nil && sendUnknown(err)
+	if err != nil && !uncertain && !known {
+		s.forgetTaskInboxEvent(context.WithoutCancel(ctx), req.RunID) // nothing went, so no turn will answer it
+	}
+	return "session:" + c.MachineID + "/" + c.SessionID, uncertain, err
+}
+
+// tellBoundSupervisor hands what a to-do's agent could not take to the conversation that supervises it, through the
+// durable relay queue while that conversation is busy or away.
+func (s *Service) tellBoundSupervisor(ctx context.Context, todoID string, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
+	t, ok := s.todoNow(todoID)
+	if !ok {
+		return "", false, errors.New("the to-do is gone")
+	}
+	machine, conv := s.resolveFallbackSupervisorConversation(ctx, t)
+	if machine == "" || conv == "" {
+		return "", false, errors.New("no supervising conversation")
+	}
+	msg := relayMsg{From: t.ID, FromTitle: "Task " + clip(oneLine(t.Title), 60), Tool: noticeTool, Text: req.Text,
+		OnceID: req.RunID + "-supervisor", At: time.Now().UTC(), InboxRun: req.RunID}
+	if accepted, why := s.deliverFallbackRelay(ctx, machine, conv, msg); !accepted {
+		return "", false, errors.New(why)
+	}
+	return "session:" + machine + "/" + conv, false, nil
+}
+
+// resolveFallbackSupervisorConversation picks the conversation that supervises t for bound_todo's fallback: it holds for
+// owner-waiting tasks, and a leader-agent-supervised task's goes to the conversation above the leader.
+func (s *Service) resolveFallbackSupervisorConversation(ctx context.Context, t Todo) (machineID, convID string) {
+	here := s.settings(ctx)
+	if here.MachineID == "" {
+		return "", ""
+	}
+	if t.Supervision == nil && t.Origin == "" {
+		return "", ""
+	}
+
+	var candidates []string
+	add := func(id string) {
+		if id == "" || slices.Contains(candidates, id) {
+			return
+		}
+		if _, _, isLeaderAgent := parseLeaderRef(id); isLeaderAgent {
+			return
+		}
+		candidates = append(candidates, id)
+	}
+
+	if t.Supervision != nil {
+		sup := t.Supervision.Supervisor
+		if _, _, isLeaderAgent := parseLeaderRef(sup); isLeaderAgent {
+			if up, _ := s.supervisorAboveTask(ctx, t); up != "" {
+				add(up)
+			}
+			add(here.Main)
+		} else {
+			if sup != "" {
+				add(sup)
+			}
+			if sup == "" || sup == here.Main {
+				add(here.Main)
+			}
+		}
+		add(t.Origin)
+		add(here.Main)
+	} else {
+		add(t.Origin)
+	}
+
+	// Prefer a currently listed assistant conversation on the assistant machine.
+	for _, id := range candidates {
+		if c, ok := s.session(ctx, here.MachineID, id); ok && c.Assistant {
+			return here.MachineID, id
+		}
+	}
+	// Otherwise fall back to the first valid supervising conversation (durable queue delivers once it reconnects).
+	for _, id := range candidates {
+		if id == here.Main {
+			return here.MachineID, id
+		}
+	}
+	if len(candidates) > 0 {
+		return here.MachineID, candidates[0]
+	}
+	return "", ""
+}
+
+func (s *Service) deliverFallbackRelay(ctx context.Context, machineID, convID string, msg relayMsg) (accepted bool, failReason string) {
+	c, ok := s.session(ctx, machineID, convID)
+	if !ok || s.relayBusy(machineID, c) || s.relayWaits(convID, msg) {
+		n, err := s.queueRelayDurable(convID, msg)
+		if err != nil || n == 0 {
+			return false, "supervisor queue unavailable"
+		}
+		s.publish(ctx)
+		s.drainReady(machineID, c, ok)
+		return true, ""
+	}
+	if err := s.tryDirectRelay(ctx, machineID, convID, &msg); err != nil {
+		if s.refusedDirect(ctx, machineID, convID, msg, err) {
+			return false, "supervisor delivery refused"
+		}
+		s.logf("inbox: todo forward fallback to %s: %v; queueing", short(convID), err)
+		n, qerr := s.queueRelayDurable(convID, msg)
+		if qerr != nil || n == 0 {
+			return false, "supervisor delivery failed"
+		}
+		s.publish(ctx)
+		return true, ""
+	}
+	return true, ""
 }
 
 // inboxView is the owner's Inbox view (assistant/inboxview), with its triage records; it keeps no state of its own.

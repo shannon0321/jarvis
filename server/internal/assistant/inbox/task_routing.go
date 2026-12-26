@@ -36,18 +36,11 @@ func (p *taskPass) schedule(ctx context.Context, run func(context.Context)) {
 	}()
 }
 
-func (d *Domain) ForwardSoon(ctx context.Context) {
-	d.earlyForward.schedule(ctx, d.Forward)
-}
-
 func (d *Domain) RouteTasks(ctx context.Context) {
 	if d.deps.TaskLinks == nil {
 		return
 	}
-	d.routing.schedule(ctx, func(ctx context.Context) {
-		d.Forward(ctx)
-		d.deps.TaskLinks.LinkTasks(ctx)
-	})
+	d.routing.schedule(ctx, d.deps.TaskLinks.LinkTasks)
 }
 
 func (d *Domain) WaitForTaskRouting() {

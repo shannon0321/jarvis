@@ -84,6 +84,27 @@ func TestInboxLinkFollowsContinuation(t *testing.T) {
 	}
 }
 
+// The link follows the continuation with both sends switched off, as always.
+func TestInboxLinkFollowsContinuationWithSendingOff(t *testing.T) {
+	st := newInboxMemStore()
+	s, _ := newQuietServiceOn(t, st)
+	if err := s.inbox.Ready(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.superviseTimes.gather = time.Hour
+	if s.inboxTodoForwardOn(context.Background()) || s.inboxWorkerDeliveryOn(context.Background()) {
+		t.Fatal("both sends are off until turned on")
+	}
+	a, b := supervisedTodo(t, s, "核查会话关联"), supervisedTodo(t, s, "发版后核对补绑")
+	closeTodo(t, s, a.ID)
+	continuesTask(s, b.ID, a.ID)
+	it := heldItem(t, s, a.ID)
+	s.linkInboxTaskURLs(context.Background())
+	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
+		t.Fatalf("linked to %q (stored %q), want %q", got, storedLink(t, st, it.ID), b.ID)
+	}
+}
+
 // An item linked before the continuation, with nothing new since it was loaded, is moved without a signal: the move
 // itself is no news.
 func TestInboxLinkFollowsContinuationQuietly(t *testing.T) {

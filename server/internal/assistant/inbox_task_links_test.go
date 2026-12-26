@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
 
@@ -108,16 +109,23 @@ func TestInboxTaskURLRouting(t *testing.T) {
 	}
 }
 
-// The event entry point schedules the task-routing pass.
-func TestInboxTaskURLRoutingSchedulesPass(t *testing.T) {
-	ctx := t.Context()
-	s, f := newQuietService(t)
+// signalsService is a quiet service with a database and assistant.inbox_signals on.
+func signalsService(t *testing.T) (*Service, *fakeHub) {
+	t.Helper()
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	s.superviseTimes.gather = time.Hour
 	turnInboxSignalsOn(t, s)
 	in := newFakeInbox()
 	f.inbox, in.svc = in, s
-	if err := s.inbox.Ready(ctx); err != nil {
+	if err := s.inbox.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	return s, f
+}
+
+// The event entry point schedules the task-routing pass.
+func TestInboxTaskURLRoutingSchedulesPass(t *testing.T) {
+	s, f := signalsService(t)
 	todo := agentTask(t, s, f)
 	todoEdit := s.todos.Edit()
 	todoEdit.Item(todo.ID).PRURL = "https://github.com/example/project/pull/123"
@@ -126,51 +134,54 @@ func TestInboxTaskURLRoutingSchedulesPass(t *testing.T) {
 		Connector: &inbox.InboxConnector{URL: "https://github.com/example/project/pull/123#issuecomment-456"}}
 	putItems(t, s, it)
 	before := len(sentToAgent(f))
-	s.inbox.RouteTasks(ctx)
-	waitFor(t, "the worker receives the comment", func() bool { return len(sentToAgent(f)) == before+1 })
-	if got := sentToAgent(f)[before]; !strings.Contains(got, it.Preview) || !strings.Contains(got, it.Connector.URL) {
-		t.Fatalf("worker delivery lost the linked message: %q", got)
+	boundPass(s)
+	if got := sentToAgent(f); len(got) != before+1 || !strings.Contains(got[before], it.Preview) ||
+		!strings.Contains(got[before], "https://github.com/example/project/pull/123") {
+		t.Fatalf("worker delivery lost the linked message: %q", got[before:])
 	}
-	s.inbox.RouteTasks(ctx)
-	s.inbox.WaitForTaskRouting()
+	boundPass(s)
 	if got := len(sentToAgent(f)); got != before+1 {
 		t.Fatalf("repeat pass delivered the comment %d times", got-before)
 	}
 }
 
+// A link made before the send was switched on (as every link made before this build) is loaded without replaying the
+// version it held; the next comment still goes.
 func TestInboxTaskURLRoutingRestoresPersistedLinkWithoutReplay(t *testing.T) {
 	ctx := t.Context()
-	h := readyInboxHub(t)
-	turnInboxSignalsOn(t, h.Service)
-	todo := agentTask(t, h.Service, h.f)
+	ledger := todoTestDB(t)
+	s, f := newQuietServiceOn(t, ledger)
+	s.superviseTimes.gather = time.Hour
+	in := newFakeInbox()
+	f.inbox, in.svc = in, s
+	if err := s.inbox.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	todo := agentTask(t, s, f)
 	const url = "https://github.com/example/project/pull/123"
-	h.setTaskStage(ctx, todo.ID, "review", url)
+	s.setTaskStage(ctx, todo.ID, "review", url)
 	it := &inbox.InboxItem{ID: "github:review", Source: "github", Kind: inbox.KindMention, Last: "1", Count: 1, UpdatedAt: time.Now(),
 		Preview: "Add coverage for the first case.", Connector: &inbox.InboxConnector{URL: url}}
-	putItems(t, h.Service, it)
-	before := len(sentToAgent(h.f))
-	h.linkInboxTaskURLs(ctx)
-	waitFor(t, "first direct delivery", func() bool { return len(sentToAgent(h.f)) == before+1 })
+	putItems(t, s, it)
+	s.linkInboxTaskURLs(ctx)
+	if got := inboxRow(s, it.ID); got.TodoID != todo.ID {
+		t.Fatalf("not linked: %+v", got)
+	}
+	turnInboxSignalsOn(t, s)
+	before := len(sentToAgent(f))
 
-	again := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
-	h.in.svc = again
+	st := repositorystore.New(ledger)
+	again := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
+	in.svc = again
 	if err := again.inbox.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The fixture persists Inbox rows but keeps the to-do in memory.
-	todoReadh := h.todos.Read()
-	task := copyTodoLocked(todoReadh.Item(todo.ID))
-	todoReadh.Close()
-	todoEditagain := again.todos.Edit()
-	todoEditagain.Put(task.ID, &task)
-	todoEditagain.Close()
-
-	again.linkInboxTaskURLs(ctx)
-	if loaded := inboxRow(again, it.ID); loaded == nil || loaded.TodoID != todo.ID {
-		t.Fatalf("persisted Inbox link missing: %+v", loaded)
+	boundPass(again)
+	if loaded := inboxRow(again, it.ID); loaded == nil || loaded.TodoID != todo.ID || len(sentToAgent(f)) != before {
+		t.Fatalf("persisted link %+v, sends %d", loaded, len(sentToAgent(f))-before)
 	}
 	if err := again.InboxCollected(ctx, assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{
 		ID: "github", Things: []connector.InboxThing{{ID: "review", Kind: inbox.KindMention, Last: "2", At: time.Now(),
@@ -178,9 +189,8 @@ func TestInboxTaskURLRoutingRestoresPersistedLinkWithoutReplay(t *testing.T) {
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	again.linkInboxTaskURLs(ctx)
-	waitFor(t, "new comment after reload", func() bool { return len(sentToAgent(h.f)) == before+2 })
-	if got := sentToAgent(h.f)[before+1]; !strings.Contains(got, "Cover the second case.") {
-		t.Fatalf("the persisted comment replayed instead of the new one: %q", got)
+	boundPass(again)
+	if got := sentToAgent(f)[before:]; len(got) != 1 || !strings.Contains(got[0], "Cover the second case.") {
+		t.Fatalf("after the reload: %q", got)
 	}
 }

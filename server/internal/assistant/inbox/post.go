@@ -134,7 +134,7 @@ func (d *Domain) Post(ctx context.Context, machine, session string, a PostArgs, 
 			live.ArrivedOf, live.ArrivedAt = it.ArrivedOf, it.ArrivedAt
 			value, previous, current := reflect.ValueOf(live).Elem(), reflect.ValueOf(before), reflect.ValueOf(latest)
 			for i := range value.NumField() {
-				if name := value.Type().Field(i).Name; name == "Chain" || name == "ChainSeq" || name == "taskSignal" || name == "pendingReceive" {
+				if name := value.Type().Field(i).Name; name == "Chain" || name == "ChainSeq" || name == "heldAtLoad" || name == "pendingReceive" {
 					continue // apply appended the post to the chain that already holds the concurrent notes
 				}
 				if !reflect.DeepEqual(current.Field(i).Interface(), previous.Field(i).Interface()) {

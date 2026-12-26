@@ -606,14 +606,14 @@ func pickTaskAgent(agents []proto.Session) proto.Session {
 // (routedFromAssistant); an agent closed after a stretch of work is resumed first (that can take minutes: it goes on in
 // the background). What it says about it: "sent to the agent" or "being sent".
 func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, error) {
-	res, err := s.sendTaskInput(ctx, t, text, false, nil, true, "")
+	res, err := s.sendTaskInput(ctx, t, text, false, true, "")
 	if err != nil {
 		return "", err
 	}
 	return res.Content[0].Text, nil
 }
 
-func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait bool, event *taskInboxEvent, rework bool, inputID string) (proto.ToolResult, error) {
+func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, rework bool, inputID string) (proto.ToolResult, error) {
 	if _, err := s.forMember(context.Background(), t); err != nil {
 		return proto.ToolResult{}, err
 	}
@@ -632,7 +632,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 	resumeStopped := false
 	if len(live) == 0 {
 		if !rework {
-			return proto.ToolResult{}, errTaskAgentsStopped // relays, digests and external events never resume a stopped Agent
+			return proto.ToolResult{}, errTaskAgentsStopped // relays and digests never resume a stopped Agent
 		}
 		if _, ok := s.taskSpaceOf(ctx, t.ID); !ok {
 			return proto.ToolResult{}, errTaskAgentsStopped // other stopped tasks' follow-ups still start nothing (tasks_successor.go)
@@ -675,16 +675,6 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 		if cur.DoneAt != nil || cur.ReopenedAt != nil && (t.ReopenedAt == nil || !cur.ReopenedAt.Equal(*t.ReopenedAt)) {
 			return db.ErrTodoCompleted
 		}
-		if event != nil {
-			event.Machine, event.Session = c.MachineID, c.SessionID
-			duplicate, err := s.recordTaskInboxEvent(ctx, *event)
-			if err != nil {
-				return err
-			}
-			if duplicate {
-				return nil
-			}
-		}
 		var sent agentSendReply
 		if err := s.call(ctx, c.MachineID, DeviceSessionSend, params, &sent); err != nil {
 			return err
@@ -699,11 +689,6 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 		}
 		_, err := s.appendFeed(ctx, agentguard.RoutedFeedTarget(t.Origin, sup, agentguard.FeedConversationOf(ctx), observerRef), feedRouted, t.ID, map[string]string{"text": text, "from": routedFromAssistant,
 			"machine_id": c.MachineID, "session_id": c.SessionID}) // the run it told (#10465)
-		if err != nil && event != nil {
-			// The node already accepted this event; a feed failure cannot revoke delivery.
-			s.logf("task %s: external-event delivery feed: %v", t.ID, err)
-			return nil
-		}
 		return err
 	}
 	if c.Status == proto.StatusOffline && wait {

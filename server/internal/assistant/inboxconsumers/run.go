@@ -72,7 +72,13 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 	}
 	rules := map[string]hookwire.RuleConfig{}
 	var policies []db.InboxBatchRule
-	for _, id := range ownRules {
+	own := ownRules
+	if todos := d.deps.Todos; todos != nil {
+		if links, comments := todos.Switches(ctx); links || comments {
+			own = append(slices.Clip(own), assistantwire.InboxRuleBoundTodo) // switched off, its rows wait
+		}
+	}
+	for _, id := range own {
 		policies = append(policies, db.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
 	}
 	for _, rule := range d.deps.Rules.InboxObserveRules() {
@@ -115,16 +121,20 @@ func (d *Domain) send(ctx context.Context, rows []db.InboxDelivery, rule hookwir
 	st := d.deps.Store()
 	sending, cancel := context.WithTimeout(ctx, sendWait)
 	defer cancel()
-	if rule.ID == "" {
+	bound := rows[0].RuleID == assistantwire.InboxRuleBoundTodo
+	switch {
+	case bound:
+		rows[0] = d.sendBound(sending, rows[0])
+	case rule.ID == "":
 		rows[0] = d.attempt(sending, rows[0])
-	} else {
+	default:
 		d.attemptBatch(sending, rows, rule)
 	}
 	record, done := context.WithTimeout(ctx, recordWait)
 	defer done()
 	if err := st.SettleInboxBatch(record, rows, breakerFailures); err != nil {
 		d.deps.Logf("inbox: record run %s: %v", rows[0].RunID, err)
-	} else if rule.ID != "" {
+	} else if rule.ID != "" || bound {
 		d.changed(record)
 	}
 }

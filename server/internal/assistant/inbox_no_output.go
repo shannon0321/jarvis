@@ -65,6 +65,18 @@ func (s *Service) recordTaskInboxEvent(ctx context.Context, e taskInboxEvent) (d
 	return duplicate, err
 }
 
+func (s *Service) forgetTaskInboxEvent(ctx context.Context, id string) {
+	if err := s.updateTaskInboxEvents(ctx, func(events map[string]taskInboxEvent) bool {
+		if _, ok := events[id]; !ok {
+			return false
+		}
+		delete(events, id)
+		return true
+	}); err != nil {
+		s.logf("inbox event %s: forget it: %v", id, err)
+	}
+}
+
 func (s *Service) taskInboxRecipient(ctx context.Context, todo, machine, session string) bool {
 	b := &s.tasks.turns
 	b.mu.Lock()

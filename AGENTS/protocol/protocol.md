@@ -3114,6 +3114,8 @@ When Claude Code answers an upstream refusal with another model and keeps the se
 
 The input-echo ledger: a successful `session.start` with `client_msg_id` records its first prompt, or a resume prompt after the transcript boundary captured before resuming. This does not make `session.start` a retry-deduplicating endpoint. No public item or session schema changes.
 
+The node keeps a `session.send` once for 10 minutes under its `client_msg_id`, else under its `once_id`, as `assistant.send` does. A sender whose words are not the owner's (the Inbox's `bound_todo`) uses `once_id`: a `client_msg_id` makes a line read as the owner's.
+
 ### Matching pending messages
 
 A message the web app sends shows as a pending bubble until it appears in the transcript. Claude Code, Codex and runtimes all use their own item ids for the user's line, not

@@ -18,7 +18,6 @@ func TestSettingsCollectionWritesStayFrozen(t *testing.T) {
 		"approval_detached.go detachedGrantSetting":           true,
 		"conversation_space_backfill.go spaceBackfillGoneKey": true,
 		"inbox/mutes.go inboxMutesKey":                        true,
-		"inbox_forward.go inboxTodoForwardLedgerKey":          true,
 		"model_candidates.go requestedKey(purpose)":           true,
 		"model_pick.go modelPicksKey":                         true,
 		"models/launcher_store.go HiddenLaunchersKey":         true,

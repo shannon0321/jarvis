@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/inboxconsumers"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,11 +19,19 @@ type inboxRetryFailStore struct {
 	feedFailures atomic.Int32
 }
 
-func inboxRetryEvent(todo, key string) taskInboxEvent {
-	return taskInboxEvent{Todo: todo, Key: key, Inbox: taskInboxSource{
-		Item: "github:pr12", Sender: "reviewer", Preview: "Please fix the interleaved batch.",
-		Count: 1, URL: linkedPRURL + "#discussion_r123",
-	}}
+// sendInbox sends the task's agent s1 a new version of a PR comment, as bound_todo does.
+func sendInbox(t *testing.T, s *Service, todo, key string) {
+	t.Helper()
+	ev := assistantwire.InboxEvent{ItemID: "github:pr12", Version: key, Source: "github", Sender: "reviewer",
+		Title: "fix: login crash", Text: "Please fix the interleaved batch."}
+	url := linkedPRURL + "#discussion_r123"
+	msg := prompts.RenderBoundInboxMessage(prompts.BoundInboxMessage{ID: "inbox-run-" + key, ItemID: ev.ItemID,
+		Source: ev.Source, Title: ev.Title, Author: ev.Sender, URL: url, Match: "pull_request", TodoID: todo, Content: ev.Text})
+	if _, _, err := s.sendBoundAgent(context.Background(), inboxconsumers.AgentTarget{Kind: inboxconsumers.TargetBoundTodo,
+		TodoID: todo, Conversation: proto.Session{SessionID: "s1", MachineID: "box"}},
+		inboxconsumers.AgentDeliveryRequest{RunID: "inbox-run-" + key, Event: ev, Text: msg, URL: url}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func inboxRetryService(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
@@ -65,7 +76,7 @@ func failedInboxEvents(s *Service) []taskInboxEvent {
 
 func TestInboxNoOutputRecordsFailureWithoutResending(t *testing.T) {
 	s, f, todo := inboxRetryService(t, nil)
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+	sendInbox(t, s, todo.ID, "review-1")
 	sent := sentToAgent(f)
 	prompt := sent[len(sent)-1]
 	before := len(sent)
@@ -95,7 +106,7 @@ func TestInboxNoOutputRecordsFailureWithoutResending(t *testing.T) {
 
 func TestInboxNoOutputDoesNotRetryUnrelatedOwnerInput(t *testing.T) {
 	s, f, todo := inboxRetryService(t, nil)
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+	sendInbox(t, s, todo.ID, "review-1")
 	sent := sentToAgent(f)
 	prompt, before := sent[len(sent)-1], len(sent)
 	inboxRetryTurn(s, f, "owner-stop", "Stop now; do not reply.", "", 10)
@@ -108,7 +119,7 @@ func TestInboxNoOutputDoesNotRetryUnrelatedOwnerInput(t *testing.T) {
 	}
 	// The unrelated turn must not acknowledge the event that is still pending.
 	inboxRetryTurn(s, f, "external-empty", prompt, "", 30)
-	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "review-1" {
+	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "github:pr12@review-1" {
 		t.Fatalf("failures: %+v", failures)
 	}
 	if got := len(sentToAgent(f)); got != before {
@@ -118,10 +129,10 @@ func TestInboxNoOutputDoesNotRetryUnrelatedOwnerInput(t *testing.T) {
 
 func TestInboxNoOutputSuccessfulTurnAcknowledgesOnlyItsEvent(t *testing.T) {
 	s, f, todo := inboxRetryService(t, nil)
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+	sendInbox(t, s, todo.ID, "review-1")
 	first := sentToAgent(f)
 	prompt1 := first[len(first)-1]
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-2"))
+	sendInbox(t, s, todo.ID, "review-2")
 	sent := sentToAgent(f)
 	prompt2, before := sent[len(sent)-1], len(sent)
 	if prompt1 == prompt2 {
@@ -134,7 +145,7 @@ func TestInboxNoOutputSuccessfulTurnAcknowledgesOnlyItsEvent(t *testing.T) {
 	}
 	// Replaying the successful event keeps the recorded failure attached to the other event.
 	inboxRetryTurn(s, f, "answered-again", prompt1, "", 30)
-	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "review-2" {
+	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "github:pr12@review-2" {
 		t.Fatalf("failures: %+v", failures)
 	}
 	if got := len(sentToAgent(f)); got != before {
@@ -144,7 +155,7 @@ func TestInboxNoOutputSuccessfulTurnAcknowledgesOnlyItsEvent(t *testing.T) {
 
 func TestInboxNoOutputExplicitStopDoesNotAcknowledgeEvent(t *testing.T) {
 	s, f, todo := inboxRetryService(t, nil)
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+	sendInbox(t, s, todo.ID, "review-1")
 	sent := sentToAgent(f)
 	prompt, before := sent[len(sent)-1], len(sent)
 	inboxRetryTurn(s, f, "stopped", prompt, "", 10,
@@ -156,7 +167,7 @@ func TestInboxNoOutputExplicitStopDoesNotAcknowledgeEvent(t *testing.T) {
 		t.Fatalf("explicit stop recorded a failure: %+v", failures)
 	}
 	inboxRetryTurn(s, f, "resumed-empty", prompt, "", 20)
-	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "review-1" {
+	if failures := failedInboxEvents(s); len(failures) != 1 || failures[0].Key != "github:pr12@review-1" {
 		t.Fatalf("failures: %+v", failures)
 	}
 	if got := len(sentToAgent(f)); got != before {
@@ -167,7 +178,7 @@ func TestInboxNoOutputExplicitStopDoesNotAcknowledgeEvent(t *testing.T) {
 func TestInboxNoOutputFailuresRemainDistinctAndRecoverable(t *testing.T) {
 	s, f, todo := inboxRetryService(t, todoTestDB(t))
 	for i, key := range []string{"review-1", "review-2"} {
-		s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, key))
+		sendInbox(t, s, todo.ID, key)
 		sent := sentToAgent(f)
 		prompt := sent[len(sent)-1]
 		inboxRetryTurn(s, f, key+"-empty-1", prompt, "", int64(i*20+10))
@@ -189,12 +200,12 @@ func TestInboxNoOutputFailuresRemainDistinctAndRecoverable(t *testing.T) {
 }
 
 func TestInboxNoOutputDuplicateDispatchDoesNotResend(t *testing.T) {
-	s, f, todo := inboxRetryService(t, nil)
-	g := inboxRetryEvent(todo.ID, "review-1")
-	s.inboxToAgent(context.Background(), g)
+	s, f, todo := inboxRetryService(t, todoTestDB(t))
+	putItems(t, s, linkedPRItem(s, todo.ID, "c1", "Please fix the interleaved batch."))
+	boundPass(s)
 	before := len(sentToAgent(f))
-	s.inboxToAgent(context.Background(), g)
-	if got := len(sentToAgent(f)); got != before {
+	boundPass(s)
+	if got := len(sentToAgent(f)); got != before || got == 0 {
 		t.Fatalf("duplicate source was delivered again: sends=%d, want %d", got, before)
 	}
 }

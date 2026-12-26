@@ -43,15 +43,13 @@ func inboxClosesIndex(items map[string]*InboxItem) taskrefs.Closures {
 	return out
 }
 
-// TaskLinkPass retains the row identities and newly linked items for one routing pass.
+// TaskLinkPass retains the row identities for one routing pass.
 type TaskLinkPass struct {
 	open, done []*InboxItem
-	linked     map[*InboxItem]bool
 }
 
 func (d *Domain) LinkTaskURLs(ctx context.Context, idx taskrefs.ReferenceIndex) TaskLinkPass {
 	b := &d.inboxBook
-	linked := map[*InboxItem]bool{}
 	var writes []*inboxWrite
 	var items []*InboxItem
 	var unlinked []string
@@ -90,7 +88,6 @@ func (d *Domain) LinkTaskURLs(ctx context.Context, idx taskrefs.ReferenceIndex) 
 				it.TodoID = id
 				b.settle(w)
 				writes = append(writes, w)
-				linked[it] = true
 			}
 		}
 		if it.TodoID != "" {
@@ -108,7 +105,7 @@ func (d *Domain) LinkTaskURLs(ctx context.Context, idx taskrefs.ReferenceIndex) 
 			kept = append(kept, it)
 		}
 	}
-	return TaskLinkPass{open: kept, done: done, linked: linked}
+	return TaskLinkPass{open: kept, done: done}
 }
 
 func (d *Domain) FollowOpenTasks(ctx context.Context, pass TaskLinkPass, current func(string) (string, bool)) {
@@ -120,7 +117,7 @@ func (d *Domain) FollowFiledTasks(ctx context.Context, pass TaskLinkPass, curren
 }
 
 // followContinuations moves items linked to a closed task to the one open task that carries it on
-// (currentTaskOf), and saves them: open items from deliverTaskInbox, handled ones from linkInboxTaskURLs (#6546). The
+// (currentTaskOf), and saves them: open items from routeTaskInbox, handled ones from linkInboxTaskURLs (#6546). The
 // move does not count as a new message.
 func (d *Domain) followContinuations(ctx context.Context, items []*InboxItem, current func(string) (string, bool)) {
 	b := &d.inboxBook

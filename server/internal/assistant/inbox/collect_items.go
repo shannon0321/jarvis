@@ -87,9 +87,6 @@ func (c *inboxCollection) commit(ctx context.Context) {
 	if readsChanged && len(changed) == 0 {
 		d.inboxChanged(ctx, nil) // nothing came in, but which sources could be read did (saveInbox tells otherwise)
 	}
-	if d.deps.Forwarding != nil && d.deps.Forwarding.ForwardEnabled(ctx) {
-		d.ForwardSoon(ctx)
-	}
 	d.triageInbox(ctx)
 	if d.feishu != nil {
 		d.Settle(ctx)

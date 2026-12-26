@@ -33,7 +33,7 @@ func TestInboxNoOutputSettlementReadsTheTriggeringRecipient(t *testing.T) {
 	for _, peerStatus := range []string{proto.StatusIdle, proto.StatusWorking} {
 		t.Run(peerStatus, func(t *testing.T) {
 			s, f, todo := inboxRetryService(t, nil)
-			s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+			sendInbox(t, s, todo.ID, "review-1")
 			sent := sentToAgent(f)
 			prompt, before := sent[len(sent)-1], len(sent)
 			inboxRetryPeer(t, s, todo, "s2")

@@ -99,7 +99,7 @@ type Settings struct {
 	// InboxSignals opts in to direct delivery for linked GitHub discussions.
 	InboxSignals *bool `json:"inbox_signals,omitempty"`
 	// InboxTodoForward: deterministically forward PR/Issue Inbox items to the bound open to-do's Agent without LLM
-	// calls (#12492, inbox_forward.go). nil is off (the default): zero automatic forwards until opted in.
+	// calls (#12492, assistant/inboxconsumers bound_todo). nil is off (the default): zero automatic forwards until opted in.
 	InboxTodoForward *bool `json:"inbox_todo_forward,omitempty"`
 	// InboxPost: the assistant may put a conversation into the Inbox (a task's "put it in the Inbox when done",
 	// inbox_post.go). nil is on: a row only comes from a task the user set. The Inbox Sources page's switch for it.

@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/connectorwire"
 )
 
 // The Inbox consumers (assistant/inboxconsumers): what handles an item's new version, the ledger of each handling
@@ -34,10 +36,12 @@ const (
 // InboxPushSource prefixes a push's source in events and the ledger, so it never reads as a connector's id.
 const InboxPushSource = "http:"
 
-// The built-in consumers: a push's deliver_to_main, and the owner's "Send to Main".
+// The built-in consumers: a push's deliver_to_main, the owner's "Send to Main", and bound_todo, which sends an item to
+// the open to-do bound to it.
 const (
 	InboxRuleDeliverToMain = "builtin/deliver-to-main"
 	InboxRuleOwnerSend     = "builtin/owner-send"
+	InboxRuleBoundTodo     = "builtin/bound-todo"
 )
 
 // The states of a delivery (InboxDeliverySummary.State).
@@ -56,8 +60,68 @@ const (
 	InboxReasonGateRetiered = "gate_retiered"
 	InboxReasonFiled        = "filed" // the item was gone when its delivery came up
 	InboxReasonSuperseded   = "superseded"
+	InboxReasonUnbound      = "unbound" // no open to-do was bound to it when its bound_todo send came up
 	CodeInboxRateLimited    = "rate_limited"
 )
+
+// What became of a version bound_todo sent to a to-do (InboxTodoForward.Status).
+const (
+	InboxForwardSent     = "forwarded"
+	InboxForwardQueued   = "queued"
+	InboxForwardResumed  = "resumed"
+	InboxForwardFallback = "fallback" // handed to the conversation that supervises the to-do
+	InboxForwardFailed   = "failed"   // nothing took it: it did not go
+)
+
+// InboxTodoForward notes on an item what became of the version bound_todo sent to a to-do.
+type InboxTodoForward struct {
+	TodoID       string    `json:"todo_id"`
+	TodoTitle    string    `json:"todo_title,omitempty"`
+	CanonicalURL string    `json:"canonical_url,omitempty"`
+	MatchKind    string    `json:"match_kind,omitempty"` // pull_request | issue
+	Status       string    `json:"status"`
+	MachineID    string    `json:"machine_id,omitempty"`
+	SessionID    string    `json:"session_id,omitempty"`
+	Reason       string    `json:"reason,omitempty"`
+	ForwardedAt  time.Time `json:"forwarded_at"`
+	Last         string    `json:"last,omitempty"` // internal bookkeeping, omitted from listed()
+}
+
+// InboxBoundItem is an open item as bound_todo reads it: the event of the version it holds, and what names the to-do it
+// belongs to.
+type InboxBoundItem struct {
+	Event InboxEvent `json:"event"`
+	// Last is the item's newest entry, "" for one that never changes.
+	Last string `json:"last,omitempty"`
+	// TodoID is the to-do the item is linked to. ThreadPage is the page of a GitHub discussion whose new messages go to
+	// that to-do's worker too: "" for any other item, a bot's, one Persona replied to, and a version the item already
+	// held when the manager read it.
+	TodoID     string `json:"todo_id,omitempty"`
+	ThreadPage string `json:"thread_page,omitempty"`
+	// Links are the source's own pages of the item and Thread a GitHub item's owner/repo#N. The title, preview, body
+	// and context may name pull requests and issues too.
+	Links   []string `json:"links,omitempty"`
+	Thread  string   `json:"thread,omitempty"`
+	Title   string   `json:"title,omitempty"`
+	Preview string   `json:"preview,omitempty"`
+	Body    string   `json:"body,omitempty"`
+	Context string   `json:"context,omitempty"`
+	// Who wrote it, to leave out the owner's own words. Own: Persona posted it, or the owner answered or sent it.
+	Sender  string              `json:"sender,omitempty"`
+	Account string              `json:"account,omitempty"`
+	Mail    *InboxBoundMail     `json:"mail,omitempty"`
+	Tags    []connectorwire.Tag `json:"tags,omitempty"`
+	Own     bool                `json:"own,omitempty"`
+	// Sent is what became of the version last sent to a to-do.
+	Sent *InboxTodoForward `json:"sent,omitempty"`
+}
+
+// InboxBoundMail is a mail item's message and author.
+type InboxBoundMail struct {
+	MessageID  string `json:"message_id,omitempty"`
+	Author     string `json:"author,omitempty"`
+	AuthorName string `json:"author_name,omitempty"`
+}
 
 // InboxItemVersion names what an item holds: it changes when something new comes into it (last).
 func InboxItemVersion(id, last string) string {

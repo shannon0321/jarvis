@@ -34,6 +34,12 @@ func (b *fakeBook) Event(context.Context, string) (assistantwire.InboxEvent, boo
 	return assistantwire.InboxEvent{}, false, b.err
 }
 
+func (b *fakeBook) BoundItems(context.Context, ...string) ([]assistantwire.InboxBoundItem, []string, error) {
+	return nil, nil, b.err
+}
+
+func (b *fakeBook) Sent(context.Context, string, assistantwire.InboxTodoForward) bool { return false }
+
 // fakeLedger serves the flow's reads; the runner's tests use a database.
 type fakeLedger struct {
 	Store

@@ -10,12 +10,11 @@ import (
 
 // inboxWrite is one item's change on its way to the database.
 type inboxWrite struct {
-	it                        *InboxItem
-	prev                      []byte // the item's stored form before the change; nil for an item the change created
-	prevSignal, appliedSignal inboxTaskSignal
-	applied                   []byte // the stored form the change left (settle); nil while a round's step is changing it (roundWrite)
-	gen                       uint64 // the mutation stamp settle took
-	undone                    bool   // its row failed and the change was undone (saveWrites)
+	it      *InboxItem
+	prev    []byte // the item's stored form before the change; nil for an item the change created
+	applied []byte // the stored form the change left (settle); nil while a round's step is changing it (roundWrite)
+	gen     uint64 // the mutation stamp settle took
+	undone  bool   // its row failed and the change was undone (saveWrites)
 }
 
 // itemState is an item's stored form, leaving out the arrival stamp the save itself sets (arrived). Under b.mu.
@@ -28,7 +27,7 @@ func itemState(it *InboxItem) []byte {
 
 // beginWrite snapshots an item before a change; newWrite stands for an item the change creates. Under b.mu.
 func beginWrite(it *InboxItem) *inboxWrite {
-	return &inboxWrite{it: it, prev: itemState(it), prevSignal: it.taskSignal}
+	return &inboxWrite{it: it, prev: itemState(it)}
 }
 
 func newWrite(it *InboxItem) *inboxWrite { return &inboxWrite{it: it} }
@@ -36,7 +35,6 @@ func newWrite(it *InboxItem) *inboxWrite { return &inboxWrite{it: it} }
 // settle records what the change left and stamps the item. Under b.mu, right after the change.
 func (b *inboxBook) settle(w *inboxWrite) {
 	w.applied = itemState(w.it)
-	w.appliedSignal = w.it.taskSignal
 	w.gen = b.touched(w.it.ID)
 }
 
@@ -56,13 +54,10 @@ func (b *inboxBook) restore(w *inboxWrite) {
 		return
 	}
 	cur := w.it
-	if cur.taskSignal == w.appliedSignal {
-		cur.taskSignal = w.prevSignal
-	}
 	cv, pv := reflect.ValueOf(cur).Elem(), reflect.ValueOf(&p).Elem()
 	for i := range cv.NumField() {
 		switch name := cv.Type().Field(i).Name; name {
-		case "ArrivedOf", "ArrivedAt", "taskSignal", "pendingReceive": // state outside the stored snapshot
+		case "ArrivedOf", "ArrivedAt", "heldAtLoad", "pendingReceive": // state outside the stored snapshot
 		default:
 			if !reflect.DeepEqual(cv.Field(i).Interface(), pv.Field(i).Interface()) {
 				cv.Field(i).Set(pv.Field(i))

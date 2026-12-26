@@ -143,11 +143,9 @@ func (b *inboxBook) stored(it *InboxItem) {
 		it.Chain = synthesizedChain(b.userLang(), it)
 		it.ChainSeq = len(it.Chain)
 	}
-	// Loading a previously linked item is not a new message. Resume the process-local signal cursor at the
-	// stored snapshot; new batches collected after loading still change Last and reach the supervisor.
+	// Loading a previously linked item is not a new message; new batches collected after loading still change Last.
 	if it.TodoID != "" {
-		_, count := receivedSince(it, 0, false)
-		it.taskSignal = inboxTaskSignal{last: it.Last, count: count}
+		it.heldAtLoad = it.Last
 	}
 }
 

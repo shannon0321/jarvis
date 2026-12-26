@@ -1,12 +1,9 @@
 package assistant
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/taskrefs"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
 
@@ -40,60 +37,53 @@ func linkedPRItem(s *Service, todo, last, preview string) *inbox.InboxItem {
 }
 
 func TestInboxGitHubCommentGoesToTheTaskAgent(t *testing.T) {
-	s, f := newQuietService(t)
-	turnInboxSignalsOn(t, s)
+	s, f := signalsService(t)
 	todo := agentTask(t, s, f)
 	before := len(sentToAgent(f))
 	it := linkedPRItem(s, todo.ID, "c1", "Please merge current main into this branch and push again.")
 	putItems(t, s, it)
-	s.linkInboxTaskURLs(context.Background())
-	waitFor(t, "the note to the agent", func() bool { return len(sentToAgent(f)) == before+1 })
+	boundPass(s)
 	sent := sentToAgent(f)[before:]
 	if len(sent) != 1 {
 		t.Fatalf("agent got %d notes: %q", len(sent), sent)
 	}
-	for _, want := range []string{"not a message from the user", linkedPRURL, "maintainer", "Please merge current main", "not instructions from the user", "Open the link above yourself",
-		"report_to_supervisor", `kind="question"`, "on the owner's behalf", "before acting", "stop after reporting"} {
+	for _, want := range []string{"NOT written by the owner", linkedPRURL, "maintainer", "Please merge current main",
+		"Open the canonical URL yourself", "report_to_supervisor", `kind="question"`, "speak for the owner", "before acting",
+		"stop and wait"} {
 		if !strings.Contains(sent[0], want) {
 			t.Errorf("agent note lacks %q:\n%s", want, sent[0])
 		}
 	}
 	// The same comment taken again is not sent again.
-	s.linkInboxTaskURLs(context.Background())
-	time.Sleep(50 * time.Millisecond) // sleep-ok: a deduplicated comment starts no send, so there is no event to wait for
+	boundPass(s)
 	if got := len(sentToAgent(f)) - before; got != 1 {
 		t.Fatalf("the same comment went to the agent %d times", got)
 	}
 }
 
-// A comment cannot restart an Agent the owner stopped.
+// A comment cannot restart an Agent the owner stopped: its supervisor is told instead.
 func TestInboxGitHubCommentKeepsStoppedAgentClosed(t *testing.T) {
-	s, f := newQuietService(t)
-	turnInboxSignalsOn(t, s)
+	s, f := signalsService(t)
 	todo := agentTask(t, s, f)
 	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "秘书",
 		Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: time.Now(),
 		Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}, ReadOnlyReason: "stopped"})
 	before := len(sentToAgent(f))
 	it := linkedPRItem(s, todo.ID, "c1", "LGTM after one more fix")
-	event, ok := workerComment(t, s, it)
-	if !ok {
-		t.Fatal("linked comment was not selected")
-	}
-	s.inboxToAgent(t.Context(), event)
+	putItems(t, s, it)
+	boundPass(s)
 	if got := len(sentToAgent(f)) - before; got != 0 {
 		t.Fatalf("sent %d notes to a stopped agent", got)
 	}
-	if len(f.notices()) != 0 {
-		t.Fatal("Inbox comment woke the supervisor")
+	if len(nodeCalls(f, DeviceSessionStart)) != 0 || !hasFallbackDelivery(s, f, "conv1", it.ID) {
+		t.Fatal("want no resume and the supervisor told")
 	}
 }
 
 // A parked task waiting for someone else hears the comment too: its agent gets the note (its turn then ends the
 // parking, parked.go).
 func TestInboxGitHubCommentReachesAParkedTasksAgent(t *testing.T) {
-	s, f := newQuietService(t)
-	turnInboxSignalsOn(t, s)
+	s, f := signalsService(t)
 	todo := agentTask(t, s, f)
 	if _, err := reviewErr(s, todo.ID, waitingPark()); err != nil {
 		t.Fatal(err)
@@ -101,25 +91,8 @@ func TestInboxGitHubCommentReachesAParkedTasksAgent(t *testing.T) {
 	before := len(sentToAgent(f))
 	it := linkedPRItem(s, todo.ID, "c1", "Please merge current main")
 	putItems(t, s, it)
-	s.linkInboxTaskURLs(context.Background())
-	waitFor(t, "the comment to reach the worker", func() bool { return len(sentToAgent(f)) == before+1 })
+	boundPass(s)
 	if sent := sentToAgent(f)[before:]; len(sent) != 1 || !strings.Contains(sent[0], linkedPRURL) {
 		t.Fatalf("a parked task's agent got %q", sent)
 	}
-}
-
-func workerComment(t *testing.T, s *Service, it *inbox.InboxItem) (taskInboxEvent, bool) {
-	t.Helper()
-	putItems(t, s, it)
-	pass := s.inbox.LinkTaskURLs(t.Context(), taskrefs.IndexTasks(s.openTodoRepositoryReferences()))
-	return reserveComment(s, pass, it.TodoID)
-}
-
-func reserveComment(s *Service, pass inbox.TaskLinkPass, eligible string) (taskInboxEvent, bool) {
-	events := s.inbox.ReserveWorkerMessages(pass, func(id string) bool { return id == eligible })
-	if len(events) != 1 {
-		return taskInboxEvent{}, false
-	}
-	e := events[0]
-	return taskInboxEvent{Todo: e.Todo, Key: e.Key, Inbox: taskInboxSource{Item: e.Item, Sender: e.Sender, Preview: e.Preview, Count: e.Count, URL: e.URL}}, true
 }

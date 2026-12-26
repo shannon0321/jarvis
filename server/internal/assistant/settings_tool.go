@@ -185,7 +185,7 @@ func (s *Service) ownSettings() []ownSetting {
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.closeEndedTerminals(ctx)), nil },
 			set: s.setCloseEndedTerminals},
 		{Setting: Setting{Key: "assistant.inbox_signals", Title: "Forward linked GitHub discussions to the task's Agent", Actions: getSet,
-			About: "Off by default. When on, new comments in linked GitHub PR and issue discussions are sent to the task's Agent. Applies from the next new comment.",
+			About: "Off by default. When on, new comments in linked GitHub PR and issue discussions are sent to the task's Agent, else to its supervisor. Applies from the next new comment.",
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.inboxWorkerDeliveryOn(ctx)), nil },
 			set: s.setInboxSignals},

@@ -12,6 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
+	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
@@ -119,6 +120,31 @@ func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self 
 func orderedSubtasks(rows []Todo) []Todo {
 	slices.SortFunc(rows, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
 	return rows
+}
+
+type todoRepositoryBatchStore interface {
+	ListTodoRepositories(ctx context.Context, ids []string) (map[string][]repository.TaskRepository, error)
+}
+
+// loadOpenTodoRepositories are the linked repositories of the to-dos ids, in one read where the store can.
+func (s *Service) loadOpenTodoRepositories(ctx context.Context, ids []string) map[string][]repository.TaskRepository {
+	out := map[string][]repository.TaskRepository{}
+	if len(ids) == 0 {
+		return out
+	}
+	if batch, ok := s.store().(todoRepositoryBatchStore); ok {
+		if loaded, err := batch.ListTodoRepositories(ctx, ids); err == nil {
+			return loaded
+		}
+	}
+	if st, ok := s.store().(todoRepositoryStore); ok {
+		for _, id := range ids {
+			if set, err := st.TodoRepositories(ctx, id); err == nil && len(set.Repositories) > 0 {
+				out[id] = set.Repositories
+			}
+		}
+	}
+	return out
 }
 
 // todoListFacts are what todo_list filters on and adds to each line: dates, stage, PR and delivery, the linked

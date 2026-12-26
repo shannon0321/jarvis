@@ -40,13 +40,11 @@ type Dependencies struct {
 	Language      func() i18n.Lang
 	ObserveSource func(context.Context, assistantwire.InboxSource)
 
-	Forwarding   Forwarding
-	TaskLinks    TaskLinks
-	ForwardStore ForwardStore
-	GroupSource  GroupSource
-	Consumers    Consumers
-	Clock        Clock
-	Logf         func(string, ...any)
+	TaskLinks   TaskLinks
+	GroupSource GroupSource
+	Consumers   Consumers
+	Clock       Clock
+	Logf        func(string, ...any)
 }
 
 type Domain struct {
@@ -56,9 +54,7 @@ type Domain struct {
 	seq          uint64
 	deps         Dependencies
 	groups       grouping
-	forward      forwardLedger
 	routing      taskPass
-	earlyForward taskPass
 }
 
 func New(deps Dependencies) *Domain {

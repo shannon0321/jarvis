@@ -13,12 +13,14 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -219,6 +221,9 @@ type relayMsg struct {
 	// Private renews Just me when the message is actually dispatched, including
 	// a result that waited in the durable queue or across a manager restart.
 	Private bool `json:"private,omitempty"`
+	// InboxRun names the Inbox run whose outside content this hands to a supervisor (inbox_api.go): it reads as the
+	// Inbox's, and its turn is outside content one dispatch on. A version that does not know it drops it: a plain notice.
+	InboxRun string `json:"inbox_run,omitempty"`
 	// Answer: it answers a request the receiver sent (hopLocked, #7391), so it starts no exchange of its own: what
 	// the receiver sends next costs a hop.
 	Answer bool `json:"answer,omitempty"`
@@ -572,6 +577,9 @@ func (s *Service) queuedRelays() (map[string][]string, bool) {
 func (msg relayMsg) nativeFollowUp() bool { return msg.Tool == "conversation_send" }
 
 func (msg relayMsg) source() *proto.MessageSource {
+	if msg.InboxRun != "" {
+		return &proto.MessageSource{Kind: proto.SourceInbox, Title: msg.FromTitle}
+	}
 	switch msg.Tool {
 	case "conversation_send", "conversation_new":
 		origin := proto.MessageOrigin{Kind: "agent", Transport: "relay", Visibility: "normal", Notify: "normal"}
@@ -626,6 +634,10 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 			s.holdPushes(ctx, to, targets.HoldIDs()...)
 		}
 		ctx = supervision.WithRunTargets(ctx, targets)
+	}
+	if msg.InboxRun != "" {
+		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.InboxRun, Trust: hookwire.TrustExternalUntrusted})
+		ctx = causality.WithContext(ctx, cause)
 	}
 	if q := msg.Quote; q != nil { // the owner's own words, as the hub verified them: the turn they start is the owner's
 		ctx = withTurnInput(ctx, turnctx.Input{ID: onceID, Origin: turnctx.Owner, Kind: proto.SourceConversation, Title: source.Title,

@@ -1,6 +1,7 @@
 // Package inboxconsumers is what handles an Inbox item's new version: it plans the version's declarative filing and
-// deliveries, which the Inbox writes in the item's own transaction, runs the deliveries that wait, sends the items the
-// owner sends to the main conversation, and reads the ledger back as the owner's flow.
+// deliveries, which the Inbox writes in the item's own transaction, plans what the open to-dos are owed (bound_todo),
+// runs the deliveries that wait, sends the items the owner sends to the main conversation, and reads the ledger back as
+// the owner's flow.
 package inboxconsumers
 
 import (
@@ -12,6 +13,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Store is the delivery ledger (satisfied by *db.DB).
@@ -36,6 +39,11 @@ type Book interface {
 	RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error)
 	// Event is the item as the consumers see the version it holds now; ok is false when there is no such item.
 	Event(ctx context.Context, id string) (ev assistantwire.InboxEvent, ok bool, err error)
+	// BoundItems are the open items bound_todo reads, all of them or those named, and the owner's own mail addresses.
+	BoundItems(ctx context.Context, ids ...string) (items []assistantwire.InboxBoundItem, ownMail []string, err error)
+	// Sent notes on an item what became of a version sent to a to-do, and links an item with none to that to-do. It
+	// reports whether the note changed.
+	Sent(ctx context.Context, itemID string, sent assistantwire.InboxTodoForward) bool
 }
 
 // Agents sends items to conversations.
@@ -45,17 +53,30 @@ type Agents interface {
 	Deliver(ctx context.Context, to AgentTarget, req AgentDeliveryRequest) (ref string, uncertain bool, err error)
 }
 
-// TargetMain is the main conversation, the only target yet.
-const TargetMain = "main"
+// The targets: the main conversation, a to-do's bound agent, and the conversation that supervises a to-do, which takes
+// what its agent could not.
+const (
+	TargetMain       = "main"
+	TargetBoundTodo  = "bound_todo"
+	TargetSupervisor = "supervisor"
+)
 
-// AgentTarget is where a delivery goes.
-type AgentTarget struct{ Kind string }
+// AgentTarget is where a delivery goes: the to-do TodoID's agent Conversation, resumed first when Stopped, or its
+// supervisor. The main conversation needs neither.
+type AgentTarget struct {
+	Kind         string
+	TodoID       string
+	Conversation proto.Session
+	Stopped      bool
+}
 
 // AgentDeliveryRequest is what a delivery takes: the run it is, and the item.
 type AgentDeliveryRequest struct {
 	RunID string
 	Event assistantwire.InboxEvent
 	Batch *assistantwire.InboxInvocationPayload // nil for the owner's single-item send
+	// Text is bound_todo's message, and URL the pull request or issue it is about.
+	Text, URL string
 }
 
 // Refused is a delivery that did not go and would not go again.
@@ -105,6 +126,8 @@ type Dependencies struct {
 	NextCron func(expr string, after time.Time) (time.Time, error)
 	Handle   func(context.Context, string, string) error
 	Changed  func(context.Context)
+	Todos    Todos                           // nil: bound_todo sends nothing
+	Lang     func(context.Context) i18n.Lang // the owner's language, for a delivery's outcome line
 }
 
 type Domain struct {

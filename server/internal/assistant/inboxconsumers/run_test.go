@@ -40,6 +40,9 @@ func (c *testClock) add(d time.Duration) {
 type items struct {
 	mu  sync.Mutex
 	ids map[string]bool
+	// bound and own are what bound_todo reads (bound_todo_test.go).
+	bound map[string]assistantwire.InboxBoundItem
+	own   []string
 }
 
 func (b *items) RecentArrivals(context.Context, time.Time) (map[string]string, error) {
