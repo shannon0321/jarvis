@@ -1,0 +1,4 @@
+{
+  "install_adb": "请安装 Android SDK Platform-Tools，并将 adb 添加到 PATH。",
+  "install_runtime": "请安装 Node.js 22.12 或更高版本及 npm。"
+}

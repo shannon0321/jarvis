@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
 	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The node's method table (#12920). A method that is not
@@ -40,6 +42,11 @@ type methodTable struct{ handlers map[methodName]methodHandler }
 var nodeMethods methodTable
 
 func init() {
+	if androidmcp.Supported() {
+		nodeRPC(methodName(androidmcp.StatusMethod), func(n *Node, ctx context.Context, raw json.RawMessage) (proto.AndroidStatus, error) {
+			return n.androidMCP.Handle(ctx, raw)
+		})
+	}
 	for _, method := range mcpbroker.Methods() {
 		nodeRPC(methodName(method), func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
 			return n.mcpBroker.Handle(ctx, method, raw)

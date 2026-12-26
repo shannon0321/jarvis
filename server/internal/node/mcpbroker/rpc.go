@@ -42,8 +42,7 @@ func (d *Domain) Handle(ctx context.Context, method string, raw json.RawMessage)
 			}
 			return info, nil
 		}
-		if !validKey(in.MCPSourceKey) || !validDeadline(in.DeadlineMS) ||
-			in.Launch != nil && (in.IdleTimeoutMS <= 0 || in.IdleTimeoutMS > (1<<63-1)/int64(time.Millisecond)) {
+		if !validKey(in.MCPSourceKey) || !validDeadline(in.DeadlineMS) || !d.validLaunch(in) {
 			return nil, invalid
 		}
 		if in.Launch != nil && in.Launch.URL != "" {
@@ -89,6 +88,20 @@ func (d *Domain) Handle(ctx context.Context, method string, raw json.RawMessage)
 		return struct{}{}, nil
 	}
 	return nil, brokerError("unknown_method")
+}
+
+func (d *Domain) validLaunch(in proto.MCPSourceDiscoverRequest) bool {
+	l := in.Launch
+	if l == nil {
+		return true
+	}
+	if l.Builtin == "" {
+		return in.IdleTimeoutMS > 0 && in.IdleTimeoutMS <= (1<<63-1)/int64(time.Millisecond)
+	}
+	_, registered := d.builtins[l.Builtin]
+	return registered && in.SourceID == l.Builtin && in.Inspect == "" && l.URL == "" &&
+		l.Script == "" && l.ScriptSHA256 == "" &&
+		len(l.Command)+len(l.Env)+len(l.AllowedHosts)+len(l.Args)+len(l.Headers) == 0
 }
 
 func (d *Domain) call(ctx context.Context, in proto.MCPSourceCallRequest) (any, error) {

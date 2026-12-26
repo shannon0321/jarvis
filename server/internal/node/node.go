@@ -36,6 +36,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
+	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/node/clipshare"
 	"github.com/shannon0321/jarvis/server/internal/node/computeruse"
@@ -172,10 +173,11 @@ type Node struct {
 	hstart   herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
 	hinstall herdrInstaller // installing herdr when there is none (herdrinstall.go)
 	// engEpoch counts engine switches (n.mu): a refresh applies its result only when no switch happened meanwhile.
-	engEpoch  uint64
-	peer      *rpc.Peer
-	mcpBroker *mcpbroker.Domain
-	logger    *log.Logger
+	engEpoch   uint64
+	peer       *rpc.Peer
+	mcpBroker  *mcpbroker.Domain
+	androidMCP *androidmcp.Domain
+	logger     *log.Logger
 	// hubPersonaContracts is connection-local: Attach makes a fresh Node on each reconnect.
 	hubPersonaContracts atomic.Bool
 	// hubMCPWait gates the opt-in interim local-socket lines on the authenticated hub's advertised feature.
@@ -527,7 +529,12 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		n.logger.Printf("write claude config: %v", err)
 	}
 	n.peer = rpc.New("n", w)
-	n.mcpBroker = mcpbroker.New(mcprun.Runner{MemoryOnly: true})
+	n.androidMCP = androidmcp.New(androidmcp.Dependencies{Home: n.home})
+	var builtins []mcpbroker.Option
+	if androidmcp.Supported() {
+		builtins = append(builtins, mcpbroker.WithBuiltin(androidmcp.Source, androidmcp.IdleTimeout, n.androidMCP.Start))
+	}
+	n.mcpBroker = mcpbroker.New(mcprun.Runner{MemoryOnly: true}, builtins...)
 	n.peer.ReadLimit = nodeproto.RPCReadLimit
 	if n.updater != nil {
 		n.peer.OnResultWritten = machine.UpdateResponseWritten(n.updater.ResponseWritten)
@@ -2892,6 +2899,9 @@ func (n *Node) capabilities() []string {
 	capabilities := slices.Clone(nodeproto.Announced)
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		capabilities = append(capabilities, mcpbroker.Capability)
+	}
+	if androidmcp.Supported() {
+		capabilities = append(capabilities, androidmcp.Capability)
 	}
 	if n.external != nil {
 		capabilities = append(capabilities, nodeproto.ExternalLauncherInventory)

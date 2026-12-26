@@ -61,6 +61,7 @@ type MCPSourceKey struct {
 
 type MCPSourceLaunch struct {
 	ID           string            `json:"-"`
+	Builtin      string            `json:"builtin,omitempty"`
 	Command      []string          `json:"command,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	AllowedHosts []string          `json:"allowed_hosts,omitempty"`

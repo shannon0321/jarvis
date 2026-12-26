@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
 	"github.com/shannon0321/jarvis/server/internal/node/clipshare"
 	"github.com/shannon0321/jarvis/server/internal/node/machdiag"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -264,4 +266,15 @@ func wireError(err error) string {
 		return string(b)
 	}
 	return err.Error()
+}
+
+func TestAndroidStatusRegistrationKeepsDisabledNodeIdle(t *testing.T) {
+	n := &Node{androidMCP: androidmcp.New(androidmcp.Dependencies{Home: t.TempDir()})}
+	data, err, answered := nodeMethods.answer(n, t.Context(), methodName(nodeproto.AndroidStatus), json.RawMessage(`{}`))
+	if answered != androidmcp.Supported() || slices.Contains(n.capabilities(), nodeproto.AndroidMCP) != answered {
+		t.Fatalf("registration and capability: answered=%t, capabilities=%v", answered, n.capabilities())
+	}
+	if answered && (err != nil || data != (proto.AndroidStatus{})) {
+		t.Fatalf("disabled status = %+v, err = %v", data, err)
+	}
 }

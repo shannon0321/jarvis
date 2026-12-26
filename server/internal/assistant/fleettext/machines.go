@@ -55,7 +55,20 @@ type MachineFacts struct {
 	// node does not report its runners: nothing is told of them then.
 	RunnerBuilds  *proto.RunnerSkew           `json:"runner_builds,omitempty"`
 	Controls      *MachineControls            `json:"controls,omitempty"`
+	Android       proto.AndroidState          `json:"android,omitempty"`
 	MachinePolicy *launchpolicy.MachinePolicy `json:"machine_policy,omitempty"`
+}
+
+// AndroidFact contributes only an observed reason why an enabled phone cannot be used.
+func AndroidFact(status proto.AndroidStatus) proto.AndroidState {
+	if !status.Enabled || status.Ready {
+		return ""
+	}
+	switch status.State {
+	case proto.AndroidLocked, proto.AndroidUnauthorized, proto.AndroidUnplugged, proto.AndroidMissingADB, proto.AndroidMissingRuntime:
+		return status.State
+	}
+	return ""
 }
 
 // ApplyMachineSystem fills a machine row's OS and core count from its manager snapshot.

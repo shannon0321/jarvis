@@ -57,7 +57,7 @@ func TestMCPSourceRPCRequiresTheManagerPath(t *testing.T) {
 	d := newTestDevices(t)
 	node := &testNode{}
 	connectedMachine(t, d, "demo", node)
-	for _, method := range []string{nodeproto.MCPSourceDiscover, nodeproto.MCPSourceCall, nodeproto.MCPSourceStop} {
+	for _, method := range []string{nodeproto.MCPSourceDiscover, nodeproto.MCPSourceCall, nodeproto.MCPSourceStop, nodeproto.AndroidStatus} {
 		_, err := d.Call(t.Context(), devicewire.NodeCall{MachineID: "demo", Method: method})
 		var rpcErr *rpc.Error
 		if !errors.As(err, &rpcErr) || rpcErr.Code != "forbidden" || len(node.seen(method)) != 0 {

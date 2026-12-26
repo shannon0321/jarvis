@@ -3,12 +3,21 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -340,5 +349,104 @@ func TestMachinesListSaysWhatEachComputerCanDo(t *testing.T) {
 	}
 	if box.Launchers.Reason != "launchers_not_listed" || box.Controls != nil || strings.Count(text, `"controls"`) != 2 {
 		t.Fatalf("a computer without either: %s", text)
+	}
+}
+
+type androidReplayStore struct {
+	memStore
+	mcpsources.Store
+	brick db.ExtensionBrick
+}
+
+func (s *androidReplayStore) ExtensionBrick(_ context.Context, kind, id string) (db.ExtensionBrick, bool, error) {
+	return s.brick, kind == db.BrickSource && id == nodeproto.AndroidSource, nil
+}
+
+type androidReplayDevices struct{ *fleetDevs }
+
+func (d *androidReplayDevices) NodeAnnounced(machine, capability string) bool {
+	return machine != "older" && capability == nodeproto.AndroidMCP
+}
+
+type androidReplayExecutor struct{ locked bool }
+
+func (e androidReplayExecutor) LookPath(name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return "", os.ErrNotExist
+	}
+	return "/bin/" + name, nil
+}
+
+func (e androidReplayExecutor) Output(_ context.Context, cmd androidmcp.Command) ([]byte, error) {
+	switch {
+	case slices.Equal(cmd.Args, []string{"--version"}):
+		return []byte("v22.12.0\n"), nil
+	case slices.Equal(cmd.Args, []string{"devices", "-l"}):
+		return []byte("List of devices attached\nphone device usb:1-1\n"), nil
+	case len(cmd.Args) == 4 && cmd.Args[2] == "shell":
+		return []byte(fmt.Sprintf("Synthetic Phone\n KeyguardServiceDelegate\n  showing=%t\n", e.locked)), nil
+	default:
+		return nil, fmt.Errorf("unexpected Android probe: %+v", cmd)
+	}
+}
+
+func (e androidReplayExecutor) Start(context.Context, androidmcp.Command) (io.ReadWriteCloser, error) {
+	return nil, errors.New("a status probe must not start MCP")
+}
+
+type androidReplayClock struct{}
+
+func (androidReplayClock) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithCancel(ctx)
+}
+
+func TestMachinesListReplaysOnlyEnabledUnreadyAndroidFacts(t *testing.T) {
+	f := newFakeHub()
+	devs := &androidReplayDevices{newFleetDevs()}
+	for _, id := range []string{"ready", "locked", "disabled", "older"} {
+		f.devices = append(f.devices, Device{ID: id, Name: id, Online: true, Reachable: true})
+		f.sessions[id] = nil
+		node := androidmcp.New(androidmcp.Dependencies{Home: t.TempDir(), Clock: androidReplayClock{}, Executor: androidReplayExecutor{locked: id == "locked"}})
+		devs.add(id, id).call = func(method string, raw json.RawMessage) (any, error) {
+			if method == nodeproto.AndroidStatus {
+				return node.Handle(t.Context(), raw)
+			}
+			return nil, nil
+		}
+	}
+	body := `{"id":"android","transport":"builtin","machines":["ready","locked","older"]}`
+	digest := db.BrickDigest(body)
+	st := &androidReplayStore{brick: db.ExtensionBrick{Body: body, Digest: digest, ApprovedDigest: digest}}
+	s := newServiceOn(t, f, st)
+	s.devs = devs
+	text, err := s.toolMachinesList(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Machines []machineFacts `json:"machines"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, machine := range out.Machines {
+		calls := devs.callsTo(machine.ID, nodeproto.AndroidStatus)
+		switch machine.ID {
+		case "ready":
+			if machine.Android != "" || len(calls) != 1 {
+				t.Fatalf("ready phone = %q, probes = %d", machine.Android, len(calls))
+			}
+		case "locked":
+			if machine.Android != proto.AndroidLocked || len(calls) != 1 {
+				t.Fatalf("locked phone = %q, probes = %d", machine.Android, len(calls))
+			}
+		default:
+			if machine.Android != "" || len(calls) != 0 {
+				t.Fatalf("%s: status = %q, probes = %d", machine.ID, machine.Android, len(calls))
+			}
+		}
+	}
+	if len(out.Machines) != 4 || strings.Count(text, `"android"`) != 1 {
+		t.Fatalf("Android facts in machines_list: %s", text)
 	}
 }

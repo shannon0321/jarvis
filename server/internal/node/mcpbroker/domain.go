@@ -24,14 +24,27 @@ type Runner interface {
 }
 
 type Domain struct {
-	runner  Runner
-	http    *http.Transport
-	mu      sync.Mutex
-	sources map[proto.MCPSourceKey]*source
-	closed  bool
+	runner   Runner
+	http     *http.Transport
+	builtins map[string]builtin
+	mu       sync.Mutex
+	sources  map[proto.MCPSourceKey]*source
+	closed   bool
 }
 
-func New(runner Runner) *Domain {
+type builtin struct {
+	start func(context.Context) (io.ReadWriteCloser, error)
+	idle  time.Duration
+}
+
+type Option func(*Domain)
+
+// WithBuiltin registers a fixed native launcher for a manager-owned source.
+func WithBuiltin(name string, idle time.Duration, start func(context.Context) (io.ReadWriteCloser, error)) Option {
+	return func(d *Domain) { d.builtins[name] = builtin{start: start, idle: idle} }
+}
+
+func New(runner Runner, options ...Option) *Domain {
 	// Check the resolved address before connecting. This transport has no proxy.
 	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, _ := net.SplitHostPort(address)
@@ -41,7 +54,11 @@ func New(runner Runner) *Domain {
 		return nil
 	}}
 	transport := &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second}
-	return &Domain{runner: runner, http: transport, sources: map[proto.MCPSourceKey]*source{}}
+	d := &Domain{runner: runner, http: transport, sources: map[proto.MCPSourceKey]*source{}, builtins: map[string]builtin{}}
+	for _, option := range options {
+		option(d)
+	}
+	return d
 }
 
 type source struct {
@@ -55,6 +72,7 @@ type source struct {
 	users     int
 	delay     time.Duration
 	idle      *time.Timer
+	builtin   bool
 	calls     map[string]context.CancelFunc
 	cancelled map[string]struct{}
 }
@@ -74,8 +92,13 @@ func (d *Domain) open(ctx context.Context, in proto.MCPSourceDiscoverRequest) (*
 			return nil, brokerError("mcp_source_busy")
 		}
 		lifetime, cancel := context.WithCancel(context.Background())
+		delay := time.Duration(in.IdleTimeoutMS) * time.Millisecond
+		native := in.Launch.Builtin != ""
+		if native {
+			delay = d.builtins[in.Launch.Builtin].idle
+		}
 		s = &source{ctx: lifetime, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}),
-			delay: time.Duration(in.IdleTimeoutMS) * time.Millisecond, calls: map[string]context.CancelFunc{}, cancelled: map[string]struct{}{}}
+			delay: delay, builtin: native, calls: map[string]context.CancelFunc{}, cancelled: map[string]struct{}{}}
 		d.sources[in.MCPSourceKey] = s
 		go d.own(in, s)
 	}
@@ -113,7 +136,13 @@ func (d *Domain) connect(ctx context.Context, launch proto.MCPSourceLaunch) (*mc
 	if launch.URL != "" {
 		return mcpclient.NewHTTP(launch.URL, launch.Headers, d.http)
 	}
-	conn, err := d.runner.Start(ctx, launch)
+	var conn io.ReadWriteCloser
+	var err error
+	if launch.Builtin != "" {
+		conn, err = d.builtins[launch.Builtin].start(ctx)
+	} else {
+		conn, err = d.runner.Start(ctx, launch)
+	}
 	if errors.Is(err, mcpscript.ErrModified) {
 		return nil, brokerError(nodeproto.CodeMCPSourceModified)
 	}
@@ -136,6 +165,14 @@ func (d *Domain) release(s *source) {
 	defer d.mu.Unlock()
 	s.users--
 	if s.users == 0 && s.ctx.Err() == nil {
+		if s.builtin {
+			select {
+			case <-s.ready:
+			default:
+				s.cancel()
+				return
+			}
+		}
 		var timer *time.Timer
 		timer = time.AfterFunc(s.delay, func() {
 			d.mu.Lock()

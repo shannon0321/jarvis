@@ -1,0 +1,4 @@
+{
+  "install_adb": "Install Android SDK Platform-Tools and add adb to PATH.",
+  "install_runtime": "Install Node.js 22.12 or newer with npm."
+}

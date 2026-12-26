@@ -157,6 +157,10 @@ func (s *Service) collectToolMachines(ctx context.Context, supervisor bool) ([]m
 	now, policy := time.Now(), s.settings(ctx).LaunchPolicy
 	launchers := probes.Names(ctx, listed.Devices, s.launchersHere, launcherNamesOn)
 	controls := s.machineControls()
+	var android map[string]proto.AndroidStatus
+	if !supervisor && s.mcpSources != nil {
+		android = s.mcpSources.AndroidStatuses(ctx, listed.Devices)
+	}
 	web := ""
 	if len(controls) > 0 {
 		web = s.webBase(ctx)
@@ -165,6 +169,7 @@ func (s *Service) collectToolMachines(ctx context.Context, supervisor bool) ([]m
 	for _, d := range listed.Devices {
 		m, sample, outdated := s.devs.MachineResources(d.ID)
 		row := fleettext.NewMachineFacts(d.ID, d.Name)
+		row.Android = fleettext.AndroidFact(android[d.ID])
 		if c, ok := controls[d.ID]; ok && !supervisor {
 			row.Controls = fleettext.ControlsFacts(c, d.ID, d.Reachable, web, screenNotAllowed(c))
 		}
