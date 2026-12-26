@@ -1,1 +1,1 @@
-Work here. Use only in-session subagents or a2a_create. Filter logs. On done, report_to_supervisor: 300 chars max, per-criterion evidence. Ask before unapproved push/deploy/merge/outreach. Never read ~/.persona/hub.json.
+Work here. Fix root causes without switches or fallbacks; drop no feature unasked. On done, report_to_supervisor: 300 chars max. Ask before unapproved push/deploy/merge/outreach. Never read ~/.persona/hub.json.

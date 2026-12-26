@@ -34,8 +34,8 @@ func TestGoldenAssistantRules(t *testing.T) {
 	ctx := context.Background()
 	f := rulesHub(Device{ID: "server", Name: "服务器", Kind: "local"}, Device{ID: "laptop", Name: "笔记本", Kind: "ssh", SSHHost: "laptop.example"},
 		Device{ID: "desk", Name: "台式机", Kind: "ssh"})
-	f.hello.Owner = "示例用户"
-	f.hello.OwnerNotes = "  我在示例公司做后端。\n常用 skills：demo-skill。  "
+	f.hello.Owner = "Example Owner"
+	f.hello.OwnerNotes = "  I maintain the example service.\nSkills I use: demo-skill.  "
 	s := newTestService(t, f)
 	golden(t, "assistant_rules.full", s.standingRules(ctx, "server", false))
 

@@ -61,6 +61,7 @@ var errWorkAssistant = i18n.Err("assistant-start.work_machine")
 func (s *Service) assistantPrompt(ctx context.Context, here string, larkCLI bool, settings Settings) prompts.AssistantRules {
 	hello := s.hello(ctx)
 	d := prompts.AssistantRules{Owner: strings.TrimSpace(hello.Owner), Notes: s.notesFor(ctx, settings), LarkCLI: larkCLI, Language: s.replyLang(ctx, hello.Locale), Fixed: replylang.Set(settings.ReplyLanguage)}
+	d.SupervisorsCanPlan, _ = s.supervisorInstructionTools(ctx, s.isWorkMachine(here))
 	if m, ok := s.device(ctx, here); ok {
 		if cwd := s.assistantCwd(m); cwd != "" {
 			d.StateDir = path.Dir(cwd)

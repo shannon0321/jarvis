@@ -141,10 +141,13 @@ type TaskSuccessor struct {
 
 func RenderTaskSuccessor(t TaskSuccessor) string { return render("agents/task_successor", t) }
 
-// RenderTaskLeader is the model-only role for every supervisor Agent.
-func RenderTaskLeader(language string) string {
-	return render("agents/task_leader", struct{ Language string }{language})
+// TaskLeader is the model-only role for a supervisor Agent.
+type TaskLeader struct {
+	Language string
+	CanPlan  bool
 }
+
+func RenderTaskLeader(d TaskLeader) string { return render("agents/task_leader", d) }
 
 // TaskReviewCloseout is what a supervisor Agent hears of its acceptance of to-do ID: Closed by it, else verified for Main
 // to close and why (none: the to-do is the Agent's own, or stands alone). Again: it was verified before.
@@ -162,7 +165,9 @@ func RenderTaskReviewCloseout(c TaskReviewCloseout) string {
 
 // TaskSupervisorAttached is the note of a supervisor Agent the hub attached to a request already under way.
 type TaskSupervisorAttached struct {
-	Todos []SupervisedTodo // the to-dos it supervises now
+	Todos          []SupervisedTodo // the to-dos it supervises now
+	CanPlan        bool
+	HasMachineExec bool
 }
 
 // SupervisedTodo is one to-do whose supervision changes hands, and where it stands (shared/standing): what the

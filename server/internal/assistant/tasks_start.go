@@ -1383,7 +1383,10 @@ func (s *Service) deliverTaskFirstInput(ctx context.Context, todo, machine, sess
 		text := b.Intent.Text
 		if !strings.HasPrefix(text, "<persona-context kind=\"conversation-role\">") {
 			// A pending launch saved by an older manager still needs the current supervisor role.
-			text = prompts.WithConversationRole(text, prompts.RenderTaskLeader(replylang.ForTask(s.replyLang(ctx, s.hello(ctx).Locale), text)))
+			canPlan, _ := s.supervisorSessionInstructionTools(ctx, machine, session)
+			text = prompts.WithConversationRole(text, prompts.RenderTaskLeader(prompts.TaskLeader{
+				Language: replylang.ForTask(s.replyLang(ctx, s.hello(ctx).Locale), text), CanPlan: canPlan,
+			}))
 		}
 		if b.Automatic && b.Reachable == "command_bridge" {
 			entry := prompts.TaskHandoff{Executable: s.nodeExecutable(ctx, machine)}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
+	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -72,6 +73,10 @@ func TestScopedSupervisorDispatch(t *testing.T) {
 	if toolListed(catalog(), "task_plan") || !leadCall(s, lead, "task_plan", args).IsError {
 		t.Fatal("a default supervisor can discover or call task_plan")
 	}
+	const mainHint = "and dispatch new ones in their tree"
+	if strings.Contains(s.standingRules(ctx, "server", false), mainHint) {
+		t.Fatal("Main's rules advertise unauthorized supervisor dispatch")
+	}
 	eager := func(tools []proto.Tool) []proto.Tool {
 		return slices.DeleteFunc(tools, func(tool proto.Tool) bool { return tool.DeferLoading })
 	}
@@ -82,6 +87,14 @@ func TestScopedSupervisorDispatch(t *testing.T) {
 	if i < 0 || !tools[i].DeferLoading || tools[i].CoreRank != 0 ||
 		!strings.Contains(tools[i].Description, "supervised request") || !reflect.DeepEqual(before, eager(slices.Clone(tools))) {
 		t.Fatal("an approved allow must expose the scoped schema with no eager change")
+	}
+	if !strings.Contains(s.standingRules(ctx, "server", false), mainHint) {
+		t.Fatal("Main's rules lost authorized supervisor dispatch")
+	}
+	if texts := s.standingTexts(ctx, "supervisor"); !slices.ContainsFunc(texts, func(text bricks.Text) bool {
+		return strings.Contains(text.Body, "Dispatch subtasks via persona_call(task_plan)")
+	}) {
+		t.Fatal("tool policy warnings omit authorized supervisor dispatch")
 	}
 	for _, field := range []string{"related_to", "attachments", "supersedes", "supervisor", "effects", "phase"} {
 		if strings.Contains(string(tools[i].InputSchema), `"`+field+`"`) {

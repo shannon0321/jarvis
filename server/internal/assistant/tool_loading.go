@@ -523,6 +523,33 @@ func policySelectors(in []sessioncap.Selected) []bricks.Selector {
 	return out
 }
 
+// supervisorInstructionTools selects capabilities for a new supervisor, before it has a session.
+func (s *Service) supervisorInstructionTools(ctx context.Context, work bool) (canPlan, hasMachineExec bool) {
+	owner, _, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return false, false
+	}
+	policy := sessioncap.Builtin(sessioncap.Supervisor, nil).Under(owner.For(sessioncap.KindSupervisor))
+	return supervisorToolsFor(policy, work)
+}
+
+func supervisorToolsFor(policy toolreg.Policy, work bool) (canPlan, hasMachineExec bool) {
+	registry := newToolRegistry(nil, nil, nil, nil)
+	_, _, canPlan = policy.Select("task_plan", registry.Tags("task_plan"), work)
+	_, _, hasMachineExec = policy.Select("machine_exec", registry.Tags("machine_exec"), work)
+	return canPlan, hasMachineExec
+}
+
+// supervisorSessionInstructionTools uses the same resolved session policy as tool discovery.
+func (s *Service) supervisorSessionInstructionTools(ctx context.Context, machine, session string) (canPlan, hasMachineExec bool) {
+	meta, err := s.toolSession(ctx, machine, session, false, false)
+	if err != nil || meta.Call.Role != string(sessioncap.Supervisor) {
+		return false, false
+	}
+	canPlan, hasMachineExec = supervisorToolsFor(meta.Session.Policy, meta.Session.WorkNode)
+	return canPlan && !s.guardDeniedForDiscovery(ctx, machine, session)["task_plan"], hasMachineExec
+}
+
 // standingTexts are the rules and instructions a conversation of kind is given, by which a tool taken away may be named.
 func (s *Service) standingTexts(ctx context.Context, kind string) []bricks.Text {
 	if sessioncap.Kind(kind) == sessioncap.KindGuest {
@@ -539,11 +566,13 @@ func (s *Service) standingTexts(ctx context.Context, kind string) []bricks.Text 
 	}
 	switch sessioncap.Kind(kind) {
 	case sessioncap.KindSupervisor:
-		add("supervisor instructions", prompts.RenderTaskLeader(s.lang(ctx).Name()))
+		canPlan, _ := s.supervisorInstructionTools(ctx, false)
+		add("supervisor instructions", prompts.RenderTaskLeader(prompts.TaskLeader{Language: s.lang(ctx).Name(), CanPlan: canPlan}))
 	case sessioncap.KindWorker:
 		add("worker instructions", prompts.RenderTaskWorker())
 	default:
-		add("Persona instructions", prompts.RenderAssistantRules(prompts.AssistantRules{WorkGuide: true, LarkCLI: true}))
+		canPlan, _ := s.supervisorInstructionTools(ctx, false)
+		add("Persona instructions", prompts.RenderAssistantRules(prompts.AssistantRules{WorkGuide: true, LarkCLI: true, SupervisorsCanPlan: canPlan}))
 		add("About me", s.notes(ctx))
 	}
 	return out

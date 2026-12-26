@@ -51,6 +51,8 @@ type AssistantRules struct {
 	Language string
 	// Fixed: Language is the owner's reply-language setting, not the interface's.
 	Fixed bool
+	// SupervisorsCanPlan: the supervisor role can dispatch subtasks in its own tree.
+	SupervisorsCanPlan bool
 }
 
 func RenderAssistantRules(d AssistantRules) string { return render("assistant/rules", d) }

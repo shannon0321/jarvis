@@ -95,7 +95,7 @@ func taskHandoffTestExecutable(t *testing.T, prompt string) string {
 
 func assertScopedHandoff(t *testing.T, prompt string) {
 	t.Helper()
-	for _, guard := range []string{"Use only in-session subagents or a2a_create", "report_to_supervisor", "per-criterion evidence", "Never read ~/.persona/hub.json"} {
+	for _, guard := range []string{"Fix root causes", "report_to_supervisor", "Never read ~/.persona/hub.json"} {
 		if !strings.Contains(prompt, guard) {
 			t.Errorf("assignment lost %q: %s", guard, prompt)
 		}
@@ -509,7 +509,7 @@ func TestTaskLeaderWithoutTerminalEntryKeepsItsNote(t *testing.T) {
 				h.info["box"] = proto.NodeInfo{Executable: "personad"}
 			}
 			prompt := taskLeaderTestStart(t, s, f)
-			if !strings.Contains(prompt, prompts.RenderTaskLeader("Simplified Chinese")) || strings.Contains(prompt, "from this terminal") ||
+			if !strings.Contains(prompt, prompts.RenderTaskLeader(prompts.TaskLeader{Language: "Simplified Chinese"})) || strings.Contains(prompt, "from this terminal") ||
 				strings.Contains(prompt, "`tool task_plan`") || strings.Contains(prompt, "`tool task_review`") {
 				t.Fatalf("a leader without a verified terminal entry was pointed at one: %s", prompt)
 			}

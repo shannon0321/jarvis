@@ -363,7 +363,7 @@ func TestSupervisorContractAllHarnesses(t *testing.T) {
 				t.Fatalf("the supervisor did not start with the selected launcher: %v", starts)
 			}
 			prompt := devices.firstInput.Load()
-			if prompt == nil || !strings.Contains(*prompt, prompts.RenderTaskLeader(s.replyLang(t.Context(), s.hello(t.Context()).Locale))) ||
+			if prompt == nil || !strings.Contains(*prompt, prompts.RenderTaskLeader(prompts.TaskLeader{Language: s.replyLang(t.Context(), s.hello(t.Context()).Locale)})) ||
 				strings.Contains(*prompt, "Run `tool <name>`") {
 				t.Fatal("the supervisor did not get the MCP role instructions after readiness")
 			}

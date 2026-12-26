@@ -439,7 +439,10 @@ func TestRolePromptsChangeOnlyTheReplyLanguage(t *testing.T) {
 	main := func(language string) string {
 		return RenderAssistantRules(AssistantRules{Language: language, Fixed: true})
 	}
-	for name, render := range map[string]func(string) string{"main": main, "supervisor": RenderTaskLeader} {
+	supervisor := func(language string) string {
+		return RenderTaskLeader(TaskLeader{Language: language, CanPlan: true})
+	}
+	for name, render := range map[string]func(string) string{"main": main, "supervisor": supervisor} {
 		english, chinese := render("en"), render("zh-Hans")
 		expected := strings.NewReplacer(
 			"Reply in English.", "Reply in Simplified Chinese.",
@@ -456,7 +459,7 @@ func TestScopedReadsKeepExecutionEvidenceAcrossRoles(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		main := RenderAssistantRules(AssistantRules{Language: lang})
 		task := RenderTaskDoneWhen([]string{"Check the result"})
-		for role, body := range map[string]string{"main": main, "worker": RenderTaskWorker() + "\n" + task, "supervisor": RenderTaskLeader(lang) + "\n" + task, "command": Tool("machine_exec").Description} {
+		for role, body := range map[string]string{"main": main, "worker": RenderTaskWorker() + "\n" + task, "supervisor": RenderTaskLeader(TaskLeader{Language: lang}) + "\n" + task, "command": Tool("machine_exec").Description} {
 			for _, rule := range []string{"line ranges", "filters", "failure tails", "real exit codes", "failure evidence", "Never rerun builds, deployments or writes for logs"} {
 				if strings.Count(body, rule) != 1 {
 					t.Errorf("%s %s needs exactly one %q", lang, role, rule)

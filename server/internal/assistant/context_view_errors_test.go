@@ -289,7 +289,7 @@ func TestGoldenViewErrors(t *testing.T) {
 
 func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *testing.T) {
 	ctx := context.Background()
-	s, f := newQuietServiceOn(t, todoTestDB(t))
+	s, f, settings := policyMain(t)
 	f.setSessions("box",
 		proto.Session{SessionID: "lead-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking},
 		proto.Session{SessionID: "worker-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle},
@@ -319,6 +319,22 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 	got := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-1", "recovery_only": true})
 	if got.RecoveryID != "rec-1" || !strings.Contains(got.Recovery, part.ID) || !strings.Contains(got.Recovery, "Child fix") || !strings.Contains(got.Recovery, "tests green") {
 		t.Fatalf("supervisor compact recovery = %+v", got)
+	}
+	if strings.Contains(got.Recovery, "task_plan") || !strings.Contains(got.Recovery, "machine_exec") {
+		t.Fatalf("default supervisor recovery advertises the wrong tools: %s", got.Recovery)
+	}
+	enableSupervisorDispatch(t, s, settings)
+	granted := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-granted", "recovery_only": true})
+	if !strings.Contains(granted.Recovery, "load task_plan via persona_call") {
+		t.Fatalf("authorized supervisor lost planning after compaction: %s", granted.Recovery)
+	}
+	const deny = `{"version":1,"roles":{"supervisor":{"deny":["tag:tasks","machine_exec"]}}}`
+	if result := settings(setPolicy(deny)); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	denied := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-denied", "recovery_only": true})
+	if !strings.Contains(denied.Recovery, part.ID) || strings.Contains(denied.Recovery, "task_plan") || strings.Contains(denied.Recovery, "machine_exec") {
+		t.Fatalf("recovery kept obsolete tool hints or lost the standings: %s", denied.Recovery)
 	}
 	// Ordinary worker gets an empty settled response with zero leak.
 	ordinary := nodeContext(t, s, "box", map[string]any{"session_id": "worker-1", "recovery_id": "rec-2", "recovery_only": true})

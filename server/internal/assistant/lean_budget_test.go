@@ -21,10 +21,8 @@ import (
 // These ceilings track what conversations carry in every request, measured with a knowledge store mounted as live
 // sessions have it. Keep the static prompts and schemas lean.
 const (
-	// These two and supervisorRoleBytesBudget rose by exactly the sentences on a continuous-iteration done_when, which is
-	// never accepted or closed, and on getting the owner's new directives to a goal's supervisor.
-	bareStandingRulesBytesBudget         = 2_152
-	standingRulesWithGuidanceBytesBudget = 2_555
+	bareStandingRulesBytesBudget         = 2_123
+	standingRulesWithGuidanceBytesBudget = 2_414
 	// assistantToolsBudget caps the assistant conversation's total builtin tool list (toolNames). The owner asked for
 	// schedule_update, which edits a routine or follow-up in place; it loads through persona_call, not up front.
 	assistantToolsBudget = 21
@@ -38,8 +36,8 @@ const (
 	scheduledEagerToolsBudget     = 9
 	scheduledEagerWireBytesBudget = 11_165
 	// Role text in the first-message context block, in bytes.
-	workerRoleBytesBudget     = 221
-	supervisorRoleBytesBudget = 615
+	workerRoleBytesBudget     = 210
+	supervisorRoleBytesBudget = 611
 	// The Supervisor Agent's eager review tools and full wire declaration (including persona_call).
 	leaderToolsBudget          = 9
 	leaderToolBytesBudget      = 7_282
@@ -217,10 +215,14 @@ func TestLeanBudgets(t *testing.T) {
 	}
 	// Budget the single English prompt with the longer reply-language name.
 	const replyLanguage = "Simplified Chinese"
-	standing := prompts.AssistantRules{Language: replyLanguage}
-	check("bare standing rules (bytes)", len(prompts.RenderAssistantRules(standing)), bareStandingRulesBytesBudget)
-	standing.WorkGuide, standing.LarkCLI = true, true
-	check("standing rules with optional guidance (bytes)", len(prompts.RenderAssistantRules(standing)), standingRulesWithGuidanceBytesBudget)
 	check("worker role (bytes)", len(prompts.RenderTaskWorker()), workerRoleBytesBudget)
-	check("supervisor role (bytes)", len(prompts.RenderTaskLeader(replyLanguage)), supervisorRoleBytesBudget)
+	for _, canPlan := range []bool{false, true} {
+		label := fmt.Sprintf(" (CanPlan=%t, bytes)", canPlan)
+		standing := prompts.AssistantRules{Language: replyLanguage, SupervisorsCanPlan: canPlan}
+		check("bare standing rules"+label, len(prompts.RenderAssistantRules(standing)), bareStandingRulesBytesBudget)
+		standing.WorkGuide, standing.LarkCLI = true, true
+		check("standing rules with optional guidance"+label, len(prompts.RenderAssistantRules(standing)), standingRulesWithGuidanceBytesBudget)
+		leader := prompts.TaskLeader{Language: replyLanguage, CanPlan: canPlan}
+		check("supervisor role"+label, len(prompts.RenderTaskLeader(leader)), supervisorRoleBytesBudget)
+	}
 }

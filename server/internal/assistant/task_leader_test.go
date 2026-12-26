@@ -418,11 +418,11 @@ func TestTaskLeaderListRefreshesAfterItsLink(t *testing.T) {
 // The messages the leader and its workers are given.
 func TestTaskLeaderMessages(t *testing.T) {
 	for _, want := range []string{"Supervise this to-do", "Main assigns work", "agent_read", "agent_send", "todo_get", "task_review", "Owner-only goes to Main via ask_escalate"} {
-		if !strings.Contains(prompts.RenderTaskLeader("English"), want) {
+		if !strings.Contains(prompts.RenderTaskLeader(prompts.TaskLeader{Language: "English"}), want) {
 			t.Errorf("the leader's brief lacks %q", want)
 		}
 	}
-	for _, want := range []string{"Work here", "report_to_supervisor", "Use only in-session subagents or a2a_create", "Ask before unapproved push/deploy/merge/outreach"} {
+	for _, want := range []string{"Work here", "report_to_supervisor", "Fix root causes", "drop no feature unasked", "Ask before unapproved push/deploy/merge/outreach"} {
 		if !strings.Contains(prompts.RenderTaskWorker(), want) {
 			t.Errorf("the worker's brief lacks %q", want)
 		}

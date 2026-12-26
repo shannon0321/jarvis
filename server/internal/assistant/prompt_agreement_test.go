@@ -23,8 +23,8 @@ import (
 // promptTexts are the texts the supervision program changed or reads, as a model reads them, by name.
 func promptTexts() map[string]string {
 	texts := map[string]string{
-		"task_leader":      prompts.RenderTaskLeader("English"),
-		"task_supervisor":  prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: []prompts.SupervisedTodo{{ID: "todo_x", Title: "x", Criteria: []string{"merged"}}}}),
+		"task_leader":      prompts.RenderTaskLeader(prompts.TaskLeader{Language: "English", CanPlan: true}),
+		"task_supervisor":  prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: []prompts.SupervisedTodo{{ID: "todo_x", Title: "x", Criteria: []string{"merged"}}}, CanPlan: true, HasMachineExec: true}),
 		"task_worker":      prompts.RenderTaskWorker(),
 		"task_member":      prompts.RenderTaskMember(prompts.TaskMember{ID: "todo_x", Title: "x", Goal: "g", Part: "p", Expect: 20, Criteria: []prompts.MemberCriterion{{Number: 1, Text: "merged"}}}),
 		"task_done_when":   prompts.RenderTaskDoneWhen([]string{"merged"}),
@@ -97,6 +97,7 @@ func namedByCode(t *testing.T) map[string]bool {
 	add(reviewAccepted, reviewRework, reviewCancelled, outcomeDone, outcomeCannot)
 	add(autosupervise.Auto, autosupervise.Explicit)
 	add(append([]string{"machine_exec"}, assistantwire.A2AToolNames...)...)
+	add(assistantwire.DecisionRequestTools...)
 	add(toolNames...)
 	for _, name := range allToolNames() {
 		add(name)
@@ -298,7 +299,7 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 
 func TestSupervisorMessagesSeparateEscalationFromActiveChecks(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
-		role := prompts.RenderTaskLeader(lang)
+		role := prompts.RenderTaskLeader(prompts.TaskLeader{Language: lang})
 		for _, want := range []string{"Independently verify", "Fill gaps", "delivery_gate=live", "task_review(rework)", "Owner-only", "report_to_supervisor", "ask_escalate"} {
 			if !strings.Contains(role, want) {
 				t.Errorf("missing %q in %s", want, role)

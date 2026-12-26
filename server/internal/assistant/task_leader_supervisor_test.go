@@ -273,8 +273,8 @@ func TestTheSupervisorsTextsNameOnlyItsOwnTools(t *testing.T) {
 	for _, tool := range (&Service{}).AgentTools() {
 		known = append(known, tool.Name)
 	}
-	texts := []string{prompts.RenderTaskLeader("English"),
-		prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: []prompts.SupervisedTodo{{ID: "todo_x", Title: "x", Criteria: []string{"merged"}}}})}
+	texts := []string{prompts.RenderTaskLeader(prompts.TaskLeader{Language: "English"}),
+		prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: []prompts.SupervisedTodo{{ID: "todo_x", Title: "x", Criteria: []string{"merged"}}}, HasMachineExec: true})}
 	for _, kind := range taskleader.Kinds {
 		for _, own := range []bool{false, true} {
 			texts = append(texts, prompts.RenderWorkerSupervise([]prompts.SuperviseEntry{{ID: "todo_x", Title: "x", Kind: kind, Own: own}}))

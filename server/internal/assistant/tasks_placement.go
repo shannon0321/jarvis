@@ -313,7 +313,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", fmt.Errorf("launcher %s does not support the supervisor role", t.Launcher)
 		}
 		// A task that says which language to answer in gets no supervisor role asking for another one.
-		rules = append(rules, prompts.RenderTaskLeader(replylang.ForTask(s.replyLang(ctx, s.hello(ctx).Locale), t.Title, prompt)))
+		canPlan, _ := s.supervisorInstructionTools(ctx, s.isWorkMachine(m.ID))
+		rules = append(rules, prompts.RenderTaskLeader(prompts.TaskLeader{
+			Language: replylang.ForTask(s.replyLang(ctx, s.hello(ctx).Locale), t.Title, prompt), CanPlan: canPlan,
+		}))
 	} else if t.TodoID != "" {
 		rules = append(rules, prompts.RenderTaskWorker())
 	}

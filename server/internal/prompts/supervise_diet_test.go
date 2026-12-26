@@ -14,7 +14,7 @@ func TestReportToolsAndRolesStateTheReportLimit(t *testing.T) {
 		}
 	}
 	if !strings.Contains(RenderTaskWorker(), "report_to_supervisor: 300 chars max") ||
-		!strings.Contains(RenderTaskLeader("English"), "report_to_supervisor in 300 chars max") {
+		!strings.Contains(RenderTaskLeader(TaskLeader{Language: "English"}), "report_to_supervisor in 300 chars max") {
 		t.Error("the worker and supervisor roles lack the report limit")
 	}
 }

@@ -38,7 +38,7 @@ func TestReplyLanguageSettingReachesEveryRuleText(t *testing.T) {
 	s, f := newTaskService(t)
 	f.hello.Locale = "zh-Hans"
 	texts := func() (main, supervisor, compact string) {
-		return s.standingRules(ctx, "box", false), prompts.RenderTaskLeader(s.replyLang(ctx, s.hello(ctx).Locale)),
+		return s.standingRules(ctx, "box", false), prompts.RenderTaskLeader(prompts.TaskLeader{Language: s.replyLang(ctx, s.hello(ctx).Locale)}),
 			s.contextResult(ctx, ContextParams{}).CompactInstructions
 	}
 	main0, supervisor0, compact0 := texts()
@@ -124,7 +124,7 @@ func TestASupervisorRepliesInTheLanguageItsTaskAsksFor(t *testing.T) {
 		f.hello.Locale = "zh-Hans"
 		task := storedSupervisorTask()
 		task.Prompt, task.DoneWhen = c.prompt, []string{c.criterion}
-		if got := storedLeaderStart(t, s, f, task); !strings.Contains(got, prompts.RenderTaskLeader(c.language)) {
+		if got := storedLeaderStart(t, s, f, task); !strings.Contains(got, prompts.RenderTaskLeader(prompts.TaskLeader{Language: c.language})) {
 			t.Errorf("%q, %q: the supervisor got %q", c.prompt, c.criterion, got)
 		}
 	}

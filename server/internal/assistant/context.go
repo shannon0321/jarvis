@@ -74,10 +74,13 @@ func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, sessio
 	list := s.openTodos(ctx, func(t *Todo) bool {
 		return t.Supervision != nil && t.Supervision.Supervisor == ref
 	})
+	canPlan, hasMachineExec := s.supervisorSessionInstructionTools(ctx, machine, session)
+	recovery := prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{
+		Todos: s.standings(ctx, list, true), CanPlan: canPlan, HasMachineExec: hasMachineExec,
+	})
 	if len(list) == 0 {
-		return ContextResult{RecoveryID: recoveryID}
+		return ContextResult{RecoveryID: recoveryID, Recovery: recovery}
 	}
-	recovery := prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)})
 	// All that was decided on them, as for a worker, the newest first within a worker's recovery budget. The goal it sits
 	// on counts, though Main may supervise that one.
 	decided := list
