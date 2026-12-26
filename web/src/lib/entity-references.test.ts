@@ -148,6 +148,18 @@ describe("resolveLocalEntityRef & session-link helpers", () => {
     manager: "assistant",
   };
 
+  it.each([
+    { state: "idle", online: true, status: "idle" },
+    { state: "unread", online: true, status: "unread" },
+    { state: "unread", online: false, status: "offline" },
+    { state: undefined, online: true, status: "offline" },
+  ] as const)("resolves a stopped Agent with state $state and machine online=$online as $status", ({ state, online, status }) => {
+    const agent = { ...alphaAgent, state, status: "offline" as const };
+    const snapshot = { ...baseSnapshot, sessions: [agent], machines: [{ ...MACHINES[0], online }] };
+    const ref = { kind: "agent", raw: agent.session_id, id: agent.session_id } as const;
+    expect(resolveLocalEntityRef(ref, snapshot).candidate).toMatchObject({ status, offline: status === "offline" });
+  });
+
   it("reads a replaced list afresh: what a push added or renamed is found", () => {
     const todo = { kind: "todo" as const, raw: sharedTodo1.id, id: sharedTodo1.id };
     const agent = { kind: "agent" as const, raw: "shared99-cccc", id: "shared99-cccc" };

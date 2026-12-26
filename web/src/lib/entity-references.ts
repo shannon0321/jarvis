@@ -495,7 +495,7 @@ function todoToCandidate(todo: Todo): EntityReferenceCandidate {
 
 function sessionToCandidate(s: Session, machines: readonly Machine[]): EntityReferenceCandidate {
   const machine = machines.find((m) => m.id === s.machine_id);
-  const offline = Boolean(s.archived || (machine && !machine.online) || stateOf(s) === "offline" || s.status === "offline");
+  const offline = Boolean(s.archived || (machine && !machine.online) || stateOf(s) === "offline");
   return {
     kind: "agent",
     id: s.session_id,

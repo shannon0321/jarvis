@@ -43,6 +43,8 @@ describe("stoppableAgents", () => {
     const list = [
       agent({ session_id: "idle" }),
       agent({ session_id: "done", status: "done", state: "unread" }),
+      agent({ session_id: "reaped-idle", source_kind: "runtime", status: "offline", state: "idle", capabilities: { close: true, stop_cause: "idle" } }),
+      agent({ session_id: "reaped-unread", source_kind: "runtime", status: "offline", state: "unread", capabilities: { close: true, stop_cause: "idle" } }),
       agent({ session_id: "work", status: "working", state: "working" }),
       agent({ session_id: "needs", status: "blocked", state: "needs_you" }),
       agent({ session_id: "loop", loop: { kind: "loop", prompt: "check" } }),

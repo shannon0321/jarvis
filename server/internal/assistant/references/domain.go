@@ -576,7 +576,7 @@ func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device
 		if row.Assistant && archived {
 			continue
 		}
-		offline := !machineOnline || row.Status == proto.StatusOffline || row.State == proto.StateOffline
+		offline := !machineOnline || row.State == proto.StateOffline
 		status := sessionStatus(row, offline)
 		todoID := ""
 		if row.Todo != nil {

@@ -2,7 +2,7 @@
 // Lazy-loaded from TaskEditor so the Assistant-only path stays lean.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../../lib/api";
-import { sessionIdPrefix, sessionTitle } from "../../lib/format";
+import { sessionIdPrefix, sessionTitle, stateOf } from "../../lib/format";
 import { cliEfforts, defaultModel, effortChoices, listedModel, machineLaunchers, providerModels, savedEffort, type MachineLaunchers } from "../../lib/launcher-models";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { launcherTitle } from "../../lib/provider-names";
@@ -33,7 +33,7 @@ export function isReusableAgent(s: Session): boolean {
 function sessionStateTag(s: Session): string {
   if (s.state === "needs_you") return stateName("needs_you");
   if (s.state === "working" || s.status === "working") return stateName("working");
-  if (s.state === "offline" || s.status === "offline") return stateName("offline");
+  if (stateOf(s) === "offline") return stateName("offline");
   return "";
 }
 
@@ -120,8 +120,8 @@ export function TaskAgentFields({
       byId.set(s.session_id, s);
     }
     return [...byId.values()].sort((a, b) => {
-      const aOff = a.state === "offline" || a.status === "offline" ? 1 : 0;
-      const bOff = b.state === "offline" || b.status === "offline" ? 1 : 0;
+      const aOff = stateOf(a) === "offline" ? 1 : 0;
+      const bOff = stateOf(b) === "offline" ? 1 : 0;
       if (aOff !== bOff) return aOff - bOff;
       return (b.updated_at ?? "").localeCompare(a.updated_at ?? "");
     });

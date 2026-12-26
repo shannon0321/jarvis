@@ -241,6 +241,43 @@ func TestResolveAgentsCrossMachinePrefixWrongMachineAndArchived(t *testing.T) {
 	}
 }
 
+func TestResolveAgentUsesConversationStateOnReachableMachine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		reachable bool
+		state     string
+		want      string
+	}{
+		{"idle stop seen", true, proto.StateIdle, proto.StateIdle},
+		{"idle stop unread", true, proto.StateUnread, proto.StateUnread},
+		{"stopped", true, proto.StateOffline, proto.StateOffline},
+		{"unreachable machine", false, proto.StateUnread, proto.StateOffline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const machine, session = "box", "agent-example"
+			dom := references.New(references.Dependencies{Source: &fakeSource{
+				machinesComplete: true,
+				machines:         []assistantwire.Device{{ID: machine, Reachable: tc.reachable}},
+				sessions: map[string][]proto.Session{machine: {
+					{MachineID: machine, SessionID: session, State: tc.state, Status: proto.StatusOffline},
+				}},
+			}})
+			resp, err := dom.Resolve(t.Context(), assistantwire.ReferencesResolveRequest{
+				Items: []assistantwire.ReferenceQuery{{Kind: assistantwire.ReferenceKindAgent, Machine: machine, Raw: session}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			match := resp.Results[0].Match
+			if match == nil || match.Status != tc.want || match.Offline != (tc.want == proto.StateOffline) {
+				t.Fatalf("match = %+v, want status %q", match, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveIncompleteCoverageNeverPretendsSingleHitIsGloballyUnique(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)

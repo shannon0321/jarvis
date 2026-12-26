@@ -17,7 +17,7 @@ The web app and push notifications all use this one set of states (`proto.Sessio
 | `interrupted` Interrupted by restart (a `status`: its `state` is `offline`) | Was running before a restart, and the restart took herdr's panes with it | — | The record has a pane, the start time is earlier than this node's start, and there's no live agent now | Light gray, with "Continue" (the web app offers it by the status) |
 | `unknown` Unknown | The host recognized the agent but can't tell its state | `unknown` | — | Gray |
 
-A session marked `offline` on a connected computer is interrupted. When the computer itself is offline, the manager reports `computer offline` and leaves the transcript unread. A stopped session with `turn_error_code: "upstream_unavailable"` keeps its wire `state` (`unread` or `idle`) and badge counts unchanged, while `agents_list` groups it under `Needs you` so stalled external `/loop` and coding Agent sessions remain visible.
+A session with `status: offline` and `stop_cause: idle` is shown as `unread` if its last completion is unseen, and as `idle` once seen or when there is no recorded completion. When the computer itself is offline, the manager reports `computer offline` and leaves the transcript unread. A stopped session with `turn_error_code: "upstream_unavailable"` keeps its wire `state` (`unread` or `idle`) and badge counts unchanged, while `agents_list` groups it under `Needs you` so stalled external `/loop` and coding Agent sessions remain visible.
 
 List order (the web app's rank: `lib/format.ts`): Needs you → Unread → Awaiting reply → Working → Just finished → Seen → Unknown → Not running.
 

@@ -89,6 +89,11 @@ describe("what Close… does (#7125)", () => {
     expect(closeOffer({ ...open, agent: "codex" }, both)).toBe("close"); // a Codex session Persona did not start
     expect(closeOffer({ ...open, archived: true }, both)).toBe("close");
   });
+  it.each(["idle", "unread"] as const)("omits Close for an idle-stopped %s runtime session", (state) => {
+    const stopped: Session = { ...open, pane_id: undefined, source_kind: "runtime", status: "offline", state,
+      capabilities: { close: true, stop_cause: "idle" } };
+    expect(closeOffer(stopped, both)).toBe("no");
+  });
   it("closes a busy agent too, without archiving it (the hub refuses that)", () => {
     for (const busy of [{ status: "working", state: "working" }, { status: "blocked", state: "needs_you" }, { loop: { prompt: "check" } }, { ports: [{ port: 3000 }] }] as Partial<Session>[]) {
       expect(closeOffer({ ...open, ...busy }, both), JSON.stringify(busy)).toBe("close");

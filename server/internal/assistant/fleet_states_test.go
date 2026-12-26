@@ -192,7 +192,8 @@ func TestTurnTracker(t *testing.T) {
 }
 
 func TestAgentState(t *testing.T) {
-	now := time.Now()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	idleStop := &proto.SessionCapabilities{StopCause: proto.StopIdle}
 	cases := []struct {
 		s    proto.Session
 		seen time.Time
@@ -206,14 +207,44 @@ func TestAgentState(t *testing.T) {
 		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, now.Add(time.Second), proto.StateIdle},
 		{proto.Session{Status: proto.StatusIdle, UpdatedAt: now}, time.Time{}, proto.StateIdle},
 		{proto.Session{Status: proto.StatusOffline}, time.Time{}, proto.StateOffline},
+		// an idle stop takes only the process (idlereap): the row stands as it did, unread until it is seen
+		{proto.Session{Status: proto.StatusOffline, Capabilities: idleStop, CompletedAt: &now}, now.Add(-time.Minute), proto.StateUnread},
+		{proto.Session{Status: proto.StatusOffline, Capabilities: idleStop, CompletedAt: &now}, now, proto.StateIdle},
+		{proto.Session{Status: proto.StatusOffline, Capabilities: idleStop, CompletedAt: &now}, now.Add(time.Minute), proto.StateIdle},
+		{proto.Session{Status: proto.StatusOffline, Capabilities: idleStop}, time.Time{}, proto.StateIdle},
 		// a node restart cut its pane off (node interrupted.go): Not running, its status still offering Continue (#14447)
-		{proto.Session{Status: proto.StatusInterrupted, UpdatedAt: now}, time.Time{}, proto.StateOffline},
+		{proto.Session{Status: proto.StatusInterrupted, Capabilities: idleStop, CompletedAt: &now}, time.Time{}, proto.StateOffline},
 		{proto.Session{Status: proto.StatusInterrupted, PendingInteractions: 1}, time.Time{}, proto.StateNeedsYou},
 		{proto.Session{Status: proto.StatusUnknown}, time.Time{}, proto.StateUnknown},
 	}
 	for i, c := range cases {
 		if got := agentState(c.s, c.seen); got != c.want {
 			t.Errorf("case %d: %s, want %s", i, got, c.want)
+		}
+	}
+	for _, cause := range []proto.StopCause{
+		proto.StopUnknown, proto.StopUser, proto.StopTaskCompleted, proto.StopRestart, proto.StopExit,
+		proto.StopResumeFailed, proto.StopCompactFailed, proto.StopUsageLimit, proto.StopTransientError,
+	} {
+		sess := proto.Session{Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{StopCause: cause}, CompletedAt: &now}
+		if got := agentState(sess, time.Time{}); got != proto.StateOffline {
+			t.Errorf("stop cause %q: %s, want offline", cause, got)
+		}
+	}
+}
+
+func TestDecorateInventoryKeepsIdleStoppedSessionUnread(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	completed := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, agent := range []string{"claude", "codex"} {
+		row := proto.Session{
+			SessionID: agent + "-example", Agent: agent, Status: proto.StatusOffline,
+			Capabilities: &proto.SessionCapabilities{StopCause: proto.StopIdle},
+		}
+		ft.s.sessionReads.Complete("mac", row.SessionID, completed)
+		got := ft.s.decorateInventory("mac", []proto.Session{row}, true)[0]
+		if got.State != proto.StateUnread || got.Status != proto.StatusOffline {
+			t.Errorf("%s: state/status = %s/%s, want unread/offline", agent, got.State, got.Status)
 		}
 	}
 }

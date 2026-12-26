@@ -106,7 +106,7 @@ export function rewindBlock(session: Session | undefined, busy: boolean): string
   const supported = session?.capabilities?.rewind ?? Boolean(session && !session.source_kind && (!session.agent || session.agent === "claude"));
   if (!session || session.assistant || !supported) return t("rewind.unsupported");
   const state = stateOf(session);
-  if (state === "offline" || session.starting) return stateName("offline");
+  if (state === "offline" || session.status === "offline" || session.starting) return stateName("offline");
   if (state === "needs_you" || (session.pending_interactions ?? 0) > 0) return stateName("needs_you");
   if (busy || state === "working") return stateName("working");
   return "";

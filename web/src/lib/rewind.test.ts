@@ -57,6 +57,10 @@ describe("rewindBlock", () => {
     expect(rewindBlock(session({ status: "offline" }), false)).toBe("未运行");
     expect(rewindBlock(undefined, false)).toBe("不支持回退");
   });
+
+  it.each(["idle", "unread"] as const)("requires a running process for a conversation marked %s", (state) => {
+    expect(rewindBlock(session({ status: "offline", state }), false)).toBe("未运行");
+  });
 });
 
 describe("the last editable prompt", () => {

@@ -117,18 +117,23 @@ func Retirable(s proto.Session, doneAt, now time.Time, idle time.Duration) bool 
 //	herdr working                                              → working
 //	herdr done (finished, unseen in herdr) and not seen in the app since it finished → unread (green)
 //	herdr idle (seen in herdr), or done but seen in the app    → idle (gray)
-//	offline, or interrupted (an offline row a node restart cut off, which keeps its status for Continue) → offline
+//	offline or interrupted                                     → offline
+//	offline after an idle stop                                 → unread or idle, using the same seen check
 func AgentState(sess proto.Session, seenAt time.Time) string {
 	if sess.PendingInteractions > 0 || sess.Status == proto.StatusBlocked {
 		return proto.StateNeedsYou
 	}
-	if (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) && sess.CompletedAt != nil {
+	status := sess.Status
+	if status == proto.StatusOffline && sess.Capabilities != nil && sess.Capabilities.StopCause == proto.StopIdle {
+		status = proto.StatusIdle
+	}
+	if (status == proto.StatusDone || status == proto.StatusIdle) && sess.CompletedAt != nil {
 		if seenAt.Before(*sess.CompletedAt) {
 			return proto.StateUnread
 		}
 		return proto.StateIdle
 	}
-	switch sess.Status {
+	switch status {
 	case proto.StatusWorking:
 		return proto.StateWorking
 	case proto.StatusDone:

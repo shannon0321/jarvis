@@ -97,7 +97,7 @@ export function sessionMenuActions(s: Session): string[] {
     ...(sessionCan(s, "attach") ? ["attach"] : []),
     ...(stateOf(s) === "working" && sessionCan(s, "interrupt") ? ["stop"] : []),
     ...(sessionCan(s, "terminal") && resumeCommand(s) ? ["resume"] : []),
-    ...(!s.assistant && stateOf(s) !== "offline" && sessionCan(s, "close") ? ["close"] : []),
+    ...(!s.assistant && s.status !== "offline" && stateOf(s) !== "offline" && sessionCan(s, "close") ? ["close"] : []),
   ];
 }
 
