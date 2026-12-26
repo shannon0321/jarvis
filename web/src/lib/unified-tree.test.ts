@@ -4,7 +4,7 @@ import { todoView } from "../test-support/todo-view";
 import { rowAlone } from "./mission";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
 import type { Machine, Session } from "./types";
-import { staticRunsLine, subtaskMembers } from "./unified-tree";
+import { dotsOf, dotsRoom, staticRunsLine, subtaskMembers, type DotState } from "./unified-tree";
 
 const at = (minsAgo: number) => new Date(Date.now() - minsAgo * 60_000).toISOString();
 const agent = (id: string, patch: Partial<TodoAgent> = {}): TodoAgent =>
@@ -86,5 +86,29 @@ describe("unified-tree projection", () => {
     expect(staticRunsLine(["dev-linux-01", "persona", "Sonnet 5.6", "最高"], false)).toBe("persona · Sonnet 5.6 · 最高");
     expect(staticRunsLine(["dev-mac-02", "persona", "Sonnet 5.6", "最高"], true)).toBe("dev-mac-02 · persona · Sonnet 5.6 · 最高");
     expect(staticRunsLine(["dev-linux-01", "", "", ""], false)).toBe("dev-linux-01");
+  });
+});
+
+describe("the dots of a fold", () => {
+  const many = (state: DotState, n: number) => Array<DotState>(n).fill(state);
+
+  it("draws one for each up to five, most urgent first: needs, failed, live, waits, away, done, then idle and called off", () => {
+    expect(dotsOf(["agent", "done", "away", "waits", "live"])).toEqual({ dots: ["live", "waits", "away", "done", "agent"], more: 0 });
+    expect(dotsOf(["undone", "done", "failed", "needs", "handed"])).toEqual({ dots: ["needs", "failed", "live", "done", "undone"], more: 0 });
+    // an idle Agent and a called-off subtask weigh the same: as they came
+    expect([dotsOf(["undone", "agent"]).dots, dotsOf(["agent", "undone"]).dots]).toEqual([["undone", "agent"], ["agent", "undone"]]);
+  });
+
+  it("past five draws four, one at least of each state there is, and counts the rest", () => {
+    expect(dotsOf([...many("done", 18), ...many("waits", 2)])).toEqual({ dots: ["waits", "waits", "done", "done"], more: 16 });
+    expect(dotsOf([...many("done", 30), "agent", "away"])).toEqual({ dots: ["away", "done", "done", "agent"], more: 28 });
+    // more states than room: the four most urgent
+    expect(dotsOf(["agent", "done", "away", "waits", "live", ...many("done", 3)])).toEqual({ dots: ["live", "waits", "away", "done"], more: 4 });
+    expect(dotsOf(many("done", 20))).toEqual({ dots: many("done", 4), more: 16 });
+  });
+
+  it("asks for the room of what it draws, not of how many it holds", () => {
+    expect([[], ["done"], many("done", 2), many("done", 3), many("done", 5), many("done", 6), many("done", 100)].map((marks) => dotsRoom(marks as DotState[])))
+      .toEqual([undefined, "1", "2", "3-5", "3-5", "many", "many"]);
   });
 });

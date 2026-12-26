@@ -2,8 +2,9 @@
 // Conversation) with its optional `⋯` menu, and under it one node for every subtask and Agent, whatever brought it there:
 // its one state mark on the trunk's axis and its name, and flush under the name what it runs on (static `folder · model ·
 // effort`) or what holds it. A branch is drawn only to what a node owns: a topic's own subtasks and a node's collaborating
-// sub-agents, both in the 3-tier gravity order (Running -> Waiting collapsible -> Completed collapsible).
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+// sub-agents, at work first, then waiting, then over. What waits and what is over folds behind a dot each at the end of its
+// owner's line (FoldDots): no row of the tree is there only to be pressed.
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentLook } from "../../lib/agent-look";
 import { agentKey } from "../../lib/agent-role";
@@ -32,7 +33,7 @@ import type { TodoPlace } from "../../lib/todo-place";
 import { handedIn } from "../../lib/todo-supervisor";
 import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
 import type { SessionLookup, Todo } from "../../lib/todos";
-import { memberAgentsList, staticRunsLine, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
+import { byUrgency, dotsOf, memberAgentsList, staticRunsLine, type ClassifiedMember, type DotState, type SubtaskMembers } from "../../lib/unified-tree";
 import { waitEnd, waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, Menu } from "../../ui/atoms";
@@ -42,7 +43,7 @@ import { VerdictMark } from "../todos/VerdictMark";
 import { PartsStrip, partWords } from "./BatonLine";
 import { DrawnTick } from "./Glide";
 import { useLookOf, useMission, useMissionPart } from "./mission-context";
-import { HEAD_ANSWER_DELAY_MS } from "./motion";
+import { HEAD_ANSWER_DELAY_MS, play } from "./motion";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
 import { revealNeed } from "./reveal-need";
@@ -79,10 +80,12 @@ export function treeRootRenderKey({ todo, checks, goal, asks, log, reading }: {
 }
 
 /** Root node of the unified tree: Supervisor Agent if assigned, else Main Conversation acting as supervisor. */
-export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, named, busy, current, runs, lookup, online, onExpandAll, onCollapseAll }: {
+export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, named, busy, current, runs, lookup, online, fold, onExpandAll, onCollapseAll }: {
   todo: Todo; checks?: AgentPart; goal?: GoalCheck; asks: readonly MissionNeed[]; log?: TodoSupervisionLog; reading: boolean;
   place: TodoPlace; now: number; named: ReturnType<typeof calledIn>; busy: boolean; current: boolean;
   runs?: (string | undefined)[]; lookup: SessionLookup; online: boolean;
+  /** What the root holds folded. */
+  fold?: Fold;
   onExpandAll?: () => void; onCollapseAll?: () => void;
 }) {
   const main = useStore((s) => s.assistant);
@@ -145,6 +148,7 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
           </span>
         </span>
       </button>
+      {fold && <FoldDots {...fold} />}
       {link && <a href={link} target="_blank" rel="noreferrer noopener" className="touch-hit absolute top-1.5 right-2.5 rounded-chip text-label leading-5 text-accent-ink hover:underline">{t("todos.gate_open")}</a>}
       {hasMenu && (
         <span className="ut-root-menu">
@@ -439,35 +443,49 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
   );
 }
 
-/** A fold's head: what it holds and how many, opening downwards. `anchor`: its rows hang from its own mark. */
-export function FoldHead({ name, state, count, open, anchor, more, onToggle }: {
-  name: string;
-  state: "waits" | "done";
-  count: number;
-  open: boolean;
-  anchor?: boolean;
-  more?: string;
-  onToggle: () => void;
-}) {
+/** A row's fold: what it holds, by each one's mark, and how to open it. */
+interface Fold { foldKey: string; marks: readonly DotState[]; open: boolean; onToggle: () => void }
+
+/** The word a dot stands for, as the row it holds would say it. */
+const DOT_WORD: Record<DotState, () => string> = {
+  needs: () => stateName("needs_you"), failed: () => stateName("failed"), live: () => stateName("working"), handed: () => stateName("working"),
+  waits: () => stateName("waiting"), away: () => stateName("offline"), done: () => t("cockpit.finished"), agent: () => stateName("idle"), undone: () => t("lib-todos.review_cancelled"),
+};
+
+/** "20 more · Waiting 2 · Done 18": how many rows a fold holds and how they stand, the most urgent first. */
+function foldWords(marks: readonly DotState[]): string {
+  const counts = new Map<string, number>();
+  for (const word of [...marks].sort(byUrgency).map((mark) => DOT_WORD[mark]())) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return dots([t("cockpit.fold_more", { count: marks.length }), ...[...counts].map(([word, count]) => `${word} ${count}`)]);
+}
+
+/** The rows an owner holds folded, one dot each at the end of its first line (`dotsOf`: each up to five, past that four and
+ *  how many more). A press opens them under it, where the dots give way to an arrow that shuts them, at the same width.
+ *  It stands on its owner while it holds nothing too, so that a dot that joins later comes in as the row slips under. */
+export function FoldDots({ foldKey, marks, open, onToggle }: Fold) {
+  const standing = useRef(false);
+  useLayoutEffect(() => { standing.current = true; }, []);
+  if (!marks.length) return null;
+  const { dots: shown, more } = dotsOf(marks), words = foldWords(marks), nth = new Map<DotState, number>();
+  const arrive = (dot: HTMLElement | null) => {
+    if (!dot || dot.dataset.drawn) return;
+    dot.dataset.drawn = "true";
+    if (standing.current) play(dot, [{ opacity: 0, transform: "scale(0.5)" }, { opacity: 1, transform: "scale(1)" }], { duration: 200, delay: HEAD_ANSWER_DELAY_MS, fill: "backwards" });
+  };
   return (
-    <button
-      type="button"
-      data-rail-stop
-      data-rail-more={more}
-      data-branch-head={name}
-      data-tone={state === "done" ? "done" : undefined}
-      aria-expanded={open}
-      onClick={onToggle}
-      className="ut-branch-head"
-    >
+    <button type="button" data-rail-stop data-fold-dots={foldKey} aria-expanded={open} aria-label={words} title={words} onClick={onToggle} className="ut-fold-dots touch-hit">
       <span data-head-lit aria-hidden />
-      <span data-trunk-anchor={anchor ? "" : undefined} className="ut-node-mark"><Mark calm state={state} /></span>
-      <span data-flip-title className="flex items-center gap-1.5">
-        <span>{state === "done" ? t("cockpit.finished") : stateName("waiting")}</span>
-        <span aria-hidden>·</span>
-        <RollCount value={count} delay={open ? 0 : HEAD_ANSWER_DELAY_MS} />
+      <span aria-hidden className="ut-fold-face">
+        <span data-dots="">
+          {shown.map((state) => {
+            const i = nth.get(state) ?? 0;
+            nth.set(state, i + 1);
+            return <i key={`${state}:${i}`} data-state={state} ref={arrive} />;
+          })}
+          {more > 0 && <span data-more="">+<RollCount value={more} delay={open ? 0 : HEAD_ANSWER_DELAY_MS} /></span>}
+        </span>
+        <span className="ut-fold-up"><Chevron open from="down" /></span>
       </span>
-      <Chevron open={open} from="down" />
     </button>
   );
 }
@@ -654,19 +672,19 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
   );
 }
 
-/** Renders the recursive 3-tier collaborating sub-agents of a task directly as flat sibling units inside `<Glide tree>`. */
+/** The Agents an owner brought in, as flat sibling units under it inside `<Glide tree>`: those at work as they are; on the sheet of
+ *  its fold, while that is open, those that wait, then those that are through, then `after`. */
 export function CollabBranchUnits({
   ownerId,
+  foldKey,
   taskTitle,
   members,
   parentUp,
   depth,
   zone,
   ancestorRails,
-  waitOpen,
-  doneOpen,
-  onToggleWait,
-  onToggleDone,
+  open,
+  after,
   agent,
   online,
   now,
@@ -675,6 +693,7 @@ export function CollabBranchUnits({
   flat,
 }: {
   ownerId: string;
+  foldKey: string;
   taskTitle: string;
   members: SubtaskMembers;
   parentUp: string;
@@ -682,17 +701,16 @@ export function CollabBranchUnits({
   zone?: string;
   /** CSS left offsets (e.g. ["var(--ut-x0)"]) of outer ancestor trunks continuing past these rows at rest. */
   ancestorRails: readonly string[];
-  waitOpen: boolean;
-  doneOpen: boolean;
-  onToggleWait: () => void;
-  onToggleDone: () => void;
+  open: boolean;
+  /** Rows that lie behind the same dots and follow them: a task's closed workers. */
+  after?: ReactNode;
   agent?: AgentRef;
   online: boolean;
   now: number;
   heldDone?: ReadonlySet<string>;
   /** More of their parent's branch comes after them: none of them ends its trunk. */
   followed?: boolean;
-  /** They lie on a topic's sheet already: a fold of theirs opens without one of its own, since sheets do not nest. */
+  /** They lie on a sheet already (a topic's, the root's fold): their fold opens without one of its own, since sheets do not nest. */
   flat?: boolean;
 }) {
   const all = memberAgentsList(members);
@@ -703,173 +721,52 @@ export function CollabBranchUnits({
   };
 
   const { runningHelpers, waitingHelpers, doneHelpers } = members;
-  const hasWait = waitingHelpers.length > 0;
-  const hasDone = doneHelpers.length > 0;
-  if (!runningHelpers.length && !hasWait && !hasDone) return null;
+  const folded = open ? [...waitingHelpers, ...doneHelpers] : [];
+  const sheet = folded.length > 0 || Boolean(open && after);
+  if (!runningHelpers.length && !sheet) return null;
 
   const rails = ancestorRails.map((left) => (
     <span key={left} aria-hidden className="ut-ancestor-rail" style={{ left } as CSSProperties} />
   ));
-
-  const waitHeadKey = `cwait:${ownerId}`;
-  const doneHeadKey = `cdone:${ownerId}`;
+  const unit = (m: ClassifiedMember, last: boolean) => (
+    <div
+      key={m.key}
+      data-flip={`collab:${ownerId}:${m.key}`}
+      data-up={parentUp}
+      data-d={depth}
+      data-zone={zone}
+      data-last={!followed && last ? "" : undefined}
+      data-elbow-y="10.5"
+      className="ut-u"
+    >
+      {rails}
+      <CollabMemberRow
+        member={m}
+        displayName={nameOf(m)}
+        taskTitle={taskTitle}
+        depthLevel={depth + m.nestedDepth}
+        current={Boolean(agent?.mid === m.row.agent.machine_id && agent.sid === m.row.agent.session_id)}
+        online={online}
+        freshDone={Boolean(heldDone?.has(`collab:${ownerId}:${m.key}`))}
+        now={now}
+      />
+    </div>
+  );
 
   return (
     <>
-      {runningHelpers.map((m, i) => (
-        <div
-          key={m.key}
-          data-flip={`collab:${ownerId}:${m.key}`}
-          data-up={parentUp}
-          data-d={depth}
-          data-zone={zone}
-          data-last={!followed && !hasWait && !hasDone && i === runningHelpers.length - 1 ? "" : undefined}
-          data-elbow-y="10.5"
-          className="ut-u"
-        >
-          {rails}
-          <CollabMemberRow
-            member={m}
-            displayName={nameOf(m)}
-            taskTitle={taskTitle}
-            depthLevel={depth + m.nestedDepth}
-            current={Boolean(agent?.mid === m.row.agent.machine_id && agent.sid === m.row.agent.session_id)}
-            online={online}
-            freshDone={Boolean(heldDone?.has(`collab:${ownerId}:${m.key}`))}
-            now={now}
-          />
-        </div>
-      ))}
-
-      {hasWait && (
-        <>
-          <div
-            data-flip={waitHeadKey}
-            data-up={parentUp}
-            data-d={depth}
-            data-zone={zone}
-            data-last={!followed && !hasDone && !waitOpen ? "" : undefined}
-            data-elbow-y="10.5"
-            data-holds={waitOpen ? undefined : waitingHelpers.map((m) => `collab:${ownerId}:${m.key}`).join(" ")}
-            className="ut-u"
-          >
-            {rails}
-            <button
-              type="button"
-              data-rail-stop
-              data-toggle-collab={waitHeadKey}
-              aria-expanded={waitOpen}
-              onClick={onToggleWait}
-              className="ut-collab-head"
-            >
-              <span data-head-lit aria-hidden />
-              <Mark inline calm state="waits" />
-              <span data-flip-title className="flex items-center gap-1">
-                <span>{t("cockpit.collab_waiting")}</span>
-                <span aria-hidden>·</span>
-                <RollCount value={waitingHelpers.length} delay={waitOpen ? 0 : HEAD_ANSWER_DELAY_MS} />
-              </span>
-              <Chevron open={waitOpen} from="down" />
-            </button>
-          </div>
-          {waitOpen && (
-            <Sheet flat={flat} name={waitHeadKey} zone={zone}>
-              {waitingHelpers.map((m, i) => (
-                <div
-                  key={m.key}
-                  data-flip={`collab:${ownerId}:${m.key}`}
-                  data-up={parentUp}
-                  data-d={depth}
-                  data-zone={zone}
-                  data-last={!followed && !hasDone && i === waitingHelpers.length - 1 ? "" : undefined}
-                  data-elbow-y="10.5"
-                  className="ut-u"
-                >
-                  {rails}
-                  <CollabMemberRow
-                    member={m}
-                    displayName={nameOf(m)}
-                    taskTitle={taskTitle}
-                    depthLevel={depth + m.nestedDepth}
-                    current={Boolean(agent?.mid === m.row.agent.machine_id && agent.sid === m.row.agent.session_id)}
-                    online={online}
-                    freshDone={Boolean(heldDone?.has(`collab:${ownerId}:${m.key}`))}
-                    now={now}
-                  />
-                </div>
-              ))}
-            </Sheet>
-          )}
-        </>
-      )}
-
-      {hasDone && (
-        <>
-          <div
-            data-flip={doneHeadKey}
-            data-up={parentUp}
-            data-d={depth}
-            data-zone={zone}
-            data-last={!followed && !doneOpen ? "" : undefined}
-            data-elbow-y="10.5"
-            data-holds={doneOpen ? undefined : doneHelpers.map((m) => `collab:${ownerId}:${m.key}`).join(" ")}
-            className="ut-u"
-          >
-            {rails}
-            <button
-              type="button"
-              data-rail-stop
-              data-toggle-collab={doneHeadKey}
-              data-team-ended=""
-              aria-expanded={doneOpen}
-              onClick={onToggleDone}
-              className="ut-collab-head"
-            >
-              <span data-head-lit aria-hidden />
-              <Mark inline calm state="done" />
-              <span data-flip-title className="flex items-center gap-1">
-                <span>{t("cockpit.collab_done")}</span>
-                <span aria-hidden>·</span>
-                <RollCount value={doneHelpers.length} delay={doneOpen ? 0 : HEAD_ANSWER_DELAY_MS} />
-              </span>
-              <Chevron open={doneOpen} from="down" />
-            </button>
-          </div>
-          {doneOpen && (
-            <Sheet flat={flat} name={doneHeadKey} zone={zone} ended>
-              {doneHelpers.map((m, i) => (
-                <div
-                  key={m.key}
-                  data-flip={`collab:${ownerId}:${m.key}`}
-                  data-up={parentUp}
-                  data-d={depth}
-                  data-zone={zone}
-                  data-last={!followed && i === doneHelpers.length - 1 ? "" : undefined}
-                  data-elbow-y="10.5"
-                  className="ut-u"
-                >
-                  {rails}
-                  <CollabMemberRow
-                    member={m}
-                    displayName={nameOf(m)}
-                    taskTitle={taskTitle}
-                    depthLevel={depth + m.nestedDepth}
-                    current={Boolean(agent?.mid === m.row.agent.machine_id && agent.sid === m.row.agent.session_id)}
-                    online={online}
-                    freshDone={false}
-                    now={now}
-                  />
-                </div>
-              ))}
-            </Sheet>
-          )}
-        </>
+      {runningHelpers.map((m, i) => unit(m, !sheet && i === runningHelpers.length - 1))}
+      {sheet && (
+        <Sheet flat={flat} name={foldKey} zone={zone}>
+          {folded.map((m, i) => unit(m, !after && i === folded.length - 1))}
+          {after}
+        </Sheet>
       )}
     </>
   );
 }
 
 /** The rows a fold opens, on a sheet of their own, which unrolls with them. */
-function Sheet({ flat, name, zone, ended, children }: { flat?: boolean; name: string; zone?: string; ended?: boolean; children: ReactNode }) {
-  return flat ? <>{children}</> : <div data-sheet={name} data-task-ended={ended ? "" : undefined} data-zone={zone} className="ut-sheet">{children}</div>;
+function Sheet({ flat, name, zone, children }: { flat?: boolean; name: string; zone?: string; children: ReactNode }) {
+  return flat ? <>{children}</> : <div data-sheet={name} data-zone={zone} className="ut-sheet">{children}</div>;
 }

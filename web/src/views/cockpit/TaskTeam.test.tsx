@@ -9,6 +9,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { t } from "../../i18n";
+import { getCockpit, setWhole } from "../../lib/cockpit";
 import { clock } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
 import { getState, putTodo, reset, upsertSession } from "../../lib/store";
@@ -47,6 +48,9 @@ const tree = (list?: string) => rows(list).map((el) => [el.style.getPropertyValu
 const line = () => q<HTMLButtonElement>("[data-supervisor]")!;
 const first = () => [line().querySelector<HTMLElement>("[data-verdict], [data-mark]")!.dataset.verdict ?? "turns", text(line(), "verdict-line"), text(line(), "verdict-meta")];
 const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
+/** The dots of a fold: whose they are by their key's start, else the only ones there are. */
+const fold = (key = "x:") => q<HTMLButtonElement>(`[data-fold-dots^="${key}"]`)!;
+const drawn = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-state]")].map((dot) => dot.dataset.state);
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/repositories") ? { schema_version: 1, manager: "assistant", todo_id: "t", revision: 1, repositories: [] } : {})));
@@ -55,6 +59,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  for (const name of getCockpit().whole) setWhole(name, false);
   await act(async () => root.unmount());
   host.remove();
   reset();
@@ -92,17 +97,20 @@ describe("the tree", () => {
     expect(tree()[0].slice(1)).toEqual(["waits", "Build box · w · Opus 5.6", ""]);
   });
 
-  it("has each under whoever brought it in, in 3-tier order (running first, waiting collapsible, done collapsible), with static folder · model · effort", async () => {
+  it("has each under whoever brought it in, those at work first and the rest behind dots, with static folder · model · effort", async () => {
     await open(task({ agents: [helper("tests", 30), agent("work"), helper("pictures", 50, { machine_id: "mac" }), helper("deep", 20, { via: "box/tests" })] }), [
       session("work", { title: "Export the bills" }), session("tests", { title: "协作 2 · Tests of the server", activity: "go test" }),
       session("pictures", { machine_id: "mac", title: "协作 1 · Every picture", state: "idle", status: "idle", model: "glm-4.6", cwd: "/w" }), session("deep", { title: "协作 3", cwd: "/v" })]);
-    // Running helpers (`tests`, `deep`) pin above Waiting helpers (`pictures`); all show static metadata only (never `go test`)
-    expect(tree()).toEqual([
+    // Running helpers (`tests`, `deep`) stay in sight; the waiting one (`pictures`) is a dot on its owner's line. All show
+    // static metadata only (never `go test`)
+    const running = [
       ["1", "live", "Build box · w · Opus 5.6", ""],
       ["2", "live", "Tests of the server", "w · Opus 5.6"],
       ["3", "live", t("cockpit.role_collaborator_n", { number: 3 }), "v · Opus 5.6"],
-      ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · w · GLM.4\.6$/i)],
-    ]);
+    ];
+    expect([tree(), drawn(fold())]).toEqual([running, ["agent"]]);
+    await click(fold());
+    expect(tree()).toEqual([...running, ["2", "agent", "Every picture", expect.stringMatching(/^MacBook · w · GLM.4\.6$/i)]]);
     expect(rows()[1].title.split("\n")).toEqual(["Tests of the server", "Build box · w · Opus 5.6", "/w"]);
   });
 
@@ -114,21 +122,22 @@ describe("the tree", () => {
   it("folds those that are through with it, the last first, each with its time alone, and brings a helper in under nobody that left", async () => {
     await open(task({ agents: [agent("work"), helper("old", 90, { title: "First walk", released_at: at(40) }), helper("bare", 80, { released_at: at(20) }), helper("orphan", 60, { via: "box/old", title: "Still here" })] }),
       [session("work"), session("orphan", { title: "协作 3 · Still here", state: "idle", status: "idle" })]);
-    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["2", "agent", "Still here", "w · Opus 5.6"]]);
-    const fold = q("[data-team-ended]")!;
-    expect([fold.textContent, fold.getAttribute("aria-expanded"), tree("task-ended")]).toEqual([`${t("cockpit.collab_done")}·2`, "false", []]);
-    await click(fold);
-    expect(rows("task-ended").map((el) => [text(el, "agent-name"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), clock(at(20))], ["First walk", clock(at(40))]]);
+    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""]]);
+    const words = `${t("cockpit.fold_more", { count: 3 })} · ${t("cockpit.finished")} 2 · ${stateName("idle")} 1`;
+    expect([drawn(fold()), fold().getAttribute("aria-expanded"), fold().getAttribute("aria-label"), fold().title]).toEqual([["done", "done", "agent"], "false", words, words]);
+    await click(fold());
+    expect(tree()[1]).toEqual(["2", "agent", "Still here", "w · Opus 5.6"]);
+    expect(rows().filter((el) => el.querySelector("time")).map((el) => [text(el, "agent-name"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), clock(at(20))], ["First walk", clock(at(40))]]);
   });
 
-  it("ends a trunk only at a parent's last child: helpers hung on the root after two workers, the closed workers' fold, the way back", async () => {
+  it("ends a trunk only at a parent's last child: helpers hung on the root after two workers, the closed workers behind its dots, the way back", async () => {
     const last = () => [...host.querySelectorAll<HTMLElement>("[data-task-team] .ut-u[data-up][data-last]")].map((el) => el.dataset.flip);
-    const ended = () => click(q("[data-team-ended]:not([data-toggle-collab])"));
+    const ended = () => click(fold("x:root:"));
     await open(task({ agents: [agent("a"), agent("b"), helper("h", 10, { via: "box/a" })] }), [session("a"), session("b"), session("h")]);
     expect(last()).toEqual(["collab:t:box/h"]);
     await open(task({ agents: [agent("work"), agent("old", { released_at: at(5) })] }), [session("work")]);
     await ended();
-    expect(last()).toEqual(["ended:t", "worker:box/old"]);
+    expect(last()).toEqual(["worker:box/old"]);
     await ended();
     // the supervising task's link comes after everything, and the trunk runs on to it past the open fold
     const boss = task({ id: "boss", agents: [agent("boss", { source: "leader" })] });
@@ -136,7 +145,8 @@ describe("the tree", () => {
       [session("a"), session("b"), session("h")], [boss]);
     expect(last()).toEqual(["sup-root:boss"]);
     await ended();
-    expect([last(), q("[data-task-ended]")!.hasAttribute("data-has-next")]).toEqual([["worker:box/old", "sup-root:boss"], true]);
+    // the closed one hangs on the root among the rest, and the trunk runs on past it to the way back
+    expect([last(), tree("task-ended").length]).toEqual([["sup-root:boss"], 1]);
   });
 
   it("says when it handed in, that it is out of reach, and why one did not start", async () => {

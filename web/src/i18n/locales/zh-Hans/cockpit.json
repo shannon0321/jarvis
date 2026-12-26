@@ -99,11 +99,9 @@
   "inspector_bg_count": "{count} 后台",
   "inspector_subagent_count": "{count} 子代理",
   "inspector_idle": "空闲",
-  "collab_waiting": "等待中协作",
-  "collab_done": "已完成协作",
+  "fold_more": "另外 {count} 个",
   "tree_actions": "树操作",
   "tree_expand_all": "展开全部",
   "tree_collapse_all": "收起全部",
-  "tree_no_running": "暂无运行中的子任务",
   "open_group": "打开专题"
 }

@@ -99,11 +99,9 @@
   "inspector_bg_count": "{count} bg",
   "inspector_subagent_count": "{count} sub",
   "inspector_idle": "Idle",
-  "collab_waiting": "Waiting collaborators",
-  "collab_done": "Completed collaborators",
+  "fold_more": "{count} more",
   "tree_actions": "Tree actions",
   "tree_expand_all": "Expand all",
   "tree_collapse_all": "Collapse all",
-  "tree_no_running": "No subtasks running",
   "open_group": "Open group"
 }

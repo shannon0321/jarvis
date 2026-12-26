@@ -546,8 +546,8 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   that asks, at whatever depth, which leads to that part's question.
 - A question is one skeleton whatever asks it (`NeedCard.tsx`): whose it is, the question, its evidence, the options or a
   field, then the actions as verbs. One is open at a time. A shared card gives up its own frame there: the group is it.
-- A goal is one row in the list of everything. On its own page its parts stand as the same rows: what asks or failed, what is under
-  way, what waits, and one line for what is over, which opens downwards. A part's way back is named after its goal.
+- A goal is one row in the list of everything. On its own page its parts stand as the same rows: what asks or failed and what is
+  under way, and behind the root's dots what waits and what is over (the task tree below). A part's way back is named after its goal.
 
 ### 3.4 Navigation
 
@@ -938,16 +938,21 @@ tests read and a preview can serve.
   first, how it went out, its pull request and the files its checks name, and what it had to meet is one line, "checked 3/3": once Main
   says no more than one sentence of finished work, this page is where its proof is. A fold stays as it was left (`DetailFold`).
 - **A task's Agents are one tree** (`UnifiedTree.tsx`, `taskTeam`): whoever checks the task, whoever does the work, and under each the Agents it brought
-  in; those that left fold behind their number.
+  in; those that wait or are through fold behind their owner's dots.
   - *One node each, and a branch only to what it owns* (`TreeRows.tsx`): a subtask or an Agent is one state mark on the trunk's axis and its
     name, and flush under the name its maker's logo and what it runs on, or what holds it. The one Agent of a subtask is never a branch of it;
     only the Agents it brought in are.
   - *A topic, a subtask with subtasks of its own, is one node that opens where it stands* (`TreeGroupRow`): a still mark (only what is at
     work turns), its name, done of all, and a button to its own page, always there. Shut, its second line is its dots and whom they wait
-    for; open, its subtasks stand one axis further in, at work, waiting and done as in the goal, and a fold has a head only where something
-    stands over it. By itself it is open while work is under way in a small goal (two topics and eight parts at work at most), and in a
-    larger one only where it asks, failed or has the Agent in the middle; a press stands. The goal's own Waiting fold goes by the same
-    rule: open in a small goal, in a larger one only where it holds the Agent in the middle.
+    for; open, it lists all of its subtasks one axis further in, at work, then waiting, then done: it is itself the fold, and has no
+    dots. By itself it is open while work is under way in a small goal (two topics and eight parts at work at most), and in a larger
+    one only where it asks, failed or has the Agent in the middle; a press stands.
+  - *No row is there only to be pressed* (`FoldDots`): what waits and what is over folds behind a dot each at the end of its owner's
+    first line, the helpers of a subtask or of a task's one worker behind theirs, else behind the root's with the closed workers; in a
+    goal its waiting and finished subtasks and topics behind the root's. Each dot is drawn as its row draws the state (idle solid, hollow
+    only out of reach, a called off one a dash), the most urgent first; one each up to five, past that four with one at least of each
+    state, and `+N`. A press opens them where they hang, and the dots give way to an arrow that shuts them, at the same width. They open
+    by themselves where they hold the Agent in the middle, and the root's also where nothing under it is at work; a press stands.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded; no model sums them up, and no message to an Agent is ever shown as one.

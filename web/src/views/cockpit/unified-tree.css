@@ -1,9 +1,10 @@
 /* Unified single tree (UnifiedTree.tsx / TreeRows.tsx): one Root (Supervisor Agent or Main Conversation), one continuous
    solid trunk across four narrow-rail axes (x0 = 16 px -> x1 = 36 px -> x2 = 52 px -> x3 = 68 px; depth >= 4 clamped at
-   x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting collapsible below, completed
-   (green check) collapsible at the very bottom. Every subtask, Agent and helper is one node: its state mark on its axis,
-   its name, and on a second line flush under the name what it runs on. A topic, a subtask with subtasks of its own, is a
-   node that opens them one axis further in. A branch is drawn only to what a node owns.
+   x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting below it, completed (green check)
+   at the very bottom; what waits and what is over folds behind a dot each at the end of its owner's line. Every subtask,
+   Agent and helper is one node: its state mark on its axis, its name, and on a second line flush under the name what it
+   runs on. A topic, a subtask with subtasks of its own, is a node that opens them one axis further in. A branch is drawn
+   only to what a node owns.
    At rest each row draws its own trunk segment in CSS; while moving, [data-moving] hides every vertical segment and
    Glide's per-parent 1 px solid .ck-trunk-line takes over with zero gap and zero doubled line. */
 
@@ -18,8 +19,7 @@
 
 /* Running ground: covers Root + Running rows at rest, 4 px past them at its ends so what lies on it keeps concentric
    corners (14 - 4 = 10 px); Glide measures its box (data-ground-box) and animates clip-path: inset(... round 14px).
-   When Waiting or Completed sits below, a 4 px bottom margin and an unbroken x0 connector give breathing room while
-   every branch head keeps its elbow offset. */
+   While the root's fold lies open below it, a 4 px bottom margin and an unbroken x0 connector give breathing room. */
 .ut-run-wrap {
   position: relative;
   overflow: visible;
@@ -99,11 +99,6 @@
   --ut-at: var(--ut-x2);
 }
 
-/* a collaborators' fold head is 28 px high: its turn-off meets the middle at 14 */
-.ut-u:has(> .ut-collab-head) {
-  --ut-elbow-top: 8.5px;
-}
-
 /* Further in, the turn-off is shorter, clear of the 12 px arc it leads to. */
 .ut-u[data-d="2"]::after,
 .ut-u[data-d="3"]::after {
@@ -130,16 +125,6 @@
   pointer-events: none;
 }
 
-/* Branch head stem from under its mark down to the first expanded child. */
-.ut-head-stem {
-  position: absolute;
-  top: var(--ut-stem-top);
-  bottom: 0;
-  left: var(--ut-stem-x, var(--ut-x1));
-  border-left: 1px solid var(--line-strong);
-  pointer-events: none;
-}
-
 /* Stem from under a node's mark down to what it owns, through the free gutter beside its second line. */
 .ut-child-stem {
   position: absolute;
@@ -154,31 +139,18 @@
   --ut-stem-x: var(--ut-x2);
 }
 
-/* Expanded branch sheets bridge outer trunks at rest. */
+/* A fold's rows lie on a sheet of their own, which unrolls with them. */
 .ut-sheet {
   position: relative;
   z-index: 1;
-}
-
-.ut-sheet[data-has-next]::before {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  bottom: 0;
-  left: var(--ut-x0);
-  border-left: 1px solid var(--line-strong);
-  pointer-events: none;
 }
 
 /* While Glide animates a transaction, per-row vertical trunks hide so one continuous line per parent owns the spine. */
 [data-moving] .ut-u::before,
 [data-moving] .ut-run-wrap[data-has-below]::after,
 [data-moving] .ut-root-stem,
-[data-moving] .ut-head-stem,
 [data-moving] .ut-child-stem,
-[data-moving] .ut-ancestor-rail,
-[data-moving] .ut-sheet::before {
+[data-moving] .ut-ancestor-rail {
   visibility: hidden;
 }
 
@@ -186,10 +158,8 @@
 .ck-plate .ut-u::before,
 .ck-plate:not(.ck-plate-closing) .ut-u::after,
 .ck-plate .ut-root-stem,
-.ck-plate .ut-head-stem,
 .ck-plate .ut-child-stem,
-.ck-plate .ut-ancestor-rail,
-.ck-plate .ut-sheet::before {
+.ck-plate .ut-ancestor-rail {
   display: none;
 }
 
@@ -223,6 +193,12 @@
 /* ── Root Node (Supervisor Agent or Main Conversation) ──────────────────────── */
 .ut-root-wrap {
   position: relative;
+  /* how far in from the right the root's dots stand: beside its menu */
+  --ut-beside: 38px;
+}
+
+.ut-root-wrap:has(> a) {
+  --ut-beside: 52px;
 }
 
 .ut-root-row {
@@ -306,7 +282,7 @@
   }
 }
 
-/* ── Rows and the one node grammar (running Axis 1 = 36 px; waiting and done Axis 2 = 52 px) ──────────────────────── */
+/* ── Rows and the one node grammar (Axis 1 = 36 px; a topic's subtasks on Axis 2 = 52 px) ──────────────────────────── */
 .ut-part-row {
   position: relative;
   padding-inline: 28px 4px;
@@ -315,11 +291,6 @@
 .ut-child-row {
   position: relative;
   padding-inline: 44px 4px;
-}
-
-.ut-deep-row {
-  position: relative;
-  padding-inline: 60px 4px;
 }
 
 .ut-node {
@@ -542,8 +513,8 @@
 }
 
 @media (hover: hover) {
-  .ut-run-row:has(.ut-node:hover) > .ut-divider,
-  .ut-run-row:has(.ut-node:hover) + .ut-run-row > .ut-divider {
+  .ut-run-row:has(.ut-node:hover, .ut-fold-dots:hover) > .ut-divider,
+  .ut-run-row:has(.ut-node:hover, .ut-fold-dots:hover) + .ut-run-row > .ut-divider {
     opacity: 0;
   }
 }
@@ -564,7 +535,7 @@
   }
 }
 
-/* ── Branch Heads (Waiting / Completed / Collab Fold Heads) ─────────────────── */
+/* ── The way up to the task that supervises this one ─────────────────────────── */
 .ut-branch-head {
   position: relative;
   display: flex;
@@ -589,78 +560,11 @@
   }
 }
 
-.ut-branch-head[data-tone="done"] {
-  color: var(--ink-3);
-}
-
-@media (hover: hover) {
-  .ut-branch-head[data-tone="done"]:hover {
-    color: var(--ink);
-  }
-}
-
 .ut-branch-head:focus-visible {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
-/* A topic's folds stand with its subtasks, their marks on the subtasks' axis, clear of the trunk they hang on. */
-.ut-u[data-d="2"] > .ut-branch-head {
-  width: calc(100% - 40px);
-  margin-inline-start: 40px;
-  padding-inline-start: 4px;
-}
-
-.ut-u[data-d="3"] > .ut-branch-head {
-  width: calc(100% - 56px);
-  margin-inline-start: 56px;
-  padding-inline-start: 4px;
-}
-
-/* Collab branch fold head: its mark on the helpers' axis, its words under their names. */
-.ut-collab-head {
-  position: relative;
-  display: flex;
-  width: calc(100% - 64px);
-  min-width: 0;
-  height: 28px;
-  margin-inline-start: 60px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 0;
-  border-radius: 10px;
-  text-align: start;
-  font-size: 12px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
-}
-
-.ut-tree .ut-collab-head > .ck-mark-cell {
-  width: 16px;
-}
-
-.ut-u[data-d="1"] > .ut-collab-head {
-  width: calc(100% - 32px);
-  margin-inline-start: 28px;
-}
-
-.ut-u[data-d="2"] > .ut-collab-head {
-  width: calc(100% - 48px);
-  margin-inline-start: 44px;
-}
-
-@media (hover: hover) {
-  .ut-collab-head:hover {
-    background: var(--hover);
-    color: var(--ink);
-  }
-}
-
-.ut-collab-head:focus-visible {
-  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
-}
-
-/* ── Collaborating sub-agent (Axis 2 = 52 px under a running subtask; 68 px under a waiting one; deeper with ↳) ──── */
+/* ── Collaborating sub-agent (Axis 2 = 52 px under a subtask and in a single task; 68 px under a topic's; deeper with ↳) */
 .ut-collab-btn {
   position: relative;
   display: flex;
@@ -700,7 +604,7 @@
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
-/* ── Single-task Primary Worker (Axis 1 = 36 px; a closed one in its fold on Axis 2) ────────────────────────── */
+/* ── Single-task Primary Worker (Axis 1 = 36 px; a closed one too, behind the root's dots) ──────────────────── */
 .ut-member-btn {
   position: relative;
   display: flex;
@@ -713,11 +617,6 @@
   border-radius: 10px;
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
-}
-
-.ut-u[data-d="2"] > .ut-member-btn {
-  width: calc(100% - 48px);
-  margin-inline-start: 44px;
 }
 
 @media (hover: hover) {
@@ -735,11 +634,166 @@
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
+/* ── Fold dots (FoldDots): what an owner's row holds folded, one dot each at the end of its first line. Shut, they stand on a
+   soft pill; open, they give way to an arrow that shuts them, at the same width. ──────────────────────────────── */
+.ut-fold-dots {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink-3);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+/* on the middle of its owner's first line, where the trunk turns into it */
+.ut-u > .ut-fold-dots {
+  top: calc(var(--ut-elbow-top) - 4px);
+  right: 8px;
+}
+
+/* the root's stand beside its menu, or its link */
+.ut-root-wrap > .ut-fold-dots {
+  top: 8px;
+  right: var(--ut-beside);
+}
+
+.ut-fold-face {
+  display: inline-grid;
+}
+
+.ut-fold-face > * {
+  display: flex;
+  height: 20px;
+  grid-area: 1 / 1;
+  align-items: center;
+  transition: opacity var(--dur-state) var(--ease-out-strong), transform var(--dur-state) var(--ease-out-strong);
+}
+
+.ut-fold-face > [data-dots] {
+  justify-content: center;
+  gap: 3px;
+}
+
+.ut-fold-up {
+  justify-self: end;
+  opacity: 0;
+  transform: translateY(-2px);
+}
+
+/* each dot as the rows draw its state: an idle one solid, and hollow only the one nobody can reach */
+.ut-fold-dots i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.ut-fold-dots [data-state="needs"] {
+  background: var(--amber);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 20%, transparent);
+}
+
+.ut-fold-dots [data-state="failed"] {
+  background: var(--red);
+}
+
+.ut-fold-dots [data-state="live"] {
+  background: var(--status-working);
+}
+
+.ut-fold-dots [data-state="waits"] {
+  background: var(--status-waiting);
+}
+
+/* over is green (the owner's ask, 2026-12-25) */
+.ut-fold-dots [data-state="done"] {
+  background: var(--hue-green);
+}
+
+.ut-fold-dots [data-state="away"] {
+  background: none;
+  box-shadow: inset 0 0 0 1.2px var(--ink-3);
+}
+
+/* called off, as its row's minus */
+.ut-fold-dots [data-state="undone"] {
+  height: 1.5px;
+  border-radius: 1px;
+}
+
+.ut-fold-dots[aria-expanded="true"] {
+  background: transparent;
+}
+
+.ut-fold-dots[aria-expanded="true"] [data-dots] {
+  opacity: 0;
+  transform: translateY(2px);
+}
+
+.ut-fold-dots[aria-expanded="true"] .ut-fold-up {
+  opacity: 1;
+  transform: none;
+}
+
+@media (hover: hover) {
+  .ut-fold-dots:hover {
+    background: var(--hover-2);
+    color: var(--ink);
+  }
+
+  /* pointing at its dots lights the node too, as pointing anywhere at it does */
+  .ut-u:has(> .ut-fold-dots:hover) > .ut-node:not([data-current]) > .ut-node-btn,
+  .ut-u:has(> .ut-fold-dots:hover) > .ut-member-btn:not([aria-current]),
+  .ut-root-wrap:has(> .ut-fold-dots:hover) > .ut-root-row:not([aria-current]) {
+    background: var(--hover);
+  }
+}
+
+/* The owner's first line makes room for them, by what they draw, shut or open alike: the widest pill of each tier and no
+   more, so that a worker's line keeps its folder on a phone. */
+[data-has-dots="1"] {
+  --ut-dots: 28px;
+}
+
+[data-has-dots="2"] {
+  --ut-dots: 30px;
+}
+
+[data-has-dots="3-5"] {
+  --ut-dots: 52px;
+}
+
+[data-has-dots="many"] {
+  --ut-dots: 76px;
+}
+
+[data-has-dots] .ut-node-head {
+  padding-inline-end: var(--ut-dots);
+}
+
+[data-has-dots] .ut-root-row[data-has-menu] {
+  padding-inline-end: calc(var(--ut-dots) + var(--ut-beside));
+}
+
+/* the link's words keep their own 40 px clear */
+[data-has-dots] .ut-root-wrap:has(> a) > .ut-root-row {
+  padding-inline-end: calc(var(--ut-dots) + var(--ut-beside) - 40px);
+}
+
 /* A finger's press is answered by a tone of ground, without movement. It stands after every hover, so a mouse's press wins too. */
 .ut-node:not([data-current]) > .ut-node-btn:active,
 .ut-root-row:not([aria-current="true"]):active,
 .ut-branch-head:active,
-.ut-collab-head:active,
+.ut-fold-dots:active,
 .ut-collab-btn:not([aria-current="true"]):active,
 .ut-member-btn:not([aria-current="true"]):active {
   background: var(--hover-2);
@@ -751,17 +805,9 @@
   transition-timing-function: var(--spring-settle);
 }
 
-.ut-empty-running {
-  position: relative;
-  padding: 7px 12px 9px 36px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
 /* Touch targets >= 44 px on coarse pointers: one line 12 + 20 + 12, two 8 + 20 + 2 + 18 + 8 = 56 px. */
 @media (hover: none), (pointer: coarse) {
-  .ut-u,
-  .ut-u:has(> .ut-collab-head) {
+  .ut-u {
     --ut-elbow-top: 16px;
     --ut-stem-top: 34px;
   }
@@ -769,12 +815,8 @@
     --ut-elbow-top: 12px;
     --ut-stem-top: 30px;
   }
-  .ut-u.ut-empty-running {
-    --ut-elbow-top: 10px;
-  }
   .ut-root-row,
-  .ut-branch-head,
-  .ut-collab-head {
+  .ut-branch-head {
     min-height: 44px;
   }
   /* 10 + the 24 px socket + 10: a one-line root and its menu (9 + 26 + 9) share the row's middle, the stem starts under the socket */
@@ -818,6 +860,21 @@
   .ut-node[data-two-line] > .ut-node-action {
     margin-top: 5px;
   }
+  /* the dots' 44 px for a finger lie within their row's first 44, so that two rows' targets never meet; the root's stand
+     44 px from its menu's, centre to centre */
+  .ut-u > .ut-fold-dots::before {
+    top: calc(4px - var(--ut-elbow-top));
+    bottom: calc(var(--ut-elbow-top) - 28px);
+  }
+  .ut-root-wrap {
+    --ut-beside: 50px;
+  }
+  .ut-root-wrap:has(> a) {
+    --ut-beside: 58px;
+  }
+  .ut-root-wrap > .ut-fold-dots {
+    top: 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -828,7 +885,8 @@
   .ut-node-meta,
   .ut-member-btn,
   .ut-collab-btn,
-  .ut-collab-head,
+  .ut-fold-dots,
+  .ut-fold-face > *,
   .ut-more-btn,
   .ut-node-action,
   .ut-tree .i-chevron {

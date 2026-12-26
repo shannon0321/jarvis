@@ -9,6 +9,8 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
+import { t } from "../../i18n";
+import { getCockpit, setWhole } from "../../lib/cockpit";
 import { connect, getState, reset } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
 import type { Todo, TodoAgent } from "../../lib/todos";
@@ -59,6 +61,9 @@ async function open(listed: WireRow[] | undefined) {
   await act(async () => root.render(<MissionProvider><TaskPage id="t" title="" /></MissionProvider>));
   await settle();
 }
+const dots = () => host.querySelector<HTMLButtonElement>("[data-fold-dots]");
+/** Opens the worker's fold, behind which helpers that are not at work stand. */
+const unfold = async () => { if (dots()?.getAttribute("aria-expanded") === "false") await act(async () => dots()!.click()); await settle(); };
 /** The tree's lines: whose, its mark, and what is said under it. */
 const marks = () => [...host.querySelectorAll<HTMLElement>("[data-task-people] [data-agent-row]")].map((el) => [
   el.dataset.agentRow!.split("/")[1], el.querySelector<HTMLElement>("[data-mark]")!.dataset.mark, el.querySelector("[data-agent-step]")?.textContent ?? ""]);
@@ -81,6 +86,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  for (const name of getCockpit().whole) setWhole(name, false);
   await act(async () => root.unmount());
   host.remove();
   act(() => reset());
@@ -92,6 +98,8 @@ describe("an Agent the hub pushes no row of", () => {
   it("is out of reach and not at work, while the one that is there stays at work", async () => {
     await open([row("work", "working")]);
     const away = stateName("offline");
+    expect([marks().length, dots()!.getAttribute("aria-label")]).toEqual([1, `${t("cockpit.fold_more", { count: 2 })} · ${away} 2`]);
+    await unfold();
     expect(marks()).toEqual([["work", "live", ""], ["web", "away", expect.stringContaining(away)], ["server", "away", expect.stringContaining(away)]]);
     expect(host.querySelector('[data-task-people] [data-agent-row="box/web"] [data-mark="live"]')).toBeNull();
     expect(host.querySelector('[data-task-people] [data-agent-row="box/web"] [role="img"]')!.getAttribute("aria-label")).toBe(away);
@@ -99,6 +107,7 @@ describe("an Agent the hub pushes no row of", () => {
 
   it("stops turning as soon as the hub takes its row away", async () => {
     await open([row("work", "working"), row("web", "working"), row("server", "idle")]);
+    await unfold();
     expect(marks().map(([who, mark]) => [who, mark])).toEqual([["work", "live"], ["web", "live"], ["server", "agent"]]);
     await act(async () => push(change([], ["web"])));
     await settle();
@@ -107,6 +116,7 @@ describe("an Agent the hub pushes no row of", () => {
 
   it("is not one whose conversation is listed under another id", async () => {
     await open([row("work", "working"), row("web-2", "working", ["web"]), row("server", "idle")]);
+    await unfold();
     expect(marks().map(([who, mark]) => [who, mark])).toEqual([["work", "live"], ["web", "live"], ["server", "agent"]]);
   });
 

@@ -50,7 +50,9 @@ const heading = () => q("[data-task-heading]")!;
 const mark = (el: Element | null | undefined) => el?.querySelector<HTMLElement>("[data-mark]")?.dataset.mark;
 const row = (id: string) => q<HTMLButtonElement>(`[data-rail-task="${id}"]`);
 const end = (id: string) => row(id)!.querySelector(".ck-end")!.textContent;
-const parts = () => [...host.querySelectorAll<HTMLElement>("[data-task-parts] [data-rail-stop]")].map((el) => el.dataset.railTask ?? el.dataset.agentRow);
+const parts = () => [...host.querySelectorAll<HTMLElement>("[data-task-parts] [data-rail-stop]:not([data-fold-dots])")].map((el) => el.dataset.railTask ?? el.dataset.agentRow);
+const dots = (key: string) => q<HTMLButtonElement>(`[data-fold-dots="${key}"]`)!;
+const drawn = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-state]")].map((dot) => dot.dataset.state);
 const people = () => [...host.querySelectorAll<HTMLElement>("[data-task-people] [data-agent-row]")];
 /** The line of whoever checks the task. */
 const checks = () => q<HTMLButtonElement>("[data-supervisor]");
@@ -214,31 +216,31 @@ describe("a goal", () => {
   const still = task("still", { part_of: "p", agents: [link("quiet")], updated_at: ago(44), view: todoView("rest") });
   const sessions = [session("work", "working", { activity: "npm run build" }), session("lead", "idle"), session("early", "idle"), session("asker", "needs_you"), session("quiet", "idle", { updated_at: ago(44) })];
 
-  it("lists its parts as the list it was opened from does: who needs the owner, who is at work by what they run on, who waits; what is over is one line that opens downwards", async () => {
+  it("lists its parts as the list it was opened from does: who needs the owner, who is at work by what they run on, and behind the root's dots who waits and what is over", async () => {
     await open([goal, past, still, next, busy, asks], sessions, [question("one", "asker")]);
     expect([heading().querySelector("h2")!.textContent, q("[data-task-end]")!.textContent]).toEqual(["Collector", stateName("needs_you")]);
     // a dot for each part under its name, and what they count to
     expect([[...host.querySelectorAll<HTMLElement>("[data-task-heading] [data-part]")].map((dot) => dot.dataset.part), q("[data-task-parts-line]")!.textContent]).toEqual([["done", "live", "needs", "rest", "rest"],
       [t("cockpit.parts_done", { count: 1 }), t("cockpit.parts_at", { count: 1 }), t("cockpit.parts_needs", { count: 1 }), t("cockpit.parts_waiting", { count: 2 })].join(" · ")]);
-    expect(parts()).toEqual(["asks", "busy", "next", "still"]);
-    // what asks or is under way stands on the unified running ground, what waits stands under the collapsible waiting branch
+    // what waits and what is over stand behind the root's dots, a dot a part, and no row stands there only to be pressed
+    const root = () => dots("x:root:p");
+    expect([parts(), drawn(root()), root().getAttribute("aria-expanded"), root().getAttribute("aria-label"), row("next"), row("past")])
+      .toEqual([["asks", "busy"], ["waits", "waits", "done"], "false", `${t("cockpit.fold_more", { count: 3 })} · ${stateName("waiting")} 2 · ${t("cockpit.finished")} 1`, null, null]);
+    await click(root());
+    expect([parts(), root().getAttribute("aria-expanded")]).toEqual([["asks", "busy", "next", "still"], "true"]);
+    // what asks or is under way stands on the unified running ground, what waits does not
     expect(["asks", "busy", "next", "still"].map((id) => row(id)!.closest('[data-zone="run"]') !== null)).toEqual([true, true, false, false]);
-    const waitHead = q<HTMLButtonElement>('[data-branch-head="wait"]')!;
-    expect([waitHead.getAttribute("aria-expanded"), waitHead.textContent]).toEqual(["true", `${stateName("waiting")}·2`]);
-    await click(waitHead);
-    expect([waitHead.getAttribute("aria-expanded"), row("next"), row("still")]).toEqual(["false", null, null]);
-    await click(waitHead);
-    expect([waitHead.getAttribute("aria-expanded"), row("next") !== null]).toEqual(["true", true]);
     expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["w", "Title of work"]);
     expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "waits", "waits"]);
     expect([end("busy"), row("still")!.parentElement!.querySelector(".ck-words")!.textContent]).toEqual(["", `w · ${shortDuration(44 * 60_000)}`]);
     // neither the goal's mark nor a part's turns: whoever is at it does
     expect(turning()).toEqual(["mac/work"]);
-    const over = q<HTMLButtonElement>("[data-rail-more=over]")!;
-    expect([over.textContent, over.getAttribute("aria-expanded"), row("past")]).toEqual([`${t("cockpit.finished")}·1`, "false", null]);
-    await click(over);
-    expect(over.compareDocumentPosition(row("past")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // what is over stands after what waits
+    expect(row("still")!.compareDocumentPosition(row("past")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([mark(row("past")), end("past")]).toEqual(["done", expect.stringMatching(/^\d\d:\d\d$/)]);
+    await click(root());
+    expect([parts(), row("past")]).toEqual([["asks", "busy"], null]);
+    await click(root());
     // it stays so while the column has been on a part
     await draw("busy");
     await draw("p");
@@ -337,7 +339,7 @@ describe("a goal", () => {
     expect(column().task).toEqual({ id: "busy", title: "Task busy" });
   });
 
-  it("shows recursive collaborating sub-agents in P1 goals with 3-tier order and collapsible waiting/done branches", async () => {
+  it("shows recursive collaborating sub-agents in P1 goals: those at work, and behind the part's dots those that wait and are through", async () => {
     const withCollabs = task("collab-part", {
       part_of: "p",
       agents: [
@@ -359,18 +361,18 @@ describe("a goal", () => {
     expect(liveRow).not.toBeNull();
     expect(liveRow.textContent).toContain("verify: telemetry");
     expect(liveRow.textContent).not.toContain("Reading file");
-    // Waiting & Done collabs start collapsed inside P1 goal and expand inline on click
-    expect(q('[data-agent-row="mac/wait-h"]')).toBeNull();
-    expect(q('[data-agent-row="mac/done-h"]')).toBeNull();
-    await click(q('[data-toggle-collab="cwait:collab-part"]'));
+    // The waiting and the finished one start behind one dot each and open together, where they hang
+    expect([q('[data-agent-row="mac/wait-h"]'), q('[data-agent-row="mac/done-h"]'), drawn(dots("x:collab-part"))]).toEqual([null, null, ["done", "agent"]]);
+    await click(dots("x:collab-part"));
     expect(q('[data-agent-row="mac/wait-h"]')!.textContent).toContain("probe: self-wake");
-    await click(q('[data-toggle-collab="cdone:collab-part"]'));
     expect(q('[data-agent-row="mac/done-h"]')!.textContent).toContain("old: baseline");
+    expect([...host.querySelectorAll<HTMLElement>('[data-up="collab-part"] [data-agent-row]')].map((el) => el.dataset.agentRow)).toEqual(["mac/live-h", "mac/wait-h", "mac/done-h"]);
   });
 
   it("an Agent that goes on after its part was closed stands among those at work, whenever that is known", async () => {
     const motion = { ...past, id: "motion", title: "Task motion", agents: [link("early")] } as Todo;
     await open([goal, motion, busy, next], sessions);
+    await click(dots("x:root:p"));
     expect(parts()).toEqual(["busy", "next"]);
     await act(async () => { upsertSession(session("early", "working", { updated_at: new Date(Date.now() + 1).toISOString(), activity: "Last words" })); });
     await settle();
@@ -420,6 +422,7 @@ describe("a goal", () => {
   it("a part that waits for others says for which, in the list and with links on its own page", async () => {
     const after = task("after", { part_of: "p", title: "③ Release", view: todoView("parked", { reason: "queued", next_actor: "system", waiting_on: [{ id: "busy", title: "① Build" }, { id: "far", title: "Rollout", parent: "Another goal" }] }) });
     await open([goal, busy, after], sessions);
+    await click(dots("x:root:p"));
     expect(end("after")).toBe(t("lib-state-labels.wait_tasks", { what: "①", count: 2 }));
     await draw("after");
     await click(q('[data-task-link="busy"]'));

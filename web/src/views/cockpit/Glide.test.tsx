@@ -213,15 +213,15 @@ it("tree mode: travels on opaque plates (max 3), draws per-parent solid trunks, 
           <div data-flip="root" data-zone="run" data-trunk-x="15.5" data-trunk-start="34" data-h={48}><span data-flip-title>Supervisor</span></div>
           {s.run.map((id) => <div key={id} data-flip={id} data-up="root" data-zone="run" data-elbow-y="16" data-h={44}><span data-flip-mark /><span data-flip-title>{id}</span><span data-flip-sub>meta</span></div>)}
         </div>
-        <button type="button" data-flip="wait" data-up="root" data-trunk-x="35.5" data-trunk-start="26" data-elbow-y="16" data-holds={s.waitOpen ? undefined : s.wait.join(" ")} data-h={32}>
-          <span data-head-lit />Wait · {s.wait.length}
-        </button>
+        <div data-flip="wait" data-up="root" data-trunk-x="35.5" data-trunk-start="26" data-elbow-y="16" data-holds={s.waitOpen ? undefined : s.wait.join(" ")} data-h={32}>
+          Waiting owner<button type="button" data-fold-dots="x:wait"><span data-head-lit />{s.wait.length}</button>
+        </div>
         {s.waitOpen && <div data-sheet="wait" data-h={s.wait.length * 40}>
           {s.wait.map((id) => <div key={id} data-flip={id} data-up="wait" data-elbow-y="16" data-h={40}><span data-flip-title>{id}</span></div>)}
         </div>}
-        <button type="button" data-flip="done" data-up="root" data-trunk-x="35.5" data-trunk-start="26" data-elbow-y="16" data-holds={s.doneOpen ? undefined : s.done.join(" ")} data-h={32}>
-          <span data-head-lit />Done · {s.done.length}
-        </button>
+        <div data-flip="done" data-up="root" data-trunk-x="35.5" data-trunk-start="26" data-elbow-y="16" data-holds={s.doneOpen ? undefined : s.done.join(" ")} data-h={32}>
+          Done owner<button type="button" data-fold-dots="x:done"><span data-head-lit />{s.done.length}</button>
+        </div>
         {s.doneOpen && <div data-sheet="done" data-h={s.done.length * 34}>
           {s.done.map((id) => <div key={id} data-flip={id} data-up="done" data-elbow-y="16" data-h={34}><span data-flip-title>{id}</span></div>)}
         </div>}
@@ -258,7 +258,8 @@ it("tree mode: travels on opaque plates (max 3), draws per-parent solid trunks, 
   expect(host.querySelector(".tree-test")!.hasAttribute("data-moving")).toBe(true);
   expect(host.querySelectorAll("[data-plates] .ck-plate:not(.ck-plate-closing)")).toHaveLength(1);
   expect(host.querySelectorAll("[data-plates] .ck-trunk-line")).toHaveLength(1);
-  expect(running.some((r) => r.target.hasAttribute("data-head-lit"))).toBe(true);
+  // the owner it slipped under answers on its dots
+  expect(running.some((r) => r.target.hasAttribute("data-head-lit") && r.target.closest('[data-fold-dots="x:wait"]'))).toBe(true);
   expect(running.some((r) => r.target.hasAttribute("data-ground") && String(r.frames[0].clipPath).includes("round 14px"))).toBe(true);
 
   // 2. Interrupted sheet toggle (open -> shut -> open mid-flight) must treat sheet as one unit and spawn zero plates
@@ -306,6 +307,19 @@ it("tree mode: travels on opaque plates (max 3), draws per-parent solid trunks, 
   renderTree({ run: ["r1", "r3", "r2"], wait: ["w1"], done: ["d1"], waitOpen: false, doneOpen: true });
   expect(settled).toBe(beforeReducedSettled + 1);
   expect(host.querySelector(".tree-test")!.hasAttribute("data-moving")).toBe(false);
+});
+
+it("tree mode: gives the keyboard back to a fold's dots, not to its row, where a change drew their unit anew", () => {
+  const draw = (wrapped: boolean) => {
+    const unit = <div data-flip="o" data-h={44}><button type="button">row</button><button type="button" data-fold-dots="x:o">dots</button></div>;
+    act(() => root.render(<Glide tree order={String(wrapped)} className="tree-test">{wrapped ? <section>{unit}</section> : unit}</Glide>));
+  };
+  draw(false);
+  const dots = () => host.querySelector<HTMLButtonElement>("[data-fold-dots]")!;
+  dots().focus();
+  const before = dots();
+  draw(true);
+  expect([dots() === before, document.activeElement === dots()]).toEqual([false, true]);
 });
 
 it("tree mode: ends a moving trunk where the stylesheet turns it into its row (--ut-elbow-top), else at the row's data-elbow-y", () => {

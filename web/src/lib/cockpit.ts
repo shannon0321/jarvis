@@ -13,7 +13,7 @@ export interface CockpitState {
   /** What the owner chose; a narrow window folds the rail whatever it says. */
   rail: RailMode;
   /** What the owner folded out, or back where it stands open by itself, by name: a zone of the rail, else it shows its first rows;
-   *  what is over in a goal; a part of a task's details. */
+   *  a fold of the task tree, pressed open (`xo:`) or shut (`xs:`, UnifiedTree.tsx); a part of a task's details. */
   whole: readonly string[];
   /** The question standing open in the tray, by its key; none: the first. */
   openNeed?: string;

@@ -61,7 +61,6 @@
   "decisions_supervisor": "Supervisor decisions",
   "decision_owner_badge": "You decided",
   "supervised_by": "Supervised by {title}",
-  "workers_closed": "Closed · {count}",
   "detail_decisions": "Decisions",
   "recorded_by_hub": "Checked by Persona",
   "recorded_by_supervisor": "Checked by the supervisor",

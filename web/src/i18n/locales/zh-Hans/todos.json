@@ -61,7 +61,6 @@
   "decisions_supervisor": "督办 Agent 代决",
   "decision_owner_badge": "你拍板",
   "supervised_by": "由 {title} 督办",
-  "workers_closed": "已结束 · {count}",
   "detail_decisions": "决策",
   "recorded_by_hub": "Persona 核实",
   "recorded_by_supervisor": "督办核实",

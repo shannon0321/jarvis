@@ -69,7 +69,8 @@ const choose = async (label: string) => {
   await click(q(".ut-more-btn"));
   await click([...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) => item.textContent === label));
 };
-const waitFold = () => q<HTMLButtonElement>('[data-branch-head="wait"]')!;
+/** The goal root's dots, behind which its waiting and finished subtasks and topics stand. */
+const rootDots = () => q<HTMLButtonElement>('[data-fold-dots="x:root:swarm"]')!;
 const node = (id: string) => q(`[data-flip="grp:${id}"] [data-group-node]`)!;
 const toggle = (id: string) => q<HTMLButtonElement>(`[data-branch-head="grp:${id}"]`)!;
 const opened = (id: string) => toggle(id).getAttribute("aria-expanded") === "true";
@@ -101,21 +102,19 @@ describe("a topic in a goal", () => {
     expect([opened("polish"), node("polish").querySelector("[data-group-parts]")]).toEqual([true, null]);
     expect(node("polish").querySelector("[data-spinner]")).toBeNull();
     expect(node("polish").querySelector("[data-mark]")!.getAttribute("data-mark")).toBe("live");
-    // a part at work turns once, under the topic; the waiting one is a fold that starts shut, as the finished ones are
+    // a part at work turns once, under the topic
     expect([row("layout")!.closest(".ut-u")!.getAttribute("data-up"), row("layout")!.closest(".ut-u")!.getAttribute("data-d")]).toEqual(["grp:polish", "2"]);
     expect(spinners().sort()).toEqual(["mac/layout", "mac/solo", "mac/type"]);
-    expect([row("contrast"), row("icons")]).toEqual([null, null]);
-    const folds = [q('[data-branch-head="gwait:polish"]')!, q('[data-branch-head="gdone:polish"]')!];
-    expect(folds.map((el) => [el.textContent, el.getAttribute("aria-expanded")])).toEqual([[`${t("lib-state-labels.waiting")}·1`, "false"], [`${t("cockpit.finished")}·1`, "false"]]);
-    await click(folds[0]);
-    await click(folds[1]);
-    expect([row("contrast")!.closest(".ut-u")!.getAttribute("data-up"), row("icons")!.closest(".ut-u")!.getAttribute("data-up")]).toEqual(["grp:polish", "grp:polish"]);
-    // sheets never nest: the topic's parts and folds lie on one
+    // open, it lists all of them where they hang, at work, then waiting, then over: the topic is the fold, so no row
+    // stands there only to be pressed, and its line has no dots of its own
+    expect([...host.querySelectorAll<HTMLElement>('[data-up="grp:polish"] [data-rail-task]')].map((el) => el.dataset.railTask)).toEqual(["layout", "type", "contrast", "icons"]);
+    expect([q('[data-branch-head^="gwait:"], [data-branch-head^="gdone:"]'), node("polish").closest(".ut-u")!.querySelector("[data-fold-dots]")]).toEqual([null, null]);
+    // sheets never nest: the topic's parts lie on one
     expect(host.querySelectorAll("[data-sheet] [data-sheet]")).toHaveLength(0);
     expect(row("layout")!.closest("[data-sheet]")!.getAttribute("data-sheet")).toBe("grp:polish");
 
     await click(toggle("polish"));
-    expect([opened("polish"), row("layout"), q('[data-branch-head="gdone:polish"]')]).toEqual([false, null, null]);
+    expect([opened("polish"), row("layout"), row("icons")]).toEqual([false, null, null]);
     const parts = node("polish").querySelector<HTMLElement>("[data-group-parts]")!;
     expect([...parts.querySelectorAll("[data-part]")].map((dot) => dot.getAttribute("data-part"))).toEqual(["done", "live", "live", "rest"]);
     expect(parts.querySelector(".ck-words")!.textContent).toBe(t("cockpit.parts_live", { count: 2 }));
@@ -127,18 +126,19 @@ describe("a topic in a goal", () => {
     expect(column().task).toEqual({ id: "polish", title: "Visual polish" });
   });
 
-  it("shows a topic whose parts all wait without a second word for it, and one that is over shut in the finished fold", async () => {
+  it("shows a topic whose parts all wait without a second word for it, and one that is over shut among the finished", async () => {
     // as the manager files a topic whose parts all wait
     const later = task("later", { part_of: "swarm", title: "Later", ...waits });
     const done = task("shipped", { part_of: "swarm", title: "Shipped", ...completed });
     await open([goal, later, task("w1", { part_of: "later", ...waits }), task("w2", { part_of: "later", ...waits }), done, task("s1", { part_of: "shipped", ...completed })], []);
-    expect(toggle("later").closest("[data-sheet]")!.getAttribute("data-sheet")).toBe("wait");
+    // nothing at work under the root, so what it holds stands open
+    expect([rootDots().getAttribute("aria-expanded"), toggle("later").closest("[data-sheet]")!.getAttribute("data-sheet")]).toEqual(["true", "x:root:swarm"]);
     // shut, its second line says what it waits for, as the manager says it of the topic
     expect([opened("later"), node("later").querySelector("[data-group-parts] .ck-words")!.textContent]).toEqual([false, expect.stringContaining("CI")]);
     await click(toggle("later"));
     expect([row("w1") !== null, row("w2") !== null, q('[data-branch-head="gwait:later"]')]).toEqual([true, true, null]);
-    expect(row("w1")!.closest(".ut-u")!.getAttribute("data-d")).toBe("3");
-    // nothing left open: the finished fold stands open, and the topic in it is shut
+    expect(row("w1")!.closest(".ut-u")!.getAttribute("data-d")).toBe("2");
+    // nothing left open: the finished ones stand open, and the topic among them is shut
     await act(async () => { putTodo({ ...later, updated_at: new Date(Date.now() + 1).toISOString(), ...completed }); });
     await settle();
     expect([opened("shipped"), node("shipped").querySelector("[data-group-parts]"), row("s1")]).toEqual([false, null, null]);
@@ -147,14 +147,16 @@ describe("a topic in a goal", () => {
     expect(host.querySelectorAll("[data-sheet] [data-sheet]")).toHaveLength(0);
   });
 
-  it("hangs what a part brought in beside it at the deepest level, with the arrow of a deeper one", async () => {
+  it("hangs what a part brought in under it, in a topic behind the root's dots as anywhere", async () => {
     const later = task("later", { part_of: "swarm", title: "Later", ...waits });
     const helped = task("w1", { part_of: "later", ...waits, agents: [link("w1"), link("helper", { source: "spawned", via: "mac/w1", title: "probe" })] });
     await open([goal, later, helped, solo], [session("w1", "idle"), session("helper", "working"), session("solo", "working")]);
+    expect([rootDots().getAttribute("aria-expanded"), q('[data-branch-head="grp:later"]')]).toEqual(["false", null]);
+    await click(rootDots());
     await click(toggle("later"));
     const helper = q('[data-agent-row="mac/helper"]')!;
-    expect([helper.closest(".ut-u")!.getAttribute("data-up"), helper.closest(".ut-u")!.getAttribute("data-d"), helper.textContent!.includes("↳")]).toEqual(["grp:later", "3", true]);
-    expect(row("w1")!.closest(".ut-u")!.querySelector(".ut-child-stem")).toBeNull();
+    expect([helper.closest(".ut-u")!.getAttribute("data-up"), helper.closest(".ut-u")!.getAttribute("data-d"), helper.textContent!.includes("↳")]).toEqual(["w1", "3", false]);
+    expect(row("w1")!.closest(".ut-u")!.querySelector(".ut-child-stem")).not.toBeNull();
   });
 
   it("opens by itself only what asks, has failed or holds the Agent in the middle once the tree is large, and keeps what was pressed", async () => {
@@ -189,25 +191,25 @@ describe("a topic in a goal", () => {
     ["a part at work in the middle", "a-0", false],
     ["a waiting subtask in the middle", "parked", true],
     ["a part of a waiting topic in the middle", "c-0", true],
-  ])("starts the goal's Waiting fold shut in a large tree, unless it holds the Agent in the middle: %s", async (_, agent, opens) => {
+  ])("starts the goal root's fold shut while work is under way, unless it holds the Agent in the middle: %s", async (_, agent, opens) => {
     const { todos, sessions } = large();
     await open(todos, sessions, [], agent);
-    expect([waitFold().getAttribute("aria-expanded"), row("parked") !== null]).toEqual([String(opens), opens]);
+    expect([rootDots().getAttribute("aria-expanded"), row("parked") !== null]).toEqual([String(opens), opens]);
     // the Agent's topic in it stands open as well
     expect(q('[data-branch-head="grp:c"]')?.getAttribute("aria-expanded")).toBe(opens ? String(agent === "c-0") : undefined);
   });
 
-  it("keeps a large tree's Waiting fold as it was pressed, whatever is in the middle, and the root's menu moves it", async () => {
+  it("keeps the root's fold as it was pressed, whatever is in the middle, and the root's menu moves it", async () => {
     const { todos, sessions } = large();
     await open(todos, sessions, [], "parked");
-    await click(waitFold());
+    await click(rootDots());
     await act(async () => { putTodo({ ...todos[1], title: "Renamed", updated_at: new Date(Date.now() + 1).toISOString() }); });
     await settle();
-    expect([waitFold().getAttribute("aria-expanded"), row("parked")]).toEqual(["false", null]);
+    expect([rootDots().getAttribute("aria-expanded"), row("parked")]).toEqual(["false", null]);
     await choose(t("cockpit.tree_expand_all"));
-    expect([waitFold().getAttribute("aria-expanded"), row("parked") !== null]).toEqual(["true", true]);
+    expect([rootDots().getAttribute("aria-expanded"), row("parked") !== null]).toEqual(["true", true]);
     await choose(t("cockpit.tree_collapse_all"));
-    expect(waitFold().getAttribute("aria-expanded")).toBe("false");
+    expect(rootDots().getAttribute("aria-expanded")).toBe("false");
   });
 
   // a large tree, three topics at work; under "c" a part with an Agent on it, one it let go of and a helper that is through,
@@ -235,7 +237,7 @@ describe("a topic in a goal", () => {
   it("keeps a topic open for the finished helper pressed in a fold the owner opened there", async () => {
     const { todos, sessions } = crowd();
     await open(todos, sessions, [], "c-on");
-    await click(q('[data-toggle-collab="cdone:c-on"]'));
+    await click(q('[data-fold-dots="x:c-on"]'));
     await open(todos, sessions, [], "c-probe");
     expect([opened("c"), q('[data-agent-row="mac/c-probe"]') !== null]).toEqual([true, true]);
   });
@@ -291,10 +293,10 @@ describe("a topic in a goal", () => {
       expect(to - from).toBe(0);
     });
 
-    it("draws the trunk of a topic in a fold back to the foot of its mark", async () => {
+    it("draws the trunk of a topic behind the root's dots back to the foot of its mark", async () => {
       const { todos, sessions } = large();
       await open(todos, sessions);
-      await click(waitFold());
+      await click(rootDots());
       await click(toggle("c"));
       await click(toggle("c"));
       expect(trunk("c", -1)).toEqual([markFoot("c"), markFoot("c")]);
@@ -311,7 +313,9 @@ describe("a topic in a goal", () => {
     expect([held()?.getAttribute("data-up"), held()?.querySelector("[data-drawn]") !== null]).toEqual(["grp:polish", true]);
     expect(node("polish").querySelector(".ck-end")!.textContent).toBe("2/4");
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect([row("layout"), q('[data-branch-head="gdone:polish"]')!.textContent]).toEqual([null, `${t("cockpit.finished")}·2`]);
+    // then it goes among the finished ones, at the bottom of the topic, newest first
+    expect([...host.querySelectorAll<HTMLElement>('[data-up="grp:polish"] [data-rail-task]')].map((el) => el.dataset.railTask)).toEqual(["type", "contrast", "layout", "icons"]);
+    expect(row("layout")!.closest(".ut-u")!.querySelector("[data-drawn]")).toBeNull();
   });
 
   // the manager files the topic by its parts, which all wait; the Agent of a finished one goes on all the same

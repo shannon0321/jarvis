@@ -107,7 +107,8 @@ describe("a three-level goal as the manager answers it", () => {
     expect(counts(after, "Release train")).toEqual({ needs: 0, waiting: 1 });
     await show(after, swarm);
     expect(topics()).toEqual([["Inbox", "true"]]);
-    const finished = q<HTMLButtonElement>("[data-rail-more=over]")!;
+    // the finished topic stands behind the root's dots
+    const finished = q<HTMLButtonElement>('[data-fold-dots^="x:root:"]')!;
     expect(finished.getAttribute("aria-expanded")).toBe("false");
     await act(async () => finished.click());
     await settle();

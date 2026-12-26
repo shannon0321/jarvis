@@ -6,7 +6,7 @@ import { agentLook } from "./agent-look";
 import { agentKey } from "./agent-role";
 import { runsOn } from "./agent-runs";
 import { foldedState } from "./child-sessions";
-import type { MissionRow } from "./mission";
+import type { MissionRow, TaskState } from "./mission";
 import { taskTeam, type AgentPart, type TeamRow } from "./task-tree";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
 import type { Machine, Session } from "./types";
@@ -45,6 +45,30 @@ export interface SubtaskMembers {
 }
 
 const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
+
+/** What one dot of a fold says of a row it holds: an Agent's mark, or where a subtask stands. */
+export type DotState = AgentMarkState | TaskState;
+
+/** Most urgent first; an idle Agent and a subtask called off weigh the same, and least. */
+const DOT_RANK: Record<DotState, number> = { needs: 0, failed: 1, live: 2, handed: 2, waits: 3, away: 4, done: 5, agent: 6, undone: 6 };
+export const byUrgency = (a: DotState, b: DotState) => DOT_RANK[a] - DOT_RANK[b];
+
+/** The dots a fold draws for the rows it holds, most urgent first: one for each up to five. Past five, four: one at least of
+ *  each state there is (the four most urgent), and how many more it holds. */
+export function dotsOf(marks: readonly DotState[]): { dots: DotState[]; more: number } {
+  const all = marks.map((mark) => mark === "handed" ? "live" : mark).sort(byUrgency);
+  if (all.length <= 5) return { dots: all, more: 0 };
+  const dots = [...new Set(all)].slice(0, 4), rest = [...all];
+  for (const state of dots) rest.splice(rest.indexOf(state), 1);
+  return { dots: [...dots, ...rest.slice(0, 4 - dots.length)].sort(byUrgency), more: all.length - 4 };
+}
+
+/** The room a fold's dots take at the end of its owner's first line (`data-has-dots`, unified-tree.css), by what is drawn. */
+export function dotsRoom(marks: readonly DotState[]): "1" | "2" | "3-5" | "many" | undefined {
+  if (!marks.length) return undefined;
+  const { dots, more } = dotsOf(marks);
+  return more ? "many" : dots.length > 2 ? "3-5" : dots.length === 2 ? "2" : "1";
+}
 
 /** Formats static `folder · model · effort` metadata without ever including live `session.activity`. */
 export function staticRunsLine(four: readonly string[], includeComputer = false): string {

@@ -770,8 +770,10 @@ describe("detail column", () => {
     it("lists its sub-tasks once, as rows that open them, each with who is on it", async () => {
       await open("trip");
       const row = (id: string) => q(`[data-task-parts] [data-rail-task=${id}], [data-task-over] [data-rail-task=${id}]`);
-      expect([row("dinner"), row("hotel"), row("train")].map(Boolean)).toEqual([true, true, false]);
-      await click(q("[data-rail-more=over]"));
+      // what waits (the hotel) and what is over (the train) stand behind the root's dots
+      expect([row("dinner"), row("hotel"), row("train")].map(Boolean)).toEqual([true, false, false]);
+      await click(q('[data-fold-dots^="x:root:"]'));
+      expect([row("dinner"), row("hotel"), row("train")].map(Boolean)).toEqual([true, true, true]);
       expect(row("train")!.querySelector("[data-mark]")!.getAttribute("data-mark")).toBe("done");
       expect(row("dinner")!.parentElement!.querySelector<HTMLElement>("[data-agent-row]")!.title).toMatch(/^Dinner search/);
       await unfoldDetails();

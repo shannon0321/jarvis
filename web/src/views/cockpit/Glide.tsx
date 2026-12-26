@@ -94,7 +94,7 @@ function scrubClone(el: HTMLElement): HTMLElement {
   return el;
 }
 
-const FOCUS_ATTRS = ["data-rail-task", "data-agent-row", "data-supervisor", "data-branch-head", "data-toggle-collab", "data-open-todo"] as const;
+const FOCUS_ATTRS = ["data-rail-task", "data-agent-row", "data-supervisor", "data-branch-head", "data-fold-dots", "data-open-todo"] as const;
 const escapeAttr = (value: string) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(value) : value.replace(/["\\]/g, "\\$&"));
 
 function saveFocus(root: HTMLElement): FocusSaved | undefined {
