@@ -9,6 +9,7 @@
   "more_running": "{count} more",
   "quiet": "No activity for {duration}",
   "shipped": "Live",
+  "view_changes": "View changes",
   "finished": "Done",
   "took": "took {duration}",
   "need_pairing": "{name} wants to connect to your Persona",

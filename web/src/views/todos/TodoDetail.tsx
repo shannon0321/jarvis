@@ -6,19 +6,20 @@ import { clock } from "../../lib/format";
 import { jumpToDispatchMessage } from "../../lib/handoff";
 import { defaultManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
-import { checkStanding } from "../../lib/supervision";
+import { checkStanding, reviewState } from "../../lib/supervision";
+import { proofPaths } from "../../lib/proof";
 import { personalTodoActions } from "../../lib/todo-actions";
 import { criterionRows } from "../../lib/todo-acceptance";
 import { cancellationReason } from "../../lib/todo-details";
 import { ownerAgent } from "../../lib/todo-members";
 import { todoPresentation } from "../../lib/todo-presentation";
 import { subtasksOf, supervisionRole } from "../../lib/todo-supervisor";
-import { heldDelivery, isAutoDone, isCancelled, isClosed, responsibleOf, stalledLine, type SessionLookup, type Todo } from "../../lib/todos";
+import { heldDelivery, isAutoDone, isCancelled, isClosed, openAsk, responsibleOf, stalledLine, type SessionLookup, type Todo } from "../../lib/todos";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { StateGlyph } from "../../ui/icons/StateGlyph";
-import { FileCards, useNamedFiles } from "../chat/FileCards";
+import { ProofStrip } from "../cockpit/ProofStrip";
 import { TodoRepositoryBindings } from "./TaskRepositoryBindingsEditor";
 import { TodoActionPanel } from "../TodoActionPanel";
 import { TodoAskPanel } from "../TodoAsk";
@@ -117,26 +118,30 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
     {hasNotes(todo) && order && <DetailFold of={todo.id} title={t("todos.detail_order")} testId="todo-order"><TodoNotes todo={todo} owner={owner} /></DetailFold>}
   </div>;
 
-  // the pictures and documents a finished task was checked on are what there is to see of it
-  const did = todo.done_at ? ownerAgent(todo) : undefined, proof = useNamedFiles(did ? criterionRows(todo).map(({ evidence }) => evidence ?? "").join("\n") : "", did?.machine_id, did?.cwd);
+  // the pictures and documents it was checked on are what there is to see of finished work, and of work that waits for the owner
+  const awaits = !todo.done_at && Boolean(answered || openAsk(todo) || reviewState(todo) === "pending_review" || todo.view?.next_actor === "owner");
+  const proven = Boolean(todo.done_at || awaits) && proofPaths(todo).length > 0;
   const judgedBy = <Fragment key="criteria">{judged && <DetailFold of={todo.id} starts={!grouped && !todo.done_at} title={t("todos.detail_criteria")} aside={checked} testId="todo-section-criteria">
     {todo.supervision ? <ReviewChecklist todo={todo} /> : <BriefCriteria criteria={criteria} />}
   </DetailFold>}</Fragment>;
-  const delivery = <TodoRepositoryBindings key="delivery" manager={todo.manager ?? defaultManager()} owner={owner} todoId={todo.id}
-    legacyPRs={legacyPR ? [legacyPR] : []} version={todo.updated_at}
-    aside={todo.done_at && (heldDelivery(todo) ? <DeliveryFact todo={todo} className="text-label" /> : todo.delivery?.state === "live" && !isCancelled(todo) &&
-      <span data-testid="todo-live" className="flex items-center gap-1 text-label text-ink-2"><StateGlyph state="done" size={13} className="text-green" />{t("cockpit.shipped")}</span>)}>
-    {proof.length + spaces.length > 0 && <>
-      {proof.length > 0 && <div data-testid="todo-files" className="mt-2"><FileCards files={proof} mid={did!.machine_id} align="start" /></div>}
-      {spaces.length > 0 && <ul data-testid="todo-spaces" className="mt-2 flex flex-wrap gap-1.5">
-        {spaces.map((sp) => (
-          <li key={JSON.stringify([sp.machine_id, sp.space])} className="max-w-full rounded-chip bg-field px-2 py-1 text-label text-ink-2 [overflow-wrap:anywhere]">
-            {sp.space}
-          </li>
-        ))}
-      </ul>}
-    </>}
-  </TodoRepositoryBindings>;
+  // with its files gone and nothing else to say, the delivery section has only its name: it is left out
+  const delivery = <div key="delivery" className="contents [&>section:not(:has(>:nth-child(2),h3+*))]:hidden">
+    <TodoRepositoryBindings manager={todo.manager ?? defaultManager()} owner={owner} todoId={todo.id}
+      legacyPRs={legacyPR ? [legacyPR] : []} version={todo.updated_at}
+      aside={todo.done_at && (heldDelivery(todo) ? <DeliveryFact todo={todo} className="text-label" /> : todo.delivery?.state === "live" && !isCancelled(todo) &&
+        <span data-testid="todo-live" className="flex items-center gap-1 text-label text-ink-2"><StateGlyph state="done" size={13} className="text-green" />{t("cockpit.shipped")}</span>)}>
+      {(proven || spaces.length > 0) && <>
+        {proven && <ProofStrip todo={todo} />}
+        {spaces.length > 0 && <ul data-testid="todo-spaces" className="mt-2 flex flex-wrap gap-1.5">
+          {spaces.map((sp) => (
+            <li key={JSON.stringify([sp.machine_id, sp.space])} className="max-w-full rounded-chip bg-field px-2 py-1 text-label text-ink-2 [overflow-wrap:anywhere]">
+              {sp.space}
+            </li>
+          ))}
+        </ul>}
+      </>}
+    </TodoRepositoryBindings>
+  </div>;
 
   return (
     <div className="flex min-w-0 flex-col gap-5" data-testid="todo-detail">
@@ -172,7 +177,7 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
 
       {children}
 
-      {todo.done_at ? [delivery, judgedBy] : [judgedBy, delivery]}
+      {todo.done_at || awaits ? [delivery, judgedBy] : [judgedBy, delivery]}
 
       <TodoQuickActions todo={todo} owner={owner} completeAbove={completeAbove} draft={draft?.id === todo.id ? draft : undefined} setDraft={setDraft} />
       {Boolean(log?.log.length) && <DetailFold of={todo.id} title={t("todos.detail_log")} testId="todo-supervision-log"><SupervisionLog todo={todo} log={log!} named={named} /></DetailFold>}

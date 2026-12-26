@@ -41,8 +41,9 @@ function meta(img: TurnImage): string {
   return [what, img.width && img.height ? `${img.width} × ${img.height}` : ""].filter(Boolean).join(" · ");
 }
 
-/** The turn's pictures, between its work row and its answer (#1540). One that cannot be read has a line under the others. */
-export function TurnImages({ images, mid, sid, cwd }: { images: TurnImage[]; mid: string; sid: string; cwd?: string }) {
+/** The turn's pictures, between its work row and its answer (#1540). One that cannot be read has a line under the others.
+ *  `tileHeight`: every tile's, where a place wants them smaller or larger than a turn draws them. */
+export function TurnImages({ images, mid, sid, cwd, tileHeight }: { images: TurnImage[]; mid: string; sid: string; cwd?: string; tileHeight?: number }) {
   // the pictures as they were when the viewer opened: one that fails meanwhile must not move the others under it
   const [open, setOpen] = useState<{ images: TurnImage[]; start: number } | null>(null);
   const faults = usePictureFaults();
@@ -51,7 +52,7 @@ export function TurnImages({ images, mid, sid, cwd }: { images: TurnImage[]; mid
   const shown = all.filter(({ src }) => !faults.has(src)).map(({ img }) => img);
   return (
     <div className="flex flex-col gap-1.5" data-turn-images="">
-      {shown.length > 0 && <Strip images={shown} h={images.length === 1 ? ONE_H : TILE_H} mid={mid} sid={sid} cwd={cwd} onOpen={(start) => setOpen({ images: shown, start })} />}
+      {shown.length > 0 && <Strip images={shown} h={tileHeight ?? (images.length === 1 ? ONE_H : TILE_H)} mid={mid} sid={sid} cwd={cwd} onOpen={(start) => setOpen({ images: shown, start })} />}
       {all.map(({ img, src }) => {
         const fault = faults.get(src);
         return fault && <UnreadPicture key={img.key} src={src} name={img.label} fault={fault} />;

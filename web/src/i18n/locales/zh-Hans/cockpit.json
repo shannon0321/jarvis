@@ -9,6 +9,7 @@
   "more_running": "还有 {count} 件",
   "quiet": "{duration}没有新动静",
   "shipped": "已上线",
+  "view_changes": "查看改动",
   "finished": "已完成",
   "took": "用时 {duration}",
   "need_pairing": "{name} 想连到你的 Persona",

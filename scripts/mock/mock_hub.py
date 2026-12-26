@@ -3090,6 +3090,9 @@ def sorted_todos():
         review = current_decision_review(t)
         if review:
             t["decision_review"] = review
+        if t["id"] == "todo_proof":  # MOCK_PROOF: a row as the web keeps one a hub pushed, without evidence
+            t["light"] = True
+            t["supervision"]["criteria"] = [dict(c, evidence="") for c in t["supervision"]["criteria"]]
     return out
 
 
@@ -20693,6 +20696,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/sessions": return self.send_json(*paged_sessions(q))
         if tasks_area(self, "GET", p, None): return
         if p == "/api/v1/todos": return self.send_json({"todos": sorted_todos()})
+        if MOCK_PROOF and p == "/api/v1/decisions": return self.send_json({"decisions": PROOF_DECISIONS})
         if p.startswith("/api/v1/todos/") and p.endswith("/decisions") and p.count("/") == 5:
             return self.send_json(*todo_decisions_route("GET", unquote(p.split("/")[4]), None, q, {}))
         m = re.fullmatch(r"/api/v1/todos/([^/]+)/images/([^/]+)", p)
@@ -26421,6 +26425,52 @@ def mock_turn_usage(mode):
 
 if MOCK_TURN_USAGE in ("1", "multi", "unpriced"):
     mock_turn_usage(MOCK_TURN_USAGE)
+
+
+# MOCK_PROOF=1: one open task waits for the owner, its decision in the tray over Main. Its checks name three screenshots
+# and a note on the MacBook, which …/stat and …/file/download answer (…/file/thumb too, or the picture itself where there
+# is no Quick Look). The list's row of it is as the web keeps a row of a hub that pushes rows (lib/todo-rows.ts): no
+# evidence, and the web's own mark `light`, set here because the mock sends no rows; GET /api/v1/todos/{id} has it all.
+MOCK_PROOF = os.environ.get("MOCK_PROOF") == "1"
+PROOF_DECISIONS = []
+if MOCK_PROOF:
+    _worker = "a1f3c2d4-0000-4000-8000-00000000b9f1"
+    _qa = "/Users/me/code/weather/qa/"
+    FILES.update({_qa + "home-light.png": _page_png(360, 640), _qa + "home-dark.png": _page_png(360, 640, dark=True),
+                  _qa + "rain-chart.png": _bar_png(), _qa + "notes.md": "# 实测记录\n\n浅色和深色各过了一遍。\n".encode()})
+    SESSIONS.append(sess("macbook", _worker, "首页卡片改版", "/Users/me/code/weather", "done", "read", "", 0, "", 0, 3,
+                         "改好了，PR 开着等你一句话。", space_kind=None, space_id=None, space_name=None, slot_id=None,
+                         slot_name=None))
+    _proof = {
+        "id": "todo_proof", "title": "首页卡片改版", "notes": "", "origin": "conv_demo", "done_at": None,
+        "created_at": ago(hours=3), "updated_at": ago(minutes=3), "spaces": [],
+        "pr_url": "https://github.com/example/app/pull/57", "delivery": {"state": "pr", "at": ago(minutes=10)},
+        "agents": [{"machine_id": "macbook", "session_id": _worker, "title": "首页卡片改版", "agent": "claude",
+                    "cwd": "/Users/me/code/weather", "linked_at": ago(hours=3)}],
+        "view": {"phase": "needs_you", "section": "needs_you", "reason": "owner_decides", "rank": 0,
+                 "since": ago(minutes=3), "next_actor": "owner", "action_policy_version": 1},
+        "supervision": {"supervisor": "conv_demo", "state": "", "round": 0, "reviews": [],
+                        "done_when": ["首页卡片按设计稿改好", "深色模式对比度达标", "降雨图有单测"],
+                        "criteria": [
+                            {"criterion": "首页卡片按设计稿改好", "state": "met", "by": "supervisor:conv_demo", "at": ago(minutes=20),
+                             "evidence": "浅色截图 %shome-light.png，深色截图 %shome-dark.png" % (_qa, _qa)},
+                            {"criterion": "深色模式对比度达标", "state": "met", "by": "supervisor:conv_demo", "at": ago(minutes=20),
+                             "evidence": "实测记录 %snotes.md" % _qa},
+                            {"criterion": "降雨图有单测", "state": "met", "by": "agent:macbook/" + _worker, "at": ago(minutes=10),
+                             "evidence": "降雨图 %srain-chart.png" % _qa},
+                        ]},
+    }
+    TODOS_INIT.append(_proof)
+    TODOS.append(copy.deepcopy(_proof))
+    PROOF_DECISIONS.append({
+        "id": "dec_proof", "source": "persona.internal", "dedupe_key": "main/dec_proof", "state_hash": "v1", "state": "pending",
+        "resume_policy": "wake_main", "created_at": ago(minutes=3), "updated_at": ago(minutes=3), "todo_id": "todo_proof",
+        "card": {"title": "首页卡片改版做完了，现在合入吗？", "summary": "浅色和深色都实测过，PR 只等你一句话。",
+                 "actions": [{"id": "merge", "label": "合入上线", "on_pick": "answer"},
+                             {"id": "hold", "label": "先不合", "on_pick": "answer"}]}})
+MOCK_HELP.append("MOCK_PROOF=1  A task waiting for the owner with its proof: a decision in the tray over Main, checks whose "
+                 "evidence names three screenshots and a note on the MacBook, delivery `pr`; its row in the list is light "
+                 "(no evidence), GET /api/v1/todos/{id} has it")
 
 
 # ---------- the mock's domains (scripts/mock/mock_domains.py) ----------

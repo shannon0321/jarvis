@@ -23,6 +23,8 @@ import { DECISIONS_CHANGED, resetCachedDecisions } from "../../lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "../../lib/entity-reference-live";
 import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
+import { turnColumn } from "../../lib/panel";
+import { resetPathPresence } from "../../lib/path-presence";
 import { clearInteractionDrafts } from "../../lib/interaction-drafts";
 import { getContexts, removeContext } from "../../lib/links";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
@@ -36,6 +38,7 @@ import { SEEN_MS } from "../chat/receipt-arrival";
 import { DecisionFocus } from "./DecisionFocus";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
+import { RailContext } from "./rail-context";
 import "./DecisionDock"; // it comes late, and reading its modules is not on the first test's time
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1273,5 +1276,105 @@ describe("a worker's question left to Main", () => {
       if (toMain()) offered.push(shown());
     }
     expect([segments().length, offered]).toEqual([4, ["Pick a day for one"]]);
+  });
+});
+
+describe("a card about a task", () => {
+  const SHOTS = ["/w/home.png", "/w/dark.png"];
+  /** A task a supervisor checked, with pictures named where it was found done. */
+  const proven = (id: string, patch: Partial<Todo> = {}) => work(id, `Task ${id}`, {
+    agents: [{ machine_id: "mac", session_id: "s1", linked_at: at, cwd: "/w" }],
+    supervision: { supervisor: "main", done_when: ["It ships"], criteria: [{ criterion: "It ships", state: "met", by: "agent:mac/s1", evidence: `截图 ${SHOTS.join(" ")}` }] }, ...patch });
+  let reads: string[];
+  beforeEach(() => {
+    reads = [];
+    const hub = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const u = new URL(url, location.href), id = /\/todos\/(p\d+)$/.exec(u.pathname)?.[1];
+      if (u.pathname.endsWith("/stat")) return Response.json({ stats: u.searchParams.get("paths")!.split("\n").map((path) => ({ path, kind: "file", size: 9 })) });
+      if (!id) return hub(url, init);
+      reads.push(id);
+      return Response.json({ todo: proven(id) });
+    });
+  });
+  afterEach(() => resetPathPresence());
+
+  /** The paths a card names are asked about a moment after it shows. */
+  const answered = async () => { for (let i = 0; i < 3; i++) { await act(async () => { await vi.advanceTimersByTimeAsync(60); }); await settle(); } };
+  const tiles = () => [...card()!.querySelectorAll<HTMLButtonElement>("[data-turn-images] button")];
+  const open = async (title: string) => {
+    await click(segments().find((seg) => seg.title === title));
+    await answered();
+  };
+  /** A finger that goes down on `on`, moves aside and lets go; how far the card went with it. */
+  const swipe = async (on: Element, x = -160) => {
+    const at = (type: string, cx: number, after: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: 200 });
+      Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 1 }, isPrimary: { value: true }, timeStamp: { value: 1000 + after } });
+      return on.dispatchEvent(e);
+    };
+    await act(async () => { at("pointerdown", 200, 0); at("pointermove", 200 + x / 2, 100); at("pointermove", 200 + x, 200); });
+    const aside = card()!.style.transform;
+    await act(async () => { at("pointerup", 200 + x, 210); });
+    await settle();
+    return aside;
+  };
+
+  it("says how its task stands over the question, with its pictures, and nothing for work that broke off", async () => {
+    const broke = proven("p2", { view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0, since: at, next_actor: "owner", action_policy_version: 1, asks: [{ id: "a", kind: "retry" }] } as unknown as Todo["view"] });
+    todos = [proven("p1", { pr_url: "https://example.com/pull/3" }), broke];
+    decisions = [question("ship", {}, { todo_id: "p1" })];
+    await show();
+    await open("Pick a day for ship");
+    expect([card()!.querySelector("[data-proof-facts]")?.textContent?.includes("PR #3"), tiles().map((tile) => tile.getAttribute("aria-label"))]).toEqual([true, ["home.png", "dark.png"]]);
+    // the strip stands over the card, which keeps its question
+    expect(card()!.firstElementChild!.hasAttribute("data-proof")).toBe(true);
+    await open(t("cockpit.need_not_started", { title: "Task p2" }));
+    expect([card()!.getAttribute("data-need"), card()!.querySelector("[data-proof]")]).toEqual(["task_action", null]);
+  });
+
+  it("stays on its card when a finger goes aside on a tile, or in the viewer the tile opened", async () => {
+    todos = [proven("p3")];
+    decisions = [question("ship", {}, { todo_id: "p3" }), question("other")];
+    await show();
+    await open("Pick a day for ship");
+    expect([await swipe(tiles()[0]), shown()]).toEqual(["", "Pick a day for ship"]);
+    await click(tiles()[0]);
+    const viewer = document.body.querySelector<HTMLElement>("[role=dialog][aria-modal=true] img")!;
+    expect([await swipe(viewer), shown()]).toEqual(["", "Pick a day for ship"]);
+    // the same way on the words of the card goes on to the next
+    await press("Escape");
+    expect([await swipe(choice("Today")), shown()]).toEqual(["translateX(-150px)", "Pick a day for other"]);
+  });
+
+  it("is left out while the column beside it shows that task's page", async () => {
+    todos = [proven("p4")];
+    decisions = [question("ship", {}, { todo_id: "p4" })];
+    await refresh();
+    act(() => { Object.assign(getState(), { conn: "online" }); applyCompleteSessions([agent]); });
+    const beside = async (stands: boolean) => {
+      await act(async () => root.render(<RailContext.Provider value={{ shown: true, stands, floating: false, toggle: () => {}, show: () => {}, openTerminal: () => {} }}><MissionProvider>
+        <div data-chat-dock><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={{ compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} }} /></div>
+      </MissionProvider></RailContext.Provider>));
+      await answered();
+    };
+    await beside(true);
+    expect(card()!.querySelector("[data-proof]")).not.toBeNull();
+    await act(async () => turnColumn({ id: "p4", title: "Task p4" }));
+    expect(card()!.querySelector("[data-proof]")).toBeNull();
+    // folded to its strip the column shows no page
+    await beside(false);
+    expect(card()!.querySelector("[data-proof]")).not.toBeNull();
+  });
+
+  it("reads the tasks of the asks behind the open one ahead, so that each comes whole", async () => {
+    todos = [proven("p5", { light: true }), proven("p6", { light: true })];
+    decisions = [question("ship", {}, { todo_id: "p5" }), question("next", {}, { todo_id: "p6" })];
+    await show();
+    await answered();
+    expect([...reads].sort()).toEqual(["p5", "p6"]);
+    await open(shown() === "Pick a day for ship" ? "Pick a day for next" : "Pick a day for ship");
+    // there at once, with no second read
+    expect([tiles().length, reads.length]).toEqual([2, 2]);
   });
 });
