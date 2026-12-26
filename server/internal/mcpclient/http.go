@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 )
 
@@ -29,13 +30,29 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("MCP HTTP status %d", e.StatusCode)
 }
 
+// ParseHTTPEndpoint validates the URL form. A loopback transport must also
+// constrain the address it dials, since localhost can be resolved by the OS.
+func ParseHTTPEndpoint(endpoint string, loopback bool) (*url.URL, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("MCP endpoint must be an HTTP(S) URL without userinfo or fragment")
+	}
+	if loopback {
+		host := strings.TrimSuffix(u.Host, ":"+u.Port())
+		if host != "localhost" && host != "127.0.0.1" && host != "[::1]" || strings.Contains(endpoint, "#") {
+			return nil, errors.New("Node MCP endpoint must be a loopback URL without a fragment")
+		}
+	}
+	return u, nil
+}
+
 // NewHTTP opens a Streamable HTTP client for an HTTP or HTTPS endpoint. It copies
 // the headers. A caller-supplied transport must send requests without replaying
 // them. A nil transport uses http.DefaultTransport.
 func NewHTTP(endpoint string, headers http.Header, transport http.RoundTripper) (*Client, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, errors.New("MCP endpoint must be an HTTP(S) URL without userinfo or fragment")
+	u, err := ParseHTTPEndpoint(endpoint, false)
+	if err != nil {
+		return nil, err
 	}
 	lifetime, stop := context.WithCancel(context.Background())
 	h := &httpTransport{

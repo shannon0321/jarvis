@@ -1,4 +1,4 @@
-// Package mcpbroker owns the sandboxed stdio sessions requested by the Manager
+// Package mcpbroker owns the sandboxed stdio and loopback HTTP sessions requested by the Manager
 // on one authenticated Node connection.
 package mcpbroker
 
@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
@@ -22,13 +25,23 @@ type Runner interface {
 
 type Domain struct {
 	runner  Runner
+	http    *http.Transport
 	mu      sync.Mutex
 	sources map[proto.MCPSourceKey]*source
 	closed  bool
 }
 
 func New(runner Runner) *Domain {
-	return &Domain{runner: runner, sources: map[proto.MCPSourceKey]*source{}}
+	// Check the resolved address before connecting. This transport has no proxy.
+	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, _ := net.SplitHostPort(address)
+		if host != "127.0.0.1" && host != "::1" {
+			return errors.New("Node MCP connection must use a loopback address")
+		}
+		return nil
+	}}
+	transport := &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second}
+	return &Domain{runner: runner, http: transport, sources: map[proto.MCPSourceKey]*source{}}
 }
 
 type source struct {
@@ -81,15 +94,9 @@ func (d *Domain) own(in proto.MCPSourceDiscoverRequest, s *source) {
 	defer cancel()
 	launch := *in.Launch
 	launch.ID = in.SourceID
-	conn, err := d.runner.Start(ctx, launch)
+	s.client, s.err = d.connect(ctx, launch)
 	in.Launch = nil
-	switch {
-	case errors.Is(err, mcpscript.ErrModified):
-		s.err = brokerError(nodeproto.CodeMCPSourceModified)
-	case err != nil:
-		s.err = brokerError("mcp_source_start_failed")
-	default:
-		s.client = mcpclient.NewStdio(conn)
+	if s.err == nil {
 		defer s.client.Close()
 		if _, err := s.client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err != nil {
 			s.err = brokerError("mcp_source_handshake_failed")
@@ -100,6 +107,20 @@ func (d *Domain) own(in proto.MCPSourceDiscoverRequest, s *source) {
 	if s.err == nil {
 		<-s.ctx.Done()
 	}
+}
+
+func (d *Domain) connect(ctx context.Context, launch proto.MCPSourceLaunch) (*mcpclient.Client, error) {
+	if launch.URL != "" {
+		return mcpclient.NewHTTP(launch.URL, launch.Headers, d.http)
+	}
+	conn, err := d.runner.Start(ctx, launch)
+	if errors.Is(err, mcpscript.ErrModified) {
+		return nil, brokerError(nodeproto.CodeMCPSourceModified)
+	}
+	if err != nil {
+		return nil, brokerError("mcp_source_start_failed")
+	}
+	return mcpclient.NewStdio(conn), nil
 }
 
 func (s *source) use() {
@@ -175,6 +196,7 @@ func (d *Domain) reap(closeBroker bool) {
 	for _, s := range all {
 		<-s.done
 	}
+	d.http.CloseIdleConnections()
 }
 
 func closed() error { return brokerError(nodeproto.CodeMCPSourceClosed) }

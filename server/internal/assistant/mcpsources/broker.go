@@ -170,6 +170,7 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 	redact := newRedactor(secretEnv, secretHeaders)
 	var client sourceClient
 	var list []mcpclient.Tool
+	var launch Launch
 	if def.Transport != streamableHTTP {
 		env := make(map[string]string, len(def.Env)+len(secretEnv))
 		for k, v := range def.Env {
@@ -178,26 +179,8 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 		for k, v := range secretEnv {
 			env[k] = v
 		}
-		launch := Launch{ID: def.ID, Command: def.Command, Env: env, AllowedHosts: def.AllowedHosts,
+		launch = Launch{ID: def.ID, Command: def.Command, Env: env, AllowedHosts: def.AllowedHosts,
 			Script: def.Script, ScriptSHA256: def.ScriptSHA256, Args: def.Args}
-		if def.MachineID != "" {
-			client, list, err = d.connectNode(ctx, def, launch)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			conn, err := d.deps.Runner.Start(ctx, launch)
-			if errors.Is(err, mcpscript.ErrModified) {
-				return nil, i18n.Err("assistant-mcp_sources.script_modified")
-			}
-			if err != nil {
-				return nil, i18n.Err("assistant-mcp_sources.sandbox", i18n.Args{"reason": redact.text(err.Error())})
-			}
-			client, list, err = initialize(ctx, mcpclient.NewStdio(conn))
-			if err != nil {
-				return nil, err
-			}
-		}
 	} else {
 		headers := make(http.Header)
 		for k, v := range def.Headers {
@@ -209,14 +192,29 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 			}
 			headers.Set(k, v)
 		}
-		httpClient, err := mcpclient.NewHTTP(def.URL, headers, d.http)
-		if err != nil {
+		launch = Launch{ID: def.ID, URL: def.URL, Headers: headers}
+	}
+	switch {
+	case def.MachineID != "":
+		client, list, err = d.connectNode(ctx, def, launch)
+	case def.Transport == streamableHTTP:
+		httpClient, openErr := mcpclient.NewHTTP(launch.URL, launch.Headers, d.http)
+		if openErr != nil {
 			return nil, i18n.Err("assistant-mcp_sources.http")
 		}
 		client, list, err = initialize(ctx, httpClient)
-		if err != nil {
-			return nil, err
+	default:
+		conn, startErr := d.deps.Runner.Start(ctx, launch)
+		if errors.Is(startErr, mcpscript.ErrModified) {
+			return nil, i18n.Err("assistant-mcp_sources.script_modified")
 		}
+		if startErr != nil {
+			return nil, i18n.Err("assistant-mcp_sources.sandbox", i18n.Args{"reason": redact.text(startErr.Error())})
+		}
+		client, list, err = initialize(ctx, mcpclient.NewStdio(conn))
+	}
+	if err != nil {
+		return nil, err
 	}
 	tools, err := catalog(def.ID, list, redact)
 	if err != nil {

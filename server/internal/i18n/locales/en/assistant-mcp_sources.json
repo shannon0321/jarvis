@@ -23,7 +23,7 @@
   "declined": "The MCP request ended without permission to proceed.",
   "handshake": "The MCP source could not complete initialization and tool discovery.",
   "host": "Allowed hosts must be lowercase hostnames or wildcard subdomains, without ports or paths.",
-  "http": "A Streamable HTTP source requires an HTTP(S) URL without credentials or a fragment.",
+  "http": "A Streamable HTTP source requires an HTTP(S) URL without credentials or a fragment. When targeting a computer, use localhost, 127.0.0.1, or [::1].",
   "invalid": "Invalid MCP source settings. Use persona_settings with action describe and key mcp_sources for the accepted fields.",
   "main": "Only the main conversation can change MCP source settings.",
   "node_unavailable": "The selected computer is unavailable or does not support custom MCP sources.",

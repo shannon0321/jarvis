@@ -1,7 +1,8 @@
 package nodeproto
 
 const (
-	MCPSourceBroker = "node_mcp_broker_v1"
+	MCPSourceBroker       = "node_mcp_broker_v1"
+	MCPSourceLoopbackHTTP = "node_mcp_loopback_http_v1"
 
 	MCPSourcePrefix   = "mcp.source."
 	MCPSourceDiscover = MCPSourcePrefix + "discover_v1"
@@ -13,3 +14,5 @@ const (
 	CodeMCPSourceSchema    = "mcp_source_schema_changed"
 	CodeMCPSourceAmbiguous = "mcp_source_ambiguous"
 )
+
+func init() { Announced = append(Announced, MCPSourceLoopbackHTTP) }

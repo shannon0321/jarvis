@@ -67,6 +67,9 @@ type MCPSourceLaunch struct {
 	Script       string            `json:"script,omitempty"`
 	ScriptSHA256 string            `json:"script_sha256,omitempty"`
 	Args         []string          `json:"args,omitempty"`
+
+	URL     string              `json:"url,omitempty"`
+	Headers map[string][]string `json:"headers,omitempty"`
 }
 
 type MCPSourceDiscoverRequest struct {

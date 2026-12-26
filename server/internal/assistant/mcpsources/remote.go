@@ -18,7 +18,11 @@ import (
 // The Manager owns trust and approval. A stored machine ID cannot follow an alias
 // to a different computer after approval.
 func (d *Domain) nodeTarget(def definition) error {
-	if d.deps.Canonical(def.MachineID) != def.MachineID || !d.deps.Announced(def.MachineID, nodeproto.MCPSourceBroker) {
+	capability := nodeproto.MCPSourceBroker
+	if def.Transport == streamableHTTP {
+		capability = nodeproto.MCPSourceLoopbackHTTP
+	}
+	if d.deps.Canonical(def.MachineID) != def.MachineID || !d.deps.Announced(def.MachineID, capability) {
 		return i18n.Err("assistant-mcp_sources.node_unavailable")
 	}
 	if !def.WorkComputers && d.deps.Work(def.MachineID) {

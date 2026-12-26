@@ -118,9 +118,8 @@ func (s *definition) check(connector func(string) bool) error {
 			}
 		}
 	case streamableHTTP:
-		u, err := url.Parse(s.URL)
-		if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") ||
-			len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 || s.MachineID != "" {
+		u, err := mcpclient.ParseHTTPEndpoint(s.URL, s.MachineID != "")
+		if err != nil || len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 {
 			return i18n.Err("assistant-mcp_sources.http")
 		}
 		query, err := url.ParseQuery(u.RawQuery)

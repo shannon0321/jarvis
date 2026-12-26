@@ -5,14 +5,18 @@ package mcpsources
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -24,6 +28,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func TestScriptSourcePinsApprovalAndRefusesModifiedBytes(t *testing.T) {
@@ -165,6 +170,116 @@ func TestRemoteMCPSourceReplaysManagerPolicyAndNodeReap(t *testing.T) {
 			t.Fatalf("idle reap: launched %d reaped %d", launches.Load(), reaped.Load())
 		}
 	})
+}
+
+func TestNodeHTTPSourceRejectsInvalidEndpointsAtBothBoundaries(t *testing.T) {
+	t.Parallel()
+	node := mcpbroker.New(nil)
+	defer node.Close()
+	def := definition{ID: "demo", Transport: streamableHTTP, MachineID: "remote"}
+	for _, endpoint := range []string{"http://localhost/mcp", "http://127.0.0.1:3888/mcp", "https://[::1]:3888/mcp"} {
+		def.URL = endpoint
+		if err := def.check(func(string) bool { return false }); err != nil {
+			t.Errorf("rejected loopback endpoint %q: %v", endpoint, err)
+		}
+	}
+	for _, endpoint := range []string{
+		"https://example.com/mcp", "http://localhost.example.com", "http://127.0.0.2", "http://[::ffff:127.0.0.1]",
+		"http://[localhost]", "http://user@localhost", "http://localhost/mcp#fragment", "http://localhost/mcp#",
+	} {
+		def.URL = endpoint
+		if err := def.check(func(string) bool { return false }); err == nil {
+			t.Errorf("Manager accepted %q", endpoint)
+		}
+		in := proto.MCPSourceDiscoverRequest{MCPSourceKey: proto.MCPSourceKey{SourceID: "demo", Generation: "one"},
+			Launch: &Launch{URL: endpoint}, DeadlineMS: 1000, IdleTimeoutMS: 1000}
+		_, err := node.Handle(t.Context(), nodeproto.MCPSourceDiscover, json.RawMessage(jsonString(in)))
+		if nodeCode(err) != "invalid_params" {
+			t.Errorf("Node accepted %q: %v", endpoint, err)
+		}
+	}
+}
+
+func TestNodeHTTPSourceDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+	var redirected atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected" {
+			redirected.Store(true)
+			return
+		}
+		http.Redirect(w, r, "/redirected", http.StatusSeeOther)
+	}))
+	defer srv.Close()
+	node := mcpbroker.New(nil)
+	defer node.Close()
+	in := proto.MCPSourceDiscoverRequest{MCPSourceKey: proto.MCPSourceKey{SourceID: "demo", Generation: "one"},
+		Launch: &Launch{URL: srv.URL}, DeadlineMS: 1000, IdleTimeoutMS: 1000}
+	_, err := node.Handle(t.Context(), nodeproto.MCPSourceDiscover, json.RawMessage(jsonString(in)))
+	if nodeCode(err) != "mcp_source_handshake_failed" || redirected.Load() {
+		t.Fatalf("redirected launch: %v, followed=%v", err, redirected.Load())
+	}
+}
+
+func TestNodeHTTPSourceReplaysApprovedCallAndImageOverRPC(t *testing.T) {
+	t.Parallel()
+	const secret = "synthetic-demo-value"
+	image := base64.StdEncoding.EncodeToString(make([]byte, 8<<20))
+	u := &upstream{handle: func(w http.ResponseWriter, r *http.Request, id json.RawMessage) {
+		if r.Header.Get("Authorization") != secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reply(w, id, `{"content":[{"type":"text","text":`+jsonString(secret)+`},{"type":"image","mimeType":"image/png","data":"`+image+`"}]}`)
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(u.serve))
+	defer srv.Close()
+	node := mcpbroker.New(nil)
+	defer node.Close()
+	managerConn, nodeConn := net.Pipe()
+	managerPeer, nodePeer := rpc.New("manager", managerConn), rpc.New("node", nodeConn)
+	nodePeer.OnRequest = node.Handle
+	var peers sync.WaitGroup
+	peers.Go(func() { _ = managerPeer.Serve(t.Context(), managerConn) })
+	peers.Go(func() { _ = nodePeer.Serve(t.Context(), nodeConn) })
+	defer func() {
+		_ = managerConn.Close()
+		_ = nodeConn.Close()
+		peers.Wait()
+	}()
+	r := newBroker(t)
+	defer r.broker.Close()
+	r.broker.http.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("Manager cannot dial the Node's endpoint")
+	}
+	r.broker.deps.NodeCall = func(ctx context.Context, target, method string, arg, out any) error {
+		if target != "remote" {
+			return fmt.Errorf("unexpected machine %q", target)
+		}
+		return managerPeer.Call(ctx, method, arg, out)
+	}
+	r.broker.deps.Canonical = func(machine string) string { return machine }
+	r.broker.deps.Work = func(string) bool { return false }
+	r.broker.deps.Announced = func(_, cap string) bool { return cap == nodeproto.MCPSourceBroker }
+	def := definition{ID: "demo", Transport: streamableHTTP, MachineID: "remote",
+		URL: strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), SecretHeaders: []string{"Authorization"}}
+	if out := r.settings("add", def, nil); !out.IsError || len(r.cards) != 0 || u.starts.Load() != 0 {
+		t.Fatal("Node with only the stdio broker capability accepted an HTTP source")
+	}
+	r.broker.deps.Announced = func(_, cap string) bool { return cap == nodeproto.MCPSourceLoopbackHTTP }
+	r.add(def, map[string]string{"demo.header.Authorization": secret})
+	tool := r.catalog()[0]
+	call := Call{Machine: "caller", Arguments: json.RawMessage(`{"item":"demo"}`)}
+	r.deny.Store(true)
+	if _, err := r.broker.Invoke(t.Context(), tool, call, true); err == nil || u.calls.Load() != 0 {
+		t.Fatal("Manager-denied call reached the Node endpoint")
+	}
+	r.deny.Store(false)
+	result, err := r.broker.Invoke(t.Context(), tool, call, true)
+	if err != nil || u.calls.Load() != 1 || len(result.Content) != 2 || result.Content[0].Text != "[redacted]" ||
+		result.Content[1].Type != "image" || result.Content[1].MimeType != "image/png" || result.Content[1].Data != image {
+		t.Fatalf("Node HTTP round trip: %v, calls=%d, content blocks=%d", err, u.calls.Load(), len(result.Content))
+	}
 }
 
 func TestRemoteMCPBrokerCancelsCallsAndReapsOnDisconnect(t *testing.T) {

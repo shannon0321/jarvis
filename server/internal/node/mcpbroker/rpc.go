@@ -46,6 +46,11 @@ func (d *Domain) Handle(ctx context.Context, method string, raw json.RawMessage)
 			in.Launch != nil && (in.IdleTimeoutMS <= 0 || in.IdleTimeoutMS > (1<<63-1)/int64(time.Millisecond)) {
 			return nil, invalid
 		}
+		if in.Launch != nil && in.Launch.URL != "" {
+			if _, err := mcpclient.ParseHTTPEndpoint(in.Launch.URL, true); err != nil {
+				return nil, invalid
+			}
+		}
 		ctx, cancel := deadline(ctx, in.DeadlineMS)
 		defer cancel()
 		s, err := d.open(ctx, in)

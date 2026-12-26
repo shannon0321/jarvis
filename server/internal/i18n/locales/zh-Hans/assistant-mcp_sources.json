@@ -27,7 +27,7 @@
   "declined": "MCP 请求结束，未获得继续执行的权限。",
   "handshake": "MCP 来源无法完成初始化和工具发现。",
   "host": "允许的主机必须是小写主机名或通配子域名，且不带端口或路径。",
-  "http": "Streamable HTTP 来源需要不包含凭证或片段的 HTTP(S) 网址。",
+  "http": "Streamable HTTP 来源需要不包含凭证或片段的 HTTP(S) 网址。指定电脑时，请使用 localhost、127.0.0.1 或 [::1]。",
   "invalid": "MCP 来源设置无效。请用 persona_settings 的 describe 动作查看 mcp_sources 支持的字段。",
   "main": "只有主对话可以更改 MCP 来源设置。",
   "paused": "MCP 来源已暂停，或正在等待故障后的重试间隔。请通过 persona_settings 查看状态。",
