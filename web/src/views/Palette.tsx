@@ -10,8 +10,10 @@ import { ago, baseName, sessionDisplayTab, sessionTitle, sessionTitleDetail, sho
 import { inMadeUpFolder, placeWords as sessionPlace } from "../lib/session-place";
 import { useHerdrTabName } from "../lib/agents-display";
 import { contextCommands, parseQuery, openPaletteWith, setPaletteQuery, usePalette, type PaletteCommand } from "../lib/palette";
-import { appCommands, commandKeys, filterCommands, matchPaletteWords, orderGroups, placeHits, terminalHits, type MachinePanes, type PlaceHit, type PlaceInput, type TerminalHit } from "../lib/palette-search";
+import { appCommands, commandKeys, filterCommands, matchPaletteWords, orderGroups, placeHits, SETTINGS_WORDS, terminalHits, urgency, type MachinePanes, type PlaceHit, type PlaceInput, type TerminalHit } from "../lib/palette-search";
 import { useNavPages } from "./SidebarParts";
+import { TAB_INFO, TABS, WIRING_FEATURE } from "./settings/nav";
+import { settingsHref } from "../lib/settings-href";
 import { useLookOf, useMission } from "./cockpit/mission-context";
 import { Mark } from "./cockpit/Row";
 import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
@@ -44,7 +46,7 @@ import { runtimeSearchKey, useRuntimeSearch } from "./palette/RuntimeSearch";
 import { t } from "../i18n";
 import { byTime } from "../lib/times";
 import { STATE_LABEL } from "../lib/state-labels";
-import { NARROW, useMedia } from "../lib/viewport";
+import { NARROW, PHONE, useMedia } from "../lib/viewport";
 
 interface Hit {
   key: string;
@@ -184,6 +186,12 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `pages` is new each render; pagesKey says what it holds
     [hasAssistant, pagesKey, archives, agentSearch],
   );
+  // Settings' own pages, found by name once something is typed: Capabilities only where the server serves it
+  const wired = useStore((s) => s.features.includes(WIRING_FEATURE)), phone = useMedia(PHONE);
+  const settingsPlaces = useMemo<PlaceInput[]>(
+    () => TABS.filter((k) => wired || k !== "wiring").map((k) => ({ key: `settings:${k}`, title: TAB_INFO[k].label, icon: TAB_INFO[k].icon, to: settingsHref(k, null, phone), within: t("sidebar.nav_settings"), ...SETTINGS_WORDS[k] })),
+    [wired, phone],
+  );
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const list = useRef<HTMLDivElement>(null);
   // the listbox and its options, for the field's aria-controls / aria-activedescendant
@@ -228,8 +236,8 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   useLayoutEffect(() => {
     if (priorAccount.current !== account) { priorAccount.current = account; onClose(); }
   }, [account, onClose]);
-  const hits = useMemo((): Row[] => {
-    if (mode !== "jump") return [];
+  const found = useMemo((): { rows: Row[]; more: number } => {
+    if (mode !== "jump") return { rows: [], more: 0 };
     const query = text.toLowerCase();
     let out: Hit[] = [];
     // an Agent as the list's search found it: its operators, then its name, its project or computer, what is inside it
@@ -254,9 +262,10 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       ...out.filter((h) => !recentKeys.has(h.key)).map((h) => ({ kind: "session" as const, key: h.key, hit: h, score: h.score, at: h.s.updated_at ?? "" })),
       ...(operators ? [] : terminalHits(machinePanes, text)).map((h) => ({ kind: "pane" as const, key: h.key, hit: h, score: h.score, at: "" })),
     ];
-    all.sort((a, b) => b.score - a.score || (agentSearch && a.kind === "session" && b.kind === "session" 
-      ? agentSearch.runtimeOrder(a.hit.s, b.hit.s) : byTime(b.at, a.at)));
-    const go = (operators ? [] : placeHits(places, text)).map((h) => ({ kind: "place" as const, key: h.key, hit: h, score: h.score }));
+    all.sort((a, b) => b.score - a.score || (a.kind === "session" && b.kind === "session"
+      ? urgency(stateOf(a.hit.s)) - urgency(stateOf(b.hit.s)) || (agentSearch ? agentSearch.runtimeOrder(a.hit.s, b.hit.s) : byTime(b.at, a.at))
+      : byTime(b.at, a.at)));
+    const go = (operators ? [] : placeHits(query ? [...places, ...settingsPlaces] : places, text)).map((h) => ({ kind: "place" as const, key: h.key, hit: h, score: h.score }));
     const savedRows: Row[] = !query && !saved.state.unsupported ? (saved.state.document?.searches ?? []).slice(0, 5).map((item) => ({ kind: "saved", key: `saved:${item.id}`, item })) : [];
     // every task there is, finished ones too: this is where last month's work is found
     const taskRow = (row: MissionRow, score = 1) => ({ kind: "task" as const, key: `t:${row.id}`, row, score });
@@ -264,11 +273,13 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       ? [...mission.tasks.values()].map((row) => taskRow(row, matchPaletteWords(row.title, query, [row.todo!.notes, row.todo!.project].join(" ")))).filter((hit) => hit.score)
         .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND)
       : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.waiting])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);
-    // Loaded runtime pages stay reachable; unrelated local groups retain their existing cap.
+    // Loaded runtime pages stay reachable; other local rows keep a cap, a wider one under a search so that 30 Agents at
+    // work are all found. What a search still leaves out is counted under the list.
+    const searching = operators || Boolean(query), cap = searching ? 100 : 40;
     let others = 0;
-    const window = all.filter((row) => remoteKeys.has(row.key) || others++ < 40);
-    return [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([tasks, window, go]).flat()];
-  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, recentChats, mission, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
+    const window = all.filter((row) => remoteKeys.has(row.key) || others++ < cap);
+    return { rows: [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([tasks, window, go]).flat()], more: searching ? Math.max(0, others - cap) : 0 };
+  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, settingsPlaces, recentChats, mission, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
 
   // command mode: what other modules offer for here, then the registered commands with their shortcuts
   const commands = useMemo((): Row[] => {
@@ -288,7 +299,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   }, [open, mode, text, machines, pane?.mid, pane?.sid, href(route), onNewAgent, recentChats, sessions, preferTab]);
   // the files under the directory of the page (#2438): listed after the conversations and panes
   const files = usePaletteFiles({ open: open && !managing, jump: mode === "jump" && !operators, text, route, pane, machinePanes });
-  const shown = useMemo(() => (mode === "command" ? commands : [...hits, ...files.rows]), [mode, commands, hits, files.rows]);
+  const shown = useMemo(() => (mode === "command" ? commands : [...found.rows, ...files.rows]), [mode, commands, found.rows, files.rows]);
 
   // Saved shortcuts can arrive or move while the palette is open. Keep the highlighted identity rather than
   // opening whichever row later happens to occupy that index; a removed choice waits for another arrow press.
@@ -467,6 +478,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
                   <button ref={ref} type="button" {...option} onMouseMove={() => setActive(i)} onClick={() => pick(r)} className={rowClass}>
                     <span className="flex size-5 shrink-0 items-center justify-center"><NavIcon name={r.hit.place.icon} size={16} className="text-ink-3" /></span>
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{r.hit.place.title}</span>
+                    {r.hit.place.within && <span className={ROW_END}>{r.hit.place.within}</span>}
                   </button>
                 ),
               };
@@ -535,6 +547,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
           }), listId)}
           </div>
           )}
+          {!command && found.more > 0 && <p className="px-2.5 py-2 text-[11.5px] text-ink-3">{t("palette.more_hits", { count: found.more })}</p>}
           {shown.length === 0 && command && (
             <div className="px-4 py-10 text-center">
               <p className="text-[13px] font-medium text-ink">{t("palette.no_commands")}</p>

@@ -102,6 +102,36 @@ describe("the palette's 前往 (the Mac's quick open)", () => {
   });
 });
 
+describe("Settings' own pages in 前往", () => {
+  /** Each option's words, top to bottom, and whether it is the one picked. */
+  const options = (html: string) => [...html.matchAll(/role="option" aria-selected="(true|false)"[^>]*>(.*?)<\/button>/gs)]
+    .map((m) => ({ picked: m[1] === "true", words: m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() }));
+  const first = (query: string) => options(render(query))[0];
+  beforeEach(() => void Object.assign(getState(), { features: ["settings_wiring_v1"],
+    sessions: { m1: [{ machine_id: "m1", session_id: "a", title: "wiring rig", cwd: "/work/a", status: "idle", state: "idle", updated_at: "2026-11-01T09:00:00Z" }] } }));
+  afterEach(() => void Object.assign(getState(), { features: [], sessions: {} }));
+
+  it("are listed only once something is typed", () => {
+    expect(render("")).not.toContain("规矩");
+    expect(render("")).not.toContain("能力与流转");
+  });
+
+  it("open by their name or another word for them, the one named in full picked first, above an Agent about it", () => {
+    for (const query of ["wiring", "hooks", "钩子", "能力与流转"]) expect(first(query)).toEqual({ picked: true, words: "能力与流转 设置" });
+    for (const query of ["规矩", "rules"]) expect(first(query)).toEqual({ picked: true, words: "规矩 设置" });
+    expect(first("models").words).toBe("模型 设置");
+    // the Agent about it is still listed, under the page
+    expect(options(render("wiring")).map((o) => o.words).join()).toContain("wiring rig");
+    // a word that is not a name ranks as any other: the Agent's own name first
+    expect(first("wir").words).toContain("wiring rig");
+  });
+
+  it("offer Capabilities only where the server serves it", () => {
+    Object.assign(getState(), { features: [] });
+    expect(render("hooks")).not.toContain("能力与流转");
+  });
+});
+
 describe("a page's words", () => {
   it("answer to the Chinese names in an English UI too (the Mac's quick open)", async () => {
     await initI18n("en");
@@ -114,6 +144,31 @@ describe("a page's words", () => {
     } finally {
       await initI18n("zh-Hans");
     }
+  });
+});
+
+describe("Agents that match equally well", () => {
+  const agent = (sid: string, title: string, state: Session["state"], updated_at: string): Session =>
+    ({ machine_id: "m1", session_id: sid, title, cwd: "/work/x", status: "idle", state, updated_at });
+  const rows = (query: string) => [...render(query).matchAll(/font-medium text-ink">(report [^<]+)<\/span>/g)].map((m) => m[1]);
+  beforeEach(() => void Object.assign(getState(), { sessions: { m1: [
+    agent("i", "report idle", "idle", "2026-11-03T09:00:00Z"),
+    agent("w", "report working", "working", "2026-11-02T09:00:00Z"),
+    agent("n", "report needs", "needs_you", "2026-11-01T09:00:00Z"),
+  ] } }));
+  afterEach(() => void Object.assign(getState(), { sessions: {} }));
+
+  it("put the one waiting for the owner first, then the one at work, before how new they are", () => {
+    expect(rows("report")).toEqual(["report needs", "report working", "report idle"]);
+    expect(rows("")).toEqual(["report needs", "report working", "report idle"]);
+  });
+
+  it("show 100 of them under a search and 40 at rest, and say how many more the search has", () => {
+    Object.assign(getState(), { sessions: { m1: Array.from({ length: 130 }, (_, n) => agent(`s${n}`, `report ${n}`, "working", "2026-11-02T09:00:00Z")) } });
+    expect(rows("report")).toHaveLength(100);
+    expect(render("report")).toContain("还有 30 条，输入关键词进一步缩小");
+    expect(rows("")).toHaveLength(40);
+    expect(render("")).not.toContain("输入关键词进一步缩小");
   });
 });
 

@@ -1,8 +1,8 @@
 // Ported from cindy's MessageActionBar.tsx (Apache-2.0) and modified; see NOTICE.
 // The bar under a finished turn's last reply (#5314), after cindy's MessageActionBar as it sits under an assistant
 // message, at the owner's request (2026-11-12): Copy message (a ✓ once copied, the copy icon again on the next hover),
-// Start a new session where the session can branch, ⋯ More message actions (Quote, Forward, Use as context), then when
-// the reply was written ("5 minutes ago", the exact time as its tooltip). The pointer over the reply (the element the bar
+// Start a new session where the session can branch, ⋯ More message actions (Quote, Hand to Main chat on an Agent's reply,
+// Forward, Use as context), then when the reply was written ("5 minutes ago", the exact time as its tooltip). The pointer over the reply (the element the bar
 // is in: MessageActions') or keyboard focus in the bar shows it; it stays REPLY_BAR_LINGER_MS after the pointer leaves,
 // then fades (at once with reduced motion), and an open ⋯ menu keeps it. Narration inside a work summary and a reply
 // still streaming have no bar: their right-click / long-press menu (MessageActions) has every action, and touch screens
@@ -15,9 +15,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { copyQuietly } from "../../lib/clipboard";
+import { mainConversation } from "../../lib/conversation-role";
 import { withAddress } from "../../lib/leaving-page";
 import { clock } from "../../lib/format";
 import { exactTime, relativeTime } from "../../lib/relative-time";
+import { getState } from "../../lib/store";
 import { workDuration } from "../../lib/work-groups";
 import { Button, copyText, cx, Dialog, Menu, toast, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -97,6 +99,28 @@ export function deleteActions(onDelete: (() => void) | undefined): Action[] {
   return onDelete ? [{ key: "delete", label: t("chat-outboxbubbles.delete"), icon: "trash", danger: true, onSelect: onDelete }] : [];
 }
 
+/** "Hand to Main chat…" on a reply Forward can take, in a chat that is not Main while there is a Main: a few words for Main
+ *  go with it, and the page stays (QuickDelegatePopover, a chunk of its own, opened beside `at`). */
+export function handOverActions(chat: ChatActions | null, itemId: string | undefined, text: string, ts: string | undefined, at: () => { left: number; right: number; top: number; bottom: number }): Action[] {
+  if (!chat?.forward || chat.assistant || !itemId || !mainConversation(getState().assistant)?.mid) return [];
+  return [{
+    key: "hand-to-main", label: t("palette.hand_to_main"), icon: "main",
+    onSelect: () => {
+      const beside = at();
+      return import("./QuickDelegatePopover").then(
+        (m) => m.openQuickDelegate({ chatKey: chat.draftKey, chatTitle: chat.title, itemId, text, ts }, beside),
+        (e: unknown) => toast(e instanceof Error ? e.message : String(e), "error"), // the chunk would not load
+      );
+    },
+  }];
+}
+
+/** `list` with `rows` right above Forward, or at its end where there is none. */
+function aboveForward<T extends { key: string }>(list: T[], rows: T[]): T[] {
+  const found = list.findIndex((a) => a.key === "forward"), at = found < 0 ? list.length : found;
+  return [...list.slice(0, at), ...rows, ...list.slice(at)];
+}
+
 type Rewind = NonNullable<ChatActions["rewind"]>;
 
 /** "Rewind to here" (#2436) on a message of yours: "Conversation only" / "Code and conversation", the second asking again (it puts files back too). Off
@@ -132,7 +156,7 @@ function useWhileOpen(live: Rewind["block"] | undefined, open: boolean, closed: 
 }
 
 /** What a held reply offers first, in this order; the rest is behind one row. */
-const HELD = ["copy", "quote", "select"];
+const HELD = ["copy", "quote", "select", "hand-to-main"];
 
 /** Menu-only actions and their live disabled reasons load with the existing reply controls, not the transcript. */
 export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, rewindText, messageId, isUser, onDelete, more, onSelectText, pick, facts }: {
@@ -156,10 +180,12 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   const used = useUsageWords(facts?.usage, chat?.assistant);
   const rewind = isUser ? chat?.rewind : undefined;
   const block = useWhileOpen(rewind?.block, true, "");
-  const primary = more ? actions.filter((a) => a.key === "forward" || a.key === "context") : [...actions];
-  if (!more && isNoHover()) primary.splice(1, 0, {
+  const own = more ? actions.filter((a) => a.key === "forward" || a.key === "context") : [...actions];
+  if (!more && isNoHover()) own.splice(1, 0, {
     key: "select", label: t("chat-messageactions.select_text"), icon: "read", onSelect: onSelectText,
   });
+  const primary = aboveForward(own, handOverActions(chat, isUser ? undefined : itemId, text, pick?.ts,
+    () => (anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y })));
   const extras = [
     ...moreActions(forkReplyID(itemId, isUser), chat?.fork, chat?.assistant),
     ...rewindActions(messageId, rewindText, rewind && { block, code: rewind.code, run: rewind.run }),
@@ -187,7 +213,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
       onClose={onClose}
       items={items}
       side={more ? "top" : undefined}
-      width={items.some((i) => i.hint || i.key === "fork") ? 200 : 168}
+      width={items.some((i) => i.hint || i.key === "fork" || i.key === "hand-to-main") ? 200 : 168}
     />
   );
 }
@@ -206,13 +232,14 @@ const REVEAL = "transition-[opacity,translate,transform] duration-200 ease-(--ea
 export function ReplyBar({ text, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona }: { text: string; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select")];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const more = aboveForward(actions.filter((a) => a.key !== "copy" && a.key !== "select"),
+    handOverActions(chat, itemId, text, ts, () => menu!.getBoundingClientRect()));
   const [card, setCard] = useState(false);
   const [tooltip] = useState(() => createTooltipController<string>());
 

@@ -384,7 +384,7 @@ a new screen reuses the one beside it.
   streaming; after the time it says how long the turn worked. The pointer over the reply or keyboard focus shows it, and it lingers
   250 ms. A reply cut short by an error carries a line saying so.
 - On a touch screen the chat's last reply alone has copy and ⋯ under it. Any reply that is held is lit, with its menu right under
-  it: copy, quote, select, then **More…**, and at its foot when it came, how long it worked and what it used.
+  it: copy, quote, select (and on an Agent's reply **Hand to Main chat…**), then **More…**, and at its foot when it came, how long it worked and what it used.
 - A link to an Agent's own words (`ui/ReplyLink.tsx`), which Main gives instead of telling a long reply again, has a line to
   itself: a card of the receipt family (3.2) with the Agent's glyph and ›. It says what Main calls it, else the Agent's title,
   never an address or an id.

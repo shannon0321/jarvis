@@ -3,6 +3,8 @@
 import { t } from "../i18n";
 import { chordParts, SCOPE_LABEL, SHORTCUTS, DIGITS, type Platform } from "./shortcuts";
 import type { Route } from "./router";
+import type { Tab } from "./settings-href";
+import type { AgentState } from "./types";
 import type { PaneState, TermSpace } from "./terminals";
 import type { AgentSurface } from "./agent-kind";
 import type { IconName } from "../ui/icons";
@@ -146,15 +148,30 @@ function textScore(title: string, hay: readonly (string | undefined)[], text: st
   return words.length && words.every((w) => all.includes(w)) ? 40 : 0;
 }
 
-/** A page ⌘K goes to: the sidebar's entries (NavPage), with the other words it answers to. */
+/** A page ⌘K goes to: the sidebar's entries (NavPage) and Settings' own pages, with the other words they answer to. */
 export interface PlaceInput {
   key: string;
   title: string;
   icon: IconName;
-  to: Route;
+  to: Route | string;
   /** More words that find it, space-separated (outbox send queue…). */
   words?: string;
+  /** What it is called, in either language: typed whole, it goes above everything that only holds the words. */
+  names?: readonly string[];
+  /** The page it is part of, said at the row's end. */
+  within?: string;
 }
+
+/** Settings' pages, listed only once something is typed: what each is called and the other words that find it. */
+export const SETTINGS_WORDS: Readonly<Record<Tab, { names: readonly string[]; words: string }>> = {
+  general: { names: ["general", "通用"], words: "appearance language theme 外观 语言 主题" }, // i18n-ignore
+  notifications: { names: ["notifications", "通知"], words: "notification sound 提示音" }, // i18n-ignore
+  models: { names: ["models", "model", "模型"], words: "provider quota 额度" }, // i18n-ignore
+  devices: { names: ["devices", "设备"], words: "phone browser 手机 浏览器" }, // i18n-ignore
+  rules: { names: ["rules", "规矩"], words: "rule 规则" }, // i18n-ignore
+  wiring: { names: ["capabilities", "wiring", "hooks", "能力与流转", "钩子"], words: "mcp tools 能力 流转 工具 记录" }, // i18n-ignore
+  connections: { names: ["external assistants", "connections", "外部助手"], words: "a2a 连接" }, // i18n-ignore
+};
 
 export interface PlaceHit {
   key: string;
@@ -162,13 +179,21 @@ export interface PlaceHit {
   score: number;
 }
 
-/** The pages whose name or words match, in the sidebar's order (all of them with nothing typed). */
+/** A page asked for by its whole name: above a title that only starts with what is typed (100), in a tier of its own. */
+const NAMED = 120;
+
+/** The pages whose name or words match, in the sidebar's order (all of them with nothing typed); one asked for by name first. */
 export function placeHits(places: readonly PlaceInput[], text: string): PlaceHit[] {
+  const asked = text.trim().toLowerCase().replace(/\s+/g, " ");
   return places.flatMap((p) => {
-    const score = textScore(p.title, (p.words ?? "").split(/\s+/), text);
+    const named = p.names && [p.title.toLowerCase(), ...p.names].includes(asked);
+    const score = named ? NAMED : textScore(p.title, [...(p.names ?? []), ...(p.words ?? "").split(/\s+/)], text);
     return score ? [{ key: `p:${p.key}`, place: p, score }] : [];
-  });
+  }).sort((a, b) => Number(b.score === NAMED) - Number(a.score === NAMED));
 }
+
+/** Of Agents that match equally well, the one waiting for the owner goes first, then the one at work. */
+export const urgency = (state: AgentState): number => (state === "needs_you" ? 0 : state === "working" ? 1 : 2);
 
 /** The groups in their order, empty ones dropped, unless a later group has a better kind of match (typing "Settings" puts "Go to"
  *  above a conversation that merely mentions it): by the best score's tier (score / 20), ties in the order given. */

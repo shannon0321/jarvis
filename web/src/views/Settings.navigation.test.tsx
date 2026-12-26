@@ -33,6 +33,7 @@ import { t } from "../i18n";
 import { loadPages } from "../lib/lazy-page";
 import { Settings } from "./Settings";
 import { underEntry } from "../lib/entry";
+import { navigate } from "../lib/router";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -91,6 +92,16 @@ describe("Settings category navigation", () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-purpose="close"]')!.click());
     expect(host.querySelector('[data-page="model-config"]')?.getAttribute("data-open")).toBeNull();
     expect(location.search).not.toContain("purpose");
+  });
+
+  it("follows the app's own navigation while it is open, as ⌘K's rows go to a category", async () => {
+    await mount("/settings");
+    await act(async () => navigate("/settings?tab=notifications"));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector('[data-page="notifications"]')).toBeTruthy();
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_notifications"));
+    await act(async () => navigate({ name: "settings" }));
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_general"));
   });
 
   it("shows the list on a phone and pushes a category over it, and Back is the list again", async () => {

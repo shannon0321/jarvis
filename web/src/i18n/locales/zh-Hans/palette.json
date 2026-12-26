@@ -37,5 +37,8 @@
   "saved_searches": "已保存的搜索",
   "save_search": "保存搜索",
   "saved_searches_failed": "无法加载搜索工具。",
-  "saved_searches_retry": "重试"
+  "saved_searches_retry": "重试",
+  "more_hits": "还有 {count} 条，输入关键词进一步缩小",
+  "hand_to_main": "交给主对话…",
+  "hand_to_main_hint": "告诉主对话怎么做（可留空）"
 }

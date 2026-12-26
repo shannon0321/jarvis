@@ -540,6 +540,18 @@ describe("agents", () => {
       await search("pinned notes");
       expect(titles()).toEqual(["write pinned notes doc"]);
     });
+
+    it("lists more than 40 Agents at work under state:working, and counts what 100 leaves out", async () => {
+      const busy = Array.from({ length: 112 }, (_, n) => agent(`w${n}`, { title: `worker ${n}`, state: "working" }));
+      Object.assign(getStateAgents(), { sessions: { mac: busy } });
+      await search("state:working");
+      expect(titles()).toHaveLength(100);
+      expect(document.body.textContent).toContain(tAgents("palette.more_hits", { count: 12 }));
+      Object.assign(getStateAgents(), { sessions: { mac: busy.slice(0, 50) } });
+      await search("state:working ");
+      expect(titles()).toHaveLength(50);
+      expect(document.body.textContent).not.toContain("进一步缩小");
+    });
   });
 
   const menuRow = (label: string) =>

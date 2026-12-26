@@ -3,7 +3,7 @@
 // external assistants. Everything else is changed by telling the main conversation. Each category but General loads its
 // own code when it is opened.
 import { BASE, stripBase } from "../lib/base";
-import { pushInner } from "../lib/entry";
+import { pushInner, useEntry } from "../lib/entry";
 import { useScrollMemory } from "../lib/scroll-memory";
 import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { lazyPage } from "../lib/lazy-page";
@@ -50,16 +50,13 @@ export function Settings() {
   const [place, setAt] = useState(readSettingsLocation);
   // Back from the list's categories, and from the Rules page a row of General opened, turns the other way.
   const { at, bar } = usePageTurn(phone, { at: place, bar: useContext(PageBar) }, ({ at: { tab: from } }, { at: { tab: to } }) => from === to ? undefined : to && !(from === "rules" && to === "general") ? "on" : "back");
-  // Back from a category opened from the list: the URL went back, the page follows it.
+  // The address changed under the open page (⌘K or a link went to a category, or Back): the page follows it.
+  const entry = useEntry();
   useEffect(() => {
-    const back = () => {
-      if (stripBase(location.pathname) !== "/settings") return;
-      const now = readSettingsLocation();
-      setAt((was) => (was.tab === now.tab && was.sub === now.sub && was.section === now.section ? was : now));
-    };
-    addEventListener("popstate", back);
-    return () => removeEventListener("popstate", back);
-  }, []);
+    if (stripBase(location.pathname) !== "/settings") return;
+    const now = readSettingsLocation();
+    setAt((was) => (was.tab === now.tab && was.sub === now.sub && was.section === now.section ? was : now));
+  }, [entry]);
   const listed = phone && !at.tab;
   const tab: Tab = at.tab ?? "general";
   // one scroller shows the list and every page: each keeps its own spot, and Back to the list lands where it was.

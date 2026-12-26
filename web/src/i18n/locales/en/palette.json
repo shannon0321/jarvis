@@ -37,5 +37,8 @@
   "saved_searches": "Saved searches",
   "save_search": "Save search",
   "saved_searches_failed": "Could not load search tools.",
-  "saved_searches_retry": "Retry"
+  "saved_searches_retry": "Retry",
+  "more_hits": "{count} more. Type to narrow the search.",
+  "hand_to_main": "Hand to Main chat…",
+  "hand_to_main_hint": "What should Main chat do? (optional)"
 }

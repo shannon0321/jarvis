@@ -6,7 +6,9 @@
 // chat's last message alone, when it is a reply, has a copy button and a ⋯ under it. "Quote" puts
 // it as a quote in front of the draft, "Edit" (your own messages) puts it back in the composer to change and send again.
 // "Forward" (#3899) opens Forward to: Persona or any Agent, the message over that chat's box with a note to type
-// (lib/forward.ts); it took the place of "Hand to Persona". "Use as context" attaches it to this chat's next message. Sharing
+// (lib/forward.ts); it took the place of "Hand to Persona". An Agent's reply also has "Hand to Main chat…" (ReplyBar.tsx
+// handOverActions), which sends it to Main with a few words from here. "Use as context" attaches it to this chat's next
+// message. Sharing
 // as a card is the phone's. "Start a new session" (#2137: a new conversation with what was said up to this reply) is there
 // when the session can branch. Beside your own bubbles, Forward and Use as context live in ⋯ to keep the hover bar compact.
 // The right-click / long-press menu ends in Select messages (#9469), after a line: picking starts with the message picked.

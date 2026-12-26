@@ -20,6 +20,7 @@ import { MessageActions } from "./MessageActions";
 import { ReplyBar } from "./ReplyBar";
 import { forgetPrices } from "../../lib/turn-cost";
 import { Answer } from "./Answer";
+import { getState } from "../../lib/store";
 import { SegmentView } from "./SegmentView";
 import { StepView, type WorkProps } from "./WorkGroup";
 
@@ -137,6 +138,26 @@ describe("the reply bar", () => {
     expect(shown()).toBe(true);
     act(() => button("更多消息操作").click());
     expect(shown()).toBe(false);
+  });
+
+  it("offers Hand to Main chat above Forward where there is a Main, and opens it for the reply", async () => {
+    Object.assign(getState(), { assistant: { machine_id: "m", main: "p", conversations: [] } });
+    try {
+      await draw();
+      enter();
+      act(() => button("更多消息操作").click());
+      expect(menuRows()).toEqual(["引用", "交给主对话…", "转发", "作为上下文"]);
+      const hand = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "交给主对话…")!;
+      await act(async () => hand.click());
+      await act(async () => { await vi.dynamicImportSettled(); });
+      const card = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(card.textContent).toContain("All done.");
+      act(() => card.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      Object.assign(getState(), { assistant: null });
+    }
   });
 
   it("copies without a toast and shows ✓ until the pointer comes back", async () => {
@@ -379,6 +400,17 @@ describe("on a touch screen", () => {
     expect(facts()).toBeUndefined();
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(message().dataset.held).toBeUndefined();
+  });
+
+  it("has Hand to Main chat among the first things where there is a Main", async () => {
+    Object.assign(getState(), { assistant: { machine_id: "m", main: "p", conversations: [] } });
+    try {
+      await draw();
+      await hold();
+      expect(menuRows()).toEqual(["复制", "引用", "选择文字", "交给主对话…", "更多…"]);
+    } finally {
+      Object.assign(getState(), { assistant: null });
+    }
   });
 
   it("opens the same menu from the last reply's ⋯", async () => {
