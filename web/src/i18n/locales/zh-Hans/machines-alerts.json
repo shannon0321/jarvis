@@ -150,5 +150,10 @@
   "handoff_confirm_body_other": "把 {source} 上的 {count} 项工作交给 {target}：",
   "handoff_confirm_note": "Persona 会在主对话里处理并告诉你结果；新的 Agent 开始后才停掉 {source} 上原来的。",
   "handoff_confirm": "发给 Persona",
-  "mismatch_resolved": "这台电脑上的 Persona 现在和 hub 是同一次部署了。"
+  "mismatch_resolved": "这台电脑上的 Persona 现在和 hub 是同一次部署了。",
+  "peripheral_locked": "这台 Mac 锁屏了，解锁后助手才能操控它",
+  "peripheral_away": "这台 Mac 现在没有你登录的桌面（退出登录或切到了别的用户），操控不了",
+  "peripheral_why": "解决之前，助手用不了它。",
+  "peripheral_ready": "现在没有什么挡着助手了。",
+  "peripheral_settings": "打开电脑设置"
 }

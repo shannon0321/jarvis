@@ -2,6 +2,7 @@
 // (feature machines_add) adds one from here, and a computer waiting to be confirmed (trust pending) says so on its card.
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { keepChoice, storedValue } from "../lib/compatibility";
+import { screenPath, showsScreen } from "../lib/computer";
 import { uiPrefChanged } from "../lib/ui-prefs";
 import { lazyPage } from "../lib/lazy-page";
 import { computerIcon } from "../lib/computer-icon";
@@ -405,6 +406,15 @@ const MachineCard = memo(function MachineCard({ m, metrics: mm, hub, route, answ
           <span className="whitespace-nowrap" data-agents={m.online && !pending ? known : undefined}>{pending && !m.online ? t("machines.never_connected") : !m.online ? expectedDisconnect ? t("machines.waiting_node") : t("machines.unreachable") : known === "loading" ? t("machines-machinedetail.agents_loading") : known === "failed" ? t("machines-machinedetail.agents_failed") : agents ? working ? t("machines.agents_working", { count: agents, working }) : t("machines.agents", { count: agents }) : t("machines.no_agents")}</span>
           <span className="flex min-w-0 items-center gap-3">
             <span className="truncate font-mono max-sm:hidden" title={versions || undefined}>{versions}</span>
+            {/* the live screen in one press (a new tab, as the computer's page opens it) */}
+            {showsScreen(m) && (
+              <a href={screenPath(m.id)} target="_blank" rel="noopener noreferrer" title={t("machines-machinedetail.screen_hint")} onClick={(e) => e.stopPropagation()} className="touch-hit flex shrink-0 items-center gap-1 whitespace-nowrap text-ink-2 hover:text-ink">
+                {/* the card clips touch-hit's reach under its last line: a finger gets those pixels back above the link */}
+                <span aria-hidden className="absolute inset-x-0 bottom-0 hidden h-9 pointer-coarse:block" />
+                <Icon name="monitor" size={12} />
+                {t("machines-machinedetail.screen")}
+              </a>
+            )}
             <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="touch-hit flex shrink-0 items-center gap-0.5 whitespace-nowrap text-ink-2 hover:text-ink">{t("machines.details")}<Icon name="chevronRight" size={12} /></a>
           </span>
         </div>

@@ -13,6 +13,7 @@ const ALERT_ICON: Record<AlertKind, IconName> = {
   cpu: "gauge",
   load: "activity",
   launcher: "terminal",
+  peripheral: "monitor",
   mismatch: "retry",
 };
 

@@ -7,16 +7,26 @@
 import { t } from "../i18n";
 import { isPending, neverConnected } from "./add-computer";
 import { stripAnsi } from "./ansi";
+import type { MachineBrowser } from "./browser";
+import { missingPermissions, type MachineComputer } from "./computer";
 import { disconnectExpected } from "./machine-deploy";
 import { level, memPercent, percent, type Level } from "./machine-detail";
 import { classifyConnection } from "./node-health";
 import type { Machine, MachineMetrics } from "./types";
 
-export type AlertKind = "offline" | "deploy_failed" | "memory" | "disk" | "cpu" | "load" | "launcher" | "mismatch";
+export type AlertKind = "offline" | "deploy_failed" | "memory" | "disk" | "cpu" | "load" | "launcher" | "peripheral" | "mismatch";
 export type Severity = "critical" | "warning" | "info";
 
 /** Why a computer is offline, in the words the sheet has a checklist for. */
 export type OfflineReason = "auth" | "unreachable" | "timeout" | "version" | "node_service_down" | "link_offline" | "node_outdated" | "never_connected" | "unknown";
+
+/** Why the assistant cannot drive a Mac (its desktop, or its browser), in the chip's words. */
+export type PeripheralReason = "screen_locked" | "permissions" | "browser_setup" | "not_ready";
+
+export interface PeripheralBlock {
+  part: "computer" | "browser";
+  reason: PeripheralReason;
+}
 
 export interface MachineAlert {
   kind: AlertKind;
@@ -29,6 +39,8 @@ export interface MachineAlert {
   count?: number;
   /** mismatch: a redeploy is under way. */
   busy?: boolean;
+  /** peripheral: why. */
+  peripheralReason?: PeripheralReason;
 }
 
 /** A launcher health record (GET /api/v1/launchers/health). */
@@ -66,7 +78,7 @@ export interface AlertInput {
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
-const KIND_RANK: Record<AlertKind, number> = { offline: 0, deploy_failed: 1, memory: 2, disk: 3, cpu: 4, load: 5, launcher: 6, mismatch: 7 };
+const KIND_RANK: Record<AlertKind, number> = { offline: 0, deploy_failed: 1, memory: 2, disk: 3, cpu: 4, load: 5, launcher: 6, peripheral: 7, mismatch: 8 };
 const CODES: OfflineReason[] = ["node_service_down", "link_offline", "never_connected", "node_outdated"];
 
 const finite = (v: number | undefined): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -88,6 +100,26 @@ export function readings(machine: Machine, metrics: MachineMetrics | undefined):
   const disk = positive(latest?.disk_total) && finite(latest?.disk_used) !== undefined ? (100 * latest!.disk_used!) / latest!.disk_total! : undefined;
   const load = cores && finite(latest?.load) !== undefined ? latest!.load! / cores : undefined;
   return { memory: memPercent(finite(latest?.mem_used), memTotal), disk, cpu: finite(latest?.cpu), load, cores };
+}
+
+/** The hub's zero `checked`: its node has not been asked yet, so nothing is known to be wrong. */
+const unasked = (status: { checked?: string }) => status.checked?.startsWith("0001-") === true;
+
+/** Everything that stops the assistant driving a Mac, the chip's first. Not Cua Driver's daemon being idle, which a call
+ *  starts itself (node computer.call), nor permissions that could not be read. */
+export function peripheralBlocks(m: Machine): PeripheralBlock[] {
+  const out: PeripheralBlock[] = [];
+  const computer = (reason: PeripheralReason) => out.push({ part: "computer", reason });
+  const c: MachineComputer | undefined = m.computer;
+  if (c?.enabled && !c.ready && !unasked(c)) {
+    if (c.desktop === "locked") computer("screen_locked");
+    if (missingPermissions(c).length) computer("permissions");
+    // no driver, or no desktop of this user to drive; an LCU has no idle daemon, so whatever else keeps it from ready does
+    if (c.installed === false || c.desktop === "away" || (c.backend === "lcu" && !out.length)) computer("not_ready");
+  }
+  const b: (MachineBrowser & { checked?: string }) | undefined = m.browser;
+  if (b?.enabled && !b.ready && !unasked(b)) out.push({ part: "browser", reason: b.installed && !b.set_up ? "browser_setup" : "not_ready" });
+  return out;
 }
 
 /** Everything wrong with the computer, worst first (critical, warning, info; then offline, a failed deploy, memory,
@@ -112,6 +144,8 @@ export function machineAlerts({ machine: m, metrics, launchers = 0, managerOffli
     push("disk", r.disk, 80, 90);
     push("cpu", r.cpu, 75, 90);
     push("load", r.load, 1, 2);
+    const blocked = peripheralBlocks(m)[0];
+    if (blocked) out.push({ kind: "peripheral", severity: "warning", peripheralReason: blocked.reason });
   }
   if (launchers > 0) out.push({ kind: "launcher", severity: "warning", count: launchers });
   if ((m.node_mismatch || busy) && !m.deploy_error) out.push({ kind: "mismatch", severity: "info", ...(busy ? { busy: true } : {}) });
@@ -130,7 +164,7 @@ export function alertLabel(a: MachineAlert, card = false): string {
 }
 
 /** The alert's name alone ("Memory pressure"). */
-export function alertTitle(a: Pick<MachineAlert, "kind" | "busy">): string {
+export function alertTitle(a: Pick<MachineAlert, "kind" | "busy" | "peripheralReason">): string {
   switch (a.kind) {
     case "offline":
       return t("lib-machine-alerts.offline");
@@ -146,8 +180,26 @@ export function alertTitle(a: Pick<MachineAlert, "kind" | "busy">): string {
       return t("lib-machine-alerts.load");
     case "launcher":
       return t("lib-machine-alerts.launcher");
+    case "peripheral":
+      return peripheralTitle(a.peripheralReason);
     case "mismatch":
       return a.busy ? t("lib-machine-alerts.updating") : t("lib-machine-alerts.mismatch");
+  }
+}
+
+/** A reason's words; without one (the alert has cleared and the sheet's tab stays) what the alert is about. */
+function peripheralTitle(reason: PeripheralReason | undefined): string {
+  switch (reason) {
+    case "screen_locked":
+      return t("lib-machine-alerts.screen_locked");
+    case "permissions":
+      return t("lib-machine-alerts.permissions");
+    case "browser_setup":
+      return t("lib-machine-alerts.browser_setup");
+    case "not_ready":
+      return t("lib-machine-alerts.not_ready");
+    default:
+      return t("lib-machine-alerts.peripheral");
   }
 }
 

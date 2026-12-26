@@ -195,6 +195,65 @@ describe("alert chips on the Machines page", () => {
   });
 });
 
+describe("a Mac the assistant cannot drive", () => {
+  const computer = { enabled: true, installed: true, daemon: true, accessibility: "missing", screen_recording: "granted", desktop: "locked", screen_sharing: true, ready: false };
+  const browser = { enabled: true, installed: true, set_up: true, ready: true, screen_sharing: true };
+  // its driver only idle: the node says not ready, and a call starts it
+  const idle = { ...computer, daemon: false, accessibility: "unknown", screen_recording: "unknown", desktop: "active" };
+  beforeEach(() => {
+    fake.machines = [
+      { id: "studio", name: "Studio Mac", online: true, os: "darwin", computer, browser },
+      { id: "mini", name: "Spare Mini", online: true, os: "darwin", computer: idle },
+      { id: "quiet", name: "Quiet Mac", online: true, os: "darwin", computer: { ...computer, screen_sharing: false }, browser: { ...browser, screen_sharing: false } },
+    ];
+    metricsList = [];
+  });
+  const screen = (name: string) => card(name)!.querySelector<HTMLAnchorElement>('a[href^="/screen/"]');
+
+  it("says so on its card, with the live screen one press away that leaves the card alone", async () => {
+    act(() => root.render(<Machines />));
+    await flush();
+    const chip = card("Studio Mac")!.querySelector("[data-alert=peripheral]")!;
+    expect(chip.getAttribute("data-severity")).toBe("warning");
+    expect(chip.getAttribute("aria-label")).toBe("注意：桌面已锁屏");
+    expect(card("Spare Mini")!.querySelector("[data-alert]")).toBeNull();
+    const link = screen("Studio Mac")!;
+    expect([link.getAttribute("href"), link.target, link.rel, link.textContent]).toEqual(["/screen/studio", "_blank", "noopener noreferrer", "查看屏幕"]);
+    expect(link.classList.contains("touch-hit")).toBe(true);
+    expect(screen("Spare Mini")).not.toBeNull();
+    expect(screen("Quiet Mac")).toBeNull(); // Screen Sharing off: nothing to show
+    link.addEventListener("click", (e) => e.preventDefault()); // jsdom has no new tab
+    await click(link);
+    expect(location.pathname).toBe("/machines");
+  });
+
+  it("opens the sheet on what stops it, with the live screen and the computer's page at that section", async () => {
+    act(() => root.render(<Machines />));
+    await flush();
+    await click(card("Studio Mac")!.querySelector("[data-alert=peripheral]"));
+    expect($("[data-testid=alert-sheet]")?.getAttribute("data-kind")).toBe("peripheral");
+    expect($$("[data-part]").map((p) => p.getAttribute("data-part"))).toEqual(["what", "why", "do"]);
+    expect($$("[data-blocked]").map((p) => p.getAttribute("data-blocked"))).toEqual(["computer"]);
+    const blocked = $("[data-blocked=computer]")!.textContent;
+    expect(blocked).toContain("锁屏了");
+    expect(blocked).toContain("辅助功能");
+    expect($("[data-testid=view-screen]")?.getAttribute("href")).toBe("/screen/studio");
+    await click($("[data-testid=computer-settings]"));
+    expect([location.pathname, location.hash]).toEqual(["/machines/studio", "#computer"]);
+  });
+
+  it("offers the computer's page without a screen to show, at the browser's section for a browser", async () => {
+    fake.machines = [{ id: "quiet", name: "Quiet Mac", online: true, os: "darwin", browser: { enabled: true, installed: true, set_up: false, ready: false } }];
+    act(() => root.render(<Machines />));
+    await flush();
+    await click(card("Quiet Mac")!.querySelector("[data-alert=peripheral]"));
+    expect($("[data-blocked=browser]")?.textContent).toContain("首次设置");
+    expect($("[data-testid=view-screen]")).toBeNull();
+    await click($("[data-testid=computer-settings]"));
+    expect([location.pathname, location.hash]).toEqual(["/machines/quiet", "#browser"]);
+  });
+});
+
 describe("the Capabilities view", () => {
   it("lists every computer with what it can run, reads tools and launchers lazily, and is remembered", async () => {
     fake.machines = fake.machines.map((m) => m.id === "laptop" ? { ...m, engines: [{ id: "herdr", name: "herdr", available: true, version: "0.9.5" }] }

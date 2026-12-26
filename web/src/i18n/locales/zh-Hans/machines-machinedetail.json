@@ -17,6 +17,7 @@
   "unreachable": "hub 连不上这台电脑",
   "last_seen": "最后在线：{when}",
   "no_agents": "没有运行中的 Agent",
+  "more_agents_other": "还有 {count} 个 Agent",
   "agents_offline": "机器离线，连上后显示它的 Agent",
   "agents_loading": "正在读取 Agent…",
   "agents_failed": "没能读到 Agent",

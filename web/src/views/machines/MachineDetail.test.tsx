@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { NO_SCREEN_SHARING } from "../../lib/computer";
 import { resetLinkSwitchAttempts } from "../../lib/link-switch";
-import type { Machine } from "../../lib/types";
+import type { Machine, Session } from "../../lib/types";
 import { MachineDetail } from "./MachineDetail";
 import { isolateBlock } from "../../test-support/shared-suite";
 
@@ -15,11 +15,15 @@ vi.hoisted(() => {
   const kept = new Map<string, string>();
   g.localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
 });
-const fake = vi.hoisted(() => ({ machines: [] as Machine[] }));
+const fake = vi.hoisted(() => ({ machines: [] as Machine[], sessions: [] as Session[] }));
 const { MachineDetail: MachineDetailLaunchers } = await import("./MachineDetail");
 vi.mock("../../lib/store", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/store")>();
   return { ...real, useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select({ ...real.getState(), loaded: true, machines: fake.machines }) };
+});
+vi.mock("../../lib/sessions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/sessions")>();
+  return { ...real, useFullAgentSessions: () => ({ sessions: fake.sessions, loaded: true, error: "" }) };
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -239,5 +243,92 @@ describe("launchers", () => {
       const alias = [...row("cc_glm").querySelectorAll("span")].filter((s) => s.textContent);
       expect(alias.map((s) => [s.textContent, s.className.includes("font-mono")])).toEqual([["cc_glm", true]]);
     });
+  });
+});
+
+// The Agents of a computer fold by space: the first rows, those that ask first and never folded, and one line for the
+// rest; and a link can open the page at Computer control or at Browser.
+describe("a computer with many Agents", () => {
+  isolateBlock();
+
+  let host: HTMLDivElement;
+
+  let root: Root;
+
+  const computer = { enabled: true, installed: true, daemon: true, ready: true };
+  const browser = { enabled: true, installed: true, set_up: true, ready: true };
+
+  const agents = (states: Session["state"][], space = "w1") => states.map((state, i): Session => ({
+    machine_id: "mac", session_id: `${space}-${i}`, title: `${state} ${i}`, cwd: "/code", state, status: state === "needs_you" ? "blocked" : state!, space_id: space, space_name: space, slot_index: i,
+  }));
+
+  const open = async (extra: Partial<Machine> = {}) => {
+    fake.machines = [{ id: "mac", name: "Mac", online: true, os: "darwin", ...extra } as Machine];
+    await act(async () => root.render(<MachineDetail mid="mac" />));
+  };
+
+  const rows = () => [...host.querySelectorAll('a[href^="/s/mac/"]')].map((a) => a.textContent?.match(/[a-z_]+ \d+/)?.[0]);
+  const more = () => [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")];
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "not found" }, { status: 404 }));
+    history.replaceState(null, "", "/machines/mac");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    fake.sessions = [];
+    vi.unstubAllGlobals();
+  });
+
+  it("shows six, those that ask and then those at work first, and the rest behind one line", async () => {
+    fake.sessions = agents(Array.from({ length: 30 }, (_, i) => (i % 10 === 9 ? "needs_you" : i % 5 === 4 ? "working" : "idle")));
+    await open();
+    expect(rows()).toEqual(["needs_you 9", "needs_you 19", "needs_you 29", "working 4", "working 14", "working 24"]);
+    expect(host.textContent).toContain("30");
+    expect(more().map((b) => [b.textContent, b.getAttribute("aria-expanded")])).toEqual([["还有 24 个 Agent", "false"]]);
+    await act(async () => more()[0]!.click());
+    expect(rows()).toHaveLength(30);
+    expect(more().map((b) => [b.textContent, b.getAttribute("aria-expanded")])).toEqual([["收起", "true"]]);
+    await act(async () => more()[0]!.click());
+    expect(rows()).toHaveLength(6);
+  });
+
+  it("never folds one that asks, however many", async () => {
+    fake.sessions = agents([...Array.from({ length: 9 }, () => "needs_you" as const), ...Array.from({ length: 5 }, () => "idle" as const)]);
+    await open();
+    expect(rows()).toHaveLength(9);
+    expect(rows().every((r) => r?.startsWith("needs_you"))).toBe(true);
+    expect(more()[0]!.textContent).toBe("还有 5 个 Agent");
+  });
+
+  it("shows a single one left over, and folds each space by itself", async () => {
+    fake.sessions = [...agents(Array.from({ length: 7 }, () => "idle" as const), "w1"), ...agents(Array.from({ length: 8 }, () => "idle" as const), "w2")];
+    await open();
+    expect(rows()).toHaveLength(13);
+    expect(more().map((b) => b.textContent)).toEqual(["还有 2 个 Agent"]);
+  });
+
+  it("opens at the section the address names", async () => {
+    const seen: string[] = [];
+    const had = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.id); };
+    try {
+      await open({ computer, browser });
+      expect(seen).toEqual([]);
+      expect(host.querySelector("#computer [data-testid=computer-section]")).not.toBeNull();
+      expect(host.querySelector("#browser [data-testid=browser-section]")).not.toBeNull();
+      act(() => root.unmount());
+      root = createRoot(host);
+      history.replaceState(null, "", "/machines/mac#browser");
+      await open({ computer, browser });
+      expect(seen).toEqual(["browser"]);
+    } finally {
+      Element.prototype.scrollIntoView = had;
+    }
   });
 });

@@ -2,7 +2,7 @@
 // explains itself (pending, never connected, its assistant offline); the cards' order (the apps' MachineConcern);
 // and how far apart two builds are.
 import { describe, expect, it } from "vitest";
-import { alertLabel, buildGap, buildTime, concernOf, gapText, machineAlerts, offlineReason, orderMachines, worst, type MachineAlert } from "./machine-alerts";
+import { alertLabel, buildGap, buildTime, concernOf, gapText, machineAlerts, offlineReason, orderMachines, peripheralBlocks, worst, type MachineAlert } from "./machine-alerts";
 import type { Machine, MachineMetrics } from "./types";
 
 const GB = 1024 ** 3;
@@ -72,6 +72,58 @@ describe("machineAlerts", () => {
     expect(alertLabel({ kind: "load", severity: "warning", value: 1.24 })).toBe("负载偏高 · 每核 1.2");
     expect(alertLabel({ kind: "offline", severity: "critical" })).toBe("离线");
     expect(alertLabel({ kind: "offline", severity: "critical" }, true)).toBe("离线 · 排查");
+  });
+});
+
+describe("a Mac the assistant cannot drive", () => {
+  const computer = (over: object) => ({ enabled: true, installed: true, daemon: true, accessibility: "granted", screen_recording: "granted", desktop: "active", screen_sharing: true, ready: false, ...over }) as Machine["computer"];
+  const browser = (over: object) => ({ enabled: true, installed: true, set_up: true, ready: false, screen_sharing: true, ...over }) as Machine["browser"];
+  const locked = computer({ accessibility: "missing", desktop: "locked" });
+
+  it("says one warning for what stops it, the desktop's reason first, and keeps every reason for the sheet", () => {
+    const m = machine({ computer: locked, browser: browser({ ready: true }) });
+    expect(machineAlerts({ machine: m })).toEqual([{ kind: "peripheral", severity: "warning", peripheralReason: "screen_locked" }]);
+    expect(peripheralBlocks(machine({ computer: locked, browser: browser({ set_up: false }) }))).toEqual([
+      { part: "computer", reason: "screen_locked" }, { part: "computer", reason: "permissions" }, { part: "browser", reason: "browser_setup" },
+    ]);
+  });
+
+  it.each([
+    ["a missing permission", { computer: computer({ screen_recording: "missing" }) }, "permissions"],
+    ["no driver", { computer: computer({ installed: false, daemon: false, accessibility: undefined, screen_recording: undefined }) }, "not_ready"],
+    ["no desktop of this user", { computer: computer({ desktop: "away" }) }, "not_ready"],
+    ["an LCU with a part missing", { computer: computer({ backend: "lcu", accessibility: undefined, screen_recording: undefined }) }, "not_ready"],
+    ["ego not set up", { browser: browser({ set_up: false }) }, "browser_setup"],
+    ["ego not installed", { browser: browser({ installed: false, set_up: false }) }, "not_ready"],
+    ["ego-browser failing", { browser: browser({}) }, "not_ready"],
+  ])("reads %s", (_, over, reason) => {
+    expect(machineAlerts({ machine: machine(over) }).map((a) => a.peripheralReason)).toEqual([reason]);
+  });
+
+  // the node says not ready for each of these, but nothing stops a call: computer.call starts an idle daemon
+  it.each([
+    ["is ready", { computer: computer({ ready: true }) }],
+    ["has control turned off", { computer: computer({ enabled: false, desktop: "locked" }) }],
+    ["only has its driver idle", { computer: computer({ daemon: false, accessibility: "unknown", screen_recording: "unknown" }) }],
+    ["could not read the permissions", { computer: computer({ accessibility: "unknown", screen_recording: "unknown" }) }],
+    ["was never asked", { computer: computer({ installed: false, daemon: false, checked: "0001-01-01T00:00:00Z" }), browser: browser({ installed: false, set_up: false, checked: "0001-01-01T00:00:00Z" }) }],
+    ["is not a Mac with either", {}],
+  ])("says nothing for a Mac that %s", (_, over) => {
+    expect(machineAlerts({ machine: machine(over) })).toEqual([]);
+  });
+
+  it("takes a checked time for a Mac that was asked", () => {
+    expect(machineAlerts({ machine: machine({ computer: computer({ desktop: "locked", checked: "2026-12-25T08:00:00Z" }) }) })).toHaveLength(1);
+  });
+
+  it("says nothing for an offline Mac, and follows the launchers and leads the version", () => {
+    expect(kinds(machineAlerts({ machine: machine({ online: false, error: "timed out", computer: locked }) }))).toEqual(["offline:critical"]);
+    expect(kinds(machineAlerts({ machine: machine({ computer: locked, node_mismatch: true }), launchers: 1 }))).toEqual(["launcher:warning", "peripheral:warning", "mismatch:info"]);
+  });
+
+  it("labels each reason, and the alert without one once it has cleared", () => {
+    const label = (peripheralReason: MachineAlert["peripheralReason"]) => alertLabel({ kind: "peripheral", severity: "warning", peripheralReason });
+    expect([label("screen_locked"), label("permissions"), label("browser_setup"), label("not_ready"), label(undefined)]).toEqual(["桌面已锁屏", "桌面控制待授权", "浏览器待设置", "外设未就绪", "操控电脑和浏览器"]);
   });
 });
 

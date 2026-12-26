@@ -161,5 +161,10 @@
   "handoff_confirm_body_other": "Move {count} pieces of work from {source} to {target}:",
   "handoff_confirm_note": "Persona handles it in the main chat and tells you how it went; the Agents on {source} stop only after the new ones have started.",
   "handoff_confirm": "Send to Persona",
-  "mismatch_resolved": "Persona on this computer is now the same deployment as the hub."
+  "mismatch_resolved": "Persona on this computer is now the same deployment as the hub.",
+  "peripheral_locked": "This Mac is locked. The assistant can control it once it's unlocked",
+  "peripheral_away": "Your desktop isn't on this Mac's screen (signed out, or another user's is), so it can't be controlled",
+  "peripheral_why": "Until then, the assistant can't use it.",
+  "peripheral_ready": "Nothing stops the assistant now.",
+  "peripheral_settings": "Open computer settings"
 }

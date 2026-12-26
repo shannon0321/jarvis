@@ -15,6 +15,7 @@ import { DiskSection } from "./AlertDisk";
 import { HandoffStep } from "./AlertHandoff";
 import { LauncherSection } from "./AlertLauncher";
 import { OfflineSection } from "./AlertOffline";
+import { PeripheralSection } from "./AlertPeripheral";
 import { PressureSection } from "./AlertPressure";
 
 export interface AlertSheetProps {
@@ -59,7 +60,7 @@ export function MachineAlertSheet(p: AlertSheetProps) {
             ))}
           </div>
         )}
-        {!handoff && tabs.length <= 1 && <p className="mb-1 text-meta font-medium text-ink">{alertTitle({ kind })}</p>}
+        {!handoff && tabs.length <= 1 && <p className="mb-1 text-meta font-medium text-ink">{alertTitle(tabs[0])}</p>}
         {handoff ? (
           <HandoffStep source={m} agents={p.agents} machines={p.machines} metrics={p.allMetrics} launcherIssues={p.launcherIssues} onBack={() => setHandoff(false)} onDone={p.onClose} />
         ) : kind === "memory" || kind === "cpu" || kind === "load" ? (
@@ -70,6 +71,8 @@ export function MachineAlertSheet(p: AlertSheetProps) {
           <DeploySection machine={m} />
         ) : kind === "offline" ? (
           <OfflineSection machine={m} reason={offlineReason(m)} onReconnect={p.onReconnect} onRedeploy={() => p.onKind("mismatch")} />
+        ) : kind === "peripheral" ? (
+          <PeripheralSection machine={m} />
         ) : (
           <LauncherSection machine={m} records={p.records} onRecords={p.onRecords} />
         )}
