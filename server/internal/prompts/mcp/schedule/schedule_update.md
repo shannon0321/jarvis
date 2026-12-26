@@ -1,6 +1,4 @@
-Change a scheduled follow-up or routine in place, by its id from list_followups: give only what changes, the rest stays as it is. at, every and cron replace its timing together, as in schedule_followup (at alone makes it a one-off); enabled: false pauses it. Making work recurring or changing when it recurs needs the owner's consent. The reply lists each change before → after and the next runs: check them.
-
-Details: .claude/skills/persona-work/references/schedules.md in the working dir.
+Change a scheduled follow-up or routine in place, by its id from list_followups: give only what changes, the rest stays as it is. at, every and cron replace its timing together (at alone makes it a one-off); enabled: false pauses it. Making work recurring or changing when it recurs needs the owner's consent. The reply lists each change before → after and the next runs: check them.
 
 ```json
 {
@@ -12,7 +10,7 @@ Details: .claude/skills/persona-work/references/schedules.md in the working dir.
     "icon": {
       "type": "string",
       "enum": ["sun", "moon", "read", "chat", "todo", "search"],
-      "description": "as in schedule_followup"
+      "description": "list mark"
     },
     "prompt": { "type": "string" },
     "enabled": { "type": "boolean" },
@@ -39,7 +37,7 @@ Details: .claude/skills/persona-work/references/schedules.md in the working dir.
     "fresh_each_run": { "type": "boolean" },
     "agent_target": {
       "type": ["object", "null"],
-      "description": "as in schedule_followup; null runs it in an Assistant conversation again",
+      "description": "reuse_agent: machine+session_id; new_agent: machine+cwd; null runs it in an Assistant conversation again",
       "properties": {
         "mode": { "type": "string", "enum": ["reuse_agent", "new_agent"] },
         "machine": { "type": "string" },

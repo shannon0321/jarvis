@@ -1,7 +1,7 @@
 [
   {
     "name": "report_to_supervisor",
-    "description": "Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.\n\nFor choices or approvals use a native question or kind=\"question\". Never wait on prose alone. Stop for a required answer.\n\ncriteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.\n\nA to-do handoff is answered with done (the result) or blocked (a failed check), with the full head commit id you checked in text or evidence.",
+    "description": "Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.\n\nFor choices or approvals use a native question or kind=\"question\". Never wait on prose alone. Stop for a required answer.\n\ncriteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.\n\nAnswer a hand-off with done (the result) or blocked (a failed check) and the full commit SHA you checked, in text or evidence. Limits: evidence 8, decisions 6, criteria 6, files 5.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -28,7 +28,7 @@
           "items": {
             "type": "string"
           },
-          "description": "links, command output, file paths that show it"
+          "description": "links, outputs, paths that show it"
         },
         "decisions": {
           "type": "array",
@@ -41,7 +41,7 @@
         "criteria": {
           "type": "array",
           "maxItems": 6,
-          "description": "only the done_when entries you are updating; does not accept or close the task",
+          "description": "the done_when entries you update; does not accept or close the task",
           "items": {
             "type": "object",
             "required": [
@@ -52,7 +52,7 @@
               "number": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "one-based position in the task's done_when"
+                "description": "done_when number, from 1"
               },
               "state": {
                 "type": "string",
@@ -337,7 +337,7 @@
   },
   {
     "name": "decision_complete",
-    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only a decision that is executing can be completed. Attach short evidence: what you checked before and after, with a link when there is one.",
+    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only an executing decision can be completed; repeating its outcome does nothing. Attach short evidence: what you checked before and after, with a link when there is one.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -479,7 +479,7 @@
   },
   {
     "name": "a2a_create",
-    "description": "Start a peer Agent. Reuse a warm session via a2a_send to retain cached context. Defaults to your computer, directory, launcher, model and effort. Give cwd for another computer. Find tiers with a2a_sessions (presets: true). Returns the peer's address and launcher.",
+    "description": "Start a peer Agent; reuse a warm one with a2a_send. Defaults: your computer, directory, launcher, model, effort (another computer needs cwd). Prefer a tier (a2a_sessions presets: true); unless you are Main, a launcher must be the Agents' or an active tier's. Returns its address.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -489,35 +489,41 @@
       "properties": {
         "prompt": {
           "type": "string",
-          "maxLength": 12000
+          "maxLength": 12000,
+          "description": "The whole assignment."
         },
         "title": {
           "type": "string",
-          "maxLength": 60
+          "maxLength": 60,
+          "description": "One line."
         },
         "machine_id": {
-          "type": "string"
+          "type": "string",
+          "description": "Default yours."
         },
         "cwd": {
-          "type": "string"
+          "type": "string",
+          "description": "Absolute path there."
         },
         "create_dir": {
           "type": "boolean",
-          "description": "Create cwd if missing (single-level only when parent exists; excludes worktrees and reserved paths). Default false."
+          "description": "Create cwd's last folder if missing."
         },
         "repo": {
           "type": "string",
-          "description": "The repository it works on, when cwd is not one."
+          "description": "Its repository, when cwd is not one."
         },
         "launcher": {
-          "type": "string"
+          "type": "string",
+          "description": "Default yours or the tier's."
         },
         "tier": {
-          "type": "string"
+          "type": "string",
+          "description": "A listed preset."
         },
         "model": {
           "type": "string",
-          "description": "An id exactly as a tier or the launcher names it, with any vendor/ prefix and [1m] (1M context) suffix: a catalog-only launcher refuses other spellings. Omit for its default."
+          "description": "Exact listed id, with any vendor/ or [1m]; omit for default."
         },
         "effort": {
           "type": "string",
@@ -525,22 +531,24 @@
         },
         "scope": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 1000,
+          "description": "Its assigned scope."
         },
         "deliverable": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 1000,
+          "description": "What it must hand back."
         },
         "max_turns": {
           "type": "integer",
           "minimum": 1,
-          "description": "Managed inputs, including the opening prompt."
+          "description": "Inputs, the opening one included."
         },
         "fanout_limit": {
           "type": "integer",
           "minimum": 5,
           "maximum": 16,
-          "description": "Raise the default of four active children per task for this launch."
+          "description": "Raise the cap of 4 active children."
         }
       }
     },
@@ -549,7 +557,7 @@
   },
   {
     "name": "a2a_send",
-    "description": "Message a peer Agent; replies arrive as new messages. State what you need and when to answer. Delivery: accepted = queued, visible = in the conversation, held = approval required, expired = approval timed out, unconfirmed = no per-message evidence; check it and the target before retrying. The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
+    "description": "Send a peer Agent a text message; replies arrive as new messages. Say what you need and by when. delivery: delivered (in its conversation), delivering (handed over, or resuming it), waiting (Persona retries and tells you if it gives up) or failed (note says why); a Claude Desktop session answers accepted (queued), visible (in the conversation), held (needs approval), expired or unconfirmed (check before retrying). The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -564,7 +572,8 @@
         },
         "text": {
           "type": "string",
-          "maxLength": 12000
+          "maxLength": 12000,
+          "description": "The message."
         },
         "machine_id": {
           "type": "string",

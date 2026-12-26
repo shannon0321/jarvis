@@ -1,6 +1,6 @@
 {
   "name": "decision_complete",
-  "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only a decision that is executing can be completed. Attach short evidence: what you checked before and after, with a link when there is one.",
+  "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only an executing decision can be completed; repeating its outcome does nothing. Attach short evidence: what you checked before and after, with a link when there is one.",
   "input_schema": {
     "type": "object",
     "properties": {

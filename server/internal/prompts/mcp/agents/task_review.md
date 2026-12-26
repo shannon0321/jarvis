@@ -1,4 +1,4 @@
-Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors submit proof, only Main accepts or closes. See .claude/skills/persona-work/references/task-review.md.
+One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.
 
 ```json
 {
@@ -7,11 +7,12 @@ Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors sub
   "additionalProperties": false,
   "properties": {
     "todo_id": {
-      "type": "string"
+      "type": "string",
+      "description": "todo_…"
     },
     "accept": {
       "type": "object",
-      "additionalProperties": false,
+      "description": "evidence: proof (output, SHA) per criterion; also_done: extras; {} confirms a supervisor's accept.",
       "properties": {
         "evidence": {
           "type": "array",
@@ -19,8 +20,7 @@ Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors sub
           "items": {
             "type": "object",
             "required": ["criterion", "proof"],
-            "additionalProperties": false,
-            "properties": {
+                  "properties": {
               "criterion": {"type": "integer", "minimum": 1},
               "proof": {"type": "string"}
             }
@@ -32,7 +32,7 @@ Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors sub
     "rework": {
       "type": "object",
       "required": ["gaps"],
-      "additionalProperties": false,
+      "description": "gaps for the Agent; member if several.",
       "properties": {
         "gaps": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string"}},
         "member": {"type": "string"}
@@ -41,41 +41,39 @@ Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors sub
     "wait": {
       "type": "object",
       "required": ["in"],
-      "additionalProperties": false,
+      "description": "in: next check (30m, 3d); summary for the owner; label, actor, link: outside blocker; after: todo_ IDs. Refused on an open question, except Main's after.",
       "properties": {
         "in": {"type": "string"},
         "summary": {"type": "string"},
         "label": {"type": "string"},
         "actor": {"type": "string"},
         "link": {"type": "string"},
-        "watch": {"type": "string"},
         "after": {"type": "array", "items": {"type": "string"}}
       }
     },
     "close": {
       "type": "object",
       "required": ["outcome", "why"],
-      "additionalProperties": false,
+      "description": "Main only; why: a sentence, owner's language.",
       "properties": {
         "outcome": {"type": "string", "enum": ["cannot", "unwanted"]},
-        "why": {"type": "string", "description": "in the owner's language: one sentence"}
+        "why": {"type": "string"}
       }
     },
     "verification": {
       "type": "array",
       "maxItems": 6,
+      "description": "Probes (alone or with accept): criterion or criterion_id, subject_fingerprint (e.g. SHA), result.",
       "items": {
         "type": "object",
         "required": ["subject_fingerprint"],
-        "additionalProperties": false,
-        "properties": {
-          "criterion": {"type": "integer", "minimum": 1, "description": "As in accept.evidence."},
-          "criterion_id": {"type": "string", "description": "Exact criterion text instead."},
+          "properties": {
+          "criterion": {"type": "integer", "minimum": 1},
+          "criterion_id": {"type": "string"},
           "subject_fingerprint": {"type": "string"},
           "policy": {"type": "string", "enum": ["cacheable", "fresh_required"]},
           "result": {"type": "string", "enum": ["pass", "fail"]},
-          "verified_at": {"type": "string", "description": "Omit: the hub's time."},
-          "ttl": {"type": "integer", "description": "seconds; default 3600, at most 604800"},
+          "ttl": {"type": "integer", "description": "Seconds, default 3600."},
           "proof": {"type": "string"}
         }
       }

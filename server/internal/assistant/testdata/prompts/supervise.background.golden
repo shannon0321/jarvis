@@ -1,10 +1,10 @@
-<persona-envelope>{"v":1,"id":"env_973cb90a8a021103e79c6fb65093c685","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["t1","t2"],"args":{"count":"2"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_46e70be44df726c1058938e80099d16a","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["t1","t2"],"args":{"count":"2"}}</persona-envelope>
 📋 Supervision: 2 of the tasks you handed out need you
 (This is a supervision message from Persona, not a message from the user.)
 <persona-supervision level="triage" />
 
 1. Task “Fix the login crash” (t1, signal=worker_stopped): the worker ended its turn; on box session_id=a1b2c3d4
-   What the Agent said last (a part, agent_read session_id=a1b2c3d4 mode=final_reply full=true has all of it):
+   What the Agent said last (a part, agent_read session_id=a1b2c3d4 brief=true full=true has all of it):
    Finished. PR #12 is merged.
 
 2. Task “Add tests” (t2, signal=worker_input): the worker needs input; on box session_id=b2c3d4e5

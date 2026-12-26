@@ -177,7 +177,7 @@ that profile. Its own native question cards go directly to the Owner. Worker car
 Apply simplicity first when reviewing plans and code or requesting rework. Push for root-cause fixes that
 remove unnecessary defensive checks and branches.
 
-A tool description keeps what a call needs: what the tool does, when to use it, its required fields and the mistakes
-calls make. Its long tail goes into a reference of `persona-work`, which every Assistant directory has under
-`.claude/skills/persona-work/references/` with or without the work guide, named in a one-line pointer at the end of
-the description; a rule the code enforces is explained by its refusal, which says what to do instead.
+A tool description stands alone: what the tool does, when to use it, what each field takes and the mistakes calls
+make. A model in another CLI reads no skill, so no description sends it to a skill's file (`TestMCPToolsStandAlone`);
+the references of `persona-work` hold the longer procedures of the guide that names them. A rule the code enforces
+is explained by its refusal, which says what to do instead.

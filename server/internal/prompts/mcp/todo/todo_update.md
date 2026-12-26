@@ -1,6 +1,4 @@
-Edit to-do metadata, supervisor, criteria or hub checks. Criteria and checks require why.
-
-Use state alone: done for unsupervised items, open to reopen or deleted when asked. Close concerns with done and report. Use task_review for supervised work.
+Edit a to-do. state goes with id alone: done (unsupervised only), open (reopen) or deleted (when asked); supervised work goes through task_review. A concern closes with state done plus report. done_when and checks need why.
 
 ```json
 {
@@ -11,57 +9,57 @@ Use state alone: done for unsupervised items, open to reopen or deleted when ask
   "properties": {
     "id": {
       "type": "string",
-      "description": "To-do id from todo_list."
+      "description": "To-do id."
     },
     "title": {
       "type": "string",
-      "description": "the new title"
+      "description": "New title."
     },
     "notes": {
       "type": "string",
-      "description": "Replacement notes; retain anything still needed. \"\" clears."
+      "description": "Replaces the notes; keep what matters. \"\" clears."
     },
     "remind": {
       "type": "string",
-      "description": "Future reminder (user time zone/RFC3339 or 30m/2h/1d); a new time notifies again. \"\" clears."
+      "description": "Future time: owner's local, RFC3339 or 30m/2h/1d. \"\" clears."
     },
     "project": {
       "type": "string",
-      "description": "Reuse the existing work-area label if clear. \"\" clears."
+      "description": "Work-area label; reuse one. \"\" clears."
     },
     "supervisor": {
       "type": "string",
       "enum": ["agent", "main", "parent"],
-      "description": "Main only, any time: who supervises it and its subtasks. agent: a Supervisor Agent. main: you. parent: as its parent. Workers go on."
+      "description": "Main only: agent (Supervisor Agent), main (you) or parent (as its parent)."
     },
     "related_to": {
       "type": "array",
       "items": {"type": "string"},
       "maxItems": 32,
-      "description": "Main conversation only: replace its direct relations with these todo_ IDs; [] removes them, omit keeps them."
+      "description": "Main only: replaces related todo_ IDs; [] removes."
     },
     "part_of": {
       "type": "string",
-      "description": "Parent task ID; at most goal → group → task. Preserves after. \"\" detaches."
+      "description": "Parent ID (goal → group → task). \"\" detaches."
     },
     "after": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Replace prerequisites with todo_ IDs. [] clears."
+      "description": "Replaces prerequisite todo_ IDs; [] clears."
     },
     "done_when": {
       "type": "array",
       "minItems": 1,
       "maxItems": 6,
       "items": { "type": "string" },
-      "description": "Full list of 1–6 checkable results."
+      "description": "The whole list, ≤300 characters each."
     },
     "effects": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "task_plan effects new criteria add; [] for none."
+      "description": "With done_when: irreversible actions new criteria add; [] none."
     },
     "checks": {
       "type": "array",
@@ -75,11 +73,11 @@ Use state alone: done for unsupervised items, open to reopen or deleted when ask
           "arg": { "type": "string" }
         }
       },
-      "description": "Replace the checks of these criterion numbers (of the resulting list); http takes a URL, optional status/body match."
+      "description": "Hub HTTP checks by criterion number; arg: URL, optional status/body."
     },
     "why": {
       "type": "string",
-      "description": "One sentence in the owner's language; required with done_when or checks."
+      "description": "One sentence, owner's language."
     },
     "state": {
       "type": "string",
@@ -88,11 +86,11 @@ Use state alone: done for unsupervised items, open to reopen or deleted when ask
         "open",
         "deleted"
       ],
-      "description": "With id only, plus report to close a concern."
+      "description": "With id only."
     },
     "report": {
       "type": "string",
-      "description": "a concern's outcome as you told the user (state done)"
+      "description": "A concern's outcome as you told the owner."
     }
   }
 }

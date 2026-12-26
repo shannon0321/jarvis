@@ -37,8 +37,9 @@ func (q Query) windowed() bool { return q.Offset != nil || q.MaxChars != 0 }
 
 func (q Query) effective() Query {
 	q.Full = q.Full || q.windowed()
-	// Echoing a reply_version asks what changed about that reply: it reads the reply alone, unless another view is named.
-	if !q.Full && (q.Brief || q.ReplyVersion != "" && q.Since == nil && q.Mode == "") {
+	// brief reads the last reply alone, whole with full. Echoing a reply_version asks what changed about that reply: it
+	// reads the reply alone too, unless another view is named.
+	if q.Brief && (!q.Full || q.Mode == "") || !q.Full && q.ReplyVersion != "" && q.Since == nil && q.Mode == "" {
 		q.Mode = textfmt.ModeFinalReply
 	}
 	return q

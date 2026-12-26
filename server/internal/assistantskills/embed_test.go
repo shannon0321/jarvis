@@ -373,9 +373,9 @@ func TestWorkGuideRoutesToNativeReferences(t *testing.T) {
 	}
 }
 
-// The core tools' descriptions point every Assistant conversation at the guide's references under .claude/skills, so
-// they are there with the guide off too: alone, without SKILL.md, so no runtime lists a skill, List leaves it out and
-// the guide does not count as installed. Switching the guide swaps the two forms; Codex's skills get only the guide.
+// The guide's references under .claude/skills are there with the guide off too, for a hub whose core tool
+// descriptions still name them: alone, without SKILL.md, so no runtime lists a skill, List leaves it out and the guide
+// does not count as installed. Switching the guide swaps the two forms; Codex's skills get only the guide.
 func TestWorkGuideReferencesStayWithoutTheGuide(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	cwd, user := t.TempDir(), t.TempDir()

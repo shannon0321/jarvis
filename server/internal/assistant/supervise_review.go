@@ -390,7 +390,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	if running { // no review records it
 		s.supervise.runs.NoteLook(reviewerRef.Session, t.ID, todorecord.Look{Says: park.Reason, Until: park.Until})
-		return fmt.Sprintf("Task %s (%q) keeps running (an Agent still works on it; a wait naming its outside with label, actor, link or watch parks it); next check at %s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout)), nil
+		return fmt.Sprintf("Task %s (%q) keeps running (an Agent still works on it; a wait naming its outside with label, actor or link parks it); next check at %s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout)), nil
 	}
 	if a.Verdict == reviewRework { // after the judge's done, a wrong "done" in the work stats (agents_work_wrong_done.go)
 		s.workEvent("", "", reviewReworkEvent, map[string]any{"todo": t.ID, "judged_done": judgedDone})

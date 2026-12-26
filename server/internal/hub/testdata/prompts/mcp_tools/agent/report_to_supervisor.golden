@@ -1,6 +1,6 @@
 {
   "name": "report_to_supervisor",
-  "description": "Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.\n\nFor choices or approvals use a native question or kind=\"question\". Never wait on prose alone. Stop for a required answer.\n\ncriteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.\n\nA to-do handoff is answered with done (the result) or blocked (a failed check), with the full head commit id you checked in text or evidence.",
+  "description": "Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.\n\nFor choices or approvals use a native question or kind=\"question\". Never wait on prose alone. Stop for a required answer.\n\ncriteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.\n\nAnswer a hand-off with done (the result) or blocked (a failed check) and the full commit SHA you checked, in text or evidence. Limits: evidence 8, decisions 6, criteria 6, files 5.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -27,7 +27,7 @@
         "items": {
           "type": "string"
         },
-        "description": "links, command output, file paths that show it"
+        "description": "links, outputs, paths that show it"
       },
       "decisions": {
         "type": "array",
@@ -40,7 +40,7 @@
       "criteria": {
         "type": "array",
         "maxItems": 6,
-        "description": "only the done_when entries you are updating; does not accept or close the task",
+        "description": "the done_when entries you update; does not accept or close the task",
         "items": {
           "type": "object",
           "required": [
@@ -51,7 +51,7 @@
             "number": {
               "type": "integer",
               "minimum": 1,
-              "description": "one-based position in the task's done_when"
+              "description": "done_when number, from 1"
             },
             "state": {
               "type": "string",

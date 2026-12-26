@@ -10,5 +10,5 @@
    Needs verification:{{range .Lines}}{{if .Missing}} #{{.Number}}{{end}}{{end}}{{end}}{{end}}{{if .ShowCriteria}}
    {{if eq .Role "leader"}}Review criteria{{else}}Acceptance criteria{{end}}:{{range .Criteria}}
    {{.N}}. [{{.State}}] {{.Text}}{{with .Evidence}} — {{.}}{{end}}{{with .By}} (by {{.}}){{end}}{{end}}{{if .NoCriteria}} {{if eq .Role "leader"}}not written down: judge by what the task asked for{{else}}not recorded{{end}}{{end}}{{end}}{{range $w := .Words}}{{if .Text}}
-   {{if eq $.Role "leader"}}Its last reply{{else}}What the Agent said last{{end}}{{if .Whole}} (whole{{if .Link}}, {{.Link}}{{else if gt (len $.Words) 1}}{{with .Session}}, session {{.}}{{end}}{{end}}){{else}}{{with .Session}} (a part{{with $w.Link}}, {{.}}{{end}}, agent_read{{if eq $.Role "leader"}} todo_id={{$.ID}}{{end}} session_id={{.}} mode=final_reply full=true has all of it){{end}}{{end}}:
+   {{if eq $.Role "leader"}}Its last reply{{else}}What the Agent said last{{end}}{{if .Whole}} (whole{{if .Link}}, {{.Link}}{{else if gt (len $.Words) 1}}{{with .Session}}, session {{.}}{{end}}{{end}}){{else}}{{with .Session}} (a part{{with $w.Link}}, {{.}}{{end}}, agent_read{{if eq $.Role "leader"}} todo_id={{$.ID}}{{end}} session_id={{.}} brief=true full=true has all of it){{end}}{{end}}:
 {{chomp (indent "   " .Text)}}{{end}}{{end}}{{end}}

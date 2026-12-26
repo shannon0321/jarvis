@@ -1,4 +1,4 @@
-Dispatch tasks in the owner's language. See .claude/skills/persona-work/references/task-plan.md.
+Dispatch tasks in the owner's language. Follow-ups on the same computer and directory go to that Agent (agent_send). A receipt means queued, not started: check the to-do.
 
 ```json
 {
@@ -6,8 +6,8 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "Open parent todo_ ID even for one task, or a title for several. Follow-up: related task ID."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse this topic under an open root part_of."},
+    "part_of": {"type": "string", "description": "Open parent todo_ ID (even for one task), or a title for several; follow-up: the earlier task."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under an open root part_of."},
     "tasks": {
       "type": "array",
       "minItems": 1,
@@ -19,21 +19,21 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
-          "prompt": {"type": "string", "pattern": "\\S", "description": "Assignment."},
+          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, needed facts."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
-          "repo": {"type": "string"},
+          "repo": {"type": "string", "description": "Repo, for the owner's rules."},
           "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
           "create_dir": {"type": "boolean", "description": "Create cwd (1 level)."},
           "supervisor": {
             "type": "boolean",
-            "description": "Use a Supervisor Agent."
+            "description": "Supervisor Agent for big requests."
           },
           "done_when": {
             "type": "array",
             "minItems": 1,
             "maxItems": 6,
             "items": {"type": "string"},
-            "description": "Checkable results; details in prompt."
+            "description": "Checkable results (delivery too), ≤300 characters each; ongoing role: \"until the owner closes it\"."
           },
           "tier": {"type": "string", "description": "machines_list preset."},
           "model": {
@@ -43,7 +43,7 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
           "effort": {"type": "string", "description": "Owner override."},
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Reusable todo_ ID."
+            "description": "To-do with no live Agent."
           },
           "related_to": {
             "type": "array",
@@ -60,12 +60,12 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "description": "Wait for todo_ IDs or #1–#8 to succeed."
           },
-          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify: test and report; effects need standing approval. effect: after accepted verification."},
-          "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions it may take."},
+          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify only checks; effect (merge, deploy) is a later task after it."},
+          "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions the owner asked for."},
           "resources": {
             "type": "array",
             "maxItems": 8,
-            "description": "≤8 leases: unique nonblank keys, ≤512 UTF-8 bytes; shared/exclusive.",
+            "description": "Leases, e.g. repo:main.",
             "items": {
               "type": "object",
               "required": ["key", "mode"],
@@ -77,7 +77,7 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
             }
           },
           "on_done": {
-            "type": "string", "enum": ["wake"]
+            "type": "string", "enum": ["wake"], "description": "wake you when it ends."
           },
           "attachments": {
             "type": "array",

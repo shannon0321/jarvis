@@ -124,6 +124,19 @@ func TestReadVerdictTakesVerificationByCriterionNumber(t *testing.T) {
 	}
 }
 
+// task_review offers neither wait.watch nor a probe's verified_at: an older caller that sends one is still read.
+func TestReadVerdictStillReadsFieldsNoLongerOffered(t *testing.T) {
+	t.Parallel()
+	v, err := ReadVerdict(json.RawMessage(`{"todo_id":"t","wait":{"in":"1h","watch":"watch_1"}}`))
+	if err != nil || v.Wait == nil || v.Wait.Watch != "watch_1" {
+		t.Fatalf("wait.watch: %+v, %v", v.Wait, err)
+	}
+	v, err = ReadVerdict(json.RawMessage(`{"todo_id":"t","verification":[{"criterion":1,"subject_fingerprint":"sha:1","verified_at":"2026-01-02T03:04:05Z"}]}`))
+	if err != nil || len(v.Verification) != 1 || v.Verification[0].VerifiedAt.IsZero() {
+		t.Fatalf("verified_at: %+v, %v", v.Verification, err)
+	}
+}
+
 // A wait's gate is the Agent's own words, each on one line; naming a label, who holds it, a link or a watch puts the
 // wait outside the task's Agents, a summary alone is what a check looks for, and an older caller's on or source still
 // counts as outside (its source is the gate's link).

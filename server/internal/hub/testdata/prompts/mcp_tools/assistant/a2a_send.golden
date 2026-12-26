@@ -1,6 +1,6 @@
 {
   "name": "a2a_send",
-  "description": "Message a peer Agent; replies arrive as new messages. State what you need and when to answer. Delivery: accepted = queued, visible = in the conversation, held = approval required, expired = approval timed out, unconfirmed = no per-message evidence; check it and the target before retrying. The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
+  "description": "Send a peer Agent a text message; replies arrive as new messages. Say what you need and by when. delivery: delivered (in its conversation), delivering (handed over, or resuming it), waiting (Persona retries and tells you if it gives up) or failed (note says why); a Claude Desktop session answers accepted (queued), visible (in the conversation), held (needs approval), expired or unconfirmed (check before retrying). The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -15,7 +15,8 @@
       },
       "text": {
         "type": "string",
-        "maxLength": 12000
+        "maxLength": 12000,
+        "description": "The message."
       },
       "machine_id": {
         "type": "string",

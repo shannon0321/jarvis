@@ -1,6 +1,4 @@
-Find coding Agents, active first. Finished unread Agents of closed to-dos count under Idle or Ended (state unread or a search shows them). View-only histories from other programs are hidden unless they work or need you. Check reuse and model before following up. kind "conversations" finds a Persona chat.
-
-Details: .claude/skills/persona-work/references/agents-and-machines.md in the working dir.
+Find coding Agents, active first; a line says reuse= (agent_send, or only the owner's Resume), model=, todo= and a waiting question's interaction id. Finished unread Agents of closed to-dos sit under Idle or Ended. View-only histories from other programs are hidden unless they work or need you. kind "conversations" finds a Persona chat.
 
 ```json
 {
@@ -9,23 +7,23 @@ Details: .claude/skills/persona-work/references/agents-and-machines.md in the wo
     "state": {
       "type": "string",
       "enum": ["active", "needs_you", "working", "unread", "idle", "ended", "done", "muted", "archived", "all"],
-      "description": "Omit with query to search all unarchived Agents; active: current work; ended adds older stops; all adds archives."
+      "description": "Default active; a query alone searches all unarchived; ended adds older stops; all adds archives."
     },
     "machine": {
       "type": "string",
-      "description": "Agent machine ID or name."
+      "description": "Machine ID or name."
     },
     "include_external": {
       "type": "boolean",
-      "description": "Also list view-only histories from other programs (state all and query do too)."
+      "description": "Also view-only histories from other programs (as state all and query do)."
     },
     "include_status": {
       "type": "boolean",
-      "description": "Main Chat only: also list open to-dos and computers."
+      "description": "Main only: add open to-dos and computers."
     },
     "query": {
       "type": "string",
-      "description": "Agents: words in title, project, path, conclusion, last reply or recent history. Conversations: title or last message."
+      "description": "Words in title, project, path, conclusion, last reply or history (conversations: title or last message)."
     },
     "kind": {
       "type": "string",
@@ -34,11 +32,11 @@ Details: .claude/skills/persona-work/references/agents-and-machines.md in the wo
     },
     "include_archived": {
       "type": "boolean",
-      "description": "Conversations: include archives."
+      "description": "kind conversations only: include archives."
     },
     "limit": {
       "type": "integer",
-      "description": "Conversations only; default 30, max 100."
+      "description": "kind conversations only; default 30, max 100."
     }
   }
 }

@@ -1,4 +1,4 @@
-Pass a supervised task's pending cards up to Main with your recommendation. Main answers what it can decide and hands the Owner the rest. The answers return to the original Agents.
+Forward a supervised task's pending Agent cards to Main with your recommendation; answers return to those Agents. Your own question is not a card: use report_to_supervisor.
 
 ```json
 {
@@ -7,15 +7,15 @@ Pass a supervised task's pending cards up to Main with your recommendation. Main
   "properties": {
     "todo_id": {
       "type": "string",
-      "description": "from the supervision message"
+      "description": "The task's todo_ ID."
     },
     "reason": {
       "type": "string",
-      "description": "in a sentence, in the user's language: what they are to decide and why it is theirs"
+      "description": "What to decide and why it is theirs, one line in the owner's language (cut at 120)."
     },
     "recommend": {
       "type": "string",
-      "description": "the option you recommend, in a line (an option's label when there is one)"
+      "description": "Your pick, an option label if any."
     },
     "urgent": {
       "type": "boolean",

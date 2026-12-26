@@ -51,8 +51,8 @@ func TestAReplyInPartNamesTheReadThatHasItAll(t *testing.T) {
 		Last: "构建开始🚀：" + strings.Repeat("编译输出，", 1000) + "根因：端口被占用 exit_code=1", LastWhole: true}
 	first := entry
 	first.Last, first.LastWhole = "The build is done and…", false
-	pointer := map[string]string{"Main": "(a part, agent_read session_id=sess-1 mode=final_reply full=true has all of it):",
-		"a supervisor Agent": "(a part, agent_read todo_id=todo_1 session_id=sess-1 mode=final_reply full=true has all of it):"}
+	pointer := map[string]string{"Main": "(a part, agent_read session_id=sess-1 brief=true full=true has all of it):",
+		"a supervisor Agent": "(a part, agent_read todo_id=todo_1 session_id=sess-1 brief=true full=true has all of it):"}
 	for reader, msg := range told(entry) {
 		if !strings.Contains(msg, pointer[reader]) || !strings.Contains(msg, "构建开始🚀") || !strings.Contains(msg, "exit_code=1") || !strings.Contains(msg, " chars] … ") || !utf8.ValidString(msg) {
 			t.Errorf("%s: an overlong reply:\n%s", reader, msg)
@@ -82,8 +82,8 @@ func TestMainGetsThePlaceOfEveryLastReply(t *testing.T) {
 		want  string
 	}{
 		{stop, "What the Agent said last (whole, " + link + "):\n   Option B."},
-		{long, "What the Agent said last (a part, " + link + ", agent_read session_id=sess-1 mode=final_reply full=true has all of it):"},
-		{first, "What the Agent said last (a part, " + link + ", agent_read session_id=sess-1 mode=final_reply full=true has all of it):"},
+		{long, "What the Agent said last (a part, " + link + ", agent_read session_id=sess-1 brief=true full=true has all of it):"},
+		{first, "What the Agent said last (a part, " + link + ", agent_read session_id=sess-1 brief=true full=true has all of it):"},
 		{said, "Its worker's last reply: " + link},
 		{closeout, "Its worker's last reply: " + link},
 	} {

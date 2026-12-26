@@ -6,10 +6,10 @@ Wake Main with blocked/question on one to-do (progress logs silently without wak
   "required": ["kind", "text"],
   "additionalProperties": false,
   "properties": {
-    "kind": {"type": "string", "enum": ["blocked", "question", "progress"], "description": "blocked/question wakes Main; progress logs silently and does not wake Main"},
-    "todo_id": {"type": "string"},
+    "kind": {"type": "string", "enum": ["blocked", "question", "progress"]},
+    "todo_id": {"type": "string", "description": "The to-do it is about."},
     "text": {"type": "string", "description": "What happened, what Main should decide or do"},
-    "evidence": {"type": "array", "maxItems": 8, "items": {"type": "string"}}
+    "evidence": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Up to 8 proofs."}
   }
 }
 ```

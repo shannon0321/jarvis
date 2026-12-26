@@ -311,3 +311,32 @@ func TestSinceSeqUsesLargerScanWindowAndIncludeToolOutput(t *testing.T) {
 		t.Fatalf("include_tool_output render missing tool result:\n%s", withOut)
 	}
 }
+
+// brief reads the last reply alone, cut as a preview or whole with full, as the older mode "final_reply" still does:
+// agent_read offers only brief.
+func TestBriefReadsTheLastReplyAlone(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 5000) + " END"
+	page := Page{Items: []proto.Item{
+		{Kind: proto.KindText, Role: "user", Seq: 1, Text: "PLEASE BUILD IT"},
+		{Kind: proto.KindText, Role: "assistant", Seq: 2, Text: long},
+	}}
+	render := func(q Query) (asked, whole bool) {
+		out := page.Render(q, "head", "", nil)
+		return strings.Contains(out, "PLEASE BUILD IT"), strings.Contains(out, "END")
+	}
+	for _, c := range []struct {
+		q            Query
+		asked, whole bool
+	}{
+		{Query{Brief: true}, false, false},
+		{Query{Brief: true, Full: true}, false, true},
+		{Query{Mode: "final_reply", Full: true}, false, true},
+		{Query{Brief: true, Full: true, Mode: "default"}, true, true},
+		{Query{Full: true}, true, true},
+	} {
+		if asked, whole := render(c.q); asked != c.asked || whole != c.whole {
+			t.Errorf("%+v: question shown %v, reply whole %v", c.q, asked, whole)
+		}
+	}
+}

@@ -4,7 +4,7 @@ For choices or approvals use a native question or kind="question". Never wait on
 
 criteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.
 
-A to-do handoff is answered with done (the result) or blocked (a failed check), with the full head commit id you checked in text or evidence.
+Answer a hand-off with done (the result) or blocked (a failed check) and the full commit SHA you checked, in text or evidence. Limits: evidence 8, decisions 6, criteria 6, files 5.
 
 ```json
 {
@@ -23,7 +23,7 @@ A to-do handoff is answered with done (the result) or blocked (a failed check), 
       "type": "array",
       "maxItems": 8,
       "items": { "type": "string" },
-      "description": "links, command output, file paths that show it"
+      "description": "links, outputs, paths that show it"
     },
     "decisions": {
       "type": "array",
@@ -34,12 +34,12 @@ A to-do handoff is answered with done (the result) or blocked (a failed check), 
     "criteria": {
       "type": "array",
       "maxItems": 6,
-      "description": "only the done_when entries you are updating; does not accept or close the task",
+      "description": "the done_when entries you update; does not accept or close the task",
       "items": {
         "type": "object",
         "required": ["number", "state"],
         "properties": {
-          "number": { "type": "integer", "minimum": 1, "description": "one-based position in the task's done_when" },
+          "number": { "type": "integer", "minimum": 1, "description": "done_when number, from 1" },
           "state": { "type": "string", "enum": ["pending", "met", "not_met"] },
           "evidence": { "type": "string", "description": "required for met/not_met; command + output, link, or what is missing" }
         }

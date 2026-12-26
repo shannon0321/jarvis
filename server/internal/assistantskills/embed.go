@@ -351,9 +351,9 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 			}
 		}
 	}
-	// The core tools' descriptions point every Assistant conversation, in any runtime, at the guide's references by
-	// their path under .claude/skills. Without the guide the canonical copy is only those references: with no SKILL.md
-	// no runtime lists it as a skill and WorkGuideInstalled stays false, so the instructions keep their full form.
+	// Without the guide the canonical copy is only the guide's references, at their path under .claude/skills, where a
+	// hub whose core tool descriptions still name them sends a model: with no SKILL.md no runtime lists it as a skill
+	// and WorkGuideInstalled stays false, so the instructions keep their full form.
 	refsOnly := guideLink == "" && !selection.WorkGuide && !slices.Contains(pluginNames(PluginDir()), workGuideName)
 	type managedSkill struct {
 		name, digestFile string

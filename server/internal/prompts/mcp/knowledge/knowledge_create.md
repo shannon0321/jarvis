@@ -14,7 +14,7 @@ Create a verified page after checking for an existing one. Use patch for correct
         "type": "string"
       },
       "minItems": 2,
-      "description": "One Chinese and one English-only question at minimum."
+      "description": "One Chinese and one English-only question at minimum, in the page's words."
     },
     "kind": {
       "type": "string",

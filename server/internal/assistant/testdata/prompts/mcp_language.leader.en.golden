@@ -1,7 +1,7 @@
 [
   {
     "name": "task_review",
-    "description": "Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors submit proof, only Main accepts or closes. See .claude/skills/persona-work/references/task-review.md.",
+    "description": "One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -10,11 +10,12 @@
       "additionalProperties": false,
       "properties": {
         "todo_id": {
-          "type": "string"
+          "type": "string",
+          "description": "todo_…"
         },
         "accept": {
           "type": "object",
-          "additionalProperties": false,
+          "description": "evidence: proof (output, SHA) per criterion; also_done: extras; {} confirms a supervisor's accept.",
           "properties": {
             "evidence": {
               "type": "array",
@@ -25,7 +26,6 @@
                   "criterion",
                   "proof"
                 ],
-                "additionalProperties": false,
                 "properties": {
                   "criterion": {
                     "type": "integer",
@@ -51,7 +51,7 @@
           "required": [
             "gaps"
           ],
-          "additionalProperties": false,
+          "description": "gaps for the Agent; member if several.",
           "properties": {
             "gaps": {
               "type": "array",
@@ -71,7 +71,7 @@
           "required": [
             "in"
           ],
-          "additionalProperties": false,
+          "description": "in: next check (30m, 3d); summary for the owner; label, actor, link: outside blocker; after: todo_ IDs. Refused on an open question, except Main's after.",
           "properties": {
             "in": {
               "type": "string"
@@ -88,9 +88,6 @@
             "link": {
               "type": "string"
             },
-            "watch": {
-              "type": "string"
-            },
             "after": {
               "type": "array",
               "items": {
@@ -105,7 +102,7 @@
             "outcome",
             "why"
           ],
-          "additionalProperties": false,
+          "description": "Main only; why: a sentence, owner's language.",
           "properties": {
             "outcome": {
               "type": "string",
@@ -115,29 +112,26 @@
               ]
             },
             "why": {
-              "type": "string",
-              "description": "in the owner's language: one sentence"
+              "type": "string"
             }
           }
         },
         "verification": {
           "type": "array",
           "maxItems": 6,
+          "description": "Probes (alone or with accept): criterion or criterion_id, subject_fingerprint (e.g. SHA), result.",
           "items": {
             "type": "object",
             "required": [
               "subject_fingerprint"
             ],
-            "additionalProperties": false,
             "properties": {
               "criterion": {
                 "type": "integer",
-                "minimum": 1,
-                "description": "As in accept.evidence."
+                "minimum": 1
               },
               "criterion_id": {
-                "type": "string",
-                "description": "Exact criterion text instead."
+                "type": "string"
               },
               "subject_fingerprint": {
                 "type": "string"
@@ -156,13 +150,9 @@
                   "fail"
                 ]
               },
-              "verified_at": {
-                "type": "string",
-                "description": "Omit: the hub's time."
-              },
               "ttl": {
                 "type": "integer",
-                "description": "seconds; default 3600, at most 604800"
+                "description": "Seconds, default 3600."
               },
               "proof": {
                 "type": "string"
@@ -177,7 +167,7 @@
   },
   {
     "name": "agent_read",
-    "description": "Read worker or peer. brief returns final_reply. Echo reply_version or since_seq with history.",
+    "description": "Read a worker or peer. brief: its last reply only (with full, whole). Echo reply_version, or since_seq with history.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -203,13 +193,6 @@
         },
         "full": {
           "type": "boolean"
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "default",
-            "final_reply"
-          ]
         },
         "include_tool_output": {
           "type": "boolean"
@@ -305,7 +288,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer an assigned Agent question. Match option labels exactly, or send text for a question without options. Only Main answers a permission request (1: Allow, Always allow or Deny). Other approvals, plans and terminal dialogs are the Owner's. Use ask_escalate for Owner decisions. Give reason to record your decision.",
+    "description": "Answer a waiting Agent question. Only Main answers a permission request (Allow, Always allow or Deny); other approvals, plans and terminal dialogs are the Owner's: forward them with ask_escalate.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -316,15 +299,15 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "description": "the agent's session id, or at least its first 8 characters"
+          "description": "Agent session id (8+ prefix)."
         },
         "interaction_id": {
           "type": "string",
-          "description": "the waiting interaction's id, from agents_list"
+          "description": "From agents_list or the supervision message."
         },
         "answers": {
           "type": "object",
-          "description": "Key by exact question (wins), 1-based number (1 or #1), or unique header. Value: text for a question without options, an option label, or labels for multi-select.",
+          "description": "Key: question number (\"1\"), header, or exact text (wins). Value: exact option label (a list for multi-select), or free text if it has none.",
           "additionalProperties": {
             "oneOf": [
               {
@@ -341,7 +324,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "optional: in a sentence, why this answer (kept with the task's decision when a supervision message handed you the card)"
+          "description": "Why, in a sentence; kept as the task's decision."
         }
       }
     },
@@ -350,7 +333,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Pass a supervised task's pending cards up to Main with your recommendation. Main answers what it can decide and hands the Owner the rest. The answers return to the original Agents.",
+    "description": "Forward a supervised task's pending Agent cards to Main with your recommendation; answers return to those Agents. Your own question is not a card: use report_to_supervisor.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -360,15 +343,15 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "from the supervision message"
+          "description": "The task's todo_ ID."
         },
         "reason": {
           "type": "string",
-          "description": "in a sentence, in the user's language: what they are to decide and why it is theirs"
+          "description": "What to decide and why it is theirs, one line in the owner's language (cut at 120)."
         },
         "recommend": {
           "type": "string",
-          "description": "the option you recommend, in a line (an option's label when there is one)"
+          "description": "Your pick, an option label if any."
         },
         "urgent": {
           "type": "boolean",
@@ -396,11 +379,11 @@
             "blocked",
             "question",
             "progress"
-          ],
-          "description": "blocked/question wakes Main; progress logs silently and does not wake Main"
+          ]
         },
         "todo_id": {
-          "type": "string"
+          "type": "string",
+          "description": "The to-do it is about."
         },
         "text": {
           "type": "string",
@@ -411,7 +394,8 @@
           "maxItems": 8,
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Up to 8 proofs."
         }
       }
     },
@@ -720,7 +704,7 @@
   },
   {
     "name": "decision_complete",
-    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only a decision that is executing can be completed. Attach short evidence: what you checked before and after, with a link when there is one.",
+    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only an executing decision can be completed; repeating its outcome does nothing. Attach short evidence: what you checked before and after, with a link when there is one.",
     "input_schema": {
       "type": "object",
       "properties": {

@@ -1,4 +1,4 @@
-Answer an assigned Agent question. Match option labels exactly, or send text for a question without options. Only Main answers a permission request (1: Allow, Always allow or Deny). Other approvals, plans and terminal dialogs are the Owner's. Use ask_escalate for Owner decisions. Give reason to record your decision.
+Answer a waiting Agent question. Only Main answers a permission request (Allow, Always allow or Deny); other approvals, plans and terminal dialogs are the Owner's: forward them with ask_escalate.
 
 ```json
 {
@@ -7,15 +7,15 @@ Answer an assigned Agent question. Match option labels exactly, or send text for
   "properties": {
     "session_id": {
       "type": "string",
-      "description": "the agent's session id, or at least its first 8 characters"
+      "description": "Agent session id (8+ prefix)."
     },
     "interaction_id": {
       "type": "string",
-      "description": "the waiting interaction's id, from agents_list"
+      "description": "From agents_list or the supervision message."
     },
     "answers": {
       "type": "object",
-      "description": "Key by exact question (wins), 1-based number (1 or #1), or unique header. Value: text for a question without options, an option label, or labels for multi-select.",
+      "description": "Key: question number (\"1\"), header, or exact text (wins). Value: exact option label (a list for multi-select), or free text if it has none.",
       "additionalProperties": {
         "oneOf": [
           { "type": "string" },
@@ -25,7 +25,7 @@ Answer an assigned Agent question. Match option labels exactly, or send text for
     },
     "reason": {
       "type": "string",
-      "description": "optional: in a sentence, why this answer (kept with the task's decision when a supervision message handed you the card)"
+      "description": "Why, in a sentence; kept as the task's decision."
     }
   }
 }

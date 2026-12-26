@@ -348,7 +348,7 @@ func TestSupervisedTaskNewMainConversationCanReview(t *testing.T) {
 // it cannot (a computer that does not answer, a reply over the room), the message names the read that has it all.
 func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 	const row, end = "- 检查项通过，附日志与截图\n", "下一步：等发布窗口。"
-	named := regexp.MustCompile(`\(a part(?:, /s/box/\w+\?at=reply)?, agent_read session_id=(\S+) mode=final_reply full=true has all of it\):`)
+	named := regexp.MustCompile(`\(a part(?:, /s/box/\w+\?at=reply)?, agent_read session_id=(\S+) brief=true full=true has all of it\):`)
 	for name, c := range map[string]struct {
 		rows      int
 		offline   bool
@@ -440,7 +440,7 @@ func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 			}
 			if read != nil {
 				fail(0)
-				out, err := runJSON(t, s, "conv1", "agent_read", map[string]any{"session_id": read[1], "mode": "final_reply", "full": true})
+				out, err := runJSON(t, s, "conv1", "agent_read", map[string]any{"session_id": read[1], "brief": true, "full": true})
 				if rows := strings.Count(out, strings.TrimSpace(row)); err != nil || rows != c.rows || !strings.Contains(out, end) {
 					t.Errorf("the read the message names has %d of %d rows: %v", rows, c.rows, err)
 				}

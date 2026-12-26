@@ -1,6 +1,6 @@
 {
   "name": "task_plan",
-  "description": "Dispatch tasks in the owner's language. See .claude/skills/persona-work/references/task-plan.md.",
+  "description": "Dispatch tasks in the owner's language. Follow-ups on the same computer and directory go to that Agent (agent_send). A receipt means queued, not started: check the to-do.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -10,13 +10,13 @@
     "properties": {
       "part_of": {
         "type": "string",
-        "description": "Open parent todo_ ID even for one task, or a title for several. Follow-up: related task ID."
+        "description": "Open parent todo_ ID (even for one task), or a title for several; follow-up: the earlier task."
       },
       "group": {
         "type": "string",
         "maxLength": 256,
         "pattern": "\\S",
-        "description": "Create or reuse this topic under an open root part_of."
+        "description": "Topic under an open root part_of."
       },
       "tasks": {
         "type": "array",
@@ -43,7 +43,7 @@
             "prompt": {
               "type": "string",
               "pattern": "\\S",
-              "description": "Assignment."
+              "description": "Goal, limits, needed facts."
             },
             "machine": {
               "type": "string",
@@ -51,7 +51,8 @@
               "description": "machines_list ID."
             },
             "repo": {
-              "type": "string"
+              "type": "string",
+              "description": "Repo, for the owner's rules."
             },
             "cwd": {
               "type": "string",
@@ -63,7 +64,7 @@
             },
             "supervisor": {
               "type": "boolean",
-              "description": "Use a Supervisor Agent."
+              "description": "Supervisor Agent for big requests."
             },
             "done_when": {
               "type": "array",
@@ -72,7 +73,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Checkable results; details in prompt."
+              "description": "Checkable results (delivery too), ≤300 characters each; ongoing role: \"until the owner closes it\"."
             },
             "tier": {
               "type": "string",
@@ -91,7 +92,7 @@
             "todo_id": {
               "type": "string",
               "pattern": "^\\s*(todo_\\S+)?\\s*$",
-              "description": "Reusable todo_ ID."
+              "description": "To-do with no live Agent."
             },
             "related_to": {
               "type": "array",
@@ -121,7 +122,7 @@
                 "verify",
                 "effect"
               ],
-              "description": "verify: test and report; effects need standing approval. effect: after accepted verification."
+              "description": "verify only checks; effect (merge, deploy) is a later task after it."
             },
             "effects": {
               "type": "array",
@@ -137,12 +138,12 @@
                   "spend"
                 ]
               },
-              "description": "Irreversible actions it may take."
+              "description": "Irreversible actions the owner asked for."
             },
             "resources": {
               "type": "array",
               "maxItems": 8,
-              "description": "≤8 leases: unique nonblank keys, ≤512 UTF-8 bytes; shared/exclusive.",
+              "description": "Leases, e.g. repo:main.",
               "items": {
                 "type": "object",
                 "required": [
@@ -171,7 +172,8 @@
               "type": "string",
               "enum": [
                 "wake"
-              ]
+              ],
+              "description": "wake you when it ends."
             },
             "attachments": {
               "type": "array",

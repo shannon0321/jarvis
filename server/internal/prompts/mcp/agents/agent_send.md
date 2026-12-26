@@ -1,6 +1,4 @@
-Send text or assign a task. Check delivery before waiting: accepted is queued, visible is in the conversation; held, expired or unconfirmed need attention. interrupt clears queued input and stops the turn. Only new text follows. Empty text with model or effort updates idle settings. Persona conversations take text only.
-
-Details: .claude/skills/persona-work/references/agent-send.md.
+Send an Agent text; assign work with task. A stopped one resumes if allowed (give task unless it holds your open task). Queued text arrives after its current turn; held, expired or unconfirmed need attention. A conversation takes text only.
 
 ```json
 {
@@ -9,33 +7,35 @@ Details: .claude/skills/persona-work/references/agent-send.md.
   "properties": {
     "session_id": {
       "type": "string",
-      "description": "an Agent's session id or a conversation's id"
+      "description": "Agent session or conversation id."
     },
     "text": {
-      "type": "string"
+      "type": "string",
+      "description": "The message; empty only to interrupt or set model/effort."
     },
     "interrupt": {
       "type": "boolean",
-      "description": "an Agent only: stop its current turn"
+      "description": "Stop its turn, drop queued input."
     },
     "model": {
       "type": "string",
-      "description": "owner-approved"
+      "description": "Owner-approved; alone, updates an idle Agent."
     },
     "effort": {
       "type": "string",
-      "description": "effort"
+      "description": "Owner-approved."
     },
     "attachments": {
       "type": "array",
       "maxItems": 8,
       "items": { "type": "integer" },
-      "description": "owner's files this turn by number from 1"
+      "description": "Owner's files this turn, from 1."
     },
     "handoff": {
       "type": "object",
       "required": ["todo_id", "receiving_todo_id", "head", "check", "until"],
       "additionalProperties": false,
+      "description": "Have it check your stopped to-do todo_id; receiving_todo_id is its own, head a full SHA, check ≤200 chars, until e.g. 36h.",
       "properties": {
         "todo_id": { "type": "string" },
         "receiving_todo_id": { "type": "string" },
@@ -47,32 +47,33 @@ Details: .claude/skills/persona-work/references/agent-send.md.
     "task": {
       "type": ["object", "null"],
       "additionalProperties": false,
+      "description": "Assignment (done_when joins text); omit for a reply.",
       "properties": {
-        "check_in": {"type": "string", "description": "when to check the new assignment, default 20m"},
+        "check_in": {"type": "string", "description": "First check, default 20m."},
         "title": {
           "type": "string",
-          "description": "Short label in the owner's language. Display may shorten it."
+          "description": "Short, owner's language."
         },
         "done_when": {
           "type": "array",
           "maxItems": 6,
           "items": { "type": "string" },
-          "description": "Up to 6 checkable results. Put details in text."
+          "description": "Checkable results, ≤300 characters each."
         },
         "todo_id": {
           "type": "string",
-          "description": "existing to-do"
+          "description": "Open to-do to join."
         },
         "replace_leader": {
           "type": "string",
-          "description": "with todo_id: idle leader or sole executor, [machine/]session_id (8+ chars)"
+          "description": "With todo_id: idle leader or sole executor, [machine/]session_id (8+)."
         },
         "part_of": {
-          "type": "string", "description": "Related task ID. Defaults to this Agent’s last task. Empty means standalone."
+          "type": "string", "description": "Related task; default its last, \"\": none."
         },
         "supervisor": {
           "type": "boolean",
-          "description": "true: Supervisor Agent for the whole request, else as it is."
+          "description": "true: Supervisor Agent for the request, else as is."
         }
       }
     }

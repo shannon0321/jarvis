@@ -1,4 +1,4 @@
-Read worker or peer. brief returns final_reply. Echo reply_version or since_seq with history.
+Read a worker or peer. brief: its last reply only (with full, whole). Echo reply_version, or since_seq with history.
 
 ```json
 {
@@ -22,10 +22,6 @@ Read worker or peer. brief returns final_reply. Echo reply_version or since_seq 
     },
     "full": {
       "type": "boolean"
-    },
-    "mode": {
-      "type": "string",
-      "enum": ["default", "final_reply"]
     },
     "include_tool_output": {
       "type": "boolean"

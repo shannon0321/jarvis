@@ -1,7 +1,7 @@
 [
   {
     "name": "schedule_followup",
-    "description": "Schedule work for later: a one-off reminder or follow-up (at), a repeat (every, 5m–7d), or a routine at a time of day, week or month (a 5-field cron in the owner's time zone, \"0 8 * * 1-5\" for weekdays at 8:00; a routine usually wants new_conversation: true). It runs in this chat, in a chat of its own each run, or on an Agent (agent_target). Make prompt self-contained and check the next runs in the reply. Recurring work needs the owner's consent. To change one, use schedule_update.\n\nDetails: .claude/skills/persona-work/references/schedules.md in the working dir.",
+    "description": "Schedule work for later: a one-off reminder or follow-up (at), a repeat (every, 5m–7d), or a routine at a time of day, week or month (a 5-field cron in the owner's time zone, \"0 8 * * 1-5\" for weekdays at 8:00; a routine usually wants new_conversation: true). It runs in this chat, in a chat of its own each run, or on an Agent (agent_target). Make prompt self-contained and check the next runs in the reply. Recurring work needs the owner's consent; set it once, it repeats by itself. To change one, use schedule_update.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -10,7 +10,7 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "repeats only: supervised to-do; empty clears"
+          "description": "repeats only: the supervised to-do (don't guess); empty clears"
         },
         "fresh_each_run": {
           "type": "boolean"
@@ -138,7 +138,7 @@
   },
   {
     "name": "schedule_update",
-    "description": "Change a scheduled follow-up or routine in place, by its id from list_followups: give only what changes, the rest stays as it is. at, every and cron replace its timing together, as in schedule_followup (at alone makes it a one-off); enabled: false pauses it. Making work recurring or changing when it recurs needs the owner's consent. The reply lists each change before → after and the next runs: check them.\n\nDetails: .claude/skills/persona-work/references/schedules.md in the working dir.",
+    "description": "Change a scheduled follow-up or routine in place, by its id from list_followups: give only what changes, the rest stays as it is. at, every and cron replace its timing together (at alone makes it a one-off); enabled: false pauses it. Making work recurring or changing when it recurs needs the owner's consent. The reply lists each change before → after and the next runs: check them.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -161,7 +161,7 @@
             "todo",
             "search"
           ],
-          "description": "as in schedule_followup"
+          "description": "list mark"
         },
         "prompt": {
           "type": "string"
@@ -200,7 +200,7 @@
             "object",
             "null"
           ],
-          "description": "as in schedule_followup; null runs it in an Assistant conversation again",
+          "description": "reuse_agent: machine+session_id; new_agent: machine+cwd; null runs it in an Assistant conversation again",
           "properties": {
             "mode": {
               "type": "string",
@@ -407,7 +407,7 @@
   },
   {
     "name": "agents_list",
-    "description": "Find coding Agents, active first. Finished unread Agents of closed to-dos count under Idle or Ended (state unread or a search shows them). View-only histories from other programs are hidden unless they work or need you. Check reuse and model before following up. kind \"conversations\" finds a Persona chat.\n\nDetails: .claude/skills/persona-work/references/agents-and-machines.md in the working dir.",
+    "description": "Find coding Agents, active first; a line says reuse= (agent_send, or only the owner's Resume), model=, todo= and a waiting question's interaction id. Finished unread Agents of closed to-dos sit under Idle or Ended. View-only histories from other programs are hidden unless they work or need you. kind \"conversations\" finds a Persona chat.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -425,23 +425,23 @@
             "archived",
             "all"
           ],
-          "description": "Omit with query to search all unarchived Agents; active: current work; ended adds older stops; all adds archives."
+          "description": "Default active; a query alone searches all unarchived; ended adds older stops; all adds archives."
         },
         "machine": {
           "type": "string",
-          "description": "Agent machine ID or name."
+          "description": "Machine ID or name."
         },
         "include_external": {
           "type": "boolean",
-          "description": "Also list view-only histories from other programs (state all and query do too)."
+          "description": "Also view-only histories from other programs (as state all and query do)."
         },
         "include_status": {
           "type": "boolean",
-          "description": "Main Chat only: also list open to-dos and computers."
+          "description": "Main only: add open to-dos and computers."
         },
         "query": {
           "type": "string",
-          "description": "Agents: words in title, project, path, conclusion, last reply or recent history. Conversations: title or last message."
+          "description": "Words in title, project, path, conclusion, last reply or history (conversations: title or last message)."
         },
         "kind": {
           "type": "string",
@@ -453,11 +453,11 @@
         },
         "include_archived": {
           "type": "boolean",
-          "description": "Conversations: include archives."
+          "description": "kind conversations only: include archives."
         },
         "limit": {
           "type": "integer",
-          "description": "Conversations only; default 30, max 100."
+          "description": "kind conversations only; default 30, max 100."
         }
       }
     },
@@ -466,7 +466,7 @@
   },
   {
     "name": "agent_read",
-    "description": "Read an Agent or conversation. brief returns final_reply. Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.",
+    "description": "Read an Agent or conversation. brief: its last reply only (with full, whole). Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -492,14 +492,6 @@
         "max_chars": {
           "type": "integer"
         },
-        "mode": {
-          "type": "string",
-          "description": "final_reply shows only the latest assistant reply and read metadata.",
-          "enum": [
-            "default",
-            "final_reply"
-          ]
-        },
         "include_tool_output": {
           "type": "boolean",
           "description": "Include bounded previews of successful tool outputs."
@@ -522,7 +514,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Send text or assign a task. Check delivery before waiting: accepted is queued, visible is in the conversation; held, expired or unconfirmed need attention. interrupt clears queued input and stops the turn. Only new text follows. Empty text with model or effort updates idle settings. Persona conversations take text only.\n\nDetails: .claude/skills/persona-work/references/agent-send.md.",
+    "description": "Send an Agent text; assign work with task. A stopped one resumes if allowed (give task unless it holds your open task). Queued text arrives after its current turn; held, expired or unconfirmed need attention. A conversation takes text only.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -531,22 +523,23 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "description": "an Agent's session id or a conversation's id"
+          "description": "Agent session or conversation id."
         },
         "text": {
-          "type": "string"
+          "type": "string",
+          "description": "The message; empty only to interrupt or set model/effort."
         },
         "interrupt": {
           "type": "boolean",
-          "description": "an Agent only: stop its current turn"
+          "description": "Stop its turn, drop queued input."
         },
         "model": {
           "type": "string",
-          "description": "owner-approved"
+          "description": "Owner-approved; alone, updates an idle Agent."
         },
         "effort": {
           "type": "string",
-          "description": "effort"
+          "description": "Owner-approved."
         },
         "attachments": {
           "type": "array",
@@ -554,7 +547,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "owner's files this turn by number from 1"
+          "description": "Owner's files this turn, from 1."
         },
         "handoff": {
           "type": "object",
@@ -566,6 +559,7 @@
             "until"
           ],
           "additionalProperties": false,
+          "description": "Have it check your stopped to-do todo_id; receiving_todo_id is its own, head a full SHA, check ≤200 chars, until e.g. 36h.",
           "properties": {
             "todo_id": {
               "type": "string"
@@ -590,14 +584,15 @@
             "null"
           ],
           "additionalProperties": false,
+          "description": "Assignment (done_when joins text); omit for a reply.",
           "properties": {
             "check_in": {
               "type": "string",
-              "description": "when to check the new assignment, default 20m"
+              "description": "First check, default 20m."
             },
             "title": {
               "type": "string",
-              "description": "Short label in the owner's language. Display may shorten it."
+              "description": "Short, owner's language."
             },
             "done_when": {
               "type": "array",
@@ -605,23 +600,23 @@
               "items": {
                 "type": "string"
               },
-              "description": "Up to 6 checkable results. Put details in text."
+              "description": "Checkable results, ≤300 characters each."
             },
             "todo_id": {
               "type": "string",
-              "description": "existing to-do"
+              "description": "Open to-do to join."
             },
             "replace_leader": {
               "type": "string",
-              "description": "with todo_id: idle leader or sole executor, [machine/]session_id (8+ chars)"
+              "description": "With todo_id: idle leader or sole executor, [machine/]session_id (8+)."
             },
             "part_of": {
               "type": "string",
-              "description": "Related task ID. Defaults to this Agent’s last task. Empty means standalone."
+              "description": "Related task; default its last, \"\": none."
             },
             "supervisor": {
               "type": "boolean",
-              "description": "true: Supervisor Agent for the whole request, else as it is."
+              "description": "true: Supervisor Agent for the request, else as is."
             }
           }
         }
@@ -632,7 +627,7 @@
   },
   {
     "name": "agent_archive",
-    "description": "Archive a coding agent's session (from agents_list) when the user asks to archive or tidy up agents: it moves to Archived in Persona and nothing is deleted (never remove a session any other way). Where the agent's own tool has an archive (Codex), Persona archives it there too; the result says native: done / pending / unsupported. The agent stays open on its computer unless `close`, which also closes its agent and terminal tab (no card; the transcript stays, stopped until resumed) — only when the user asks to close it too. A busy agent is refused and nothing changes: working, waiting for an answer or background work, and for close also a /loop, queued messages or a server it runs. When the close does not happen the session stays archived and open, and the result says why: tell the user exactly that, not that it was closed. `force` implies close; pending questions, permissions and plans are rejected or cancelled, never allowed, and a failed close leaves it visible. Not for Persona conversations.",
+    "description": "Archive a coding agent's session (from agents_list) when the user asks to archive or tidy up agents: it moves to Archived in Persona and nothing is deleted (never remove a session any other way). Where the agent's own tool has an archive (Codex), Persona archives it there too; the result says native: done / pending / unsupported. The agent stays open on its computer unless `close`, which also closes its agent and terminal tab (no card; the transcript stays, stopped until resumed) — only when the user asks to close it too. A busy agent is refused and nothing changes: working, waiting for an answer or background work, and for close also a /loop, queued messages or a server it runs. When the close does not happen the session stays archived and open, and the result says why: tell the user exactly that, not that it was closed. `force` implies close; a failed close leaves it visible. Not for Persona conversations.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -641,15 +636,15 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "description": "the agent's session id, or at least its first 8 characters"
+          "description": "its session id (8+ prefix)"
         },
         "force": {
           "type": "boolean",
-          "description": "cancel the pending request and close a blocked Agent before archiving; only when the user asks; never approve its pending request"
+          "description": "reject or cancel its pending question, permission or plan (never allow it) and close it; only when the user asks"
         },
         "close": {
           "type": "boolean",
-          "description": "also close its agent on the computer (no card); default false: archive only"
+          "description": "default false: archive only"
         },
         "restore": {
           "type": "boolean",
@@ -662,7 +657,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer an assigned Agent question. Match option labels exactly, or send text for a question without options. Only Main answers a permission request (1: Allow, Always allow or Deny). Other approvals, plans and terminal dialogs are the Owner's. Use ask_escalate for Owner decisions. Give reason to record your decision.",
+    "description": "Answer a waiting Agent question. Only Main answers a permission request (Allow, Always allow or Deny); other approvals, plans and terminal dialogs are the Owner's: forward them with ask_escalate.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -673,15 +668,15 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "description": "the agent's session id, or at least its first 8 characters"
+          "description": "Agent session id (8+ prefix)."
         },
         "interaction_id": {
           "type": "string",
-          "description": "the waiting interaction's id, from agents_list"
+          "description": "From agents_list or the supervision message."
         },
         "answers": {
           "type": "object",
-          "description": "Key by exact question (wins), 1-based number (1 or #1), or unique header. Value: text for a question without options, an option label, or labels for multi-select.",
+          "description": "Key: question number (\"1\"), header, or exact text (wins). Value: exact option label (a list for multi-select), or free text if it has none.",
           "additionalProperties": {
             "oneOf": [
               {
@@ -698,7 +693,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "optional: in a sentence, why this answer (kept with the task's decision when a supervision message handed you the card)"
+          "description": "Why, in a sentence; kept as the task's decision."
         }
       }
     },
@@ -707,7 +702,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Pass a supervised task's pending cards up with your recommendation. A supervisor forwards to Main for review. Main can answer what it can decide and hand the cards only the Owner can decide to them with this tool. Owner answers return to the original Agents. When no card waits but the task's supervisor has an open question (open_question in todo_get), Main's call queues that question in the Owner's Needs you list instead, with options as its answers, and returns at once: don't wait; the answer wakes the supervisor and is kept as the task's decision.",
+    "description": "Forward a supervised task's pending Agent cards (questions, permissions, plans) up with your recommendation: a supervisor to Main, Main to the Owner (answer what you can with interaction_answer first). Answers return to those Agents. Your own question is not a card: a supervisor uses report_to_supervisor, Main decision_request. Main only: with no card but an open_question in todo_get, this queues that question on the Owner's Needs you list and returns at once; the answer wakes the supervisor and is kept as a decision.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -717,19 +712,19 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "the task's todo id (todo_…), from the supervision message"
+          "description": "The task's todo_ ID."
         },
         "reason": {
           "type": "string",
-          "description": "in a sentence, in the user's language: what they are to decide and why it is theirs"
+          "description": "What they decide and why it is theirs, one line in their language (cut at 120)."
         },
         "recommend": {
           "type": "string",
-          "description": "the option you recommend, in a line (an option's label when there is one)"
+          "description": "Your pick, an option label if any."
         },
         "urgent": {
           "type": "boolean",
-          "description": "true: the user must do or decide this themselves now, so it pushes even in push grading"
+          "description": "true: they must act now; pushes even in push grading."
         },
         "options": {
           "type": "array",
@@ -737,11 +732,11 @@
           "items": {
             "type": "string"
           },
-          "description": "for an open question without a card: 1 to 4 answers in the user's language; omitted: recommend is the one answer"
+          "description": "Open question only: 1–4 answers; omitted, recommend is the only one."
         },
         "standing": {
           "type": "object",
-          "description": "Main only, by interaction_id: what going ahead on that card does. Persona answers the card itself when the Owner's standing authorization covers all of it, and hands it to the Owner otherwise",
+          "description": "Main only, per interaction_id: what going ahead does. A standing grant covering all of it answers the card.",
           "additionalProperties": {
             "type": "object",
             "required": [
@@ -750,7 +745,7 @@
             "properties": {
               "proceed": {
                 "type": "string",
-                "description": "the exact label of the option that goes ahead; omitted when the question offers none"
+                "description": "Exact label of the go-ahead option; omit if none."
               },
               "actions": {
                 "type": "array",
@@ -769,18 +764,18 @@
                     "edit"
                   ]
                 },
-                "description": "every effect of going ahead"
+                "description": "Every effect of going ahead."
               },
               "target": {
                 "type": "string",
-                "description": "the URL of the pull request it acts on"
+                "description": "Its PR URL."
               },
               "paths": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
-                "description": "the directories it acts in, absolute or relative to the session's"
+                "description": "Directories it acts in, absolute or session-relative."
               }
             }
           }
@@ -792,7 +787,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Change Persona's settings in conversation; there is no settings page for these. `list` gives the domains, `list` with `prefix` their keys; `describe` a key for its value schema, risk, when it applies and rollback; `get` reads one. `set`, `add` and `remove` apply at once and answer with a receipt (before, after, applies, revert_token); `dry_run: true` checks a change without saving it; `revert` with a revert_token undoes one. Only secret inputs (e.g. adding mail) use a card — never ask for secrets in chat. Change only what was asked. `test` checks a provider ID for a model group without saving. `assistant.standing_authorizations`: never invent a quote or widen a grant's scope.\n\nDetails: .claude/skills/persona-work/references/persona-settings.md in the working dir.",
+    "description": "Change Persona's settings in conversation; there is no settings page for these. `list` gives the domains, `list` with `prefix` their keys; `describe` a key for its value schema, risk, when it applies and rollback; `get` reads one. `set`, `add` and `remove` apply at once and answer with a receipt (before, after, applies, revert_token); `dry_run: true` checks a change without saving it; `revert` with a revert_token undoes one. Only secret inputs (e.g. adding mail) use a card — never ask for secrets in chat. Change only what was asked. `test` checks a provider ID for a model group without saving. `assistant.standing_authorizations`: never invent a quote or widen a grant's scope.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -863,7 +858,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Dispatch tasks in the owner's language. See .claude/skills/persona-work/references/task-plan.md.",
+    "description": "Dispatch tasks in the owner's language. Follow-ups on the same computer and directory go to that Agent (agent_send). A receipt means queued, not started: check the to-do.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -873,13 +868,13 @@
       "properties": {
         "part_of": {
           "type": "string",
-          "description": "Open parent todo_ ID even for one task, or a title for several. Follow-up: related task ID."
+          "description": "Open parent todo_ ID (even for one task), or a title for several; follow-up: the earlier task."
         },
         "group": {
           "type": "string",
           "maxLength": 256,
           "pattern": "\\S",
-          "description": "Create or reuse this topic under an open root part_of."
+          "description": "Topic under an open root part_of."
         },
         "tasks": {
           "type": "array",
@@ -906,7 +901,7 @@
               "prompt": {
                 "type": "string",
                 "pattern": "\\S",
-                "description": "Assignment."
+                "description": "Goal, limits, needed facts."
               },
               "machine": {
                 "type": "string",
@@ -914,7 +909,8 @@
                 "description": "machines_list ID."
               },
               "repo": {
-                "type": "string"
+                "type": "string",
+                "description": "Repo, for the owner's rules."
               },
               "cwd": {
                 "type": "string",
@@ -926,7 +922,7 @@
               },
               "supervisor": {
                 "type": "boolean",
-                "description": "Use a Supervisor Agent."
+                "description": "Supervisor Agent for big requests."
               },
               "done_when": {
                 "type": "array",
@@ -935,7 +931,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Checkable results; details in prompt."
+                "description": "Checkable results (delivery too), ≤300 characters each; ongoing role: \"until the owner closes it\"."
               },
               "tier": {
                 "type": "string",
@@ -954,7 +950,7 @@
               "todo_id": {
                 "type": "string",
                 "pattern": "^\\s*(todo_\\S+)?\\s*$",
-                "description": "Reusable todo_ ID."
+                "description": "To-do with no live Agent."
               },
               "related_to": {
                 "type": "array",
@@ -984,7 +980,7 @@
                   "verify",
                   "effect"
                 ],
-                "description": "verify: test and report; effects need standing approval. effect: after accepted verification."
+                "description": "verify only checks; effect (merge, deploy) is a later task after it."
               },
               "effects": {
                 "type": "array",
@@ -1000,12 +996,12 @@
                     "spend"
                   ]
                 },
-                "description": "Irreversible actions it may take."
+                "description": "Irreversible actions the owner asked for."
               },
               "resources": {
                 "type": "array",
                 "maxItems": 8,
-                "description": "≤8 leases: unique nonblank keys, ≤512 UTF-8 bytes; shared/exclusive.",
+                "description": "Leases, e.g. repo:main.",
                 "items": {
                   "type": "object",
                   "required": [
@@ -1034,7 +1030,8 @@
                 "type": "string",
                 "enum": [
                   "wake"
-                ]
+                ],
+                "description": "wake you when it ends."
               },
               "attachments": {
                 "type": "array",
@@ -1055,7 +1052,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review with proof per criterion, rework gaps or wait (e.g. 30m); supervisors submit proof, only Main accepts or closes. See .claude/skills/persona-work/references/task-review.md.",
+    "description": "One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1064,11 +1061,12 @@
       "additionalProperties": false,
       "properties": {
         "todo_id": {
-          "type": "string"
+          "type": "string",
+          "description": "todo_…"
         },
         "accept": {
           "type": "object",
-          "additionalProperties": false,
+          "description": "evidence: proof (output, SHA) per criterion; also_done: extras; {} confirms a supervisor's accept.",
           "properties": {
             "evidence": {
               "type": "array",
@@ -1079,7 +1077,6 @@
                   "criterion",
                   "proof"
                 ],
-                "additionalProperties": false,
                 "properties": {
                   "criterion": {
                     "type": "integer",
@@ -1105,7 +1102,7 @@
           "required": [
             "gaps"
           ],
-          "additionalProperties": false,
+          "description": "gaps for the Agent; member if several.",
           "properties": {
             "gaps": {
               "type": "array",
@@ -1125,7 +1122,7 @@
           "required": [
             "in"
           ],
-          "additionalProperties": false,
+          "description": "in: next check (30m, 3d); summary for the owner; label, actor, link: outside blocker; after: todo_ IDs. Refused on an open question, except Main's after.",
           "properties": {
             "in": {
               "type": "string"
@@ -1142,9 +1139,6 @@
             "link": {
               "type": "string"
             },
-            "watch": {
-              "type": "string"
-            },
             "after": {
               "type": "array",
               "items": {
@@ -1159,7 +1153,7 @@
             "outcome",
             "why"
           ],
-          "additionalProperties": false,
+          "description": "Main only; why: a sentence, owner's language.",
           "properties": {
             "outcome": {
               "type": "string",
@@ -1169,29 +1163,26 @@
               ]
             },
             "why": {
-              "type": "string",
-              "description": "in the owner's language: one sentence"
+              "type": "string"
             }
           }
         },
         "verification": {
           "type": "array",
           "maxItems": 6,
+          "description": "Probes (alone or with accept): criterion or criterion_id, subject_fingerprint (e.g. SHA), result.",
           "items": {
             "type": "object",
             "required": [
               "subject_fingerprint"
             ],
-            "additionalProperties": false,
             "properties": {
               "criterion": {
                 "type": "integer",
-                "minimum": 1,
-                "description": "As in accept.evidence."
+                "minimum": 1
               },
               "criterion_id": {
-                "type": "string",
-                "description": "Exact criterion text instead."
+                "type": "string"
               },
               "subject_fingerprint": {
                 "type": "string"
@@ -1210,13 +1201,9 @@
                   "fail"
                 ]
               },
-              "verified_at": {
-                "type": "string",
-                "description": "Omit: the hub's time."
-              },
               "ttl": {
                 "type": "integer",
-                "description": "seconds; default 3600, at most 604800"
+                "description": "Seconds, default 3600."
               },
               "proof": {
                 "type": "string"
@@ -1387,7 +1374,7 @@
   },
   {
     "name": "todo_update",
-    "description": "Edit to-do metadata, supervisor, criteria or hub checks. Criteria and checks require why.\n\nUse state alone: done for unsupervised items, open to reopen or deleted when asked. Close concerns with done and report. Use task_review for supervised work.",
+    "description": "Edit a to-do. state goes with id alone: done (unsupervised only), open (reopen) or deleted (when asked); supervised work goes through task_review. A concern closes with state done plus report. done_when and checks need why.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1396,23 +1383,23 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "To-do id from todo_list."
+          "description": "To-do id."
         },
         "title": {
           "type": "string",
-          "description": "the new title"
+          "description": "New title."
         },
         "notes": {
           "type": "string",
-          "description": "Replacement notes; retain anything still needed. \"\" clears."
+          "description": "Replaces the notes; keep what matters. \"\" clears."
         },
         "remind": {
           "type": "string",
-          "description": "Future reminder (user time zone/RFC3339 or 30m/2h/1d); a new time notifies again. \"\" clears."
+          "description": "Future time: owner's local, RFC3339 or 30m/2h/1d. \"\" clears."
         },
         "project": {
           "type": "string",
-          "description": "Reuse the existing work-area label if clear. \"\" clears."
+          "description": "Work-area label; reuse one. \"\" clears."
         },
         "supervisor": {
           "type": "string",
@@ -1421,7 +1408,7 @@
             "main",
             "parent"
           ],
-          "description": "Main only, any time: who supervises it and its subtasks. agent: a Supervisor Agent. main: you. parent: as its parent. Workers go on."
+          "description": "Main only: agent (Supervisor Agent), main (you) or parent (as its parent)."
         },
         "related_to": {
           "type": "array",
@@ -1429,18 +1416,18 @@
             "type": "string"
           },
           "maxItems": 32,
-          "description": "Main conversation only: replace its direct relations with these todo_ IDs; [] removes them, omit keeps them."
+          "description": "Main only: replaces related todo_ IDs; [] removes."
         },
         "part_of": {
           "type": "string",
-          "description": "Parent task ID; at most goal → group → task. Preserves after. \"\" detaches."
+          "description": "Parent ID (goal → group → task). \"\" detaches."
         },
         "after": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Replace prerequisites with todo_ IDs. [] clears."
+          "description": "Replaces prerequisite todo_ IDs; [] clears."
         },
         "done_when": {
           "type": "array",
@@ -1449,14 +1436,14 @@
           "items": {
             "type": "string"
           },
-          "description": "Full list of 1–6 checkable results."
+          "description": "The whole list, ≤300 characters each."
         },
         "effects": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "task_plan effects new criteria add; [] for none."
+          "description": "With done_when: irreversible actions new criteria add; [] none."
         },
         "checks": {
           "type": "array",
@@ -1483,11 +1470,11 @@
               }
             }
           },
-          "description": "Replace the checks of these criterion numbers (of the resulting list); http takes a URL, optional status/body match."
+          "description": "Hub HTTP checks by criterion number; arg: URL, optional status/body."
         },
         "why": {
           "type": "string",
-          "description": "One sentence in the owner's language; required with done_when or checks."
+          "description": "One sentence, owner's language."
         },
         "state": {
           "type": "string",
@@ -1496,11 +1483,11 @@
             "open",
             "deleted"
           ],
-          "description": "With id only, plus report to close a concern."
+          "description": "With id only."
         },
         "report": {
           "type": "string",
-          "description": "a concern's outcome as you told the user (state done)"
+          "description": "A concern's outcome as you told the owner."
         }
       }
     },
@@ -1855,7 +1842,7 @@
   },
   {
     "name": "decision_complete",
-    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only a decision that is executing can be completed. Attach short evidence: what you checked before and after, with a link when there is one.",
+    "description": "Report what came of acting on a decision the owner resolved: completed, rejected, cancelled or failed closes it and wakes the to-do bound to it once; needs_owner_retry puts it back in front of the owner (say why in summary). Only an executing decision can be completed; repeating its outcome does nothing. Attach short evidence: what you checked before and after, with a link when there is one.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1910,7 +1897,7 @@
   },
   {
     "name": "decision_request",
-    "description": "Queue a question only the owner can answer, without waiting: it joins their Needs you list as one card, options as buttons and your recommendation marked, which they answer whenever they like, alone or with others in one batch. Carry on with other work; don't ask it again. Their answer always comes back to you as a \u003cpersona-decision-resumed /\u003e message, and when todo_id names an open to-do it is also kept as a decision of that to-do. Asking again with the same key refreshes the card instead of adding one.",
+    "description": "Queue your own question for the owner without waiting: one card on their Needs you list, options as buttons, your recommendation marked. Carry on and don't ask again; their answer comes back as a \u003cpersona-decision-resumed /\u003e message, kept on todo_id too. The same key refreshes the card. For an Agent's waiting card use interaction_answer or ask_escalate instead.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2042,7 +2029,7 @@
   },
   {
     "name": "a2a_create",
-    "description": "Start a peer Agent. Reuse a warm session via a2a_send to retain cached context. Defaults to your computer, directory, launcher, model and effort. Give cwd for another computer. Find tiers with a2a_sessions (presets: true). Returns the peer's address and launcher.",
+    "description": "Start a peer Agent; reuse a warm one with a2a_send. Defaults: your computer, directory, launcher, model, effort (another computer needs cwd). Prefer a tier (a2a_sessions presets: true); unless you are Main, a launcher must be the Agents' or an active tier's. Returns its address.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -2052,35 +2039,41 @@
       "properties": {
         "prompt": {
           "type": "string",
-          "maxLength": 12000
+          "maxLength": 12000,
+          "description": "The whole assignment."
         },
         "title": {
           "type": "string",
-          "maxLength": 60
+          "maxLength": 60,
+          "description": "One line."
         },
         "machine_id": {
-          "type": "string"
+          "type": "string",
+          "description": "Default yours."
         },
         "cwd": {
-          "type": "string"
+          "type": "string",
+          "description": "Absolute path there."
         },
         "create_dir": {
           "type": "boolean",
-          "description": "Create cwd if missing (single-level only when parent exists; excludes worktrees and reserved paths). Default false."
+          "description": "Create cwd's last folder if missing."
         },
         "repo": {
           "type": "string",
-          "description": "The repository it works on, when cwd is not one."
+          "description": "Its repository, when cwd is not one."
         },
         "launcher": {
-          "type": "string"
+          "type": "string",
+          "description": "Default yours or the tier's."
         },
         "tier": {
-          "type": "string"
+          "type": "string",
+          "description": "A listed preset."
         },
         "model": {
           "type": "string",
-          "description": "An id exactly as a tier or the launcher names it, with any vendor/ prefix and [1m] (1M context) suffix: a catalog-only launcher refuses other spellings. Omit for its default."
+          "description": "Exact listed id, with any vendor/ or [1m]; omit for default."
         },
         "effort": {
           "type": "string",
@@ -2088,22 +2081,24 @@
         },
         "scope": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 1000,
+          "description": "Its assigned scope."
         },
         "deliverable": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 1000,
+          "description": "What it must hand back."
         },
         "max_turns": {
           "type": "integer",
           "minimum": 1,
-          "description": "Managed inputs, including the opening prompt."
+          "description": "Inputs, the opening one included."
         },
         "fanout_limit": {
           "type": "integer",
           "minimum": 5,
           "maximum": 16,
-          "description": "Raise the default of four active children per task for this launch."
+          "description": "Raise the cap of 4 active children."
         }
       }
     },
@@ -2112,7 +2107,7 @@
   },
   {
     "name": "a2a_send",
-    "description": "Message a peer Agent; replies arrive as new messages. State what you need and when to answer. Delivery: accepted = queued, visible = in the conversation, held = approval required, expired = approval timed out, unconfirmed = no per-message evidence; check it and the target before retrying. The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
+    "description": "Send a peer Agent a text message; replies arrive as new messages. Say what you need and by when. delivery: delivered (in its conversation), delivering (handed over, or resuming it), waiting (Persona retries and tells you if it gives up) or failed (note says why); a Claude Desktop session answers accepted (queued), visible (in the conversation), held (needs approval), expired or unconfirmed (check before retrying). The same text to the same session within ten minutes is sent once. peer:\u003cid\u003e (or peer:\u003cid\u003e#skill:\u003csid\u003e) delegates a task: the reply gives its xa2a_ task_id and state, and the report comes back to your to-do or this conversation by itself. An xa2a_ task_id answers the Agent waiting for your input; with cancel true it withdraws the task (text says why). Credentials and private paths are never sent out.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -2127,7 +2122,8 @@
         },
         "text": {
           "type": "string",
-          "maxLength": 12000
+          "maxLength": 12000,
+          "description": "The message."
         },
         "machine_id": {
           "type": "string",

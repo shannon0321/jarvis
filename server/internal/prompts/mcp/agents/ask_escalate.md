@@ -1,4 +1,4 @@
-Pass a supervised task's pending cards up with your recommendation. A supervisor forwards to Main for review. Main can answer what it can decide and hand the cards only the Owner can decide to them with this tool. Owner answers return to the original Agents. When no card waits but the task's supervisor has an open question (open_question in todo_get), Main's call queues that question in the Owner's Needs you list instead, with options as its answers, and returns at once: don't wait; the answer wakes the supervisor and is kept as the task's decision.
+Forward a supervised task's pending Agent cards (questions, permissions, plans) up with your recommendation: a supervisor to Main, Main to the Owner (answer what you can with interaction_answer first). Answers return to those Agents. Your own question is not a card: a supervisor uses report_to_supervisor, Main decision_request. Main only: with no card but an open_question in todo_get, this queues that question on the Owner's Needs you list and returns at once; the answer wakes the supervisor and is kept as a decision.
 
 ```json
 {
@@ -7,50 +7,50 @@ Pass a supervised task's pending cards up with your recommendation. A supervisor
   "properties": {
     "todo_id": {
       "type": "string",
-      "description": "the task's todo id (todo_…), from the supervision message"
+      "description": "The task's todo_ ID."
     },
     "reason": {
       "type": "string",
-      "description": "in a sentence, in the user's language: what they are to decide and why it is theirs"
+      "description": "What they decide and why it is theirs, one line in their language (cut at 120)."
     },
     "recommend": {
       "type": "string",
-      "description": "the option you recommend, in a line (an option's label when there is one)"
+      "description": "Your pick, an option label if any."
     },
     "urgent": {
       "type": "boolean",
-      "description": "true: the user must do or decide this themselves now, so it pushes even in push grading"
+      "description": "true: they must act now; pushes even in push grading."
     },
     "options": {
       "type": "array",
       "maxItems": 4,
       "items": {"type": "string"},
-      "description": "for an open question without a card: 1 to 4 answers in the user's language; omitted: recommend is the one answer"
+      "description": "Open question only: 1–4 answers; omitted, recommend is the only one."
     },
     "standing": {
       "type": "object",
-      "description": "Main only, by interaction_id: what going ahead on that card does. Persona answers the card itself when the Owner's standing authorization covers all of it, and hands it to the Owner otherwise",
+      "description": "Main only, per interaction_id: what going ahead does. A standing grant covering all of it answers the card.",
       "additionalProperties": {
         "type": "object",
         "required": ["actions"],
         "properties": {
           "proceed": {
             "type": "string",
-            "description": "the exact label of the option that goes ahead; omitted when the question offers none"
+            "description": "Exact label of the go-ahead option; omit if none."
           },
           "actions": {
             "type": "array",
             "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend", "read", "verify", "edit"]},
-            "description": "every effect of going ahead"
+            "description": "Every effect of going ahead."
           },
           "target": {
             "type": "string",
-            "description": "the URL of the pull request it acts on"
+            "description": "Its PR URL."
           },
           "paths": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "the directories it acts in, absolute or relative to the session's"
+            "description": "Directories it acts in, absolute or session-relative."
           }
         }
       }

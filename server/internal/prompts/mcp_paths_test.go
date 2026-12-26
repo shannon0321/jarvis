@@ -1,9 +1,6 @@
 package prompts
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -18,22 +15,13 @@ func TestMCPToolsDoNotNameTheDefaultFolders(t *testing.T) {
 	}
 }
 
-// A description's long tail lives in persona-work's references, which every Assistant directory has under
-// .claude/skills whether or not the work guide is on (assistantskills.Sync): each one a description points at is
-// shipped, and the largest tools keep their pointer.
-func TestMCPToolsPointAtShippedReferences(t *testing.T) {
-	ref := regexp.MustCompile(`\.claude/skills/persona-work/references/([a-z0-9-]+\.md)`)
+// A tool's description and schema are all a model reads before it calls it: one in another CLI, or in a directory
+// without persona-work, sees no skill. None sends it to a skill's file for how to call it.
+func TestMCPToolsStandAlone(t *testing.T) {
 	for _, n := range ToolNames() {
-		for _, m := range ref.FindAllStringSubmatch(Tool(n).Description, -1) {
-			if _, err := os.Stat(filepath.Join("..", "assistantskills", "builtin", "persona-work", "references", m[1])); err != nil {
-				t.Errorf("%s points at %s, which persona-work does not ship: %v", n, m[0], err)
-			}
-		}
-	}
-	for _, n := range []string{"task_plan", "task_review", "schedule_followup",
-		"agent_send", "persona_settings", "agents_list"} {
-		if !ref.MatchString(Tool(n).Description) {
-			t.Errorf("%s no longer points at its reference", n)
+		tool := Tool(n)
+		if text := tool.Description + string(tool.InputSchema); strings.Contains(text, ".claude/") || strings.Contains(text, "persona-work") {
+			t.Errorf("%s sends the model to a skill file", n)
 		}
 	}
 }

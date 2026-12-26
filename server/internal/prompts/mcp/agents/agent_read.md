@@ -1,4 +1,4 @@
-Read an Agent or conversation. brief returns final_reply. Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.
+Read an Agent or conversation. brief: its last reply only (with full, whole). Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.
 
 ```json
 {
@@ -18,11 +18,6 @@ Read an Agent or conversation. brief returns final_reply. Echo reply_version for
     },
     "offset": {"type": "integer"},
     "max_chars": {"type": "integer"},
-    "mode": {
-      "type": "string",
-      "description": "final_reply shows only the latest assistant reply and read metadata.",
-      "enum": ["default", "final_reply"]
-    },
     "include_tool_output": {
       "type": "boolean",
       "description": "Include bounded previews of successful tool outputs."

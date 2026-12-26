@@ -1,6 +1,6 @@
 {
   "name": "decision_request",
-  "description": "Queue a question only the owner can answer, without waiting: it joins their Needs you list as one card, options as buttons and your recommendation marked, which they answer whenever they like, alone or with others in one batch. Carry on with other work; don't ask it again. Their answer always comes back to you as a \u003cpersona-decision-resumed /\u003e message, and when todo_id names an open to-do it is also kept as a decision of that to-do. Asking again with the same key refreshes the card instead of adding one.",
+  "description": "Queue your own question for the owner without waiting: one card on their Needs you list, options as buttons, your recommendation marked. Carry on and don't ask again; their answer comes back as a \u003cpersona-decision-resumed /\u003e message, kept on todo_id too. The same key refreshes the card. For an Agent's waiting card use interaction_answer or ask_escalate instead.",
   "input_schema": {
     "type": "object",
     "properties": {

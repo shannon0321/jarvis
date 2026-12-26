@@ -134,7 +134,7 @@ func (e edit) change() (knowledge.BodyEdit, error) {
 			return knowledge.BodyEdit{AddSection: *e.Append, Body: *e.Text}, nil
 		}
 	}
-	return knowledge.BodyEdit{}, errors.New("use exactly one edit pair: old/new, section/text, section/append or append/text")
+	return knowledge.BodyEdit{}, errors.New("use exactly one edit pair: old/new, section/text or section/append")
 }
 
 // Call runs one knowledge tool and records its lock timings and outcome.

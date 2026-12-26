@@ -313,8 +313,8 @@ func TestWorkGuidePrepareAndRollback(t *testing.T) {
 		} else if _, err := os.Lstat(codex); !os.IsNotExist(err) {
 			t.Fatalf("guide link after rollback: %v", err)
 		}
-		// Every Assistant directory keeps the guide's references where the core tool descriptions point
-		// (.claude/skills/persona-work/references); the guide itself, and Codex's link to it, only where it is on.
+		// Every Assistant directory keeps the guide's references (.claude/skills/persona-work/references); the guide
+		// itself, and Codex's link to it, only where it is on.
 		for _, root := range []string{".claude", ".agents"} {
 			for _, dir := range []string{cwd, other} {
 				guided := guide != "" && dir == cwd
