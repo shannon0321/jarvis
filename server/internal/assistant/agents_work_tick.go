@@ -70,10 +70,6 @@ func (s *Service) workTick(ctx context.Context, now time.Time) {
 		}
 	}
 	for _, k := range due {
-		if e, ok := s.workEntry(k); ok && e.Work.CI != nil && e.Work.ResetsAt == nil && e.Work.On != proto.WaitTransient {
-			s.startCIPoll(ctx, k, now)
-			continue
-		}
 		s.workWake(ctx, v, k, now)
 	}
 	for _, k := range cards {
@@ -188,98 +184,34 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		return
 	}
 	if e.Work.On == proto.WaitTransient || e.Work.ResetsAt != nil {
-		e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, nil, nil
+		e.WakeAt, e.Work.WakeAt = nil, nil
 		s.putWork(ctx, e)
 		return
 	}
 	switch why {
 	case "":
 	case "offline", "todo state unavailable":
-		before := e
 		at := now.Add(time.Minute).UTC() // try again when it is back
 		e.WakeAt, e.Work.WakeAt = &at, &at
-		if before.Work.CI != nil {
-			s.replaceCI(before, e)
-		} else {
-			s.putWork(ctx, e)
-		}
+		s.putWork(ctx, e)
 		return
 	default:
 		s.logf("work %s/%s: not woken: %s", k[0], short(k[1]), why)
-		before := e
 		e.WakeAt, e.Work.WakeAt = nil, nil
-		if before.Work.CI != nil {
-			e.Work.CI = nil
-			s.replaceCI(before, e)
-		} else {
-			s.putWork(ctx, e)
-		}
+		s.putWork(ctx, e)
 		return
 	}
 	sw := s.triageSwitches(ctx)
 	if !sw.wakes(e.Work) {
-		before := e
 		e.WakeAt, e.Work.WakeAt = nil, nil // turned off since it was set
-		if before.Work.CI != nil {
-			e.Work.CI = nil
-			s.replaceCI(before, e)
-		} else {
-			s.putWork(ctx, e)
-		}
+		s.putWork(ctx, e)
 		return
-	}
-	if e.Work.CI != nil {
-		closed, _, err := s.ciClosedTodo(ctx, e.MachineID, e.SessionID, e.Work.CI.TodoProof, proto.WorkState{}, time.Time{})
-		if err != nil || closed {
-			current := e
-			if err != nil {
-				at := now.Add(time.Minute).UTC()
-				current.WakeAt, current.Work.WakeAt = &at, &at
-			} else {
-				current.WakeAt, current.Work.WakeAt, current.Work.CI = nil, nil, nil
-			}
-			s.replaceCI(e, current)
-			return
-		}
-	}
-	if e.Work.CI != nil && e.Work.CI.Message != "" {
-		_, guest, err := s.guestOf(ctx, e.MachineID, e.SessionID)
-		if err != nil || guest || s.isWorkMachine(e.MachineID) {
-			current := e
-			at := e.Work.CI.FallbackAt
-			if at.Before(now) {
-				at = now.UTC()
-			}
-			current.Work.CI = nil
-			current.WakeAt, current.Work.WakeAt = &at, &at
-			s.replaceCI(e, current)
-			return
-		}
-		s.deliverCI(ctx, e, now)
-		return
-	}
-	polled := e
-	ciLine, handled := s.pollCI(ctx, polled, c, now)
-	if handled {
-		return
-	}
-	if ciLine != "" {
-		var still bool
-		e, still = s.workEntry(k)
-		if !still || !sameCIWatch(polled, e) {
-			return
-		}
-		if latest, why := s.workGuard(s.newWorkView(ctx), e, false); why != "" {
-			return
-		} else {
-			c = latest
-		}
 	}
 	var text, kind string
 	switch {
 	case e.Work.On == proto.WaitExternal || e.Work.On == proto.WaitAgent:
 		e.Wakes++
-		wk := agentWake{Language: s.replyLang(ctx, s.hello(ctx).Locale), Attempt: e.Wakes, Wait: e.Work.Wait, Then: e.Work.Then, Result: ciLine}
+		wk := agentWake{Language: s.replyLang(ctx, s.hello(ctx).Locale), Attempt: e.Wakes, Wait: e.Work.Wait, Then: e.Work.Then}
 		s.work.mu.Lock()
 		if a, ok := s.work.approved[k]; ok && a.covers(&e.Work) {
 			wk.Approved = a.then // said yes to: the wake must not tell it to ask again
@@ -293,14 +225,6 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		}
 		text, kind = renderWake(wk), "woke"
 	default:
-		return
-	}
-	if ciLine != "" {
-		if s.prepareCI(ctx, e, text) {
-			if pending, ok := s.workEntry(k); ok {
-				s.deliverCI(ctx, pending, now)
-			}
-		}
 		return
 	}
 	e.WakeAt, e.Work.WakeAt = nil, nil

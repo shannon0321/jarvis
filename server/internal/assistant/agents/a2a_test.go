@@ -856,6 +856,33 @@ func TestA2AResumeSettlesMissingWorkdirsAndRetriesUnsentCalls(t *testing.T) {
 	}
 }
 
+func TestA2ASendFailsImmediatelyWhenWorkdirIsGone(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{proto.CodeWorkdirGone, proto.CodeNoFolder} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			s, h, st, _, from, to := a2aFixture(t)
+			h.sendErr, h.delivered = &rpc.Error{Code: code, Message: "working directory removed"}, "none"
+			out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Check the build."})
+			sends := h.sends()
+			if len(sends) != 1 {
+				t.Fatalf("send attempts = %d, want 1", len(sends))
+			}
+			id := a2aMessageID(t, sends[0])
+			m := a2aReload(t, st, id)
+			if out.Delivery != "failed" || m.State != a2aFailed || m.Tries != 0 || a2aBounceOf(t, st, id) == nil {
+				t.Fatalf("first send: delivery=%q state=%q tries=%d", out.Delivery, m.State, m.Tries)
+			}
+			if err := s.ProcessMessage(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if sends := len(h.sends()); sends != 1 {
+				t.Fatalf("send attempts after reprocessing = %d, want 1", sends)
+			}
+		})
+	}
+}
+
 type refusalTestClock struct{ Clock }
 
 func (refusalTestClock) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {

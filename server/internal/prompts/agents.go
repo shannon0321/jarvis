@@ -29,7 +29,6 @@ type AgentWake struct {
 	Then      string
 	Agent     string // the agent it waited for, when it is that one stopping that wakes it
 	AgentLine string // what that agent said last
-	Result    string // the result of the check that woke it, when available
 	Approved  string // the risky step the user already said yes to, once the wait is over ("" when none)
 }
 
@@ -39,14 +38,10 @@ func RenderAgentWake(w AgentWake) string {
 	if err != nil {
 		panic(err)
 	}
-	text := render("agents/wake", struct {
+	return render("agents/wake", struct {
 		AgentWake
 		Marker string
 	}{w, string(marker)})
-	if w.Result != "" {
-		return PersonaAuthoredText(text)
-	}
-	return text
 }
 
 // RenderAgentLimitContinue renders the historical quota continuation for transcript compatibility tests.

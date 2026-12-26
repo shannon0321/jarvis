@@ -154,7 +154,6 @@ type workBook struct {
 	loaded     bool
 	triaging   map[[2]string]bool
 	retrying   map[[2]string]bool      // one due-wake delivery per session at a time
-	ciPolling  map[[2]string]bool      // bounded concurrent check reads
 	switchMu   sync.Mutex              // serialize settings updates
 	generation map[[2]string]uint64    // user activity invalidates in-flight triage
 	tried      map[[2]string]triedTurn // the turn a triage was last attempted on, and when
@@ -168,7 +167,6 @@ type workBook struct {
 	would    map[[2]string]string
 	seen     map[[2]string]time.Time // the turn whose first look was recorded
 	started  map[[2]string]time.Time // local time of the latest turn-start event
-	viewed   map[[2]string]bool      // a view since that event
 	approved map[[2]string]approval  // a risky next step the user said yes to, for the wait it ends
 	// answering marks cards whose answer is being delivered to the agent: a repeated callback in the send window
 	// (a redelivered webhook, a second tap, phone and watch together) is the same answer, not a second one.
@@ -192,7 +190,6 @@ func (b *workBook) init() {
 		b.entries = map[[2]string]*db.SessionWork{}
 		b.cards = map[string]proto.Interaction{}
 		b.triaging = map[[2]string]bool{}
-		b.ciPolling = map[[2]string]bool{}
 		b.generation = map[[2]string]uint64{}
 		b.tried = map[[2]string]triedTurn{}
 		b.sent = map[[2]string]time.Time{}
@@ -200,7 +197,6 @@ func (b *workBook) init() {
 		b.would = map[[2]string]string{}
 		b.seen = map[[2]string]time.Time{}
 		b.started = map[[2]string]time.Time{}
-		b.viewed = map[[2]string]bool{}
 		b.approved = map[[2]string]approval{}
 		b.answering = map[string]bool{}
 		b.writes = map[[2]string]*sync.Mutex{}
@@ -385,7 +381,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 			}
 		}
 		if e.WakeAt != nil && (e.Work.On == proto.WaitTransient || e.Work.ResetsAt != nil) {
-			e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, nil, nil
+			e.WakeAt, e.Work.WakeAt = nil, nil
 			rows[i] = e
 			forgot = append(forgot, e)
 		}
@@ -583,9 +579,6 @@ func (s *Service) putTriageWork(e db.SessionWork, generation uint64) bool {
 	if s.work.generation[key] != generation || current != nil && (current.TurnAt.After(e.TurnAt) || retired || current.Work.Deferred && current.TurnAt.Equal(e.TurnAt)) {
 		s.work.mu.Unlock()
 		return false
-	}
-	if e.Work.CI != nil && s.work.viewed[key] {
-		e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, nil, nil
 	}
 	e.UpdatedAt = time.Now().UTC()
 	old, out := s.supersededCardLocked(current, e)

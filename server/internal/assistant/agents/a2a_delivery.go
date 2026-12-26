@@ -251,8 +251,8 @@ func (s *Domain) a2aResume(ctx context.Context, st Store, m *message, sess proto
 // a2aAnswered records how the target's computer answered a delivery of message id, a send or (resumed) a resume:
 //
 //   - taken: delivered;
-//   - refused for good (a session that takes no messages from Agents; for a resume, the owner's Stop the node
-//     confirms, or a session it cannot find or resume): failed, and the sender is told;
+//   - refused for good (a missing working directory or a session that takes no messages from Agents; for a resume,
+//     the owner's Stop the node confirms, or a session it cannot find or resume): failed, and the sender is told;
 //   - refused for now: waiting, tried again with growing pauses until it is a day old, or, for a resume, until its
 //     computer refused a2aResumeRefusals times running. A send refused because the session ended as it ran
 //     (agent_stopped, or a companion's unsupported for an ended thread) is looked at again soon, when the session's
@@ -279,8 +279,11 @@ func (s *Domain) a2aAnswered(ctx context.Context, st Store, id string, resumed b
 			m.State, m.Why = a2aFailed, why
 		case resumed && code == proto.CodeAgentStopped:
 			m.State, m.Why = a2aFailed, errA2AOwnStop.Error()
-		case resumed && a2aResumeImpossible(code):
-			m.State, m.Why = a2aFailed, "that session cannot be resumed: "+why
+		case code == proto.CodeWorkdirGone || code == proto.CodeNoFolder || resumed && a2aResumeImpossible(code):
+			m.State, m.Why = a2aFailed, why
+			if resumed {
+				m.Why = "that session cannot be resumed: " + why
+			}
 		case !resumed && (code == "read_only" || code == "peer_unsupported"):
 			m.State, m.Why = a2aFailed, "that session does not take messages from Agents: "+why
 		case s.a2aNoDelivery(err):
@@ -318,12 +321,11 @@ func a2aRefusalCode(err error) string {
 	return ""
 }
 
-// a2aResumeImpossible: a resume refusal that cannot pass later: the session or its working directory is gone, or
-// the runtime owning it cannot resume it. A refused resume of another kind (resume_not_allowed: the 5-minute settle of an
-// uncertain earlier start, or the owner's Stop the row shows by the next look) waits instead, a2aResumeRefusals times.
+// a2aResumeImpossible covers terminal refusals specific to resume: the session is gone, or its runtime cannot resume it.
+// A resume_not_allowed refusal waits up to a2aResumeRefusals times, giving the session's row time to settle.
 func a2aResumeImpossible(code string) bool {
 	switch code {
-	case "runtime_session", "not_found", "invalid_request", "unsupported", proto.CodeWorkdirGone, proto.CodeNoFolder:
+	case "runtime_session", "not_found", "invalid_request", "unsupported":
 		return true
 	}
 	return false

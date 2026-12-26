@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +52,7 @@ func TestCompletedTodoStopsLaterTriage(t *testing.T) {
 				f.setSessions("box", tc.session, other)
 				s.workTurnSettled(ctx, "box", "s1")
 				e := entryOf(t, s, "s1")
-				if e.WakeAt != nil || e.Work.WakeAt != nil || e.InteractionID != "" || e.Work.CI != nil {
+				if e.WakeAt != nil || e.Work.WakeAt != nil || e.InteractionID != "" {
 					t.Fatalf("completed todo scheduled follow-ups: %+v", e)
 				}
 				if completion == "restored" && (e.Work.Phase != proto.WorkBlocked || e.Work.On != tc.on) {
@@ -234,7 +233,8 @@ func TestCompletedTodoDropsLiveAndRestoredCards(t *testing.T) {
 func TestCompletedTodoReadFailureRetriesWake(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub()
-	st := &restoredTodoCIStore{failTodo: true}
+	st := &failingStore{DB: todoTestDB(t)}
+	st.failLoad.Store(true)
 	s := newServiceOn(t, f, st)
 	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
 	c := stopped("ci", "Waiting for CI.")
@@ -250,7 +250,7 @@ func TestCompletedTodoReadFailureRetriesWake(t *testing.T) {
 	if got := f.sentToAgents(); len(got) != 0 {
 		t.Fatalf("failed read allowed a continuation: %v", got)
 	}
-	st.failTodo = false
+	st.failLoad.Store(false)
 	e := entryOf(t, s, "ci")
 	if e.WakeAt == nil {
 		t.Fatalf("recovered read did not allow a wake: %+v", e)
@@ -260,42 +260,4 @@ func TestCompletedTodoReadFailureRetriesWake(t *testing.T) {
 		t.Fatalf("continuation after recovery = %v", got)
 	}
 	s.waitWorkEvents()
-}
-
-// Older managers could persist a CI watch's proof after a manual turn started
-// without reopening its todo. That proof must not bypass the completion guard.
-func TestCompletedTodoRejectsPersistedCIProof(t *testing.T) {
-	ctx := context.Background()
-	f := newFakeHub()
-	st := &restoredTodoCIStore{doneAt: time.Now().Add(-time.Minute)}
-	c := stopped("ci", "Waiting for CI.")
-	f.setSessions("box", c)
-	s := newServiceOn(t, f, st)
-	if err := s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, Wake: true}); err != nil {
-		t.Fatal(err)
-	}
-	s.workStarted(ctx, "box", "ci", time.Now())
-	closed, proof, err := s.ciClosedTodo(ctx, "box", "ci", "", proto.WorkState{}, time.Time{})
-	if err != nil || closed || proof == "" {
-		t.Fatalf("could not construct the older watch's proof: closed %v, proof %q, error %v", closed, proof, err)
-	}
-	at := time.Now().Add(-time.Second)
-	s.putWork(ctx, db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: c.UpdatedAt, WakeAt: &at,
-		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, WakeAt: &at,
-			CI: &proto.WorkCI{Number: 12, Message: "CI finished", TodoProof: proof}}})
-	restarted := newServiceOn(t, f, st)
-	if !restarted.loadWork(ctx) {
-		t.Fatal("could not restore the CI watch")
-	}
-	sends := 0
-	f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) {
-		sends++
-		return map[string]any{}, nil
-	})
-	restarted.workWake(ctx, restarted.newWorkView(ctx), [2]string{"box", "ci"}, time.Now())
-	if e := entryOf(t, restarted, "ci"); e.WakeAt != nil || e.Work.CI != nil || sends != 0 {
-		t.Fatalf("persisted proof bypassed completion: %+v, sends %d", e, sends)
-	}
-	s.waitWorkEvents()
-	restarted.waitWorkEvents()
 }

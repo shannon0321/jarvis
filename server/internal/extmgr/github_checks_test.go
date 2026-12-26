@@ -25,7 +25,7 @@ func TestGitHubChecksUsesOnlyTheWatchedHost(t *testing.T) {
 	}
 }
 
-func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
+func TestGitHubGetDoesNotQueryOtherHost(t *testing.T) {
 	var otherCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/user" {
@@ -46,7 +46,8 @@ func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
 	if err := h.connectors.Add(c); err != nil {
 		t.Fatal(err)
 	}
-	_, _, available, err := h.PRChecks(ctx, "example/repo", 12)
+	var out map[string]any
+	available, err := h.GitHubGet(ctx, "/repos/example/repo/pulls/12", &out)
 	if err != nil || available || otherCalls.Load() != 0 {
 		t.Fatalf("available %v, error %v, wrong-host calls %d", available, err, otherCalls.Load())
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -26,13 +27,15 @@ func todoHasActiveAgent(t Todo) bool {
 	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() })
 }
 
+var githubPRURL = lazyre.New(`https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*\b`)
+
 // normalizePRKey returns a canonical comparison key for a PR URL across stage records and repository bindings.
 func normalizePRKey(u string) string {
 	u = strings.TrimSpace(u)
 	if u == "" {
 		return ""
 	}
-	if ciPRURL.MatchString(u) {
+	if githubPRURL.MatchString(u) {
 		return normalizePRURL(u)
 	}
 	return strings.ToLower(strings.TrimRight(u, "/"))
@@ -90,7 +93,7 @@ func (s *Service) todoDeliveryPRs(ctx context.Context, t Todo) ([]string, error)
 
 	for _, u := range append([]string{t.PRURL}, t.PRs...) {
 		u = strings.TrimSpace(u)
-		if u == "" || !ciPRURL.MatchString(u) && prLink.FindString(u) != u {
+		if u == "" || !githubPRURL.MatchString(u) && prLink.FindString(u) != u {
 			continue
 		}
 		add(u)

@@ -35,7 +35,7 @@ func (s *Service) retireTodoWork(keys ...[2]string) {
 		if e.InteractionID != "" {
 			delete(s.work.cards, e.InteractionID)
 		}
-		e.WakeAt, e.Work.WakeAt, e.Work.CI, e.InteractionID, e.Work.InteractionID = nil, nil, nil, "", ""
+		e.WakeAt, e.Work.WakeAt, e.InteractionID, e.Work.InteractionID = nil, nil, "", ""
 		e.Work.RetiredAt, e.Work.RetiredTurnAt = &now, nil
 		e.UpdatedAt = now
 		saved := *e
@@ -80,7 +80,6 @@ func (s *Service) workStartedObserved(ctx context.Context, machine, sid string, 
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.started[k] = now
-	delete(s.work.viewed, k)
 	if s.work.triaging[k] {
 		s.work.generation[k]++
 	}
@@ -179,12 +178,8 @@ func (s *Service) workSeen(machine, sid string, at time.Time) {
 		s.work.seen[k] = at
 	}
 	started := s.work.started[k]
-	currentView := started.IsZero() || !at.Before(started)
-	if currentView {
-		s.work.viewed[k] = true
-		if s.work.triaging[k] {
-			s.work.generation[k]++
-		}
+	if s.work.triaging[k] && (started.IsZero() || !at.Before(started)) {
+		s.work.generation[k]++
 	}
 	e, ok := s.work.entries[k]
 	if !ok || e.Work.Phase == "" {
@@ -193,18 +188,7 @@ func (s *Service) workSeen(machine, sid string, at time.Time) {
 	}
 	first := previousSeen.Before(e.TurnAt) && !at.Before(e.TurnAt)
 	phase, on, turn := e.Work.Phase, e.Work.On, e.TurnAt
-	var cancelled *db.SessionWork
-	if currentView && e.Work.CI != nil && e.WakeAt != nil {
-		e.Work.CI, e.Work.WakeAt, e.WakeAt = nil, nil, nil
-		e.UpdatedAt = time.Now().UTC()
-		saved := *e
-		cancelled = &saved
-	}
 	s.work.mu.Unlock()
-	if cancelled != nil {
-		s.saveWork(*cancelled)
-		s.publishSoon()
-	}
 	if first {
 		s.workEvent(machine, sid, "seen", map[string]any{"after": at.Sub(turn).Seconds(), "phase": phase, "on": on})
 	}
@@ -334,7 +318,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 			return // activity during the transcript read invalidated this turn
 		}
 		if latest.Status != proto.StatusDone || latest.PendingInteractions > 0 || len(latest.Queued) > 0 {
-			e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, nil, nil
+			e.WakeAt, e.Work.WakeAt = nil, nil
 		}
 		if !s.putTriageWork(e, generation) {
 			return
