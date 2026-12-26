@@ -164,9 +164,11 @@ export function noteArchivedSession(s: Session) {
   noteArchived(s, true);
 }
 
-/** Snapshot of archived sessions already observed by this client (read-only, zero network calls). */
-export function getKnownArchivedSessions(): Session[] {
-  return [...known.values()];
+let knownList: { rev: number; rows: readonly Session[] } | undefined;
+/** Snapshot of archived sessions already observed by this client (read-only, zero network calls): the same list until one of them changes. */
+export function getKnownArchivedSessions(): readonly Session[] {
+  if (knownList?.rev !== knownArchivedRev()) knownList = { rev: knownArchivedRev(), rows: [...known.values()] };
+  return knownList.rows;
 }
 
 /** Subscribes to changes in locally known archived sessions. */

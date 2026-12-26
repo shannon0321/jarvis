@@ -45,6 +45,27 @@ function sessionMatchesID(s: Session, needle: string, lower: string): "exact" | 
   return null;
 }
 
+// Every id and alias of a list, lowercased and sorted, so a lookup costs a binary search: chips of one reply ask the same list.
+const idIndex = new WeakMap<readonly Session[], { key: string; at: number }[]>();
+function indexOf(all: readonly Session[]) {
+  let index = idIndex.get(all);
+  if (!index) {
+    index = all.flatMap((s, at) => [s.session_id, ...(s.aliases ?? [])].map((id) => ({ key: id.toLowerCase(), at })));
+    index.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    idIndex.set(all, index);
+  }
+  return index;
+}
+/** The rows whose id or alias starts with `lower`, in the list's own order. */
+function candidatesFor(all: readonly Session[], lower: string): Session[] {
+  const index = indexOf(all);
+  let lo = 0, hi = index.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (index[mid].key < lower) lo = mid + 1; else hi = mid; }
+  const found = new Set<number>();
+  for (let i = lo; i < index.length && index[i].key.startsWith(lower); i++) found.add(index[i].at);
+  return [...found].sort((a, b) => a - b).map((at) => all[at]);
+}
+
 /** Matches an agent session id or 8+ prefix across all rows (or one machine when `mid` is set), newest first. */
 export function matchSessionPrefix(all: readonly Session[], sid: string, mid?: string): { kind: "exact" | "prefix" | "ambiguous" | "unlisted"; session?: Session; candidates: Session[] } {
   const needle = sid.trim();
@@ -53,7 +74,7 @@ export function matchSessionPrefix(all: readonly Session[], sid: string, mid?: s
   const exact: Session[] = [];
   const prefixed: Session[] = [];
   const seen = new Set<string>();
-  for (const s of all) {
+  for (const s of candidatesFor(all, lower)) {
     if (mid && s.machine_id !== mid) continue;
     const key = `${s.machine_id}\0${s.session_id}`;
     if (seen.has(key)) continue;

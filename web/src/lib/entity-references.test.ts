@@ -5,6 +5,7 @@ import {
   resolveLocalEntityRef,
   type LocalEntitySnapshot,
 } from "./entity-references";
+import { resetManagerChoice, setRosterDefault } from "./manager-choice";
 import { matchMachineRef, matchSessionPrefix } from "./session-link";
 import type { TaskPlan } from "./feed";
 import type { Todo } from "./todos";
@@ -146,6 +147,38 @@ describe("resolveLocalEntityRef & session-link helpers", () => {
     sessionsPaged: false,
     manager: "assistant",
   };
+
+  it("reads a replaced list afresh: what a push added or renamed is found", () => {
+    const todo = { kind: "todo" as const, raw: sharedTodo1.id, id: sharedTodo1.id };
+    const agent = { kind: "agent" as const, raw: "shared99-cccc", id: "shared99-cccc" };
+    expect(resolveLocalEntityRef(todo, baseSnapshot).candidate?.title).toBe("Task A");
+    expect(resolveLocalEntityRef(agent, baseSnapshot).status).toBe("unresolved");
+    const added = makeSession({ machine_id: "box-a", session_id: "shared99-cccc-1111-2222-333333333333", title: "Later worker" });
+    const later = { ...baseSnapshot, todos: [{ ...sharedTodo1, title: "Renamed" }], sessions: [...baseSnapshot.sessions, added] };
+    expect(resolveLocalEntityRef(todo, later).candidate?.title).toBe("Renamed");
+    expect(resolveLocalEntityRef(agent, later).candidate?.title).toBe("Later worker");
+  });
+
+  it("finds a row by its alias too, by the front or the whole of it, in any case", () => {
+    const moved = makeSession({ machine_id: "box-a", session_id: "11111111-2222-3333-4444-555555555555", aliases: ["AGY-FEEDF00D-aaaa"], title: "Moved worker" });
+    const snapshot = { ...baseSnapshot, sessions: [...baseSnapshot.sessions, moved] };
+    for (const id of ["agy-feedf00d", "agy-feedf00d-aaaa", "AGY-FEEDF00D"]) {
+      expect(resolveLocalEntityRef({ kind: "agent", raw: id, id }, snapshot).candidate?.title).toBe("Moved worker");
+    }
+  });
+
+  it("asks again which rows are the manager's once the roster names another default", () => {
+    const unnamed = makeTodo({ id: "todo_fedcba9876543210", title: "No manager named", manager: undefined });
+    const ref = { kind: "todo" as const, raw: unnamed.id, id: unnamed.id };
+    const snapshot = { ...baseSnapshot, todos: [unnamed], manager: "second" };
+    expect(resolveLocalEntityRef(ref, snapshot).status).toBe("unresolved");
+    setRosterDefault("second");
+    try {
+      expect(resolveLocalEntityRef(ref, snapshot).status).toBe("unique");
+    } finally {
+      resetManagerChoice();
+    }
+  });
 
   it("resolves closed todos by full ID and unique prefix, and flags same-prefix collisions as ambiguous", () => {
     const closedHit = resolveLocalEntityRef({ kind: "todo", raw: "todo_1312a951", id: "todo_1312a951" }, baseSnapshot);

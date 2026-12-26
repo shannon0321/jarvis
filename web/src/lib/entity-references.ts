@@ -5,7 +5,7 @@
 // while EntityReference subscribes to live store updates at render time.
 
 import { sessionTitle, stateOf } from "./format";
-import { sameManager } from "./manager-choice";
+import { defaultManager, sameManager } from "./manager-choice";
 import { matchMachineRef, matchSessionPrefix } from "./session-link";
 import type { TaskPlan } from "./feed";
 import { isClosed, type Todo } from "./todos";
@@ -570,20 +570,51 @@ function compareTodosNewest(a: Todo, b: Todo): number {
   return tb - ta || a.id.localeCompare(b.id);
 }
 
+// Every chip of a reply asks the same snapshot, so what costs a pass over all rows is worked out once per list and kept
+// with it. That holds because the store replaces a list that changed and never edits one in place.
+const perList = <L extends readonly unknown[], V>() => {
+  const kept = new WeakMap<L, Map<string, V>>();
+  return (list: L, key: string, make: () => V): V => {
+    let byKey = kept.get(list);
+    if (!byKey) kept.set(list, byKey = new Map());
+    let value = byKey.get(key);
+    if (value === undefined) byKey.set(key, value = make());
+    return value;
+  };
+};
+/** A manager as sameManager reads it now: the roster may name another default after a list came in. */
+const scopeKey = (manager?: string) => `${defaultManager()}\0${manager || defaultManager()}`;
+const scopedCache = perList<readonly Todo[], readonly Todo[]>();
+const todosOfManager = (todos: readonly Todo[], manager?: string) => scopedCache(todos, scopeKey(manager), () => todos.filter((t) => sameManager(t.manager, manager)));
+const loweredCache = perList<readonly Todo[], { id: string; todo: Todo }[]>();
+const loweredTodos = (todos: readonly Todo[]) => loweredCache(todos, "", () => todos.map((todo) => ({ id: todo.id.toLowerCase(), todo })));
+const byIdCache = perList<readonly Todo[], Map<string, Todo>>();
+const todosById = (todos: readonly Todo[]) => byIdCache(todos, "", () => {
+  const byId = new Map<string, Todo>();
+  for (const { id, todo } of loweredTodos(todos)) if (!byId.has(id)) byId.set(id, todo);
+  return byId;
+});
+const archivedSeen = new WeakMap<readonly Session[], number>();
+let archivedLists = 0;
+const listNo = (list: readonly Session[]) => archivedSeen.get(list) ?? (archivedSeen.set(list, ++archivedLists), archivedLists);
+const sessionsCache = perList<readonly Session[], Session[]>();
+const sessionsOf = (live: readonly Session[], archived: readonly Session[], manager?: string) =>
+  sessionsCache(live, `${listNo(archived)}\0${scopeKey(manager)}`, () => dedupeSessions(live, archived, manager));
+
 /** Resolves one entity reference purely against the current local client snapshot. */
 export function resolveLocalEntityRef(
   ref: Pick<EntityRef, "kind" | "raw" | "id" | "machine" | "bareHex">,
   snapshot: LocalEntitySnapshot,
 ): LocalEntityMatch {
-  const scopedTodos = snapshot.todos.filter((t) => sameManager(t.manager, snapshot.manager));
+  const scopedTodos = todosOfManager(snapshot.todos, snapshot.manager);
 
   if (ref.kind === "todo") {
     const lower = ref.id.toLowerCase();
-    const exact = scopedTodos.find((t) => t.id.toLowerCase() === lower);
+    const exact = todosById(scopedTodos).get(lower);
     if (exact) {
       return { status: "unique", candidate: todoToCandidate(exact), todo: exact, needsRemote: false };
     }
-    const prefixed = scopedTodos.filter((t) => t.id.toLowerCase().startsWith(lower)).sort(compareTodosNewest);
+    const prefixed = loweredTodos(scopedTodos).filter((e) => e.id.startsWith(lower)).map((e) => e.todo).sort(compareTodosNewest);
     if (prefixed.length === 1 && snapshot.todosLoaded) {
       return { status: "unique", candidate: todoToCandidate(prefixed[0]!), todo: prefixed[0]!, needsRemote: false };
     }
@@ -608,7 +639,7 @@ export function resolveLocalEntityRef(
       }
       targetMid = m.id;
     }
-    const allSessions = dedupeSessions(snapshot.sessions, snapshot.archivedSessions, snapshot.manager);
+    const allSessions = sessionsOf(snapshot.sessions, snapshot.archivedSessions, snapshot.manager);
     const match = matchSessionPrefix(allSessions, ref.id, targetMid);
     const hasOfflineMachine = targetMid
       ? scopedMachines.some((m) => m.id === targetMid && !m.online)

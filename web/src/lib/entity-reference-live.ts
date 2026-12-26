@@ -152,7 +152,10 @@ function agentStatusLabel(state: string, offline?: boolean): string {
   return Object.hasOwn(STATE_LABEL, known) ? STATE_LABEL[known] : STATE_LABEL.unknown;
 }
 
+// One list for all the chips of one push: they pass the same three objects.
+let flatKept: { sessions: Record<string, Session[]>; summaries: Session[]; taskRows: Record<string, Session>; out: Session[] } | undefined;
 function allStoreSessions(sessions: Record<string, Session[]>, summaries: Session[], taskRows: Record<string, Session>): Session[] {
+  if (flatKept && flatKept.sessions === sessions && flatKept.summaries === summaries && flatKept.taskRows === taskRows) return flatKept.out;
   const out: Session[] = [];
   const seen = new Set<string>();
   const add = (s: Session) => {
@@ -164,6 +167,7 @@ function allStoreSessions(sessions: Record<string, Session[]>, summaries: Sessio
   for (const rows of Object.values(sessions)) for (const s of rows) add(s);
   for (const s of summaries) add(s);
   for (const s of Object.values(taskRows)) add(s);
+  flatKept = { sessions, summaries, taskRows, out };
   return out;
 }
 
