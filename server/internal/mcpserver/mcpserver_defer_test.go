@@ -216,6 +216,7 @@ func TestAgyDefersSupervisorConditionsBehindPersonaCall(t *testing.T) {
 }
 
 func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "")
 	t.Setenv("PERSONA_ASSISTANT", "0")
 	t.Setenv("PERSONA_GUEST", "")
 	t.Setenv("PERSONA_SESSION_ID", "sess-role-test")
@@ -354,6 +355,19 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 				}
 				notified := 0
 				c := progressiveCatalog{notify: func() { notified++ }}
+
+				initialized, rpcErr := c.handle(ctx, "test", request{Method: "initialize"})
+				if rpcErr != nil {
+					t.Fatal(rpcErr)
+				}
+				instructions, _ := initialized.(map[string]any)["instructions"].(string)
+				want := "and call the tool directly"
+				if agy {
+					want = "{name, describe: true}"
+				}
+				if !strings.Contains(instructions, "persona_call {query}") || !strings.Contains(instructions, "{load: [name]}") || !strings.Contains(instructions, want) {
+					t.Fatalf("initialize instructions = %q, want lookup and loading guidance including %q", instructions, want)
+				}
 
 				listed := progressiveList(t, &c, ctx)
 				names := toolNames(listed)

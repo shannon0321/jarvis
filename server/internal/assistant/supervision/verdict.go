@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -84,14 +85,38 @@ const (
 
 const verbsRule = "task_review takes todo_id and exactly one of accept, rework, wait or close"
 
+type optionalTime struct{ time.Time }
+
+func (t *optionalTime) UnmarshalJSON(raw []byte) error {
+	var value string
+	if json.Unmarshal(raw, &value) == nil && strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return t.Time.UnmarshalJSON(raw)
+}
+
 // ReadVerdict decodes task_review's arguments as its schema has them. Anything else is refused, naming the verbs, and
 // a verb missing a part names every part missing at once.
 func ReadVerdict(args json.RawMessage) (Verdict, error) {
 	var v Verdict
+	input := struct {
+		*Verdict
+		Verification []struct {
+			assistantwire.CriterionVerification
+			VerifiedAt optionalTime `json:"verified_at"`
+		} `json:"verification"`
+	}{Verdict: &v}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
+	if err := dec.Decode(&input); err != nil {
 		return Verdict{}, fmt.Errorf("%s (%v)", verbsRule, err)
+	}
+	if input.Verification != nil {
+		v.Verification = make([]assistantwire.CriterionVerification, len(input.Verification))
+		for i, observed := range input.Verification {
+			observed.CriterionVerification.VerifiedAt = observed.VerifiedAt.Time
+			v.Verification[i] = observed.CriterionVerification
+		}
 	}
 	if v.TodoID = strings.TrimSpace(v.TodoID); v.TodoID == "" {
 		return Verdict{}, errors.New(verbsRule + ": todo_id is missing")

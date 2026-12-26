@@ -38,6 +38,7 @@ func RenderJSONSchemaRetry(problem string) string { return render("tools/json_sc
 // no runtime's own way of asking the user.
 type MCPInstructions struct {
 	Assistant      bool
+	Guest          bool
 	Agy            bool
 	InteractiveTTY bool
 }

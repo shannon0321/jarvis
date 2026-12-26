@@ -306,7 +306,7 @@ func (c *progressiveCatalog) handle(ctx context.Context, version string, req req
 			"serverInfo":      map[string]any{"name": "persona", "version": version},
 		}
 		text := prompts.RenderMCPInstructions(prompts.MCPInstructions{
-			Assistant: isAssistant(), Agy: agy, InteractiveTTY: os.Getenv("PERSONA_INTERACTIVE_TTY") == "1",
+			Assistant: isAssistant(), Guest: isGuest(), Agy: agy, InteractiveTTY: os.Getenv("PERSONA_INTERACTIVE_TTY") == "1",
 		})
 		// Managed terminal sessions use this handshake to add system instructions without changing their shell launch.
 		if agy && ticket == nil || !agy && !isAssistant() && !isGuest() &&

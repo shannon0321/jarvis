@@ -429,6 +429,7 @@ func TestToolsCallInvalidParamsOverServe(t *testing.T) {
 // The instructions every client reads when it connects hold for every runtime: an assistant conversation uses its native question
 // tool. The shared instructions are independent of runtime and channel.
 func TestInitializeInstructionsHoldForEveryRuntime(t *testing.T) {
+	t.Setenv("PERSONA_INTERACTIVE_TTY", "0")
 	instructions := func() string {
 		t.Helper()
 		res, rerr := handle(context.Background(), "test", request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "initialize"})
@@ -439,9 +440,11 @@ func TestInitializeInstructionsHoldForEveryRuntime(t *testing.T) {
 		return text
 	}
 	t.Setenv("PERSONA_ASSISTANT", "0")
+	t.Setenv("PERSONA_GUEST", "1")
 	if got := instructions(); got != "" {
-		t.Fatalf("an agent's instructions: %q", got)
+		t.Fatalf("a guest's instructions: %q", got)
 	}
+	t.Setenv("PERSONA_GUEST", "0")
 	t.Setenv("PERSONA_ASSISTANT", "1")
 	got := instructions()
 	for _, want := range []string{"native question tool", "schedule_followup", "agents_list"} {
