@@ -44,51 +44,10 @@ func (d *Devices) CancelPendingAgentSends(ctx context.Context, machine, session 
 	if store == nil {
 		return 0, nil
 	}
-	if !d.heldLoad(ctx) {
-		return 0, errHeldStore
-	}
-	h := &d.held
-	h.mu.Lock()
-	var pending []*heldRow
-	for _, r := range h.rows[machine] {
-		if r.SessionID != session || !r.Interaction || r.OwnerInteraction || !strings.HasPrefix(r.OpID, "agent-send-") || r.State != db.HeldWaiting || r.checkFirst() {
-			continue
-		}
-		if r.taken() || r.stale {
-			h.mu.Unlock()
-			return 0, errHeldSendingNow
-		}
-		pending = append(pending, r)
-	}
-	for _, r := range pending {
-		r.busy = true
-	}
-	h.mu.Unlock()
-	if len(pending) == 0 {
-		return 0, nil
-	}
-	defer func() {
-		h.mu.Lock()
-		for _, r := range pending {
-			r.busy = false
-		}
-		h.mu.Unlock()
-		d.heldChanged(machine)
-		d.heldWake(machine)
-	}()
-	sctx, cancel := heldStoreCtx(ctx)
-	defer cancel()
-	for i, r := range pending {
-		ok, err := store.DeleteHeldOperation(sctx, r.Seq, db.HeldWaiting)
-		if err != nil {
-			return i, errHeldStore
-		}
-		if !ok {
-			return i, errHeldSendingNow
-		}
-		h.mu.Lock()
-		h.dropLocked(machine, r.Seq)
-		h.mu.Unlock()
-	}
-	return len(pending), nil
+	count, err := d.heldQueue().CancelPending(ctx, machine, session,
+		func(id string) bool { return strings.HasPrefix(id, "agent-send-") },
+		func(ctx context.Context, seq int64) (bool, error) {
+			return store.DeleteHeldOperation(ctx, seq, db.HeldWaiting)
+		})
+	return count, heldError(err)
 }

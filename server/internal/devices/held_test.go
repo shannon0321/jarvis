@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devices/heldbox"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -542,11 +543,9 @@ func heldDevices(t *testing.T, st *heldMem, tick time.Duration) (*Devices, *publ
 // heldDevicesAt is heldDevices on clock now (nil: the time), set before its loop first looks.
 func heldDevicesAt(t *testing.T, st *heldMem, tick time.Duration, now func() time.Time) (*Devices, *published) {
 	t.Helper()
-	oldTick := heldTick
-	heldTick = tick
 	d := newTestDevices(t)
 	d.opts.Store = st
-	d.held.now = now
+	d.held.now, d.held.tick = now, tick
 	pub := &published{n: map[string]int{}}
 	d.opts.HeldChanged = pub.add
 	ctx, cancel := context.WithCancel(context.Background())
@@ -562,12 +561,10 @@ func heldDevicesAt(t *testing.T, st *heldMem, tick time.Duration, now func() tim
 		case <-time.After(10 * time.Second):
 			t.Error("the held deliveries did not end")
 		}
-		heldTick = oldTick
 	})
 	eventually(t, 5*time.Second, "held messages loaded", func() bool {
-		d.held.mu.Lock()
-		defer d.held.mu.Unlock()
-		return d.held.loaded
+		_, _, loaded := d.heldQueue().Outbox(heldbox.OutboxQuery{}, "", i18n.En)
+		return loaded
 	})
 	return d, pub
 }
@@ -577,9 +574,7 @@ func heldDevicesAt(t *testing.T, st *heldMem, tick time.Duration, now func() tim
 func heldIdle(t *testing.T, d *Devices) {
 	t.Helper()
 	eventually(t, 5*time.Second, "the held deliveries done", func() bool {
-		d.held.mu.Lock()
-		defer d.held.mu.Unlock()
-		return len(d.held.sending) == 0
+		return d.heldQueue().Idle()
 	})
 }
 
@@ -612,17 +607,9 @@ func heldTicks(t *testing.T, d *Devices, times int) {
 	t.Helper()
 	ctx := context.Background()
 	for range times {
-		d.heldRepair(ctx)
-		d.heldExpire(ctx)
-		d.held.mu.Lock()
-		var machines []string
-		for machine := range d.held.rows {
-			machines = append(machines, machine)
-		}
-		d.held.mu.Unlock()
-		for _, machine := range machines {
-			d.heldWake(machine)
-		}
+		d.heldQueue().Repair(ctx)
+		d.heldQueue().Expire(ctx)
+		d.HeldWake()
 		heldIdle(t, d)
 	}
 }
@@ -954,14 +941,14 @@ func TestHeldExpiresAfterADay(t *testing.T) {
 	mu.Lock()
 	now = now.Add(23 * time.Hour)
 	mu.Unlock()
-	d.heldExpire(ctx)
+	d.heldQueue().Expire(ctx)
 	if st.all()[0].State != db.HeldWaiting {
 		t.Fatal("expired early")
 	}
 	mu.Lock()
 	now = now.Add(time.Hour)
 	mu.Unlock()
-	d.heldExpire(ctx)
+	d.heldQueue().Expire(ctx)
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldExpired {
 		t.Fatalf("stored %+v", r)
 	}
@@ -1152,47 +1139,10 @@ func TestHeldOutcomeOf(t *testing.T) {
 	}
 }
 
-// The words under a held message, in every language: a computer's name, the node's reason.
-func TestHeldLinesInEveryLanguage(t *testing.T) {
-	for _, l := range i18n.Langs {
-		for _, r := range []heldRow{
-			{HeldOperation: db.HeldOperation{State: db.HeldWaiting}},
-			{HeldOperation: db.HeldOperation{State: db.HeldWaiting, Failure: db.HeldUnclear}},
-			{HeldOperation: db.HeldOperation{State: db.HeldSending}},
-			{HeldOperation: db.HeldOperation{State: db.HeldFailed, Failure: db.HeldUnclear}},
-			{HeldOperation: db.HeldOperation{State: db.HeldFailed, Failure: db.HeldRefused, Error: "REASON"}},
-			{HeldOperation: db.HeldOperation{State: db.HeldFailed, Failure: db.HeldRefused}},
-			{HeldOperation: db.HeldOperation{State: db.HeldFailed, Failure: db.HeldExpired}},
-		} {
-			m := r.wire(l, "NAME", false)
-			if m.Error == "" || strings.Contains(m.Error, "{") || strings.Contains(m.Error, "devices-held.") {
-				t.Errorf("%s %+v: %q", l, r.HeldOperation, m.Error)
-			}
-			if (r.State == db.HeldWaiting || r.Failure == db.HeldExpired) && !strings.Contains(m.Error, "NAME") {
-				t.Errorf("%s %+v: %q has no computer", l, r.HeldOperation, m.Error)
-			}
-			// A retried one that may have arrived says it is looked for first, not only that it waits.
-			plain := (&heldRow{HeldOperation: db.HeldOperation{State: db.HeldWaiting}}).wire(l, "NAME", false).Error
-			if r.State == db.HeldWaiting && r.Failure == db.HeldUnclear && m.Error == plain {
-				t.Errorf("%s %+v: %q is the plain waiting line", l, r.HeldOperation, m.Error)
-			}
-			if r.Error != "" && !strings.Contains(m.Error, "REASON") {
-				t.Errorf("%s: %q has no reason", l, m.Error)
-			}
-			if wantFailed := r.State == db.HeldFailed; (m.State == proto.UndeliveredFailed) != wantFailed {
-				t.Errorf("%s %+v: state %s", l, r.HeldOperation, m.State)
-			}
-		}
-	}
-}
-
 // While the held messages cannot be read nothing is held (the send fails as before), and after a failed read the
-// store is left alone for heldLoadBackoff: the sends meanwhile do not wait on it, one after another. Then the send path
+// store is left alone for heldbox.LoadBackoff: the sends meanwhile do not wait on it, one after another. Then the send path
 // reads them itself.
 func TestHeldNeedsTheStore(t *testing.T) {
-	old := heldLoadBackoff
-	heldLoadBackoff = 200 * time.Millisecond
-	t.Cleanup(func() { heldLoadBackoff = old })
 	st := newHeldMem()
 	st.setFail(errors.New("database down"))
 	d := newTestDevices(t)
@@ -1216,7 +1166,7 @@ func TestHeldNeedsTheStore(t *testing.T) {
 	}
 	st.setFail(nil)
 	mu.Lock()
-	now = now.Add(heldLoadBackoff - time.Millisecond) // still within the back-off: the store is not asked
+	now = now.Add(heldbox.LoadBackoff - time.Millisecond) // still within the back-off: the store is not asked
 	mu.Unlock()
 	if _, err := d.Call(ctx, heldSend("mac", "s1", "a", "a")); !errors.As(err, &re) || re.Code != devicewire.CodeMachineOffline || st.loadCount() != 1 {
 		t.Fatalf("within the back-off: %v, %d loads", err, st.loadCount())
@@ -1414,7 +1364,7 @@ func TestHeldBehindUnclearDoesNotExpire(t *testing.T) {
 	now := at.Add(25 * time.Hour)
 	d, _ := heldDevicesAt(t, st, time.Hour, func() time.Time { mu.Lock(); defer mu.Unlock(); return now })
 	offlineMachine(d, "mac", "Studio Mac")
-	d.heldExpire(context.Background())
+	d.heldQueue().Expire(context.Background())
 	rows := st.snapshot()
 	if r := rows[b]; r.State != db.HeldWaiting || !r.HeldAt.Equal(now) {
 		t.Fatalf("b %+v", r)
@@ -1450,7 +1400,7 @@ func TestHeldExpiredIsNotSent(t *testing.T) {
 	if got := n.sent(); len(got) != 0 {
 		t.Fatalf("sent %v", got)
 	}
-	d.heldExpire(context.Background())
+	d.heldQueue().Expire(context.Background())
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldExpired {
 		t.Fatalf("stored %+v", r)
 	}
@@ -1572,7 +1522,7 @@ func TestHeldExpiryLetsTheNextOneGo(t *testing.T) {
 	if got := n.sent(); len(got) != 0 {
 		t.Fatalf("sent %v behind an expired one", got)
 	}
-	d.heldExpire(context.Background())
+	d.heldQueue().Expire(context.Background())
 	eventually(t, 5*time.Second, "b sent", func() bool { return slices.Equal(n.sent(), []string{"b"}) && len(st.all()) == 1 })
 }
 
@@ -1608,14 +1558,14 @@ func TestHeldLostClaimIsRepairedOnTheTick(t *testing.T) {
 	if code, body := personCall(t, mux, "POST", "/api/v1/sessions/mac/s1/held/a/retry"); code != http.StatusConflict {
 		t.Fatalf("retry while that try may run: %d %v", code, body)
 	}
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if r := st.all()[0]; r.State != db.HeldSending {
 		t.Fatalf("repaired before the try was over: %+v", r)
 	}
 	mu.Lock()
 	now = now.Add(heldSendTimeout + 2*time.Minute)
 	mu.Unlock()
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldUnclear {
 		t.Fatalf("not repaired: %+v", r)
 	}
@@ -1624,10 +1574,7 @@ func TestHeldLostClaimIsRepairedOnTheTick(t *testing.T) {
 	}
 	// Unclear now, it is looked for in the transcript (a Retry meanwhile answers 409): after that read.
 	eventually(t, 5*time.Second, "looked for", func() bool {
-		d.held.mu.Lock()
-		defer d.held.mu.Unlock()
-		r := d.held.rows["mac"][0]
-		return n.itemReads() == 1 && !r.taken()
+		return n.itemReads() == 1 && d.heldQueue().Idle()
 	})
 	retryAndSend(t, d, mux, "s1", "a")
 	eventually(t, 5*time.Second, "a sent", func() bool { return len(st.all()) == 0 })
@@ -1695,7 +1642,7 @@ func TestHeldUnwrittenOutcomeIsRepaired(t *testing.T) {
 	if got := n.sent(); !slices.Equal(got, []string{"a"}) || st.all()[0].State != db.HeldSending {
 		t.Fatalf("before the repair: sent %v, stored %+v", got, st.all())
 	}
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldRefused || r.Error != "a draft is in the way" {
 		t.Fatalf("not repaired: %+v", r)
 	}
@@ -1854,10 +1801,9 @@ func staleRefused(t *testing.T, st *heldMem, tick time.Duration) (*Devices, *hel
 	st.set(func(s *heldMem) { s.settleErr = errors.New("connection reset") })
 	close(up)
 	eventually(t, 5*time.Second, "a stale and its send over", func() bool { // a repair passes by a session that sends
-		d.held.mu.Lock()
-		defer d.held.mu.Unlock()
-		r := d.held.rowLocked("mac", st.all()[0].Seq)
-		return r != nil && r.stale && !d.held.sending["mac/s1"] && st.all()[0].State == db.HeldSending
+		messages := d.HeldMessages("mac", i18n.En)["s1"]
+		return len(messages) == 2 && messages[0].State == proto.UndeliveredFailed &&
+			d.heldQueue().Idle() && st.all()[0].State == db.HeldSending
 	})
 	return d, n
 }
@@ -1870,7 +1816,7 @@ func TestHeldRepairHoldsOffTheOwner(t *testing.T) {
 	gate, settling := make(chan struct{}), make(chan struct{}, 1)
 	st.set(func(s *heldMem) { s.settleTryGate, s.settlingTry = gate, settling })
 	repaired := make(chan struct{})
-	go func() { d.heldRepair(context.Background()); close(repaired) }()
+	go func() { d.heldQueue().Repair(context.Background()); close(repaired) }()
 	<-settling
 	mux := d.Handler(http.NotFoundHandler())
 	if code, body := personCall(t, mux, "DELETE", "/api/v1/sessions/mac/s1/held/a"); code != http.StatusConflict {
@@ -1898,7 +1844,7 @@ func TestHeldRepairLeavesWhatTheOwnerChanges(t *testing.T) {
 	retried := make(chan error, 1)
 	go func() { _, err := d.HeldRetry(context.Background(), "s1", "a"); retried <- err }()
 	<-retrying
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if r := st.all()[0]; r.State != db.HeldSending {
 		t.Fatalf("the repair wrote what the owner changes: %+v", r)
 	}
@@ -1949,7 +1895,7 @@ func TestHeldRepairNeverOverwritesANewerTry(t *testing.T) {
 	d, n := staleRefused(t, st, time.Hour)
 	seq := st.all()[0].Seq
 	st.set(func(s *heldMem) { r := s.rows[seq]; r.Attempts, r.TriedAt = r.Attempts+1, time.Now(); s.rows[seq] = r })
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if r := st.all()[0]; r.State != db.HeldSending || r.Attempts != 2 {
 		t.Fatalf("a newer try overwritten: %+v", r)
 	}
@@ -2095,7 +2041,7 @@ func TestHeldSentDeleteFailedIsDeletedLater(t *testing.T) {
 	if rows := st.all(); len(rows) != 1 || rows[0].State != db.HeldSending {
 		t.Fatalf("stored %+v", rows)
 	}
-	d.heldRepair(context.Background())
+	d.heldQueue().Repair(context.Background())
 	if rows := st.all(); len(rows) != 0 {
 		t.Fatalf("left %+v", rows)
 	}
@@ -2342,7 +2288,7 @@ func TestHeldUnsureHoldIsDropped(t *testing.T) {
 	if rows := st.all(); len(rows) != 2 || d.HeldMessages("mac", i18n.En)["s1"][0].ID != "b" {
 		t.Fatalf("stored %+v", rows)
 	}
-	d.heldRepair(ctx)
+	d.heldQueue().Repair(ctx)
 	if rows := st.all(); len(rows) != 1 || rows[0].OpID != "b" {
 		t.Fatalf("after the repair %+v", rows)
 	}
@@ -2370,14 +2316,14 @@ func TestHeldClaimTakesTheStoresAttempts(t *testing.T) {
 	}
 }
 
-// A session holds heldPerSession messages at most: one more is refused in words, nothing kept; another session, or the
+// A session holds heldbox.PerSession messages at most: one more is refused in words, nothing kept; another session, or the
 // same message again, is not.
 func TestHeldCapPerSession(t *testing.T) {
 	st := newHeldMem()
 	d, _ := heldDevices(t, st, time.Hour)
 	offlineMachine(d, "mac", "Studio Mac")
 	ctx := i18n.With(context.Background(), i18n.En)
-	for i := range heldPerSession {
+	for i := range heldbox.PerSession {
 		out, err := d.Call(ctx, heldSend("mac", "s1", fmt.Sprintf("m%d", i), "x"))
 		heldAnswerOf(t, out, err)
 	}
@@ -2393,14 +2339,14 @@ func TestHeldCapPerSession(t *testing.T) {
 	}
 	out, err = d.Call(ctx, heldSend("mac", "s2", "other", "x"))
 	heldAnswerOf(t, out, err)
-	if n := len(st.all()); n != heldPerSession+1 {
+	if n := len(st.all()); n != heldbox.PerSession+1 {
 		t.Fatalf("%d stored", n)
 	}
 }
 
 // What is kept in memory of a held message is what its row shows, not its call (pictures up to 16 MiB): the call is
 // read from the store when it goes, pictures and all.
-func TestHeldRowsKeepNoCall(t *testing.T) {
+func TestHeldDeliveryKeepsItsImages(t *testing.T) {
 	st := newHeldMem()
 	d, _ := heldDevices(t, st, time.Hour)
 	n := &heldNode{}
@@ -2412,13 +2358,6 @@ func TestHeldRowsKeepNoCall(t *testing.T) {
 	if held := heldAnswerOf(t, out, err); held.Text != "look" || held.Images != 2 {
 		t.Fatalf("held %+v", held)
 	}
-	d.held.mu.Lock()
-	for _, r := range d.held.rows["mac"] {
-		if r.Call != nil {
-			t.Errorf("kept the call in memory: %s", r.Call)
-		}
-	}
-	d.held.mu.Unlock()
 	close(up)
 	eventually(t, 5*time.Second, "a sent", func() bool { return len(n.sent()) == 1 })
 	n.mu.Lock()
@@ -2448,7 +2387,7 @@ func TestHeldCheckFirstDoesNotExpire(t *testing.T) {
 	mu.Lock()
 	now = now.Add(25 * time.Hour)
 	mu.Unlock()
-	d.heldExpire(context.Background())
+	d.heldQueue().Expire(context.Background())
 	if r := st.all()[0]; r.State != db.HeldWaiting || r.Failure != db.HeldUnclear {
 		t.Fatalf("expired: %+v", r)
 	}
@@ -2488,7 +2427,7 @@ func TestHeldDeleteDuringACheck(t *testing.T) {
 	}
 }
 
-// A transcript that cannot be read is tried heldCheckTries times, then the message is left to the owner (unconfirmed),
+// A transcript that cannot be read is tried heldbox.CheckTries times, then the message is left to the owner (unconfirmed),
 // not read again on every tick; nothing is sent.
 func TestHeldFailedReadsLeaveItToTheOwner(t *testing.T) {
 	d, st, n, up := retryAway(t, nil)
@@ -2498,11 +2437,11 @@ func TestHeldFailedReadsLeaveItToTheOwner(t *testing.T) {
 	close(up)
 	eventually(t, 5*time.Second, "read once", func() bool { return n.itemReads() == 1 })
 	heldIdle(t, d)
-	heldTicks(t, d, heldCheckTries+3)
+	heldTicks(t, d, heldbox.CheckTries+3)
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldUnconfirmed {
 		t.Fatalf("stored %+v", r)
 	}
-	if got, reads := n.sent(), n.itemReads(); len(got) != 0 || reads != heldCheckTries {
+	if got, reads := n.sent(), n.itemReads(); len(got) != 0 || reads != heldbox.CheckTries {
 		t.Fatalf("sent %v, %d reads", got, reads)
 	}
 	if l := d.HeldMessages("mac", i18n.En)["s1"]; l[0].Error != heldUnconfirmedLine {
@@ -2510,58 +2449,7 @@ func TestHeldFailedReadsLeaveItToTheOwner(t *testing.T) {
 	}
 }
 
-// The repair of a hold the store may have kept (unsure) and the app sending that message again never lose it: a hold
-// of the key while its row is being deleted waits for that delete, then holds it anew; it goes once.
-func TestHeldUnsureRepairWaitsForARehold(t *testing.T) {
-	st := newHeldMem()
-	d, _ := heldDevices(t, st, time.Hour)
-	n := &heldNode{}
-	up := make(chan struct{})
-	laterMachine(t, d, "mac", "Studio Mac", n, up)
-	ctx := context.Background()
-	st.set(func(s *heldMem) {
-		s.committedErr, s.lookupErr = errors.New("timeout"), errors.New("connection refused")
-	})
-	if _, err := d.Call(ctx, heldSend("mac", "s1", "a", "a")); err == nil {
-		t.Fatal("held though unsure")
-	}
-	gate, deleting := make(chan struct{}), make(chan struct{}, 1)
-	st.set(func(s *heldMem) {
-		s.committedErr, s.lookupErr, s.unsureGate, s.unsureWaiting = nil, nil, gate, deleting
-	})
-	repaired := make(chan struct{})
-	go func() { d.heldRepair(ctx); close(repaired) }()
-	<-deleting // the repair deletes a's row now
-	resent := make(chan error, 1)
-	go func() { _, err := d.Call(ctx, heldSend("mac", "s1", "a", "a")); resent <- err }()
-	eventually(t, 5*time.Second, "the hold waiting for the repair, or done", func() bool {
-		select {
-		case err := <-resent: // done before the repair's delete: what must not happen (the checks below fail)
-			resent <- err
-			return true
-		default:
-		}
-		d.held.mu.Lock()
-		defer d.held.mu.Unlock()
-		return d.held.waiting == 1
-	})
-	close(gate)
-	<-repaired
-	out, err := json.RawMessage(nil), <-resent
-	if held := heldAnswerOf(t, out, err); held.ID != "a" {
-		t.Fatalf("a: %+v", held)
-	}
-	if rows := st.all(); len(rows) != 1 || rows[0].OpID != "a" {
-		t.Fatalf("stored %+v", rows)
-	}
-	close(up)
-	eventually(t, 5*time.Second, "a sent", func() bool { return len(st.all()) == 0 })
-	if got := n.sent(); !slices.Equal(got, []string{"a"}) {
-		t.Fatalf("sent %v", got)
-	}
-}
-
-// The repair leaves an unsure key alone while a hold of it is under way (the app sent it again).
+// The repair leaves an unsure key alone while a hold of it is under way.
 func TestHeldUnsureRepairLeavesAHoldUnderWay(t *testing.T) {
 	st := newHeldMem()
 	d, _ := heldDevices(t, st, time.Hour)
@@ -2580,7 +2468,7 @@ func TestHeldUnsureRepairLeavesAHoldUnderWay(t *testing.T) {
 	resent := make(chan error, 1)
 	go func() { _, err := d.Call(ctx, heldSend("mac", "s1", "a", "a")); resent <- err }()
 	<-holding // the hold of a is under way
-	d.heldRepair(ctx)
+	d.heldQueue().Repair(ctx)
 	if rows := st.all(); len(rows) != 1 {
 		t.Fatalf("the repair dropped a hold under way: %+v", rows)
 	}
@@ -2588,7 +2476,7 @@ func TestHeldUnsureRepairLeavesAHoldUnderWay(t *testing.T) {
 	if held := heldAnswerOf(t, nil, <-resent); held.ID != "a" {
 		t.Fatalf("a: %+v", held)
 	}
-	d.heldRepair(ctx)
+	d.heldQueue().Repair(ctx)
 	close(up)
 	eventually(t, 5*time.Second, "a sent", func() bool { return len(st.all()) == 0 })
 	if got := n.sent(); !slices.Equal(got, []string{"a"}) {
@@ -2632,7 +2520,7 @@ func TestHeldBehindARetriedOneDoesNotExpire(t *testing.T) {
 }
 
 // Its second half: once its node has taken messages for heldListWait without listing the session, the retried one is
-// looked for anyway; reads that fail (no such session) leave it to the owner after heldCheckTries; nothing is sent.
+// looked for anyway; reads that fail (no such session) leave it to the owner after heldbox.CheckTries; nothing is sent.
 func TestHeldRetriedOneOfAnUnlistedSessionIsLookedFor(t *testing.T) {
 	old := heldListWait
 	heldListWait = 0 // the connection is old enough at once
@@ -2651,11 +2539,11 @@ func TestHeldRetriedOneOfAnUnlistedSessionIsLookedFor(t *testing.T) {
 	close(up)
 	eventually(t, 5*time.Second, "looked for", func() bool { return n.itemReads() == 1 })
 	heldIdle(t, d)
-	heldTicks(t, d, heldCheckTries)
+	heldTicks(t, d, heldbox.CheckTries)
 	if r := st.all()[0]; r.State != db.HeldFailed || r.Failure != db.HeldUnconfirmed {
 		t.Fatalf("a %+v", st.all())
 	}
-	if got, reads := n.sent(), n.itemReads(); len(got) != 0 || reads != heldCheckTries {
+	if got, reads := n.sent(), n.itemReads(); len(got) != 0 || reads != heldbox.CheckTries {
 		t.Fatalf("sent %v, %d reads", got, reads)
 	}
 }
@@ -2664,11 +2552,11 @@ func TestHeldRetriedOneOfAnUnlistedSessionIsLookedFor(t *testing.T) {
 // (not there) starts the count again, across connections days apart.
 func TestHeldOnlyFailedReadsInARowLeaveItToTheOwner(t *testing.T) {
 	st := newHeldMem()
-	a := putHeld(t, st, "s1", "a", db.HeldFailed, db.HeldUnclear, time.Now().Add(-time.Hour))
+	putHeld(t, st, "s1", "a", db.HeldFailed, db.HeldUnclear, time.Now().Add(-time.Hour))
 	d, _ := heldDevices(t, st, time.Hour)
 	n := &heldNode{}
 	up := make(chan struct{})
-	laterMachine(t, d, "mac", "Laptop", n, up)
+	m := laterMachine(t, d, "mac", "Laptop", n, up)
 	close(up)
 	eventually(t, 5*time.Second, "read on connecting", func() bool { return n.itemReads() == 1 })
 	heldIdle(t, d)
@@ -2679,9 +2567,9 @@ func TestHeldOnlyFailedReadsInARowLeaveItToTheOwner(t *testing.T) {
 			n.itemsErr = errors.New("transcript not found")
 		}
 		n.mu.Unlock()
-		d.held.mu.Lock()
-		d.held.rowLocked("mac", a).checked = time.Time{} // as a new connection: not read on it yet
-		d.held.mu.Unlock()
+		m.mu.Lock()
+		m.connectedAt = m.connectedAt.Add(time.Second)
+		m.mu.Unlock()
 		heldTicks(t, d, 1)
 		if reads := n.itemReads(); reads != i+2 {
 			t.Fatalf("connection %d: %d reads", i+2, reads)

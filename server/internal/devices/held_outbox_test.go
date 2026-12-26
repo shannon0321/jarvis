@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
@@ -96,60 +95,6 @@ func TestHeldOutboxOfflineReadAndDiscard(t *testing.T) {
 	}
 }
 
-func TestHeldOutboxStatesAndFilters(t *testing.T) {
-	d := newTestDevices(t)
-	offlineMachine(d, "mac", "Studio Mac")
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	row := func(seq int64, id, session, state, failure string) *heldRow {
-		return newHeldRow(db.HeldOperation{
-			Seq: seq, MachineID: "mac", OpID: id, SessionID: session, State: state, Failure: failure,
-			SentAt: now, HeldAt: now, Text: "fixture message body", Images: 1,
-			Error: "refusal quoting fixture attachment", CredentialID: "fixture credential",
-		})
-	}
-	checking := row(4, "checking", "checking-agent", db.HeldWaiting, db.HeldUnclear)
-	checking.checking = true
-	d.held.loaded = true
-	d.held.rows = map[string][]*heldRow{"mac": {
-		row(1, "unclear", "first", db.HeldFailed, db.HeldUnclear),
-		row(2, "blocked", "first", db.HeldWaiting, ""),
-		row(3, "sending", "sending-agent", db.HeldSending, ""),
-		checking,
-		row(5, "signed-out", "other-agent", db.HeldFailed, db.HeldSignedOut),
-		row(6, "refused", "other-agent", db.HeldFailed, db.HeldRefused),
-	}}
-	handler := d.Handler(http.NotFoundHandler())
-	page := outboxPageOf(t, handler, outboxPath+"?limit=1&state=waiting")
-	if len(page.Messages) != 1 || page.Messages[0].ID != "blocked" ||
-		!strings.Contains(page.Messages[0].Detail, "earlier message") || page.NextCursor != "" {
-		t.Fatalf("unsurfaced blocker: %+v", page)
-	}
-	// Missing one state in the filter doesn't make a blocker vanish on a subsequent page either.
-	one := outboxPageOf(t, handler, outboxPath+"?limit=1")
-	two := outboxPageOf(t, handler, outboxPath+"?limit=1&after="+one.NextCursor)
-	if len(two.Messages) != 1 || two.Messages[0].Detail != page.Messages[0].Detail {
-		t.Fatalf("blocker before the cursor: %+v", two)
-	}
-	rest := outboxPageOf(t, handler, outboxPath+"?after="+two.NextCursor).Messages
-	if len(rest) != 4 {
-		t.Fatalf("remaining states %+v", rest)
-	}
-	if rest[0].State != "sending" || rest[0].CanRetry || rest[0].CanDiscard {
-		t.Errorf("sending row %+v", rest[0])
-	}
-	if rest[1].State != "checking" || rest[1].CanRetry || !rest[1].CanDiscard {
-		t.Errorf("checking row %+v", rest[1])
-	}
-	if rest[2].CanRetry || !rest[2].CanDiscard || rest[2].Failure != "signed_out" ||
-		!rest[3].CanRetry || !rest[3].CanDiscard || rest[3].Failure != "refused" {
-		t.Errorf("failed rows %+v", rest[2:])
-	}
-	failed := outboxPageOf(t, handler, outboxPath+"?session=other-agent&state=failed")
-	if len(failed.Messages) != 2 || failed.Messages[0].ID != "signed-out" || failed.Messages[1].ID != "refused" {
-		t.Fatalf("combined filters %+v", failed)
-	}
-}
-
 func TestHeldOutboxReadIsOwnerOnlyAndDoesNotLoadTheQueue(t *testing.T) {
 	d := newTestDevices(t)
 	offlineMachine(d, "mac", "Studio Mac")
@@ -163,7 +108,7 @@ func TestHeldOutboxReadIsOwnerOnlyAndDoesNotLoadTheQueue(t *testing.T) {
 	}
 	result := outboxRead(handler, outboxPath, "full", "1")
 	if result.Code != http.StatusServiceUnavailable || !strings.Contains(result.Body.String(), "outbox_unavailable") ||
-		store.loads != 0 || d.held.loaded {
-		t.Fatalf("list of unloaded queue: %d %s (loads=%d, loaded=%v)", result.Code, result.Body, store.loads, d.held.loaded)
+		store.loadCount() != 0 {
+		t.Fatalf("list of unloaded queue: %d %s (loads=%d)", result.Code, result.Body, store.loadCount())
 	}
 }

@@ -1,15 +1,19 @@
 package devices
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/devices/heldbox"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -70,100 +74,123 @@ func (d *Devices) listHeldOutbox(w http.ResponseWriter, r *http.Request, m *Mach
 		writeErr(w, http.StatusBadRequest, i18n.Err("outbox.invalid_page"))
 		return
 	}
-	page, ready := d.held.outboxPage(q, m.name(), i18n.From(r.Context()))
+	computer := m.name()
+	messages, next, ready := d.heldQueue().Outbox(heldbox.OutboxQuery{
+		Machine: q.machine, Session: q.session, State: q.state, After: q.after, Limit: q.limit,
+	}, computer, i18n.From(r.Context()))
 	if !ready {
 		// Loading the queue also reconciles interrupted sends. The read must leave that to the delivery loop.
 		writeErrCode(w, http.StatusServiceUnavailable, "outbox_unavailable", i18n.Err("outbox.unavailable"))
 		return
 	}
+	page := devicewire.HeldOutboxPage{MachineID: q.machine, Computer: computer, Messages: messages}
+	if next > 0 {
+		page.NextCursor = q.cursor(next)
+	}
 	writeJSON(w, page)
 }
 
-type outboxRow struct {
-	row     heldRow
-	behind  bool
-	revoked bool
+// postHeldRetry: POST /api/v1/sessions/{mid}/{sid}/held/{msg}/retry → {"ok":true}.
+func (d *Devices) postHeldRetry(w http.ResponseWriter, r *http.Request, m *Machine) {
+	d.heldRoute(w, r, m, d.heldRetry)
 }
 
-func (h *heldBook) outboxPage(q heldOutboxQuery, computer string, lang i18n.Lang) (devicewire.HeldOutboxPage, bool) {
-	rows, cursor, ready := h.outboxRows(q)
-	if !ready {
-		return devicewire.HeldOutboxPage{}, false
-	}
-	page := devicewire.HeldOutboxPage{
-		MachineID: q.machine, Computer: computer, Messages: make([]devicewire.HeldOutboxMessage, 0, len(rows)),
-		NextCursor: cursor,
-	}
-	for _, r := range rows {
-		page.Messages = append(page.Messages, r.message(lang, computer))
-	}
-	return page, true
+// deleteHeld: DELETE /api/v1/sessions/{mid}/{sid}/held/{msg} → {"ok":true}.
+func (d *Devices) deleteHeld(w http.ResponseWriter, r *http.Request, m *Machine) {
+	d.heldRoute(w, r, m, d.heldDelete)
 }
 
-func (h *heldBook) outboxRows(q heldOutboxQuery) ([]outboxRow, string, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.loaded {
-		return nil, "", false
+// heldRoute serves the owner's change of a held message from a person's full device: 404 when there is no such message,
+// 409 while it is being sent.
+func (d *Devices) heldRoute(w http.ResponseWriter, r *http.Request, m *Machine,
+	act func(ctx context.Context, machine, sid, msg string) (bool, error)) {
+	// A Retry sends it again with its sender's provenance: only a person's own full device may (not the hub's token, not
+	// a pairing code), as the hub says.
+	if r.Header.Get(assistantwire.RoleHeader) != "full" || r.Header.Get(assistantwire.PersonHeader) != "1" {
+		writeErrCode(w, http.StatusForbidden, proto.CodeReadOnly, i18n.Err("devices-held.read_only"))
+		return
 	}
-	rows := h.rows[q.machine]
-	out := make([]outboxRow, 0, min(len(rows), q.limit))
-	blocked := make(map[string]bool)
-	var last int64
-	for _, r := range rows {
-		if q.session != "" && r.SessionID != q.session {
-			continue
-		}
-		behind := blocked[r.SessionID]
-		if r.awaitsOwner() {
-			blocked[r.SessionID] = true
-		}
-		if r.Seq <= q.after || q.state != "" && q.state != heldOutboxState(r) {
-			continue
-		}
-		if len(out) == q.limit {
-			return out, q.cursor(last), true
-		}
-		out = append(out, outboxRow{row: *r, behind: behind, revoked: h.revoked[r.CredentialID]})
-		last = r.Seq
-	}
-	return out, "", true
-}
-
-func heldOutboxState(r *heldRow) string {
-	if r.checking {
-		return devicewire.HeldOutboxChecking
-	}
-	switch r.State {
-	case db.HeldSending:
-		return devicewire.HeldOutboxSending
-	case db.HeldFailed:
-		return devicewire.HeldOutboxFailed
-	default:
-		return devicewire.HeldOutboxWaiting
-	}
-}
-
-func (r outboxRow) message(lang i18n.Lang, computer string) devicewire.HeldOutboxMessage {
-	row := r.row
-	state := heldOutboxState(&row)
-	var detail string
+	found, err := act(r.Context(), m.cfg.ID, r.PathValue("sid"), r.PathValue("msg"))
 	switch {
-	case row.Failure == db.HeldRefused && state == devicewire.HeldOutboxFailed:
-		// An Agent's raw refusal can quote message data. The inventory only shows its category.
-		detail = i18n.T(lang, "outbox.refused")
-	case state == devicewire.HeldOutboxChecking:
-		detail = i18n.T(lang, "outbox.checking")
-	case r.behind && state == devicewire.HeldOutboxWaiting:
-		detail = i18n.T(lang, "outbox.behind")
+	case errors.Is(err, errHeldSendingNow), errors.Is(err, errHeldSignedOut):
+		writeErrCode(w, http.StatusConflict, "conflict", err)
+	case err != nil: // the store did not answer: the same 503 and code the manager's logical route answers
+		writeErrCode(w, http.StatusServiceUnavailable, proto.CodeHeldUnavailable, err)
+	case !found:
+		writeErr(w, http.StatusNotFound, i18n.Err("devices-held.not_found"))
 	default:
-		detail = row.wire(lang, computer, false).Error
+		writeJSON(w, map[string]any{"ok": true})
 	}
-	canDiscard := state != devicewire.HeldOutboxSending && !row.busy
-	return devicewire.HeldOutboxMessage{
-		ID: row.OpID, SessionID: row.SessionID, SentAt: row.SentAt, HeldAt: row.HeldAt,
-		State: state, Failure: row.Failure, Detail: detail,
-		CanRetry:   state == devicewire.HeldOutboxFailed && canDiscard && !r.revoked && row.Failure != db.HeldSignedOut,
-		CanDiscard: canDiscard,
+}
+
+// heldStore keeps the held messages (db.DB); a store without it holds none: a send fails as before.
+type heldStore interface {
+	HoldOperation(ctx context.Context, op db.HeldOperation) (db.HeldOperation, bool, error)
+	HeldOperationOf(ctx context.Context, kind, machine, session, opID string) (db.HeldOperation, bool, error)
+	HeldOperations(ctx context.Context, kind string) ([]db.HeldOperation, error)
+	RecoverHeldOperations(ctx context.Context, kind string) (int64, error)
+	ClaimHeldOperation(ctx context.Context, seq int64, at time.Time) (db.HeldOperation, bool, error)
+	SettleHeldOperation(ctx context.Context, seq int64, from, state, failure, reason string) (bool, error)
+	SettleHeldTry(ctx context.Context, seq int64, attempts int, state, failure, reason string) (bool, error)
+	DeleteHeldTry(ctx context.Context, seq int64, attempts int) (bool, error)
+	ConfirmHeldOperation(ctx context.Context, seq int64) (bool, error)
+	DiscardHeldTry(ctx context.Context, seq int64, attempts int) (bool, error)
+	RetryHeldOperation(ctx context.Context, seq int64, at time.Time) (ok, check bool, err error)
+	RenewHeldOperation(ctx context.Context, seq int64, at time.Time) (bool, error)
+	DeleteHeldOperation(ctx context.Context, seq int64, states ...string) (bool, error)
+	DeleteUnsureHeld(ctx context.Context, kind, machine, session, opID string) (bool, error)
+}
+
+type heldStorage struct{ heldStore }
+
+func heldOperation(op db.HeldOperation) heldbox.Operation {
+	return heldbox.Operation{
+		Seq: op.Seq, OpID: op.OpID, MachineID: op.MachineID, SessionID: op.SessionID, Call: op.Call,
+		Lang: op.Lang, State: op.State, Failure: op.Failure, Error: op.Error, SentAt: op.SentAt, HeldAt: op.HeldAt,
+		TriedAt: op.TriedAt, Attempts: op.Attempts, Text: op.Text, Images: op.Images, CredentialID: op.CredentialID,
+		Interaction: op.Interaction, OwnerInteraction: op.OwnerInteraction,
 	}
+}
+
+func (s heldStorage) Put(ctx context.Context, op heldbox.Operation) (heldbox.Operation, bool, error) {
+	saved, fresh, err := s.HoldOperation(ctx, db.HeldOperation{
+		Kind: db.HeldKindMessage, OpID: op.OpID, MachineID: op.MachineID, SessionID: op.SessionID,
+		Call: op.Call, Lang: op.Lang, SentAt: op.SentAt, HeldAt: op.HeldAt,
+	})
+	return heldOperation(saved), fresh, err
+}
+
+func (s heldStorage) Lookup(ctx context.Context, machine, session, id string) (heldbox.Operation, bool, error) {
+	op, found, err := s.HeldOperationOf(ctx, db.HeldKindMessage, machine, session, id)
+	return heldOperation(op), found, err
+}
+
+func (s heldStorage) List(ctx context.Context) ([]heldbox.Operation, error) {
+	ops, err := s.HeldOperations(ctx, db.HeldKindMessage)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]heldbox.Operation, len(ops))
+	for i, op := range ops {
+		rows[i] = heldOperation(op)
+	}
+	return rows, nil
+}
+
+func (s heldStorage) Recover(ctx context.Context) (int64, error) {
+	return s.RecoverHeldOperations(ctx, db.HeldKindMessage)
+}
+
+func (s heldStorage) Claim(ctx context.Context, seq int64, at time.Time) (heldbox.Operation, bool, error) {
+	op, claimed, err := s.ClaimHeldOperation(ctx, seq, at)
+	return heldOperation(op), claimed, err
+}
+
+func (s heldStorage) DeleteUnsure(ctx context.Context, machine, session, id string) (bool, error) {
+	return s.DeleteUnsureHeld(ctx, db.HeldKindMessage, machine, session, id)
+}
+
+func (d *Devices) heldStore() heldStore {
+	s, _ := d.opts.Store.(heldStore)
+	return s
 }
