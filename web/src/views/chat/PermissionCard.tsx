@@ -28,6 +28,12 @@ const isSourceField = (key: string) => /^[^.:]+\.(header|env)\./.test(key);
 // "op://…" would be saved as the value itself.
 const takesReference = (key: string) => isSourceField(key) || /^(api|machine)_key_reference\b/.test(key);
 
+/** Only the owner answers it: the taint fence, their tool policy or their own rule asks for them. No key allows it, and
+ *  it is not handed to Main. */
+export const ownerOnly = (ix: Interaction) => ix.hook_route === "ask_owner";
+// A rule's or the fence's gate on a call, not the agent's own prompt: left to the computer, it refuses the call.
+const isGate = (ix: Interaction) => Boolean(ix.hook_route) && !ix.agent_prompt;
+
 export function PermissionCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState(false);
   const launcher = isLauncherApproval(ix);
@@ -71,10 +77,11 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
     setFilled((was) => ({ ...was, [key]: false }));
     setReferences((was) => ({ ...was, [key]: on }));
   };
-  // Enter allows (the Allow button). Deny is never a key away.
+  // Enter allows (the Allow button), but never a launcher's change or what only the owner answers. Deny is never a key away.
+  const byButton = launcher || ownerOnly(ix);
   const keys = useCardKeys({
     enter: () => {
-      if (busy || launcher) return false;
+      if (busy || byButton) return false;
       void go(allowBody());
     },
   });
@@ -87,7 +94,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
       cardKeys={keys}
       tapGuard={tapGuard}
       note={launcher ? "" : alwaysScope(ix)}
-      onDismiss={handBack && !launcher ? () => go({ dismiss: true }) : undefined}
+      onDismiss={handBack && !launcher && !isGate(ix) ? () => go({ dismiss: true }) : undefined}
       busy={busy}
       footer={
         <>
@@ -105,7 +112,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
             )}
             <Button size="sm" tone="primary" busy={busy} disabled={!secretFields.every((f) => filled[f.key])} onClick={() => go(allowBody())}>
               {t("chat-interactions.allow")}
-              {!launcher && keys.focused && <Kbd>Enter</Kbd>}
+              {!byButton && keys.focused && <Kbd>Enter</Kbd>}
             </Button>
           </span>
         </>
@@ -163,8 +170,8 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
 
 /** What the tool will do, field by field (Android PermissionRequestSummary): the agent's sentence, then the command,
  *  file or address under a small label, an edit's changes; a tool it does not know shows the hub's summary. `children`
- *  is what the card asks to be typed. The raw input stays one click away under it, open from the start only when nothing
- *  else says what the tool does. */
+ *  is what the card asks to be typed. The raw input stays one click away under it, open from the start when no field says
+ *  what the tool does and nothing else does, or a gate gives only its reason: the owner judges that call by its input. */
 function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNode }) {
   const launcher = isLauncherApproval(ix);
   const input = ix.tool_input ?? {};
@@ -177,7 +184,11 @@ function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNod
   const extra = detail ? summaryExtra(ix.summary, detail.fields) : "";
   const extraShown = extra && extra !== detail?.note && extra !== reason && !detail?.fields.some((f) => f.value === extra);
   const lead = detail ? undefined : ix.summary?.trim();
-  const [showInput, setShowInput] = useState(!detail && !lead);
+  // A gate's summary opens with why it asks, a sentence to read. What it lays out under that is the change itself, as a
+  // settings write does: said there, its input stays a click away.
+  const gate = isGate(ix);
+  const [why, ...change] = gate && lead ? lead.split("\n\n") : [];
+  const [showInput, setShowInput] = useState(!detail && (!lead || gate && !change.length));
   // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
   // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
   const from = permissionFrom(ix);
@@ -211,7 +222,11 @@ function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNod
           </div>
         );
       })}
-      {lead && !launcher && (ix.format === "markdown" ? <Markdown text={lead} small compact /> : <pre className={CODE_BOX}>{lead}</pre>)}
+      {lead && !launcher && (ix.format === "markdown" ? <Markdown text={lead} small compact />
+        : !gate ? <pre className={CODE_BOX}>{lead}</pre> : <>
+          <p className="text-meta leading-relaxed whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">{why}</p>
+          {change.length > 0 && <pre className={CODE_BOX}>{change.join("\n\n")}</pre>}
+        </>)}
       {children}
       {hasInput && (detail || lead) && (
         <button type="button" aria-expanded={showInput} onClick={() => setShowInput((v) => !v)} className="touch-hit flex items-center gap-1 self-start text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:text-ink">
@@ -219,7 +234,7 @@ function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNod
           {t(showInput ? "chat-interactions.hide_input" : "chat-interactions.show_input")}
         </button>
       )}
-      {showInput && <pre className={CODE_BOX}>{JSON.stringify(input, null, 2)}</pre>}
+      {showInput && <pre className={cx(CODE_BOX, gate && "[overflow-wrap:anywhere]")}>{JSON.stringify(input, null, 2)}</pre>}
     </div>
   );
 }
