@@ -132,7 +132,7 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 		byMain        bool
 		want, model   string
 	}{
-		{"an Agent names it", "server", agents.Run{Launcher: "relay", Model: "relay-large"}, false, `not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": agy, tier "ui": agy)`, ""},
+		{"an Agent names it", "server", agents.Run{Launcher: "relay", Model: "relay-large"}, false, `not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": agy; tier "ui": agy/agy-example; the Agents' launcher: agy)`, ""},
 		{"Main names it", "server", agents.Run{Launcher: "relay", Model: "relay-large", Effort: "high"}, true, "", "relay-large"},
 		{"with the launcher's own model", "server", agents.Run{Launcher: "relay"}, true, "", "relay-large"},
 		{"another launcher's model", "server", agents.Run{Launcher: "relay", Model: "agy-example"}, true, `"agy-example" is not available on launcher "relay"`, ""},

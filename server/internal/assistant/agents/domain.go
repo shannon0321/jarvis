@@ -60,7 +60,9 @@ type Outbound interface {
 // Launches resolves and validates launchers through the manager's model settings.
 type Launches interface {
 	Tier(context.Context, string) (Run, error)
-	Presets(context.Context, string) PresetList
+	// Presets: a computer's launchers and tiers. byMain: the main conversation asks, which may name any launcher; another
+	// Agent is listed only those a start admits.
+	Presets(ctx context.Context, machine string, byMain bool) PresetList
 	Prepare(context.Context, assistantwire.Device, Run, Named, map[string]any) error
 	// PersonaMCP: the sessions launcher starts on machine have Persona's MCP tools, as that computer lists the launcher.
 	PersonaMCP(ctx context.Context, machine, launcher string) bool

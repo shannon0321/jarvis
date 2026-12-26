@@ -178,8 +178,8 @@ func (a agentLaunches) Tier(ctx context.Context, tier string) (agents.Run, error
 	t, err := a.s.tierModel(ctx, tier)
 	return agents.Run{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed}, err
 }
-func (a agentLaunches) Presets(ctx context.Context, machine string) agents.PresetList {
-	return a.s.machinePresets(ctx, machine)
+func (a agentLaunches) Presets(ctx context.Context, machine string, byMain bool) agents.PresetList {
+	return a.s.machinePresets(ctx, machine, byMain)
 }
 func (a agentLaunches) Prepare(ctx context.Context, m Device, run agents.Run, named agents.Named, request map[string]any) error {
 	return a.s.preparePeerLaunch(ctx, m, run, named, request)

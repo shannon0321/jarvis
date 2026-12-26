@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,6 +271,52 @@ func TestA2ASessionsAnswersAShortListWholeWorkingFirst(t *testing.T) {
 		}
 		if want := []string{"c-blocked", "e-working", "b-idle", "d-done", "peer:reviewer", "a-ended"}; failed || err != nil || !slices.Equal(got, want) {
 			t.Fatalf("presets %v: %v %s", presets, err, text)
+		}
+	}
+}
+
+// A list read in pieces starts with the computers, however long the sessions after them are, and asks each computer's
+// launchers with the caller's authority.
+func TestA2ASessionsBoundedListStartsWithTheComputers(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, _ := a2aFixture(t)
+	rows := make([]proto.Session, 200)
+	for i := range rows {
+		rows[i] = proto.Session{SessionID: fmt.Sprintf("s-%03d", i), Status: proto.StatusIdle, Agent: "claude", Attached: true,
+			Title: strings.Repeat("t", 100), UpdatedAt: h.clock.now, SourceKind: "runtime",
+			Capabilities: &proto.SessionCapabilities{Send: true, StopCause: proto.StopIdle}}
+	}
+	var mu sync.Mutex
+	var asked []bool
+	h.mu.Lock()
+	h.sessions["box"] = rows
+	h.presets = func(_ string, byMain bool) PresetList {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, byMain)
+		return PresetList{Launchers: []string{"codex"}, Presets: []Preset{{Name: "review", Launcher: "codex"}}}
+	}
+	h.mu.Unlock()
+	for _, main := range []bool{false, true} {
+		h.main, asked = Ref{}, nil
+		if main {
+			h.main = from.Ref
+		}
+		text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{"presets": true, "max_bytes": 4096})
+		var page struct {
+			Text string `json:"text"`
+			Next string `json:"next_cursor"`
+		}
+		var computers []a2aComputer
+		if failed || json.Unmarshal([]byte(text), &page) != nil {
+			t.Fatalf("main %v: %s", main, text)
+		}
+		line, _, more := strings.Cut(page.Text, "\n")
+		if !more || page.Next == "" || json.Unmarshal([]byte(line), &computers) != nil || len(computers) != 2 {
+			t.Fatalf("main %v: the first piece does not start with the computers: %s", main, page.Text)
+		}
+		if want := []bool{main, main}; !slices.Equal(asked, want) {
+			t.Errorf("main %v: launchers asked byMain %v", main, asked)
 		}
 	}
 }

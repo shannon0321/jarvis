@@ -127,18 +127,18 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 			}
 			slices.Sort(lines)
 			if a.Presets {
-				raw, err := json.Marshal(s.a2aComputers(ctx, cfg, a.Machine))
+				raw, err := json.Marshal(s.a2aComputers(ctx, cfg, c.Ref, a.Machine))
 				if err != nil {
 					return nil, err
 				}
-				lines = append(lines, string(raw))
+				lines = slices.Insert(lines, 0, string(raw)) // first, so a max_bytes cut never ends before them
 			}
 			return a.Project(strings.Join(lines, "\n"), scope, s.clock.Now())
 		}
 		var list any = sessions
 		entries := sessions
 		if a.Presets {
-			computers := s.a2aComputers(ctx, cfg, a.Machine)
+			computers := s.a2aComputers(ctx, cfg, c.Ref, a.Machine)
 			list = map[string]any{"sessions": sessions, "computers": computers}
 			entries = append([]any{computers}, sessions...)
 		}

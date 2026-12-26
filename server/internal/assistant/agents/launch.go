@@ -508,8 +508,9 @@ type a2aComputer struct {
 	Unread bool `json:"presets_unread,omitempty"`
 }
 
-// a2aComputers lists launch targets, including the caller's computer.
-func (s *Domain) a2aComputers(ctx context.Context, cfg assistantwire.A2AConfig, machine string) []a2aComputer {
+// a2aComputers lists launch targets, including the caller's computer, with the launchers caller may start on.
+func (s *Domain) a2aComputers(ctx context.Context, cfg assistantwire.A2AConfig, caller Ref, machine string) []a2aComputer {
+	byMain := s.visibility.Main(ctx, caller)
 	out := []a2aComputer{}
 	var online []assistantwire.Device
 	for _, d := range s.machines.List(ctx) {
@@ -523,7 +524,7 @@ func (s *Domain) a2aComputers(ctx context.Context, cfg assistantwire.A2AConfig, 
 	var wg sync.WaitGroup
 	for i, d := range online {
 		wg.Go(func() {
-			r := s.launches.Presets(ctx, d.ID)
+			r := s.launches.Presets(ctx, d.ID, byMain)
 			out[i] = a2aComputer{Machine: d.ID, Name: d.Name, Online: true,
 				Launchers: r.Launchers, Presets: r.Presets, Unread: r.Err != nil}
 		})

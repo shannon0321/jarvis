@@ -104,6 +104,7 @@ type a2aTestHub struct {
 	terminalLaunch   map[string]bool // launchers whose sessions lack Persona's MCP tools
 	main             Ref             // the main conversation, none by default
 	named            []Named         // what each start said that its caller named
+	presets          func(machine string, byMain bool) PresetList
 }
 
 func a2aFixture(t *testing.T) (*Domain, *a2aTestHub, *testStore, assistantwire.A2AConfig, Caller, Ref) {
@@ -325,8 +326,13 @@ func (h *a2aTestHub) HiddenByDirectory(string, proto.Session) bool   { return fa
 func (h *a2aTestHub) AllowSend(context.Context, Ref) error   { return h.sendRefusal }
 func (h *a2aTestHub) AllowLaunch(context.Context, Ref) error { return nil }
 
-func (h *a2aTestHub) Tier(context.Context, string) (Run, error)  { return Run{}, nil }
-func (h *a2aTestHub) Presets(context.Context, string) PresetList { return PresetList{} }
+func (h *a2aTestHub) Tier(context.Context, string) (Run, error) { return Run{}, nil }
+func (h *a2aTestHub) Presets(_ context.Context, machine string, byMain bool) PresetList {
+	if h.presets == nil {
+		return PresetList{}
+	}
+	return h.presets(machine, byMain)
+}
 func (h *a2aTestHub) Prepare(_ context.Context, _ assistantwire.Device, run Run, named Named, params map[string]any) error {
 	h.named = append(h.named, named)
 	run.Apply(params)

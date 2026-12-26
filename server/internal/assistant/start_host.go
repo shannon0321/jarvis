@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -93,21 +95,53 @@ func (a agentLaunchers) admit(launcher string) error {
 
 // refusal names what the Agent may use instead, so that the next call is right.
 func (a agentLaunchers) refusal(launcher string) error {
-	var tiers []string
-	if a.profile != nil {
-		for name, tier := range a.profile.Tiers {
-			tiers = append(tiers, fmt.Sprintf("tier %q: %s", name, tier.Launcher))
-		}
-	}
-	if len(tiers) == 0 {
-		return notAnAgentsLauncher(launcher)
-	}
-	slices.Sort(tiers)
-	return fmt.Errorf("%w (%s)", notAnAgentsLauncher(launcher), strings.Join(tiers, ", "))
+	return fmt.Errorf("%w%s", notAnAgentsLauncher(launcher), a.choices())
 }
 
 func notAnAgentsLauncher(launcher string) error {
 	return fmt.Errorf("launcher %q is not the Agents' launcher or one of an active tier; choose an active tier", launcher)
+}
+
+// choices is " (…)": the active tiers, those of one launcher and model together, then the Agents' launcher; "" when
+// there is neither.
+func (a agentLaunchers) choices() string {
+	tiers := map[string][]string{} // launcher/model: the tiers that run it
+	if a.profile != nil {
+		for name, t := range a.profile.Tiers {
+			target := strings.TrimSuffix(t.Launcher+"/"+t.Model, "/")
+			tiers[target] = append(tiers[target], strconv.Quote(name))
+		}
+	}
+	var out []string
+	for target, names := range tiers {
+		slices.Sort(names)
+		out = append(out, "tier "+strings.Join(names, ", ")+": "+target)
+	}
+	slices.Sort(out)
+	if name, ok := strings.CutPrefix(a.binding.Provider, "launcher."); ok {
+		out = append(out, "the Agents' launcher: "+strings.TrimSuffix(name+"/"+a.binding.Model, "/"))
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(out, "; ") + ")"
+}
+
+// retryList is "; <what> a, b" for a refusal: each value once and at most 12; "" when none is known.
+func retryList(what string, values []string) string {
+	var once []string
+	for _, v := range values {
+		if !slices.Contains(once, v) {
+			once = append(once, v)
+		}
+	}
+	if len(once) == 0 {
+		return ""
+	}
+	if more := len(once) - 12; more > 0 {
+		once = append(once[:12], fmt.Sprintf("and %d more", more))
+	}
+	return "; " + what + " " + strings.Join(once, ", ")
 }
 
 func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Run, named agents.Named, params map[string]any) error {
@@ -135,7 +169,8 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 		return err
 	}
 	if named.Effort && !s.acceptsEffort(ctx, m.ID, run.Launcher, run.Effort) {
-		return fmt.Errorf("effort %q is not one that launcher %q takes", run.Effort, run.Launcher)
+		taken := slices.DeleteFunc(modelcatalog.Efforts(proto.EffortWords), func(e string) bool { return !s.acceptsEffort(ctx, m.ID, run.Launcher, e) })
+		return fmt.Errorf("effort %q is not one that launcher %q takes%s", run.Effort, run.Launcher, retryList("it takes:", taken))
 	}
 	aliases, defaultModel := s.launcherModelResolution(ctx, m.ID, run.Launcher)
 	if defaults.Provider == provider {
@@ -150,11 +185,15 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 		}
 		// A CLI's own list leaves out models it runs by their id. One the owner configured for this launcher is offered.
 		if run.Model != l.Model && !own.has(run.Launcher, run.Model) {
-			return fmt.Errorf("model %q is not available on launcher %q", run.Model, run.Launcher)
+			return fmt.Errorf("model %q is not available on launcher %q%s", run.Model, run.Launcher,
+				retryList("it lists:", s.declaredLauncherModels(ctx, m.ID, run.Launcher)))
 		}
 		model = run.Model
 	}
 	if err := agents.CheckModel(model, aliases[model], named.Model); err != nil {
+		if model == "" {
+			return fmt.Errorf("%w%s%s", err, retryList("it lists:", s.declaredLauncherModels(ctx, m.ID, run.Launcher)), own.choices())
+		}
 		return err
 	}
 	run.Model = model
