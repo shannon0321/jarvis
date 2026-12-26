@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
@@ -28,6 +29,7 @@ const Key = "mcp_sources"
 
 const (
 	stdio          = "stdio"
+	script         = "script"
 	streamableHTTP = "streamable-http"
 )
 
@@ -35,6 +37,10 @@ type definition struct {
 	ID             string            `json:"id"`
 	Transport      string            `json:"transport"`
 	Command        []string          `json:"command,omitempty"`
+	Script         string            `json:"script,omitempty"`
+	ScriptSHA256   string            `json:"script_sha256,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	MachineID      string            `json:"machine_id,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	SecretEnv      []string          `json:"secret_env,omitempty"`
 	AllowedHosts   []string          `json:"allowed_hosts,omitempty"`
@@ -63,7 +69,6 @@ type document struct {
 
 var (
 	sourceID       = lazyre.New(`^[a-z][a-z0-9]{0,15}$`)
-	envName        = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	headerName     = lazyre.New(`^[A-Za-z0-9!#$%&'*+.^_|` + "\x60" + `~-]+$`)
 	hostName       = lazyre.New(`^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 	normalizedTool = lazyre.New(`[^a-z0-9]+`)
@@ -89,12 +94,23 @@ func (s *definition) check(connector func(string) bool) error {
 	if s.Approval != "" && s.Approval != "ask" || s.TimeoutSec < 0 || s.TimeoutSec > 300 || s.IdleTimeoutSec < 0 || int64(s.IdleTimeoutSec) > math.MaxInt64/int64(time.Second) {
 		return i18n.Err("assistant-mcp_sources.invalid")
 	}
+	if s.Transport != script && (s.Script != "" || s.ScriptSHA256 != "" || len(s.Args) > 0) ||
+		strings.ContainsFunc(s.MachineID, unicode.IsControl) {
+		return i18n.Err("assistant-mcp_sources.invalid")
+	}
 	switch s.Transport {
-	case stdio:
-		if len(s.Command) == 0 || !filepath.IsAbs(s.Command[0]) || s.URL != "" || len(s.Headers)+len(s.SecretHeaders) > 0 {
+	case stdio, script:
+		argv := s.Command
+		if s.Transport == script {
+			if len(s.Command) > 0 {
+				return i18n.Err("assistant-mcp_sources.invalid")
+			}
+			argv = append([]string{s.Script}, s.Args...)
+		}
+		if len(argv) == 0 || !filepath.IsAbs(argv[0]) || s.URL != "" || len(s.Headers)+len(s.SecretHeaders) > 0 {
 			return i18n.Err("assistant-mcp_sources.stdio")
 		}
-		for i, arg := range s.Command {
+		for i, arg := range argv {
 			option, value, assigned := strings.Cut(arg, "=")
 			if strings.ContainsRune(arg, 0) || pasteparse.SecretValue(arg) || assigned && pasteparse.SecretEnv(strings.TrimLeft(option, "-"), value) ||
 				i > 0 && strings.HasPrefix(arg, "-") && slices.ContainsFunc(pasteparse.NameWords(option), func(word string) bool { return slices.Contains(pasteparse.OptionWords, word) }) {
@@ -104,7 +120,7 @@ func (s *definition) check(connector func(string) bool) error {
 	case streamableHTTP:
 		u, err := url.Parse(s.URL)
 		if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") ||
-			len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 {
+			len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 || s.MachineID != "" {
 			return i18n.Err("assistant-mcp_sources.http")
 		}
 		query, err := url.ParseQuery(u.RawQuery)
@@ -180,10 +196,7 @@ func checkFields(plain map[string]string, secret []string, valid func(string) bo
 }
 
 func validEnv(k string) bool {
-	up := strings.ToUpper(k)
-	return envName.MatchString(k) && !compat.ReservedEnv(up) &&
-		!strings.HasPrefix(up, "LD_") && !strings.HasPrefix(up, "DYLD_") && !strings.HasSuffix(up, "_PROXY") &&
-		!slices.Contains([]string{"PATH", "HOME", "TMPDIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"}, up)
+	return mcprun.ValidEnv(k)
 }
 
 func validHeader(k string) bool {
@@ -229,7 +242,7 @@ func catalog(source string, list []mcpclient.Tool, redact redactor) ([]declaredT
 		if err != nil || len(schema) > 16<<10 {
 			return nil, i18n.Err("assistant-mcp_sources.schema")
 		}
-		if _, err := compileSchema(schema); err != nil {
+		if _, err := mcpclient.CompileSchema(schema); err != nil {
 			return nil, i18n.Err("assistant-mcp_sources.schema")
 		}
 		tools = append(tools, declaredTool{Tool: proto.Tool{Name: name, Description: textfmt.ClipBytes(redact.text(t.Description), 4096), InputSchema: schema}, Raw: t.Name})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -30,7 +31,7 @@ func TestResidentReportsUpdatePreflightFailure(t *testing.T) {
 	}
 	go func() { _ = manager.Serve(ctx, b) }()
 	reload := &ResidentReload{}
-	reload.peer(peer, func() { _ = a.Close() })
+	reload.peer(peer, func() { _ = a.Close() }, func() {})
 	reload.ReportUpdatePreflightFailure(ctx, "update-one", errors.New("exit status 23"))
 	select {
 	case got := <-failures:
@@ -81,7 +82,7 @@ func TestResidentAnnouncementAbortCannotArriveLate(t *testing.T) {
 			var disconnect sync.Once
 			reload.peer(peer, func() {
 				disconnect.Do(func() { _ = a.Close(); close(closed) })
-			})
+			}, func() {})
 			if queued {
 				go func() { _ = peer.Notify("older-event", nil) }()
 				select {
@@ -134,5 +135,21 @@ func TestResidentAnnouncementAbortCannotArriveLate(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestResidentDrainReapsPeerResourcesAfterAdmissionPauses(t *testing.T) {
+	reload := &ResidentReload{}
+	peer := rpc.New("n", io.Discard)
+	drained := false
+	reload.peer(peer, func() {}, func() {
+		drained = true
+		if leave, err := reload.enter(); err == nil {
+			leave()
+			t.Error("drain started while RPC admission was open")
+		}
+	})
+	if err := reload.Prepare(t.Context(), false, true); err != nil || !drained {
+		t.Fatalf("prepare returned before draining peer resources: %v", err)
 	}
 }

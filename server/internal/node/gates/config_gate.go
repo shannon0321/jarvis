@@ -1,9 +1,6 @@
 package gates
 
-// Persona reads its hook and role files and its launcher files (Dependencies.Guarded) again while it runs, so writing
-// one changes what sessions may do with no approval card of its own. A file tool that would write one waits for the
-// owner. Shell commands, and what programs do once they run, are outside this gate: it holds the tools that name the
-// file they write.
+// File tools that write Persona's live configuration or the owner's scripts wait for the owner.
 
 import (
 	"cmp"
@@ -35,14 +32,24 @@ func (g *Gate) Config(ctx context.Context, in hookwire.Invocation) (hookwire.Dec
 	}
 	_ = json.Unmarshal(tool.ToolInput, &input)
 	fold := func(p string) string {
-		if p = written(p); g.deps.OS == "darwin" || g.deps.OS == "windows" { // their volumes usually take Hooks/ for hooks/
+		if g.deps.OS == "darwin" || g.deps.OS == "windows" { // their volumes usually take Hooks/ for hooks/
 			p = strings.ToLower(p)
 		}
 		return p
 	}
 	guarded := func(file string) bool {
 		path := pathutil.Resolve(file, in.Session.Cwd, g.deps.Home)
-		return path != "" && slices.ContainsFunc(g.deps.Guarded, func(guarded string) bool { return pathutil.Within(fold(guarded), fold(path)) })
+		if path == "" {
+			return false
+		}
+		real := fold(written(path))
+		if g.deps.Home != "" {
+			scripts := filepath.Join(g.deps.Home, "scripts")
+			if pathutil.Within(fold(scripts), fold(path)) || pathutil.Within(fold(written(scripts)), real) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(g.deps.Guarded, func(guarded string) bool { return pathutil.Within(fold(written(guarded)), real) })
 	}
 	if !slices.ContainsFunc(append([]string{cmp.Or(input.FilePath, input.NotebookPath, input.Path)}, input.Paths...), guarded) {
 		return pass, nil

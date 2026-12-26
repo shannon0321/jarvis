@@ -850,3 +850,21 @@ func TestSourceClosesAnIdleConnection(t *testing.T) {
 		}
 	})
 }
+
+func TestSourceRejectsInterpreterInjectionEnvironment(t *testing.T) {
+	for _, name := range []string{"NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV", "PERL5OPT", "RUBYOPT"} {
+		for _, key := range []string{name, strings.ToLower(name)} {
+			for _, secret := range []bool{false, true} {
+				def := definition{ID: "demo", Transport: stdio, Command: []string{"/demo"}}
+				if secret {
+					def.SecretEnv = []string{key}
+				} else {
+					def.Env = map[string]string{key: "demo"}
+				}
+				if err := def.check(func(string) bool { return false }); err == nil {
+					t.Errorf("accepted %s (secret=%t)", key, secret)
+				}
+			}
+		}
+	}
+}

@@ -730,6 +730,9 @@ func (d *Devices) Call(ctx context.Context, p devicewire.NodeCall) (json.RawMess
 
 // callNode is Call with its errors as they are: a held message's delivery tells what wrote nothing apart (held.go).
 func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.RawMessage, error) {
+	if strings.HasPrefix(p.Method, nodeproto.MCPSourcePrefix) {
+		return nil, &rpc.Error{Code: "forbidden", Message: i18n.Err("http-status.forbidden").Error()}
+	}
 	if inputdelivery.ReservedOwnerControl(p.Method) {
 		return nil, inputdelivery.ErrReservedOwnerControl
 	}

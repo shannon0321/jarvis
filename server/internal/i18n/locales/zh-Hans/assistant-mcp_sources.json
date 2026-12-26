@@ -1,4 +1,10 @@
 {
+  "card_machine": "目标电脑：{machine}",
+  "card_script": "脚本：{path}\nSHA-256：{digest}\n脚本预览：",
+  "node_unavailable": "所选电脑不可用，或尚不支持自定义 MCP 来源。",
+  "node_work": "如需在工作电脑上运行此来源，请在 persona_settings 中批准 work_computers。",
+  "script_invalid": "所选电脑上的脚本必须可读、可执行，并以 shebang 开头。",
+  "script_modified": "脚本在批准后发生了变化。请在 persona_settings 中检查并重新批准。",
   "ambiguous": "MCP 来源在确认结果前断开。请先确认调用是否已经执行，再发起新调用。",
   "breaker": "一分钟内连续五次来源故障，已暂停。",
   "busy": "此 MCP 来源已有八个并发调用，或上一版本仍在执行。",

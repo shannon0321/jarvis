@@ -16,8 +16,10 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -37,12 +39,8 @@ type Store interface {
 	PauseExtensionBrick(context.Context, string, string, string, string, int64) (bool, error)
 }
 
-type Launch struct {
-	ID           string
-	Command      []string
-	Env          map[string]string
-	AllowedHosts []string
-}
+type Launch = proto.MCPSourceLaunch
+type SandboxRunner = mcprun.Runner
 
 // Runner opens stdio in a sandbox. Close stops and reaps the isolated process group.
 type Runner interface {
@@ -59,6 +57,10 @@ type Call struct {
 type Dependencies struct {
 	Store     func() Store
 	Runner    Runner
+	NodeCall  func(context.Context, string, string, any, any) error
+	Announced func(string, string) bool
+	Canonical func(string) string
+	Work      func(string) bool
 	Main      func(context.Context, assistantwire.ToolCall) bool
 	Prepare   func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
 	Approve   func(context.Context, Call) error
@@ -130,13 +132,33 @@ func toolCatalog(rows []db.ExtensionBrick) ([]Tool, error) {
 }
 
 type connection struct {
-	client  *mcpclient.Client
+	client  sourceClient
 	redact  redactor
 	catalog atomic.Pointer[[]declaredTool]
 	refresh sync.Mutex
 }
 
+type sourceClient interface {
+	ListTools(context.Context) ([]mcpclient.Tool, error)
+	CallTool(context.Context, string, json.RawMessage, func(mcpclient.Progress)) (mcpclient.ToolResult, error)
+	Closed() bool
+	Close() error
+}
+
 func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBrick) (*connection, error) {
+	if def.MachineID != "" {
+		if err := d.nodeTarget(def); err != nil {
+			return nil, err
+		}
+	}
+	for name := range def.Env {
+		if !validEnv(name) {
+			return nil, i18n.Err("assistant-mcp_sources.invalid")
+		}
+	}
+	if slices.ContainsFunc(def.SecretEnv, func(name string) bool { return !validEnv(name) }) {
+		return nil, i18n.Err("assistant-mcp_sources.invalid")
+	}
 	secretEnv, err := d.grant(ctx, def.ID, def.SecretEnv, b.SealedEnv)
 	if err != nil {
 		return nil, err
@@ -146,8 +168,9 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 		return nil, err
 	}
 	redact := newRedactor(secretEnv, secretHeaders)
-	var client *mcpclient.Client
-	if def.Transport == stdio {
+	var client sourceClient
+	var list []mcpclient.Tool
+	if def.Transport != streamableHTTP {
 		env := make(map[string]string, len(def.Env)+len(secretEnv))
 		for k, v := range def.Env {
 			env[k] = v
@@ -155,11 +178,26 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 		for k, v := range secretEnv {
 			env[k] = v
 		}
-		conn, err := d.deps.Runner.Start(ctx, Launch{def.ID, def.Command, env, def.AllowedHosts})
-		if err != nil {
-			return nil, i18n.Err("assistant-mcp_sources.sandbox", i18n.Args{"reason": redact.text(err.Error())})
+		launch := Launch{ID: def.ID, Command: def.Command, Env: env, AllowedHosts: def.AllowedHosts,
+			Script: def.Script, ScriptSHA256: def.ScriptSHA256, Args: def.Args}
+		if def.MachineID != "" {
+			client, list, err = d.connectNode(ctx, def, launch)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			conn, err := d.deps.Runner.Start(ctx, launch)
+			if errors.Is(err, mcpscript.ErrModified) {
+				return nil, i18n.Err("assistant-mcp_sources.script_modified")
+			}
+			if err != nil {
+				return nil, i18n.Err("assistant-mcp_sources.sandbox", i18n.Args{"reason": redact.text(err.Error())})
+			}
+			client, list, err = initialize(ctx, mcpclient.NewStdio(conn))
+			if err != nil {
+				return nil, err
+			}
 		}
-		client = mcpclient.NewStdio(conn)
 	} else {
 		headers := make(http.Header)
 		for k, v := range def.Headers {
@@ -171,26 +209,33 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 			}
 			headers.Set(k, v)
 		}
-		client, err = mcpclient.NewHTTP(def.URL, headers, d.http)
+		httpClient, err := mcpclient.NewHTTP(def.URL, headers, d.http)
 		if err != nil {
 			return nil, i18n.Err("assistant-mcp_sources.http")
 		}
-	}
-	if _, err := client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err == nil {
-		list, err := client.ListTools(ctx)
-		if err == nil {
-			tools, err := catalog(def.ID, list, redact)
-			if err == nil {
-				c := &connection{client: client, redact: redact}
-				c.catalog.Store(&tools)
-				return c, nil
-			}
-			_ = client.Close()
+		client, list, err = initialize(ctx, httpClient)
+		if err != nil {
 			return nil, err
 		}
 	}
+	tools, err := catalog(def.ID, list, redact)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	c := &connection{client: client, redact: redact}
+	c.catalog.Store(&tools)
+	return c, nil
+}
+
+func initialize(ctx context.Context, client *mcpclient.Client) (sourceClient, []mcpclient.Tool, error) {
+	if _, err := client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err == nil {
+		if tools, err := client.ListTools(ctx); err == nil {
+			return client, tools, nil
+		}
+	}
 	_ = client.Close()
-	return nil, i18n.Err("assistant-mcp_sources.handshake")
+	return nil, nil, i18n.Err("assistant-mcp_sources.handshake")
 }
 
 type source struct {
@@ -237,6 +282,11 @@ func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto
 	def, err := sourceFrom(b)
 	if err != nil {
 		return proto.ToolResult{}, err
+	}
+	if def.MachineID != "" {
+		if err := d.nodeTarget(def); err != nil {
+			return proto.ToolResult{}, err
+		}
 	}
 	if ask {
 		call.Name, call.ApprovalKey = t.Name, "mcp:"+t.Source+":"+t.raw

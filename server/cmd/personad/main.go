@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/chatexport"
 	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/knowledgecli"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/nodecmd"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -80,6 +81,7 @@ const usage = `usage:
 ` + chatexport.Usage + `
 ` + agentsend.Usage + `
 ` + knowledgecli.Usage + `
+` + mcpscript.Usage + `
   personad backup create|inspect|verify|restore …
                            verified whole-install backup and staged recovery (personad backup <command> -h)
   personad release manifest|verify|check-next …
@@ -112,10 +114,6 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if os.Args[1] == sandbox.RunCommand { // an extension's sandbox; it passes signals on itself
-		stop()
-		os.Exit(sandbox.Run(os.Args[2:], os.Stderr))
-	}
 	var err error
 	if os.Args[1] == "node" {
 		if restarted, code, elevErr := osproc.EnsureNodeElevation(os.Args[1:], os.Args[2:]); elevErr != nil {

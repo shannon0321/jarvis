@@ -18,7 +18,8 @@ func TestWritingAGuardedFileWaitsForTheOwner(t *testing.T) {
 	home := t.TempDir()
 	state := filepath.Join(home, ".persona")
 	repo := filepath.Join(home, "repo")
-	for _, dir := range []string{filepath.Join(state, "assistant"), filepath.Join(state, "hooks"), filepath.Join(repo, ".persona", "hooks")} {
+	scripts := filepath.Join(home, "scripts")
+	for _, dir := range []string{filepath.Join(state, "assistant"), filepath.Join(state, "hooks"), filepath.Join(repo, ".persona", "hooks"), scripts} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -30,6 +31,8 @@ func TestWritingAGuardedFileWaitsForTheOwner(t *testing.T) {
 		filepath.Join(repo, "elsewhere-link.json"): filepath.Join(repo, "plain.json"),
 		filepath.Join(repo, "linkdir"):             filepath.Join(state, "hooks", "newdir"), // a folder not there yet
 		filepath.Join(repo, "reldir"):              filepath.Join("..", ".persona", "roles", "newdir"),
+		filepath.Join(repo, "new-tool.sh"):         filepath.Join(scripts, "new.sh"),
+		filepath.Join(scripts, "link.sh"):          filepath.Join(repo, "plain.sh"),
 	} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Skip("no symlinks here:", err)
@@ -58,6 +61,11 @@ func TestWritingAGuardedFileWaitsForTheOwner(t *testing.T) {
 		{"write_file", "write", "path", filepath.Join(state, "hooks", "x.json"), true},
 		{"Write", "write", "file_path", filepath.Join(repo, "elsewhere-link.json"), false},
 		{"Write", "write", "file_path", filepath.Join(state, "hooks.json"), false},
+		{"Write", "write", "path", "~/scripts/nested/tool.sh", true},
+		{"Write", "write", "path", filepath.Join(repo, "new-tool.sh"), true},
+		{"Edit", "edit", "file_path", "~/scripts/link.sh", true},
+		{"Read", "read", "path", "~/scripts/tool.sh", false},
+		{"Edit", "edit", "file_path", "~/scripts-backup/tool.sh", false},
 		{"Write", "write", "file_path", filepath.Join(state, "app-server-launchers.json.bak"), false},
 		{"Write", "write", "file_path", filepath.Join(repo, ".persona", "hooks.json"), false},
 		{"Write", "write", "file_path", filepath.Join(repo, ".persona", "hooks", "a.json"), false},

@@ -10,6 +10,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const (
@@ -227,4 +229,25 @@ func contentFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 		fields[name] = value
 	}
 	return fields, nil
+}
+
+type localSchemas struct{}
+
+func (localSchemas) Load(string) (any, error) {
+	return nil, errors.New("external MCP schema references are disabled")
+}
+
+// CompileSchema compiles an MCP schema without fetching external references.
+func CompileSchema(raw json.RawMessage) (*jsonschema.Schema, error) {
+	data, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	const name = "https://example.com/mcp-tool-schema"
+	c := jsonschema.NewCompiler()
+	c.UseLoader(localSchemas{})
+	if err := c.AddResource(name, data); err != nil {
+		return nil, err
+	}
+	return c.Compile(name)
 }

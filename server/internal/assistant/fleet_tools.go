@@ -61,6 +61,17 @@ func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolM
 func (s *Service) newMCPSources() *mcpsources.Domain {
 	return mcpsources.New(mcpsources.Dependencies{
 		Store: storeOf[mcpsources.Store](s), Runner: mcpsources.SandboxRunner{},
+		NodeCall: s.nodeCall, Work: s.isWorkMachine,
+		Canonical: func(id string) string {
+			if nodes := s.physicalDevices(); nodes != nil {
+				return nodes.Canonical(id)
+			}
+			return id
+		},
+		Announced: func(id, capability string) bool {
+			nodes, ok := s.physicalDevices().(nodeAnnouncer)
+			return ok && nodes.NodeAnnounced(id, capability)
+		},
 		Main: s.fromMainConversation, Prepare: s.waitPreparedCard, Approve: s.confirmMCPSource,
 		Seal: s.sealKey, Open: s.openKey, Resolve: s.resolveMCPSourceSecret,
 		Connector: func(id string) bool {

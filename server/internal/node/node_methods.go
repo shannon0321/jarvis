@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 )
 
@@ -37,6 +38,14 @@ type methodTable struct{ handlers map[methodName]methodHandler }
 // nodeMethods is the table handleMethod consults. The domains fill it from their init() through nodeRPC; nothing
 // changes it once the node runs, so calls only read it.
 var nodeMethods methodTable
+
+func init() {
+	for _, method := range mcpbroker.Methods() {
+		nodeRPC(methodName(method), func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+			return n.mcpBroker.Handle(ctx, method, raw)
+		})
+	}
+}
 
 // nodeRPC registers fn as the answer to the method name, from an init() in fn's domain file. Each call decodes its
 // params into P once (methodParams) and hands fn the value; fn keeps its own result type R. It panics when the table may

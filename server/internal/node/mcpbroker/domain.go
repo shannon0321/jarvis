@@ -1,0 +1,182 @@
+// Package mcpbroker owns the sandboxed stdio sessions requested by the Manager
+// on one authenticated Node connection.
+package mcpbroker
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/mcpclient"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+type Runner interface {
+	Start(context.Context, proto.MCPSourceLaunch) (io.ReadWriteCloser, error)
+}
+
+type Domain struct {
+	runner  Runner
+	mu      sync.Mutex
+	sources map[proto.MCPSourceKey]*source
+	closed  bool
+}
+
+func New(runner Runner) *Domain {
+	return &Domain{runner: runner, sources: map[proto.MCPSourceKey]*source{}}
+}
+
+type source struct {
+	ctx         context.Context
+	cancel      context.CancelFunc
+	ready, done chan struct{}
+	client      *mcpclient.Client
+	err         error
+
+	// The broker mutex protects use counts, the idle timer, and call cancellation.
+	users     int
+	delay     time.Duration
+	idle      *time.Timer
+	calls     map[string]context.CancelFunc
+	cancelled map[string]struct{}
+}
+
+func (d *Domain) open(ctx context.Context, in proto.MCPSourceDiscoverRequest) (*source, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.sources[in.MCPSourceKey]
+	if d.closed || ctx.Err() != nil || s != nil && s.ctx.Err() != nil {
+		return nil, closed()
+	}
+	if s == nil {
+		if in.Launch == nil {
+			return nil, closed()
+		}
+		if len(d.sources) >= 64 {
+			return nil, brokerError("mcp_source_busy")
+		}
+		lifetime, cancel := context.WithCancel(context.Background())
+		s = &source{ctx: lifetime, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}),
+			delay: time.Duration(in.IdleTimeoutMS) * time.Millisecond, calls: map[string]context.CancelFunc{}, cancelled: map[string]struct{}{}}
+		d.sources[in.MCPSourceKey] = s
+		go d.own(in, s)
+	}
+	s.use()
+	return s, nil
+}
+
+func (d *Domain) own(in proto.MCPSourceDiscoverRequest, s *source) {
+	defer func() {
+		d.mu.Lock()
+		delete(d.sources, in.MCPSourceKey)
+		close(s.done)
+		d.mu.Unlock()
+	}()
+	ctx, cancel := deadline(s.ctx, in.DeadlineMS)
+	defer cancel()
+	launch := *in.Launch
+	launch.ID = in.SourceID
+	conn, err := d.runner.Start(ctx, launch)
+	in.Launch = nil
+	switch {
+	case errors.Is(err, mcpscript.ErrModified):
+		s.err = brokerError(nodeproto.CodeMCPSourceModified)
+	case err != nil:
+		s.err = brokerError("mcp_source_start_failed")
+	default:
+		s.client = mcpclient.NewStdio(conn)
+		defer s.client.Close()
+		if _, err := s.client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err != nil {
+			s.err = brokerError("mcp_source_handshake_failed")
+		}
+	}
+	close(s.ready)
+	cancel()
+	if s.err == nil {
+		<-s.ctx.Done()
+	}
+}
+
+func (s *source) use() {
+	s.users++
+	if s.idle != nil {
+		s.idle.Stop()
+		s.idle = nil
+	}
+}
+
+func (d *Domain) release(s *source) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s.users--
+	if s.users == 0 && s.ctx.Err() == nil {
+		var timer *time.Timer
+		timer = time.AfterFunc(s.delay, func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if s.idle == timer {
+				s.cancel()
+			}
+		})
+		s.idle = timer
+	}
+}
+
+func (s *source) wait(ctx context.Context) error {
+	select {
+	case <-s.ready:
+		return s.err
+	case <-s.ctx.Done():
+		return closed()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *Domain) stop(key proto.MCPSourceKey) {
+	d.mu.Lock()
+	s := d.sources[key]
+	if s != nil {
+		s.stop()
+	}
+	d.mu.Unlock()
+	if s != nil {
+		<-s.done
+	}
+}
+
+func (s *source) stop() {
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	s.cancel()
+}
+
+// Drain is called after the resident has paused RPC admission.
+func (d *Domain) Drain() { d.reap(false) }
+
+// Close permanently ends the broker at the end of its connection.
+func (d *Domain) Close() { d.reap(true) }
+
+func (d *Domain) reap(closeBroker bool) {
+	d.mu.Lock()
+	d.closed = d.closed || closeBroker
+	all := make([]*source, 0, len(d.sources))
+	for _, s := range d.sources {
+		s.stop()
+		all = append(all, s)
+	}
+	d.mu.Unlock()
+	for _, s := range all {
+		<-s.done
+	}
+}
+
+func closed() error { return brokerError(nodeproto.CodeMCPSourceClosed) }
+
+func brokerError(code string) error { return &rpc.Error{Code: code, Message: code} }

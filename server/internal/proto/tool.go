@@ -53,6 +53,39 @@ type MCPToolsSnapshot struct {
 	Disabled []string `json:"disabled,omitempty"`
 }
 
+// MCPSourceKey identifies one Manager-owned launch, including temporary discoveries.
+type MCPSourceKey struct {
+	SourceID   string `json:"source_id"`
+	Generation string `json:"generation"`
+}
+
+type MCPSourceLaunch struct {
+	ID           string            `json:"-"`
+	Command      []string          `json:"command,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	AllowedHosts []string          `json:"allowed_hosts,omitempty"`
+	Script       string            `json:"script,omitempty"`
+	ScriptSHA256 string            `json:"script_sha256,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+}
+
+type MCPSourceDiscoverRequest struct {
+	MCPSourceKey
+	Inspect       string           `json:"inspect,omitempty"`
+	Launch        *MCPSourceLaunch `json:"launch,omitempty"`
+	DeadlineMS    int64            `json:"deadline_ms,omitempty"`
+	IdleTimeoutMS int64            `json:"idle_timeout_ms,omitempty"`
+}
+
+type MCPSourceCallRequest struct {
+	MCPSourceKey
+	Tool       string          `json:"tool,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	DeadlineMS int64           `json:"deadline_ms,omitempty"`
+	CallID     string          `json:"call_id"`
+	Cancel     bool            `json:"cancel,omitempty"`
+}
+
 // Content is an MCP tool result content block.
 type Content struct {
 	Type     string `json:"type"` // text | image

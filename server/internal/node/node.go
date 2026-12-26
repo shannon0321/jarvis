@@ -26,6 +26,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/backoff"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/host"
@@ -57,6 +58,7 @@ import (
 	lifecyclejournal "github.com/shannon0321/jarvis/server/internal/node/lifecycle"
 	"github.com/shannon0321/jarvis/server/internal/node/listpace"
 	"github.com/shannon0321/jarvis/server/internal/node/machine"
+	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
 	"github.com/shannon0321/jarvis/server/internal/node/peerreceipt"
 	"github.com/shannon0321/jarvis/server/internal/node/ports"
 	"github.com/shannon0321/jarvis/server/internal/node/preview"
@@ -170,9 +172,10 @@ type Node struct {
 	hstart   herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
 	hinstall herdrInstaller // installing herdr when there is none (herdrinstall.go)
 	// engEpoch counts engine switches (n.mu): a refresh applies its result only when no switch happened meanwhile.
-	engEpoch uint64
-	peer     *rpc.Peer
-	logger   *log.Logger
+	engEpoch  uint64
+	peer      *rpc.Peer
+	mcpBroker *mcpbroker.Domain
+	logger    *log.Logger
 	// hubPersonaContracts is connection-local: Attach makes a fresh Node on each reconnect.
 	hubPersonaContracts atomic.Bool
 	// hubMCPWait gates the opt-in interim local-socket lines on the authenticated hub's advertised feature.
@@ -522,6 +525,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		n.logger.Printf("write claude config: %v", err)
 	}
 	n.peer = rpc.New("n", w)
+	n.mcpBroker = mcpbroker.New(mcprun.Runner{MemoryOnly: true})
 	n.peer.ReadLimit = nodeproto.RPCReadLimit
 	if n.updater != nil {
 		n.peer.OnResultWritten = machine.UpdateResponseWritten(n.updater.ResponseWritten)
@@ -549,8 +553,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		if closer, ok := r.(io.Closer); ok {
 			_ = closer.Close()
 		}
-	})
-	defer n.reload.peer(n.peer, nil)
+	}, n.mcpBroker.Drain)
+	defer n.reload.peer(n.peer, nil, nil)
 	// A tool call whose caller went away (the assistant's turn stopped, a hook killed) ends on the hub too: an
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
 	n.peer.Cancels = map[string]bool{"mcp.call": true, "state.load": true}
@@ -626,7 +630,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		stopHooks()
 		n.out.wait(5 * time.Second)
 	}()
-	return n.peer.Serve(ctx, r)
+	err := n.peer.Serve(ctx, r)
+	n.mcpBroker.Close()
+	return err
 }
 
 // startState loads the session state for this connection and, on a resident node's, replays what its standby took
@@ -2882,6 +2888,9 @@ func (n *Node) herdrVersion(ctx context.Context) string {
 // resume only from a resident node (attach_resume.go).
 func (n *Node) capabilities() []string {
 	capabilities := slices.Clone(nodeproto.Announced)
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		capabilities = append(capabilities, mcpbroker.Capability)
+	}
 	if n.external != nil {
 		capabilities = append(capabilities, nodeproto.ExternalLauncherInventory)
 	}

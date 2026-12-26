@@ -88,10 +88,6 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if args[0] == sandbox.RunCommand { // it passes signals on itself
-		stop()
-		os.Exit(sandbox.Run(args[1:], os.Stderr))
-	}
 	// This computer's node, when the manager starts it as itself (`<self> node --stdio`), and the commands it runs. The
 	// manager starts persona-node or personad of its build beside it instead, and itself only when neither is there or
 	// with PERSONA_SPLIT_PROGRAMS=0 (devices.Machine.localNode).

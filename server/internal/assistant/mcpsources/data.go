@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,28 +17,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-type localSchemas struct{}
-
-func (localSchemas) Load(string) (any, error) {
-	return nil, errors.New("external MCP schema references are disabled")
-}
-
-func compileSchema(raw json.RawMessage) (*jsonschema.Schema, error) {
-	data, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	const name = "https://example.com/mcp-tool-schema"
-	c := jsonschema.NewCompiler()
-	c.UseLoader(localSchemas{})
-	if err := c.AddResource(name, data); err != nil {
-		return nil, err
-	}
-	return c.Compile(name)
-}
-
 func validate(schema, args json.RawMessage) error {
-	compiled, err := compileSchema(schema)
+	compiled, err := mcpclient.CompileSchema(schema)
 	if err != nil {
 		return i18n.Err("assistant-mcp_sources.schema")
 	}

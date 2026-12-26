@@ -14,22 +14,37 @@ import (
 // Connections coordinates the ordered restart barrier on the resident's live peers.
 type Connections struct {
 	mu    sync.Mutex
-	peers map[*rpc.Peer]func()
+	peers map[*rpc.Peer]peerHooks
 }
 
-func (r *Connections) SetPeer(p *rpc.Peer, disconnect func()) {
+type peerHooks struct{ disconnect, drain func() }
+
+func (r *Connections) SetPeer(p *rpc.Peer, disconnect, drain func()) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.peers == nil {
-		r.peers = map[*rpc.Peer]func(){}
+		r.peers = map[*rpc.Peer]peerHooks{}
 	}
 	if disconnect != nil {
-		r.peers[p] = disconnect
+		r.peers[p] = peerHooks{disconnect, drain}
 	} else {
 		delete(r.peers, p)
+	}
+}
+
+// DrainPeers releases the connection-owned processes once admission has paused.
+func (r *Connections) DrainPeers() {
+	r.mu.Lock()
+	drain := make([]func(), 0, len(r.peers))
+	for _, h := range r.peers {
+		drain = append(drain, h.drain)
+	}
+	r.mu.Unlock()
+	for _, f := range drain {
+		f()
 	}
 }
 
@@ -80,7 +95,7 @@ func (r *Connections) exchange(ctx context.Context, peer *rpc.Peer, send func() 
 	}
 	if err != nil {
 		r.mu.Lock()
-		disconnect := r.peers[peer]
+		disconnect := r.peers[peer].disconnect
 		r.mu.Unlock()
 		peer.Close(err)
 		if disconnect != nil {

@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extension/sandbox"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/machineops"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/node"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyhost"
@@ -99,6 +100,11 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 	}
 	rest := args[1:]
 	switch args[0] {
+	case mcpscript.Command:
+		return true, mcpscript.Run(ctx, rest, os.Stdin, os.Stdout, os.Stderr)
+	case sandbox.RunCommand:
+		stop()
+		os.Exit(sandbox.Run(rest, os.Stderr))
 	case sandbox.AgentExecCommand:
 		stop()
 		return true, sandbox.RunAgentExec(rest)

@@ -371,8 +371,11 @@ func Darwin(plan Plan) (string, []string, []string) {
 	if i := strings.LastIndex(plan.ProxyURL, ":"); i >= 0 {
 		port = plan.ProxyURL[i+1:]
 	}
-	tmp := filepath.Join(plan.Data, "tmp")
-	_ = os.MkdirAll(tmp, 0o700)
+	tmp := "/tmp"
+	if plan.Data != "" {
+		tmp = filepath.Join(plan.Data, "tmp")
+		_ = os.MkdirAll(tmp, 0o700)
+	}
 	q := strconv.Quote
 	// The hub names these directories, and the program and its arguments, by paths that may go through a symlink in
 	// the home directory (~/.persona -> .persona). sandbox-exec checks the link itself as a read under the home
@@ -413,8 +416,11 @@ func Darwin(plan Plan) (string, []string, []string) {
 	if plan.ReadOnly != nil {
 		rules := []string{"(version 1)", "(deny default)", "(allow process-fork process-exec sysctl-read)",
 			`(allow network-outbound (remote ip ` + q("localhost:"+port) + `))`,
-			`(allow file-read* file-write* (subpath ` + q(real(plan.Data)) + `) (literal "/dev/null"))`,
+			`(allow file-read* file-write* (literal "/dev/null"))`,
 			`(allow file-read-metadata)`,
+		}
+		if plan.Data != "" {
+			rules = append(rules, `(allow file-read* file-write* (subpath `+q(real(plan.Data))+`))`)
 		}
 		for _, m := range plan.ReadOnly {
 			rules = append(rules, `(allow file-read* (subpath `+q(real(m.Source))+`))`)

@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func TestSourcePermissionCannotBeClaimedThroughParams(t *testing.T) {
@@ -47,6 +49,19 @@ func TestSourcePermissionCannotBeClaimedThroughParams(t *testing.T) {
 					t.Fatalf("supported=%v trusted=%v: %s", supported, trusted, out)
 				}
 			}
+		}
+	}
+}
+
+func TestMCPSourceRPCRequiresTheManagerPath(t *testing.T) {
+	d := newTestDevices(t)
+	node := &testNode{}
+	connectedMachine(t, d, "demo", node)
+	for _, method := range []string{nodeproto.MCPSourceDiscover, nodeproto.MCPSourceCall, nodeproto.MCPSourceStop} {
+		_, err := d.Call(t.Context(), devicewire.NodeCall{MachineID: "demo", Method: method})
+		var rpcErr *rpc.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Code != "forbidden" || len(node.seen(method)) != 0 {
+			t.Fatalf("relayed caller reached %s: %v", method, err)
 		}
 	}
 }

@@ -1,24 +1,28 @@
-package mcpsources
+//go:build linux || darwin
+
+package mcprun
 
 import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/shannon0321/jarvis/server/internal/extension/egress"
 	"github.com/shannon0321/jarvis/server/internal/extension/sandbox"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// SandboxRunner keeps no environment or control connection from the manager.
-type SandboxRunner struct{}
-
-func (SandboxRunner) Start(ctx context.Context, launch Launch) (io.ReadWriteCloser, error) {
+func (r Runner) Start(ctx context.Context, launch proto.MCPSourceLaunch) (io.ReadWriteCloser, error) {
 	support := sandbox.Probe()
 	if !support.Available() {
 		return nil, errors.New(support.Why)
@@ -35,14 +39,32 @@ func (SandboxRunner) Start(ctx context.Context, launch Launch) (io.ReadWriteClos
 		proxy.Close()
 		_ = os.RemoveAll(root)
 	}
-	conn, err := startSandbox(ctx, support, root, proxy, launch, cleanup)
+	conn, err := r.startSandbox(ctx, support, root, proxy, launch, cleanup)
 	if err != nil {
 		cleanup()
 	}
 	return conn, err
 }
 
-func startSandbox(ctx context.Context, support sandbox.Support, root string, proxy *egress.Proxy, launch Launch, cleanup func()) (io.ReadWriteCloser, error) {
+func (r Runner) startSandbox(ctx context.Context, support sandbox.Support, root string, proxy *egress.Proxy, launch proto.MCPSourceLaunch, cleanup func()) (io.ReadWriteCloser, error) {
+	for name, value := range launch.Env {
+		if !ValidEnv(name) || strings.ContainsRune(value, 0) {
+			return nil, errors.New("invalid MCP launch environment")
+		}
+	}
+	if launch.Script != "" {
+		if err := mcpscript.Verify(launch.Script, launch.ScriptSHA256); err != nil {
+			return nil, err
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		launch.Command = append([]string{self, mcpscript.Command, "--expect-sha256", launch.ScriptSHA256, "--", launch.Script}, launch.Args...)
+	}
+	if len(launch.Command) == 0 || !filepath.IsAbs(launch.Command[0]) {
+		return nil, errors.New("MCP command path must be absolute")
+	}
 	command, err := filepath.EvalSymlinks(launch.Command[0])
 	if err != nil {
 		return nil, err
@@ -56,6 +78,15 @@ func startSandbox(ctx context.Context, support sandbox.Support, root string, pro
 	}
 	plan := sandbox.Plan{ID: launch.ID, Command: command, Args: launch.Command[1:], Pkg: root, Run: root, Data: root}
 	plan.ReadOnly = sourceMounts(command)
+	if r.MemoryOnly {
+		plan.Data = ""
+	}
+	if launch.Script != "" {
+		plan.ReadOnly = append(plan.ReadOnly, sandbox.Mount{Source: launch.Script, Target: launch.Script})
+		if runtime.GOOS == "darwin" {
+			plan.ReadOnly = append(plan.ReadOnly, sandbox.Mount{Source: "/dev/fd", Target: "/dev/fd"})
+		}
+	}
 	rule := egress.Rule{Hosts: launch.AllowedHosts}
 	var name string
 	var args, env []string
@@ -87,8 +118,13 @@ func startSandbox(ctx context.Context, support sandbox.Support, root string, pro
 	for k, v := range launch.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	if launch.Script != "" {
+		keys := slices.Sorted(maps.Keys(launch.Env))
+		keys = append(keys, "HOME", "TMPDIR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")
+		cmd.Env = append(cmd.Env, mcpscript.EnvNames+"="+strings.Join(keys, " "))
+	}
 	cmd.Stderr = io.Discard
-	cmd.SysProcAttr = osproc.GroupAttr()
+	cmd.SysProcAttr = osproc.SessionGroupAttr()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -105,9 +141,11 @@ func startSandbox(ctx context.Context, support sandbox.Support, root string, pro
 		_ = stdout.Close()
 		return nil, err
 	}
-	process := &sandboxConnection{ReadCloser: stdout, WriteCloser: stdin, cmd: cmd, done: make(chan struct{}), cleanup: cleanup}
+	cmd.Env = nil
+	process := &sandboxConnection{ReadCloser: stdout, WriteCloser: stdin, pid: cmd.Process.Pid, done: make(chan struct{}), cleanup: cleanup}
 	go func() {
 		_ = cmd.Wait()
+		osproc.SweepSession(process.pid)
 		close(process.done)
 	}()
 	return process, nil
@@ -138,7 +176,7 @@ func sourceMounts(command string) []sandbox.Mount {
 type sandboxConnection struct {
 	io.ReadCloser
 	io.WriteCloser
-	cmd     *exec.Cmd
+	pid     int
 	done    chan struct{}
 	cleanup func()
 	once    sync.Once
@@ -149,7 +187,7 @@ func (c *sandboxConnection) Close() error {
 		select {
 		case <-c.done:
 		default:
-			_ = osproc.StopGroup(c.cmd.Process.Pid, true)
+			_ = osproc.StopGroup(c.pid, true)
 		}
 		_ = c.WriteCloser.Close()
 		_ = c.ReadCloser.Close()

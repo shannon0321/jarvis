@@ -46,9 +46,9 @@ func (r *ResidentReload) SetGrace(grace time.Duration) {
 	}
 }
 
-func (r *ResidentReload) peer(p *rpc.Peer, disconnect func()) {
+func (r *ResidentReload) peer(p *rpc.Peer, disconnect, drain func()) {
 	if r != nil {
-		r.SetPeer(p, disconnect)
+		r.SetPeer(p, disconnect, drain)
 	}
 }
 
@@ -72,6 +72,7 @@ func (r *ResidentReload) Prepare(ctx context.Context, useHandoffGrace, deferred 
 		r.Resume()
 		return reload.ErrDeferred
 	}
+	r.DrainPeers()
 	return ctx.Err()
 }
 

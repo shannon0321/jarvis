@@ -170,6 +170,7 @@ type RoleChanges struct {
 }
 
 type edit struct {
+	preview       string
 	old, next     definition
 	change        db.SourceChange
 	rotateSecrets bool
@@ -177,6 +178,8 @@ type edit struct {
 
 func (e edit) reusesSecrets() bool {
 	return !e.rotateSecrets && e.old.ID != "" && e.old.Transport == e.next.Transport && e.old.URL == e.next.URL &&
+		e.old.MachineID == e.next.MachineID && e.old.Script == e.next.Script && e.old.ScriptSHA256 == e.next.ScriptSHA256 &&
+		slices.Equal(e.old.Args, e.next.Args) &&
 		slices.Equal(e.old.Command, e.next.Command) && !slices.ContainsFunc(e.next.AllowedHosts, func(host string) bool {
 		return !slices.Contains(e.old.AllowedHosts, host)
 	})
@@ -216,6 +219,19 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			}
 			if err := e.next.check(d.deps.Connector); err != nil {
 				return "", err
+			}
+			if e.next.MachineID != "" {
+				e.next.MachineID = d.deps.Canonical(e.next.MachineID)
+				if err := d.nodeTarget(e.next); err != nil {
+					return "", err
+				}
+			}
+			if e.next.Transport == script {
+				info, err := d.inspectScript(ctx, e.next)
+				if err != nil {
+					return "", err
+				}
+				e.next.Script, e.next.ScriptSHA256, e.preview = info.Path, info.SHA256, info.Preview
 			}
 			e.change.Body = jsonString(e.next)
 			if len(e.change.Body) > db.MaxBrickBody {
@@ -390,8 +406,12 @@ func approvalReasons(e edit) []string {
 	if before.ID == "" || after.Transport != before.Transport {
 		reasons = append(reasons, "transport")
 	}
-	if !slices.Equal(before.Command, after.Command) || !maps.Equal(before.Env, after.Env) {
+	if !slices.Equal(before.Command, after.Command) || !maps.Equal(before.Env, after.Env) ||
+		before.Script != after.Script || before.ScriptSHA256 != after.ScriptSHA256 || !slices.Equal(before.Args, after.Args) {
 		reasons = append(reasons, "command")
+	}
+	if before.MachineID != after.MachineID {
+		reasons = append(reasons, "machine_id")
 	}
 	if before.URL != after.URL || !maps.Equal(before.Headers, after.Headers) {
 		reasons = append(reasons, "url")
@@ -491,12 +511,20 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 	lines := []string{i18n.T(lang, "assistant-mcp_sources.card_source", i18n.Args{"id": def.ID})}
 	plain := i18n.T(lang, "assistant-mcp_sources.card_headers", i18n.Args{"values": values(def.Headers)})
 	oldValues, newValues := e.old.Headers, def.Headers
-	if def.Transport == stdio {
-		argv := make([]string, 0, len(def.Command))
-		for _, arg := range def.Command {
-			argv = append(argv, strconv.Quote(arg))
+	if def.Transport != streamableHTTP {
+		argv := def.Command
+		if def.Transport == script {
+			lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_script", i18n.Args{"path": def.Script, "digest": def.ScriptSHA256}),
+				"    "+strings.ReplaceAll(e.preview, "\n", "\n    "))
+			argv = def.Args
 		}
-		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(argv, " ")}))
+		if len(argv) > 0 {
+			quoted := make([]string, 0, len(argv))
+			for _, arg := range argv {
+				quoted = append(quoted, strconv.Quote(arg))
+			}
+			lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(quoted, " ")}))
+		}
 		if len(def.AllowedHosts) > 0 {
 			lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_hosts", i18n.Args{"hosts": strings.Join(def.AllowedHosts, ", ")}))
 		}
@@ -521,6 +549,9 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 	}
 	if def.WorkComputers {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_work_computers"))
+	}
+	if def.MachineID != "" {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_machine", i18n.Args{"machine": def.MachineID}))
 	}
 	if ids := roles.Added[def.ID]; len(ids) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_roles", i18n.Args{"roles": roleList(ids)}))
