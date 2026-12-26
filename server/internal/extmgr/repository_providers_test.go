@@ -9,17 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
 	pserve "github.com/shannon0321/jarvis/server/internal/extension/serve"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
@@ -304,15 +303,5 @@ func TestRepositoryProvidersBeforeStartup(t *testing.T) {
 	err = h.RepositoryCheck(ctx, acmeRepository("ok"))
 	if took := time.Since(start); providerErr(t, err).Code != "provider_off" || took < 100*time.Millisecond || took > 2*time.Second {
 		t.Fatalf("started during the call: %v after %s", err, took)
-	}
-}
-
-// The hosts no extension may claim are the ones the built-in providers read.
-func TestRepositoryHostsReservedForBuiltins(t *testing.T) {
-	reserved, builtin := slices.Clone(extension.ReservedRepositoryHosts), slices.Clone(repository.BuiltinHosts)
-	slices.Sort(reserved)
-	slices.Sort(builtin)
-	if !slices.Equal(reserved, builtin) {
-		t.Fatalf("extension.ReservedRepositoryHosts %v, repository.BuiltinHosts %v", reserved, builtin)
 	}
 }

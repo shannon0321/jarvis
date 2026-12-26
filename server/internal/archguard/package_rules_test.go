@@ -19,7 +19,7 @@ const (
 )
 
 type packageRules struct {
-	Imports map[string]string `json:"imports"`
+	Imports map[string]string `json:"imports,omitempty"`
 }
 
 // TestPackageRules reads source directly so build-tagged code and platform-specific

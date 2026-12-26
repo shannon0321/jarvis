@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/workspacenaming"
 )
 

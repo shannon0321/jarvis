@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
 func TestTodoRepositoriesAtomicRestartAndLegacyEdits(t *testing.T) {

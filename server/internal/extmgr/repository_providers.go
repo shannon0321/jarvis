@@ -11,9 +11,9 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 

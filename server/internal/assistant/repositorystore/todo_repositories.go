@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
 // Store adds repository persistence to the manager's ordinary database store.

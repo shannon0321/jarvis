@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
 // A title-less PUT that carries an explicit delivery role must switch a stored reference link back to delivery;

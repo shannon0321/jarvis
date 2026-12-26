@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 	"github.com/shannon0321/jarvis/server/internal/workspacenaming"
 )

@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
 const acmeID = "ext:acme-code/acme"
@@ -46,14 +50,14 @@ func (f *fakeExtensions) RepositoryParse(_ context.Context, provider, remote str
 func (f *fakeExtensions) RepositoryCheck(context.Context, Identity) error { return nil }
 func (f *fakeExtensions) RepositoryLink(_ context.Context, repo Identity, in LinkInput) (TaskLink, error) {
 	f.asked = append(f.asked, "link "+in.URL+in.Kind+in.Number)
-	return CheckLinkAnswer(repo, in, LinkAnswer{Kind: "pull_request", Number: "12", CanonicalURL: repo.CanonicalURL + "/reviews/12"})
+	return repositorywire.CheckLinkAnswer(repo, in, repositorywire.LinkAnswer{Kind: "pull_request", Number: "12", CanonicalURL: repo.CanonicalURL + "/reviews/12"})
 }
-func (f *fakeExtensions) RepositoryDescribe(context.Context, string, string) (Description, error) {
-	return Description{}, nil
+func (f *fakeExtensions) RepositoryDescribe(context.Context, string, string) (repositorywire.Description, error) {
+	return repositorywire.Description{}, nil
 }
 
 func TestExtensionProviderIDs(t *testing.T) {
-	if got := ExtensionProvider("acme-code", "acme"); got != acmeID {
+	if got := repositorywire.ExtensionProvider("acme-code", "acme"); got != acmeID {
 		t.Fatal(got)
 	}
 	if ext, contribution, ok := SplitExtensionProvider(acmeID); !ok || ext != "acme-code" || contribution != "acme" {
@@ -88,6 +92,16 @@ func TestBuiltinHostsAreTheOnesParseMaps(t *testing.T) {
 	}
 	if _, err := Parse("https://code.acme.test/team/app", ""); err == nil {
 		t.Fatal("a custom host parsed without a provider")
+	}
+}
+
+// The hosts no extension may claim are the ones the built-in providers read.
+func TestRepositoryHostsReservedForBuiltins(t *testing.T) {
+	reserved, builtin := slices.Clone(extension.ReservedRepositoryHosts), slices.Clone(BuiltinHosts)
+	slices.Sort(reserved)
+	slices.Sort(builtin)
+	if !slices.Equal(reserved, builtin) {
+		t.Fatalf("extension.ReservedRepositoryHosts %v, BuiltinHosts %v", reserved, builtin)
 	}
 }
 
@@ -129,7 +143,7 @@ func TestRegistryRoutesAddresses(t *testing.T) {
 	if _, err := r.Parse(ctx, "https://code.acme.test/team/app", "bitbucket"); !errors.Is(err, ErrRemote) {
 		t.Fatalf("unknown provider: %v", err)
 	}
-	f.providers[0].State = ProviderOff
+	f.providers[0].State = repositorywire.ProviderOff
 	if _, err := r.Parse(ctx, "https://code.acme.test/team/app", ""); !errors.As(err, &pe) || pe.Code != "provider_off" || pe.Provider != "Acme Code" {
 		t.Fatalf("off: %v", err)
 	}
@@ -183,14 +197,14 @@ func TestParseAnswersAreRechecked(t *testing.T) {
 func TestLinkAnswersStayUnderTheRepository(t *testing.T) {
 	repo := Identity{Provider: acmeID, InstanceURL: "https://code.acme.test", Path: "team/app", CanonicalURL: "https://code.acme.test/team/app"}
 	in := LinkInput{URL: "https://code.acme.test/team/app/reviews/12/files"}
-	got, err := CheckLinkAnswer(repo, in, LinkAnswer{Kind: "pull_request", Number: "12", CanonicalURL: repo.CanonicalURL + "/reviews/12", Title: "Fix\nthe  build"})
+	got, err := repositorywire.CheckLinkAnswer(repo, in, repositorywire.LinkAnswer{Kind: "pull_request", Number: "12", CanonicalURL: repo.CanonicalURL + "/reviews/12", Title: "Fix\nthe  build"})
 	if err != nil || got != (TaskLink{Kind: "pull_request", Number: "12", CanonicalURL: repo.CanonicalURL + "/reviews/12", Title: "Fix the build"}) {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if got, _ := CheckLinkAnswer(repo, in, LinkAnswer{Kind: "issue", Number: "3", CanonicalURL: repo.CanonicalURL + "/i/3", Title: strings.Repeat("é", 600)}); len(got.Title) > 1024 {
+	if got, _ := repositorywire.CheckLinkAnswer(repo, in, repositorywire.LinkAnswer{Kind: "issue", Number: "3", CanonicalURL: repo.CanonicalURL + "/i/3", Title: strings.Repeat("é", 600)}); len(got.Title) > 1024 {
 		t.Fatal("title not cut", len(got.Title))
 	}
-	for name, bad := range map[string]LinkAnswer{
+	for name, bad := range map[string]repositorywire.LinkAnswer{
 		"sibling repository": {Kind: "issue", Number: "1", CanonicalURL: "https://code.acme.test/team/app2/issues/1"},
 		"the repository":     {Kind: "issue", Number: "1", CanonicalURL: repo.CanonicalURL},
 		"just a slash":       {Kind: "issue", Number: "1", CanonicalURL: repo.CanonicalURL + "/"},
@@ -206,17 +220,17 @@ func TestLinkAnswersStayUnderTheRepository(t *testing.T) {
 		"not digits":         {Kind: "issue", Number: "D12", CanonicalURL: repo.CanonicalURL + "/issues/D12"},
 		"long":               {Kind: "issue", Number: "1", CanonicalURL: repo.CanonicalURL + "/" + strings.Repeat("x", 2048)},
 	} {
-		if _, err := CheckLinkAnswer(repo, in, bad); err == nil {
+		if _, err := repositorywire.CheckLinkAnswer(repo, in, bad); err == nil {
 			t.Error("accepted", name)
 		}
 	}
-	if _, err := CheckLinkAnswer(repo, LinkInput{Kind: "issue", Number: "4"}, LinkAnswer{Kind: "issue", Number: "5", CanonicalURL: repo.CanonicalURL + "/i/5"}); err == nil {
+	if _, err := repositorywire.CheckLinkAnswer(repo, LinkInput{Kind: "issue", Number: "4"}, repositorywire.LinkAnswer{Kind: "issue", Number: "5", CanonicalURL: repo.CanonicalURL + "/i/5"}); err == nil {
 		t.Fatal("accepted another link than the one asked about")
 	}
-	if d := CheckDescribeAnswer("A\ttitle", "draft"); d != (Description{Title: "A title"}) {
+	if d := repositorywire.CheckDescribeAnswer("A\ttitle", "draft"); d != (repositorywire.Description{Title: "A title"}) {
 		t.Fatalf("%+v", d)
 	}
-	if d := CheckDescribeAnswer("A", "merged"); d.State != "merged" {
+	if d := repositorywire.CheckDescribeAnswer("A", "merged"); d.State != "merged" {
 		t.Fatalf("%+v", d)
 	}
 }
