@@ -28,6 +28,8 @@
   "custom_answer": "Custom answer",
   "permission_kicker": "Waiting for your approval",
   "permission_title": "Allow {tool}?",
+  "confirm_title": "Approve {tool}?",
+  "source_secret_note": "The assistant never sees these values.",
   "card_load_failed": "This card didn’t load",
   "card_load_hint": "The request is still waiting. Check your connection and retry.",
   "denied_message": "The user denied this",

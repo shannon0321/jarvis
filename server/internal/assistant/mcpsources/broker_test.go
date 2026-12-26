@@ -259,21 +259,20 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 		Headers: map[string]string{"X-Demo-Mode": "active"}, SecretHeaders: []string{"Authorization"}}
 	const key = "demo.header.Authorization"
 	r.add(def, map[string]string{key: "demo-original"})
-	if summary := r.cards[0].ix.Summary; !strings.Contains(summary, "Streamable HTTP URL: "+old.URL) || strings.Contains(summary, "demo-original") {
-		t.Fatalf("initial approval summary did not show the URL safely: %q", summary)
+	roles := "Roles gaining known tools: Work computers\nRoles with grants for matching tools after discovery: Worker Agents, Work computers"
+	want := "MCP source demo\nStreamable HTTP URL: " + old.URL + "\nNon-secret headers: X-Demo-Mode=\"active\"\n" + roles
+	if summary := r.cards[0].ix.Summary; summary != want {
+		t.Fatalf("initial approval summary = %q, want %q", summary, want)
 	}
 	def.URL, def.WorkComputers, def.ReadOnlyTools = next.URL, true, []string{"get-item"}
 	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 2 {
 		t.Fatalf("replacement stage: %+v", res)
 	}
 	ix := r.cards[1].ix
-	for _, line := range []string{"MCP source demo", "Streamable HTTP URL: " + next.URL, "Allowed hosts: the Streamable HTTP URL above",
-		`Non-secret headers: X-Demo-Mode="active"`,
-		"Secrets to enter: demo · Authorization", "Secrets kept: none", "Read-only tools: get-item", "Work computers: enabled",
-		"Roles gaining known tools: Work computers", "Roles with grants for matching tools after discovery: Worker Agents, Work computers"} {
-		if !strings.Contains(ix.Summary, line) {
-			t.Errorf("approval summary missing %q: %q", line, ix.Summary)
-		}
+	want = "MCP source demo\nStreamable HTTP URL: " + next.URL + "\nNon-secret headers: X-Demo-Mode=\"active\"\n" +
+		"Read-only tools: get-item\nWork computers: enabled\n" + roles
+	if ix.Summary != want {
+		t.Errorf("replacement summary = %q, want %q", ix.Summary, want)
 	}
 	if ix.ToolName != approvalops.LauncherTool || !ix.Private || len(ix.Fields) != 1 || !ix.Fields[0].Secret || ix.Fields[0].Optional || strings.Contains(ix.Summary, "demo-original") {
 		t.Fatalf("replacement did not require masked input: %+v", ix.Fields)
@@ -298,6 +297,50 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 	}
 	if !strings.Contains(ix.Summary, "Non-secret headers: X-Demo-Mode=\"preview\"\nPrevious values: X-Demo-Mode=\"active\"") {
 		t.Fatalf("header-only change was missing from the card: %q", ix.Summary)
+	}
+	def.Headers = nil
+	if res := r.settings("set", def, nil); res.IsError || len(r.cards) != 4 {
+		t.Fatalf("header removal stage: %+v", res)
+	}
+	if summary := r.cards[3].ix.Summary; !strings.Contains(summary, "Non-secret headers: none\nPrevious values: X-Demo-Mode=\"active\"") {
+		t.Fatalf("removed headers were missing from the card: %q", summary)
+	}
+}
+
+func TestSourceSummaryListsOnlyWhatIsSetOrChanged(t *testing.T) {
+	t.Parallel()
+	roles := RoleChanges{Added: map[string][]string{"demo": {"work_node"}}, OnDiscovery: map[string][]string{"demo": {"worker"}}}
+	web := definition{ID: "demo", Transport: streamableHTTP, URL: "https://example.com/mcp", SecretHeaders: []string{"Authorization"}}
+	local := definition{ID: "demo", Transport: stdio, Command: []string{"/bin/demo"}}
+	full := local
+	full.AllowedHosts, full.Env, full.ReadOnlyTools, full.WorkComputers = []string{"api.example.com"}, map[string]string{"DEMO_MODE": "read"}, []string{"get-item"}, true
+	for _, tc := range []struct {
+		name    string
+		lang    i18n.Lang
+		edit    edit
+		roles   RoleChanges
+		keep    []string
+		pending bool
+		want    []string
+	}{
+		// A new HTTP source with a secret: the URL names its host and the card's own field asks for the secret.
+		{"http", i18n.En, edit{next: web}, RoleChanges{}, nil, true,
+			[]string{"MCP source demo", "Streamable HTTP URL: https://example.com/mcp"}},
+		{"bare stdio", i18n.En, edit{next: local}, RoleChanges{}, nil, false,
+			[]string{"MCP source demo", `Command: "/bin/demo"`}},
+		{"everything set", i18n.ZhHans, edit{next: full}, roles, []string{"demo · DEMO_TOKEN"}, true,
+			[]string{"MCP 来源 demo", `命令："/bin/demo"`, "允许的主机：api.example.com", `非密钥环境变量：DEMO_MODE="read"`, "保留的密钥：demo · DEMO_TOKEN",
+				"只读工具：get-item", "工作电脑：启用", "获得已知工具的角色：工作电脑", "发现工具后可访问匹配工具的角色：执行 Agent"}},
+		{"nothing awaits discovery", i18n.En, edit{next: local}, roles, nil, false,
+			[]string{"MCP source demo", `Command: "/bin/demo"`, "Roles gaining known tools: Work computers"}},
+		{"environment added", i18n.En, edit{old: local, next: definition{ID: "demo", Transport: stdio, Command: []string{"/bin/demo"}, Env: map[string]string{"DEMO_MODE": "read"}}}, RoleChanges{}, nil, false,
+			[]string{"MCP source demo", `Command: "/bin/demo"`, `Non-secret environment variables: DEMO_MODE="read"`, "Previous values: none"}},
+		{"transport switched", i18n.En, edit{old: definition{ID: "demo", Transport: streamableHTTP, URL: "https://example.com/mcp", Headers: map[string]string{"X-Demo": "1"}}, next: local}, RoleChanges{}, nil, false,
+			[]string{"MCP source demo", `Command: "/bin/demo"`}},
+	} {
+		if got, want := tc.edit.summary(tc.lang, tc.roles, tc.keep, tc.pending), strings.Join(tc.want, "\n"); got != want {
+			t.Errorf("%s: summary = %q, want %q", tc.name, got, want)
+		}
 	}
 }
 

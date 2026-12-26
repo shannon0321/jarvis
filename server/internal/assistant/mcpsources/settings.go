@@ -425,9 +425,8 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 		}
 		env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
 		headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
-		inputs := append(env, headers...)
-		fields = append(fields, inputs...)
-		summaries = append(summaries, e.summary(lang, roles, inputs, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
+		fields = append(append(fields, env...), headers...)
+		summaries = append(summaries, e.summary(lang, roles, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
 	}
 	if err := st.StageExtensionSources(ctx, changes, id); err != nil {
 		return "", err
@@ -464,37 +463,31 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 	return out.Text, err
 }
 
-func (e edit) summary(lang i18n.Lang, roles RoleChanges, fields []proto.Field, keep []string, pending bool) string {
+// summary is what the card says about one source: its name and URL or command, then only what is set or changed. The
+// secrets to enter are not listed; the card asks for each in a field of its own.
+func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending bool) string {
 	def := e.next
 	if def.ID == "" {
 		return i18n.T(lang, "assistant-mcp_sources.card_remove", i18n.Args{"id": e.change.ID})
-	}
-	var enter []string
-	for _, field := range fields {
-		enter = append(enter, field.Label)
-	}
-	list := func(items []string) string {
-		if len(items) == 0 {
-			return i18n.T(lang, "assistant-mcp_sources.card_none")
-		}
-		return strings.Join(items, ", ")
 	}
 	roleList := func(ids []string) string {
 		labels := make([]string, 0, len(ids))
 		for _, id := range ids {
 			labels = append(labels, i18n.T(lang, "assistant-tool_policy.role_"+id))
 		}
-		return list(labels)
+		return strings.Join(labels, ", ")
 	}
 	values := func(m map[string]string) string {
+		if len(m) == 0 {
+			return i18n.T(lang, "assistant-mcp_sources.card_none")
+		}
 		pairs := make([]string, 0, len(m))
 		for _, name := range slices.Sorted(maps.Keys(m)) {
 			pairs = append(pairs, name+"="+strconv.Quote(m[name]))
 		}
-		return list(pairs)
+		return strings.Join(pairs, ", ")
 	}
-	endpoint := i18n.T(lang, "assistant-mcp_sources.card_url", i18n.Args{"url": def.URL})
-	hosts := i18n.T(lang, "assistant-mcp_sources.card_http_hosts")
+	lines := []string{i18n.T(lang, "assistant-mcp_sources.card_source", i18n.Args{"id": def.ID})}
 	plain := i18n.T(lang, "assistant-mcp_sources.card_headers", i18n.Args{"values": values(def.Headers)})
 	oldValues, newValues := e.old.Headers, def.Headers
 	if def.Transport == stdio {
@@ -502,24 +495,39 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, fields []proto.Field, k
 		for _, arg := range def.Command {
 			argv = append(argv, strconv.Quote(arg))
 		}
-		endpoint = i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(argv, " ")})
-		hosts = list(def.AllowedHosts)
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_command", i18n.Args{"command": strings.Join(argv, " ")}))
+		if len(def.AllowedHosts) > 0 {
+			lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_hosts", i18n.Args{"hosts": strings.Join(def.AllowedHosts, ", ")}))
+		}
 		plain = i18n.T(lang, "assistant-mcp_sources.card_env", i18n.Args{"values": values(def.Env)})
 		oldValues, newValues = e.old.Env, def.Env
+	} else {
+		// The URL names the one host an HTTP source reaches.
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_url", i18n.Args{"url": def.URL}))
 	}
-	if e.old.Transport == def.Transport && !maps.Equal(oldValues, newValues) {
-		plain += "\n" + i18n.T(lang, "assistant-mcp_sources.card_previous_values", i18n.Args{"values": values(oldValues)})
+	changed := e.old.Transport == def.Transport && !maps.Equal(oldValues, newValues)
+	if len(newValues) > 0 || changed {
+		lines = append(lines, plain)
 	}
-	work := i18n.T(lang, "assistant-mcp_sources.card_no")
+	if changed {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_previous_values", i18n.Args{"values": values(oldValues)}))
+	}
+	if len(keep) > 0 {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_keep", i18n.Args{"keep": strings.Join(keep, ", ")}))
+	}
+	if len(def.ReadOnlyTools) > 0 {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_read_only", i18n.Args{"read_only": strings.Join(def.ReadOnlyTools, ", ")}))
+	}
 	if def.WorkComputers {
-		work = i18n.T(lang, "assistant-mcp_sources.card_yes")
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_work_computers"))
 	}
-	text := i18n.T(lang, "assistant-mcp_sources.card", i18n.Args{"id": def.ID, "endpoint": endpoint, "hosts": hosts,
-		"plain": plain, "enter": list(enter), "keep": list(keep), "read_only": list(def.ReadOnlyTools), "work": work, "roles": roleList(roles.Added[def.ID])})
-	if pending {
-		text += "\n" + i18n.T(lang, "assistant-mcp_sources.card_discover", i18n.Args{"roles": roleList(roles.OnDiscovery[def.ID])})
+	if ids := roles.Added[def.ID]; len(ids) > 0 {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_roles", i18n.Args{"roles": roleList(ids)}))
 	}
-	return text
+	if ids := roles.OnDiscovery[def.ID]; pending && len(ids) > 0 {
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_discover", i18n.Args{"roles": roleList(ids)}))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func fieldKey(id, kind, name string) string { return id + "." + kind + "." + name }

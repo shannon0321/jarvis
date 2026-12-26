@@ -28,6 +28,8 @@
   "custom_answer": "自定义回答",
   "permission_kicker": "等你确认",
   "permission_title": "允许使用 {tool}？",
+  "confirm_title": "确认 {tool}？",
+  "source_secret_note": "助手看不到这些值。",
   "card_load_failed": "这张卡片没加载出来",
   "card_load_hint": "请求仍在等待处理。请检查连接后重试。",
   "plan_terminal": "请在运行智能体的电脑上查看并处理此计划。",

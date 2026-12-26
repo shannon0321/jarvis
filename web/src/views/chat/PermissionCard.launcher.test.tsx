@@ -82,3 +82,80 @@ it("asks for every protected value of a launcher card and sends them only togeth
     host.remove();
   }
 });
+
+/** A launcher card drawn into the page; `use` reads it, then it is taken down. */
+async function withCard(ix: Interaction, use: (host: HTMLElement) => Promise<void> | void) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PermissionCard ix={ix} />));
+    await use(host);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+}
+
+it("confirms a change block by block, with the secrets to type above the raw input", async () => {
+  const ix = { id: "mcp", machine_id: "m", session_id: "s", kind: "permission", tool_name: "launcher_approval", tool_title: "MCP 来源变更",
+    summary: 'MCP 来源 demo\nStreamable HTTP 网址：https://example.com/mcp\n只读工具：get-item\n\nMCP 来源 other\n命令："/bin/demo"', tool_input: { changes: [] },
+    fields: [{ key: "demo.header.Authorization", secret: true, label: "demo · Authorization" }] } as Interaction;
+  await withCard(ix, (host) => {
+    expect(host.querySelector("[data-card-frame-title]")?.textContent).toBe("确认 MCP 来源变更？");
+    const texts = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
+    expect(texts("p.text-meta.text-ink")).toEqual(["MCP 来源 demo", "MCP 来源 other"]);
+    expect(texts("p.text-label.text-ink-2")).toEqual(["Streamable HTTP 网址：https://example.com/mcp\n只读工具：get-item", '命令："/bin/demo"']);
+    const raw = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("chat-interactions.show_input"))!;
+    expect(host.querySelector("input")!.compareDocumentPosition(raw) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(host.textContent!.split("助手看不到这些值。")).toHaveLength(2);
+    // the manager opens them to call the source, so the card never says Persona does not see them
+    expect(host.textContent).not.toContain(t("chat-interactions.secret_handoff_note"));
+  });
+});
+
+it("takes a reference in plain text only once its switch says so, starting the field over", async () => {
+  const ix = { id: "ref", machine_id: "m", session_id: "s", kind: "permission", tool_name: "launcher_approval", summary: "MCP source demo",
+    fields: [{ key: "demo.header.Authorization", secret: true, label: "demo · Authorization" }] } as Interaction;
+  await withCard(ix, async (host) => {
+    const input = () => host.querySelector("input")!;
+    const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const allow = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("chat-interactions.allow"))!;
+    const fill = (value: string) => act(() => {
+      input().value = value;
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(toggle().getAttribute("aria-label")).toBe(t("settings-providerfields.use_reference"));
+    expect(document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent).toBe("demo · Authorization");
+    // what was typed never picks the kind of field
+    fill("op://vault/item/field");
+    expect([input().type, input().hasAttribute("data-1p-ignore"), allow().disabled]).toEqual(["password", true, false]);
+    const masked = input();
+    await act(async () => toggle().click());
+    expect([input().type, input().placeholder, input().value, masked.value, allow().disabled]).toEqual(["text", "op://...", "", "", true]);
+    fill("op://vault/item/field");
+    await act(async () => allow().click());
+    expect(resolve.mock.calls.at(-1)).toEqual([ix, { allow: true, values: { "demo.header.Authorization": "op://vault/item/field" } }]);
+    expect(input().value).toBe("");
+    fill("op://vault/item/other");
+    await act(async () => toggle().click());
+    expect([input().type, input().value, allow().disabled]).toEqual(["password", "", true]);
+  });
+});
+
+it("says the assistant never sees the values under a source's fields only", async () => {
+  const card = (key: string) => ({ id: key, machine_id: "m", session_id: "s", kind: "permission", tool_name: "launcher_approval", summary: "demo",
+    fields: [{ key, secret: true, label: key }] }) as Interaction;
+  await withCard(card("demo.env.DEMO_TOKEN"), (host) => expect(host.textContent).toContain("助手看不到这些值。"));
+  await withCard(card("api_key"), (host) => expect(host.textContent).not.toContain("助手看不到这些值。"));
+});
+
+it("offers a reference only in the fields the manager reads one from", async () => {
+  const keys = ["api_key", "header:X-Team", "env:DEMO_MODE", "machine_key:box", "demo.env.DEMO_TOKEN", "demo.header.Authorization", "api_key_reference", "machine_key_reference:box"];
+  const ix = { id: "kinds", machine_id: "m", session_id: "s", kind: "permission", tool_name: "launcher_approval", summary: "demo",
+    fields: keys.map((key) => ({ key, secret: true, label: key })) } as Interaction;
+  await withCard(ix, (host) => {
+    const offered = Array.from(host.querySelectorAll('[role="switch"]'), (el) => document.getElementById(el.getAttribute("aria-describedby")!)?.textContent);
+    expect(offered).toEqual(["demo.env.DEMO_TOKEN", "demo.header.Authorization", "api_key_reference", "machine_key_reference:box"]);
+  });
+});
