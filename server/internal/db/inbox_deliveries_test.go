@@ -156,11 +156,14 @@ func TestInboxDeliveryClaimLeaseAndRetry(t *testing.T) {
 	}
 	claim := func(at time.Time, runID string) (InboxDelivery, bool) {
 		t.Helper()
-		r, ok, err := d.ClaimInboxDelivery(ctx, []string{"r"}, 2, at, at.Add(time.Minute), runID)
+		claimed, err := d.ClaimInboxBatch(ctx, []InboxBatchRule{{ID: "r", Concurrent: 2, MaxBatch: 1}}, 4, at, at.Add(time.Minute), runID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return r, ok
+		if len(claimed) == 0 {
+			return InboxDelivery{}, false
+		}
+		return claimed[0], true
 	}
 	first, ok := claim(now, "run-1")
 	if !ok || first.ItemID != "c" || first.State != "running" || first.RunID != "run-1" || first.Attempts != 1 ||
@@ -214,10 +217,10 @@ func TestInboxDeliveryClaimLeaseAndRetry(t *testing.T) {
 	}
 
 	// A running row past its lease is uncertain, and no claim takes it.
-	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute)); err != nil || n != 0 {
+	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute), 5); err != nil || n != 0 {
 		t.Fatalf("within the lease: %d %v", n, err)
 	}
-	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute+time.Nanosecond)); err != nil || n != 2 {
+	if n, err := d.ExpireInboxDeliveries(ctx, now.Add(time.Minute+time.Nanosecond), 5); err != nil || n != 2 {
 		t.Fatalf("past the lease: %d %v", n, err)
 	}
 	got, err := d.InboxRuleDeliveries(ctx, "r", 10)
@@ -275,17 +278,19 @@ func TestInboxDeliveryClaimAcrossHandles(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for {
-				r, ok, err := handles[i%2].ClaimInboxDelivery(ctx, []string{"r"}, 100, now, now.Add(time.Minute), "run")
+			for j := 0; ; j++ {
+				run := strconv.Itoa(i) + "-" + strconv.Itoa(j)
+				batch, err := handles[i%2].ClaimInboxBatch(ctx, []InboxBatchRule{{ID: "r", Concurrent: 100, MaxBatch: 1}},
+					100, now, now.Add(time.Minute), run)
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				if !ok {
+				if len(batch) == 0 {
 					return
 				}
 				mu.Lock()
-				claimed[r.ItemID]++
+				claimed[batch[0].ItemID]++
 				mu.Unlock()
 			}
 		}()
@@ -377,7 +382,7 @@ func TestInboxDeliveryQueriesUseIndexes(t *testing.T) {
 		`UPDATE inbox_deliveries SET state = 'uncertain' WHERE state = 'running' AND lease_until < '2026'`,
 		`SELECT min(not_before) FROM inbox_deliveries WHERE state = 'pending'`,
 		`SELECT rule_id FROM inbox_deliveries WHERE run_id = 'x' AND run_id <> ''`,
-		strings.NewReplacer("$1", "'2026'", "$2", "'2027'", "$3", "'run'", "$4", `'["r"]'`, "$5", "2").Replace(claimInboxDeliverySQL),
+		strings.NewReplacer("$1", `'[{"ID":"r","Digest":"","MaxBatch":1,"Concurrent":2}]'`, "$2", "'2026'", "$3", "4").Replace(nextInboxBatchSQL),
 	} {
 		rows, err := d.pool.Query(ctx, `EXPLAIN QUERY PLAN `+q)
 		if err != nil {

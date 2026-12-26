@@ -129,6 +129,10 @@ func TestGoldenDefaultRoutines(t *testing.T) {
 	}
 }
 
+func TestGoldenHooksSettingsDescription(t *testing.T) {
+	golden(t, "settings_hooks", prompts.SettingsHooks())
+}
+
 // The facts a routine with facts is given, and the task prompt they sit in (above the routine's own prompt).
 func TestGoldenBriefFacts(t *testing.T) {
 	facts := prompts.RenderBriefFacts(prompts.BriefFacts{Card: true, Hours: 12, WaitingTotal: 2, DoneTotal: 3, FailedTotal: 3, AcceptTotal: 1,

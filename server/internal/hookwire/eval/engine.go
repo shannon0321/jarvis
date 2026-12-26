@@ -217,7 +217,7 @@ func (e *Engine) userRules(ctx context.Context, s *snapshot, in hookwire.Invocat
 	var out []*rule
 	add := func(rules []*rule) {
 		for _, r := range rules {
-			if r.cfg.Event == in.Event {
+			if r.cfg.Event == in.Event && !inboxObserver(r) {
 				out = append(out, r)
 			}
 		}
@@ -562,7 +562,38 @@ func (e *Engine) Match(in hookwire.Invocation) []hookwire.RuleConfig {
 
 // MatchObserve are the observe rules among them that run now.
 func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
+	if in.Event == hookwire.InboxReceived {
+		var out []hookwire.RuleConfig
+		payload := decodePayload(in.Payload)
+		for _, r := range e.inboxObservers() {
+			if r.match(in.Session, payload) {
+				out = append(out, r.cfg)
+			}
+		}
+		return out
+	}
 	return e.matched(in, func(r *rule) bool { return r.observes() && e.paused(r) == "" })
+}
+
+func inboxObserver(r *rule) bool { return r.cfg.Event == hookwire.InboxReceived && r.observes() }
+
+// InboxObserveRules are the approved Inbox consumers. Only the brick store can activate them.
+func (e *Engine) InboxObserveRules() []hookwire.RuleConfig {
+	var out []hookwire.RuleConfig
+	for _, r := range e.inboxObservers() {
+		out = append(out, r.cfg)
+	}
+	return out
+}
+
+func (e *Engine) inboxObservers() []*rule {
+	if e == nil {
+		return nil
+	}
+	if s := e.current.Load(); s != nil {
+		return s.store.inboxObservers
+	}
+	return nil
 }
 
 func (e *Engine) matched(in hookwire.Invocation, keep func(*rule) bool) []hookwire.RuleConfig {

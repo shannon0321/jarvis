@@ -2,6 +2,7 @@ package inboxconsumers
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -20,8 +21,40 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 	if err != nil {
 		return db.InboxPlan{}
 	}
-	decision, rule := d.deps.Rules.Gate(hookwire.Invocation{Plane: hookwire.Manager, Event: hookwire.InboxReceived,
-		Payload: payload})
+	in := hookwire.Invocation{Plane: hookwire.Manager, Event: hookwire.InboxReceived, Payload: payload}
+	now := d.deps.Clock.Now().UTC()
+	plan := d.gate(in, ev, now)
+	if plan.Archive {
+		return plan
+	}
+	for _, rule := range d.deps.Rules.MatchObserve(in) {
+		at := now
+		if c := rule.Coalesce; c != nil {
+			if c.Cron != "" {
+				next, err := d.deps.NextCron(c.Cron, now)
+				if err != nil {
+					// An approved schedule can lack an occurrence in the parser's search horizon.
+					plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
+						Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, Trust: assistantwire.TrustExternalUntrusted,
+						State: assistantwire.InboxDeliverySkipped, Reason: "schedule", NotBefore: now,
+						CreatedAt: now, UpdatedAt: now, FinishedAt: &now})
+					continue
+				}
+				at = next.UTC()
+			} else {
+				at = now.Add(time.Duration(c.WindowMS) * time.Millisecond)
+			}
+		}
+		plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
+			Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: batchKey(rule, ev),
+			Trust: assistantwire.TrustExternalUntrusted, RuleDigest: ruleDigest(rule), State: assistantwire.InboxDeliveryPending,
+			NotBefore: at, CreatedAt: now, UpdatedAt: now})
+	}
+	return plan
+}
+
+func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now time.Time) db.InboxPlan {
+	decision, rule := d.deps.Rules.Gate(in)
 	var filing hookwire.InboxFiling
 	if rule == "" || json.Unmarshal(decision.TransformPayload, &filing) != nil {
 		return db.InboxPlan{}
@@ -36,11 +69,36 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 	default:
 		return plan // a note alone: the item says why, the ledger keeps nothing
 	}
-	now := d.deps.Clock.Now().UTC()
 	plan.Deliveries = []db.InboxDelivery{{RuleID: rule, ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
 		AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey, Trust: assistantwire.TrustExternalUntrusted,
 		State: assistantwire.InboxDeliveryDelivered, Reason: reason,
 		Outcome:   textfmt.Clip(textfmt.OneLine(decision.Reason), maxNoteRunes),
 		NotBefore: now, FinishedAt: &now, CreatedAt: now, UpdatedAt: now}}
 	return plan
+}
+
+func ruleDigest(rule hookwire.RuleConfig) string {
+	rule.Meta = nil
+	raw, _ := json.Marshal(rule)
+	return db.BrickDigest(string(raw))
+}
+
+func batchKey(r hookwire.RuleConfig, ev assistantwire.InboxEvent) string {
+	if r.Coalesce == nil {
+		return ev.ItemID + ":" + ev.Version
+	}
+	switch r.Coalesce.By {
+	case "rule":
+		return r.ID
+	case "source":
+		return ev.Source
+	case "conversation":
+		if ev.Conversation != nil && ev.Conversation.ID != "" {
+			if ev.AdapterID != "" {
+				return "adapter:" + ev.AdapterID + ":" + ev.Conversation.ID
+			}
+			return ev.Source + ":" + ev.Conversation.ID
+		}
+	}
+	return ev.ThreadKey
 }

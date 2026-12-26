@@ -258,6 +258,9 @@ func (d *DB) ClaimInboxHTTPIngest(ctx context.Context, rec InboxHTTPIngest, item
 			created = false
 			return nil
 		}
+		if err := admitInboxMain(ctx, tx, &rec, item.Deliveries); err != nil {
+			return err
+		}
 		var b batch
 		b.Queue(insertInboxItemIfAbsentSQL, item.ID, string(item.Data), item.UpdatedAt, item.DoneAt)
 		queueInboxDeliveries(&b, item.Deliveries)

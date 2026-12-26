@@ -117,10 +117,11 @@ type fileSet struct {
 }
 
 type storeSet struct {
-	revision uint64
-	read     bool // at least once
-	err      error
-	rules    []*rule
+	revision       uint64
+	read           bool // at least once
+	err            error
+	rules          []*rule
+	inboxObservers []*rule
 }
 
 type snapshot struct {
@@ -226,12 +227,23 @@ func (e *Engine) readStore(revision uint64, last storeSet) storeSet {
 	for _, r := range rules {
 		e.breaker.stored(r.key, r.tripped != "")
 	}
-	return storeSet{revision: revision, read: true, rules: rules}
+	var observers []*rule
+	for _, r := range rules {
+		if inboxObserver(r) && r.tripped == "" {
+			observers = append(observers, r)
+		}
+	}
+	sortRules(observers)
+	return storeSet{revision: revision, read: true, rules: rules, inboxObservers: observers}
 }
 
 func (e *Engine) compileStored(stored []Stored) []*rule {
 	var out []*rule
 	for _, s := range stored {
+		if s.Rule.Event == hookwire.InboxReceived && s.Rule.Observes() &&
+			(CheckEvent(s.Rule) != nil || checkHandler(s.Rule) != nil) {
+			continue
+		}
 		if r := e.compile(s.Rule, fromManager); r != nil {
 			r.revision, r.tripped = s.Revision, s.Tripped
 			out = append(out, r)

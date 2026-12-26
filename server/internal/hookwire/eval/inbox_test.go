@@ -24,6 +24,35 @@ func filing(payload string) string {
 
 const fromGitHub = `{"sources":["github"]}`
 
+func TestInboxObserveRejectsUnsafeDefinitions(t *testing.T) {
+	t.Parallel()
+	const base = `{"id":"demo","event":"InboxReceived","mode":"observe","match":{"sources":["example"]},
+		"handler":{"type":"agent","target":{"kind":"main"}}}`
+	for _, invalid := range []string{
+		strings.Replace(base, `"main"`, `"session"`, 1),
+		strings.Replace(base, `"main"`, `"channel"`, 1),
+		strings.Replace(base, `"main"`, `"main","channel_id":"example"`, 1),
+		strings.Replace(base, `"sources":["example"]`, `"title_regex":"example"`, 1),
+		strings.Replace(base, `"sources":["example"]`, `"sources":[]`, 1),
+		strings.Replace(base, `"handler":`, `"coalesce":{"by":"rule","window_ms":1000,"cron":"0 9 * * *"},"handler":`, 1),
+		strings.Replace(base, `"handler":`, `"coalesce":{"by":"rule","window_ms":1000,"max_batch":21},"handler":`, 1),
+		strings.Replace(base, `"handler":`, `"coalesce":{"by":"rule","window_ms":0,"cron":"0 9 * * *"},"handler":`, 1),
+		strings.Replace(base, `"type":"agent","target":{"kind":"main"}`, `"type":"command","command":["./hook"]`, 1),
+		strings.Replace(base, `"type":"agent","target":{"kind":"main"}`, `"type":"http","url":"https://demo@example.com/hook"`, 1),
+		strings.Replace(base, `"type":"agent","target":{"kind":"main"}`, `"type":"http","url":"https://example.com/hook","secret_ref":"missing"`, 1),
+	} {
+		if _, err := CheckRule(json.RawMessage(invalid)); err == nil {
+			t.Errorf("approval accepted %s", invalid)
+		}
+		if _, _, err := DecodeRule(json.RawMessage(invalid)); err == nil {
+			t.Errorf("loader accepted %s", invalid)
+		}
+	}
+	if _, err := CheckRule(json.RawMessage(base)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An InboxReceived rule decides on an item's way in, so it is declarative and names what it takes; the other events
 // take no Inbox key, which an older computer would drop. Both the approval path and the files' path refuse.
 func TestInboxRulesAreStrictlyRead(t *testing.T) {

@@ -75,7 +75,7 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	clock := &gateClock{}
 	clock.at.Store(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC).UnixNano())
 	svc.consumers = inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](svc), Book: inboxReader{svc},
-		Agents: inboxAgents{svc}, Rules: inboxRules{svc}, Clock: clock, Logf: t.Logf})
+		Agents: inboxAgents{svc}, Rules: &inboxRules{s: svc}, Clock: clock, Logf: t.Logf})
 	svc.inbox = svc.newInboxDomain(clock)
 
 	thing := func(n, last, sender, title string) connector.InboxThing {

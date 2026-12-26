@@ -276,8 +276,10 @@ func TestRunnerNeverSendsAnUncertainRunAgain(t *testing.T) {
 func TestRunnerEndsALeaseThatRanOut(t *testing.T) {
 	r := newRig(t, "a")
 	r.send(t, "a")
-	if _, ok, err := r.db.ClaimInboxDelivery(context.Background(), ownRules, 1, r.clock.Now(), r.clock.Now().Add(lease), "inbox-run-lost"); !ok || err != nil {
-		t.Fatal(ok, err)
+	policy := db.InboxBatchRule{ID: assistantwire.InboxRuleOwnerSend, Concurrent: 1, MaxBatch: 1}
+	if rows, err := r.db.ClaimInboxBatch(context.Background(), []db.InboxBatchRule{policy}, 1,
+		r.clock.Now(), r.clock.Now().Add(lease), "inbox-run-lost"); len(rows) != 1 || err != nil {
+		t.Fatal(rows, err)
 	}
 	r.run()
 	if got := r.row(t, "a"); got.State != assistantwire.InboxDeliveryRunning {

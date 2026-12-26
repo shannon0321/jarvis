@@ -2,6 +2,7 @@
   "err_invalid": "The request is incomplete or invalid: {detail}",
   "err_no_main": "There's no Main chat to send it to yet.",
   "err_no_run": "That delivery isn't on record any more.",
+  "err_no_rule": "That Inbox rule is unavailable.",
   "err_not_found": "That message isn't in the inbox any more.",
   "err_unavailable": "The inbox isn't available right now. Try again in a moment."
 }

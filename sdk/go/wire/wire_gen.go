@@ -419,6 +419,55 @@ type LifecycleHookItem struct {
 	FailurePolicy string                `json:"failure_policy,omitempty"`
 }
 
+// InboxObserveRule: an InboxReceived rule kept in the manager's version 1 hooks configuration. Only a digest-pinned
+// owner approval activates it. Extension handlers can name a declared InboxReceived contribution.
+type InboxObserveRule struct {
+	ID       string               `json:"id"`
+	Event    string               `json:"event"`
+	Mode     string               `json:"mode"`
+	Enabled  *bool                `json:"enabled,omitempty"`
+	Priority int                  `json:"priority,omitempty"`
+	Match    LifecycleHookMatcher `json:"match"`
+	Handler  InboxObserveHandler  `json:"handler"`
+	Coalesce *InboxCoalesce       `json:"coalesce,omitempty"`
+	Limits   *InboxRuleLimits     `json:"limits,omitempty"`
+	Meta     map[string]string    `json:"meta,omitempty"`
+}
+
+type InboxCoalesce struct {
+	By       string `json:"by"`
+	WindowMs int    `json:"window_ms,omitempty"`
+	// Cron in the owner's timezone. A batch never runs early.
+	Cron     string `json:"cron,omitempty"`
+	MaxBatch int    `json:"max_batch,omitempty"`
+}
+
+type InboxRuleLimits struct {
+	MaxRunsPerHour int `json:"max_runs_per_hour,omitempty"`
+	MaxConcurrent  int `json:"max_concurrent,omitempty"`
+}
+
+type InboxAgentTarget struct {
+	Kind string `json:"kind"`
+}
+
+type InboxObserveHandler struct {
+	Type   string            `json:"type"`
+	Target *InboxAgentTarget `json:"target,omitempty"`
+	Settle string            `json:"settle,omitempty"`
+	// An absolute program path followed by arguments.
+	Command []string `json:"command,omitempty"`
+	// An HTTP(S) URL without userinfo. Redirects are refused.
+	URL string `json:"url,omitempty"`
+	// Requires a configured signing secret resolver.
+	SecretRef      string `json:"secret_ref,omitempty"`
+	ExtensionID    string `json:"extension_id,omitempty"`
+	ContributionID string `json:"contribution_id,omitempty"`
+	Method         string `json:"method,omitempty"`
+	TimeoutMs      int    `json:"timeout_ms,omitempty"`
+	FailurePolicy  string `json:"failure_policy,omitempty"`
+}
+
 // Values of SessionRoleRoute.
 const (
 	SessionRoleRouteOwnerDirect       = "owner_direct"
@@ -6438,6 +6487,11 @@ var newDef = map[string]func() any{
 	"Contributes":                  func() any { return new(Contributes) },
 	"LifecycleHookMatcher":         func() any { return new(LifecycleHookMatcher) },
 	"LifecycleHookItem":            func() any { return new(LifecycleHookItem) },
+	"InboxObserveRule":             func() any { return new(InboxObserveRule) },
+	"InboxCoalesce":                func() any { return new(InboxCoalesce) },
+	"InboxRuleLimits":              func() any { return new(InboxRuleLimits) },
+	"InboxAgentTarget":             func() any { return new(InboxAgentTarget) },
+	"InboxObserveHandler":          func() any { return new(InboxObserveHandler) },
 	"SessionRoleRouting":           func() any { return new(SessionRoleRouting) },
 	"SessionRoleItem":              func() any { return new(SessionRoleItem) },
 	"SkillItem":                    func() any { return new(SkillItem) },

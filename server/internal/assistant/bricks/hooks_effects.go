@@ -28,6 +28,7 @@ const (
 	whySuppresses     = "hides_reports"
 	whyWeakens        = "weakens_a_guard"
 	whyCutsOff        = "comes_between_the_owner_and_agents"
+	whyConsumesInbox  = "consumes_inbox_items"
 )
 
 // pendingRule is one change of a stored rule, with what it is weighed against.
@@ -78,6 +79,9 @@ func grants(r hookwire.RuleConfig) []string {
 		return nil
 	}
 	h := r.Handler
+	if r.Event == hookwire.InboxReceived && r.Observes() {
+		return []string{whyConsumesInbox}
+	}
 	switch h.Type {
 	case hookwire.Command:
 		return []string{whyRunsCommand}
@@ -151,6 +155,7 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 	lines := []string{t("header", nil)}
 	var rules []any
 	onComputers := false
+	inboxEffects := false
 	for _, p := range changes {
 		rule, verb := p.rule, "add"
 		switch {
@@ -176,10 +181,31 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 			line += " " + t("match", i18n.Args{"match": string(match)})
 		}
 		lines = append(lines, line)
+		if p.rule != nil && rule.Event == hookwire.InboxReceived && rule.Observes() {
+			inboxEffects = true
+			if c := rule.Coalesce; c != nil {
+				lines = append(lines, t("inbox_batch", i18n.Args{"by": c.By, "batch": c.BatchSize()}))
+				if c.Cron != "" {
+					lines = append(lines, t("inbox_cron", i18n.Args{"cron": c.Cron}))
+				} else {
+					lines = append(lines, t("inbox_window", i18n.Args{"ms": c.WindowMS}))
+				}
+			} else {
+				lines = append(lines, t("inbox_immediate", nil))
+			}
+			limits := rule.Limits.Effective()
+			lines = append(lines, t("inbox_limits", i18n.Args{"hourly": limits.MaxRunsPerHour, "concurrent": limits.MaxConcurrent}))
+			if rule.Handler.Type == hookwire.Agent {
+				lines = append(lines, t("inbox_wake_limit", i18n.Args{"hourly": db.InboxAgentHourlyLimit}))
+			}
+		}
 		onComputers = onComputers || rule.Handler.Type == hookwire.Command && rule.Event.Plane() == hookwire.Node
 	}
 	if onComputers {
 		lines = append(lines, t("computers", nil))
+	}
+	if inboxEffects {
+		lines = append(lines, t("inbox_taint", nil))
 	}
 	lines = append(lines, t("digest", i18n.Args{"digest": fmt.Sprintf("%.12s", digest)}))
 	input, _ := json.Marshal(map[string]any{"setting": HooksKey, "action": "set", "digest": digest, "rules": rules})
@@ -206,7 +232,16 @@ func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
 	case hookwire.HTTP:
 		parts = append(parts, t("posts", i18n.Args{"url": h.URL}))
 	case hookwire.Extension:
-		parts = append(parts, t("calls", i18n.Args{"extension": h.ExtensionID}))
+		extension := h.ExtensionID
+		if h.ContributionID != "" {
+			extension += "/" + h.ContributionID
+		}
+		parts = append(parts, t("calls", i18n.Args{"extension": extension}))
+	case hookwire.Agent:
+		parts = append(parts, t("inbox_main", nil))
+		if h.Settle == "handled" {
+			parts = append(parts, t("inbox_handled", nil))
+		}
 	default:
 		switch h.Action {
 		case hookwire.Deny:

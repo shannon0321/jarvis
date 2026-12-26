@@ -411,6 +411,79 @@
       },
       "required": ["id", "event"]
     },
+    "InboxObserveRule": {
+      "description": "An InboxReceived rule kept in the manager's version 1 hooks configuration. Only a digest-pinned owner approval activates it. Extension handlers can name a declared InboxReceived contribution.",
+      "type": "object", "additionalProperties": false, "x-side": "plugin",
+      "properties": {
+        "id": {"type": "string"},
+        "event": {"type": "string", "const": "InboxReceived"},
+        "mode": {"type": "string", "const": "observe"},
+        "enabled": {"type": "boolean", "x-go-pointer": true},
+        "priority": {"type": "integer"},
+        "match": {"$ref": "#/$defs/LifecycleHookMatcher"},
+        "handler": {"$ref": "#/$defs/InboxObserveHandler"},
+        "coalesce": {"$ref": "#/$defs/InboxCoalesce"},
+        "limits": {"$ref": "#/$defs/InboxRuleLimits"},
+        "meta": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "required": ["id", "event", "mode", "match", "handler"],
+      "allOf": [{
+        "properties": {"match": {"anyOf": [
+          {"required": ["sources"], "properties": {"sources": {"minItems": 1}}},
+          {"required": ["adapter_ids"], "properties": {"adapter_ids": {"minItems": 1}}}
+        ]}}
+      }]
+    },
+    "InboxCoalesce": {
+      "type": "object", "additionalProperties": false, "x-side": "plugin",
+      "properties": {
+        "by": {"type": "string", "enum": ["thread", "conversation", "source", "rule"]},
+        "window_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000},
+        "cron": {"type": "string", "minLength": 1, "description": "Cron in the owner's timezone. A batch never runs early."},
+        "max_batch": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}
+      },
+      "required": ["by"],
+      "allOf": [{"oneOf": [
+        {"required": ["window_ms"], "not": {"required": ["cron"]}, "properties": {"max_batch": {"maximum": 20}}},
+        {"required": ["cron"], "not": {"required": ["window_ms"]}}
+      ]}]
+    },
+    "InboxRuleLimits": {
+      "type": "object", "additionalProperties": false, "x-side": "plugin",
+      "properties": {
+        "max_runs_per_hour": {"type": "integer", "minimum": 1, "default": 30},
+        "max_concurrent": {"type": "integer", "minimum": 1, "default": 2}
+      }
+    },
+    "InboxAgentTarget": {
+      "type": "object", "additionalProperties": false, "x-side": "plugin",
+      "properties": {"kind": {"type": "string", "const": "main"}},
+      "required": ["kind"]
+    },
+    "InboxObserveHandler": {
+      "type": "object", "additionalProperties": false, "x-side": "plugin",
+      "properties": {
+        "type": {"type": "string", "enum": ["agent", "command", "http", "extension"]},
+        "target": {"$ref": "#/$defs/InboxAgentTarget"},
+        "settle": {"type": "string", "enum": ["", "handled"]},
+        "command": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "An absolute program path followed by arguments."},
+        "url": {"type": "string", "format": "uri", "description": "An HTTP(S) URL without userinfo. Redirects are refused."},
+        "secret_ref": {"type": "string", "description": "Requires a configured signing secret resolver."},
+        "extension_id": {"type": "string"},
+        "contribution_id": {"type": "string"},
+        "method": {"type": "string"},
+        "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 120000},
+        "failure_policy": {"$ref": "#/$defs/LifecycleHookFailure"}
+      },
+      "required": ["type"],
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "agent"}}}, "then": {"required": ["target"]},
+         "else": {"not": {"anyOf": [{"required": ["target"]}, {"required": ["settle"]}]}}},
+        {"if": {"properties": {"type": {"const": "command"}}}, "then": {"required": ["command"]}},
+        {"if": {"properties": {"type": {"const": "http"}}}, "then": {"required": ["url"]}},
+        {"if": {"properties": {"type": {"const": "extension"}}}, "then": {"required": ["extension_id"]}}
+      ]
+    },
     "SessionRoleRoute": {
       "type": "string", "enum": ["owner_direct", "supervisor_first", "self_first_then_main"]
     },

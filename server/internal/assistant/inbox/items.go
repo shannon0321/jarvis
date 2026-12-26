@@ -86,6 +86,16 @@ func doneByOf(dismiss bool) string {
 }
 
 func (d *Domain) SetDone(ctx context.Context, id string, done, dismiss bool) (InboxItem, error) {
+	return d.setDone(ctx, id, done, dismiss, "")
+}
+
+// Handle files the version an approved delivery handled, leaving a later arrival alone.
+func (d *Domain) Handle(ctx context.Context, id, version string) error {
+	_, err := d.setDone(ctx, id, true, false, version)
+	return err
+}
+
+func (d *Domain) setDone(ctx context.Context, id string, done, dismiss bool, version string) (InboxItem, error) {
 	if !done {
 		d.restoreInbox(ctx, []string{id}) // done past inboxForget: its row comes back to be reopened (history.go)
 	}
@@ -96,9 +106,16 @@ func (d *Domain) SetDone(ctx context.Context, id string, done, dismiss bool) (In
 		b.mu.Unlock()
 		return InboxItem{}, ErrNoItem
 	}
+	if version != "" && (!it.open() || inboxVersion(it) != version) {
+		b.mu.Unlock()
+		return InboxItem{}, nil
+	}
 	w := b.beginFiling(it)
 	if done {
 		now, why := d.deps.Clock.Now(), doneByOf(dismiss)
+		if version != "" {
+			why = "handled"
+		}
 		if it.open() || w.previousWrite != nil && w.previousWrite.filed {
 			b.file(it, now, why)
 			w.filed = true

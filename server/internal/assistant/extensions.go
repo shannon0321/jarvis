@@ -163,6 +163,10 @@ func (s *Service) hookDir(ctx context.Context, in hookwire.Invocation) string {
 func (s *Service) newHookRules() *bricks.Hooks {
 	return bricks.NewHooks(bricks.HookDependencies{Store: storeOf[bricks.HookStore](s), Main: s.fromMainConversation,
 		Approve: s.waitPreparedCard, Language: s.lang, Home: identity.HomeDir(), Now: time.Now,
+		CheckCron: func(expr string) error {
+			_, err := nextInboxCron(expr, time.Now(), s.location(context.Background()))
+			return err
+		},
 		Preview: func(in hookwire.Invocation, rules []eval.Stored) []eval.Outcome {
 			return s.lifecycleHooks.Preview(in, rules)
 		},

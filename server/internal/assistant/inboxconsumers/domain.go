@@ -19,12 +19,13 @@ type Store interface {
 	InboxDeliveriesOf(ctx context.Context, itemIDs []string) ([]db.InboxDelivery, error)
 	InboxRuleDeliveries(ctx context.Context, ruleID string, limit int) ([]db.InboxDelivery, error)
 	AddInboxDelivery(ctx context.Context, r db.InboxDelivery) (db.InboxDelivery, error)
-	ClaimInboxDelivery(ctx context.Context, rules []string, perRule int, now, lease time.Time, runID string) (db.InboxDelivery, bool, error)
-	SettleInboxDelivery(ctx context.Context, r db.InboxDelivery) error
-	ExpireInboxDeliveries(ctx context.Context, now time.Time) (int64, error)
+	ClaimInboxBatch(ctx context.Context, rules []db.InboxBatchRule, maxRunning int, now, lease time.Time, runID string) ([]db.InboxDelivery, error)
+	SettleInboxBatch(ctx context.Context, rows []db.InboxDelivery, breaker int) error
+	ExpireInboxDeliveries(ctx context.Context, now time.Time, breaker int) (int64, error)
 	RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]db.InboxDelivery, error)
 	NextInboxDelivery(ctx context.Context) (time.Time, bool, error)
 	InboxPausedRules(ctx context.Context) (int, error)
+	SetInboxRulePaused(ctx context.Context, rule string, paused bool, now time.Time) error
 }
 
 var _ Store = (*db.DB)(nil)
@@ -54,6 +55,7 @@ type AgentTarget struct{ Kind string }
 type AgentDeliveryRequest struct {
 	RunID string
 	Event assistantwire.InboxEvent
+	Batch *assistantwire.InboxInvocationPayload // nil for the owner's single-item send
 }
 
 // Refused is a delivery that did not go and would not go again.
@@ -67,6 +69,9 @@ type Rules interface {
 	// Gate is what the InboxReceived rules decide of in, and the deciding rule's id, "" when none decides. It reads the
 	// compiled rules alone, no file, store or handler, so it may run under the Inbox's lock.
 	Gate(in hookwire.Invocation) (hookwire.Decision, string)
+	MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig
+	InboxObserveRules() []hookwire.RuleConfig
+	Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error)
 	// Refresh compiles the rules again if they moved. It may read files and the store, so it runs under no lock.
 	Refresh()
 }
@@ -78,7 +83,12 @@ func (noRules) Gate(hookwire.Invocation) (hookwire.Decision, string) {
 	return hookwire.Decision{Action: hookwire.Pass}, ""
 }
 
-func (noRules) Refresh() {}
+func (noRules) Refresh()                                               {}
+func (noRules) MatchObserve(hookwire.Invocation) []hookwire.RuleConfig { return nil }
+func (noRules) InboxObserveRules() []hookwire.RuleConfig               { return nil }
+func (noRules) Execute(context.Context, hookwire.RuleConfig, hookwire.Invocation) (hookwire.Decision, error) {
+	panic("no Inbox observe rule to execute")
+}
 
 type Clock interface {
 	Now() time.Time
@@ -86,12 +96,15 @@ type Clock interface {
 }
 
 type Dependencies struct {
-	Store  func() Store // nil without a database: nothing is in the ledger
-	Book   Book
-	Agents Agents
-	Rules  Rules // nil: none
-	Clock  Clock
-	Logf   func(string, ...any)
+	Store    func() Store // nil without a database: nothing is in the ledger
+	Book     Book
+	Agents   Agents
+	Rules    Rules // nil: none
+	Clock    Clock
+	Logf     func(string, ...any)
+	NextCron func(expr string, after time.Time) (time.Time, error)
+	Handle   func(context.Context, string, string) error
+	Changed  func(context.Context)
 }
 
 type Domain struct {

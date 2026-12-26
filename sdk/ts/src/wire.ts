@@ -393,6 +393,57 @@ export interface LifecycleHookItem {
   failure_policy?: LifecycleHookFailure;
 }
 
+/**
+ * An InboxReceived rule kept in the manager's version 1 hooks configuration. Only a digest-pinned owner approval
+ * activates it. Extension handlers can name a declared InboxReceived contribution.
+ */
+export interface InboxObserveRule {
+  id: string;
+  event: "InboxReceived";
+  mode: "observe";
+  enabled?: boolean;
+  priority?: number;
+  match: LifecycleHookMatcher;
+  handler: InboxObserveHandler;
+  coalesce?: InboxCoalesce;
+  limits?: InboxRuleLimits;
+  meta?: Record<string, string>;
+}
+
+export interface InboxCoalesce {
+  by: string;
+  window_ms?: number;
+  /** Cron in the owner's timezone. A batch never runs early. */
+  cron?: string;
+  max_batch?: number;
+}
+
+export interface InboxRuleLimits {
+  max_runs_per_hour?: number;
+  max_concurrent?: number;
+}
+
+export interface InboxAgentTarget {
+  kind: "main";
+}
+
+export interface InboxObserveHandler {
+  type: string;
+  target?: InboxAgentTarget;
+  settle?: string;
+  /** An absolute program path followed by arguments. */
+  command?: string[];
+  /** An HTTP(S) URL without userinfo. Redirects are refused. */
+  url?: string;
+  /** Requires a configured signing secret resolver. */
+  secret_ref?: string;
+  extension_id?: string;
+  contribution_id?: string;
+  method?: string;
+  timeout_ms?: number;
+  failure_policy?: LifecycleHookFailure;
+}
+
 export type SessionRoleRoute = "owner_direct" | "supervisor_first" | "self_first_then_main" | (string & {});
 export const SESSION_ROLE_ROUTES = ["owner_direct", "supervisor_first", "self_first_then_main"] as const;
 

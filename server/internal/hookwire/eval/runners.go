@@ -194,6 +194,9 @@ func (w Webhook) RunHTTP(ctx context.Context, h hookwire.HandlerConfig, in hookw
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.New("hook HTTP request failed")
 	}
 	defer res.Body.Close()

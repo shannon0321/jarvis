@@ -223,6 +223,24 @@ func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
 	return e.evaluator.InboxGate(in)
 }
 
+func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
+	if e == nil {
+		return nil
+	}
+	return e.evaluator.MatchObserve(in)
+}
+
+func (e *Engine) InboxObserveRules() []hookwire.RuleConfig {
+	if e == nil {
+		return nil
+	}
+	return e.evaluator.InboxObserveRules()
+}
+
+func (e *Engine) Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error) {
+	return e.evaluator.Execute(ctx, rule, in)
+}
+
 // Refresh compiles the rules again if a hooks file or the stored ones moved. It may read both.
 func (e *Engine) Refresh() {
 	if e != nil {

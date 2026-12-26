@@ -22,6 +22,15 @@
   "and": "，并",
   "off": "停用（{effects}）",
   "watches": "只观察：{effects}",
+  "inbox_main": "投递到主对话",
+  "inbox_handled": "将已投递的事项标为已处理",
+  "inbox_batch": "按 {by} 合批，每批最多 {batch} 条。",
+  "inbox_cron": "按你的时区运行 Cron：{cron}。",
+  "inbox_window": "合批窗口：{ms} 毫秒。",
+  "inbox_immediate": "收到一条就处理一条。",
+  "inbox_limits": "每条规则每小时最多运行 {hourly} 次，同时最多运行 {concurrent} 次。",
+  "inbox_wake_limit": "自动投递到主对话共用每小时 {hourly} 次的额度。",
+  "inbox_taint": "Manager 的污点隔离覆盖 Persona 工具和由 Persona 中转的 MCP 工具，CLI 原生 Shell 仍使用该会话的权限。",
   "computers": "Agent 事件的命令在事件发生的那台电脑上运行；调用 Persona 自带或接入的工具时，则在运行 Persona 的那台电脑上运行。",
   "digest": "改动版本 {digest}"
 }

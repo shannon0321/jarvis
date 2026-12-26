@@ -56,12 +56,13 @@ type HookDependencies struct {
 	Main    func(context.Context, assistantwire.ToolCall) bool
 	Approve func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
 	// Preview matches an invocation against the manager's rules with these in place of the stored ones; nothing runs.
-	Preview  func(hookwire.Invocation, []eval.Stored) []eval.Outcome
-	Language func(context.Context) i18n.Lang
-	Home     string
-	Now      func() time.Time
-	Random   func() string
-	Logf     func(string, ...any)
+	Preview   func(hookwire.Invocation, []eval.Stored) []eval.Outcome
+	Language  func(context.Context) i18n.Lang
+	Home      string
+	Now       func() time.Time
+	CheckCron func(string) error
+	Random    func() string
+	Logf      func(string, ...any)
 }
 
 // Hooks is persona_settings' hooks key and the store's rules the hook engine runs.
@@ -329,7 +330,7 @@ func switched(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // check reads every rule of a change strictly, each once.
-func check(changes []hookChange) error {
+func (h *Hooks) check(changes []hookChange) error {
 	seen := map[string]bool{}
 	for i, c := range changes {
 		if c.raw != nil {
@@ -343,6 +344,14 @@ func check(changes []hookChange) error {
 			}
 			if err := noSecrets(rule); err != nil {
 				return err
+			}
+			if c := rule.Coalesce; c != nil && c.Cron != "" {
+				if h.deps.CheckCron == nil {
+					return errors.New("this manager does not validate Inbox cron schedules")
+				}
+				if err := h.deps.CheckCron(c.Cron); err != nil {
+					return fmt.Errorf("%s: coalesce.cron: %w", rule.ID, err)
+				}
 			}
 			changes[i].id, changes[i].rule = rule.ID, &rule
 		}
@@ -425,7 +434,7 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 	if len(changes) == 0 && invocation == nil {
 		return "", errors.New("there is no rule in that")
 	}
-	if err := check(changes); err != nil {
+	if err := h.check(changes); err != nil {
 		return "", err
 	}
 	st, bricks, err := h.stored(ctx)

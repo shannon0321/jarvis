@@ -205,7 +205,9 @@ def load(schema_dir: Path | None = None, schema_files: list[str] | None = None, 
                              exclusive=exclusive)
         else:
             raise SchemaError(f"{name}: not a struct, string enum, discriminated union or x-untagged")
-        defs[name].side = sides[f]
+        defs[name].side = s.get("x-side", sides[f])
+        if defs[name].side and defs[name].side not in SIDES:
+            raise SchemaError(f"{f}: $defs/{name}: x-side {defs[name].side!r}: only {', '.join(SIDES)}")
         defs[name].preserve_required = bool(s.get("x-preserve-required"))
         defs[name].unknown_policy = s.get("x-unknown-policy", "skip")
         if defs[name].unknown_policy not in ("skip", "recover", "reject"):

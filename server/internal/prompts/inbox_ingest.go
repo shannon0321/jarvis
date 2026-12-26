@@ -15,16 +15,17 @@ var (
 // ExternalInboxMessage is an external HTTP-ingested message delivered to the
 // main conversation inside a canonical inbox envelope and untrusted-data fence.
 type ExternalInboxMessage struct {
-	Language   string
-	ID         string
-	ItemID     string
-	Source     string
-	ExternalID string
-	Sender     string
-	Title      string
-	Timestamp  string
-	Metadata   string
-	Content    string
+	Language     string
+	ID           string
+	ItemID       string
+	Source       string
+	ExternalID   string
+	Sender       string
+	Title        string
+	Timestamp    string
+	Metadata     string
+	Content      string
+	OmittedCount int
 }
 
 func sanitizeUntrustedExternalText(s string) string {
@@ -53,18 +54,23 @@ func RenderOwnerSentInboxMessage(m ExternalInboxMessage) string {
 	return renderInboxMessage("inbox/owner_send", m)
 }
 
+func RenderObservedInboxBatch(m ExternalInboxMessage) string {
+	return renderInboxMessage("inbox/observe", m)
+}
+
 func renderInboxMessage(name string, m ExternalInboxMessage) string {
 	safe := ExternalInboxMessage{
-		Language:   m.Language,
-		ID:         m.ID,
-		ItemID:     sanitizeUntrustedExternalLine(m.ItemID),
-		Source:     sanitizeUntrustedExternalLine(m.Source),
-		ExternalID: sanitizeUntrustedExternalLine(m.ExternalID),
-		Sender:     sanitizeUntrustedExternalLine(m.Sender),
-		Title:      sanitizeUntrustedExternalLine(m.Title),
-		Timestamp:  sanitizeUntrustedExternalLine(m.Timestamp),
-		Metadata:   sanitizeUntrustedExternalLine(m.Metadata),
-		Content:    sanitizeUntrustedExternalText(strings.TrimSpace(m.Content)),
+		Language:     m.Language,
+		ID:           m.ID,
+		ItemID:       sanitizeUntrustedExternalLine(m.ItemID),
+		Source:       sanitizeUntrustedExternalLine(m.Source),
+		ExternalID:   sanitizeUntrustedExternalLine(m.ExternalID),
+		Sender:       sanitizeUntrustedExternalLine(m.Sender),
+		Title:        sanitizeUntrustedExternalLine(m.Title),
+		Timestamp:    sanitizeUntrustedExternalLine(m.Timestamp),
+		Metadata:     sanitizeUntrustedExternalLine(m.Metadata),
+		Content:      sanitizeUntrustedExternalText(strings.TrimSpace(m.Content)),
+		OmittedCount: m.OmittedCount,
 	}
 	envelopeTitle := safe.Source
 	if safe.Title != "" {

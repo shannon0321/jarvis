@@ -14,11 +14,14 @@ const (
 	// InboxItemDeliverRoute is the owner's "Send to Main": the item's current version goes once.
 	InboxItemDeliverRoute = "POST /api/v1/inbox/items/{id}/deliver"
 	// InboxRunRetryRoute sends a failed or uncertain run again, under the same run_id.
-	InboxRunRetryRoute = "POST /api/v1/inbox/runs/{run_id}/retry"
+	InboxRunRetryRoute   = "POST /api/v1/inbox/runs/{run_id}/retry"
+	InboxRulePauseRoute  = "POST /api/v1/inbox/rules/pause"
+	InboxRuleResumeRoute = "POST /api/v1/inbox/rules/resume"
 )
 
 func init() {
-	InboxRoutes = append(InboxRoutes, InboxFlowRoute, InboxFlowRunsRoute, InboxItemDeliverRoute, InboxRunRetryRoute)
+	InboxRoutes = append(InboxRoutes, InboxFlowRoute, InboxFlowRunsRoute, InboxItemDeliverRoute, InboxRunRetryRoute,
+		InboxRulePauseRoute, InboxRuleResumeRoute)
 }
 
 // Where an item came in (InboxEvent.IngestOrigin), as the manager attests it: never from a caller's JSON.
@@ -52,6 +55,8 @@ const (
 	InboxReasonGateArchived = "gate_archived"
 	InboxReasonGateRetiered = "gate_retiered"
 	InboxReasonFiled        = "filed" // the item was gone when its delivery came up
+	InboxReasonSuperseded   = "superseded"
+	CodeInboxRateLimited    = "rate_limited"
 )
 
 // InboxItemVersion names what an item holds: it changes when something new comes into it (last).
@@ -84,32 +89,45 @@ type InboxEvent struct {
 	ArrivedAt    time.Time            `json:"arrived_at"`
 }
 
+// InboxInvocationPayload is passed to an InboxReceived observe handler.
+type InboxInvocationPayload struct {
+	BatchKey     string       `json:"batch_key"`
+	Items        []InboxEvent `json:"items"`
+	OmittedCount int          `json:"omitted_count,omitempty"`
+}
+
 // InboxFlowSnapshot (GET /api/v1/inbox/flow) is what became of the items that arrived since Since: each is counted in
 // exactly one of the buckets, so they add up to Received.
 type InboxFlowSnapshot struct {
-	Since     time.Time `json:"since"`
-	Received  int       `json:"received"`
-	Muted     int       `json:"muted"`     // filed by a rule
-	Waiting   int       `json:"waiting"`   // a delivery is owed or running
-	Delivered int       `json:"delivered"` // delivered
-	Attention int       `json:"attention"` // a delivery failed, or may or may not have gone out
-	Unrouted  int       `json:"unrouted"`  // no rule took it
+	Since       time.Time `json:"since"`
+	Received    int       `json:"received"`
+	Muted       int       `json:"muted"`     // filed by a rule
+	Waiting     int       `json:"waiting"`   // a delivery is owed or running
+	Delivered   int       `json:"delivered"` // delivered
+	Attention   int       `json:"attention"` // a delivery failed, or may or may not have gone out
+	Unrouted    int       `json:"unrouted"`  // no rule took it
+	PausedRules int       `json:"paused_rules,omitempty"`
 }
 
 // InboxDeliverySummary is one rule's handling of one item version, as the ledger holds it.
 type InboxDeliverySummary struct {
-	RuleID     string     `json:"rule_id"`
-	ItemID     string     `json:"item_id"`
-	Version    string     `json:"version"`
-	RunID      string     `json:"run_id,omitempty"`
-	State      string     `json:"state"`
-	Reason     string     `json:"reason,omitempty"`
-	Outcome    string     `json:"outcome,omitempty"`
-	Ref        string     `json:"ref,omitempty"` // session:<machine>/<session>, todo:<id>, …
-	Error      string     `json:"error,omitempty"`
-	NotBefore  time.Time  `json:"not_before"`
-	CreatedAt  time.Time  `json:"created_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	RuleID       string     `json:"rule_id"`
+	ItemID       string     `json:"item_id"`
+	Version      string     `json:"version"`
+	RunID        string     `json:"run_id,omitempty"`
+	State        string     `json:"state"`
+	Reason       string     `json:"reason,omitempty"`
+	Outcome      string     `json:"outcome,omitempty"`
+	Ref          string     `json:"ref,omitempty"` // session:<machine>/<session>, todo:<id>, …
+	Error        string     `json:"error,omitempty"`
+	NotBefore    time.Time  `json:"not_before"`
+	CreatedAt    time.Time  `json:"created_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	OmittedCount int        `json:"omitted_count,omitempty"`
+}
+
+type InboxRulePause struct {
+	RuleID string `json:"rule_id"`
 }
 
 // InboxFlowRuns (GET /api/v1/inbox/flow/runs) are a rule's latest handlings, newest first; also a retried run's rows.

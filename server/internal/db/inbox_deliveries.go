@@ -2,8 +2,17 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+)
+
+const (
+	InboxAgentHourlyLimit = 60
+	InboxMainHourlyLimit  = 30
 )
 
 // ---- the Inbox's delivery ledger ----
@@ -19,6 +28,8 @@ type InboxDelivery struct {
 	Reason, Outcome, OutcomeRef, Error string
 	StartedAt, FinishedAt              *time.Time
 	CreatedAt, UpdatedAt               time.Time
+	RuleDigest                         string
+	OmittedCount                       int
 }
 
 // InboxPlan is what the Inbox's consumers decided for a new item version: a declarative filing of the item, and the
@@ -32,11 +43,18 @@ type InboxPlan struct {
 }
 
 const inboxDeliveryColumns = `rule_id, item_id, version, source, adapter_id, batch_key, trust, state, run_id, not_before,
-	lease_until, attempts, reason, outcome, outcome_ref, error, started_at, finished_at, created_at, updated_at`
+	lease_until, attempts, reason, outcome, outcome_ref, error, started_at, finished_at, created_at, updated_at,
+	rule_digest, omitted_count`
 
 // A version is planned once: a row there already stays as it is.
 const insertInboxDeliverySQL = `INSERT INTO inbox_deliveries (` + inboxDeliveryColumns + `)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+	WITH admission(full) AS (
+		SELECT $8 = 'pending' AND $21 <> '' AND
+			(SELECT count(*) FROM inbox_deliveries WHERE rule_id = $1 AND state = 'pending') >= 200
+	)
+	SELECT $1, $2, $3, $4, $5, $6, $7, CASE WHEN full THEN 'skipped' ELSE $8 END,
+		$9, $10, $11, $12, CASE WHEN full THEN 'backlog' ELSE $13 END, $14, $15, $16, $17,
+		CASE WHEN full THEN $19 ELSE $18 END, $19, $20, $21, $22 FROM admission WHERE true
 	ON CONFLICT (rule_id, item_id, version) DO NOTHING`
 
 func queueInboxDeliveries(b *batch, rows []InboxDelivery) {
@@ -49,7 +67,162 @@ func queueInboxDeliveries(b *batch, rows []InboxDelivery) {
 func (r InboxDelivery) values() []any {
 	return []any{r.RuleID, r.ItemID, r.Version, r.Source, r.AdapterID, r.BatchKey, r.Trust, r.State, r.RunID,
 		r.NotBefore, r.LeaseUntil, r.Attempts, r.Reason, r.Outcome, r.OutcomeRef, r.Error, r.StartedAt, r.FinishedAt,
-		r.CreatedAt, r.UpdatedAt}
+		r.CreatedAt, r.UpdatedAt, r.RuleDigest, r.OmittedCount}
+}
+
+// InboxBatchRule carries the approved definition and the limits used inside the claim transaction.
+type InboxBatchRule struct {
+	ID, Digest                   string
+	MaxBatch, Concurrent, Hourly int
+	Window, Cron, Agent          bool
+}
+
+const inboxBatchRules = `SELECT value->>'ID' AS id, value->>'Digest' AS digest, value->>'MaxBatch' AS cap,
+	value->>'Concurrent' AS parallel, value->>'Hourly' AS hourly, value->>'Window' AS windowed,
+	value->>'Cron' AS cron, value->>'Agent' AS agent FROM json_each($1)`
+
+// Compare the effects of the approved definition, excluding its display metadata.
+const inboxApprovedDigest = `SELECT persona_sha256(json_remove(body, '$.meta')) FROM extension_bricks
+	WHERE kind = 'hook' AND id = p.rule_id AND body <> '' AND approved_digest = digest`
+
+// Group new arrivals by coalescing key and retries by run ID. A large window batch can become eligible early.
+const nextInboxBatchSQL = `WITH rules AS (` + inboxBatchRules + `),
+	running AS MATERIALIZED (SELECT rule_id, count(DISTINCT run_id) AS n FROM inbox_deliveries WHERE state = 'running' GROUP BY rule_id)
+	SELECT p.rule_id, p.batch_key, p.run_id, rules.cap, rules.windowed, rules.cron, rules.agent, rules.hourly
+	FROM inbox_deliveries p JOIN rules ON p.rule_id = rules.id AND p.rule_digest = rules.digest
+	LEFT JOIN running r ON r.rule_id = p.rule_id
+	LEFT JOIN inbox_rule_state s ON s.rule_id = p.rule_id
+	WHERE p.state = 'pending' AND s.paused_at IS NULL AND coalesce(r.n, 0) < rules.parallel
+		AND coalesce((SELECT sum(n) FROM running), 0) < $3
+		AND (p.rule_digest = '' OR NOT EXISTS (SELECT 1 FROM extension_bricks b
+			WHERE b.kind = 'hook' AND b.id IN (p.rule_id, '*') AND b.paused = 1))
+	GROUP BY p.rule_id, p.batch_key, p.run_id
+	HAVING min(p.not_before) <= $2 OR (p.run_id = '' AND rules.windowed AND count(*) >= rules.cap)
+	ORDER BY min(p.not_before), p.rule_id, p.batch_key, p.run_id LIMIT 1`
+
+// ClaimInboxBatch reserves work and its hourly allowance on the same serialized writer. Due cron rows
+// beyond the newest cap settle in this transaction, including rows committed late for a consumed tick.
+func (d *DB) ClaimInboxBatch(ctx context.Context, rules []InboxBatchRule, maxRunning int, now, lease time.Time, runID string) ([]InboxDelivery, error) {
+	config, err := json.Marshal(rules)
+	if err != nil {
+		return nil, err
+	}
+	var claimed []InboxDelivery
+	err = d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE inbox_deliveries AS p
+			SET state = 'skipped', reason = 'rule_removed', finished_at = $1, updated_at = $1
+			WHERE state = 'pending' AND rule_digest <> '' AND rule_digest IS NOT (`+inboxApprovedDigest+`)`, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `WITH rules AS (`+inboxBatchRules+`)
+			UPDATE inbox_deliveries AS d SET state = 'skipped', reason = 'batch_cap',
+			finished_at = $2, updated_at = $2 WHERE d.state = 'pending' AND d.run_id = '' AND d.rule_digest <> ''
+			AND EXISTS (SELECT 1 FROM rules WHERE id = d.rule_id AND digest = d.rule_digest AND cron)
+			AND EXISTS (SELECT 1 FROM inbox_run_attempts a WHERE a.rule_id = d.rule_id AND a.batch_key = d.batch_key
+				AND a.cron = 1 AND a.started_at >= d.not_before)`, json.RawMessage(config), now); err != nil {
+			return err
+		}
+		for {
+			var rule, key, priorRun string
+			var cap, hourly int
+			var window, cron, agent bool
+			err := tx.QueryRow(ctx, nextInboxBatchSQL, json.RawMessage(config), now, maxRunning).
+				Scan(&rule, &key, &priorRun, &cap, &window, &cron, &agent, &hourly)
+			if errors.Is(err, ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			run := runID
+			if priorRun != "" {
+				run = priorRun
+			}
+			var skip string
+			if hourly > 0 {
+				if err := tx.QueryRow(ctx, `SELECT CASE
+					WHEN (SELECT count(*) FROM inbox_run_attempts WHERE rule_id = $1 AND started_at > $2) >= $3
+						OR ($4 AND (SELECT count(*) FROM inbox_run_attempts WHERE agent = 1 AND started_at > $2) >= $5)
+						THEN 'quota' ELSE '' END`, rule, now.Add(-time.Hour), hourly, agent, InboxAgentHourlyLimit).
+					Scan(&skip); err != nil {
+					return err
+				}
+			}
+			claimed, err = claimInboxRows(ctx, tx, rule, key, priorRun, run, cap, window, cron, skip, now, lease)
+			if err != nil {
+				return err
+			}
+			if len(claimed) == 0 {
+				continue // settled a skipped cohort; look for the next eligible one
+			}
+			if hourly > 0 {
+				_, err = tx.Exec(ctx, `INSERT INTO inbox_run_attempts (rule_id, batch_key, started_at, agent, cron)
+					VALUES ($1, $2, $3, $4, $5)`, rule, key, now, agent, cron && priorRun == "")
+			}
+			return err
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// admitInboxMain reserves the synchronous push's allowance in the item's own transaction.
+func admitInboxMain(ctx context.Context, tx *Tx, rec *InboxHTTPIngest, rows []InboxDelivery) error {
+	if rec.MainStatus != "pending" {
+		return nil
+	}
+	var limited bool
+	err := tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM inbox_http_ingests WHERE source = $1 AND created_at > $2
+			AND main_status <> 'skipped' AND main_error_code <> $3) >= $4 OR
+		(SELECT count(*) FROM inbox_run_attempts WHERE agent = 1 AND started_at > $2) >= $5`,
+		rec.Source, rec.CreatedAt.Add(-time.Hour), assistantwire.CodeInboxRateLimited, InboxMainHourlyLimit, InboxAgentHourlyLimit).Scan(&limited)
+	if err != nil {
+		return err
+	}
+	if !limited {
+		_, err := tx.Exec(ctx, `INSERT INTO inbox_run_attempts (rule_id, batch_key, started_at, agent, cron)
+			VALUES ($1, $2, $3, 1, 0)`, assistantwire.InboxRuleDeliverToMain, rec.Source, rec.CreatedAt)
+		return err
+	}
+	rec.MainStatus, rec.MainErrorCode = "failed", assistantwire.CodeInboxRateLimited
+	for i := range rows {
+		r := &rows[i]
+		if r.RuleID == assistantwire.InboxRuleDeliverToMain {
+			r.State, r.Reason = "skipped", "quota"
+			r.StartedAt, r.LeaseUntil, r.FinishedAt, r.Attempts = nil, nil, &rec.CreatedAt, 0
+		}
+	}
+	return nil
+}
+
+func claimInboxRows(ctx context.Context, tx *Tx, rule, key, priorRun, run string, cap int, window, cron bool, skip string, now, lease time.Time) ([]InboxDelivery, error) {
+	rows, err := tx.Query(ctx, `WITH ranked AS MATERIALIZED (
+		SELECT rowid, row_number() OVER (
+			ORDER BY CASE WHEN NOT $5 AND NOT $7 THEN not_before END, created_at DESC, rowid DESC
+		) AS rank, count(*) OVER () AS total
+		FROM inbox_deliveries WHERE state = 'pending' AND rule_id = $1 AND batch_key = $2 AND run_id = $3
+			AND (not_before <= $4 OR ($5 AND $3 = ''))
+	), chosen AS MATERIALIZED (
+		SELECT rowid, CASE WHEN $6 <> '' THEN $6 WHEN $7 AND rank > $8 THEN 'batch_cap' ELSE '' END AS skip,
+			CASE WHEN $7 AND $3 = '' THEN max(total - $8, 0) ELSE 0 END AS omitted
+		FROM ranked WHERE rank <= $8 OR $7 OR $6 <> ''
+	)
+	UPDATE inbox_deliveries AS d SET state = CASE WHEN c.skip = '' THEN 'running' ELSE 'skipped' END,
+		reason = c.skip, run_id = CASE WHEN c.skip = '' THEN $9 ELSE d.run_id END,
+		attempts = d.attempts + (c.skip = ''), lease_until = CASE WHEN c.skip = '' THEN $10 END,
+		started_at = CASE WHEN c.skip = '' THEN $4 ELSE d.started_at END,
+		finished_at = CASE WHEN c.skip <> '' THEN $4 END, updated_at = $4,
+		omitted_count = CASE WHEN $3 = '' THEN c.omitted ELSE d.omitted_count END
+	FROM chosen c WHERE d.rowid = c.rowid RETURNING `+inboxDeliveryColumns,
+		rule, key, priorRun, now, window, skip, cron, cap, run, lease)
+	if err != nil {
+		return nil, err
+	}
+	out, err := CollectRows(rows, scanInboxDelivery)
+	return slices.DeleteFunc(out, func(r InboxDelivery) bool { return r.State != "running" }), err
 }
 
 // AddInboxDelivery adds r unless its rule already has a row for that version, and returns the row it has.
@@ -67,44 +240,100 @@ func (d *DB) AddInboxDelivery(ctx context.Context, r InboxDelivery) (InboxDelive
 	return out, err
 }
 
-// The pending row due longest among the rules asked for, unless its rule has as many running as it may.
-const claimInboxDeliverySQL = `UPDATE inbox_deliveries SET state = 'running',
-	run_id = CASE run_id WHEN '' THEN $3 ELSE run_id END, attempts = attempts + 1, lease_until = $2, started_at = $1,
-	updated_at = $1
-	WHERE rowid = (SELECT p.rowid FROM inbox_deliveries p WHERE p.state = 'pending' AND p.not_before <= $1
-		AND p.rule_id IN (SELECT value FROM json_each($4))
-		AND (SELECT count(*) FROM inbox_deliveries r WHERE r.state = 'running' AND r.rule_id = p.rule_id) < $5
-		ORDER BY p.not_before LIMIT 1)
-	RETURNING ` + inboxDeliveryColumns
-
-// ClaimInboxDelivery starts the next attempt of the pending row of rules that is due longest, unless perRule of its
-// rule are running, and returns it running under lease. runID names a row's first attempt and stays with it. It is one
-// statement, so two managers never claim one row. ok is false when none is due.
-func (d *DB) ClaimInboxDelivery(ctx context.Context, rules []string, perRule int, now, lease time.Time, runID string) (InboxDelivery, bool, error) {
-	r, err := scanInboxDelivery(d.pool.writeRow(ctx, claimInboxDeliverySQL, now, lease, runID, rules, perRule))
-	if errors.Is(err, ErrNoRows) {
-		return InboxDelivery{}, false, nil
-	}
-	return r, err == nil, err
-}
-
 // SettleInboxDelivery records how the attempt r names (its attempts) ended: delivered, failed, uncertain, skipped, or
 // pending again from r.NotBefore. A row put back to pending or on a later attempt meanwhile keeps what it says.
 func (d *DB) SettleInboxDelivery(ctx context.Context, r InboxDelivery) error {
-	_, err := d.pool.Exec(ctx, `UPDATE inbox_deliveries SET state = $5, reason = $6, outcome = $7, outcome_ref = $8,
+	_, err := settleInboxRow(ctx, d, r, true)
+	return err
+}
+
+func settleInboxRow(ctx context.Context, writer interface {
+	Exec(context.Context, string, ...any) (Result, error)
+}, r InboxDelivery, allowExpired bool) (Result, error) {
+	return writer.Exec(ctx, `UPDATE inbox_deliveries SET state = $5, reason = $6, outcome = $7, outcome_ref = $8,
 		error = $9, not_before = $10, lease_until = NULL, finished_at = $11, updated_at = coalesce($11, $12)
-		WHERE rule_id = $1 AND item_id = $2 AND version = $3 AND attempts = $4 AND state IN ('running', 'uncertain')`,
+		WHERE rule_id = $1 AND item_id = $2 AND version = $3 AND attempts = $4
+			AND (state = 'running' OR ($13 AND state = 'uncertain'))`,
 		r.RuleID, r.ItemID, r.Version, r.Attempts, r.State, r.Reason, r.Outcome, r.OutcomeRef, r.Error, r.NotBefore,
-		r.FinishedAt, r.UpdatedAt)
+		r.FinishedAt, r.UpdatedAt, allowExpired)
+}
+
+// SettleInboxBatch records one result per item and one breaker transition per handler attempt.
+func (d *DB) SettleInboxBatch(ctx context.Context, rows []InboxDelivery, breaker int) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		var counted *InboxDelivery
+		for _, r := range rows {
+			tag, err := settleInboxRow(ctx, tx, r, r.RuleDigest == "")
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() > 0 && r.RuleDigest != "" && r.State != "skipped" {
+				counted = &r
+			}
+		}
+		if counted != nil {
+			return countInboxResult(ctx, tx, counted.RuleID, counted.Error, counted.UpdatedAt, breaker)
+		}
+		return nil
+	})
+}
+
+func countInboxResult(ctx context.Context, tx *Tx, rule, detail string, now time.Time, breaker int) error {
+	_, err := tx.Exec(ctx, `INSERT INTO inbox_rule_state (rule_id, failures, updated_at)
+		VALUES ($1, ($2 <> ''), $3) ON CONFLICT (rule_id) DO UPDATE SET
+		failures = CASE WHEN $2 = '' THEN 0 ELSE failures + 1 END,
+		paused_at = CASE WHEN $2 <> '' AND failures + 1 >= $4 THEN $3 END,
+		paused_by = CASE WHEN $2 <> '' AND failures + 1 >= $4 THEN 'breaker' ELSE '' END,
+		paused_reason = CASE WHEN $2 <> '' AND failures + 1 >= $4 THEN $2 ELSE '' END,
+		updated_at = $3 WHERE paused_at IS NULL`, rule, detail, now, breaker)
+	return err
+}
+
+// SetInboxRulePaused applies the owner's emergency overlay. Resuming also resets the breaker.
+func (d *DB) SetInboxRulePaused(ctx context.Context, rule string, paused bool, now time.Time) error {
+	if !paused {
+		_, err := d.Exec(ctx, `DELETE FROM inbox_rule_state WHERE rule_id = $1`, rule)
+		return err
+	}
+	_, err := d.Exec(ctx, `INSERT INTO inbox_rule_state (rule_id, paused_at, paused_by, updated_at)
+		VALUES ($1, $2, 'owner', $2) ON CONFLICT (rule_id) DO UPDATE SET
+		paused_at = $2, paused_by = 'owner', paused_reason = '', updated_at = $2`, rule, now)
 	return err
 }
 
 // ExpireInboxDeliveries: a row still running past its lease lost its sender and may or may not have gone out, so it is
 // uncertain. It says how many.
-func (d *DB) ExpireInboxDeliveries(ctx context.Context, now time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE inbox_deliveries SET state = 'uncertain', lease_until = NULL,
-		finished_at = $1, updated_at = $1 WHERE state = 'running' AND lease_until < $1`, now)
-	return tag.RowsAffected(), err
+func (d *DB) ExpireInboxDeliveries(ctx context.Context, now time.Time, breaker int) (int64, error) {
+	var n int64
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE inbox_deliveries SET state = 'uncertain', lease_until = NULL,
+			finished_at = $1, updated_at = $1 WHERE state = 'running' AND lease_until < $1
+			RETURNING rule_id, run_id, rule_digest`, now)
+		if err != nil {
+			return err
+		}
+		type expiry struct{ rule, run, digest string }
+		expired, err := CollectRows(rows, func(row CollectableRow) (expiry, error) {
+			var e expiry
+			err := row.Scan(&e.rule, &e.run, &e.digest)
+			return e, err
+		})
+		if err != nil {
+			return err
+		}
+		n = int64(len(expired))
+		seen := map[string]bool{}
+		for _, e := range expired {
+			if e.digest != "" && !seen[e.run] {
+				if err := countInboxResult(ctx, tx, e.rule, "delivery lease expired", now, breaker); err != nil {
+					return err
+				}
+				seen[e.run] = true
+			}
+		}
+		return nil
+	})
+	return n, err
 }
 
 // RetryInboxRun puts the failed and uncertain rows of run runID back to pending, due now, under the same run_id, and
@@ -131,7 +360,8 @@ func (d *DB) RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]
 // NextInboxDelivery is when the first pending row is due; ok is false when none waits.
 func (d *DB) NextInboxDelivery(ctx context.Context) (time.Time, bool, error) {
 	var at *time.Time
-	err := d.pool.QueryRow(ctx, `SELECT min(not_before) FROM inbox_deliveries WHERE state = 'pending'`).Scan(&at)
+	err := d.pool.QueryRow(ctx, `SELECT min(not_before) FROM inbox_deliveries d WHERE state = 'pending'
+		AND NOT EXISTS (SELECT 1 FROM inbox_rule_state s WHERE s.rule_id = d.rule_id AND s.paused_at IS NOT NULL)`).Scan(&at)
 	if err != nil || at == nil {
 		return time.Time{}, false, err
 	}
@@ -169,15 +399,23 @@ func scanInboxDelivery(row CollectableRow) (InboxDelivery, error) {
 	var r InboxDelivery
 	err := row.Scan(&r.RuleID, &r.ItemID, &r.Version, &r.Source, &r.AdapterID, &r.BatchKey, &r.Trust, &r.State,
 		&r.RunID, &r.NotBefore, &r.LeaseUntil, &r.Attempts, &r.Reason, &r.Outcome, &r.OutcomeRef, &r.Error,
-		&r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.UpdatedAt)
+		&r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.UpdatedAt, &r.RuleDigest, &r.OmittedCount)
 	return r, err
 }
 
 // PurgeInboxDeliveries deletes the delivered and skipped rows made before settledBefore and the failed and uncertain
 // ones made before attentionBefore; a row still owed something stays.
 func (d *DB) PurgeInboxDeliveries(ctx context.Context, settledBefore, attentionBefore time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `DELETE FROM inbox_deliveries WHERE created_at < $1
+	var n int64
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM inbox_run_attempts WHERE started_at < $1`, settledBefore.Add(-time.Hour)); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM inbox_deliveries WHERE created_at < $1
 		AND (state IN ('delivered', 'skipped') OR state IN ('failed', 'uncertain') AND created_at < $2)`,
-		settledBefore, attentionBefore)
-	return tag.RowsAffected(), err
+			settledBefore, attentionBefore)
+		n = tag.RowsAffected()
+		return err
+	})
+	return n, err
 }

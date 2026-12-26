@@ -186,14 +186,56 @@ func (e Event) Plane() Plane {
 type Matcher = wire.LifecycleHookMatcher
 
 type RuleConfig struct {
-	ID       string        `json:"id"`
-	Event    Event         `json:"event"`
-	Mode     Mode          `json:"mode,omitempty"`
-	Enabled  *bool         `json:"enabled,omitempty"`
-	Priority int           `json:"priority,omitempty"`
-	Match    Matcher       `json:"match,omitempty"`
-	Handler  HandlerConfig `json:"handler"`
-	Meta     *Meta         `json:"meta,omitempty"`
+	ID       string          `json:"id"`
+	Event    Event           `json:"event"`
+	Mode     Mode            `json:"mode,omitempty"`
+	Enabled  *bool           `json:"enabled,omitempty"`
+	Priority int             `json:"priority,omitempty"`
+	Match    Matcher         `json:"match,omitempty"`
+	Handler  HandlerConfig   `json:"handler"`
+	Meta     *Meta           `json:"meta,omitempty"`
+	Coalesce *CoalesceConfig `json:"coalesce,omitempty"`
+	Limits   *RuleLimits     `json:"limits,omitempty"`
+}
+
+type CoalesceConfig struct {
+	By       string `json:"by"`
+	WindowMS int    `json:"window_ms,omitempty"`
+	Cron     string `json:"cron,omitempty"`
+	MaxBatch int    `json:"max_batch,omitempty"`
+}
+
+func (c *CoalesceConfig) BatchSize() int {
+	switch {
+	case c == nil:
+		return 1
+	case c.MaxBatch > 0:
+		return c.MaxBatch
+	default:
+		return 20
+	}
+}
+
+type RuleLimits struct {
+	MaxRunsPerHour int `json:"max_runs_per_hour,omitempty"`
+	MaxConcurrent  int `json:"max_concurrent,omitempty"`
+}
+
+func (l *RuleLimits) Effective() RuleLimits {
+	out := RuleLimits{MaxRunsPerHour: 30, MaxConcurrent: 2}
+	if l != nil {
+		if l.MaxRunsPerHour > 0 {
+			out.MaxRunsPerHour = l.MaxRunsPerHour
+		}
+		if l.MaxConcurrent > 0 {
+			out.MaxConcurrent = l.MaxConcurrent
+		}
+	}
+	return out
+}
+
+type AgentTargetConfig struct {
+	Kind string `json:"kind"`
 }
 
 // Mode says whether a rule decides what happens (gate, the default) or only watches (observe).
@@ -225,19 +267,22 @@ const (
 	Command     HandlerType = "command"
 	HTTP        HandlerType = "http"
 	Extension   HandlerType = "extension"
+	Agent       HandlerType = "agent"
 )
 
 type HandlerConfig struct {
 	Type HandlerType `json:"type"`
 	Decision
-	Command        []string      `json:"command,omitempty"`
-	URL            string        `json:"url,omitempty"`
-	SecretRef      string        `json:"secret_ref,omitempty"`
-	ExtensionID    string        `json:"extension_id,omitempty"`
-	ContributionID string        `json:"contribution_id,omitempty"`
-	Method         string        `json:"method,omitempty"`
-	TimeoutMS      int           `json:"timeout_ms,omitempty"`
-	FailurePolicy  FailurePolicy `json:"failure_policy,omitempty"`
+	Command        []string           `json:"command,omitempty"`
+	URL            string             `json:"url,omitempty"`
+	SecretRef      string             `json:"secret_ref,omitempty"`
+	ExtensionID    string             `json:"extension_id,omitempty"`
+	ContributionID string             `json:"contribution_id,omitempty"`
+	Method         string             `json:"method,omitempty"`
+	TimeoutMS      int                `json:"timeout_ms,omitempty"`
+	FailurePolicy  FailurePolicy      `json:"failure_policy,omitempty"`
+	Target         *AgentTargetConfig `json:"target,omitempty"`
+	Settle         string             `json:"settle,omitempty"`
 }
 
 type FailurePolicy string

@@ -15,6 +15,7 @@ import (
 
 // decidingRules answer as they are told, and count the refreshes.
 type decidingRules struct {
+	noRules
 	payload, reason, rule string
 	seen                  []hookwire.Invocation
 	refreshes             int
@@ -77,6 +78,13 @@ func (r fixedRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
 	return r.e.InboxGate(in)
 }
 func (r fixedRules) Refresh() { r.e.Refresh() }
+func (r fixedRules) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
+	return r.e.MatchObserve(in)
+}
+func (r fixedRules) InboxObserveRules() []hookwire.RuleConfig { return r.e.InboxObserveRules() }
+func (r fixedRules) Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error) {
+	return r.e.Execute(ctx, rule, in)
+}
 
 type rulesSource struct{ rules []eval.Stored }
 

@@ -7,6 +7,7 @@ const (
 	// maxRunning is how many sends go out at once, maxRunningPerRule how many of one rule's.
 	maxRunning        = 4
 	maxRunningPerRule = 2
+	breakerFailures   = 5
 	// sendWait bounds one send; lease is longer, so a row still running past it lost its sender (a restart).
 	sendWait = 2 * time.Minute
 	lease    = 3 * time.Minute

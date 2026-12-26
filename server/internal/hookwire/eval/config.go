@@ -124,31 +124,38 @@ func shipped(rule hookwire.RuleConfig) bool {
 
 // CheckEvent refuses a rule that says what its event cannot mean. An Inbox match key belongs to InboxReceived alone: an
 // older computer drops a key it does not know, and would then run the rule on every call of another event. An
-// InboxReceived rule runs on an item's way into the Inbox, at times under the Inbox's lock, so it is declarative (pass,
-// or transform_payload with archive, tier and note), and says by an Inbox key what it takes: it may not take everything.
+// InboxReceived gates are declarative and run on the item's way in. Observe rules plan work for the Inbox runner.
 func CheckEvent(rule hookwire.RuleConfig) error {
+	h := rule.Handler
+	if rule.Event != hookwire.InboxReceived || !rule.Observes() {
+		if rule.Coalesce != nil || rule.Limits != nil || h.Type == hookwire.Agent || h.Target != nil || h.Settle != "" {
+			return errors.New("coalesce, limits and agent delivery require InboxReceived observe mode")
+		}
+	}
 	if rule.Event != hookwire.InboxReceived {
 		if key := inboxKey(rule.Match); key != "" {
 			return fmt.Errorf("match.%s is a key of %s alone", key, hookwire.InboxReceived)
 		}
 		return nil
 	}
-	h := rule.Handler
 	switch {
 	case rule.ID == "":
 		return errors.New("an InboxReceived rule has an id: its filings are recorded under it")
 	case strings.HasPrefix(rule.ID, builtinPrefix) && !shipped(rule):
 		return errors.New("a built-in rule is only turned on or off: copy it under another id to change it")
-	case rule.Observes():
-		return errors.New("an InboxReceived rule decides on the item's way in: there is no observe mode for it yet")
+	}
+	if key := toolKey(rule.Match); key != "" {
+		return fmt.Errorf("match.%s is not a key of InboxReceived, whose keys are %s and any", key, inboxKeys)
+	}
+	if rule.Observes() {
+		return checkInboxObserve(rule)
+	}
+	switch {
 	case h.Type != hookwire.Declarative || len(h.Command) > 0 || h.URL != "" || h.SecretRef != "" || h.ExtensionID != "" ||
 		h.ContributionID != "" || h.Method != "":
 		return errors.New("an InboxReceived rule is declarative: it may not run a command or call a URL or an extension")
 	case len(h.InjectContext) > 0 || len(h.EmitMessages) > 0:
 		return errors.New("an InboxReceived rule adds no text: its action is pass or transform_payload")
-	}
-	if key := toolKey(rule.Match); key != "" {
-		return fmt.Errorf("match.%s is not a key of InboxReceived, whose keys are %s and any", key, inboxKeys)
 	}
 	if !narrows(rule.Match) {
 		return fmt.Errorf("match needs one of %s leaving something out: a rule may not take every item", inboxKeys)
@@ -160,6 +167,58 @@ func CheckEvent(rule hookwire.RuleConfig) error {
 		return fmt.Errorf("an InboxReceived rule's action is pass or transform_payload, not %q", h.Action)
 	case h.TransformPayload != nil:
 		return errors.New("a pass changes nothing: transform_payload goes with action transform_payload")
+	}
+	return nil
+}
+
+func checkInboxObserve(rule hookwire.RuleConfig) error {
+	m, h := rule.Match, rule.Handler
+	switch {
+	case len(m.Sources)+len(m.AdapterIds) == 0 || emptyList(m) ||
+		slices.ContainsFunc(m.Sources, blank) || slices.ContainsFunc(m.AdapterIds, blank):
+		return errors.New("an InboxReceived observe rule needs non-empty match.sources or match.adapter_ids")
+	case h.Type == hookwire.Declarative:
+		return errors.New("an InboxReceived observe handler is agent, command, http or extension")
+	case h.Type == hookwire.Command && (len(h.Command) == 0 || !filepath.IsAbs(h.Command[0])):
+		return errors.New("an InboxReceived observe command requires an absolute program path")
+	case h.Type != hookwire.Agent && (h.Target != nil || h.Settle != ""):
+		return errors.New("target and settle belong to the agent handler")
+	case h.Type != hookwire.HTTP && h.SecretRef != "":
+		return errors.New("secret_ref belongs to the http handler")
+	}
+	if c := rule.Coalesce; c != nil {
+		if !slices.Contains([]string{"thread", "conversation", "source", "rule"}, c.By) {
+			return errors.New("coalesce.by is thread, conversation, source or rule")
+		}
+		if (c.Cron == "") == (c.WindowMS == 0) || c.WindowMS != 0 && (c.WindowMS < 1000 || c.WindowMS > 3600000) {
+			return errors.New("coalesce requires either cron or window_ms from 1000 to 3600000")
+		}
+		cap := 20
+		if c.Cron != "" {
+			cap = 50
+		}
+		if c.MaxBatch < 0 || c.MaxBatch > cap {
+			return fmt.Errorf("coalesce.max_batch is at most %d", cap)
+		}
+	}
+	if l := rule.Limits; l != nil && (l.MaxRunsPerHour < 0 || l.MaxConcurrent < 0) {
+		return errors.New("limits must be positive when specified")
+	}
+	return nil
+}
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
+
+func checkCoalesceKeys(raw json.RawMessage) error {
+	var doc struct {
+		Coalesce struct {
+			Window json.RawMessage `json:"window_ms"`
+			Cron   json.RawMessage `json:"cron"`
+		} `json:"coalesce"`
+	}
+	_ = json.Unmarshal(raw, &doc) // The rule has already been decoded.
+	if doc.Coalesce.Window != nil && doc.Coalesce.Cron != nil {
+		return errors.New("coalesce.window_ms and coalesce.cron are mutually exclusive")
 	}
 	return nil
 }
@@ -286,7 +345,19 @@ func DecodeRule(raw json.RawMessage) (rule hookwire.RuleConfig, unknown, err err
 	if err := CheckEvent(rule); err != nil {
 		return rule, nil, err
 	}
-	return rule, strictly(raw, &hookwire.RuleConfig{}), nil
+	unknown = strictly(raw, &hookwire.RuleConfig{})
+	if rule.Event == hookwire.InboxReceived && rule.Observes() {
+		if unknown != nil {
+			return rule, nil, unknown
+		}
+		if err := checkHandler(rule); err != nil {
+			return rule, nil, err
+		}
+		if rule.Coalesce != nil {
+			return rule, nil, checkCoalesceKeys(raw)
+		}
+	}
+	return rule, unknown, nil
 }
 
 func knownMode(mode hookwire.Mode) bool {
@@ -296,6 +367,17 @@ func knownMode(mode hookwire.Mode) bool {
 // ruleID is the id of a rule kept by the store: extension rules alone have a slash.
 var ruleID = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+func validRuleID(rule hookwire.RuleConfig) bool {
+	if ruleID.MatchString(rule.ID) {
+		return true
+	}
+	if rule.Event != hookwire.InboxReceived {
+		return false
+	}
+	ns, name, ok := strings.Cut(rule.ID, "/")
+	return ok && ruleID.MatchString(ns) && ruleID.MatchString(name) && (ns == "builtin" || rule.Observes())
+}
+
 // CheckRule reads a rule the owner is asked to approve: every key is known and the evaluator runs all of it as written.
 func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 	var rule hookwire.RuleConfig
@@ -304,7 +386,7 @@ func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 	}
 	switch {
 	// A built-in rule's id is InboxReceived's alone, and CheckEvent holds such a rule to its template.
-	case !ruleID.MatchString(rule.ID) && !(rule.Event == hookwire.InboxReceived && strings.HasPrefix(rule.ID, builtinPrefix)):
+	case !validRuleID(rule):
 		return rule, fmt.Errorf("id %q: up to 64 of a-z, 0-9, '.', '_' and '-', a letter or digit first", rule.ID)
 	case rule.Event.Plane() == "":
 		return rule, fmt.Errorf("%s: unknown event %q", rule.ID, rule.Event)
@@ -318,6 +400,11 @@ func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 	}
 	if err := CheckEvent(rule); err != nil {
 		return rule, fmt.Errorf("%s: %w", rule.ID, err)
+	}
+	if rule.Coalesce != nil {
+		if err := checkCoalesceKeys(raw); err != nil {
+			return rule, fmt.Errorf("%s: %w", rule.ID, err)
+		}
 	}
 	if err := checkHandler(rule); err != nil {
 		return rule, fmt.Errorf("%s: %w", rule.ID, err)
@@ -371,6 +458,16 @@ func checkHandler(rule hookwire.RuleConfig) error {
 	case hookwire.Extension:
 		if h.ExtensionID == "" || len(h.Command) > 0 || h.URL != "" {
 			return errors.New("an extension handler names its extension_id")
+		}
+	case hookwire.Agent:
+		if h.Target == nil || h.Target.Kind != "main" {
+			return errors.New("an InboxReceived agent target.kind must be main")
+		}
+		if h.Settle != "" && h.Settle != "handled" {
+			return errors.New("agent settle is empty or handled")
+		}
+		if len(h.Command) > 0 || h.URL != "" || h.ExtensionID != "" || h.ContributionID != "" || h.Method != "" {
+			return errors.New("an InboxReceived agent handler delivers only to main")
 		}
 	default:
 		return fmt.Errorf("unknown handler type %q", h.Type)

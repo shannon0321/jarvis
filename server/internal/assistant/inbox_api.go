@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxconsumers"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
+	"github.com/shannon0321/jarvis/server/internal/assistant/schedule/schedcron"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/channel"
@@ -23,8 +26,10 @@ import (
 )
 
 func (s *Service) inboxRoutes() {
-	// A change of the stored rules applies to the next item, not at the consumers' next look.
-	s.hookRules.OnChange(inboxRules{s}.Refresh)
+	if len(s.lifecycleHooks.InboxObserveRules()) > 0 {
+		s.consumers.RulesChanged()
+	}
+	s.hookRules.OnChange(s.consumers.RulesChanged)
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
 	s.consumers.RegisterRoutes(s.handle)
@@ -32,25 +37,66 @@ func (s *Service) inboxRoutes() {
 
 // newInboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers).
 func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
+	rules := &inboxRules{s: s}
 	return inboxconsumers.New(inboxconsumers.Dependencies{Store: s.tracedDeliveries(storeOf[inboxconsumers.Store](s)), Book: inboxReader{s},
-		Agents: inboxAgents{s}, Rules: inboxRules{s}, Clock: inboxClock{}, Logf: s.logf})
+		Agents: inboxAgents{s}, Rules: rules, Clock: inboxClock{}, Logf: s.logf, NextCron: rules.nextCron,
+		Handle:  func(ctx context.Context, id, version string) error { return s.inbox.Handle(ctx, id, version) },
+		Changed: func(ctx context.Context) { s.hub.InboxChanged(ctx, assistantwire.InboxChanged{}) }})
 }
 
 // inboxRules are the manager's lifecycle hooks, the one evaluator, as the Inbox's consumers read them. The hooks are
-// wired after the consumers and again with the extensions, so each call reads them as they are. While the owner's brake
-// holds every hook the gate passes everything: it asks the flag the pauses keep, reading nothing under the Inbox's lock.
-type inboxRules struct{ s *Service }
+// wired after the consumers and again with the extensions, so each call reads them as they are.
+type inboxRules struct {
+	s    *Service
+	zone atomic.Pointer[time.Location]
+}
 
-func (a inboxRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
+func (a *inboxRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
 	if a.s.pauses.braked.Load() {
 		return hookwire.Decision{Action: hookwire.Pass}, ""
 	}
 	return a.s.lifecycleHooks.InboxGate(in)
 }
 
-func (a inboxRules) Refresh() {
-	a.s.hookPauses(context.Background())
+func (a *inboxRules) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
+	if a.s.pauses.braked.Load() {
+		return nil
+	}
+	return a.s.lifecycleHooks.MatchObserve(in)
+}
+
+func (a *inboxRules) InboxObserveRules() []hookwire.RuleConfig {
+	if a.s.pauses.braked.Load() {
+		return nil
+	}
+	return a.s.lifecycleHooks.InboxObserveRules()
+}
+
+func (a *inboxRules) Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error) {
+	return a.s.lifecycleHooks.Execute(ctx, rule, in)
+}
+
+func (a *inboxRules) Refresh() {
+	ctx := context.Background()
+	a.s.hookPauses(ctx)
+	a.zone.Store(a.s.location(ctx))
 	a.s.lifecycleHooks.Refresh()
+}
+
+func (a *inboxRules) nextCron(expr string, after time.Time) (time.Time, error) {
+	return nextInboxCron(expr, after, a.zone.Load())
+}
+
+func nextInboxCron(expr string, after time.Time, loc *time.Location) (time.Time, error) {
+	cron, err := schedcron.Parse(expr)
+	if err != nil {
+		return time.Time{}, err
+	}
+	next := cron.Next(after, loc)
+	if next.IsZero() {
+		return time.Time{}, errors.New("cron has no occurrence")
+	}
+	return next, nil
 }
 
 // inboxReader reads the Inbox, which is built after its consumers.
@@ -74,12 +120,22 @@ func (a inboxAgents) Deliver(ctx context.Context, _ inboxconsumers.AgentTarget, 
 	text := prompts.RenderOwnerSentInboxMessage(prompts.ExternalInboxMessage{Language: answerLanguage(a.s.hello(ctx).Locale),
 		ID: req.RunID, ItemID: ev.ItemID, Source: ev.Source, Sender: ev.Sender, Title: ev.Title,
 		Timestamp: ev.ArrivedAt.UTC().Format(time.RFC3339), Content: ev.Text})
+	if req.Batch != nil {
+		raw, err := json.Marshal(req.Batch)
+		if err != nil {
+			return "", false, err
+		}
+		text = prompts.RenderObservedInboxBatch(prompts.ExternalInboxMessage{Language: answerLanguage(a.s.hello(ctx).Locale),
+			ID: req.RunID, ItemID: ev.ItemID, Source: ev.Source, Title: ev.Title, Content: string(raw), OmittedCount: req.Batch.OmittedCount})
+	}
 	target, code, err := inboxIngestAdapter{a.s}.DeliverMain(ctx, inboxingest.MainMessage{ItemID: ev.ItemID, OnceID: req.RunID,
-		Source: ev.Source, Title: ev.Title, Text: text})
+		Source: ev.Source, Title: ev.Title, Text: text, Observe: req.Batch != nil})
 	var lost inboxingest.UnknownDelivery
 	switch {
 	case err == nil:
-		a.s.inbox.RecordMainForward(ctx, ev.ItemID, target.MachineID, target.SessionID)
+		if req.Batch == nil {
+			a.s.inbox.RecordMainForward(ctx, ev.ItemID, target.MachineID, target.SessionID)
+		}
 		return "session:" + target.MachineID + "/" + target.SessionID, false, nil
 	case code == inboxingest.CodeNoMainConversation:
 		return "", false, inboxconsumers.Refused{Err: errors.New(i18n.T(a.s.lang(ctx), "assistant-inboxview.err_no_main"))}
@@ -139,8 +195,16 @@ type deliveryStore struct {
 	s *Service
 }
 
-func (d deliveryStore) SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error {
-	return d.s.traceDelivery(row, d.Store.SettleInboxDelivery(ctx, row))
+func (d deliveryStore) SettleInboxBatch(ctx context.Context, rows []db.InboxDelivery, breaker int) error {
+	if err := d.Store.SettleInboxBatch(ctx, rows, breaker); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.State != assistantwire.InboxDeliverySkipped {
+			return d.s.traceDelivery(row, nil)
+		}
+	}
+	return d.s.traceDelivery(rows[0], nil)
 }
 
 // traceDelivery records a delivery that was settled; one that waits to go again has no outcome yet.
@@ -194,6 +258,10 @@ func (a inboxIngestAdapter) DeliverMain(ctx context.Context, msg inboxingest.Mai
 	}})
 	if err != nil {
 		return inboxingest.MainTarget{}, "", err
+	}
+	if msg.Observe {
+		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.OnceID, Trust: hookwire.TrustExternalUntrusted})
+		ctx = causality.WithContext(ctx, cause)
 	}
 	if err := a.s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {
 		if scheduledUnknown(err) { // the Inbox's runner sends again by itself what did not go

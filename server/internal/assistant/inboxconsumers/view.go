@@ -50,6 +50,13 @@ func (d *Domain) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, err
 	if err != nil {
 		return assistantwire.InboxFlowSnapshot{}, err
 	}
+	var paused int
+	if st := d.deps.Store(); st != nil {
+		paused, err = st.InboxPausedRules(ctx)
+		if err != nil {
+			return assistantwire.InboxFlowSnapshot{}, err
+		}
+	}
 	of := make(map[string]bucket, len(arrivals))
 	for _, r := range rows {
 		of[r.ItemID] = max(of[r.ItemID], bucketOf(r))
@@ -59,7 +66,7 @@ func (d *Domain) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, err
 		n[of[id]]++
 	}
 	return assistantwire.InboxFlowSnapshot{Since: since, Received: len(arrivals), Muted: n[muted], Waiting: n[waiting],
-		Delivered: n[delivered], Attention: n[attention], Unrouted: n[unrouted]}, nil
+		Delivered: n[delivered], Attention: n[attention], Unrouted: n[unrouted], PausedRules: paused}, nil
 }
 
 // current are the ledger rows of the version each item of versions holds.
@@ -89,22 +96,22 @@ func (d *Domain) Deliveries(ctx context.Context, versions map[string]string) (ma
 	return out, nil
 }
 
-// Summary is the flow in a line for the Inbox's listing; nil while no rule runs or is paused. No rule is loaded yet,
-// so only paused ones count.
+// Summary is the flow in a line for the Inbox's listing; nil while no rule runs or is paused.
 func (d *Domain) Summary(ctx context.Context) (*assistantwire.InboxFlowSummary, error) {
 	st := d.deps.Store()
 	if st == nil {
 		return nil, nil
 	}
 	paused, err := st.InboxPausedRules(ctx)
-	if err != nil || paused == 0 {
+	active := max(0, len(d.deps.Rules.InboxObserveRules())-paused)
+	if err != nil || active+paused == 0 {
 		return nil, err
 	}
 	flow, err := d.Flow(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &assistantwire.InboxFlowSummary{PausedRules: paused, Attention: flow.Attention}, nil
+	return &assistantwire.InboxFlowSummary{ActiveRules: active, PausedRules: flow.PausedRules, Attention: flow.Attention}, nil
 }
 
 // Runs are a rule's latest deliveries, newest first.
@@ -131,5 +138,5 @@ func summaries(rows []db.InboxDelivery) []assistantwire.InboxDeliverySummary {
 func summary(r db.InboxDelivery) assistantwire.InboxDeliverySummary {
 	return assistantwire.InboxDeliverySummary{RuleID: r.RuleID, ItemID: r.ItemID, Version: r.Version, RunID: r.RunID,
 		State: r.State, Reason: r.Reason, Outcome: r.Outcome, Ref: r.OutcomeRef, Error: r.Error, NotBefore: r.NotBefore,
-		CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt}
+		CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, OmittedCount: r.OmittedCount}
 }

@@ -96,6 +96,7 @@ type MainMessage struct {
 	Sender     string
 	Title      string
 	Text       string
+	Observe    bool // a rule-triggered send uses the Manager's causal fence
 }
 
 // MainDeliverer sends a rendered untrusted external message to the main conversation.
@@ -381,8 +382,8 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		d.logf("inbox ingest: publish %s: %v", n.spec.ID, err)
 	}
 
-	delivery := deliveryFromRow(row)
-	if receipt != nil {
+	delivery := deliveryFromRow(stored)
+	if receipt != nil && stored.MainStatus == MainStatusPending {
 		var unknown bool
 		delivery, unknown = d.deliverMain(ctx, n)
 		d.recordMainOutcome(ctx, key, n, delivery, settled(*receipt, delivery, unknown, d.now().UTC()))
@@ -410,6 +411,21 @@ func (d *Domain) claim(ctx context.Context, key string, row db.InboxHTTPIngest, 
 	defer d.mu.Unlock()
 	if existing, ok := d.mem[key]; ok {
 		return existing, false, nil
+	}
+	if row.MainStatus == MainStatusPending {
+		var source, total int
+		for _, prior := range d.mem {
+			if prior.CreatedAt.After(row.CreatedAt.Add(-time.Hour)) && prior.MainStatus != MainStatusSkipped &&
+				prior.MainErrorCode != assistantwire.CodeInboxRateLimited {
+				total++
+				if prior.Source == row.Source {
+					source++
+				}
+			}
+		}
+		if source >= db.InboxMainHourlyLimit || total >= db.InboxAgentHourlyLimit {
+			row.MainStatus, row.MainErrorCode = MainStatusFailed, assistantwire.CodeInboxRateLimited
+		}
 	}
 	d.mem[key] = row
 	return row, true, nil

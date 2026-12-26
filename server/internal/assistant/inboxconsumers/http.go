@@ -1,12 +1,17 @@
 package inboxconsumers
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -54,6 +59,31 @@ func (d *Domain) RegisterRoutes(handle func(string, http.HandlerFunc)) {
 		}
 		apierr.WriteJSON(w, v)
 	}))
+	handle(assistantwire.InboxRulePauseRoute, owner(d.setPaused(true)))
+	handle(assistantwire.InboxRuleResumeRoute, owner(d.setPaused(false)))
+}
+
+func (d *Domain) setPaused(paused bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request assistantwire.InboxRulePause
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		if err := dec.Decode(&request); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF || strings.TrimSpace(request.RuleID) == "" {
+			writeInvalid(w, "rule_id is required")
+			return
+		}
+		if paused && !slices.ContainsFunc(d.deps.Rules.InboxObserveRules(), func(rule hookwire.RuleConfig) bool { return rule.ID == request.RuleID }) {
+			apierr.WriteCode(w, http.StatusNotFound, "inbox_rule_not_found", i18n.Err("assistant-inboxview.err_no_rule", nil))
+			return
+		}
+		st := d.deps.Store()
+		if st == nil || st.SetInboxRulePaused(r.Context(), request.RuleID, paused, d.deps.Clock.Now()) != nil {
+			writeUnavailable(w)
+			return
+		}
+		d.Signal()
+		d.changed(r.Context())
+		apierr.WriteJSON(w, request)
+	}
 }
 
 func (d *Domain) handleRuns(w http.ResponseWriter, r *http.Request) {

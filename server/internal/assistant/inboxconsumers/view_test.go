@@ -34,11 +34,14 @@ func (b *fakeBook) Event(context.Context, string) (assistantwire.InboxEvent, boo
 	return assistantwire.InboxEvent{}, false, b.err
 }
 
-// fakeLedger serves the flow's two reads; the runner's tests use a database.
+// fakeLedger serves the flow's reads; the runner's tests use a database.
 type fakeLedger struct {
 	Store
-	rows []db.InboxDelivery
+	rows   []db.InboxDelivery
+	paused int
 }
+
+func (s fakeLedger) InboxPausedRules(context.Context) (int, error) { return s.paused, nil }
 
 func (s fakeLedger) InboxDeliveriesOf(_ context.Context, ids []string) ([]db.InboxDelivery, error) {
 	var out []db.InboxDelivery
@@ -69,7 +72,7 @@ func row(rule, item, state, reason string) db.InboxDelivery {
 // Every arrival is in exactly one bucket, by precedence across all the rules that took it: received is their sum.
 func TestFlowCountsEachItemOnce(t *testing.T) {
 	book := &fakeBook{arrivals: map[string]string{}}
-	ledger := fakeLedger{}
+	ledger := fakeLedger{paused: 2}
 	add := func(item string, rows ...db.InboxDelivery) {
 		book.arrivals[item] = "v1"
 		ledger.rows = append(ledger.rows, rows...)
@@ -92,7 +95,7 @@ func TestFlowCountsEachItemOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := assistantwire.InboxFlowSnapshot{Since: now.Add(-24 * time.Hour), Received: 10, Muted: 1, Waiting: 2, Delivered: 1, Attention: 2, Unrouted: 4}
+	want := assistantwire.InboxFlowSnapshot{Since: now.Add(-24 * time.Hour), Received: 10, Muted: 1, Waiting: 2, Delivered: 1, Attention: 2, Unrouted: 4, PausedRules: 2}
 	if got != want || book.since != want.Since {
 		t.Fatalf("%+v, since %v", got, book.since)
 	}

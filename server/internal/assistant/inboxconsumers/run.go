@@ -4,11 +4,17 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"slices"
+	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -28,6 +34,12 @@ func (d *Domain) Run(ctx context.Context) {
 		case <-d.deps.Clock.After(wait):
 		}
 	}
+}
+
+// RulesChanged applies the stored rules before the next arrival and wakes the runner.
+func (d *Domain) RulesChanged() {
+	d.deps.Rules.Refresh()
+	d.Signal()
 }
 
 // Signal wakes Run: a row was added or put back to pending, or a send ended.
@@ -53,24 +65,42 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 		return tick
 	}
 	now := d.deps.Clock.Now()
-	if _, err := st.ExpireInboxDeliveries(ctx, now); err != nil && ctx.Err() == nil {
+	if n, err := st.ExpireInboxDeliveries(ctx, now, breakerFailures); err == nil && n > 0 {
+		d.changed(ctx)
+	} else if err != nil && ctx.Err() == nil {
 		d.deps.Logf("inbox: end the leases of deliveries: %v", err)
 	}
+	rules := map[string]hookwire.RuleConfig{}
+	var policies []db.InboxBatchRule
+	for _, id := range ownRules {
+		policies = append(policies, db.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
+	}
+	for _, rule := range d.deps.Rules.InboxObserveRules() {
+		rules[rule.ID] = rule
+		limits := rule.Limits.Effective()
+		p := db.InboxBatchRule{ID: rule.ID, Digest: ruleDigest(rule), Hourly: limits.MaxRunsPerHour,
+			Concurrent: limits.MaxConcurrent, MaxBatch: rule.Coalesce.BatchSize(), Agent: rule.Handler.Type == hookwire.Agent}
+		if c := rule.Coalesce; c != nil {
+			p.Window, p.Cron = c.WindowMS > 0, c.Cron != ""
+		}
+		policies = append(policies, p)
+	}
 	for ctx.Err() == nil && d.running.Load() < maxRunning {
-		r, ok, err := st.ClaimInboxDelivery(ctx, ownRules, maxRunningPerRule, now, now.Add(lease), newRunID())
+		rows, err := st.ClaimInboxBatch(ctx, policies, maxRunning, now, now.Add(lease), newRunID())
 		if err != nil {
 			d.deps.Logf("inbox: claim a delivery: %v", err)
 		}
-		if !ok {
+		if len(rows) == 0 {
 			break
 		}
+		rule := rules[rows[0].RuleID]
 		d.running.Add(1)
 		d.sends.Add(1)
 		go func() {
 			defer d.sends.Done()
 			defer d.Signal() // there is room again
 			defer d.running.Add(-1)
-			d.send(context.WithoutCancel(ctx), r)
+			d.send(context.WithoutCancel(ctx), rows, rule)
 		}()
 	}
 	next, ok, err := st.NextInboxDelivery(ctx)
@@ -80,17 +110,132 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 	return tick // a row due now waits for a send to end, which signals
 }
 
-// send makes one attempt of the claimed row r and records how it ended.
-func (d *Domain) send(ctx context.Context, r db.InboxDelivery) {
+// send makes one attempt of the claimed batch and records how it ended.
+func (d *Domain) send(ctx context.Context, rows []db.InboxDelivery, rule hookwire.RuleConfig) {
 	st := d.deps.Store()
 	sending, cancel := context.WithTimeout(ctx, sendWait)
 	defer cancel()
-	after := d.attempt(sending, r)
+	if rule.ID == "" {
+		rows[0] = d.attempt(sending, rows[0])
+	} else {
+		d.attemptBatch(sending, rows, rule)
+	}
 	record, done := context.WithTimeout(ctx, recordWait)
 	defer done()
-	if err := st.SettleInboxDelivery(record, after); err != nil {
-		d.deps.Logf("inbox: record the delivery of %s: %v", r.ItemID, err)
+	if err := st.SettleInboxBatch(record, rows, breakerFailures); err != nil {
+		d.deps.Logf("inbox: record run %s: %v", rows[0].RunID, err)
+	} else if rule.ID != "" {
+		d.changed(record)
 	}
+}
+
+func (d *Domain) changed(ctx context.Context) {
+	if d.deps.Changed != nil {
+		d.deps.Changed(ctx)
+	}
+}
+
+func (d *Domain) attemptBatch(ctx context.Context, rows []db.InboxDelivery, rule hookwire.RuleConfig) {
+	slices.SortFunc(rows, func(a, b db.InboxDelivery) int {
+		if n := b.CreatedAt.Compare(a.CreatedAt); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ItemID, b.ItemID)
+	})
+	first := rows[0]
+	batch := assistantwire.InboxInvocationPayload{BatchKey: first.BatchKey, OmittedCount: first.OmittedCount}
+	var selected []int
+	for i, r := range rows {
+		ev, ok, err := d.deps.Book.Event(ctx, r.ItemID)
+		switch {
+		case err != nil:
+			now := d.deps.Clock.Now()
+			for j, row := range rows {
+				rows[j] = ended(row, now, "", false, err)
+			}
+			return
+		case !ok || ev.Version != r.Version || ev.ItemID != r.ItemID:
+			rows[i] = ended(r, d.deps.Clock.Now(), "", false, nil)
+			rows[i].State, rows[i].Reason = assistantwire.InboxDeliverySkipped, assistantwire.InboxReasonFiled
+			if ok {
+				rows[i].Reason = assistantwire.InboxReasonSuperseded
+			}
+		default:
+			batch.Items = append(batch.Items, ev)
+			selected = append(selected, i)
+		}
+	}
+	if len(selected) == 0 {
+		return
+	}
+	raw := boundBatch(&batch)
+	var ref, outcome string
+	var uncertain bool
+	var err error
+	switch {
+	case utf8.RuneCount(raw) > maxTextRunes:
+		err = Refused{Err: errors.New("Inbox batch identifiers exceed the payload limit")}
+	case rule.Handler.Type == hookwire.Agent:
+		ref, uncertain, err = d.deps.Agents.Deliver(ctx, AgentTarget{Kind: TargetMain},
+			AgentDeliveryRequest{RunID: first.RunID, Event: batch.Items[0], Batch: &batch})
+		if err != nil && !uncertain && rule.Coalesce != nil && rule.Coalesce.Cron != "" {
+			err = Refused{Err: err} // the next cron tick owns the next automatic agent wake
+		}
+	default:
+		answer, execErr := d.deps.Rules.Execute(ctx, rule, hookwire.Invocation{Plane: hookwire.Manager,
+			Event: hookwire.InboxReceived, InvocationID: first.RunID, Payload: raw,
+			Causal: hookwire.CausalContext{RootID: first.RunID, DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted}})
+		outcome, err = answer.Reason, execErr
+		if err == nil && answer.Action == hookwire.Deny {
+			if outcome == "" {
+				outcome = "handler refused the delivery"
+			}
+			err = Refused{Err: errors.New(outcome)}
+		}
+	}
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		uncertain, err = true, context.DeadlineExceeded
+	}
+	now := d.deps.Clock.Now()
+	for _, i := range selected {
+		r := rows[i]
+		rows[i] = ended(r, now, ref, uncertain, err)
+		if err == nil && rule.Handler.Settle == "handled" {
+			if err := d.deps.Handle(ctx, r.ItemID, r.Version); err != nil {
+				d.deps.Logf("inbox: file handled item %s: %v", r.ItemID, err)
+			}
+		}
+		if err == nil {
+			rows[i].Outcome = textfmt.Clip(textfmt.OneLine(outcome), maxNoteRunes)
+		}
+	}
+}
+
+// boundBatch budgets the encoded payload, including JSON escapes. Every selected item retains its identity.
+func boundBatch(batch *assistantwire.InboxInvocationPayload) json.RawMessage {
+	header, _ := json.Marshal(assistantwire.InboxInvocationPayload{BatchKey: batch.BatchKey, OmittedCount: batch.OmittedCount})
+	budget := (maxTextRunes - utf8.RuneCount(header) - len(batch.Items)) / len(batch.Items)
+	for i, ev := range batch.Items {
+		full, _ := json.Marshal(ev)
+		if utf8.RuneCount(full) <= budget {
+			continue
+		}
+		content := []rune(ev.Text)
+		ev.Text = ""
+		base, _ := json.Marshal(ev)
+		if utf8.RuneCount(base) > budget {
+			ev = assistantwire.InboxEvent{ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source, Trust: ev.Trust}
+		}
+		n := sort.Search(min(len(content), budget)+1, func(n int) bool {
+			ev.Text = string(content[:n])
+			raw, _ := json.Marshal(ev)
+			return utf8.RuneCount(raw) > budget
+		})
+		ev.Text = string(content[:max(n-1, 0)])
+		batch.Items[i] = ev
+	}
+	raw, _ := json.Marshal(batch)
+	return raw
 }
 
 // attempt sends what the row's item holds now to the main conversation, once under the row's run_id, and is the row as
