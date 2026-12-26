@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // The model panel's data for an Agent's chat (#5032, lib/session-models.ts and lib/session-panel.ts): the computer's
 // launchers as providers, the session's own the only one that switches (others wait for #5035, another engine needs a new
 // conversation, a Codex thread keeps its model), the row it runs, what a pick sends and in which order, what the pill
@@ -231,6 +230,12 @@ describe("reading the lists", () => {
   let waiting: { url: string; answer: (r: Response) => void }[];
   let calls: { method: string; url: string }[];
   beforeEach(() => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
     waiting = [];
     calls = [];
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

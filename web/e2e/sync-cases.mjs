@@ -20,7 +20,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -329,7 +329,7 @@ await mkdir(out, { recursive: true });
 const health = await mock("/mock/case");
 assert.equal(health.status, 200, "the mock hub needs MOCK_SYNC_CASE (any case: this runner loads each in turn)");
 const browserPath = flag("--browser");
-const browser = await chromium.launch(browserPath ? { executablePath: browserPath } : { headless: true });
+const browser = await launchBrowser(browserPath ? { executablePath: browserPath } : { headless: true });
 const stop = setTimeout(() => {
   console.log("FAIL: 20 minutes passed");
   process.exit(1);

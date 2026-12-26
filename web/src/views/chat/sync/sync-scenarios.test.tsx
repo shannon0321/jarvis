@@ -5,7 +5,7 @@
 // the step's expect and the invariants; at the end, settle and compare with the case's end.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import stream from "../../../../../spec/fixtures/sync/stream.json";
 import { QUIET_STREAM } from "../../../lib/stale-page";
 import type { Item } from "../../../lib/types";
@@ -49,6 +49,8 @@ vi.mock("../../assistant/Tasks", () => ({
   TaskDock: () => null,
   TaskQuestions: () => null,
 }));
+vi.mock("../ChatHeader", () => ({ Header: () => null, TakeoverAction: () => null }));
+vi.mock("../ModelPill", () => ({ AgentModelPill: () => null, AssistantModelPill: () => null, ModelPill: () => null }));
 
 const store = await import("../../../lib/store");
 const { setToken } = await import("../../../lib/api");
@@ -93,18 +95,26 @@ let hub: SyncHub;
 /** The reads a case took by its last step; the long wait that settles it afterwards is the test's own. */
 let spent: ReturnType<typeof transcriptReads>;
 
+beforeAll(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterAll(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
   vi.setSystemTime(new Date("2026-01-02T03:05:00Z"));
   vi.stubGlobal("WebSocket", FakeSocket);
   setToken("tok");
-  host = document.createElement("div");
-  document.body.appendChild(host);
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  host.remove();
+  await act(async () => root.render(null));
   store.disconnect();
   store.reset();
   resetOutboxClaimsForTests();
@@ -115,13 +125,9 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-/** Lets the page do what is due: `ms` of its clock, then a few frames (the store batches its notices per frame). */
+/** Lets the page do what is due: `ms` of its clock, then three frames (the store batches its notices per frame). */
 async function settle(ms = 0) {
-  for (let i = 0; i < 4; i++) {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(i === 0 ? ms : 17);
-    });
-  }
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms + 51); });
 }
 
 /** The composer: the chat's, or the new-conversation page's before the chat exists. */
@@ -206,11 +212,20 @@ async function run(c: SyncCase, device: string, features?: string[]): Promise<st
   const { machine_id: mid, session_id: sid } = c.chat;
   store.connect();
   await settle();
-  root = createRoot(host);
-  await act(async () => root.render(c.chat.new ? <NewConversation /> : <MissionProvider><ChatView mid={mid} sid={sid} /><MissionRail /></MissionProvider>));
+  const hasCards = Boolean(
+    c.start.hub.interactions.length ||
+    c.steps.some((s) => s.hub?.raise || Object.values(s.frames ?? {}).flat().some((f) => f.type === "interaction" || f.type === "interaction_resolved")),
+  );
+  await act(async () => root.render(
+    c.chat.new ? <NewConversation />
+      : hasCards ? <MissionProvider><ChatView mid={mid} sid={sid} /><MissionRail /></MissionProvider>
+        : <ChatView mid={mid} sid={sid} />,
+  ));
   await settle(100);
-  // the rail asks nothing before every list it is made of was read: on a busy machine the answers take a few more turns
-  for (let i = 0; i < 40 && host.querySelector("[data-mission-rail]")?.textContent?.includes(t("common.loading")); i++) await settle();
+  if (hasCards && host.querySelector("[data-mission-rail]")?.textContent?.includes(t("common.loading"))) {
+    // MissionProvider's READ_WITHIN_MS (1500ms) releases the rail once lists settle.
+    await settle(1500);
+  }
 
   const sent: { id: string; text: string; discarded?: boolean; start?: boolean }[] = [];
   const ended = new Set<string>();
@@ -229,16 +244,16 @@ async function run(c: SyncCase, device: string, features?: string[]): Promise<st
     for (const [id, state] of Object.entries(v.cards)) {
       if (state === "open" && (ended.has(id) || answering.has(id))) failures.push(`${where}: card ${id} is answerable again`);
     }
+    return v;
   };
 
   for (const [i, st] of c.steps.entries()) {
     const where = `step ${i + 1} (${Object.keys(st).filter((k) => k !== "expect").join("+")})`;
     await step(st, device, { sent, ended, answering });
     await settle();
-    invariants(where);
+    const got = invariants(where);
     const want = st.expect?.[device];
     if (want) {
-      const got = look();
       for (const d of differences(got, want)) failures.push(`${where}: ${d}`);
       if (want.requests) {
         const before = new Set(hub.seen.slice(0, checked).flatMap((s) => (s.op ? [s.op] : [])));
@@ -257,8 +272,8 @@ async function run(c: SyncCase, device: string, features?: string[]): Promise<st
     if (s) await act(async () => hub.open(s, true));
   }
   await settle(10_000);
-  invariants("end");
-  for (const d of differences(look(), c.end[device])) failures.push(`end: ${d}`);
+  const finalView = invariants("end");
+  for (const d of differences(finalView, c.end[device])) failures.push(`end: ${d}`);
   return failures;
 }
 
@@ -423,7 +438,6 @@ describe("a chat whose stream was lost", () => {
     vi.stubGlobal("fetch", hub.fetch);
     store.connect();
     await settle();
-    root = createRoot(host);
     await act(async () => root.render(<ChatView mid={chat.machine_id} sid={chat.session_id} />));
     await settle(100);
 
@@ -562,13 +576,12 @@ describe("a reply that goes on after a tool call", () => {
     await mount();
   }
   async function mount() {
-    root = createRoot(host);
     await act(async () => root.render(<ChatView mid={address.machine_id} sid={address.session_id} />));
     await settle(100);
   }
   /** A page opened again: the chat reads the saved items, and the hub has no live words for a retired segment. */
   async function reopen() {
-    await act(async () => root.unmount());
+    await act(async () => root.render(null));
     await mount();
   }
   const deliver = async (...frames: Record<string, unknown>[]) => {

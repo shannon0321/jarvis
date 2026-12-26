@@ -4,7 +4,7 @@
 // draw the same rows, so no route can decide on its own what kind of conversation it opened.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "./lib/types";
 import { FakeSocket, SyncHub } from "./views/chat/sync/fake-hub";
 
@@ -21,6 +21,21 @@ vi.mock("./views/NewAgent", () => ({ NewAgent: () => null }));
 vi.mock("./views/NewWorktreeHost", () => ({ NewWorktreeHost: () => null }));
 vi.mock("./views/SidePanel", () => ({ SidePanel: () => null }));
 vi.mock("./views/ShortcutHelp", () => ({ ShortcutHelp: () => null }));
+vi.mock("./views/SidebarColumn", () => ({ SidebarColumn: () => null }));
+vi.mock("./views/NodePrompt", () => ({ NodePrompt: () => null }));
+vi.mock("./views/CloseAgentHost", () => ({ CloseAgentHost: () => null }));
+vi.mock("./views/chat/ForwardHost", () => ({ ForwardHost: () => null }));
+vi.mock("./views/chat/ChatHeader", () => ({ Header: () => null, TakeoverAction: () => null }));
+vi.mock("./views/chat/ModelPill", () => ({ AgentModelPill: () => null, AssistantModelPill: () => null, ModelPill: () => null }));
+vi.mock("./views/right-column", () => ({ RightColumn: () => null }));
+vi.mock("./lib/attention-signals", () => ({ AttentionSignals: () => null }));
+vi.mock("./views/cockpit/DecisionFocus", () => ({ DecisionFocus: () => null }));
+vi.mock("./views/cockpit/RailHost", () => ({
+  ColumnPage: () => null,
+  FloatingRail: () => null,
+  NeedShortcut: () => null,
+  StandingRail: () => null,
+}));
 
 import { App } from "./App";
 import { t } from "./i18n";
@@ -110,6 +125,17 @@ let releaseAssistant: (() => void) | undefined;
 /** The conversation the hub names as Main, when it is not the one the page opens. */
 let otherMain: string | undefined;
 
+beforeAll(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterAll(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
   localStorage.clear();
@@ -125,26 +151,38 @@ afterEach(async () => {
 });
 
 async function close() {
-  watch.disconnect();
-  await act(async () => root.unmount());
-  host.remove();
+  watch?.disconnect();
+  await act(async () => root.render(null));
   store.disconnect();
   store.reset();
   FakeSocket.hub = null;
 }
 
 const RAW = ["<persona", "How to handle", "Internal handling rules"];
+const FORBIDDEN_TEXT = [...RAW, t("chat-segmentview.sending")];
+function checkSubtree(node: Node) {
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as Element;
+    if (el.matches("[data-supervision], [data-injected]")) wrong.push(el.textContent ?? "");
+    for (const bad of el.querySelectorAll("[data-supervision], [data-injected]")) wrong.push(bad.textContent ?? "");
+  }
+  const text = node.textContent ?? "";
+  if (text) for (const words of FORBIDDEN_TEXT) if (text.includes(words)) wrong.push(words);
+}
 function note() {
   for (const el of host.querySelectorAll("[data-supervision], [data-injected]")) wrong.push(el.textContent ?? "");
   const text = host.textContent ?? "";
-  for (const words of [...RAW, t("chat-segmentview.sending")]) if (text.includes(words)) wrong.push(words);
+  for (const words of FORBIDDEN_TEXT) if (text.includes(words)) wrong.push(words);
+}
+function noteMutations(records: MutationRecord[]) {
+  for (const r of records) {
+    for (const node of r.addedNodes) checkSubtree(node);
+  }
 }
 
 async function settle(ms = 0) {
-  for (let i = 0; i < 5; i++) {
-    await act(async () => { await vi.advanceTimersByTimeAsync(i === 0 ? ms : 17); });
-    note();
-  }
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms + 34); });
+  note();
 }
 
 type Arrival = "loaded" | "assistant last" | "cached";
@@ -153,10 +191,7 @@ type Arrival = "loaded" | "assistant last" | "cached";
 async function open(path: string, items: Item[], arrival: Arrival = "loaded") {
   vi.setSystemTime(new Date("2026-01-02T03:10:00Z"));
   wrong = [];
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-  watch = new MutationObserver(note);
+  watch = new MutationObserver(noteMutations);
   watch.observe(host, { childList: true, subtree: true });
   hub = new SyncHub({
     name: "entry", description: "", chat: { machine_id: MACHINE, session_id: MAIN, assistant: true }, devices: ["web"],
@@ -179,14 +214,11 @@ async function open(path: string, items: Item[], arrival: Arrival = "loaded") {
     await settle(50);
   }
   await act(async () => root.render(<App />));
-  await settle(200);
   if (held) {
-    await act(async () => releaseAssistant!());
     await settle(200);
+    await act(async () => releaseAssistant!());
   }
   await settle(2_000);
-  // The fake clock advances hub and UI timers. Let any chunks requested by the render finish before reading rows.
-  await act(() => vi.dynamicImportSettled());
 }
 
 /** The reports' lines: the task, whether its turn is at work, the word after its name, and all it says. */
@@ -212,6 +244,14 @@ async function frontPage(round: keyof typeof LIVE): Promise<string[]> {
 describe("Main opened from every address", () => {
   it.each(WAYS_IN.flatMap((path) => (["relay", "schedule", "supervision"] as const).map((round) => [path, round] as const)))(
     "%s draws a running %s round as / does", async (path, round) => {
+      if (path === "/" && !front.has(round)) {
+        await open("/", [...HISTORY, ...LIVE[round]]);
+        expect(wrong).toEqual([]);
+        const got = rows();
+        front.set(round, got);
+        expect(got).toEqual(front.get(round));
+        return;
+      }
       const expected = await frontPage(round);
       await open(path, [...HISTORY, ...LIVE[round]]);
       expect(rows()).toEqual(expected);

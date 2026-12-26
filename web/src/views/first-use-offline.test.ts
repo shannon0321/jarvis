@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // What a menu or a button loads on its first use may not arrive (offline, a page older than its hub): the press says so.
 import { beforeEach, expect, it, vi } from "vitest";
 import { t } from "../i18n";

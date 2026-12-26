@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 import { RING_PAGE, ringPixels } from "./focus-ring-lib.mjs";
 
 const args = process.argv.slice(2);
@@ -51,7 +51,7 @@ const WIDTHS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 
 const findings = [];
 const counts = {};
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, args: ["--no-sandbox"] });
+const browser = await launchBrowser({ executablePath: process.env.CHROME_BIN });
 try {
   for (const view of VIEWS.filter((v) => !option("--only") || v.name === option("--only"))) {
     for (const size of WIDTHS) {

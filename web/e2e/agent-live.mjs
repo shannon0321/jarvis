@@ -15,7 +15,7 @@
 // per check and a verdict; exits 1 on a failure.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -190,7 +190,7 @@ async function byAddress(browser) {
   await ctx.close();
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser({ channel: "chrome", headless: true });
 const deadline = setTimeout(() => {
   console.log("FAIL agent-live: timed out after 4 minutes");
   process.exit(1);

@@ -63,16 +63,30 @@ export function preloadScript(files: PreloadFiles): string {
 
 /** The smallest file worth a brotli copy: server/internal/webasset MinSize, below which the hub compresses nothing. */
 export const BROTLI_MIN_SIZE = 1024;
+/** Bounded worker pool for release precompression so concurrent builds do not fan out threads and encoder memory. */
+export const BROTLI_CONCURRENCY = 4;
 
 const brotliCompressAsync = promisify(brotliCompress);
 // Quality 11 with the input's size as hint, so the same bytes always give the same copy.
 const brotli = (data: Buffer) =>
   brotliCompressAsync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } });
 
+async function runPool<T>(items: readonly T[], concurrency: number, work: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return;
+  const limit = Math.max(1, Math.min(Math.floor(concurrency), items.length));
+  let next = 0;
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      await work(items[index]);
+    }
+  }));
+}
+
 /** Write the Brotli copies and record the size the hub will serve for each file. */
-export async function brotliCopies(dir: string, files: string[]): Promise<Map<string, number>> {
+export async function brotliCopies(dir: string, files: string[], concurrency = BROTLI_CONCURRENCY): Promise<Map<string, number>> {
   const sizes = new Map<string, number>();
-  await Promise.all(files.map(async (file) => {
+  await runPool(files, concurrency, async (file) => {
     const data = await readFile(join(dir, file));
     const br = data.length >= BROTLI_MIN_SIZE ? await brotli(data) : undefined;
     if (br && br.length < data.length) {
@@ -81,7 +95,7 @@ export async function brotliCopies(dir: string, files: string[]): Promise<Map<st
     } else {
       sizes.set(file, data.length);
     }
-  }));
+  });
   return sizes;
 }
 
@@ -114,12 +128,14 @@ const gzip = promisify(gzipCompress);
 /** What the built-in hub sends for `files` (paths below `dir`, none with a brotli copy) once the release precompressed
  *  them (server/internal/webasset): each one gzipped at the best level, or the file itself under BROTLI_MIN_SIZE. Build
  *  time only. */
-export async function gzipBytes(dir: string, files: string[]): Promise<number> {
-  const sizes = await Promise.all(files.map(async (file) => {
+export async function gzipBytes(dir: string, files: string[], concurrency = BROTLI_CONCURRENCY): Promise<number> {
+  let total = 0;
+  await runPool(files, concurrency, async (file) => {
     const data = await readFile(join(dir, file));
-    return data.length < BROTLI_MIN_SIZE ? data.length : (await gzip(data, { level: 9 })).length;
-  }));
-  return sizes.reduce((sum, n) => sum + n, 0);
+    const size = data.length < BROTLI_MIN_SIZE ? data.length : (await gzip(data, { level: 9 })).length;
+    total += size;
+  });
+  return total;
 }
 
 // The arguments of the call whose "(" ends just before `from` in `code`, as written and split at its top-level commas;

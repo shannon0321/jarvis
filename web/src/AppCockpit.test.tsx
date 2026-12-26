@@ -4,7 +4,7 @@
 // question from anywhere. (The steps from task to Agent and back: AppColumn.test.tsx.) The chats are stand-ins; the hub is faked.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 const media = vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   globalThis.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } } as unknown as typeof IntersectionObserver;
@@ -29,6 +29,7 @@ import { foldTray, setOpenNeed, setRail } from "./lib/cockpit";
 import { resetDecisionDrafts } from "./lib/decision-drafts";
 import { resetCachedDecisions } from "./lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "./lib/entity-reference-live";
+import { loadPages } from "./lib/lazy-page";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
 import { getState, refresh, reset } from "./lib/store";
@@ -41,6 +42,7 @@ import "./views/cockpit/DecisionDock";
 import "./views/cockpit/TaskBrief";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+await loadPages();
 
 const at = "2026-11-10T08:00:00Z";
 const session = { machine_id: "mac", session_id: "s1", title: "Release worker", cwd: "/code", status: "working", state: "working", updated_at: at };
@@ -58,20 +60,22 @@ const answers: Record<string, unknown> = {
 };
 let host: HTMLDivElement;
 let root: Root;
-const settle = async () => {
-  for (let i = 0; i < 6; i++) await act(async () => { await vi.dynamicImportSettled(); await new Promise((r) => setTimeout(r, 0)); });
+const settle = async (ms = 0) => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms + 17); });
 };
+let mounted = false;
 const open = async (path: string) => {
   history.replaceState(null, "", path);
   await act(() => refresh());
-  act(() => root.render(<App />));
+  await act(async () => root.render(<App />));
+  mounted = true;
   await settle();
 };
 const go = async (to: Parameters<typeof navigate>[0]) => { act(() => navigate(to)); await settle(); };
 const press = async (key: string, init: KeyboardEventInit = {}) => {
   act(() => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
   // a layer leaves the page once its exit has run
-  await act(() => new Promise((r) => setTimeout(r, 320)));
+  await settle(320);
 };
 const sidebar = () => document.querySelector<HTMLElement>("[data-sidebar-column]")!;
 const column = () => document.querySelector<HTMLElement>("[data-rail]");
@@ -84,7 +88,17 @@ const decision = (id: string, title: string): ExternalDecision => ({ id, state: 
   card: { title, summary: "", actions: [{ id: "o1", label: "Today", on_pick: "answer" }, { id: "o2", label: "Tomorrow", on_pick: "answer" }] } });
 const ask = (...decisions: ExternalDecision[]) => { answers["/api/v1/decisions"] = { decisions }; };
 
+beforeAll(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterAll(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
   localStorage.clear();
   media.wide = true;
   media.narrow = false;
@@ -94,16 +108,18 @@ beforeEach(() => {
   setToken("tok");
   Object.assign(getState(), { conn: "online" }); // the socket is not opened here: what is read is from a hub in reach
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json(answers[new URL(url, "http://x").pathname] ?? {}))));
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
 });
 afterEach(async () => {
   // an overlay left open takes its history entry off a moment after it: here, not out of the next test's history
   const off = onOverlayEntry() && new Promise<void>((done) => afterBack(() => done()));
-  await act(async () => root.unmount());
+  if (mounted) {
+    await act(async () => {
+      root.render(null);
+      if (off) await vi.advanceTimersByTimeAsync(50);
+    });
+    mounted = false;
+  }
   await off;
-  host.remove();
   history.pushState(null, "", "/");
   setOpenNeed(undefined);
   setLit(null);
@@ -111,6 +127,7 @@ afterEach(async () => {
   delete answers["/api/v1/decisions"];
   resetCachedDecisions();
   reset();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -120,8 +137,7 @@ describe("what an address opens", () => {
     expect(address()).toBe("/");
     expect(rail()?.textContent).toContain(todo.title);
     media.wide = false;
-    act(() => root.unmount());
-    root = createRoot(host);
+    await act(async () => root.render(null));
     await open("/todos");
     expect(address()).toBe("/");
     expect(column()?.dataset.rail).toBe("floating");
@@ -173,7 +189,7 @@ describe("the column folds and stands again", () => {
   it("the rail goes as one movement with the page, seen to its end by the eyes alone; with another page it stands or is gone at once", async () => {
     Object.assign(Element.prototype, { animate: () => ({ finished: new Promise(() => {}), cancel() {} }), getAnimations: () => [] });
     const moves = () => document.querySelector<HTMLElement>("[data-app-shell]")!.dataset.sliding, goes = () => document.querySelector("[data-stage] > [data-rail=standing][aria-hidden]");
-    const painted = () => act(async () => { await new Promise(requestAnimationFrame); });
+    const painted = () => act(async () => { await vi.advanceTimersByTimeAsync(17); });
     try {
       await open("/");
       await painted();
@@ -315,7 +331,8 @@ describe("the sidebar and an Agent in the middle", () => {
       vi.mocked(fetch).mockImplementation((...args) => String(args[0]).includes("/api/v1/todos") ? new Promise(() => {}) : read(...args));
       history.replaceState(null, "", "/");
       void refresh().catch(() => {});
-      act(() => root.render(<App />));
+      await act(async () => root.render(<App />));
+      mounted = true;
       await settle();
       expect(Boolean(rail())).toBe(stands);
     });
@@ -325,7 +342,15 @@ describe("the sidebar and an Agent in the middle", () => {
     ["its files", { kind: "files", mid: "mac", sid: "s1", cwd: "/code" }], ["Git", { kind: "git", mid: "mac", sid: "s1", cwd: "/code" }],
     ["its review", { kind: "review", mid: "mac", sid: "s1", cwd: "/code" }], ["a file a reply names", { kind: "file", mid: "mac", path: "/code/a.log" }],
   ])("goes Back from an Agent with %s open and Forward to it again, twice", async (_, panel) => {
-    const step = async (way: "back" | "forward") => { await act(async () => { const gone = new Promise((r) => addEventListener("popstate", r, { once: true })); history[way](); await Promise.race([gone, new Promise((r) => setTimeout(r, 300))]); }); await settle(); };
+    const step = async (way: "back" | "forward") => {
+      await act(async () => {
+        const gone = new Promise((r) => addEventListener("popstate", r, { once: true }));
+        history[way]();
+        await vi.advanceTimersByTimeAsync(300);
+        await gone;
+      });
+      await settle();
+    };
     await open("/");
     await go({ name: "session", mid: "mac", sid: "s1" });
     await act(async () => openPanel(panel));
@@ -370,7 +395,7 @@ describe("a goal beside Main", () => {
     });
     await act(async () => {
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
-      await new Promise((r) => setTimeout(r, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
     await settle();
   };
@@ -379,8 +404,7 @@ describe("a goal beside Main", () => {
     await open("/");
     await send();
     expect([column()?.dataset.task, column()!.querySelector("textarea")!.value]).toEqual(["parent", ""]);
-    await act(async () => root.unmount());
-    root = createRoot(host);
+    await act(async () => root.render(null));
     media.wide = false;
     await open("/");
     await drill(document.querySelector<HTMLButtonElement>("[data-rail-toggle]")!);
@@ -395,13 +419,20 @@ describe("from anywhere to anywhere", () => {
   const click = async (el: Element | null | undefined) => { act(() => { (el as HTMLElement).focus(); (el as HTMLElement).click(); }); await settle(); };
   /** What the owner sees: the address, and what of the column lies over the page there. */
   const seen = () => [address(), ...(column()?.dataset.rail === "page" || column()?.dataset.rail === "floating" ? [column()!.dataset.task ?? "list"] : [])];
-  const back = async () => { await act(async () => { const gone = new Promise((r) => addEventListener("popstate", r, { once: true })); history.back(); await gone; }); await settle(); };
+  const back = async () => {
+    await act(async () => {
+      const gone = new Promise((r) => addEventListener("popstate", r, { once: true }));
+      history.back();
+      await vi.advanceTimersByTimeAsync(50);
+      await gone;
+    });
+    await settle();
+  };
   const card = () => document.querySelector<HTMLElement>("[data-open-need]");
   const name = async (id: string) => {
     const detail: FocusDecisionDetail = { id };
     act(() => void window.dispatchEvent(new CustomEvent(FOCUS_DECISION_EVENT, { detail })));
-    await settle();
-    await act(() => new Promise((r) => setTimeout(r, 40)));
+    await settle(40);
     return detail.handled;
   };
 
@@ -456,8 +487,7 @@ describe("from anywhere to anywhere", () => {
     await open("/");
     const next = async () => {
       act(() => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", ctrlKey: true, bubbles: true, cancelable: true })));
-      await settle();
-      await act(() => new Promise((r) => setTimeout(r, 40)));
+      await settle(40);
       return card()!.querySelector("[data-card-frame-title]")?.textContent;
     };
     act(() => document.querySelector<HTMLElement>("[data-composer-input]")!.focus());
@@ -504,8 +534,7 @@ describe("from anywhere to anywhere", () => {
     await press("Escape");
     expect([column(), document.activeElement]).toEqual([null, toggle]);
     media.narrow = true;
-    act(() => root.unmount());
-    root = createRoot(host);
+    await act(async () => root.render(null));
     await open("/");
     await click(document.querySelector("[data-rail-toggle]"));
     expect(column()?.getAttribute("aria-modal")).toBe("true");
@@ -519,6 +548,7 @@ describe("from anywhere to anywhere", () => {
     const menu = () => document.querySelector("[role=menu]");
     expect(menu()).not.toBeNull();
     await press("k", { ctrlKey: true });
+    await act(() => vi.dynamicImportSettled());
     await settle();
     expect(document.activeElement?.closest("[data-shortcut-layer]")).not.toBeNull();
     expect(menu()).toBeNull();

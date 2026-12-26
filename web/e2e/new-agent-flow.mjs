@@ -15,7 +15,7 @@
 // web-new-agent-flow-<state>-<width>-<theme>.png. Prints one line per check and a verdict; exits 1 on a failure.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -183,7 +183,7 @@ async function pass(browser, { theme, width }) {
   await ctx.close();
 }
 
-const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel });
+const browser = await launchBrowser(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel });
 try {
   for (const width of [1440, 390]) for (const theme of ["light", "dark"]) await pass(browser, { theme, width });
 } finally {

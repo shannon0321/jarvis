@@ -2,7 +2,7 @@
 // The interrupt receipt arrives before the session push, as it can in production.
 // node web/e2e/conversation-stop.mjs <web origin> <mock hub origin> <chromium executable>
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [base, hub, executablePath] = process.argv.slice(2);
 assert.ok(base && hub && executablePath, "usage: node web/e2e/conversation-stop.mjs <web URL> <mock Hub URL> <chromium>");
@@ -15,7 +15,7 @@ const setState = async (state) => {
   url.search = new URLSearchParams({ mid: "server", sid: conversation, state });
   assert.equal((await fetch(url)).status, 200);
 };
-const browser = await chromium.launch({ executablePath });
+const browser = await launchBrowser({ executablePath });
 try {
   for (const [theme, viewport, settled] of [
     ["light", { width: 1440, height: 900 }, true],

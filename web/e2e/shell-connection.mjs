@@ -23,7 +23,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [webArg, mockArg, out] = process.argv.slice(2);
 const web = (webArg ?? "").replace(/\/$/, "");
@@ -38,7 +38,7 @@ const watchdog = setTimeout(() => { console.log("VERDICT TIMEOUT shell connectio
 
 const locales = join(dirname(fileURLToPath(import.meta.url)), "../src/i18n/locales");
 const words = (lang, ns) => JSON.parse(readFileSync(join(locales, lang, `${ns}.json`), "utf8"));
-const zh = { app: words("zh-Hans", "app"), sidebar: words("zh-Hans", "sidebar"), notFound: words("zh-Hans", "not-found"), login: words("zh-Hans", "login"), agents: words("zh-Hans", "agents-agentsview"), kbDetail: words("zh-Hans", "knowledge-kbdetail") };
+const zh = { app: words("zh-Hans", "app"), sidebar: words("zh-Hans", "sidebar"), notFound: words("zh-Hans", "not-found"), agents: words("zh-Hans", "agents-agentsview") };
 const en = { app: words("en", "app") };
 
 const failures = [];
@@ -50,7 +50,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hub = (path) => fetch(`${mock}${path}`).then((r) => r.text());
 const hubJSON = async (path) => (await fetch(`${mock}/api/v1${path}`, { headers: { Authorization: "Bearer mock" } })).json();
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser({ channel: "chrome", headless: true });
 async function page({ theme = "light", lang = "zh-Hans", w = 1280, h = 820, touch = false, signedIn = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2, colorScheme: theme });
   await ctx.addInitScript(([theme, lang, signedIn]) => {

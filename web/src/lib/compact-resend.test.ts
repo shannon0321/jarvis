@@ -1,6 +1,5 @@
-// @vitest-environment jsdom
 // Unit tests for #13045: image-limit error recognition and safe "Compact and send again" recovery.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IMAGE_LIMIT_CODE, imageLimitError, parseAPIError, retryable } from "./api-errors";
 import {
   canResendFailedTurn,
@@ -33,9 +32,14 @@ const baseSession = (extra: Partial<Session> = {}): Session => ({
   ...extra,
 });
 
+beforeEach(() => {
+  vi.stubGlobal("window", { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) });
+});
+
 afterEach(() => {
   dropSession("box", "s1");
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("image-limit turn failure parsing (#13045)", () => {

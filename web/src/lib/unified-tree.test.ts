@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { todoView } from "../test-support/todo-view";
 import { rowAlone } from "./mission";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
@@ -19,6 +18,16 @@ const MACHINES: Machine[] = [
   { id: "mac", name: "dev-mac-02", online: true },
   { id: "off", name: "offline-box", online: false },
 ];
+
+beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
 
 describe("unified-tree projection", () => {
   it("groups recursive collaborating sub-agents into strict 3-tier order (running -> waiting -> done) with static metadata only", () => {

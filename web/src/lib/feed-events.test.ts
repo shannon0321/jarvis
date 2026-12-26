@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setPairedToken } from "./api";
 import { getFeedState, loadFeed, type FeedItem, type TaskPlan } from "./feed";
@@ -40,9 +39,17 @@ class FeedSocket {
 }
 
 beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  });
   reset();
   resetManagerChoice();
   setPairedToken("example-credential");
+  vi.stubGlobal("location", { protocol: "http:", host: "example.test" });
+  vi.stubGlobal("window", { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) });
   vi.stubGlobal("WebSocket", FeedSocket);
   vi.stubGlobal("fetch", vi.fn(async (_url: string) => Response.json({})));
   connect();

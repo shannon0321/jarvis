@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setPairedToken, setToken } from "./api";
 import { chooseManager, resetManagerChoice } from "./manager-choice";
@@ -12,7 +11,17 @@ const page = (sessions: Session[], options: { next?: string; total?: number; rev
 });
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 const debounce = () => vi.advanceTimersByTimeAsync(200);
-beforeEach(() => { vi.useFakeTimers(); setToken("synthetic-search-owner"); resetManagerChoice(); });
+beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  });
+  vi.useFakeTimers();
+  setToken("synthetic-search-owner");
+  resetManagerChoice();
+});
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("all-runtime Agent search transport", () => {

@@ -1,14 +1,17 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LINGER_MS, acquireFeed, liveFeeds, releaseFeed } from "./full-registry";
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) });
+});
 afterEach(() => {
   // every surface a test left behind goes, then the feeds
   for (let i = 0; i < 5 && liveFeeds().length; i++) {
     for (const f of liveFeeds()) releaseFeed(f.mid, f);
     vi.runAllTimers();
   }
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

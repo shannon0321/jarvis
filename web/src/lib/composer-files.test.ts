@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // A composer's files (#8361): uploaded three at a time, ready ones go with the message as tags after the words, a
 // failed one stays to retry, an older hub's refusal of dest=attachment falls back to the temp directory.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

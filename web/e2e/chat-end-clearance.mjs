@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 import { RING_PAGE, ringPixels } from "./focus-ring-lib.mjs";
 
 const [address, directory] = process.argv.slice(2);
@@ -113,7 +113,7 @@ async function wholeRing(page, what) {
 }
 
 const results = [];
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, args: ["--no-sandbox"] });
+const browser = await launchBrowser({ executablePath: process.env.CHROME_BIN });
 try {
   for (const chat of CHATS.filter((c) => !process.env.CLEARANCE_ONLY || c.name === process.env.CLEARANCE_ONLY)) for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) for (const theme of ["light", "dark"]) {
     const phone = size.width < 500;

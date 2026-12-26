@@ -1,7 +1,7 @@
 // Exercises lazy history and scroll anchoring with a large synthetic main conversation.
 // Usage: CHROME_BIN=<chromium> node web/e2e/main-history.mjs <web origin> --hub <mock hub origin>
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [webOrigin, hubFlag, hubOrigin, mode] = process.argv.slice(2);
 const baseline = mode === "--baseline";
@@ -24,10 +24,9 @@ const history = Array.from({ length: 40 }, (_, i) => {
   return { input, work, reply };
 });
 const line = (n) => `[data-line="seg:input-${n}#0"] > :first-child`;
-const browser = await chromium.launch({
-  ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
-  args: ["--no-sandbox", "--disable-dev-shm-usage"],
-});
+const browser = await launchBrowser(
+  process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" },
+);
 try {
   for (const [width, theme] of [[1440, "light"], [390, "dark"]]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });

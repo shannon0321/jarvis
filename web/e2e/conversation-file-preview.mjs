@@ -1,6 +1,6 @@
 // node e2e/conversation-file-preview.mjs <built web origin> <chromium executable>
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [url, executablePath] = process.argv.slice(2);
 assert(url && executablePath, "Specify the built web origin and Chromium executable");
@@ -19,7 +19,7 @@ const sessions = scenarios.map(({ source, agent, id }) => ({
   started_by_persona: false, capabilities: { read: true },
 }));
 
-const browser = await chromium.launch({ executablePath });
+const browser = await launchBrowser({ executablePath });
 try {
   for (const scenario of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });

@@ -7,7 +7,7 @@ import { brotliDecompressSync, gzipSync } from "node:zlib";
 import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { shellFingerprint } from "./lib/web-shell";
 import {
-  brotliCopies, BROTLI_MIN_SIZE, gzipBytes, idleImports, localeDirs, preloadScript, startupBudgets, startupGaps,
+  BROTLI_CONCURRENCY, brotliCopies, BROTLI_MIN_SIZE, gzipBytes, idleImports, localeDirs, preloadScript, startupBudgets, startupGaps,
 } from "./startup-preload";
 
 const langs = localeDirs(join(__dirname, "i18n/locales"));
@@ -94,6 +94,24 @@ describe("brotli copies", () => {
     expect(existsSync(join(dir, "assets/small-2.js.br"))).toBe(false);
     await brotliCopies(dir, ["assets/App-1.js"]);
     expect(readFileSync(join(dir, "assets/App-1.js.br")).equals(br)).toBe(true);
+    rmSync(dir, { recursive: true });
+  });
+
+  it("caps worker concurrency at 4 and emits byte-identical .br copies across many files", async () => {
+    expect(BROTLI_CONCURRENCY).toBe(4);
+    const dir = mkdtempSync(join(tmpdir(), "startup-br-pool-"));
+    mkdirSync(join(dir, "assets"));
+    const names = Array.from({ length: 10 }, (_, i) => `assets/chunk-${i}.js`);
+    for (const [i, name] of names.entries()) {
+      writeFileSync(join(dir, name), `export const chunk${i} = "${"abcdefghij".repeat(20)}";\n`.repeat(15 + i));
+    }
+    const pooled = await brotliCopies(dir, names);
+    const pooledBytes = new Map(names.map((name) => [name, readFileSync(join(dir, `${name}.br`))]));
+    const serial = await brotliCopies(dir, names, 1);
+    for (const name of names) {
+      expect(pooled.get(name)).toBe(serial.get(name));
+      expect(readFileSync(join(dir, `${name}.br`)).equals(pooledBytes.get(name)!)).toBe(true);
+    }
     rmSync(dir, { recursive: true });
   });
 });

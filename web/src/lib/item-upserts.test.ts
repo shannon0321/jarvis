@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import historySamples from "../../../spec/fixtures/wire/items.json";
 import { setToken } from "./api";
 import { readItemsPage, transcriptItems } from "./item-upserts";
@@ -16,6 +15,14 @@ function parts(body: unknown) {
   }));
 }
 
+beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  });
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("bounded transcript pages", () => {

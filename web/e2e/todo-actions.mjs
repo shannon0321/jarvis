@@ -1,12 +1,12 @@
 // User interaction against the built app with synthetic Manager results. No real to-do is changed.
 // node web/e2e/todo-actions.mjs <loopback web origin> <chromium executable>
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [webOrigin, chromiumPath] = process.argv.slice(2);
 const origin = new URL(webOrigin);
 assert.equal(origin.hostname, "127.0.0.1");
-const browser = await chromium.launch({ executablePath: chromiumPath, args: ["--no-sandbox"] });
+const browser = await launchBrowser({ executablePath: chromiumPath });
 const at = new Date(Date.now() - 600_000).toISOString();
 const id = "todo_ask_example";
 const main = { machine_id: "desk", session_id: "main", title: "Main conversation", cwd: "/example", status: "idle", state: "idle", updated_at: at, assistant: true };

@@ -3,13 +3,13 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [url, executablePath, screenshots] = process.argv.slice(2);
 const origin = new URL(url);
 assert.equal(origin.hostname, "127.0.0.1");
 await mkdir(screenshots, { recursive: true });
-const browser = await chromium.launch({ executablePath });
+const browser = await launchBrowser({ executablePath });
 const now = Date.now();
 const at = new Date(now - 600_000).toISOString();
 const soon = new Date(now + 90_000).toISOString();

@@ -1,6 +1,6 @@
 // node e2e/native-send-closeout.mjs <web origin> <chromium executable>
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./_browser.mjs";
 
 const [origin, executablePath] = process.argv.slice(2);
 assert(origin && executablePath, "Specify the built web origin and the Chromium executable");
@@ -14,7 +14,7 @@ const suffix = " Its final words stay in the first reply.";
 const followup = "Please answer the follow-up.";
 const answer = "The entire follow-up reply arrived.";
 
-const browser = await chromium.launch({ executablePath });
+const browser = await launchBrowser({ executablePath });
 try {
   for (const [colorScheme, width, replayType] of [["light", 1440, "text_patch"], ["dark", 390, "delta"]]) {
     const context = await browser.newContext({ colorScheme, viewport: { width, height: 900 }, serviceWorkers: "block" });
