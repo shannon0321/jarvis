@@ -54,10 +54,12 @@ func (s *countingStore) SetExtensionBrickPaused(ctx context.Context, kind, id st
 }
 
 type fakeCatalog struct {
-	sources []Source
-	tools   []Tool // of every kind
-	policy  int64
-	broken  string
+	sources       []Source
+	tools         []Tool // of every kind
+	policy        int64
+	broken        string
+	budgetApplies bool
+	overflow      []string
 }
 
 func (c *fakeCatalog) Kind(_ context.Context, kind string) (KindCatalog, error) {
@@ -67,7 +69,13 @@ func (c *fakeCatalog) Kind(_ context.Context, kind string) (KindCatalog, error) 
 	}
 	if kind == "main" {
 		out.Launcher = "claude"
+		if c.budgetApplies {
+			out.Launcher = "antigravity"
+		}
+		out.BudgetApplies = c.budgetApplies
+		out.Overflow = slices.Clone(c.overflow)
 		out.Tools = append(out.Tools, Tool{Name: "persona_settings", Source: PersonaSource, Eager: true, Floor: true, Bytes: 800})
+		out.EagerBytes += 800
 	}
 	for _, t := range c.tools {
 		out.Tools = append(out.Tools, t)
@@ -868,5 +876,112 @@ func TestARuleSwitchedOff(t *testing.T) {
 	}
 	if got := r.read(t, "section=hooks&status=inactive").List.Items; len(got) != 1 || got[0].State != "disabled" || got[0].Enabled {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Default eager tools folded behind persona_call stay calm without raising overflow_roles; only owner-pinned eager tools
+// pushed out on an active capped launcher raise the alert and appear in role.Overflow.
+func TestOverflowDistinguishesAutoFoldingFromPinnedTools(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.catalog.budgetApplies = true
+	r.catalog.sources = []Source{{ID: "demo", Name: "Demo", Transport: "streamable-http", RunOn: "manager", Health: "ready", Coverage: "observed"}}
+	r.catalog.tools = []Tool{
+		{Name: "todo_update", Source: PersonaSource, Eager: true, Bytes: 12000},
+		{Name: "agent_archive", Source: PersonaSource, Eager: true, Bytes: 8000},
+		{Name: "demo_lazy", Source: "demo", Eager: false, Override: true, Bytes: 500},
+		{Name: "demo_off", Source: "demo", Off: true, Override: true, Bytes: 500},
+	}
+	r.catalog.overflow = []string{"todo_update", "agent_archive", "demo_lazy", "demo_off"}
+
+	// Case 1: only default eager tools overflow (non-eager/off overrides never count) -> 0 overflow alerts, empty role.Overflow.
+	out := r.read(t, "section=tools&kind=main")
+	role := out.Tools.Roles[0]
+	if out.Alerts.OverflowRoles == nil || *out.Alerts.OverflowRoles != 0 {
+		t.Fatalf("auto-fold raised alert: %+v", out.Alerts)
+	}
+	if slices.ContainsFunc(out.Exceptions, func(e assistantwire.WiringAlertGroup) bool { return e.Kind == assistantwire.WiringAlertOverflow }) {
+		t.Fatalf("auto-fold added exception: %+v", out.Exceptions)
+	}
+	if role.Overflow == nil || len(role.Overflow) != 0 || role.OverflowCount != 4 {
+		t.Fatalf("auto-fold role summary: %+v", role)
+	}
+	roles := r.read(t, "section=tools&list=roles")
+	if len(roles.List.Exceptions) != 0 {
+		t.Fatalf("auto-fold role marked exception: %+v", roles.List.Exceptions)
+	}
+	var brick assistantwire.WiringBrick
+	r.get(t, "/api/v1/assistant/wiring/bricks/"+rowID(sourceRow, PersonaSource), &brick)
+	byName := map[string]assistantwire.WiringTool{}
+	for _, tool := range brick.Tools.Items {
+		byName[tool.Name] = tool
+	}
+	if !byName["todo_update"].Overflow || byName["todo_update"].Override || byName["todo_update"].Exposure != "eager" {
+		t.Fatalf("auto-fold tool row: %+v", byName["todo_update"])
+	}
+	r.get(t, "/api/v1/assistant/wiring/bricks/"+rowID(sourceRow, "demo")+"?include_lazy=1", &brick)
+	for _, tool := range brick.Tools.Items {
+		if tool.Overflow {
+			t.Fatalf("non-eager/off tool marked overflow: %+v", tool)
+		}
+	}
+
+	// Case 2: owner pins two eager tools that overflow alongside default auto-folded tools -> alert fires and names only pinned tools.
+	r.catalog.tools = append(r.catalog.tools,
+		Tool{Name: "demo_search", Source: "demo", Eager: true, Override: true, Bytes: 2400},
+		Tool{Name: "demo_write", Source: "demo", Eager: true, Override: true, Bytes: 1800},
+		Tool{Name: "demo_regular", Source: "demo", Eager: true, Bytes: 600},
+	)
+	r.catalog.overflow = []string{"todo_update", "demo_search", "demo_write"}
+
+	out = r.read(t, "section=tools&kind=main")
+	role = out.Tools.Roles[0]
+	if *out.Alerts.OverflowRoles != 1 {
+		t.Fatalf("pinned overflow alert count: %+v", out.Alerts)
+	}
+	if !slices.ContainsFunc(out.Exceptions, func(e assistantwire.WiringAlertGroup) bool {
+		return e.Kind == assistantwire.WiringAlertOverflow && e.Count == 1
+	}) {
+		t.Fatalf("pinned overflow missing exception: %+v", out.Exceptions)
+	}
+	if !slices.Equal(role.Overflow, []string{"demo_search", "demo_write"}) || role.OverflowCount != 3 {
+		t.Fatalf("pinned overflow role summary: %+v", role)
+	}
+	roles = r.read(t, "section=tools&list=roles")
+	if len(roles.List.Exceptions) != 1 || roles.List.Exceptions[0].State != "overflow" ||
+		roles.List.Exceptions[0].ExceptionReason != assistantwire.WiringAlertOverflow ||
+		roles.List.Exceptions[0].OverflowCount != 3 {
+		t.Fatalf("pinned overflow role row: %+v", roles.List.Exceptions)
+	}
+	// Pinned overflow tools sort before non-pinned eager tools inside a source's detail list.
+	r.get(t, "/api/v1/assistant/wiring/bricks/"+rowID(sourceRow, "demo"), &brick)
+	if len(brick.Tools.Items) < 3 || brick.Tools.Items[0].Name != "demo_search" || brick.Tools.Items[1].Name != "demo_write" ||
+		!brick.Tools.Items[0].Overflow || !brick.Tools.Items[0].Override {
+		t.Fatalf("pinned overflow ordering: %+v", brick.Tools.Items)
+	}
+
+	// Case 3: when BudgetApplies is false (Claude/Codex), pinned names stay reported for Antigravity info but raise no alert.
+	r.catalog.budgetApplies = false
+	out = r.read(t, "section=tools&kind=main")
+	if *out.Alerts.OverflowRoles != 0 || slices.ContainsFunc(out.Exceptions, func(e assistantwire.WiringAlertGroup) bool {
+		return e.Kind == assistantwire.WiringAlertOverflow
+	}) {
+		t.Fatalf("inactive budget raised alert: %+v %+v", out.Alerts, out.Exceptions)
+	}
+	if !slices.Equal(out.Tools.Roles[0].Overflow, []string{"demo_search", "demo_write"}) || out.Tools.Roles[0].OverflowCount != 3 {
+		t.Fatalf("inactive budget role summary: %+v", out.Tools.Roles[0])
+	}
+
+	// Case 4: more than overflowNames pinned overflow tools stay bounded at overflowNames.
+	r.catalog.budgetApplies = true
+	r.catalog.overflow = nil
+	for i := range overflowNames + 3 {
+		name := fmt.Sprintf("demo_pin_%02d", i)
+		r.catalog.tools = append(r.catalog.tools, Tool{Name: name, Source: "demo", Eager: true, Override: true, Bytes: 1000})
+		r.catalog.overflow = append(r.catalog.overflow, name)
+	}
+	out = r.read(t, "section=tools&kind=main")
+	if len(out.Tools.Roles[0].Overflow) != overflowNames || out.Tools.Roles[0].OverflowCount != overflowNames+3 {
+		t.Fatalf("capped pinned overflow: %d / %d", len(out.Tools.Roles[0].Overflow), out.Tools.Roles[0].OverflowCount)
 	}
 }

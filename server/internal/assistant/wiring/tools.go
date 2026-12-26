@@ -8,7 +8,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
-// overflowNames is how many of the names a cap keeps behind persona_call the role summary shows.
+// overflowNames is how many of the owner-pinned up-front tool names a cap keeps behind persona_call the role summary shows.
 const overflowNames = 10
 
 // toolsSection is the selected kind's budget and one page of where its tools come from.
@@ -26,7 +26,8 @@ func (d *Domain) toolsSection(out *assistantwire.Wiring, s snapshot, q Query) {
 			lazy++
 		}
 	}
-	overflow := c.Overflow[:min(len(c.Overflow), overflowNames)]
+	pinned := c.pinnedOverflow()
+	overflow := pinned[:min(len(pinned), overflowNames)]
 	if overflow == nil {
 		overflow = []string{}
 	}
@@ -183,7 +184,7 @@ func sourceTools(c KindCatalog, id string, lazy bool, kind string, page int) *as
 			continue
 		}
 		w := assistantwire.WiringTool{Name: t.Name, Exposure: "lazy", Approval: "allow", Floor: t.Floor, Override: t.Override,
-			Overflow: slices.Contains(c.Overflow, t.Name), Bytes: t.Bytes}
+			Overflow: t.Eager && !t.Off && slices.Contains(c.Overflow, t.Name), Bytes: t.Bytes}
 		switch {
 		case t.Off:
 			w.Exposure = "off"
@@ -199,12 +200,14 @@ func sourceTools(c KindCatalog, id string, lazy bool, kind string, page int) *as
 		switch {
 		case w.Floor:
 			return 0
-		case w.Exposure == "eager":
+		case w.Overflow && w.Override && w.Exposure == "eager":
 			return 1
+		case w.Exposure == "eager":
+			return 2
 		case w.Exposure == "off":
-			return 3
+			return 4
 		}
-		return 2
+		return 3
 	}
 	slices.SortStableFunc(shown, func(a, b assistantwire.WiringTool) int { return rank(a) - rank(b) })
 	out := &assistantwire.WiringSourceTools{Kind: kind, Total: len(shown), FoldedLazyCount: folded,

@@ -444,8 +444,29 @@ func (d *Domain) nodesList(out *assistantwire.Wiring, s snapshot, q Query) {
 	out.List = list
 }
 
-// overflowing: tools the kind declares up front are being kept back now, by the launcher it runs on.
-func (c KindCatalog) overflowing() bool { return c.BudgetApplies && len(c.Overflow) > 0 }
+// pinnedOverflow are the tools the owner explicitly pinned up front (Override && Eager) that the budget still pushes
+// behind persona_call, in the catalog's overflow order.
+func (c KindCatalog) pinnedOverflow() []string {
+	if len(c.Overflow) == 0 {
+		return nil
+	}
+	pinned := make(map[string]bool, len(c.Tools))
+	for _, t := range c.Tools {
+		if t.Override && t.Eager && !t.Off {
+			pinned[t.Name] = true
+		}
+	}
+	var out []string
+	for _, name := range c.Overflow {
+		if pinned[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// overflowing: tools the owner pinned up front are being kept back now, by the launcher the kind runs on.
+func (c KindCatalog) overflowing() bool { return c.BudgetApplies && len(c.pinnedOverflow()) > 0 }
 
 // budget is the tightest cap on what a conversation declares up front, of the runtimes Persona knows: Antigravity's.
 const budget = toolpriority.AgyDeclareBytes

@@ -1,7 +1,7 @@
 // Tools & MCP: what a new conversation of the chosen kind declares up front, against the tightest cap, and one row for
 // each place its tools come from. Opening a row shows its tools, read only.
 import { useLayoutEffect, useState } from "react";
-import { t } from "../../../i18n";
+import { formatList, t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { ago } from "../../../lib/format";
 import { prefillPersona } from "../../../lib/outbox";
@@ -60,7 +60,7 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
             {t("wiring.version_waiting", { active: data.policy.active_revision ?? "—" })}
           </p>
         )}
-        <Sources rows={role.server_summaries} kind={shown} open={open} onOpen={setOpen} onChanged={read.reload} />
+        <Sources rows={role.server_summaries} kind={shown} budgetApplies={role.budget_applies} open={open} onOpen={setOpen} onChanged={read.reload} />
         <Pager list={data!.list} onPage={(p) => { setPage(p); setOpen(""); }} />
         <Folded count={data!.list.counts.inactive}><InactiveRows kind={shown} turn={turn} open={open} onOpen={setOpen} /></Folded>
         <div className="mt-3"><Clients /></div>
@@ -69,22 +69,48 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
   );
 }
 
+type OverTone = "attention" | "normal" | "muted";
+
+const OVER_TONE_CLASS: Record<OverTone, string> = {
+  attention: "text-attention",
+  normal: "text-ink-2",
+  muted: "text-ink-3",
+};
+
 /** How much the kind declares up front, against the tightest cap of the runtimes. */
 function Budget({ role, kind }: { role: NonNullable<Wiring["tools"]>["roles"][number]; kind: string }) {
   const cap = role.budget_bytes ?? 0;
-  const over = cap > 0 && role.eager_bytes > cap;
   const pct = cap > 0 ? Math.max(0, Math.min(100, (role.eager_bytes / cap) * 100)) : 0;
-  const overText = role.overflow_count > 0
-    ? (role.budget_applies
-        ? t("wiring.budget_over_now", { over: kb(Math.max(0, role.eager_bytes - cap)), count: role.overflow_count })
-        : t("wiring.budget_over_other", { count: role.overflow_count }))
-    : "";
-  const [lastOver, setLastOver] = useState<{ text: string; applies: boolean } | null>(
-    overText ? { text: overText, applies: role.budget_applies } : null,
+  const pinned = role.overflow ?? [];
+  const hasPinned = pinned.length > 0;
+  const hasOverflow = role.overflow_count > 0 || hasPinned;
+  const extra = Math.max(0, role.overflow_count - pinned.length);
+  const tone: OverTone = !role.budget_applies ? "muted" : hasPinned ? "attention" : "normal";
+  const overText = (() => {
+    if (!hasOverflow) return "";
+    if (hasPinned) {
+      const tools = formatList(pinned.map(toolName), { type: "conjunction", style: "narrow" });
+      if (role.budget_applies) {
+        const over = kb(Math.max(0, role.eager_bytes - cap));
+        return extra > 0
+          ? t("wiring.budget_pinned_now_more", { over, tools, count: extra })
+          : t("wiring.budget_pinned_now", { over, tools, count: pinned.length });
+      }
+      return extra > 0
+        ? t("wiring.budget_pinned_other_more", { tools, count: extra })
+        : t("wiring.budget_pinned_other", { tools, count: pinned.length });
+    }
+    return role.budget_applies
+      ? t("wiring.budget_auto_now", { cap: kb(cap), count: role.overflow_count })
+      : t("wiring.budget_over_other", { count: role.overflow_count });
+  })();
+  const [lastOver, setLastOver] = useState<{ text: string; tone: OverTone } | null>(
+    overText ? { text: overText, tone } : null,
   );
-  if (overText && (lastOver?.text !== overText || lastOver?.applies !== role.budget_applies)) {
-    setLastOver({ text: overText, applies: role.budget_applies });
+  if (overText && (lastOver?.text !== overText || lastOver?.tone !== tone)) {
+    setLastOver({ text: overText, tone });
   }
+  const barColor = hasPinned && role.budget_applies ? "bg-amber" : "bg-ink-3";
   return (
     <div data-wiring-budget="" className="mb-3 rounded-card bg-surface p-3 shadow-card">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -93,7 +119,7 @@ function Budget({ role, kind }: { role: NonNullable<Wiring["tools"]>["roles"][nu
       </div>
       <div aria-hidden="true" className="mt-2 h-1 overflow-hidden rounded-full bg-field">
         <div
-          className={`h-full w-full rounded-full duration-(--dur-layout) motion-reduce:transition-none ${over && role.budget_applies ? "bg-amber" : "bg-ink-3"}`}
+          className={`h-full w-full rounded-full duration-(--dur-layout) motion-reduce:transition-none ${barColor}`}
           style={{
             transform: `translateX(${pct - 100}%)`,
             transitionProperty: "transform, background-color",
@@ -101,9 +127,9 @@ function Budget({ role, kind }: { role: NonNullable<Wiring["tools"]>["roles"][nu
           }}
         />
       </div>
-      <Collapse open={role.overflow_count > 0} lazy>
+      <Collapse open={hasOverflow} lazy>
         {lastOver && (
-          <p className={`pt-2 text-label ${lastOver.applies ? "text-attention" : "text-ink-3"}`}>
+          <p className={`pt-2 text-label ${OVER_TONE_CLASS[lastOver.tone]}`}>
             {lastOver.text}
           </p>
         )}
@@ -131,7 +157,9 @@ function mark(row: WiringRow) {
   return <Away />;
 }
 
-function Sources({ rows, kind, open, onOpen, onChanged }: { rows: WiringRow[]; kind: string; open: string; onOpen: (id: string) => void; onChanged: () => void }) {
+function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
+  rows: WiringRow[]; kind: string; budgetApplies: boolean; open: string; onOpen: (id: string) => void; onChanged: () => void;
+}) {
   const [busy, setBusy] = useState("");
   const pause = async (row: WiringRow, paused: boolean) => {
     setBusy(row.id);
@@ -162,7 +190,7 @@ function Sources({ rows, kind, open, onOpen, onChanged }: { rows: WiringRow[]; k
             </>}
             inset={switches}
             trailing={row.pausable && row.enabled && <Switch on={!row.paused} disabled={busy === row.id} label={t("wiring.pause_label", { name: title })} onChange={(on) => void pause(row, !on)} />}>
-            <SourceDetail row={row} kind={kind} />
+            <SourceDetail row={row} kind={kind} budgetApplies={budgetApplies} />
           </OpenRow>
         );
       })}
@@ -170,7 +198,7 @@ function Sources({ rows, kind, open, onOpen, onChanged }: { rows: WiringRow[]; k
   );
 }
 
-function SourceDetail({ row, kind }: { row: WiringRow; kind: string }) {
+function SourceDetail({ row, kind, budgetApplies }: { row: WiringRow; kind: string; budgetApplies: boolean }) {
   const [lazy, setLazy] = useState(false);
   const [page, setPage] = useState(1);
   // another kind's tools start from its first page
@@ -192,7 +220,7 @@ function SourceDetail({ row, kind }: { row: WiringRow; kind: string }) {
       <LateBody ready={Boolean(tools)} error={read.error} onRetry={read.reload}>
         {tools && (
           <div className="flex flex-col gap-3">
-            {tools.items.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">{tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} />)}</ul>}
+            {tools.items.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">{tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} budgetApplies={budgetApplies} />)}</ul>}
             {tools.folded_lazy_count > 0 && (
               <div><Button size="sm" tone="quiet" onClick={() => { setLazy(true); setPage(1); }}>{t("wiring.more_lazy", { count: tools.folded_lazy_count })}</Button></div>
             )}
@@ -209,7 +237,8 @@ function SourceDetail({ row, kind }: { row: WiringRow; kind: string }) {
   );
 }
 
-function ToolLine({ tool }: { tool: WiringTool }) {
+function ToolLine({ tool, budgetApplies }: { tool: WiringTool; budgetApplies: boolean }) {
+  const pinnedOverflow = Boolean(tool.overflow && tool.override && tool.exposure === "eager");
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
       <span className="min-w-0 max-w-full flex-1 basis-48">
@@ -220,7 +249,9 @@ function ToolLine({ tool }: { tool: WiringTool }) {
       <span className="flex max-w-full flex-wrap gap-1.5">
         {tool.floor && <Chip>{t("wiring.floor")}</Chip>}
         {tool.override && <Chip>{t("wiring.override")}</Chip>}
-        {tool.overflow && <Chip tone="attention">{t("wiring.over_limit")}</Chip>}
+        {tool.overflow && (pinnedOverflow
+          ? <Chip tone={budgetApplies ? "attention" : undefined}>{t("wiring.over_limit")}</Chip>
+          : <Chip>{t("wiring.auto_on_demand")}</Chip>)}
         <Chip>{t(`wiring.exposure_${tool.exposure}`)}</Chip>
         <Chip>{t(`wiring.approval_${tool.approval}`)}</Chip>
       </span>
@@ -234,12 +265,13 @@ function InactiveRows({ kind, turn, open, onOpen }: { kind: string; turn: number
   const [of, setOf] = useState(kind);
   if (of !== kind) { setOf(kind); setPage(1); }
   const read = useRead(`tools:inactive:${kind}:${page}`, (signal) => readWiring({ section: "tools", kind, status: "inactive", page }, signal), turn);
-  const rows = read.data?.tools?.roles[0]?.server_summaries;
+  const role = read.data?.tools?.roles[0];
+  const rows = role?.server_summaries;
   return (
     <LateBody ready={Boolean(rows)} error={read.error} onRetry={read.reload} unreadClassName="px-4 py-3">
       {rows && (
         <>
-          <Sources rows={rows} kind={kind} open={open} onOpen={onOpen} onChanged={read.reload} />
+          <Sources rows={rows} kind={kind} budgetApplies={Boolean(role?.budget_applies)} open={open} onOpen={onOpen} onChanged={read.reload} />
           <Pager list={read.data!.list} folded onPage={(p) => { setPage(p); onOpen(""); }} />
         </>
       )}
