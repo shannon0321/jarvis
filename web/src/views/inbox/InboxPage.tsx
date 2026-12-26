@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { INBOX_FILTERS, listInbox, openInboxItem, type InboxFilter } from "../../lib/inbox-view";
+import { INBOX_FILTERS, inboxState, listInbox, openInboxItem, type InboxFilter } from "../../lib/inbox-view";
 import type { InboxDeliverySummary, InboxViewItem, InboxViewPage } from "../../lib/types";
 import { Button, cx, IconButton, Loading, toast } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
@@ -26,6 +26,17 @@ interface Listing {
   items: InboxViewItem[];
   next: string;
   counts: InboxViewPage["counts"];
+}
+
+/** `items` with the row the hub answered in its place: gone from a tab it is no longer of, back in the hub's order
+ *  (newest first, then by id) when it returns. */
+function placed(items: InboxViewItem[], next: InboxViewItem, filter: InboxFilter): InboxViewItem[] {
+  const at = items.findIndex((item) => item.id === next.id);
+  if (filter !== "all" && inboxState(next) !== filter) return at < 0 ? items : items.filter((item) => item.id !== next.id);
+  if (at >= 0) return items.map((item) => item.id === next.id ? next : item);
+  const time = Date.parse(next.updated_at);
+  const before = items.findIndex((item) => Date.parse(item.updated_at) < time || Date.parse(item.updated_at) === time && item.id > next.id);
+  return before < 0 ? [...items, next] : [...items.slice(0, before), next, ...items.slice(before)];
 }
 
 export function InboxPage() {
@@ -102,6 +113,21 @@ export function InboxPage() {
     }
   };
 
+  // A row answers after a request: by then the tab may be another, and that one's list is the one to read.
+  const latest = useRef(load);
+  latest.current = load;
+  const counted = useRef(0);
+  // A row the owner dealt with. On the first page the list is read again. Past it that would take away what More
+  // brought, so this row alone changes and a first page is read for the tabs' counts.
+  const changed = (next: InboxViewItem) => {
+    if (!paged.current) return void latest.current();
+    setListing((l) => l && l.scope === scope ? { ...l, items: placed(l.items, next, filter) } : l);
+    const n = ++counted.current;
+    void listInbox(filter, source || undefined).then((page) => {
+      if (n === counted.current) setListing((l) => l && l.scope === scope ? { ...l, counts: page.counts } : l);
+    }, () => {});
+  };
+
   // shows a delivery the hub answered with at once, then reads the list again (unless More brought rows it would drop)
   const delivered = (delivery: InboxDeliverySummary) => {
     setListing((l) => l && {
@@ -110,7 +136,7 @@ export function InboxPage() {
         ...item, deliveries: [delivery, ...(item.deliveries ?? []).filter((d) => d.rule_id !== delivery.rule_id || d.version !== delivery.version)],
       }),
     });
-    if (!paged.current) void load();
+    if (!paged.current) void latest.current();
   };
 
   return (
@@ -160,7 +186,7 @@ export function InboxPage() {
           )}
           {view && view.items.length > 0 && (
             <ul className="flex flex-col gap-2" aria-label={t("inbox.list_label")}>
-              {view.items.map((item) => <InboxRow key={item.id} item={item} mixed={filter === "all"} onChanged={() => void load()} onDelivery={delivered} />)}
+              {view.items.map((item) => <InboxRow key={item.id} item={item} mixed={filter === "all"} onChanged={changed} onDelivery={delivered} />)}
             </ul>
           )}
           {view?.next && <Button tone="quiet" className="self-center" busy={paging} onClick={() => void more()}>{t("inbox.more")}</Button>}

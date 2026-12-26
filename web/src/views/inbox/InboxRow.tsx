@@ -82,7 +82,8 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
   item: InboxViewItem;
   /** Among items of every state, so it says its own. */
   mixed: boolean;
-  onChanged: () => void;
+  /** The row as the hub answered the change to it. */
+  onChanged: (item: InboxViewItem) => void;
   /** A delivery the hub answered with, before the list is read again. */
   onDelivery: (delivery: InboxDeliverySummary) => void;
 }) {
@@ -134,11 +135,11 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
     }
   };
   const mark = (next: InboxViewState) => act(async () => {
-    await markInboxItem(item.id, next);
+    const marked = await markInboxItem(item.id, next);
     const undo = next === "open" ? undefined
       : { label: t("inbox.undo"), run: () => void markInboxItem(item.id, state).then(onChanged, (e) => toast(errorText(e), "error")) };
     toast(t(`inbox.marked_${next}`), "ok", undo);
-    onChanged();
+    onChanged(marked);
   });
   const send = () => act(async () => {
     onDelivery(await deliverInboxItem(item.id));

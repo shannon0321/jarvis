@@ -44,8 +44,12 @@ export function ExternalDelegations(props: Props) {
 
 function Delegations({ focus }: Props) {
   const [filter, setFilter] = useState<A2AFilter>("all");
-  const [tasks, setTasks] = useState<A2ATask[] | null>(null);
-  const [error, setError] = useState("");
+  // what was read, and for which tab: one tab never shows another's tasks
+  const [listing, setListing] = useState<{ scope: string; rows: A2ATask[] } | null>(null);
+  const scope = focus ?? filter;
+  const tasks = listing?.scope === scope ? listing.rows : null;
+  const [failed, setFailed] = useState<{ scope: string; text: string } | null>(null);
+  const error = failed?.scope === scope ? failed.text : "";
   const [busy, setBusy] = useState("");
   const asked = useRef(0);
   const load = useCallback(async () => {
@@ -53,12 +57,12 @@ function Delegations({ focus }: Props) {
     try {
       const rows = focus ? [await getA2ATask(focus)] : (await listA2ATasks(filter)).tasks;
       if (n !== asked.current) return;
-      setTasks(rows);
-      setError("");
+      setListing({ scope, rows });
+      setFailed(null);
     } catch (e) {
-      if (n === asked.current) setError(errorText(e));
+      if (n === asked.current) setFailed({ scope, text: errorText(e) });
     }
-  }, [focus, filter]);
+  }, [focus, filter, scope]);
 
   useEffect(() => {
     void load();
@@ -71,7 +75,7 @@ function Delegations({ focus }: Props) {
     try {
       const next = await cancelA2ATask(task.task_id);
       asked.current++;
-      setTasks((list) => list?.map((x) => (x.task_id === next.task_id ? next : x)) ?? list);
+      setListing((l) => l && { ...l, rows: l.rows.map((x) => (x.task_id === next.task_id ? next : x)) });
       toast(t("outbox.a2a_cancelled"), "ok");
     } catch (e) {
       toast(errorText(e), "error");

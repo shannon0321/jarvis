@@ -304,6 +304,29 @@ describe("rows past the first page", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("stay when one below the first page is marked: that row leaves its tab, and Undo puts it back", async () => {
+    const at = (n: number) => item({ id: `http:${n}`, updated_at: `2026-12-10T04:${String(60 - n).padStart(2, "0")}:00Z` });
+    lib.list.mockImplementation(async (_filter: string, _source: string | undefined, before?: string) => before ? { items: [at(3), at(4)], next_before: "older" } : { items: [at(1), at(2)], next_before: "older" });
+    lib.mark.mockImplementation(async (_id: string, state: string) => ({ ...at(3), state, content: "" }));
+    await render();
+    await click(byText(host, t("inbox.more")));
+    await choose("http:3", "标记已处理");
+    expect(ids()).toEqual(["http:1", "http:2", "http:4"]);
+    await act(async () => lib.toast.mock.calls.at(-1)![2].run());
+    expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+  });
+
+  it("show the tab the owner went on to when a mark is answered after it", async () => {
+    let answer!: (value: unknown) => void;
+    lib.list.mockImplementation(async (filter: string) => ({ items: [item({ id: filter === "handled" ? "http:done" : "http:1" })] }));
+    lib.mark.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await render();
+    await choose("http:1", "标记已处理");
+    await click(host.querySelector('[data-inbox-tab="handled"]'));
+    await act(async () => answer({ ...item({ id: "http:1" }), state: "handled", content: "" }));
+    expect(ids()).toEqual(["http:done"]);
+  });
+
   it("are read one by one while a delivery of theirs is under way", async () => {
     vi.useFakeTimers();
     try {

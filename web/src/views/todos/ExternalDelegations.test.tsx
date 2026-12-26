@@ -96,4 +96,20 @@ describe("external delegations", () => {
     // the cancel button stays on an active task without artifacts
     expect(button(host.querySelector('[data-a2a-task="xa2a_2"]')!, "取消委托")).toBeDefined();
   });
+
+  it("never shows one tab's tasks under another that did not load", async () => {
+    a2a.tasks.mockImplementation(async (filter: string) => {
+      if (filter === "all") return { tasks: [task({ task_id: "xa2a_9" })] };
+      throw new Error("offline");
+    });
+    await render();
+    expect(host.querySelectorAll("[data-a2a-task]")).toHaveLength(1);
+    await act(async () => button(host, "已完成").click());
+    expect(host.querySelectorAll("[data-a2a-task]")).toHaveLength(0);
+    expect(host.textContent).toContain("暂时无法加载");
+    // and the next tab does not open under that tab's error
+    a2a.tasks.mockImplementation(() => new Promise(() => {}));
+    await act(async () => button(host, "进行中").click());
+    expect(host.textContent).not.toContain("暂时无法加载");
+  });
 });
