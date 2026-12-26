@@ -219,3 +219,12 @@ it("resumes keyboard navigation at Rename after Escape or accepting an unchanged
   key("Enter");
   expect(pin).toHaveBeenCalledOnce();
 });
+
+it("places the highlight at once where it appears, and glides only between rows in sight", () => {
+  open([copy, close]);
+  const transition = () => menu()!.querySelector<HTMLElement>("span[aria-hidden]")!.style.transition;
+  key("ArrowDown");
+  expect(transition()).toMatch(/^opacity /);
+  key("ArrowDown");
+  expect(transition()).toMatch(/^transform .*height .*opacity /);
+});

@@ -282,6 +282,19 @@ describe("a11y", () => {
   }
 
   describe("the palette for assistive technology", () => {
+    it("moves the highlight by transform alone, never on its first placing", async () => {
+      openCommands();
+      await act(async () => { await vi.dynamicImportSettled(); });
+      const mark = () => (dialog().querySelector("[role=listbox]")!.previousElementSibling as HTMLElement).style;
+      expect([mark().top, mark().transition]).toEqual(["0px", "none"]);
+      key(field(), "ArrowDown");
+      expect(mark().transition).toMatch(/^transform .*, height /);
+      // closed and opened again, it is placed anew
+      show(false);
+      show(true);
+      expect(mark().transition).toBe("none");
+    });
+
     it("announces the highlighted option as the command combobox moves through its listbox", async () => {
       openCommands();
       await act(async () => { await vi.dynamicImportSettled(); });

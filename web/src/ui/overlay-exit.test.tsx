@@ -7,23 +7,25 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog, EXIT_MS, toast, Toasts } from "./atoms";
+import { SHEET_QUERY } from "./overlay";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type Fake = { el: Element; keyframes: Keyframe[]; finish: () => void; cancelled: boolean };
+type Fake = { el: Element; keyframes: Keyframe[]; options?: KeyframeAnimationOptions; finish: () => void; cancelled: boolean };
 let made: Fake[] = [];
 let reduce = false;
+let phone = false;
 
 /** jsdom has no Element.animate: one that records each call and finishes when the test says so. */
 function installAnimate() {
-  (Element.prototype as { animate?: unknown }).animate = function (this: Element, keyframes: Keyframe[]) {
+  (Element.prototype as { animate?: unknown }).animate = function (this: Element, keyframes: Keyframe[], options?: KeyframeAnimationOptions) {
     let finish!: () => void;
     let fail!: (e: unknown) => void;
     const finished = new Promise<void>((res, rej) => {
       finish = res;
       fail = rej;
     });
-    const fake: Fake = { el: this, keyframes, finish, cancelled: false };
+    const fake: Fake = { el: this, keyframes, options, finish, cancelled: false };
     made.push(fake);
     return {
       finished,
@@ -42,7 +44,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   made = [];
   reduce = false;
-  vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduced-motion") ? reduce : false, addEventListener() {}, removeEventListener() {} }));
+  phone = false;
+  // a getter: lib/viewport.ts keeps one list per query and reads `matches` each time
+  vi.stubGlobal("matchMedia", (q: string) => ({ get matches() { return q.includes("reduced-motion") ? reduce : q === SHEET_QUERY && phone; }, addEventListener() {}, removeEventListener() {} }));
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -84,6 +88,16 @@ describe("Dialog's exit", () => {
     expect(made[1].keyframes.at(-1)).toMatchObject({ opacity: 0 });
     await act(async () => made.forEach((m) => m.finish()));
     expect(panel()).toBeNull();
+  });
+
+  it.each([["the card's", false, EXIT_MS.card], ["a phone sheet's", true, EXIT_MS.sheet]])("fades only the dim's ground, in %s time, as what stands on it", (_, sheet, ms) => {
+    installAnimate();
+    phone = sheet;
+    act(() => root.render(<Host open item="甲" />));
+    act(() => root.render(<Host open={false} item={null} />));
+    // the dim is the panel's parent: fading its opacity would take the sheet with it before it has slid out
+    expect(made[0].keyframes).toEqual([{}, { backgroundColor: "transparent" }]);
+    expect(made.map((m) => m.options?.duration)).toEqual([ms, ms]);
   });
 
   it("goes after a fallback when the exit never ends (a hidden tab)", () => {

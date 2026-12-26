@@ -154,7 +154,8 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   // `machine:`, `project:`, `is:pinned`, `since:`… speak of Agent sessions: with one, only they are listed (#6589)
   const operators = mode === "jump" && Boolean(agentSearch?.hasSearchOperators(text));
   const [selection, setSelection] = useState<{ query: string; key: string }>({ query: q, key: "" });
-  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  // the highlight under the chosen row: placed at once the first time, then it glides
+  const [mark, setMark] = useState<{ top: number; height: number; glide: boolean } | null>(null);
   const sessions = useAgentSessions();
   // the Agents opened here, newest first, and the one on the page (#2191)
   const recentChats = useRecentChats();
@@ -189,11 +190,16 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const listId = useId();
   const optionId = (i: number) => `${listId}-${i}`;
 
-  useLayoutEffect(() => {
-    if (open) setSelection({ query: q, key: "" });
-    // Query changes independently start at the first result. Reopening also drops the previous choice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  // Query changes independently start at the first result. Reopening also drops the previous choice and the highlight,
+  // while rendering: a frame that measured the old row first would have the highlight glide away from it.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) {
+      setSelection({ query: q, key: "" });
+      setMark(null);
+    }
+  }
 
   // The terminal panes of the online computers, read when the palette opens (the /terminal page's endpoint).
   const onlineKey = machines.filter((m) => m.online).map((m) => m.id).join("\n");
@@ -293,7 +299,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   useLayoutEffect(() => { if (open && activeKey && !hasChoice) setSelection({ query: q, key: activeKey }); }, [open, q, activeKey, hasChoice]);
   useLayoutEffect(() => {
     const el = rows.current[active];
-    setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    setMark((was) => el ? { top: el.offsetTop, height: el.offsetHeight, glide: was !== null } : null);
     if (input.current === document.activeElement) el?.scrollIntoView({ block: "nearest" });
   }, [active, shown]);
 
@@ -307,7 +313,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   if (keptScope.current !== keptAt) kept.current = null;
   keptScope.current = keptAt;
   const exit = useExit(open, EXIT_MS.card, () => [
-    backdrop.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: "ease-out", fill: "forwards" }),
+    backdrop.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: EASE, fill: "forwards" }),
     card.current?.animate(CARD_OUT, { duration: EXIT_MS.card, easing: EASE, fill: "forwards" }),
   ]);
   // a modal for the keyboard (ui/overlay.ts): Tab stays in, and closing gives the focus back to where it was. Called
@@ -350,8 +356,8 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   // taller than that: the list scrolls its last row above the keyboard. With no keyboard that part is the whole screen
   // and the gap under the card is 0, so a card that fits stays where it was.
   return createPortal(
-    <div ref={backdrop} data-closing={exit.leaving || undefined} inert={exit.leaving || undefined} className={page ? cx("z-40", PHONE_PAGE, CLEAR_OF_EDGE) : "fixed inset-0 z-40 flex items-start justify-center bg-black/20 px-4 pt-[14vh] dark:bg-black/45 max-lg:top-(--kb-top) max-lg:bottom-auto max-lg:h-(--kb-h) max-lg:pb-[min(0.75rem,calc(100dvh-var(--kb-h)))]"} style={page ? undefined : { animation: "fade-in 120ms ease-out both" }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={card} role="dialog" aria-modal="true" tabIndex={-1} data-shortcut-layer={open || undefined} aria-label={label} className={page ? "flex min-h-0 flex-1 flex-col outline-none" : "w-full max-w-[560px] overflow-hidden rounded-[14px] bg-surface shadow-overlay outline-none max-lg:flex max-lg:max-h-full max-lg:flex-col"} style={page ? undefined : { animation: `slide-up 200ms ${EASE} both` }}>
+    <div ref={backdrop} data-closing={exit.leaving || undefined} inert={exit.leaving || undefined} className={page ? cx("z-40", PHONE_PAGE, CLEAR_OF_EDGE) : "fixed inset-0 z-40 flex items-start justify-center bg-black/20 px-4 pt-[14vh] dark:bg-black/45 max-lg:top-(--kb-top) max-lg:bottom-auto max-lg:h-(--kb-h) max-lg:pb-[min(0.75rem,calc(100dvh-var(--kb-h)))]"} style={page ? undefined : { animation: `fade-in var(--dur-state) ${EASE} both` }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={card} role="dialog" aria-modal="true" tabIndex={-1} data-shortcut-layer={open || undefined} aria-label={label} className={page ? "flex min-h-0 flex-1 flex-col outline-none" : "w-full max-w-[560px] overflow-hidden rounded-[14px] bg-surface shadow-overlay outline-none max-lg:flex max-lg:max-h-full max-lg:flex-col"} style={page ? undefined : { animation: `slide-up var(--dur-state) ${EASE} both` }}>
         {/* on the way out it shows what it showed when open: closed, the lists below come back empty */}
         {open ? (kept.current = <>
         <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
@@ -400,7 +406,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
           </span>
         </div>
         <div ref={list} className={cx("relative overflow-y-auto p-1.5", page ? "min-h-0 flex-1" : "max-h-[52vh]")} onMouseLeave={() => {}}>
-          <span aria-hidden className="pointer-events-none absolute inset-x-1.5 rounded-[8px] bg-side-on shadow-(--side-on-edge)" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `top 180ms ${EASE}, height 180ms ${EASE}` }} />
+          <span aria-hidden className="pointer-events-none absolute inset-x-1.5 rounded-[8px] bg-side-on shadow-(--side-on-edge)" style={{ top: 0, transform: `translateY(${mark?.top ?? 0}px)`, height: mark?.height ?? 0, opacity: mark ? 1 : 0, transition: mark?.glide ? `transform var(--dur-touch) ${EASE}, height var(--dur-touch) ${EASE}` : "none" }} />
           {shown.length > 0 && (
           <div role="listbox" id={listId} aria-label={label}>
           {sections(shown.map((r, i): Section => {

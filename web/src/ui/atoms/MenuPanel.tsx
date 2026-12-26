@@ -46,7 +46,8 @@ export function MenuPanel({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  // the highlight under the active row: it glides only from a place that is in sight, and out of sight keeps its place
+  const [mark, setMark] = useState({ top: 0, height: 0, on: false, glide: false });
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: "hidden" });
   // Rows past what shows (a window too short for the whole menu): a fade at that edge says there is more to scroll to,
   // where a cut falling between two rows looked like the menu's end
@@ -101,7 +102,7 @@ export function MenuPanel({
 
   useLayoutEffect(() => {
     const el = rows[active];
-    setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    setMark((was) => el ? { top: el.offsetTop, height: el.offsetHeight, on: true, glide: was.on } : { ...was, on: false, glide: false });
     // the keys moved the highlight to a row the cut hides (or the fade covers): the menu scrolls it into view. Not
     // for the pointer, whose row is in view already, so the menu never scrolls under it
     if (el && ref.current && keyed.current) reveal(ref.current, el);
@@ -135,7 +136,7 @@ export function MenuPanel({
         <span
           aria-hidden
           className="pointer-events-none absolute inset-x-0 rounded-[8px] bg-hover"
-          style={{ top: 0, transform: `translateY(${box?.top ?? 0}px)`, height: box?.height ?? 0, opacity: box ? 1 : 0, transition: `transform 150ms ${EASE}, height 150ms ${EASE}, opacity 110ms ease` }}
+          style={{ top: 0, transform: `translateY(${mark.top}px)`, height: mark.height, opacity: mark.on ? 1 : 0, transition: `${mark.glide ? `transform var(--dur-touch) ${EASE}, height var(--dur-touch) ${EASE}, ` : ""}opacity var(--dur-touch) ${EASE}` }}
         />
         {loading && (
           <div className="relative z-10 flex h-8 items-center gap-2 px-2.5 text-[12.5px] text-ink-3 pointer-coarse:min-h-11">

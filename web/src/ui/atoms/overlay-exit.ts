@@ -2,8 +2,8 @@ import { useLayoutEffect, useState } from "react";
 import { exitsPlay } from "../../lib/busy-motion";
 import { TOAST_EXIT_MS } from "../../lib/toast";
 
-/** How long an overlay takes to leave: a little quicker than the enter it undoes (the card's slide-up 210 ms, the
- *  sheet's 300 ms, a toast's 210 ms). `glide`: a toast moving to its new place in the stack. */
+/** How long an overlay takes to leave: a little quicker than the enter it undoes (the card's and a toast's slide-up
+ *  in --dur-state, the sheet's in --dur-layout). `glide`: a toast moving to its new place in the stack. */
 export const EXIT_MS = { card: 150, sheet: 210, toast: TOAST_EXIT_MS, glide: 200 } as const;
 /** The card goes back the way it came in (slide-up's first frame, styles.css). */
 export const CARD_OUT: Keyframe[] = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(8px) scale(0.985)" }];

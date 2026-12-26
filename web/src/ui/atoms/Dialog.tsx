@@ -102,9 +102,11 @@ export function Dialog({
   // what it showed when last open: a caller may clear what the body reads once it is closed, while it still leaves
   const kept = useRef({ title, children, footer });
   if (open) kept.current = { title, children, footer };
-  const exit = useExit(open, EXIT_MS.card, () => [
-    backdrop.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: "ease-out", fill: "forwards" }),
-    panel.current?.animate(sheet ? SHEET_OUT : CARD_OUT, { duration: sheet ? EXIT_MS.sheet : EXIT_MS.card, easing: EASE, fill: "forwards" }),
+  // one clock for the dim and what stands on it; the dim is the panel's parent, so only its ground fades
+  const ms = sheet ? EXIT_MS.sheet : EXIT_MS.card;
+  const exit = useExit(open, ms, () => [
+    backdrop.current?.animate([{}, { backgroundColor: "transparent" }], { duration: ms, easing: EASE, fill: "forwards" }),
+    panel.current?.animate(sheet ? SHEET_OUT : CARD_OUT, { duration: ms, easing: EASE, fill: "forwards" }),
   ]);
   if (page ? !open : !exit.mounted) return null;
   const shown = open ? { title, children, footer } : kept.current;
@@ -114,8 +116,7 @@ export function Dialog({
       ref={backdrop}
       data-closing={exit.leaving || undefined}
       inert={exit.leaving || undefined}
-      className={page ? cx("z-40", PHONE_PAGE) : "fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[#141413]/30 px-4 pt-[12vh] pb-8 dark:bg-black/55 max-sm:top-(--kb-top) max-sm:bottom-auto max-sm:h-(--kb-h) max-sm:items-end max-sm:overflow-hidden max-sm:p-0"}
-      style={page ? undefined : { animation: "fade-in 150ms ease-out both" }}
+      className={page ? cx("z-40", PHONE_PAGE) : "fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[#141413]/30 px-4 pt-[12vh] pb-8 transition-[background-color] duration-(--dur-state) ease-out-strong starting:bg-transparent dark:bg-black/55 max-sm:top-(--kb-top) max-sm:bottom-auto max-sm:h-(--kb-h) max-sm:items-end max-sm:overflow-hidden max-sm:p-0 max-sm:duration-(--dur-layout)"}
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;
         // The default mousedown focus change would blur the opener just after closing restores focus.
@@ -132,7 +133,7 @@ export function Dialog({
         aria-labelledby={shown.title ? titleId : labelledBy}
         aria-describedby={describedBy}
         tabIndex={-1}
-        className={page ? "flex min-h-0 flex-1 flex-col outline-none" : "flex max-h-[calc(88vh-(--spacing(8)))] w-full max-w-(--dialog-w) animate-[slide-up_210ms_var(--ease-out-strong)_both] flex-col overflow-hidden rounded-[16px] bg-surface shadow-overlay outline-none max-sm:max-h-[calc(var(--kb-h)*0.9)] max-sm:max-w-none max-sm:animate-none max-sm:rounded-b-none max-sm:transition-transform max-sm:duration-300 max-sm:ease-(--ease-out-strong) max-sm:starting:translate-y-full"}
+        className={page ? "flex min-h-0 flex-1 flex-col outline-none" : "flex max-h-[calc(88vh-(--spacing(8)))] w-full max-w-(--dialog-w) animate-[slide-up_var(--dur-state)_var(--ease-out-strong)_both] flex-col overflow-hidden rounded-[16px] bg-surface shadow-overlay outline-none max-sm:max-h-[calc(var(--kb-h)*0.9)] max-sm:max-w-none max-sm:animate-none max-sm:rounded-b-none max-sm:transition-transform max-sm:duration-(--dur-layout) max-sm:ease-(--ease-out-strong) max-sm:starting:translate-y-full"}
         style={style}
       >
         {shown.title && (page ? (

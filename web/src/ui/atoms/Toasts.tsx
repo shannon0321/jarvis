@@ -85,7 +85,7 @@ export function Toasts({ lift: Lift }: { lift?: ComponentType<ToastLiftProps> })
           onFocus={() => setFocused(item.id)}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused((f) => (f === item.id ? null : f))}
           className="pointer-events-auto flex max-w-md items-center gap-2.5 rounded-card border border-tooltip-border/80 bg-tooltip-bg px-3.5 py-2.5 text-meta leading-snug text-tooltip-fg shadow-overlay"
-          style={{ animation: `slide-up 210ms ${EASE} both` }}
+          style={{ animation: `slide-up var(--dur-state) ${EASE} both` }}
         >
           {item.tone === "error" && <Icon name="warning" size={13} className="shrink-0 text-red" />}
           {item.tone === "ok" && <Icon name="check" size={13} className="shrink-0 text-green" />}

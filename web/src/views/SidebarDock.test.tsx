@@ -146,7 +146,7 @@ describe("the fold", () => {
     return <div data-app-shell>
       <div ref={column} data-sidebar-column>{folded
         ? <aside className="dock"><a className="dock-item" href="/">main</a><nav className="dock-list"><a href="/a">agent</a></nav><button data-fold-sidebar>open</button></aside>
-        : <aside data-sidebar-rows><div data-sidebar-head><a className="sidebar-row" href="/"><svg /><span>main</span></a></div><div data-row-scroller><a className="sidebar-row" href="/a"><svg /><span>agent</span></a></div></aside>}</div>
+        : <aside data-sidebar-rows><div data-sidebar-head><a className="sidebar-row" href="/"><svg /><span>main</span></a></div><div data-row-scroller><a className="sidebar-row" href="/a"><svg /><span>agent</span></a></div><div data-usage-bars /></aside>}</div>
       <main><div data-chat-title-row /></main>
     </div>;
   }
@@ -198,6 +198,8 @@ describe("the fold", () => {
     runs = [];
     act(() => toggleSidebarColumn());
     expect(faded().some((el) => el.matches("[data-row-scroller]"))).toBe(true);
+    // the usage row goes with them: the dock draws its own icon at that place
+    expect(faded().some((el) => el.matches("[data-usage-bars]"))).toBe(true);
     expect(faded().some((el) => el.matches(".sidebar-row > svg, .dock > .dock-item"))).toBe(false);
   });
 

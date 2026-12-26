@@ -29,7 +29,7 @@ export function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }:
       onMouseEnter={onHover}
       onClick={onChoose}
       className={cx(
-        "relative z-10 flex w-full items-center gap-2 rounded-[8px] px-2.5 pointer-coarse:min-h-11 text-left text-[13px] transition-colors duration-100 disabled:opacity-40",
+        "relative z-10 flex w-full items-center gap-2 rounded-[8px] px-2.5 pointer-coarse:min-h-11 text-left text-[13px] transition-colors disabled:opacity-40",
         it.wrap || detail ? "min-h-8 py-1.5" : "h-8 pointer-coarse:h-auto pointer-coarse:py-1.5",
         it.danger ? "text-red" : "text-ink",
         asking && "bg-red-tint font-medium",

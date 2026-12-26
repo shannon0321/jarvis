@@ -9,7 +9,7 @@ import { SCRIM_FADE, useLingers } from "../lib/lingers";
 import { openPalette } from "../lib/palette";
 import type { Route } from "../lib/router";
 import { SIDEBAR_LABEL } from "../lib/use-shortcuts";
-import { cx, EASE } from "../ui/atoms";
+import { cx } from "../ui/atoms";
 import { focusables, trapTabIn } from "../ui/overlay";
 import { PageBar } from "../ui/PageHead";
 import { PageBoundary } from "./PageBoundary";
@@ -111,14 +111,14 @@ export function SidebarColumn({ route, narrow, under, drawer, setDrawer, onNewAg
       inert={a11y.inert || undefined}
       tabIndex={a11y.modal ? -1 : undefined}
       className={cx(
-        "outline-none fixed inset-y-0 left-0 z-30 w-[284px] border-r border-line transition-transform duration-300 max-lg:w-[min(calc(100%_-_2.75rem_-_env(safe-area-inset-right)),calc(25rem_+_env(safe-area-inset-left)))] max-sm:w-full max-sm:border-r-0 max-lg:bg-canvas max-lg:pb-[env(safe-area-inset-bottom)] max-lg:pl-[env(safe-area-inset-left)] lg:relative lg:z-auto lg:translate-x-0 lg:shadow-none",
+        "outline-none fixed inset-y-0 left-0 z-30 w-[284px] border-r border-line transition-transform ease-out-strong max-lg:w-[min(calc(100%_-_2.75rem_-_env(safe-area-inset-right)),calc(25rem_+_env(safe-area-inset-left)))] max-sm:w-full max-sm:border-r-0 max-lg:bg-canvas max-lg:pb-[env(safe-area-inset-bottom)] max-lg:pl-[env(safe-area-inset-left)] lg:relative lg:z-auto lg:translate-x-0 lg:shadow-none",
         // the usage details extend past the sidebar over the page
         "lg:has-[[data-usage-popover]]:z-40",
-        drawer ? "translate-x-0 shadow-overlay" : "-translate-x-full",
+        // the curve and the times are classes: a finger's drag clears the inline transition when it lets go (lib/drawer.ts)
+        drawer ? "translate-x-0 shadow-overlay duration-(--dur-layout)" : "-translate-x-full duration-[210ms]",
         rail ? "lg:w-14" : "lg:w-[var(--column-w,284px)]",
         !sidebarShown(layout) && "lg:hidden",
       )}
-      style={{ transitionTimingFunction: EASE }}
     >
       <PageBoundary page="sidebar">
         {rail ? <SidebarRail route={route} onSearch={() => openPalette("jump")} onNewAgent={onNewAgent} />
@@ -130,7 +130,7 @@ export function SidebarColumn({ route, narrow, under, drawer, setDrawer, onNewAg
     <div
       ref={scrim}
       aria-hidden
-      className={cx("fixed inset-0 z-20 bg-black/20 transition-opacity duration-200 lg:hidden", drawer ? "opacity-100 starting:opacity-0" : "pointer-events-none opacity-0", !scrimShown && "hidden")}
+      className={cx("fixed inset-0 z-20 bg-black/20 transition-opacity ease-out-strong lg:hidden", drawer ? "duration-(--dur-layout) opacity-100 starting:opacity-0" : "duration-[210ms] pointer-events-none opacity-0", !scrimShown && "hidden")}
       onClick={close}
     />
   </>;
