@@ -33,7 +33,9 @@ import type { TodoPlace } from "../../lib/todo-place";
 import { handedIn } from "../../lib/todo-supervisor";
 import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
 import type { SessionLookup, Todo } from "../../lib/todos";
+import type { Session } from "../../lib/types";
 import { byUrgency, dotsOf, memberAgentsList, staticRunsLine, type ClassifiedMember, type DotState, type SubtaskMembers } from "../../lib/unified-tree";
+import { agentUpstream, type WaitUpstream } from "../../lib/wait-chain";
 import { waitEnd, waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, Menu } from "../../ui/atoms";
@@ -50,6 +52,7 @@ import { revealNeed } from "./reveal-need";
 import { RollCount } from "./RollCount";
 import { Mark } from "./Row";
 import { closedEnd } from "./TaskRow";
+import { useWaitTitle, waitStateWord, waitTarget } from "./WaitChain";
 
 const dots = (words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
 /** What gives way where the four runs-on parts have no room: directory first, then computer; model & effort stay whole. */
@@ -201,7 +204,7 @@ function BrandSlot({ session, agent }: { session?: ReturnType<SessionLookup>; ag
 
 /** One subtask of a goal: one node however it stands (`tier`), its one Agent on its second line rather than on a branch
  *  of its own; only what it owns (collaborating sub-agents) is a branch. A completed one is one line. */
-export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChildBranch }: {
+export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChildBranch, waits }: {
   part: MissionRow;
   tier: "run" | "wait" | "done";
   now: number;
@@ -209,6 +212,8 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   lookup: SessionLookup;
   freshDone: boolean;
   hasChildBranch: boolean;
+  /** What it waits for from upstream (lib/wait-chain.ts). */
+  waits?: readonly WaitUpstream[];
 }) {
   const { needs, online, tasks } = useMission();
   const todos = useScopedTodos();
@@ -247,12 +252,19 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   const turns = Boolean(!freshDone && baton?.has === "works" && baton.turns && !idle && !workerGone && !workerAway && online);
   const workerCurrent = Boolean(works && agent?.mid === works.machine_id && agent.sid === works.session_id);
 
+  // What it waits for has a line of its own, which leads there, while it waits and where one that ended is why it failed.
+  // Its line stays through the 700 ms DrawnTick hold as the worker's does.
+  const lastWaits = useRef(waits);
+  if (!freshDone) lastWaits.current = waits;
+  const upstream = freshDone && tier === "wait" ? lastWaits.current : waits, first = upstream?.[0];
+  const leads = first && (tier === "wait" || part.failed && first.kind === "task" && first.broken) ? upstream : undefined;
+
   // What sits on the right end of the title row
   const endText = freshDone
     ? ""
     : tier === "done" || state === "done" || state === "undone"
       ? closedEnd(part)
-      : tier === "wait" && !baton
+      : tier === "wait" && !baton && !leads
         ? (part.place?.nudge ? waitLine(part.wait, now, t("cockpit.nudge")) : look.why)
         : "";
 
@@ -266,7 +278,7 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
   const lastWaitSub = useRef(rawWaitSubText);
   if (!freshDone && rawWaitSubText) lastWaitSub.current = rawWaitSubText;
   const waitSubText = freshDone && tier === "wait" ? lastWaitSub.current : rawWaitSubText;
-  const showMeta = (tier !== "done" || freshDone) && (hasOwnerAsk || hasFailed || Boolean(works) || Boolean(waitSubText));
+  const showMeta = (tier !== "done" || freshDone) && (hasOwnerAsk || hasFailed || Boolean(works) || Boolean(waitSubText) || Boolean(leads));
 
   // One light for one Agent, on the trunk: the arc while it turns, the ring where it is out of reach, else the task's state.
   const outOfReach = state === "live" && (workerAway || workerGone);
@@ -316,6 +328,8 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
         <button type="button" data-baton="owner" data-ask="" data-flip-sub="" onClick={() => revealNeed(need!.key)} className="ut-node-meta text-attention!">
           <span className="ck-words ut-trunc-text min-w-0 flex-1">{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need!.ask })}</span>
         </button>
+      ) : leads ? (
+        <WaitRow waits={leads} baton={baton?.has ?? "outside"} nudge={part.place?.nudge} />
       ) : hasFailed ? (
         <button type="button" data-baton={baton?.has ?? "nobody"} data-flip-sub="" onClick={() => openTask(part.id, part.title)} className="ut-node-meta text-red!">
           <span className="ck-words ut-trunc-text min-w-0 flex-1">{part.label}</span>
@@ -354,6 +368,33 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
       ) : null)}
     </div>
   );
+}
+
+/** "Waits ● <title>": the words of a wait, by the mark and the name of what is waited for. */
+function WaitWords({ item }: { item: WaitUpstream }) {
+  const title = useWaitTitle(item), said = waitStateWord(item.state);
+  return (
+    <>
+      <span className="shrink-0">{t("cockpit.wait_row")}</span>
+      <span {...said ? { role: "img", "aria-label": said } : { "aria-hidden": true }} className="inline-flex shrink-0"><Mark state={item.state} inline calm /></span>
+      <span className={cx("ck-words ut-trunc-text min-w-0", item.kind === "task" && item.broken ? "line-through" : "text-ink-2")}>{title}</span>
+    </>
+  );
+}
+
+/** A subtask's second line while it waits for another task or Agent: the first of them, and how many more. A mouse is led
+ *  to that one, never to whoever waits; under a finger the whole node is the one target, as with every second line. */
+function WaitRow({ waits, baton, nudge }: { waits: readonly WaitUpstream[]; baton: string; nudge?: boolean }) {
+  const [first] = waits, more = waits.length - 1, title = useWaitTitle(first), { open, lit } = waitTarget(first);
+  const words = <><WaitWords item={first} />{more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}</>;
+  const line = { "data-wait-row": "", "data-baton": baton, "data-flip-sub": "", title, className: cx("ut-node-meta", nudge && "text-attention!") };
+  return open ? <button type="button" {...line} onClick={open} {...litBy(lit, "rail")}>{words}</button> : <div {...line}>{words}</div>;
+}
+
+/** Whom an Agent waits for, on its own second line. */
+function AgentWaitedFor({ agent }: { agent: NonNullable<NonNullable<Session["work"]>["agent"]> }) {
+  const { tasks, needs, online } = useMission(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
+  return <WaitWords item={agentUpstream(agent, "", { tasks, lookup, machines, needs, online })} />;
 }
 
 /** A topic, a subtask with subtasks of its own: one node that opens and shuts them where it stands, with its own page a
@@ -565,6 +606,9 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
   const { branch } = placeOf({ cwd: "", ...session }, "");
   const tipTitle = sameTitle(displayName, called) ? taskTitle : displayName;
   const markLabel = mark === "done" ? t("cockpit.finished") : stateName(mark === "failed" ? "failed" : mark === "waits" ? "waiting" : mark === "away" ? "offline" : mark === "needs" ? "needs_you" : mark === "live" ? "working" : "idle");
+  // one that waits for another Agent's answer says whose, ahead of what it runs on, which is in its tip
+  const waitsOn = mark === "waits" && ownWait?.kind === "agent" ? session?.work?.agent : undefined;
+  const line = waitsOn ? <AgentWaitedFor agent={waitsOn} /> : statusNote;
 
   return (
     <button
@@ -573,9 +617,9 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
       data-rail-stop
       aria-current={current ? "true" : undefined}
       onClick={() => openAgentBeside(who.machine_id, who.session_id)}
-      title={[tipTitle, dots(four), ...placePaths({ cwd: who.cwd ?? "", ...session }), branch, failed && does].filter(Boolean).join("\n")}
+      title={[tipTitle, waitsOn && part, dots(four), ...placePaths({ cwd: who.cwd ?? "", ...session }), branch, failed && does].filter(Boolean).join("\n")}
       style={{ "--depth": depthLevel } as CSSProperties}
-      data-two-line={statusNote ? "" : undefined}
+      data-two-line={line ? "" : undefined}
       className="ut-collab-btn"
     >
       <span className="ut-node-head">
@@ -592,10 +636,10 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
         </span>
         {ended && who.released_at && <time dateTime={who.released_at} className="ck-end ut-tight-text">{clock(who.released_at)}</time>}
       </span>
-      {statusNote && (
+      {line && (
         <span data-flip-sub="" className={cx("ut-node-meta-line", failed && "items-start!")}>
           <BrandSlot session={session} agent={who.agent} />
-          <span data-agent-step className={cx("min-w-0 flex-1", failed ? "line-clamp-2 leading-4 text-red" : "ck-words ut-trunc-text")}>{statusNote}</span>
+          <span data-agent-step className={cx("min-w-0 flex-1", waitsOn ? "flex items-center gap-1.5" : failed ? "line-clamp-2 leading-4 text-red" : "ck-words ut-trunc-text")}>{line}</span>
         </span>
       )}
     </button>
@@ -604,7 +648,7 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
 
 /** Primary worker row for a single-task unified tree (Axis 1 = 36 px): the same node, its logo beside what it runs on
  *  where that is its name, else on the second line under its name. */
-export function SingleWorkerRow({ member, displayName, showName, taskTitle, current, online, now, since, hasCollabs }: {
+export function SingleWorkerRow({ member, displayName, showName, taskTitle, current, online, now, since, hasCollabs, told }: {
   member: ClassifiedMember;
   displayName: string;
   showName: boolean;
@@ -614,6 +658,8 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
   now: number;
   since?: string;
   hasCollabs: boolean;
+  /** What it waits for is said above it, by the page's band (WaitChain.tsx). */
+  told?: boolean;
 }) {
   const { row, mark, session, away, four, ownWait, sharedWait } = member;
   const { agent: who, does, failed, ended, called } = row;
@@ -625,7 +671,7 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
       : dots([
           part,
           showName && dots(four),
-          mark === "waits" ? !sharedWait && waitLine(ownWait, now)
+          mark === "waits" ? !sharedWait && !told && waitLine(ownWait, now)
             : mark === "away" ? (away ? t("sidebar.offline") : stateName("offline"))
             : mark === "done" && !who.released_at && dots([t("cockpit.turn_handed_in"), clock(since)]),
         ]);

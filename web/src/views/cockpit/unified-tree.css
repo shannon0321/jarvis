@@ -535,6 +535,54 @@
   }
 }
 
+/* ── What a task waits for, under its name (WaitChain.tsx): rows on the band's ground, a hairline between two from under
+   their names, gone beside the one that is pointed at or has the keyboard. The word of work under way goes where the band
+   is under 320 px, by its own width: the column drags down to a phone's width on a wide screen too. ─────────────── */
+.ut-waits > li {
+  position: relative;
+}
+
+.ut-waits > li + li::before {
+  content: "";
+  position: absolute;
+  inset: 0 10px auto 36px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+.ut-waits > li:has(:focus-visible)::before,
+.ut-waits > li:has(:focus-visible) + li::before {
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .ut-waits > li:has(button:hover)::before,
+  .ut-waits > li:has(button:hover) + li::before {
+    opacity: 0;
+  }
+}
+
+.ut-wait {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+.ut-wait-end {
+  max-width: 92px;
+}
+
+@container (width < 320px) {
+  .ut-wait-low {
+    display: none;
+  }
+}
+
+/* A subtask's waiting line that only names whom it waits for: nothing to press, so no ground under the pointer. */
+div.ut-node-meta:hover {
+  background: none;
+  color: var(--ink-3);
+}
+
 /* ── The way up to the task that supervises this one ─────────────────────────── */
 .ut-branch-head {
   position: relative;

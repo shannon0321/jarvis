@@ -35,8 +35,9 @@ describe("a waiting to-do", () => {
     seed({ todos: [api, pending], todosLoaded: true, sessions: { m1: sessions }, interactions: [] });
     const page = document.createElement("div");
     page.innerHTML = renderToStaticMarkup(<TaskDetails selectedId={pending.id} />);
-    expect([...page.querySelectorAll("[data-task-waits]")].map((line) => line.textContent)).toEqual([`${t("cockpit.waits_for")}${api.title}`]);
-    expect(page.querySelector(`[data-task-link="${api.id}"]`)).not.toBeNull();
+    const band = page.querySelector("[data-wait-chain]")!;
+    expect([band.textContent!.includes(t("cockpit.waiting_on")), [...band.querySelectorAll("[data-blocker-title]")].map((line) => line.textContent)]).toEqual([true, [api.title]]);
+    expect(band.querySelector(`button[data-blocker="task:${api.id}"]`)).not.toBeNull();
     expect(page.textContent!.split(api.title)).toHaveLength(2);
     expect(page.querySelector('[data-shape="arc"], [data-mark="live"]')).toBeNull();
   });

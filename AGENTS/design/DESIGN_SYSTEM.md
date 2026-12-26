@@ -929,9 +929,15 @@ tests read and a preview can serve.
   take the place of the time while a row is pointed at. At its time a reminder asks from the tray too, and keeps its line.
 - **A task never changes the address.** Opened anywhere in the app it turns the right column. A link to it, or to the old task list, is Main
   with that beside it.
-- **A task's page has one order** (`TaskBrief.tsx`), with parts or without: its mark and its name, who is on it, its parts, what it waits for,
+- **A task's page has one order** (`TaskBrief.tsx`), with parts or without: its mark and its name, what it waits for, who is on it, its parts,
   what it must meet, what it delivered, and last, folded, the record of its supervision and the details: decisions, related tasks, and the order
   as it was given. Nothing says that it is empty, and nothing is said twice. When it was created leads to where Main gave it out.
+- **A wait on another task or Agent is a row that leads there** (`lib/wait-chain.ts`: prerequisites, the task a park hands over to, the Agents the
+  task's Agents wait for). On the task's page the rows stand under its name on one flat `--rail-tint` band (`WaitChain.tsx`), no border, no
+  arrow, the worst first: mark, name, one line (who does it, its goal, or that it ended without being done) and a word only where the mark does not
+  say enough; while the band stands, no other line of the page says that wait. The word of work under way goes where the band is under 320 px,
+  by the band's own width. In the tree a waiting subtask's second line, not the end of its first, says "Waits ● name +N"; a mouse lights and opens
+  what is waited for, never whoever waits, and a finger has the whole node. A helper that waits for another Agent says the same on its own line.
 - **What is wrong is said in words at the end of the name**: that it needs the owner, in amber, or what failed, in red (a goal that failed by its parts
   says how many did), and the words lead to the question in the tray, else to the first part that failed.
   Where somebody checks the task, the question itself is the first line of its tree instead. A finished task has the

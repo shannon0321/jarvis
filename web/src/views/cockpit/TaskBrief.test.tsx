@@ -170,6 +170,22 @@ describe("a task without parts", () => {
     expect(q<HTMLTextAreaElement>("[data-task-composer] textarea")!.placeholder).toContain(t("cockpit.arrange_next"));
   });
 
+  it("says whose answer its Agent waits for under its name, once, with the way to that Agent", async () => {
+    const waiting = session("work", "idle", { wait: { kind: "agent", who: "Codex" }, work: { phase: "blocked", on: "agent", agent: { machine_id: "mac", session_id: "other" } } });
+    await open([task("t", { agents: [link("work")], view: todoView("someone_else", { wait: { kind: "agent", who: "Codex" } }) })], [waiting, session("other", "working", { title: "Build the seam" })]);
+    const blocker = () => q<HTMLButtonElement>('[data-blocker="agent:mac/other"]')!;
+    expect([blocker().querySelector("[data-blocker-title]")!.textContent, mark(blocker())]).toEqual(["Build the seam", "live"]);
+    // the worker's own line does not say it again, and nor does the end of the name
+    expect([people()[0].textContent!.includes(t("lib-state-labels.wait_agent", { who: "Codex" })), q("[data-task-end]")]).toEqual([false, null]);
+    await click(blocker());
+    expect([location.pathname, column().task]).toEqual(["/s/mac/other", null]);
+  });
+
+  it("names whom it waits for where no run says which session that is, with nothing to press", async () => {
+    await open([task("t", { view: todoView("someone_else", { wait: { kind: "agent", who: "Release bot" } }) })], []);
+    expect([q('[data-blocker="agent:Release bot"]')!.tagName, q('[data-blocker="agent:Release bot"]')!.textContent]).toEqual(["DIV", "Release bot"]);
+  });
+
   it("leads from when it was given out to the place in Main where that was said, beside an Agent and beside Main, and stays where it is", async () => {
     let asked: string | undefined;
     const Asked = () => { asked = useDispatchMessageJump()?.todoId; return null; };
@@ -379,6 +395,15 @@ describe("a goal", () => {
     expect(parts()).toEqual(["busy", "mac/early", "next"]);
   });
 
+  it("says on a helper that waits for another Agent whose answer it waits for, and keeps what it runs on in its tip", async () => {
+    const part = task("collab-part", { part_of: "p", agents: [link("work"), link("helper", { source: "spawned", via: "mac/work", title: "probe" })] });
+    const helper = session("helper", "idle", { title: "probe", cwd: "/code/probe", wait: { kind: "agent", who: "Codex" }, work: { phase: "blocked", on: "agent", agent: { machine_id: "mac", session_id: "other" } } });
+    await open([goal, part], [session("work", "working"), helper, session("other", "working", { title: "Build the seam" }), session("lead", "idle")]);
+    await click(dots("x:collab-part"));
+    const row = q<HTMLButtonElement>('[data-agent-row="mac/helper"]')!;
+    expect([row.querySelector("[data-agent-step]")!.textContent, row.title.includes("probe")]).toEqual([`${t("cockpit.wait_row")}Build the seam`, true]);
+  });
+
   it("draws a part with one Agent as one node with one light and no branch of its own, what it runs on under its name", async () => {
     await open([goal, busy], sessions);
     const node = row("busy")!.closest<HTMLElement>(".ut-node")!;
@@ -419,14 +444,47 @@ describe("a goal", () => {
     expect([parts(), q("[data-rail-more]"), [...host.querySelectorAll<HTMLElement>("[data-task-over] [data-rail-task]")].map((el) => el.dataset.railTask).sort()]).toEqual([[], null, ["busy", "past"]]);
   });
 
-  it("a part that waits for others says for which, in the list and with links on its own page", async () => {
-    const after = task("after", { part_of: "p", title: "③ Release", view: todoView("parked", { reason: "queued", next_actor: "system", waiting_on: [{ id: "busy", title: "① Build" }, { id: "far", title: "Rollout", parent: "Another goal" }] }) });
+  it("a part that waits for others says the first of them on its second line, which leads there, and all of them under its name on its page", async () => {
+    const after = task("after", { part_of: "p", title: "③ Release", agents: [link("next")], view: todoView("parked", { reason: "queued", next_actor: "system", waiting_on: [{ id: "far", title: "Rollout", parent: "Another goal" }, { id: "busy", title: "① Build" }] }) });
+    await open([goal, busy, after], [...sessions, session("next", "idle")]);
+    await click(dots("x:root:p"));
+    // nothing beside its name; under it the worse of the two, the one at work, by its whole name, and how many more
+    const line = () => row("after")!.parentElement!.querySelector<HTMLElement>("[data-wait-row]")!;
+    expect([end("after"), line().textContent, mark(line())]).toEqual(["", `${t("cockpit.wait_row")}Task busy+1`, "live"]);
+    // it leads to what is waited for, never to whoever waits
+    await click(line());
+    expect([column().task?.id, location.pathname]).toEqual(["busy", "/"]);
+    await draw("after");
+    const blockers = () => [...host.querySelectorAll<HTMLElement>("[data-blocker]")].map((el) => [el.dataset.blocker, el.querySelector("[data-blocker-title]")!.textContent]);
+    expect(blockers()).toEqual([["task:busy", "Task busy"], ["task:far", "Rollout"]]);
+    expect([q("[data-blocker='task:far']")!.textContent!.includes(t("cockpit.wait_in", { title: "Another goal" })), q("[data-task-end]")]).toEqual([true, null]);
+    // under the name, over the tree and the details
+    expect(heading().compareDocumentPosition(q("[data-wait-chain]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(q("[data-wait-chain]")!.compareDocumentPosition(q("[data-supervisor]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await click(q('[data-blocker="task:far"]'));
+    expect(column().task).toMatchObject({ id: "far", title: "Rollout" });
+  });
+
+  it("a prerequisite that ended without being done holds its part for good: it says so where the part failed, and still leads there", async () => {
+    const gone = task("gone", { part_of: "p", title: "Old relay", done_at: at, cancelled_at: at, done_by: "cancelled", view: todoView("canceled") });
+    const held = task("held", { part_of: "p", title: "Switch over", launch_state: "waiting_prerequisites", view: todoView("rest", { waiting_on: [{ id: "gone", title: "Old relay", ended: true }] }) });
+    await open([goal, gone, held, busy], sessions);
+    const line = () => row("held")!.parentElement!.querySelector<HTMLElement>("[data-wait-row]")!;
+    expect([mark(row("held")), mark(line()), line().querySelector(".ck-words")!.className.includes("line-through")]).toEqual(["failed", "failed", true]);
+    await draw("held");
+    const blocker = q<HTMLButtonElement>('[data-blocker="task:gone"]')!;
+    expect([blocker.querySelector("[data-blocker-end]")!.textContent, blocker.querySelector("[data-blocker-context]")!.textContent]).toEqual([t("lib-todos.review_cancelled"), t("cockpit.wait_ended")]);
+    await click(blocker);
+    expect(column().task).toMatchObject({ id: "gone" });
+  });
+
+  it("a touch shows the same line, which takes no press of its own there", async () => {
+    const after = task("after", { part_of: "p", launch_state: "queued", view: todoView("rest", { reason: "queued", waiting_on: [{ id: "busy", title: "Task busy" }] }) });
     await open([goal, busy, after], sessions);
     await click(dots("x:root:p"));
-    expect(end("after")).toBe(t("lib-state-labels.wait_tasks", { what: "①", count: 2 }));
-    await draw("after");
-    await click(q('[data-task-link="busy"]'));
-    expect(column().task).toMatchObject({ id: "busy" });
+    const line = row("after")!.parentElement!.querySelector<HTMLElement>("[data-wait-row]")!;
+    // the stylesheet takes it out of the finger's way (unified-tree.css), and it is no part of the row's own button
+    expect([line.closest("button") === line, line.classList.contains("ut-node-meta"), row("after")!.contains(line)]).toEqual([true, true, false]);
   });
 
   it("a wait of its own is said once, where a part has it on that part", async () => {

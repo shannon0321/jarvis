@@ -1,5 +1,5 @@
-// One task as a page of the right column: its mark and its name, who is on it, a goal's parts as the same rows as the list it was
-// opened from, what it must meet, what it hangs on and delivered, and at its foot a box that always talks to Main (TaskComposer.tsx).
+// One task as a page of the right column: its mark and its name, what it waits for, who is on it, a goal's parts as the same rows
+// as the list it was opened from, what it must meet and delivered, and at its foot a box that always talks to Main (TaskComposer.tsx).
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
@@ -13,7 +13,6 @@ import { flashLit } from "../../lib/lit";
 import { compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos";
 import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
-import { waitingOn } from "../../lib/task-dependencies";
 import { partsOf } from "../../lib/baton";
 import { goalCheck } from "../../lib/goal-check";
 import { calledIn, everyone, isChecked, sameWait, taskTeam } from "../../lib/task-tree";
@@ -22,6 +21,7 @@ import { isPersonalTodo } from "../../lib/todo-actions";
 import { useTodoLookup, useTodoMinute } from "../../lib/todo-owner-needs";
 import { todoRelations } from "../../lib/todo-relations";
 import { supervisionRole } from "../../lib/todo-supervisor";
+import { waitChainOf } from "../../lib/wait-chain";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { EmptyHead, PageHead } from "../../ui/PageHead";
@@ -40,8 +40,9 @@ import { revealNeed } from "./reveal-need";
 import { PartsStrip, partWords } from "./BatonLine";
 import { Mark } from "./Row";
 import { TaskComposer } from "./TaskComposer";
-import { closedEnd, TaskLinks } from "./TaskRow";
+import { closedEnd } from "./TaskRow";
 import { UnifiedGoalTree, UnifiedSingleTree } from "./UnifiedTree";
+import { WaitChain } from "./WaitChain";
 
 /** The task `id`, called `title` where it was opened. `agent`: whose conversation has the middle of the page. */
 export function TaskPage({ id, title, agent }: { id: string; title: string; agent?: AgentRef }) {
@@ -97,7 +98,9 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const reminds = !todo.done_at && !group && isPersonalTodo(todo);
   // a wait its subtask has stands on that subtask
   const gated = (group || place.nudge || place.tier === "waits") && place.gate && !group?.children.some((child) => sameWait(place, tasks.get(child.id)?.place));
-  const waiting = place.zone === "done" ? [] : (group ? undefined : mission?.waiting) ?? waitingOn(todo);
+  // what it waits for from upstream stands under its name (WaitChain.tsx), and no other line of the page says it again
+  const machines = useStore((s) => s.machines);
+  const chain = waitChainOf(todo, row, tasks, lookup, machines, needs, online), waits = chain.waitingOn.length;
   const team = taskTeam(todo, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup }), role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
   const log = detail.todo?.supervision_log, goal = group ? goalCheck(todo, todos) : undefined;
@@ -124,8 +127,8 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
     const part = tasks.get(id);
     return Boolean(part && (part.group ? partsOf(part, tasks, online).failed : taskLook(part, online).state === "failed"));
   };
-  // what it waits for, and until when, is said below by whoever waits
-  const end = state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
+  // what it waits for, and until when, is said below by whoever waits; under the band, that it waits goes without saying
+  const end = state === "waits" && waits ? "" : state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
   const hasLiveStrip = Boolean(useAgentLiveSummary(agent));
 
   const body = (
@@ -137,9 +140,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
       {!detail.todo ? <TodoDetailPending error={detail.error} onRetry={detail.retry} /> : (
         <PartBoundary resetKey={todo.id}>
           <TodoDetail todo={detail.todo} answered={asks} completeAbove={reminds} grouped={Boolean(group)} named={named}
-            owner={owner} lookup={lookup} open={place.zone !== "done"} todos={todos} related={related} onOpenTodo={openTask}>
-            {waiting.length > 0 && <TaskLinks waiting={waiting} />}
-          </TodoDetail>
+            owner={owner} lookup={lookup} open={place.zone !== "done"} todos={todos} related={related} onOpenTodo={openTask} />
         </PartBoundary>
       )}
     </div>
@@ -163,9 +164,10 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
         </span>}
         </div>
       </div>
+      <div data-flip="task-waiting" className="ut-u"><WaitChain chain={chain} now={now} /></div>
     </>
   );
-  const headerKey = hasLiveStrip ? "strip" : "main";
+  const headerKey = `${hasLiveStrip ? "strip" : "main"} wait:${waits}`;
 
   return <>
     <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
@@ -177,7 +179,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
         <UnifiedGoalTree todo={todo} row={row} rows={tasks} team={team} named={named} goal={goal} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} lookup={lookup} agent={agent} header={header} headerKey={headerKey} footer={body} />
       ) : (
         <UnifiedSingleTree todo={todo} task={row} team={team} named={named} checked={checked} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} online={online}
-          lookup={lookup} agent={agent} root={role?.kind === "worker" ? role.root : undefined} header={header} headerKey={headerKey} footer={body} />
+          lookup={lookup} agent={agent} root={role?.kind === "worker" ? role.root : undefined} header={header} headerKey={headerKey} footer={body} waits={chain.waitingOn} />
       )}
     </div>
     <ScrollFade surface="canvas" className="z-1" />

@@ -28,6 +28,7 @@ import { handedIn } from "../../lib/todo-supervisor";
 import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
 import { closedUndone, todoClosedAt, type SessionLookup, type Todo } from "../../lib/todos";
 import { dotsRoom, memberAgentsList, subtaskMembers, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
+import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { cx } from "../../ui/atoms";
 import { Glide } from "./Glide";
@@ -118,7 +119,7 @@ const heldIn = (ownerId: string, helpers: readonly ClassifiedMember[]) => helper
  */
 export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log, reading, place, now, lookup, agent, header, headerKey, footer }: UnifiedGoalTreeProps) {
   const lookOf = useLookOf();
-  const { online } = useMission();
+  const { online, needs } = useMission();
   const { whole } = useCockpit();
   const todos = useScopedTodos();
   const machines = useStore((s) => s.machines);
@@ -145,6 +146,10 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     }
     return map;
   }, [everyPart, todos, lookOf, lookup, machines]);
+
+  // What each open subtask waits for from upstream, which its second line says (TreeRows.tsx).
+  const waitChains = useMemo(() => new Map(everyPart.flatMap((part) => part.group || !part.todo || part.place?.zone === "done" ? []
+    : [[part.id, waitChainOf(part.todo, part, rows, lookup, machines, needs, online).waitingOn] as const])), [everyPart, rows, lookup, machines, needs, online]);
 
   // Classify every subtask AND every collaborating sub-agent into open (run | wait) vs done for unified 700 ms DrawnTick hold.
   const { openTiers, doneSet } = useMemo(() => {
@@ -352,7 +357,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     const baton = batonOf(p, lk.state, todos);
     const works = baton?.works ?? (held.has(p.id) ? ownerAgent(p.todo!) : undefined);
     const waitSub = tier === "wait"
-      ? Boolean(p.place?.nudge ? waitLine(p.wait, now, t("cockpit.nudge")) : lk.why || (works && machines.find((m) => m.id === works.machine_id)?.online === false))
+      ? Boolean(waitChains.get(p.id)?.length || (p.place?.nudge ? waitLine(p.wait, now, t("cockpit.nudge")) : lk.why || (works && machines.find((m) => m.id === works.machine_id)?.online === false)))
       : false;
     return `${p.id}${p.asking ? "!" : ""}${p.failed ? "x" : ""}${works || waitSub ? "+2" : ""}${collabSig(p)}`;
   };
@@ -403,7 +408,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           {collabs && (collabs.runningHelpers.length > 0 || open && hidden.length > 0) && <span aria-hidden className="ut-child-stem" />}
           <TreePartRow
             part={part} tier={tier} now={now} agent={agent} lookup={lookup}
-            freshDone={tier !== "done" && held.has(part.id)} hasChildBranch={Boolean(collabs)}
+            freshDone={tier !== "done" && held.has(part.id)} hasChildBranch={Boolean(collabs)} waits={waitChains.get(part.id)}
           />
           <FoldDots foldKey={fold} marks={marks} open={open} onToggle={() => setFold(fold, !open)} />
         </div>
@@ -553,6 +558,8 @@ export interface UnifiedSingleTreeProps {
   header?: ReactNode;
   headerKey?: string;
   footer?: ReactNode;
+  /** What the page's band says the task waits for, which its worker's line does not repeat. */
+  waits?: readonly WaitUpstream[];
 }
 
 /**
@@ -561,7 +568,7 @@ export interface UnifiedSingleTreeProps {
  * primary worker(s) and recursive 3-tier collaborating sub-agents (Running on top -> Waiting, then Completed, behind the
  * dots of who brought them in).
  */
-export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log, reading, place, now, online, lookup, agent, root, header, headerKey, footer }: UnifiedSingleTreeProps) {
+export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log, reading, place, now, online, lookup, agent, root, header, headerKey, footer, waits }: UnifiedSingleTreeProps) {
   const { whole } = useCockpit();
   const todos = useScopedTodos();
   const machines = useStore((s) => s.machines);
@@ -730,6 +737,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
                     now={now}
                     since={soleWorker && handedIn(todo) ? todo.supervision?.pending_since ?? todo.supervision?.progress?.at : undefined}
                     hasCollabs={attachCollabs}
+                    told={Boolean(waits?.length) && w.ownWait?.kind === "agent"}
                   />
                   {sole && <FoldDots foldKey={workerFold} marks={workerMarks} open={workerOpen} onToggle={() => setFold(workerFold, !workerOpen)} />}
                 </div>
