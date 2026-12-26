@@ -42,7 +42,7 @@ func (d *Domain) toolsSection(out *assistantwire.Wiring, s snapshot, q Query) {
 		Roles: []assistantwire.WiringRole{role}}
 }
 
-// sourceRows are every source that gives the kind a tool, is down, or is configured: Persona's own first.
+// sourceRows are every source that gives the kind a tool, is down, is configured, or is a disabled machine extension.
 func (d *Domain) sourceRows(s snapshot, kind string) []assistantwire.WiringRow {
 	c := s.kinds[kind]
 	facts := map[string]*assistantwire.WiringSourceFacts{}
@@ -90,8 +90,9 @@ func (d *Domain) sourceRows(s snapshot, kind string) []assistantwire.WiringRow {
 	for id, src := range sources {
 		f := facts[id]
 		_, configured := bricks[id]
-		if f == nil && !configured && !sourceDown(src.Health) {
-			continue // gives this kind nothing and nothing is wrong with it
+		disabledExtension := src.Disabled && src.Transport == "extension"
+		if f == nil && !configured && !disabledExtension && !sourceDown(src.Health) {
+			continue
 		}
 		if f == nil {
 			f = &assistantwire.WiringSourceFacts{ServerID: id}

@@ -1,11 +1,74 @@
 package manager
 
 import (
+	"context"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/connector"
+	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
+
+type wiringWithUnconfiguredConnector struct{ *extmgr.Manager }
+
+func (w wiringWithUnconfiguredConnector) WiringSources(ctx context.Context) ([]extwire.WiringSource, bool) {
+	sources, ready := w.Manager.WiringSources(ctx)
+	return append(sources, extwire.WiringSource{ID: "example", Kind: extwire.WiringConnector,
+		Enabled: true, State: connector.StateNotConfigured}), ready
+}
+
+func TestWiringShowsDisabledMachineExtensions(t *testing.T) {
+	ext := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := ext.Run(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { <-done })
+	<-ext.Started()
+	svc := assistant.New(assistant.Options{Hub: &readinessHub{}, Wiring: wiringWithUnconfiguredConnector{ext}})
+	svc.SetExtensions(ext)
+	read := func(filter string) []assistantwire.WiringRow {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/wiring?section=tools&kind=main"+filter, nil)
+		res := httptest.NewRecorder()
+		svc.ServeHTTP(res, req)
+		var out assistantwire.Wiring
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &out) != nil {
+			t.Fatalf("wiring %s: %d %s", filter, res.Code, res.Body)
+		}
+		return out.Tools.Roles[0].ServerSummaries
+	}
+	active, inactive := read(""), read("&status=inactive")
+	for _, id := range []string{"cua", "ego"} {
+		matches := func(row assistantwire.WiringRow) bool { return row.ServerID == id }
+		i := slices.IndexFunc(inactive, matches)
+		if i < 0 || slices.ContainsFunc(active, matches) {
+			t.Errorf("%s must appear only in the inactive list", id)
+			continue
+		}
+		row := inactive[i]
+		if row.Enabled || row.Partition != assistantwire.WiringInactive || row.State != "disabled" || row.Health != "disabled" || row.Coverage != "observed" {
+			t.Errorf("unexpected inactive row: %+v, facts: %+v", row, row.WiringSourceFacts)
+		}
+	}
+	for _, rows := range [][]assistantwire.WiringRow{active, inactive} {
+		if slices.ContainsFunc(rows, func(row assistantwire.WiringRow) bool { return row.ServerID == "example" }) {
+			t.Error("an unconfigured connector was listed")
+		}
+	}
+}
 
 // devices.New and extmgr.New run before svc, ext, and bh are assigned in run();
 // passing a method value such as svc.blockingInteraction evaluates the nil receiver

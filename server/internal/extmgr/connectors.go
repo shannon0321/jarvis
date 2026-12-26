@@ -459,14 +459,13 @@ func (h *Manager) WiringSources(ctx context.Context) ([]WiringSource, bool) {
 		{cuaExtensionID, WiringComputer, "Cua", []string{"computer_state", "computer_run"}},
 		{egoExtensionID, WiringBrowser, "ego", []string{"browser_run", "browser_look"}},
 	} {
-		if s := h.machineExtension(p.id); s.On {
-			name := p.name
-			if x := h.extensionRecord(p.id); x != nil && x.Manifest != nil && x.Manifest.Name != "" {
-				name = x.Manifest.Name
-			}
-			out = append(out, WiringSource{ID: p.id, Name: name, Kind: p.kind, Extension: p.id, Enabled: true,
-				Tools: p.tools, Machines: slices.Clone(s.Machines)})
+		s := h.machineExtension(p.id)
+		name := p.name
+		if x := h.extensionRecord(p.id); x != nil && x.Manifest != nil && x.Manifest.Name != "" {
+			name = x.Manifest.Name
 		}
+		out = append(out, WiringSource{ID: p.id, Name: name, Kind: p.kind, Extension: p.id, Enabled: s.On,
+			Tools: p.tools, Machines: slices.Clone(s.Machines)})
 	}
 	return append(out, native...), true
 }

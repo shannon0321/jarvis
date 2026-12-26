@@ -175,6 +175,28 @@ func TestConnectorsListTheSameCapabilities(t *testing.T) {
 	}
 }
 
+func TestConnectorsListDisabledComputerAndBrowser(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	sources, ready := h.WiringSources(t.Context())
+	if !ready {
+		t.Fatal("wiring sources are not ready")
+	}
+	for _, want := range []WiringSource{
+		{ID: cuaExtensionID, Kind: WiringComputer, Tools: []string{"computer_state", "computer_run"}},
+		{ID: egoExtensionID, Kind: WiringBrowser, Tools: []string{"browser_run", "browser_look"}},
+	} {
+		i := slices.IndexFunc(sources, func(s WiringSource) bool { return s.ID == want.ID })
+		if i < 0 {
+			t.Errorf("disabled source %q is missing", want.ID)
+			continue
+		}
+		got := sources[i]
+		if got.Kind != want.Kind || got.Extension != want.ID || got.Enabled || len(got.Machines) != 0 || !slices.Equal(got.Tools, want.Tools) {
+			t.Errorf("unexpected disabled source: %+v", got)
+		}
+	}
+}
+
 func TestGhTokenFromAMachine(t *testing.T) {
 	h := newTestManager(t)
 	m := newMachine(h, MachineConfig{ID: "mac", Name: "Mac", Kind: "local"})

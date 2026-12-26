@@ -443,6 +443,10 @@ func wiringSource(src extwire.WiringSource, machine func(string) (fleetMachine, 
 		return out
 	case extwire.WiringComputer, extwire.WiringBrowser:
 		out.Transport, out.RunOn, out.Health, out.Coverage = "extension", "computers", "unobserved", "unobserved"
+		if !src.Enabled {
+			out.Health, out.Coverage = "disabled", "observed"
+			return out
+		}
 		for _, id := range src.Machines {
 			if _, ok := machine(id); ok {
 				out.Health, out.Coverage = "ready", "observed"
