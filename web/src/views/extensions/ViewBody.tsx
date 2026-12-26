@@ -5,117 +5,31 @@
 // section's "Load more". An unknown item is left out. Shared by an extension's pages (settings/ExtensionView.tsx, which loads them and carries out what a
 // press answers) and the assistant's cards (AssistantCard.tsx, which says which actions may be pressed now, which
 // one was answered, and when the fields are locked). A tone becomes a role color.
-import { Suspense, useEffect, useRef, type ReactNode } from "react";
-import { useNativeState, type NativeLocal } from "./native-state";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "../../ui/remark-gfm-parse";
-import remarkHtmlBreaks from "../../ui/remark-html-breaks";
-import { lazyPage } from "../../lib/lazy-page";
-import { openLink } from "../../lib/links";
-import { useLinkManager } from "../../lib/manager-choice";
-import { initials, percent, toneOf, type RowIcon } from "../../lib/extension-ui-appearance";
-import { numberProblem } from "../../lib/extension-ui-forms";
-import type { UIAction, UIItem, UIMore, UISection, UITone, UIView } from "../../lib/extension-ui-model";
-import { blocks, tableRows } from "../../lib/extension-ui-presentation";
-import { isHttps } from "../../lib/extension-ui-read";
-import { presenceStyle, usePresence, type Present } from "../../ui/motion";
-import { Rolling } from "../../ui/Rolling";
-import { scrollBehavior } from "../../ui/stream/motion";
+import { Suspense } from "react";
 import { t } from "../../i18n";
-import { Button, cx, EASE, Loading, Spinner } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
+import type { UIAction, UIItem, UIMore, UISection, UIView } from "../../lib/extension-ui-model";
+import { blocks } from "../../lib/extension-ui-presentation";
+import { lazyPage } from "../../lib/lazy-page";
+import { cx, EASE, Loading, Spinner } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
-import { Switch } from "../settings/SettingsParts";
-import { ChartFrame, LABEL_H, plotHeight } from "./ChartFrame";
-import { ExtensionChart } from "./view-sections-lazy";
-import { NEW_ICON_GLYPH } from "./icon-map";
-import { SegmentedTrack } from "../../ui/Segmented";
-import { colorOf, hue, hueTint } from "../../lib/extension-ui-v6";
-import { Badge, Carousel, DateInput, glyphOf, Grid, ImageItem, MultiChoice, MultilineInput, SliderLine, Sparkline, TrailingControl, useImage, useRowMenu, type V6Handlers } from "./ViewBody6";
+import { presenceStyle, usePresence, type Present } from "../../ui/motion";
+import { useNativeState } from "./native-state";
+import { Empty, Field, ItemButton, LinkItem, MoreLine, Row, Segmented } from "./renderers/ActionItems";
+import { CodeDiffItem } from "./renderers/CodeDiffItem";
+import { Metrics, ProgressItem, StatGrid, Table, TextItem, ViewMarkdown } from "./renderers/MetricStatGrid";
+import type { SectionProps, ViewHandlers } from "./renderers/shared";
+import { ROW_ICON } from "./renderers/shared";
+import { Carousel, Grid, ImageItem } from "./ViewBody6";
 
-// UI version 4's code hosting items (CodeViews.tsx, DiffReview.tsx) are their own chunks too: only an extension's code
-// review or file browser draws them, never the assistant's cards (AssistantCard.tsx), which bring this file into the
-// app's first chunk (#1794). They load with the first such item, not at idle (lib/lazy-page.ts), and each is drawn under
-// CodeItem's Suspense, so the page-level one never shows.
-const codeViews = () => import("./CodeViews");
-const Header = lazyPage(() => codeViews().then((m) => m.Header));
-const Breadcrumb = lazyPage(() => codeViews().then((m) => m.Breadcrumb));
-const FileTree = lazyPage(() => codeViews().then((m) => m.FileTree));
-const CodeView = lazyPage(() => codeViews().then((m) => m.CodeView));
-const CommentThread = lazyPage(() => codeViews().then((m) => m.CommentThread));
-const Composer = lazyPage(() => codeViews().then((m) => m.Composer));
-const DiffView = lazyPage(() => import("./DiffReview").then((m) => m.DiffView));
+export { ROW_ICON, type SectionHeadAt, type ViewHandlers } from "./renderers/shared";
+export { ViewMarkdown } from "./renderers/MetricStatGrid";
+export { INERT } from "./view-sections-lazy";
 
 // UI version 8's columns layout and a section's icon and link (ViewBody8.tsx) are a chunk of their own too: only an
 // extension's dashboard page draws them. They load with the first view that has them, not at idle, and that view shows
 // Loading meanwhile; ViewBody8 then draws it through ViewSections again, with its own head for the sections.
 const Sections8 = lazyPage<ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean }>(() => import("./ViewBody8").then((m) => m.Sections8));
-
-// UI version 10's graph canvas (ViewBody10.tsx) is a chunk of its own as well: only an extension's page or card with a
-// graph draws it, so it stays out of the first screen and the idle preload. It loads with the first view that has one;
-// meanwhile the space keeps its height and shows nothing (the graph is a canvas of its own, not a row). A compact
-// card's fallback mirrors the drawn card's own wrapper (px-4 py-3 around the 200 px preview), so the card does not
-// jump when the chunk arrives. The canvas reads whose view it is from lib/extension-owner.tsx's context.
-const GraphCanvas = lazyPage<
-  {
-    item: UIItem;
-    compact?: boolean;
-    busy: string;
-    onPress: (a: UIAction, destructive?: boolean) => void;
-    canPress?: (a: UIAction) => boolean;
-  }
->(() => import("./ViewBody10").then((m) => m.GraphCanvas));
-
-function CodeItem({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<Loading />}>{children}</Suspense>;
-}
-
-const TEXT: Record<UITone, string> = { neutral: "text-ink", positive: "text-green", caution: "text-orange", danger: "text-red" };
-const BAR: Record<UITone, string> = { neutral: "bg-accent", positive: "bg-green", caution: "bg-orange", danger: "bg-red" };
-
-const inputClass =
-  "h-8 w-full rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
-
-/** What every item of a view is drawn with: the fields' values, what is busy, and what a press does. */
-export interface ViewHandlers extends V6Handlers {
-  values: Record<string, string>;
-  setValue: (name: string, v: string) => void;
-  /** The id of the action under way ("" none). */
-  busy: string;
-  onPress: (a: UIAction, destructive?: boolean) => void;
-  onChoose: (item: UIItem, value: string) => void;
-  /** A section's "Load more" (by scrolling to it or pressing it). */
-  onMore?: (more: UIMore) => void;
-  /** Opt-in observation deduplication across native stream remounts; explicit presses still use onMore. */
-  onObserveMore?: (more: UIMore) => boolean;
-  /** Whether an action may be pressed now (all of them when absent). */
-  canPress?: (a: UIAction) => boolean;
-  /** The id of the action answered: marked, the others stay as they are. */
-  chosen?: string;
-  /** The fields cannot be changed (an answered card: what was sent shows). */
-  locked?: boolean;
-  /** UI version 4: an action sent with values of the component's own (a file's path, a line, a comment typed); resolves
-   *  to whether it was done when the page can tell (CodeViews.tsx, CodeHandlers.act). */
-  onAct?: (a: UIAction, values?: Record<string, string>) => void | Promise<boolean>;
-  onNativeAct?: (a: UIAction, values?: Record<string, string>) => Promise<boolean>;
-  /** Opt-in native stream binding: callbacks and controlled drafts belong to the stable node, not an action ID. */
-  nodeHandlers?: (key: string) => ViewHandlers;
-  draft?: { value: string; setValue: (value: string) => void };
-  nativeAvailable?: () => boolean;
-  nativeFetch?: (a: UIAction, values?: Record<string, string>) => Promise<import("../../lib/extension-ui").UIActionResult | null>;
-  local?: NativeLocal;
-  /** Native-only vocabulary supplement; undefined delegates to the unchanged legacy drawing. */
-  renderItem?: (item: UIItem, handlers: ViewHandlers) => ReactNode | undefined;
-  /** An assistant card's html component (#4215): drawn only by a caller that runs it; extensions never pass this. */
-  renderHtml?: (item: UIItem) => ReactNode;
-  /** UI version 8 (ViewBody8.tsx): a section's title with its icon and link, or undefined for the plain one. */
-  head?: (at: SectionHeadAt, handlers: ViewHandlers) => ReactNode;
-}
-
-/** Where a section's title is drawn: the section, the kind of place it is in, and whether it heads several cards. */
-export type SectionHeadAt = { section: UISection; card?: boolean; compact?: boolean; embedded?: boolean; bare?: boolean; runs: number };
-
-export { INERT } from "./view-sections-lazy";
 
 /** A view's sections. `embedded`: inside another page (lighter); `compact`: a card tile (no chrome); `dense`: a chat stream card. */
 export function ViewSections({ view, embedded, compact, dense, ...handlers }: ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean; dense?: boolean }) {
@@ -129,12 +43,6 @@ export function ViewSections({ view, embedded, compact, dense, ...handlers }: Vi
       ))}
     </>
   );
-}
-
-/** Scrolls the page to a file's diff (a file tree without an action, on a page of diffs). */
-function revealDiff(path: string) {
-  const el = [...document.querySelectorAll<HTMLElement>("[data-diff-path]")].find((e) => e.dataset.diffPath === path);
-  el?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 /** The side pane's title on a narrow screen: its first section's, with how many files its tree has. */
@@ -182,19 +90,6 @@ function SplitSections({ view, ...handlers }: ViewHandlers & { view: UIView }) {
       </div>
     </div>
   );
-}
-
-interface SectionProps extends ViewHandlers {
-  section: UISection;
-  embedded?: boolean;
-  compact?: boolean;
-  dense?: boolean;
-  /** In a split view's side pane: no card of its own (the pane is one). */
-  bare?: boolean;
-  /** UI version 8: in a card of a columns view (ViewBody8.tsx draws the card and the title): no card of its own. */
-  card?: boolean;
-  /** A file was picked in the side pane. */
-  onPicked?: () => void;
 }
 
 /** The components drawn as cards of their own, one under another, not inside the section's card. */
@@ -271,97 +166,10 @@ function Run({ items, embedded, compact, dense, bare, onPicked, more, cols, ...r
   });
   const drawn = usePresence(list).map(({ entry, phase }) => entry.draw(presenceStyle(phase)));
   return (
-      <div className={cx("overflow-hidden", compact || bare ? "" : embedded ? "rounded-control bg-inset shadow-hairline" : "rounded-card bg-surface shadow-card", !!cols && "@container")}>
-        {cols ? <div className={COLS[cols]}>{drawn}</div> : drawn}
-        {more && <MoreLine more={more} busy={rest.busy} onMore={rest.onMore!} onObserveMore={rest.onObserveMore} preserveObserver={!!rest.nodeHandlers} divided={bs.length > 0} />}
-      </div>
-  );
-}
-
-/**
- * "Load more" at a section's end: asked for once when it scrolls into view (the extension answers with the longer view), or
- * when pressed. The line is a new one each time the view changes, so the next page is asked for when it shows again.
- */
-function MoreLine({ more, busy, onMore, onObserveMore, divided, preserveObserver = false }: { more: UIMore; busy: string; onMore: (m: UIMore) => void; onObserveMore?: (m: UIMore) => boolean; divided: boolean; preserveObserver?: boolean }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const asked = useRef(false);
-  const latestOnMore = useRef<(m: UIMore) => boolean | void>(onObserveMore ?? onMore);
-  latestOnMore.current = onObserveMore ?? onMore;
-  const observerCallback = preserveObserver ? undefined : onMore;
-  const pending = busy === more.action.id;
-  useEffect(() => {
-    asked.current = false; // a new view: its "Load more" may ask once
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver((entries) => {
-      if (preserveObserver && busy) return;
-      if (entries.some((e) => e.isIntersecting) && !asked.current) {
-        const accepted = latestOnMore.current(more);
-        asked.current = !preserveObserver || accepted !== false;
-      }
-    }, { rootMargin: "120px" });
-    io.observe(el);
-    return () => io.disconnect();
-    // Stream handlers are version-bound; rebinding alone must not replay an unchanged callback.
-  }, [more, observerCallback, preserveObserver ? !!busy : undefined]);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      disabled={!!busy}
-      onClick={() => onMore(more)}
-      className={cx("flex w-full items-center justify-center gap-2 px-4 py-2.5 text-[12.5px] whitespace-nowrap text-accent-ink transition-colors enabled:hover:bg-hover disabled:text-ink-3", divided && "border-t border-line")}
-    >
-      {pending && <Spinner />}
-      <span className="truncate">{pending ? t("extensions-viewbody.loading") : more.title || t("extensions-viewbody.load_more")}</span>
-    </button>
-  );
-}
-
-function Metrics({ items, dense, style, className }: { items: UIItem[]; dense?: boolean; style?: React.CSSProperties; className?: string }) {
-  return (
-    <div className={cx("grid gap-x-4", dense ? "gap-y-2 px-3 py-2" : "gap-y-3 px-4 py-3", items.length === 1 ? "grid-cols-1" : items.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3", className)} style={style}>
-      {items.map((it, i) => (
-        <div key={i} className="min-w-0">
-          <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink-3">
-            {/* UI version 6: the metric's icon, in its color */}
-            {glyphOf(it.icon, ROW_ICON) && <Icon name={glyphOf(it.icon, ROW_ICON)!} size={13} className="shrink-0" style={it.icon_color ? { color: hue(it.icon_color) } : undefined} />}
-            <span className="min-w-0 truncate">{it.label}</span>
-          </div>
-          <div className="mt-0.5 flex min-w-0 items-end gap-2">
-            <span className={cx("min-w-0 truncate leading-tight font-semibold tabular-nums", dense ? "text-card-title" : "text-[20px]", TEXT[toneOf(it.tone)])}>{it.value && <Rolling value={it.value} />}</span>
-            {it.spark && <Sparkline spark={it.spark} width={64} height={22} className="mb-0.5" />}
-          </div>
-          {it.detail && <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{it.detail}</div>}
-        </div>
-      ))}
+    <div className={cx("overflow-hidden", compact || bare ? "" : embedded ? "rounded-control bg-inset shadow-hairline" : "rounded-card bg-surface shadow-card", !!cols && "@container")}>
+      {cols ? <div className={COLS[cols]}>{drawn}</div> : drawn}
+      {more && <MoreLine more={more} busy={rest.busy} onMore={rest.onMore!} onObserveMore={rest.onObserveMore} preserveObserver={!!rest.nodeHandlers} divided={bs.length > 0} />}
     </div>
-  );
-}
-
-function ItemButton(props: { item: UIItem; dense?: boolean; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string; nodeHandlers?: ViewHandlers["nodeHandlers"] }) {
-  const scoped = props.item.key ? props.nodeHandlers?.(props.item.key) : undefined;
-  return <NativeItemButton {...props} {...scoped} />;
-}
-
-function NativeItemButton({ item, dense, busy, onPress, canPress, chosen }: { item: UIItem; dense?: boolean; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string }) {
-  if (!item.action) return null;
-  const destructive = item.role === "destructive";
-  const picked = !!chosen && chosen === item.action.id;
-  return (
-    <Button
-      size={dense ? "sm" : undefined}
-      tone={item.action.submit ? "primary" : "secondary"}
-      busy={busy === item.action.id}
-      icon={picked ? "check" : undefined}
-      disabled={(!!busy && busy !== item.action.id) || (canPress ? !canPress(item.action) : false)}
-      onClick={() => onPress(item.action!, destructive)}
-      title={item.title}
-      className={cx("max-w-full min-w-0", destructive && "text-red")}
-    >
-      {/* one line: a title too long for the card is cut short, never wider than it */}
-      <span className="truncate">{item.title}</span>
-    </Button>
   );
 }
 
@@ -376,36 +184,21 @@ function Item(props: Omit<SectionProps, "section" | "embedded" | "onMore" | "bar
 function NativeItem({ item: it, compact, dense, values, setValue, busy, onPress, onChoose, canPress, chosen, locked, onAct, onPicked, draft, local, nativeFetch, nativeAvailable, renderHtml, ...v6 }: Omit<SectionProps, "section" | "embedded" | "onMore" | "bare"> & { item: UIItem }) {
   const padX = dense ? "px-3" : "px-4";
   const padY = dense ? "py-2" : "py-2.5";
-  const manager = useLinkManager();
   const pressable = (a: UIAction) => (canPress ? canPress(a) : true);
   const tiles = { glyphs: ROW_ICON, busy, onPress, canPress, ...v6 };
-  const code = { act: onAct ?? ((a: UIAction) => onPress(a)), busy: locked ? busy || "stream-locked" : busy, reveal: revealDiff, local, fetch: nativeFetch, canFetch: nativeAvailable };
   switch (it.type) {
     case "html":
       return renderHtml ? renderHtml(it) : null;
     case "header":
-      return <CodeItem><Header item={it} native={!!local} /></CodeItem>;
     case "breadcrumb":
-      return <CodeItem><Breadcrumb item={it} {...code} /></CodeItem>;
     case "file_tree":
-      return <CodeItem><FileTree item={it} onPicked={onPicked} {...code} /></CodeItem>;
     case "code":
-      return <CodeItem><CodeView item={it} {...code} /></CodeItem>;
     case "diff":
-      return <CodeItem key={local?.identity}><DiffView item={it} {...code} /></CodeItem>;
     case "comment_thread":
-      return <CodeItem><CommentThread item={it} {...code} /></CodeItem>;
     case "composer":
-      return locked && !local ? null : <CodeItem><Composer item={it} draft={draft} {...code} /></CodeItem>;
     case "chart":
-      return (
-        // the chart's own frame (header, detail) around an empty plot of its height while its chunk loads, so the
-        // page-level Suspense never shows and nothing jumps
-        <Suspense fallback={<ChartFrame item={it} compact={compact}><div aria-hidden data-chart-placeholder style={{ height: plotHeight(compact) + LABEL_H }} /></ChartFrame>}>
-          <ExtensionChart item={it} compact={compact} />
-        </Suspense>
-      );
-    // UI version 6
+    case "graph":
+      return <CodeDiffItem item={it} compact={compact} busy={busy} onPress={onPress} canPress={canPress} locked={locked} onAct={onAct} onPicked={onPicked} draft={draft} local={local} nativeFetch={nativeFetch} nativeAvailable={nativeAvailable} />;
     case "image":
       return <ImageItem item={it} compact={compact} onImageFailed={v6.onImageFailed} />;
     case "grid":
@@ -425,58 +218,16 @@ function NativeItem({ item: it, compact, dense, values, setValue, busy, onPress,
           <span className="truncate">{it.title || t("extensions-viewbody.loading")}</span>
         </div>
       );
-    // UI version 10: a graph is a canvas of its own (ViewBody10.tsx), drawn from its own chunk; the space keeps its
-    // height meanwhile, so the page does not jump when it comes in. The canvas itself reads whose view it is (the
-    // extension, else the page's own path) from lib/extension-owner.tsx's context, so two owners' graphs never share
-    // what a key keeps.
-    case "graph":
-      return (
-        <div className={compact ? "" : "graph-shell"}>
-          <Suspense fallback={<div className={compact ? "px-4 py-3" : "graph-canvas w-full"} aria-hidden>{compact && <div className="graph-preview" />}</div>}>
-            <GraphCanvas item={it} compact={compact} busy={busy} onPress={onPress} canPress={canPress} />
-          </Suspense>
-        </div>
-      );
     case "stat_grid":
       return <StatGrid item={it} compact={compact} />;
     case "segmented":
       return <Segmented item={it} value={values[it.name ?? ""] ?? it.value ?? ""} busy={!!busy || locked || (it.action ? !pressable(it.action) : false)} pending={busy === it.action?.id} onChoose={(v) => onChoose(it, v)} />;
-    case "text": {
-      const style = it.style ?? "body";
-      if (style === "code")
-        return (
-          <div className={cx(padX, padY)}>
-            <pre className="overflow-x-auto rounded-[8px] bg-inset px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all text-ink-2 shadow-hairline select-text">{it.text}</pre>
-          </div>
-        );
-      // UI version 6: a section's big title and a small heading (headings, so a screen reader can move by them)
-      if (style === "title" || style === "headline") {
-        const H = style === "title" ? "h3" : "h4";
-        return <H className={cx(padX, "break-words text-ink select-text", dense ? "pt-2 pb-0.5 text-meta font-medium" : style === "title" ? "pt-3 pb-1 text-[17px] leading-snug font-semibold" : "pt-2.5 pb-0.5 text-[14px] leading-snug font-semibold")}>{it.text}</H>;
-      }
-      return (
-        <p className={cx(padX, padY, "leading-relaxed whitespace-pre-wrap break-words select-text", style === "secondary" ? "text-[12.5px] text-ink-2" : style === "caption" ? "text-[11.5px] text-ink-3" : "text-[13px] text-ink")}>
-          {it.text}
-        </p>
-      );
-    }
+    case "text":
+      return <TextItem item={it} padX={padX} padY={padY} dense={dense} />;
     case "metric":
       return <Metrics items={[it]} dense={dense} />;
-    case "progress": {
-      const pct = percent(it.ratio);
-      const tone = toneOf(it.tone);
-      return (
-        <div className={cx(padX, padY)}>
-          <div className="flex items-baseline gap-3">
-            <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{it.label}</span>
-            {it.detail && <span className={cx("shrink-0 truncate text-[12px] tabular-nums", tone === "neutral" ? "text-ink-3" : TEXT[tone])}>{it.detail}</span>}
-          </div>
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-hover-2" role="progressbar" aria-label={it.label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className={cx("h-full rounded-full transition-[width] duration-300", BAR[tone])} style={{ width: `${pct}%`, transitionTimingFunction: EASE }} />
-          </div>
-        </div>
-      );
-    }
+    case "progress":
+      return <ProgressItem item={it} padX={padX} padY={padY} />;
     case "row":
       return <Row item={it} dense={dense} busy={busy} onPress={onPress} pressable={pressable} chosen={chosen} h={v6} />;
     case "button":
@@ -485,27 +236,8 @@ function NativeItem({ item: it, compact, dense, values, setValue, busy, onPress,
           <ItemButton item={it} dense={dense} busy={busy} onPress={onPress} canPress={canPress} chosen={chosen} />
         </div>
       );
-    case "link": {
-      if (!isHttps(it.url)) return null;
-      const host = new URL(it.url!).host;
-      return (
-        <a
-          href={it.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          onClick={(e) => {
-            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
-            e.preventDefault();
-            openLink(it.url!, it.title, manager);
-          }}
-          className={cx("flex items-center gap-3 whitespace-nowrap transition-colors hover:bg-hover", padX, padY)}
-        >
-          <span className="min-w-0 flex-1 truncate text-[13px] text-accent-ink">{it.title || host}</span>
-          <span className="min-w-0 shrink truncate text-[12px] text-ink-3">{host}</span>
-          <Icon name="external" size={12} className="shrink-0 text-ink-3" />
-        </a>
-      );
-    }
+    case "link":
+      return <LinkItem item={it} padX={padX} padY={padY} />;
     case "field":
       return <><Field item={it} dense={dense} value={values[it.name ?? ""] ?? ""} locked={locked || !!local && it.kind === "secret"} onChange={(v) => it.name && setValue(it.name, v)} />{local && it.detail !== undefined && <p className={cx(padX, "pb-2 text-xs text-ink-3")}>{it.detail}</p>}</>;
     case "divider":
@@ -513,377 +245,4 @@ function NativeItem({ item: it, compact, dense, values, setValue, busy, onPress,
     default:
       return null;
   }
-}
-
-// stat_grid: 2 a row when narrow, 3 when there is room, all in one row when wide (a container query: a card is narrow
-// on a wide page)
-const STAT_COLS: Record<number, string> = {
-  1: "grid-cols-1",
-  2: "grid-cols-2",
-  3: "grid-cols-2 @xs:grid-cols-3",
-  4: "grid-cols-2 @lg:grid-cols-4",
-  5: "grid-cols-2 @xs:grid-cols-3 @2xl:grid-cols-5",
-  6: "grid-cols-2 @xs:grid-cols-3 @2xl:grid-cols-6",
-};
-
-function StatGrid({ item, compact }: { item: UIItem; compact?: boolean }) {
-  const stats = (item.stats ?? []).slice(0, 6);
-  return (
-    <div className="@container">
-      <div className={cx("grid gap-x-4 gap-y-3 px-4", compact ? "py-2" : "py-3", STAT_COLS[stats.length] ?? STAT_COLS[6])}>
-        {stats.map((st, i) => {
-          const tone = toneOf(st.tone);
-          return (
-            <div key={i} className="min-w-0">
-              <div className="truncate text-[11.5px] text-ink-3">{st.label}</div>
-              <div className={cx("mt-0.5 truncate leading-tight font-semibold text-ink", compact ? "text-[18px]" : "text-[20px]")} title={st.value}>
-                <Rolling value={st.value} />
-              </div>
-              {/* UI version 6: the stat's trend, under its number (beside it, a narrow column would cut the number short) */}
-              {st.spark && <Sparkline spark={st.spark} width={64} height={18} className="mt-1" />}
-              {st.detail && <div className={cx("mt-0.5 truncate text-[11.5px] tabular-nums", tone === "neutral" ? "text-ink-3" : TEXT[tone])}>{st.detail}</div>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-/** segmented: one of a few, acting as soon as it is chosen (the choice shows at once, the view follows). */
-function Segmented({ item, value, busy, pending, onChoose }: { item: UIItem; value: string; busy: boolean; pending: boolean; onChoose: (v: string) => void }) {
-  const choices = item.choices ?? [];
-  return (
-    <div className="flex items-center gap-2 px-4 py-2.5">
-      <SegmentedTrack role="radiogroup" label={item.label || item.name || ""} className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-control p-0.5 focus-ring-inset" thumbClassName="rounded-chip">
-        {choices.map((c) => {
-          const on = c.value === value;
-          return (
-            <button
-              key={c.value}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              data-selected={on}
-              disabled={busy && !on}
-              onClick={() => !on && onChoose(c.value)}
-              className={cx(
-                "relative z-[1] flex h-7 shrink-0 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150 disabled:opacity-60",
-                on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
-              )}
-            >
-              {c.title || c.value}
-            </button>
-          );
-        })}
-      </SegmentedTrack>
-      {pending && <Spinner />}
-    </div>
-  );
-}
-
-function Field({ item: it, dense, value, locked, onChange }: { item: UIItem; dense?: boolean; value: string; locked?: boolean; onChange: (v: string) => void }) {
-  const id = `extension-ui-${it.name}`;
-  const pad = dense ? "px-3 py-2" : "px-4 py-2.5";
-  if (it.kind === "toggle")
-    return (
-      <div className={pad}>
-        <div className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{it.label}</span>
-          <Switch on={value === "true"} disabled={locked} onChange={(on) => onChange(on ? "true" : "false")} label={it.label || it.name || ""} />
-        </div>
-        {it.detail && <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">{it.detail}</p>}
-      </div>
-    );
-  const problem = it.kind === "number" ? numberProblem(value) : "";
-  let control: React.ReactNode;
-  // UI version 6
-  if (it.kind === "date" || it.kind === "time" || it.kind === "datetime") control = <DateInput id={id} item={it} value={value} locked={locked} onChange={onChange} />;
-  else if (it.kind === "multiline") control = <MultilineInput id={id} item={it} value={value} locked={locked} onChange={onChange} />;
-  else if (it.kind === "multichoice") control = <MultiChoice id={id} item={it} value={value} locked={locked} onChange={onChange} />;
-  else if (it.kind === "choice") {
-    const choices = it.choices ?? [];
-    control =
-      choices.length <= 4 ? (
-        <div id={id} role="radiogroup" aria-label={it.label} className="flex flex-wrap gap-1.5">
-          {choices.map((c) => {
-            const on = value === c.value;
-            return (
-              <button
-                key={c.value}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                disabled={locked}
-                onClick={() => onChange(c.value)}
-                className={cx(
-                  "flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[12px] transition-[background-color,box-shadow,color] duration-150 disabled:opacity-60",
-                  on ? "bg-accent-tint font-medium text-accent-ink shadow-[inset_0_0_0_1px_var(--accent)]" : "text-ink-2 shadow-hairline hover:bg-hover",
-                )}
-              >
-                {on && <Icon name="check" size={12} />}
-                {c.title || c.value}
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <select id={id} value={value} disabled={locked} onChange={(e) => onChange(e.target.value)} className={cx(inputClass, "max-w-[320px]")}>
-          {choices.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.title || c.value}
-            </option>
-          ))}
-        </select>
-      );
-  } else {
-    control = (
-      <input
-        id={id}
-        type={it.kind === "secret" ? "password" : "text"}
-        inputMode={it.kind === "number" ? "decimal" : undefined}
-        value={value}
-        disabled={locked}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={it.placeholder}
-        spellCheck={false}
-        autoComplete={it.kind === "secret" ? "new-password" : "off"}
-        autoCapitalize="off"
-        className={cx(inputClass, it.kind === "number" && "max-w-[200px] font-mono", it.kind === "secret" && "font-mono", problem && "shadow-[inset_0_0_0_1px_var(--red)]")}
-      />
-    );
-  }
-  return (
-    <div className={pad}>
-      <label htmlFor={id} className="mb-1 block text-label font-medium text-ink-2">
-        {it.label}
-      </label>
-      {control}
-      {it.detail && <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">{it.detail}</p>}
-      {problem && (
-        <p role="alert" className="mt-1 text-[11.5px] text-red">
-          {problem}
-        </p>
-      )}
-    </div>
-  );
-}
-
-
-// ── UI version 3 ─────────────────────────────────────────
-
-/** A row's icon from the fixed vocabulary, as one of the web's icons. */
-export const ROW_ICON: Record<RowIcon, IconName> = {
-  extension: "extension", plugin: "extension", chart: "chart", gauge: "gauge", list: "list", bell: "bell", doc: "read", calendar: "calendar",
-  money: "money", person: "person", chat: "chat", mail: "mail", link: "link", folder: "folder", star: "star", check: "check",
-  warning: "warning", clock: "clock", tag: "tag", search: "search", settings: "gear", branch: "branch", commit: "commit", code: "code",
-  pull_request: "pullRequest", merge: "merge", file: "read",
-  ...NEW_ICON_GLYPH,
-};
-
-/** What leads a row: its icon (UI version 6: in its color), a picture (its initials until it loads, or when it does not), or a thumbnail. */
-function RowLead({ item, dense, onImageFailed }: { item: UIItem; dense?: boolean; onImageFailed?: () => void }) {
-  // UI version 6: an https url, or the hub's path for the extension's own picture (ref)
-  const thumb = useImage(item.thumbnail, onImageFailed);
-  const avatar = useImage(item.avatar, onImageFailed);
-  if (item.thumbnail) {
-    const wide = item.thumbnail.aspect === "wide";
-    return (
-      <span className={cx("flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-inset shadow-hairline", wide ? "h-9 w-16" : "size-10")}>
-        {thumb.url ? <img src={thumb.url} alt="" referrerPolicy="no-referrer" loading="lazy" onError={thumb.onError} className="size-full object-cover" /> : <Icon name="image" size={14} className="text-ink-3" />}
-      </span>
-    );
-  }
-  if (item.avatar) {
-    return (
-      <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-tint text-[12px] font-medium text-accent-ink">
-        {avatar.url ? <img src={avatar.url} alt="" referrerPolicy="no-referrer" loading="lazy" onError={avatar.onError} className="size-full object-cover" /> : initials(item.avatar.text, item.title)}
-      </span>
-    );
-  }
-  const glyph = glyphOf(item.icon, ROW_ICON);
-  if (!glyph) return null;
-  const colored = !!colorOf(item.icon_color);
-  return (
-    <span
-      className={cx("flex shrink-0 items-center justify-center", dense ? "size-6 rounded-chip" : "size-7 rounded-[8px]", colored ? "" : dense ? "bg-field text-ink-2" : "bg-inset text-ink-2 shadow-hairline")}
-      style={colored ? { background: hueTint(item.icon_color), color: hue(item.icon_color) } : undefined}
-    >
-      <Icon name={glyph} size={dense ? 13 : 14} />
-    </span>
-  );
-}
-
-/**
- * A row: what leads it, its title and subtitle, its value (UI version 6: with a spark), its badge; pressing it does its
- * action. UI version 6: a switch or a stepper at its end (a slider on a line under it), and its extra actions in a
- * menu (right click, a long press, the … button). The control and the … sit beside the row's button, never in it.
- */
-function Row({ item: it, dense, busy, onPress, pressable, chosen, h }: { item: UIItem; dense?: boolean; busy: string; onPress: ViewHandlers["onPress"]; pressable: (a: UIAction) => boolean; chosen?: string; h: V6Handlers }) {
-  const menu = useRowMenu(it.actions, ROW_ICON, onPress, !busy);
-  const c = it.control;
-  const slider = c?.kind === "slider";
-  const pl = dense ? "py-1.5 pl-3" : "py-2.5 pl-4";
-  const prEnd = dense ? "pr-3" : "pr-4";
-  const body = (
-    <>
-      <RowLead item={it} dense={dense} onImageFailed={h.onImageFailed} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] text-ink">{it.title}</div>
-        {it.subtitle && <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{it.subtitle}</div>}
-      </div>
-      {it.spark && <Sparkline spark={it.spark} />}
-      {it.value && !slider && <span className="shrink-0 truncate text-[12.5px] text-ink-2 tabular-nums"><Rolling value={it.value} /></span>}
-      {/* a slider's row says the value it is at, as the thumb moves */}
-      {slider && <span className="shrink-0 truncate text-[12.5px] text-ink-2 tabular-nums">{sliderText(c, h)}</span>}
-      {it.badge?.text && <Badge badge={it.badge} />}
-      {it.action && (busy === it.action.id ? <Spinner /> : <Icon name={chosen === it.action.id ? "check" : "chevronRight"} size={12} className={cx("shrink-0", chosen === it.action.id ? "text-accent" : "text-ink-3")} />)}
-    </>
-  );
-  const line = it.action ? (
-    <button
-      type="button"
-      disabled={!!busy || !pressable(it.action)}
-      aria-pressed={chosen ? chosen === it.action.id : undefined}
-      onClick={() => onPress(it.action!)}
-      className={cx("flex min-w-0 flex-1 w-full items-center gap-2.5 text-left whitespace-nowrap focus-ring-inset transition-colors enabled:hover:bg-hover", pl, chosen === it.action.id && "bg-accent-tint", c && !slider ? "pr-2" : menu.button ? "pr-1" : prEnd)}
-    >
-      {body}
-    </button>
-  ) : (
-    <div className={cx("flex min-w-0 flex-1 items-center gap-2.5 whitespace-nowrap", pl, c && !slider ? "pr-2" : menu.button ? "pr-1" : prEnd)}>{body}</div>
-  );
-  if (!c && !menu.button) return line;
-  return (
-    <div {...menu.props} className="group/row">
-      <div className="flex items-center">
-        {line}
-        {c && !slider && (
-          <span className={cx("flex shrink-0 items-center", menu.button ? "pr-1" : "pr-4")}>
-            <TrailingControl control={c} label={it.title || c.name} h={h} />
-          </span>
-        )}
-        {menu.button && <span className="flex shrink-0 items-center pr-3">{menu.button}</span>}
-      </div>
-      {slider && <SliderLine control={c} label={it.title || c.name} h={h} />}
-      {menu.menu}
-    </div>
-  );
-}
-
-/** A slider row's value as shown (the user's while it is on its way). */
-function sliderText(c: NonNullable<UIItem["control"]>, h: V6Handlers): string {
-  const v = Number(h.controls?.[c.name] ?? c.value ?? c.min ?? 0);
-  return c.display && v === c.value ? c.display : `${v}${c.unit ? ` ${c.unit}` : ""}`;
-}
-
-// markdown: only the safe part — headings, paragraphs, lists, emphasis, code, quotes and https links. No HTML (a bare
-// <br> is a line break, remark-html-breaks.ts), no pictures; anything else shows as its text.
-// UI version 4 adds GFM's tables and task lists (a pull request's description has them).
-const MD_ALLOWED = ["p", "h1", "h2", "h3", "ul", "ol", "li", "strong", "em", "del", "code", "pre", "blockquote", "a", "br", "hr", "table", "thead", "tbody", "tr", "th", "td", "input"];
-const MD_REMARK = [remarkGfm, remarkHtmlBreaks];
-
-export function ViewMarkdown({ text, compact }: { text: string; compact?: boolean }) {
-  const manager = useLinkManager();
-  return (
-    <div className={cx("prose-j prose-sm px-4 py-2.5 select-text", compact && "prose-compact")}>
-      <ReactMarkdown
-        remarkPlugins={MD_REMARK}
-        allowedElements={MD_ALLOWED}
-        unwrapDisallowed
-        skipHtml
-        urlTransform={(url) => (isHttps(url) ? url : "")}
-        components={{
-          h1: ({ children }) => <h3>{children}</h3>,
-          h2: ({ children }) => <h4>{children}</h4>,
-          h3: ({ children }) => <h5>{children}</h5>,
-          a: ({ href, children }) =>
-            href ? (
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer noopener"
-                onClick={(e) => {
-                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
-                  e.preventDefault();
-                  openLink(href, undefined, manager);
-                }}
-              >
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
-        }}
-      >
-        {text.slice(0, 20000)}
-      </ReactMarkdown>
-    </div>
-  );
-}
-
-// A table cell's text: a bare <br>, <br/> or <br /> (any case) is a line break, as in a Markdown table; anything else,
-// a <br> with an attribute included, is its text.
-const CELL_BR = /<br\s*\/?>/i;
-function cellLines(text: string): ReactNode {
-  if (!CELL_BR.test(text)) return text;
-  return text.split(CELL_BR).flatMap((part, i) => (i ? [<br key={i} />, part] : [part]));
-}
-
-/** table: columns with their titles, a row a line (a <br> in a cell starts another); wider than the page scrolls
- *  sideways instead of squeezing. */
-function Table({ item, compact }: { item: UIItem; compact?: boolean }) {
-  const columns = (item.columns ?? []).slice(0, 8);
-  const rows = tableRows({ ...item, columns });
-  const align = (i: number) => (columns[i]?.align === "end" ? "text-right" : "text-left");
-  return (
-    <div className={cx("px-4", compact ? "py-2" : "py-2.5")}>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[12.5px]">
-          {item.caption && <caption className="pb-1.5 text-left text-[11.5px] text-ink-3">{item.caption}</caption>}
-          <thead>
-            <tr>
-              {columns.map((c, i) => (
-                <th key={i} scope="col" className={cx("border-b border-line px-2 py-1.5 font-medium whitespace-nowrap text-ink-3 first:pl-0 last:pr-0", align(i))}>
-                  {cellLines(c.title)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, j) => (
-              <tr key={j} className="border-b border-line last:border-b-0">
-                {r.map((cell, i) => (
-                  <td key={i} className={cx("px-2 py-1.5 whitespace-nowrap text-ink tabular-nums select-text first:pl-0 last:pr-0", align(i))}>
-                    {cellLines(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-/** empty: nothing here yet, in the web's empty-state look, with a button to do something about it. */
-function Empty({ item, compact, busy, onPress }: { item: UIItem; compact?: boolean; busy: string; onPress: ViewHandlers["onPress"] }) {
-  const glyph = glyphOf(item.icon, ROW_ICON);
-  // UI version 6: the icon in its color
-  const tinted = colorOf(item.icon_color) ? { background: hueTint(item.icon_color), color: hue(item.icon_color) } : undefined;
-  return (
-    <div className={cx("flex flex-col items-center gap-2 px-6 text-center", compact ? "py-4" : "py-8")}>
-      <span className={cx("flex size-9 items-center justify-center rounded-[10px]", tinted ? "" : "bg-inset text-ink-3 shadow-hairline")} style={tinted}>
-        <Icon name={glyph ?? "extension"} size={16} />
-      </span>
-      <p className="text-[13px] font-medium text-ink">{item.title}</p>
-      {item.detail && <p className="max-w-[420px] text-[12px] leading-relaxed break-words text-ink-3">{item.detail}</p>}
-      {item.button && (
-        <Button tone="secondary" busy={busy === item.button.action.id} disabled={!!busy && busy !== item.button.action.id} onClick={() => onPress(item.button!.action)} className="mt-1">
-          {item.button.title}
-        </Button>
-      )}
-    </div>
-  );
 }
