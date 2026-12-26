@@ -117,5 +117,17 @@
   "not_delivered": "Not delivered",
   "late": "It went on without your answer. Answer now and it picks it up.",
   "late_final": "This choice can't be undone.",
-  "late_deadline": "Without an answer by {time}, what is recommended is done."
+  "late_deadline": "Without an answer by {time}, what is recommended is done.",
+  "target_tap": "Tap at ({x}, {y})",
+  "target_double_tap": "Double-tap at ({x}, {y})",
+  "target_long_press": "Long-press at ({x}, {y})",
+  "target_swipe": "Swipe from ({x1}, {y1}) to ({x2}, {y2})",
+  "target_zoom_hint": "Tap preview to zoom, or mark another spot.",
+  "target_zoom_only_hint": "Tap preview to zoom.",
+  "target_preview_label": "Zoom target preview: {action}",
+  "target_retarget": "Mark another spot",
+  "target_deny_redirect": "Deny & tap here",
+  "target_denied_message": "The user denied these coordinates and marked another spot.",
+  "target_redirect_prompt": "Don't use the previous coordinates ({action}). Use the spot marked in this screenshot instead.",
+  "target_redirect_sent": "Denied and sent the marked spot."
 }

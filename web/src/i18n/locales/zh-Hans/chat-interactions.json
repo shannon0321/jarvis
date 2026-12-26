@@ -111,5 +111,17 @@
   "not_delivered": "没送到",
   "late": "当时没等到你的回答，现在答了它就接着做。",
   "late_final": "这个选择不能撤回。",
-  "late_deadline": "{time} 前没有回答，就按推荐的办。"
+  "late_deadline": "{time} 前没有回答，就按推荐的办。",
+  "target_tap": "在 ({x}, {y}) 单击",
+  "target_double_tap": "在 ({x}, {y}) 双击",
+  "target_long_press": "在 ({x}, {y}) 长按",
+  "target_swipe": "从 ({x1}, {y1}) 滑动到 ({x2}, {y2})",
+  "target_zoom_hint": "点图放大核验，或圈出正确位置改点。",
+  "target_zoom_only_hint": "点图放大核验。",
+  "target_preview_label": "放大查看落点预览：{action}",
+  "target_retarget": "圈画改点",
+  "target_deny_redirect": "拒绝并改点此处",
+  "target_denied_message": "用户拒绝了当前坐标，并在截图中圈出了正确位置。",
+  "target_redirect_prompt": "不要使用刚才的坐标（{action}），请改点我在这张截图中圈出的位置。",
+  "target_redirect_sent": "已拒绝原坐标，并将圈注位置发回对话。"
 }
