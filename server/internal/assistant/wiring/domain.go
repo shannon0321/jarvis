@@ -6,6 +6,7 @@ package wiring
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -22,6 +23,13 @@ type Clock interface{ Now() time.Time }
 // Catalog compiles what a new conversation of a kind lists now, as its sessions would.
 type Catalog interface {
 	Kind(ctx context.Context, kind string) (KindCatalog, error)
+}
+
+// SourceOperations is the settings port the manager's catalog adapter also provides.
+type SourceOperations interface {
+	ReloadMCPSource(context.Context, string) (assistantwire.MCPSourceReloadResult, error)
+	PreviewMCPImport(context.Context, json.RawMessage) (json.RawMessage, error)
+	PreviewLegoBundle(context.Context, json.RawMessage) (assistantwire.ValidationReport, json.RawMessage, error)
 }
 
 // KindCatalog is one kind's tools and where they come from.
@@ -142,7 +150,10 @@ type Dependencies struct {
 }
 
 // Domain answers Settings › Wiring. It keeps no state of its own; the Trace is the manager's.
-type Domain struct{ deps Dependencies }
+type Domain struct {
+	deps Dependencies
+	ops  SourceOperations
+}
 
 // New makes the domain.
 func New(deps Dependencies) *Domain {
@@ -155,7 +166,8 @@ func New(deps Dependencies) *Domain {
 	if deps.Logf == nil {
 		deps.Logf = func(string, ...any) {}
 	}
-	return &Domain{deps: deps}
+	ops, _ := deps.Catalog.(SourceOperations)
+	return &Domain{deps: deps, ops: ops}
 }
 
 // What a request cannot do.

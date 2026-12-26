@@ -1,10 +1,13 @@
 package assistantwire
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Settings › Wiring (assistant/wiring): what the owner's Agents have wired up, read only, and two brakes. Every route
 // is a full-access device's: none has an extension scope. The reads run no command, call no computer and write
-// nothing. Only pause changes anything, and a dry run only matches: it runs no handler.
+// nothing. Pause changes source availability, reload refreshes its catalog, and dry run only validates or matches.
 const (
 	WiringRoute       = "GET /api/v1/assistant/wiring"
 	WiringBrickRoute  = "GET /api/v1/assistant/wiring/bricks/{id}"
@@ -47,11 +50,12 @@ const (
 	WiringInactive  = "inactive"
 )
 
-// The targets of a pause.
+// The targets of a wiring operation.
 const (
 	WiringPauseHook     = "hook"
 	WiringPauseSource   = "source"
 	WiringPauseAllHooks = "all_hooks"
+	WiringReloadSource  = "reload"
 )
 
 // Wiring is GET /api/v1/assistant/wiring: a header every section shares and one section's page. Nil and unobserved
@@ -483,30 +487,40 @@ type WiringPauseResult struct {
 	AllHooksPaused  bool   `json:"all_hooks_paused"`
 }
 
-// WiringDryRunRequest is POST .../dry-run: a made-up invocation the rules are matched against.
+// MCPSourceReloadResult is the approved source and the tools discovered at its existing revision.
+type MCPSourceReloadResult struct {
+	ID    string   `json:"id"`
+	Tools []string `json:"tools"`
+}
+
+// WiringDryRunRequest is POST .../dry-run: one invocation to match or one settings document to validate.
 type WiringDryRunRequest struct {
-	Event      string `json:"event"`
-	RuleID     string `json:"rule_id,omitempty"` // that rule alone
-	ToolName   string `json:"tool_name,omitempty"`
-	ToolKind   string `json:"tool_kind,omitempty"`
-	Command    string `json:"command,omitempty"`
-	Path       string `json:"path,omitempty"`
-	Cwd        string `json:"cwd,omitempty"`
-	Role       string `json:"role,omitempty"`
-	Harness    string `json:"harness,omitempty"`
-	SignalKind string `json:"signal_kind,omitempty"`
+	Event      string          `json:"event"`
+	RuleID     string          `json:"rule_id,omitempty"` // that rule alone
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolKind   string          `json:"tool_kind,omitempty"`
+	Command    string          `json:"command,omitempty"`
+	Path       string          `json:"path,omitempty"`
+	Cwd        string          `json:"cwd,omitempty"`
+	Role       string          `json:"role,omitempty"`
+	Harness    string          `json:"harness,omitempty"`
+	SignalKind string          `json:"signal_kind,omitempty"`
+	MCPImport  json.RawMessage `json:"mcp_import,omitempty"`
+	LegoBundle json.RawMessage `json:"lego_bundle,omitempty"`
 }
 
 // WiringDryRun is which rules would match, in the order they would run. Nothing runs: Executed is always false.
 type WiringDryRun struct {
-	Event      string           `json:"event"`
-	Plane      string           `json:"plane"`
-	Matches    []WiringDryMatch `json:"matches"`
-	Evaluated  int              `json:"evaluated"`
-	Invalid    []string         `json:"invalid"` // rules whose matcher does not compile, so match nothing
-	AllPaused  bool             `json:"all_hooks_paused"`
-	Unobserved []string         `json:"unobserved"`
-	Executed   bool             `json:"executed"`
+	Event      string            `json:"event"`
+	Plane      string            `json:"plane"`
+	Matches    []WiringDryMatch  `json:"matches"`
+	Evaluated  int               `json:"evaluated"`
+	Invalid    []string          `json:"invalid"` // rules whose matcher does not compile, so match nothing
+	AllPaused  bool              `json:"all_hooks_paused"`
+	Unobserved []string          `json:"unobserved"`
+	Executed   bool              `json:"executed"`
+	Validation *ValidationReport `json:"validation,omitempty"`
+	Preview    json.RawMessage   `json:"preview,omitempty"` // the settings planner's effects, including role and budget impact
 }
 
 // WiringDryMatch is a rule that matched and what it would do.

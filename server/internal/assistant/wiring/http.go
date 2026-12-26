@@ -101,6 +101,15 @@ func (d *Domain) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if in.Target == assistantwire.WiringReloadSource {
+		out, err := d.reload(r.Context(), in)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		apierr.WriteJSON(w, out)
+		return
+	}
 	out, err := d.Pause(r.Context(), in)
 	if err != nil {
 		writeError(w, err)
@@ -115,7 +124,13 @@ func (d *Domain) handleDryRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	out, err := d.DryRun(r.Context(), in)
+	var out assistantwire.WiringDryRun
+	var err error
+	if len(in.MCPImport)+len(in.LegoBundle) != 0 {
+		out, err = d.preflight(r.Context(), in)
+	} else {
+		out, err = d.DryRun(r.Context(), in)
+	}
 	if err != nil {
 		writeError(w, err)
 		return

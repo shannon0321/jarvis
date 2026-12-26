@@ -30,7 +30,7 @@ func (d *Domain) Key() string { return Key }
 
 func (d *Domain) Setting() assistantwire.Setting {
 	return assistantwire.Setting{Key: Key, Title: "Custom MCP sources",
-		Actions: []string{"list", "describe", "get", "set", "add", "remove", "revert", "import", "export"},
+		Actions: []string{"list", "describe", "get", "set", "add", "remove", "revert", "import", "export", "reload"},
 		About:   "Owner-approved MCP sources. Grant source:<id> or an exact tool name in tool_policy.",
 		Value:   "A source definition or a version:1 document; describe shows the fields and the approval rules."}
 }
@@ -44,6 +44,7 @@ type settingsArgs struct {
 	// The schema's paging arguments. This key does not page, but models send them empty, and decode refuses undeclared ones.
 	readview.Window
 	Prefix string `json:"prefix"`
+	bundle bool
 }
 
 type revert struct {
@@ -55,6 +56,7 @@ type target struct {
 	Revision      int64       `json:"revision,omitempty"`
 	Source        *definition `json:"source,omitempty"`
 	rotateSecrets bool
+	path          string
 }
 
 func (d *Domain) Owns(raw json.RawMessage) bool {
@@ -69,6 +71,19 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 	}
 	if a.Action == "describe" {
 		return settingsResult(prompts.RenderMCPSourceSettings(), nil)
+	}
+	if a.Action == "reload" {
+		if !d.deps.Main(ctx, call) {
+			return settingsResult("", i18n.Err("assistant-mcp_sources.main"))
+		}
+		if a.DryRun || len(a.Value) > 0 && !bytes.Equal(bytes.TrimSpace(a.Value), []byte("null")) {
+			return settingsResult("", i18n.Err("assistant-mcp_sources.invalid"))
+		}
+		out, err := d.Reload(ctx, a.ID)
+		if errors.Is(err, ErrReloadInactive) {
+			err = i18n.Err("assistant-wiring.err_not_found")
+		}
+		return settingsResult(jsonString(out), err)
 	}
 	st := d.deps.Store()
 	if st == nil {
@@ -88,8 +103,13 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 	if a.Action == "export" {
 		return settingsResult(d.export(rows, a.DryRun))
 	}
-	out, err := d.edit(ctx, call, st, rows, a)
-	return settingsResult(out, err)
+	check := &importCheck{}
+	out, err := d.edit(ctx, call, st, rows, a, check)
+	res := settingsResult(out, err)
+	if a.Action == "import" && (err == nil || err == check) {
+		res.StructuredContent = json.RawMessage(jsonString(check.summary()))
+	}
+	return res
 }
 
 func settingsResult(out string, err error) proto.ToolResult {
@@ -147,13 +167,15 @@ type effect struct {
 }
 
 type proposal struct {
-	DryRun           bool            `json:"dry_run,omitempty"`
-	Saved            bool            `json:"saved,omitempty"`
-	RequiresApproval bool            `json:"requires_approval"`
-	Changes          []effect        `json:"changes"`
-	Roles            json.RawMessage `json:"roles,omitempty"`
-	PendingDiscovery []string        `json:"pending_discovery,omitempty"`
-	Revert           *revert         `json:"revert_token,omitempty"`
+	DryRun           bool                `json:"dry_run,omitempty"`
+	Saved            bool                `json:"saved,omitempty"`
+	RequiresApproval bool                `json:"requires_approval"`
+	Changes          []effect            `json:"changes"`
+	Roles            json.RawMessage     `json:"roles,omitempty"`
+	PendingDiscovery []string            `json:"pending_discovery,omitempty"`
+	RolesOnDiscovery map[string][]string `json:"roles_on_discovery,omitempty"`
+	importSummary
+	Revert *revert `json:"revert_token,omitempty"`
 }
 
 // Candidate is a source whose inventory cannot be discovered before approval.
@@ -185,8 +207,8 @@ func (e edit) reusesSecrets() bool {
 	})
 }
 
-func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []db.ExtensionBrick, a settingsArgs) (string, error) {
-	desired, err := d.targets(a, rows)
+func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []db.ExtensionBrick, a settingsArgs, check *importCheck) (string, error) {
+	desired, err := d.targets(a, rows, check)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +220,13 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	undo := revert{Key: Key}
 	var edits []edit
 	var candidates []Candidate
+	seen := map[string]bool{}
 	for _, target := range desired {
+		if target.path != "" && seen[target.ID] {
+			check.fault(target.path, i18n.Err("assistant-mcp_sources.source_id"))
+			continue
+		}
+		seen[target.ID] = true
 		b := current[target.ID]
 		var old definition
 		if b.Approved() {
@@ -212,30 +240,22 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			return "", db.ErrBrickChanged
 		}
 		e := edit{old: old, change: db.SourceChange{ID: target.ID, Revision: b.Revision}}
+		stripped := false
 		if target.Source != nil {
 			e.next = *target.Source
-			if e.next.ID != target.ID {
-				return "", i18n.Err("assistant-mcp_sources.invalid")
+			if target.path != "" {
+				faults := len(check.issues)
+				stripped = check.strip(target.path, &e.next)
+				if len(check.issues) > faults {
+					continue
+				}
 			}
-			if err := e.next.check(d.deps.Connector); err != nil {
+			if err := d.checkEdit(ctx, &e); err != nil {
+				if target.path != "" {
+					check.fault(target.path, err)
+					continue
+				}
 				return "", err
-			}
-			if e.next.MachineID != "" {
-				e.next.MachineID = d.deps.Canonical(e.next.MachineID)
-				if err := d.nodeTarget(e.next); err != nil {
-					return "", err
-				}
-			}
-			if e.next.Transport == script {
-				info, err := d.inspectScript(ctx, e.next)
-				if err != nil {
-					return "", err
-				}
-				e.next.Script, e.next.ScriptSHA256, e.preview = info.Path, info.SHA256, info.Preview
-			}
-			e.change.Body = jsonString(e.next)
-			if len(e.change.Body) > db.MaxBrickBody {
-				return "", db.ErrBrickTooLarge
 			}
 			if old.ID != "" {
 				e.change.Catalog = b.ToolCatalog
@@ -245,6 +265,9 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		resuming := b.Approved() && b.Paused && b.PausedBy == "breaker" && e.change.Body == b.Body
 		e.rotateSecrets = target.rotateSecrets && e.change.Body == b.Body && !resuming
 		reasons := approvalReasons(e)
+		if stripped || a.Action == "import" && e.change.Body != b.Body {
+			reasons = append(reasons, "import")
+		}
 		// Saving what is in force drops a change that waits, except on a marked call: it would go before the card.
 		if e.change.Body == b.Body && len(reasons) == 0 && (b.PendingCardID == "" || approvalops.OwnerRequired(ctx)) && !resuming {
 			continue
@@ -262,13 +285,19 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			}
 		}
 		report.Changes = append(report.Changes, fx)
-		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0
+		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0 || a.Action == "import"
 		if len(reasons) > 0 {
 			report.PendingDiscovery = append(report.PendingDiscovery, target.ID)
 			candidates = append(candidates, Candidate{ID: target.ID, WorkComputers: e.next.WorkComputers})
 		}
 		undo.Restore = append(undo.Restore, targetFor(target.ID, b.Revision+1, old))
 		edits = append(edits, e)
+	}
+	if len(check.issues) != 0 {
+		return "", check
+	}
+	if a.Action == "import" || len(check.notices) != 0 {
+		report.importSummary = check.summary()
 	}
 	var roles RoleChanges
 	if len(edits) != 0 {
@@ -281,6 +310,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			return "", err
 		}
 		report.Roles = roles.Diff
+		report.RolesOnDiscovery = roles.OnDiscovery
 	}
 	if a.DryRun || len(edits) == 0 {
 		return jsonString(report), nil
@@ -290,6 +320,33 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		return d.prepare(ctx, call, st, edits, report, roles)
 	}
 	return d.save(ctx, st, edits, report, "", nil)
+}
+
+func (d *Domain) checkEdit(ctx context.Context, e *edit) error {
+	if e.next.ID != e.change.ID {
+		return i18n.Err("assistant-mcp_sources.invalid")
+	}
+	if err := e.next.check(d.deps.Connector); err != nil {
+		return err
+	}
+	if e.next.MachineID != "" {
+		e.next.MachineID = d.deps.Canonical(e.next.MachineID)
+		if err := d.nodeTarget(e.next); err != nil {
+			return err
+		}
+	}
+	if e.next.Transport == script {
+		info, err := d.inspectScript(ctx, e.next)
+		if err != nil {
+			return err
+		}
+		e.next.Script, e.next.ScriptSHA256, e.preview = info.Path, info.SHA256, info.Preview
+	}
+	e.change.Body = jsonString(e.next)
+	if len(e.change.Body) > db.MaxBrickBody {
+		return db.ErrBrickTooLarge
+	}
+	return nil
 }
 
 func (d *Domain) effects(ctx context.Context, rows []db.ExtensionBrick, changes []db.SourceChange, candidates []Candidate) (RoleChanges, error) {
@@ -324,7 +381,7 @@ func targetFor(id string, rev int64, def definition) target {
 	return t
 }
 
-func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick) ([]target, error) {
+func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *importCheck) ([]target, error) {
 	switch a.Action {
 	case "revert":
 		var token revert
@@ -357,14 +414,25 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick) ([]target, er
 		}
 	}
 	if len(raw) > maxSources*db.MaxBrickBody {
+		if a.Action == "import" {
+			check.fault("$", db.ErrBrickTooLarge)
+			return nil, check
+		}
 		return nil, db.ErrBrickTooLarge
+	}
+	if a.Action == "import" && hasStandardServers(raw) {
+		return check.standardTargets(raw), nil
 	}
 	var doc document
 	if a.Action != "add" && decode(raw, &doc) == nil && doc.Version == 1 && doc.Sources != nil {
 		seen := map[string]bool{}
 		targets := make([]target, 0, len(doc.Sources))
-		for _, src := range doc.Sources {
-			targets = append(targets, targetFor(src.ID, 0, src))
+		for i, src := range doc.Sources {
+			t := target{ID: src.ID, Source: &src}
+			if a.Action == "import" || a.bundle {
+				t.path = fmt.Sprintf("$.sources[%d]", i)
+			}
+			targets = append(targets, t)
 			seen[src.ID] = true
 		}
 		if a.Action == "set" {
@@ -374,13 +442,28 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick) ([]target, er
 				}
 			}
 		}
+		if a.Action == "import" || a.bundle {
+			if len(targets) > maxSources {
+				check.fault("$.sources", db.ErrBrickLimit)
+				return nil, check
+			}
+			return targets, nil
+		}
 		return checkTargets(targets)
 	}
 	var src definition
-	if a.Action == "import" || decode(raw, &src) != nil {
+	if a.Action == "import" {
+		check.fault("$", i18n.Err("assistant-mcp_sources.invalid"))
+		return nil, check
+	}
+	if decode(raw, &src) != nil {
 		return nil, i18n.Err("assistant-mcp_sources.invalid")
 	}
-	return checkTargets([]target{{ID: src.ID, Source: &src, rotateSecrets: a.Action == "set"}})
+	t := target{ID: src.ID, Source: &src, rotateSecrets: a.Action == "set"}
+	if a.bundle && a.Action == "set" {
+		t.path = "$"
+	}
+	return checkTargets([]target{t})
 }
 
 func checkTargets(targets []target) ([]target, error) {
@@ -462,7 +545,8 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 		Roles            json.RawMessage `json:"roles,omitempty"`
 		PendingDiscovery []string        `json:"pending_discovery,omitempty"`
 		Digest           string          `json:"digest,omitempty"`
-	}{Changes: report.Changes, Roles: report.Roles, PendingDiscovery: report.PendingDiscovery}
+		importSummary
+	}{Changes: report.Changes, Roles: report.Roles, PendingDiscovery: report.PendingDiscovery, importSummary: report.importSummary}
 	pinned.Digest = db.BrickDigest(jsonString(pinned))
 	ix.ToolInput = json.RawMessage(jsonString(pinned))
 	out, err := d.deps.Prepare(ctx, ix, approvalops.Operation{NativeOnly: true, Replacement: Key,

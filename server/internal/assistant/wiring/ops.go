@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,48 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 )
+
+func (d *Domain) reload(ctx context.Context, req assistantwire.WiringPauseRequest) (assistantwire.MCPSourceReloadResult, error) {
+	var out assistantwire.MCPSourceReloadResult
+	if req.Paused != nil {
+		return out, fmt.Errorf("%w: reload takes no paused field", ErrInvalid)
+	}
+	prefix, id, ok := rowOf(req.ID)
+	if !ok || prefix != sourceRow {
+		return out, ErrNotFound
+	}
+	if d.ops == nil {
+		return out, ErrUnavailable
+	}
+	return d.ops.ReloadMCPSource(ctx, id)
+}
+
+func (d *Domain) preflight(ctx context.Context, req assistantwire.WiringDryRunRequest) (assistantwire.WiringDryRun, error) {
+	importing := len(req.MCPImport) != 0
+	if req.Event != "" || importing && len(req.LegoBundle) != 0 {
+		return assistantwire.WiringDryRun{}, fmt.Errorf("%w: submit one of event, mcp_import or lego_bundle", ErrInvalid)
+	}
+	if d.ops == nil {
+		return assistantwire.WiringDryRun{}, ErrUnavailable
+	}
+	var validation assistantwire.ValidationReport
+	var preview json.RawMessage
+	var err error
+	if importing {
+		preview, err = d.ops.PreviewMCPImport(ctx, req.MCPImport)
+		if issues := assistantwire.ValidationIssues(err); issues != nil || err == nil {
+			validation = assistantwire.NewValidationReport("mcp_sources", issues)
+			err = nil
+		}
+	} else {
+		validation, preview, err = d.ops.PreviewLegoBundle(ctx, req.LegoBundle)
+	}
+	if err != nil {
+		return assistantwire.WiringDryRun{}, err
+	}
+	return assistantwire.WiringDryRun{Plane: "manager", Matches: []assistantwire.WiringDryMatch{}, Invalid: []string{},
+		Unobserved: []string{}, Validation: &validation, Preview: preview}, nil
+}
 
 // Brick opens one row: a source's tools for a kind, a rule's declaration and latest events, or an inbox rule's latest
 // receipts. kind and lazy and page are a source's alone.

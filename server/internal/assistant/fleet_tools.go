@@ -29,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
+	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/connector"
@@ -125,32 +126,15 @@ func (st sinkSources) SaveExtensionSources(ctx context.Context, changes []db.Sou
 	return st.Store.SaveExtensionSources(ctx, changes, card)
 }
 
-// bundleSourcePort is mcp_sources as a lego_bundle drives it: its own persona_settings calls, whose writes and card go
-// to the context's sink (bundleSinks).
+// bundleSourcePort drives the source planner with the bundle's context, including its card and write sink.
 type bundleSourcePort struct{ s *Service }
 
-func (p bundleSourcePort) change(ctx context.Context, call ToolCall, action string, value json.RawMessage, dryRun bool) (json.RawMessage, error) {
-	args, err := json.Marshal(map[string]any{"action": action, "key": mcpsources.Key, "value": value, "dry_run": dryRun})
-	if err != nil {
-		return nil, err
-	}
-	res := p.s.mcpSources.Tool(ctx, call, args)
-	var text string
-	if len(res.Content) > 0 {
-		text = res.Content[0].Text
-	}
-	if res.IsError {
-		return nil, errors.New(text)
-	}
-	return json.RawMessage(text), nil
-}
-
 func (p bundleSourcePort) DryRun(ctx context.Context, call ToolCall, action string, value json.RawMessage) (json.RawMessage, error) {
-	return p.change(ctx, call, action, value, true)
+	return p.s.mcpSources.BundleChange(ctx, call, action, value, true)
 }
 
 func (p bundleSourcePort) Run(ctx context.Context, call ToolCall, action string, value json.RawMessage) (json.RawMessage, error) {
-	return p.change(ctx, call, action, value, false)
+	return p.s.mcpSources.BundleChange(ctx, call, action, value, false)
 }
 
 func (p bundleSourcePort) Active(ctx context.Context) ([]string, error) {
@@ -176,6 +160,42 @@ func (s *Service) newLegoBundle() *bricks.Bundle {
 	return bricks.NewBundle(bricks.BundleDependencies{Store: storeOf[bricks.BundleStore](s), Policy: s.toolPolicy, Hooks: s.hookRules,
 		Sources: bundleSourcePort{s}, Main: s.fromMainConversation, Approve: s.waitPreparedCard, Language: s.lang, Now: time.Now,
 		Random: func() string { return randomHex(12) }, Logf: func(format string, args ...any) { s.logf(format, args...) }})
+}
+
+func (c toolPolicyCompiler) ReloadMCPSource(ctx context.Context, id string) (assistantwire.MCPSourceReloadResult, error) {
+	out, err := c.s.mcpSources.Reload(ctx, id)
+	if errors.Is(err, mcpsources.ErrReloadInactive) {
+		return out, wiring.ErrNotFound
+	}
+	return out, err
+}
+
+func (c toolPolicyCompiler) PreviewMCPImport(ctx context.Context, value json.RawMessage) (json.RawMessage, error) {
+	return c.s.mcpSources.PreviewImport(ctx, value)
+}
+
+func (c toolPolicyCompiler) PreviewLegoBundle(ctx context.Context, value json.RawMessage) (assistantwire.ValidationReport, json.RawMessage, error) {
+	var report assistantwire.ValidationReport
+	args, err := json.Marshal(struct {
+		Action string          `json:"action"`
+		DryRun bool            `json:"dry_run"`
+		Value  json.RawMessage `json:"value"`
+	}{Action: "set", DryRun: true, Value: value})
+	if err != nil {
+		return report, nil, wiring.ErrInvalid
+	}
+	result := c.s.legoBundle.Tool(ctx, ToolCall{}, args)
+	if result.IsError || len(result.Content) != 1 {
+		return report, nil, wiring.ErrUnavailable
+	}
+	receipt, ok := strings.CutPrefix(result.Content[0].Text, "receipt: ")
+	if !ok || json.Unmarshal([]byte(receipt), &report) != nil || report.Key != bricks.BundleKey {
+		return report, nil, wiring.ErrUnavailable
+	}
+	if !report.Valid {
+		return report, nil, nil
+	}
+	return assistantwire.NewValidationReport(report.Key, nil), json.RawMessage(receipt), nil
 }
 
 func (s *Service) resolveMCPSourceSecret(ctx context.Context, ref, id string) (string, error) {
