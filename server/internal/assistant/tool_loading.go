@@ -19,7 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -317,12 +317,7 @@ func (c toolPolicyCompiler) Kind(ctx context.Context, name string) (wiring.KindC
 		names[i] = t.Name
 	}
 	_, chosen := k.policy.Ranks(kind, names, k.registry.Tags)
-	var sources []extmgr.WiringSource
-	if ext, ok := s.ext.(interface {
-		WiringSources(context.Context) ([]extmgr.WiringSource, bool)
-	}); ok {
-		sources, _ = ext.WiringSources(ctx)
-	}
+	sources := s.extensionWiring(ctx)
 	sourceOf := func(name string) (id string, asks bool) {
 		if _, own := k.registry.Builtin(name); own {
 			return wiring.PersonaSource, false
@@ -387,17 +382,17 @@ func (s *Service) declaresWithinBudget(ctx context.Context, name string) bool {
 }
 
 // wiringSource is a source as Settings › Wiring shows it: what the manager holds of it, nothing asked.
-func wiringSource(src extmgr.WiringSource, machine func(string) (fleetMachine, bool)) wiring.Source {
+func wiringSource(src extwire.WiringSource, machine func(string) (fleetMachine, bool)) wiring.Source {
 	out := wiring.Source{ID: src.ID, Name: src.Name, RunOn: "manager", Origin: "builtin", Coverage: "observed",
 		Disabled: !src.Enabled}
 	if src.Extension != "" {
 		out.Origin = "extension:" + src.Extension
 	}
 	switch src.Kind {
-	case extmgr.WiringNativeMCP: // the assistant's Claude runs it: nothing here sees it
+	case extwire.WiringNativeMCP: // the assistant's Claude runs it: nothing here sees it
 		out.Transport, out.RunOn, out.Health, out.Coverage = "stdio", "computers", "unobserved", "unobserved"
 		return out
-	case extmgr.WiringComputer, extmgr.WiringBrowser:
+	case extwire.WiringComputer, extwire.WiringBrowser:
 		out.Transport, out.RunOn, out.Health, out.Coverage = "extension", "computers", "unobserved", "unobserved"
 		for _, id := range src.Machines {
 			if _, ok := machine(id); ok {
@@ -524,4 +519,17 @@ func (s *Service) setLoadAllTools(ctx context.Context, v json.RawMessage) (*ownC
 		return out, err
 	}
 	return change, nil
+}
+
+// WiringSourcePort reads the extension manager's current tool and inbox sources.
+type WiringSourcePort interface {
+	WiringSources(context.Context) ([]extwire.WiringSource, bool)
+}
+
+func (s *Service) extensionWiring(ctx context.Context) []extwire.WiringSource {
+	if s.wiringSources == nil {
+		return nil
+	}
+	sources, _ := s.wiringSources.WiringSources(ctx)
+	return sources
 }

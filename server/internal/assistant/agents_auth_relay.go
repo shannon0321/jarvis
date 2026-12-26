@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -19,16 +19,13 @@ import (
 // not do it. Where the link came from is checked here first: one of the user's own computers, a session known there,
 // and a command of that session's last turn that printed the link as it is. The link is never logged.
 
-// authRelayer is what the triage asks of the extensions (extmgr.Manager); without it there is no relay.
-type authRelayer interface {
+// AuthRelayPort is what the triage asks of the extensions (extmgr.Manager); without it there is no relay.
+type AuthRelayPort interface {
 	// AuthRelays: an extension would be asked to complete link (one names its host and path).
 	AuthRelays(link string) bool
 	// CompleteAuth hands link to it; false when none takes it.
 	CompleteAuth(ctx context.Context, link string) (wire.AuthRelayResult, bool)
 }
-
-// The manager's extensions are one (main.go hands them over as ExtensionTools).
-var _ authRelayer = (*extmgr.Manager)(nil)
 
 // authRelayWait bounds the checks and the extension's try (extmgr bounds the try at a minute).
 const authRelayWait = 75 * time.Second
@@ -46,8 +43,8 @@ const memberKind = "hub"
 // relayAuth asks the extensions to complete w's link for c. done: authorized and the agent told (w says so, no card).
 // why is the line the card adds when it was tried and left to the user ("" when nothing was tried).
 func (s *Service) relayAuth(ctx context.Context, machine string, c proto.Session, w *proto.WorkState) (done bool, why string) {
-	ar, ok := s.ext.(authRelayer)
-	if !ok || w.Link == nil {
+	ar := s.authRelay
+	if ar == nil || w.Link == nil {
 		return false, ""
 	}
 	link := strings.TrimSpace(w.Link.URL)

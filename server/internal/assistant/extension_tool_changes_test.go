@@ -76,7 +76,7 @@ func TestExtensionToolsChangedWakesAWaitingWatch(t *testing.T) {
 	}()
 	requireWatchEvent(t, events, "wait")
 	ext.set("browser_look", "browser_run")
-	s.extensionToolsChanged()
+	s.ExtensionToolsChanged()
 	select {
 	case out := <-watch:
 		after, next := discoveryTools(t, out)

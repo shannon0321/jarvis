@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,16 +19,16 @@ import (
 type startupDevices struct {
 	Devices
 	mu        sync.Mutex
-	view      devices.View
+	view      devicewire.View
 	viewReads atomic.Int64
 	synced    chan struct{}
 }
 
-func (d *startupDevices) Views() []devices.View {
+func (d *startupDevices) Views() []devicewire.View {
 	d.viewReads.Add(1)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return []devices.View{d.view}
+	return []devicewire.View{d.view}
 }
 
 func (d *startupDevices) Has(id string) bool { return id == "box" }
@@ -70,8 +70,8 @@ func TestStartupMachineConfigurationRace(t *testing.T) {
 	h.connectors = connector.NewRegistry(nil)
 	h.extensions = newExtensions(h.cfg.dir, nil, h.logf)
 	d := &startupDevices{
-		view: devices.View{
-			Summary: devices.Summary{ID: "box", Online: true, Reachable: true},
+		view: devicewire.View{
+			Summary: devicewire.Summary{ID: "box", Online: true, Reachable: true},
 			Info:    proto.NodeInfo{OS: "linux", Arch: "amd64"},
 		},
 		synced: make(chan struct{}, rounds),

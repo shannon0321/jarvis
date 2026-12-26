@@ -45,7 +45,7 @@ After=network-online.target
 
 [Service]
 ExecStart=` + systemdQuote(bin) + ` assistant
-Environment=` + systemdEnvQuote("PERSONA_ASSISTANT_DEPLOY="+assistant.DeployService) + `
+Environment=` + systemdEnvQuote("PERSONA_ASSISTANT_DEPLOY="+managerconf.DeployService) + `
 Environment=` + systemdEnvQuote("PERSONA_HOME="+home) + `
 Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 ` + keep + `Restart=always
@@ -75,7 +75,7 @@ func builtinPlist(bin, home, userHome string, splitOff bool) string {
   <key>Label</key><string>` + managerconf.BuiltinLabel + `</string>
   <key>ProgramArguments</key><array><string>` + x(bin) + `</string><string>assistant</string></array>
   <key>EnvironmentVariables</key><dict>
-    <key>PERSONA_ASSISTANT_DEPLOY</key><string>` + assistant.DeployService + `</string>
+    <key>PERSONA_ASSISTANT_DEPLOY</key><string>` + managerconf.DeployService + `</string>
     <key>PERSONA_HOME</key><string>` + x(home) + `</string>
     <key>PATH</key><string>` + x(path) + `</string>
 ` + keep + `  </dict>
@@ -189,7 +189,7 @@ func cmdInstallBuiltin(ctx context.Context, e *env, args []string) error {
 func (e *env) builtinPreflight(ctx context.Context) (string, error) {
 	if e.goos != "linux" && e.goos != "darwin" {
 		return "", fmt.Errorf("no service for it on %s: run it yourself with PERSONA_ASSISTANT_DEPLOY=%s %s assistant",
-			e.goos, assistant.DeployService, e.self())
+			e.goos, managerconf.DeployService, e.self())
 	}
 	if err := e.checkCompatibleService(assistantwire.AssistantID); err != nil {
 		return "", err
@@ -197,7 +197,7 @@ func (e *env) builtinPreflight(ctx context.Context) (string, error) {
 	if e.goos == "linux" {
 		if why := e.noSystemd(ctx); why != "" {
 			return "", fmt.Errorf("cannot install its service (%s): run it yourself with PERSONA_ASSISTANT_DEPLOY=%s %s assistant",
-				why, assistant.DeployService, e.self())
+				why, managerconf.DeployService, e.self())
 		}
 	}
 	return e.binary()

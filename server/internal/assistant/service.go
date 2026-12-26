@@ -73,6 +73,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prefixobs"
@@ -115,6 +116,11 @@ type Options struct {
 	// RemoteImageCache is where the remote image route keeps the pictures it fetched (remote_image.go; a cache the
 	// directory of which may be deleted at any time); "" keeps them in no file (tests).
 	RemoteImageCache string
+	LauncherModels   *modelcatalog.Cache
+	Secrets          SecretPort
+	MachineControls  MachineControlPort
+	Wiring           WiringSourcePort
+	AuthRelay        AuthRelayPort
 }
 
 // Service is the assistant. It implements Handler.
@@ -167,7 +173,10 @@ type Service struct {
 	// mcpChanges wakes tool discovery when task membership or leader rights change.
 	mcpChanges mcpToolChanges
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).
-	ext ExtensionTools
+	ext           ExtensionPort
+	controls      MachineControlPort
+	wiringSources WiringSourcePort
+	authRelay     AuthRelayPort
 	// extOwners keeps the extensions the user marked as their own for the profile (extension_trust.go).
 	extOwners extensionOwnerCache
 	// startDefaultsFor answers a task start's defaults from the extension layer (start_defaults.go); nil: no defaults.
@@ -176,7 +185,7 @@ type Service struct {
 	// built-in model-profile source. A dynamic candidates source is injected here without touching matching or retries.
 	startCandidates startCandidateSource
 	// refs is the provider extensions' values for launcher keys that are references (launcher_secrets.go); nil: none.
-	refs launcherSecrets
+	refs SecretPort
 	// trans reaches the transcription contributions (meeting_transcribe_ext.go): the extensions' when they offer it
 	// (SetExtensions); nil: none (tests).
 	trans              transcribers
@@ -388,7 +397,8 @@ func New(o Options) *Service {
 	s := &Service{agentReach: agentReachPolicy{attempts: 3, backoff: 300 * time.Millisecond, max: 2 * time.Second},
 		acceptanceFetcher: acceptance.HTTP{}, hub: o.Hub, store: o.Store, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
-		wiringTrace: wiring.NewTrace(scheduleClock{})}
+		wiringTrace: wiring.NewTrace(scheduleClock{}), refs: o.Secrets, controls: o.MachineControls, wiringSources: o.Wiring, authRelay: o.AuthRelay}
+	s.models.picker = o.LauncherModels
 	s.remoteImages = remoteimage.New(remoteimage.Options{CacheDir: o.RemoteImageCache, Logf: o.Logf, DoH: s.remoteImageDoH})
 	if s.store == nil {
 		s.store = func() Store { return nil }
@@ -1321,3 +1331,6 @@ func (s *Service) newLifecycleDomain() *lifecycle.Domain {
 		Logf: s.logf,
 	})
 }
+
+// Language supplies the owner's language to the extension manager.
+func (s *Service) Language(ctx context.Context) i18n.Lang { return s.lang(ctx) }

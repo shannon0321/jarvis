@@ -1,4 +1,4 @@
-package assistant
+package manager
 
 import (
 	"bufio"
@@ -24,8 +24,10 @@ import (
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistant/keyrotate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
+	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -37,31 +39,31 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
-// Main is `personad assistant`: the assistant as its own process, on the hub's bus. The hub starts one beside itself
-// (hub/assistant_process.go) and hands it its token on stdin; one run elsewhere (hub.json assistant.external) gets it
-// from PERSONA_ASSISTANT_TOKEN (`personad hub assistant-token` makes one); one that is a service of its own on the
-// hub's machine (DeployService, hub.json assistant.mode service) has it in its manager.json (managerconf.Binding). It keeps state in the manager SQLite file.
-func Main(ctx context.Context, build update.Build, stdin io.Reader) error {
-	return MainWith(ctx, build, stdin, MainHooks{})
+// RunAssistant is `personad assistant`. The hub's child reads its token from stdin, an external manager uses
+// PERSONA_ASSISTANT_TOKEN, and the built-in service uses its manager.json binding.
+func RunAssistant(ctx context.Context, build update.Build, stdin io.Reader) error {
+	return RunAssistantWith(ctx, build, stdin, MainHooks{})
 }
 
-// MainHooks are what a caller of MainWith gets of the running manager besides.
+// MainHooks are what a caller of RunAssistantWith gets of the running manager besides.
 type MainHooks struct {
 	// Ready is given the manager's Idle once it is made (before it connects to the hub).
-	Ready func(Idle)
+	Ready func(assistant.Idle)
 }
 
-// MainWith is Main with h.
-func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHooks) error {
+// RunAssistantWith runs the built-in manager with lifecycle hooks.
+func RunAssistantWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHooks) error {
 	errs := newErrorTee(build) // its log's error lines become error reports
 	logger := log.New(errs, "assistant: ", log.LstdFlags)
-	cfg, err := readHubConfig()
+	home := identity.HomeDir()
+	cfg, err := managerconf.ReadHubConfig(home)
 	if err != nil {
 		return err
 	}
@@ -70,10 +72,10 @@ func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHo
 		deploy = "external"
 	}
 	var token, hub, fingerprint string
-	if deploy == DeployService {
+	if deploy == managerconf.DeployService {
 		// A service of its own on the hub's machine (hub.json assistant.mode service): bound once with a one-time
 		// code (`persona-manager join --builtin`), its hub, token and fingerprint in its manager.json; no stdin.
-		b, err := managerconf.ReadBinding(identity.HomeDir())
+		b, err := managerconf.ReadBinding(home)
 		if err != nil {
 			return err
 		}
@@ -110,14 +112,13 @@ func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHo
 			return err
 		}
 	}
-	home := identity.HomeDir()
-	path, err := cfg.managerDatabasePath(home)
+	path, err := cfg.ManagerDatabasePath(home)
 	if err != nil {
 		return err
 	}
 	file := managerconf.DefaultFile(home)
 	var drop []string
-	if deploy != "child" && deploy != DeployService { // elsewhere: the hello's sections are the hub's hub.json's (legacy_config)
+	if deploy != "child" && deploy != managerconf.DeployService { // elsewhere: the hello's sections are the hub's hub.json's (legacy_config)
 		drop = managerconf.HubOnly
 	}
 	ext, err := moveConfig(home, file, drop, logger.Printf)
@@ -129,7 +130,7 @@ func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHo
 	o.ID, o.Hub, o.Token, o.Deploy, o.Errors = assistantwire.AssistantID, hub, token, deploy, errs
 	// Its own service stops once the hub refuses its token (bound again, or a hub that starts the built-in manager
 	// itself again): nothing of it runs next to the one that has the token (manager.RunBuiltin waits for a new one).
-	o.Fingerprint, o.StopWhenRevoked, o.TokenFirst = fingerprint, deploy == DeployService, deploy == DeployService
+	o.Fingerprint, o.StopWhenRevoked, o.TokenFirst = fingerprint, deploy == managerconf.DeployService, deploy == managerconf.DeployService
 	o.RotateSecretKey = true
 	o.Logf, o.ExtConfig, o.Ready = logger.Printf, ext, h.Ready
 	o.DatabasePath = path
@@ -153,11 +154,6 @@ func tokenTaken(ctx context.Context, hub, token string, client *http.Client, log
 	logf("the hub did not answer (%v): starting; the bus connects when it can", err)
 	return nil
 }
-
-// DeployService is PERSONA_ASSISTANT_DEPLOY for the built-in manager as a service of its own on the hub's machine
-// (its unit sets it): the binding in its manager.json, no token on stdin, hub.json's sections its own to take over
-// (the same machine, as for the hub's child).
-const DeployService = "service"
 
 // builtinFiles are where the built-in manager's things are in the data directory home: its manager.json and its keys
 // in its own directory (managers/assistant, managerconf.OwnFile), the extensions in the data directory (until they are a part of their own).
@@ -212,7 +208,7 @@ func moveConfig(hubDir, file string, drop []string, logf func(string, ...any)) (
 	if err != nil {
 		return nil, fmt.Errorf("configuration: %w (%s)", err, notStarting)
 	}
-	if _, err := readOwnConfig(file); err != nil { // the hello's sections (owner, Agents, kb, models: ownconfig.go)
+	if err := assistant.ValidateOwnConfig(file); err != nil { // the hello's sections (owner, Agents, kb, models: ownconfig.go)
 		return nil, fmt.Errorf("configuration: %s: %w (%s)", file, err, notStarting)
 	}
 	return cfg, nil
@@ -221,8 +217,8 @@ func moveConfig(hubDir, file string, drop []string, logf func(string, ...any)) (
 // notStarting ends moveConfig's errors.
 const notStarting = "the manager does not start without its configuration: fix it, and it starts the next time"
 
-// runOptions are who a manager is and where its things are: the assistant the hub starts (Main), or a manager made
-// in the app with a manager.json of its own (RunManager, manager.go).
+// runOptions are who a manager is and where its things are: the assistant the hub starts (RunAssistant), or a manager made
+// in the app with a manager.json of its own (runManagerProcess).
 type runOptions struct {
 	ID, Hub, Token, Deploy string
 	// Fingerprint pins the hub's TLS key (its public port's self-signed certificate); "" trusts the system's CAs.
@@ -242,13 +238,13 @@ type runOptions struct {
 	RotateSecretKey bool
 	// StopWhenRevoked: once the hub refuses the token, stop (bus.ErrRevoked) rather than try it every minute.
 	StopWhenRevoked bool
-	// TokenFirst (the built-in manager's own service, whose Main checked the token before anything else): any refusal
+	// TokenFirst (the built-in manager's own service, whose RunAssistant checked the token before anything else): any refusal
 	// of it on a reconnect, a plain 401 too, stops it (bus.ErrRevoked): a hub that refuses it starts a built-in manager
 	// of its own (a version from before this mode), or bound another service.
 	TokenFirst bool
 	Logf       func(format string, args ...any)
 	// Ready is given the manager's Idle once its service is made (MainHooks.Ready); nil: nobody asks.
-	Ready func(Idle)
+	Ready func(assistant.Idle)
 	// Errors is the process's log writer that reports its error lines (newErrorTee); nil: run makes one.
 	Errors *errorTee
 }
@@ -306,50 +302,42 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		<-keyDone
 	}()
 	// The user's computers are the manager's: it connects them itself (internal/devices).
-	var bh *BusHub
-	var svc *Service
+	var bh *assistant.BusHub
+	var svc *assistant.Service
 	var ext *extmgr.Manager
+	dialRelay := func(ctx context.Context, query string) (*websocket.Conn, error) {
+		return bus.DialAt(ctx, hub, token, httpClient, devicewire.RelayPath, query)
+	}
+	connected := func() bool { return bh.Connected() }
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
 	devs := devices.New(devices.Options{Store: database, ConfigFile: o.ConfigFile, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		Logf:         log.New(stderr, "devices: ", log.LstdFlags).Printf,
-		ProjectState: func(st devicewire.States) devicewire.States { return svc.logicalProjectStates(st) },
+		ProjectState: func(st devicewire.States) devicewire.States { return svc.ProjectNodeStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
-			if !waitsOnPerson(method) && method != "mcp.tools" { // discovery watches reconnect after restart; actual tool calls hold idle
-				svc.nodeAnswering.Add(1)
-				defer svc.nodeAnswering.Add(-1)
-			}
-			if err := svc.machineTrust(ctx, machine); err != nil { // not confirmed yet: nothing of the assistant's (machine_trust.go)
-				return nil, true, err
-			}
-			if out, ok, err := svc.NodeAnswer(ctx, machine, method, params); ok {
-				return out, ok, err
-			}
-			return svc.NodeRequest(ctx, machine, method, params) // the interactions, the MCP tools (fleet_events.go)
+			return svc.HandleNodeRequest(ctx, machine, method, params)
 		},
 		Event:    func(machine, event string, params json.RawMessage) bool { return svc.NodeEvent(machine, event, params) },
 		Detached: func(machine string) { svc.NodeDetached(machine) },
 		UpdatesStopped: func(ctx context.Context, machine, name, why string) error {
-			return svc.nodeUpdatesStopped(ctx, machine, name, why)
+			return svc.NodeUpdatesStopped(ctx, machine, name, why)
 		},
 		HiddenAgentDirsChanged: func(machine string) { svc.HiddenAgentDirsChanged(machine) },
-		Location:               func() *time.Location { return svc.location(context.Background()) },
-		UpdateHandoffGrace:     func() time.Duration { return nodeUpdateHandoffGraceOf(svc.hello(context.Background())) },
-		PromptLanguage:         func() string { return svc.replyLang(context.Background(), svc.hello(context.Background()).Locale) },
+		Location:               func() *time.Location { return svc.NodeLocation() },
+		UpdateHandoffGrace:     func() time.Duration { return svc.NodeUpdateHandoffGrace() },
+		PromptLanguage:         func() string { return svc.NodePromptLanguage() },
 		// The extensions' part of a node's connection and its events (internal/extmgr).
 		Own:                func(ctx context.Context, machine string) map[string]json.RawMessage { return ext.Own(ctx, machine) },
 		OnConnected:        func(machine string) { ext.NodeConnected(machine) },
 		OnEvent:            func(machine, event string, params json.RawMessage) bool { return ext.NodeEvent(machine, event, params) },
-		HeldChanged:        func(machine string) { svc.publishSessions(machine) },
-		InteractionPending: func(machine, session string) bool { return svc != nil && svc.segmentBlocked(machine, session) },
+		HeldChanged:        func(machine string) { svc.NodeHeldChanged(machine) },
+		InteractionPending: func(machine, session string) bool { return svc != nil && svc.NodeInteractionPending(machine, session) },
 		// A node's new connection gets the launchers added in Persona, with their keys (models_launchers_push.go).
 		// Not one waiting to be confirmed: it gets them when it is (trustChanged, machine_trust.go).
 		NodeCalls: func(ctx context.Context, machine string) []devicewire.NodeCall {
-			return svc.managedNodeCalls(ctx, machine)
+			return svc.NodeConnectCalls(ctx, machine)
 		},
-		DialRelay: func(ctx context.Context, query string) (*websocket.Conn, error) {
-			return bus.DialAt(ctx, hub, token, httpClient, devicewire.RelayPath, query)
-		},
-		Connected: func() bool { return bh.Client().Peer() != nil },
+		DialRelay: dialRelay,
+		Connected: connected,
 		// The official DeepSeek launchers' prepaid balances (#11825): the manager holds their sealed keys.
 		LauncherBalances: func(ctx context.Context) ([]proto.UsageAccount, bool) { return svc.LauncherBalances(ctx) },
 		// Usage sources of type extension (#12402): the extensions are made below; ext is read when a source is due.
@@ -365,63 +353,62 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	ext = extmgr.New(extmgr.Options{Dir: home, ConfigFile: o.ConfigFile, Config: o.ExtConfig, SecretKey: o.SecretKey,
 		Store: database, Build: build, ManagerID: o.ID, HubURL: hub, HubClient: httpClient, HubProofKey: extwire.ProofKey(token),
 		Logf: log.New(stderr, "extensions: ", log.LstdFlags).Printf,
-		Hub:  lazyHost{c: func() *bus.Client { return bh.Client() }, b: func() *BusHub { return bh }}, Devices: devs,
+		Hub:  lazyHost{c: func() *bus.Client { return bh.Client() }, b: func() *assistant.BusHub { return bh }}, Devices: devs,
 		Assistant: func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 			return bh.Answer(ctx, method, params)
 		},
 		AssistantEvent: func(event string, params json.RawMessage) { bh.TellLocal(event, params) },
 		TranscriptionChanged: func() {
 			if svc != nil {
-				svc.transcriptionReadinessChanged()
+				svc.TranscriptionReadinessChanged()
 			}
 		},
 		ToolsChanged: func() {
 			if svc != nil {
-				svc.extensionToolsChanged()
+				svc.ExtensionToolsChanged()
 			}
 		},
-		AssistantTools: func() []proto.Tool { return svc.toolsNow() },
+		AssistantTools: func() []proto.Tool { return svc.Tools(context.Background()) },
 		// The model providers' keys that are references, for their provider extensions' details (launcher_secrets.go).
-		LauncherReferences: func(ctx context.Context) []extmgr.LauncherReference { return svc.launcherReferences(ctx) },
-		AssistantMachine:   func() string { return svc.mainMachine(context.Background()) },
+		LauncherReferences: func(ctx context.Context) []extwire.LauncherReference { return svc.LauncherReferences(ctx) },
+		AssistantMachine:   func() string { machine, _ := svc.ExtensionPlacement(); return machine },
 		Ask:                func(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) { return svc.AskCard(ctx, ix) },
 		AskPrepared: func(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 			return svc.AskPreparedCard(ctx, ix, op)
 		},
-		DialRelay: func(ctx context.Context, query string) (*websocket.Conn, error) {
-			return bus.DialAt(ctx, hub, token, httpClient, devicewire.RelayPath, query)
-		},
-		Connected: func() bool { return bh.Client().Peer() != nil },
+		DialRelay: dialRelay,
+		Connected: connected,
 		Connection: func() any {
 			if p := bh.Client().Peer(); p != nil {
 				return p
 			}
 			return nil
 		},
-		Lang:     func() i18n.Lang { return svc.lang(context.Background()) },
-		Timezone: func() string { return svc.userTZ() },
+		Lang:     func() i18n.Lang { return svc.Language(context.Background()) },
+		Timezone: func() string { _, timezone := svc.ExtensionPlacement(); return timezone },
 		// The assistant's routes the app shows only when this manager serves them.
 		Features: []string{assistantwire.FeatureSettingsWiring}})
 	o.Errors.ext.Store(ext)
-	bh = NewBusHub(BusOptions{ID: o.ID, Hub: hub, Token: token, HTTPClient: httpClient, Version: version, Deploy: deploy,
+	bh = assistant.NewBusHub(assistant.BusOptions{ID: o.ID, Hub: hub, Token: token, HTTPClient: httpClient, Version: version, Deploy: deploy,
 		ConfigFile: o.ConfigFile, Outbox: database,
 		Logf: logf, Devices: devs, Extensions: ext, StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.TokenFirst})
 	// The model providers' keys are sealed with its own secret.key.
 	assistantStore := repositorystore.New(database)
-	svc = New(Options{Hub: bh, Store: func() Store { return assistantStore }, Logf: logf, Devices: devs,
+	svc = assistant.New(assistant.Options{Hub: bh, Store: func() assistant.Store { return assistantStore }, Logf: logf, Devices: devs,
 		SecretKey: o.SecretKey,
 		Trust:     devs, AgentDirs: devs, ID: o.ID, Build: version, RepositoryConfig: o.ConfigFile,
-		RemoteImageCache: filepath.Join(home, "cache", "remote-images")})
-	svc.models.picker = modelcatalog.NewCache(filepath.Join(home, "cache", "launcher-models"), time.Now, logf)
+		RemoteImageCache: filepath.Join(home, "cache", "remote-images"),
+		LauncherModels:   modelcatalog.NewCache(filepath.Join(home, "cache", "launcher-models"), time.Now, logf),
+		Secrets:          ext, MachineControls: ext, Wiring: ext, AuthRelay: ext})
 	svc.SetExtensions(ext) // the connectors', Cua's and ego's tools, in this process (fleet_tools.go)
 	// When the north star's recording began (north_star.go).
-	go svc.northStarStarted(ctx)
+	go svc.RecordNorthStarStart(ctx)
 	if o.Ready != nil {
 		o.Ready(func(ctx context.Context) (bool, string) {
 			if why := devs.ReloadBlocker(); why != "" {
 				return false, why
 			}
-			return managerIdle(ctx, bh, svc, ext, devs.Resident)
+			return bh.Idle(ctx, svc, ext, devs.Resident)
 		})
 	}
 	logf("connecting to %s as %s", hub, o.ID)
@@ -449,7 +436,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 // the outbox like the assistant's (outbox.go), when b gives one.
 type lazyHost struct {
 	c func() *bus.Client
-	b func() *BusHub
+	b func() *assistant.BusHub
 }
 
 func (l lazyHost) Call(ctx context.Context, method string, params, out any) error {
@@ -457,53 +444,10 @@ func (l lazyHost) Call(ctx context.Context, method string, params, out any) erro
 }
 
 func (l lazyHost) Notify(event string, params any) error {
-	if bc, ok := params.(Broadcast); ok && event == assistantwire.EventBroadcast && l.b != nil {
-		if bh := l.b(); bh != nil && bh.out != nil {
-			return bh.sendBroadcast(context.Background(), bc)
-		}
+	if l.b != nil {
+		return l.b().NotifyExtension(event, params)
 	}
 	return l.c().Notify(event, params)
-}
-
-// hubConfig is what the assistant reads of the hub's hub.json.
-type hubConfig struct {
-	DatabaseDir string `json:"database_dir"`
-	DatabaseURL string `json:"database_url"`
-	Listen      string `json:"listen"`
-}
-
-// readHubConfig reads hub.json in the data directory (~/.persona, or ~/.persona) with the environment over it, as the
-// hub does (its envOverrides); a missing file is no error.
-func readHubConfig() (hubConfig, error) {
-	cfg := hubConfig{Listen: ":18660"}
-	b, err := os.ReadFile(filepath.Join(identity.HomeDir(), "hub.json"))
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(b, &cfg); err != nil {
-			return cfg, fmt.Errorf("hub.json: %w", err)
-		}
-	case !os.IsNotExist(err):
-		return cfg, err
-	}
-	if v := identity.Getenv(dbpath.DirEnv); v != "" {
-		cfg.DatabaseDir = v
-	}
-	if v := identity.Getenv("PERSONA_DATABASE_URL"); v != "" {
-		cfg.DatabaseURL = v
-	}
-	if v := identity.Getenv("PERSONA_LISTEN"); v != "" {
-		cfg.Listen = v
-	}
-	return cfg, nil
-}
-
-func (c hubConfig) managerDatabasePath(home string) (string, error) {
-	legacy := c.DatabaseURL
-	old := managerconf.ReadOwnDatabase(home)
-	if legacy == "" && (old.Name != "" || old.URL != "" || old.Container != "") {
-		legacy = "legacy"
-	}
-	return dbpath.Resolve(home, c.DatabaseDir, dbpath.Manager, legacy)
 }
 
 // externalHub is the hub an assistant the hub didn't bind connects to, and its TLS pin. PERSONA_ASSISTANT_HUB is the
@@ -555,3 +499,48 @@ func managerErrorBuild(b update.Build) errreport.Build {
 	}
 	return out
 }
+
+// runManagerProcess is `personad manager run`: the manager whose manager.json is in dir, until ctx ends. Its data
+// directory is dir (PERSONA_HOME too, for what it starts). When the hub refuses its
+// token (removed in the app, or installed again elsewhere) it says so once and returns bus.ErrRevoked, not trying
+// again with it.
+func runManagerProcess(ctx context.Context, build update.Build, dir string) error {
+	logger := log.New(os.Stderr, "manager: ", log.LstdFlags)
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	c, err := managerconf.ReadManagerConfig(dir)
+	if err != nil {
+		return err
+	}
+	// Its sections of the configuration are in its manager.json, beside who it is; a hub.json of its directory (an
+	// older build read the sections there) moves in once. One that does not read stops it before it opens its
+	// database (its service starts it again, and it says why again).
+	file := filepath.Join(dir, managerconf.ManagerFile)
+	ext, err := moveConfig(dir, file, nil, logger.Printf)
+	if err != nil {
+		return err
+	}
+	path, err := c.LocalDatabasePath(dir)
+	if err != nil {
+		return err
+	}
+	// What it starts (extensions, tools) finds its data directory, not the hub's.
+	_ = identity.Setenv("PERSONA_HOME", dir)
+	deploy := identity.Getenv("PERSONA_ASSISTANT_DEPLOY")
+	if deploy == "" {
+		deploy = "external"
+		if _, err := os.Stat("/.dockerenv"); err == nil {
+			deploy = "docker"
+		}
+	}
+	return run(ctx, build, runOptions{ID: c.ID, Hub: c.Hub, Token: c.Token, Fingerprint: c.Fingerprint, Deploy: deploy,
+		Dir: dir, ConfigFile: file, ExtConfig: ext, DatabasePath: path, StopWhenRevoked: true, Logf: logger.Printf})
+}
+
+// pinnedHTTPClient dials the hub only when its TLS key is fp's.
+func pinnedHTTPClient(fp string) *http.Client { return link.Pinned(fp) }
+
+// The assistant exposes this setting only when its device layer implements the switch.
+var _ settings.BotmuxSwitch = (*devices.Devices)(nil)

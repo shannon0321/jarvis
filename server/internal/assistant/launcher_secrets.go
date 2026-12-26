@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/extension"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -18,18 +18,16 @@ import (
 // Saving the reference in Settings is the owner's standing approval for that launcher; the manager keeps a resolved
 // value in memory for a while (extmgr secret_kept.go), never on disk.
 
-// launcherSecrets is what the launchers ask of the provider extensions (extmgr.Manager).
-type launcherSecrets interface {
+// SecretPort is what the launchers ask of the provider extensions (extmgr.Manager).
+type SecretPort interface {
 	// LauncherSecret is reference's value for launcher on machine ("" for the manager's own calls).
 	LauncherSecret(ctx context.Context, reference, launcher, machine string) (string, error)
 	// ForgetLauncherSecrets drops what is kept of launcher's keys.
 	ForgetLauncherSecrets(launcher string)
 	SecretProviderOf(reference string) (extension.SecretProvider, bool)
 	// SecretReference is reference as a settings field shows it.
-	SecretReference(ctx context.Context, reference string) *extmgr.SecretReferenceView
+	SecretReference(ctx context.Context, reference string) *extwire.SecretReferenceView
 }
-
-var _ launcherSecrets = (*extmgr.Manager)(nil)
 
 // keyReference is the reference a sealed key holds; false for a key, no key or one that does not open.
 func (s *Service) keyReference(sealed string) (string, bool) {
@@ -44,7 +42,7 @@ func (s *Service) keyReference(sealed string) (string, bool) {
 }
 
 // openLauncherKey is a sealed key of launcher as it is used on machine ("" for the manager's own calls): the key, or
-// the value its reference resolves to. A reference that does not resolve is the provider's error (*extmgr.SecretError,
+// the value its reference resolves to. A reference that does not resolve is the provider's error (*extwire.SecretError,
 // in the asker's language), so a start it refuses says why.
 func (s *Service) openLauncherKey(ctx context.Context, sealed, launcher, machine string) (string, error) {
 	if sealed == "" {
@@ -126,9 +124,9 @@ func (s *Service) forgetLauncherSecrets(launcher string) {
 // withKeyReferences fills the managed views' key_reference and machine_key_references: where a key is a reference,
 // the reference and what it names, never a value.
 func (s *Service) withKeyReferences(ctx context.Context, views []LauncherView, keys []machineKey) {
-	view := func(ref string) *extmgr.SecretReferenceView {
+	view := func(ref string) *extwire.SecretReferenceView {
 		if s.refs == nil {
-			return &extmgr.SecretReferenceView{Reference: ref, Title: ref}
+			return &extwire.SecretReferenceView{Reference: ref, Title: ref}
 		}
 		return s.refs.SecretReference(ctx, ref)
 	}
@@ -145,7 +143,7 @@ func (s *Service) withKeyReferences(ctx context.Context, views []LauncherView, k
 			}
 			if ref, ok := s.keyReference(k.KeySealed); ok {
 				if views[i].MachineKeyReferences == nil {
-					views[i].MachineKeyReferences = map[string]*extmgr.SecretReferenceView{}
+					views[i].MachineKeyReferences = map[string]*extwire.SecretReferenceView{}
 				}
 				views[i].MachineKeyReferences[k.Machine] = view(ref)
 			}
@@ -154,8 +152,8 @@ func (s *Service) withKeyReferences(ctx context.Context, views []LauncherView, k
 }
 
 // launcherReferences are the stored providers' keys that hold references, for the provider extensions' details.
-func (s *Service) launcherReferences(ctx context.Context) []extmgr.LauncherReference {
-	var out []extmgr.LauncherReference
+func (s *Service) LauncherReferences(ctx context.Context) []extwire.LauncherReference {
+	var out []extwire.LauncherReference
 	stored := s.storedLaunchers(ctx)
 	name := func(launcher string) string {
 		for _, l := range stored {
@@ -167,7 +165,7 @@ func (s *Service) launcherReferences(ctx context.Context) []extmgr.LauncherRefer
 	}
 	for _, l := range stored {
 		if ref, ok := s.keyReference(l.KeySealed); ok {
-			out = append(out, extmgr.LauncherReference{Launcher: l.Name, LauncherName: name(l.Name), Reference: ref})
+			out = append(out, extwire.LauncherReference{Launcher: l.Name, LauncherName: name(l.Name), Reference: ref})
 		}
 	}
 	var keys []machineKey
@@ -179,7 +177,7 @@ func (s *Service) launcherReferences(ctx context.Context) []extmgr.LauncherRefer
 			continue
 		}
 		if ref, ok := s.keyReference(k.KeySealed); ok {
-			out = append(out, extmgr.LauncherReference{Launcher: k.Launcher, LauncherName: name(k.Launcher), Machine: k.Machine, Reference: ref})
+			out = append(out, extwire.LauncherReference{Launcher: k.Launcher, LauncherName: name(k.Launcher), Machine: k.Machine, Reference: ref})
 		}
 	}
 	return out

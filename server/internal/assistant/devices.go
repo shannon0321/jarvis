@@ -3,12 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"net/http"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -37,13 +36,13 @@ type Devices interface {
 	// What the fleet reads of the machines (fleet_machines.go): every machine, one's id as the devices know it (an id
 	// another one absorbed: that one), its sessions as its node listed them, when its node's connection began, the
 	// token usage.
-	List() []devices.Summary
+	List() []devicewire.Summary
 	// Summary is List's entry for the machine id names (Canonical(id)'s), false when List has none: one machine,
 	// without building the others.
-	Summary(id string) (devices.Summary, bool)
+	Summary(id string) (devicewire.Summary, bool)
 	// Shown is whether a machine's list is its node's and until when it is shown as before while its node is away
-	// (devices.Shown); false when there is no such machine.
-	Shown(id string) (devices.Shown, bool)
+	// (devicewire.Shown); false when there is no such machine.
+	Shown(id string) (devicewire.Shown, bool)
 	// MachineResources returns the retained system and latest sample, including a stale sample's timestamp.
 	MachineResources(id string) (*proto.Machine, *proto.MetricSample, *bool)
 	Canonical(id string) string
@@ -200,4 +199,43 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 		return s.Context(ctx, ContextParams{SessionID: p.SessionID, MachineID: machine, Ack: p.Ack, RecoveryID: p.RecoveryID, RecoveryOnly: p.RecoveryOnly, Supervision: p.Supervision}), true, nil
 	}
 	return nil, false, nil
+}
+
+// HandleNodeRequest dispatches a connected computer's requests after checking its trust.
+func (s *Service) HandleNodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
+	if !waitsOnPerson(method) && method != "mcp.tools" {
+		s.nodeAnswering.Add(1)
+		defer s.nodeAnswering.Add(-1)
+	}
+	if err := s.machineTrust(ctx, machine); err != nil {
+		return nil, true, err
+	}
+	if out, ok, err := s.NodeAnswer(ctx, machine, method, params); ok {
+		return out, ok, err
+	}
+	return s.NodeRequest(ctx, machine, method, params)
+}
+
+// NodeUpdateHandoffGrace supplies the configured update grace to the device manager.
+func (s *Service) NodeUpdateHandoffGrace() time.Duration {
+	return nodeUpdateHandoffGraceOf(s.hello(context.Background()))
+}
+
+// NodePromptLanguage supplies the language for prompts sent by the device manager.
+func (s *Service) NodePromptLanguage() string {
+	ctx := context.Background()
+	return s.replyLang(ctx, s.hello(ctx).Locale)
+}
+
+// NodeHeldChanged publishes the updated session list when the device manager's held messages change.
+func (s *Service) NodeHeldChanged(machine string) { s.publishSessions(machine) }
+
+// NodeInteractionPending reports whether the device manager must hold further input.
+func (s *Service) NodeInteractionPending(machine, session string) bool {
+	return s.segmentBlocked(machine, session)
+}
+
+// NodeConnectCalls are the assistant's configuration calls for a newly connected computer.
+func (s *Service) NodeConnectCalls(ctx context.Context, machine string) []devicewire.NodeCall {
+	return s.managedNodeCalls(ctx, machine)
 }

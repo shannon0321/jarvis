@@ -3,17 +3,17 @@ package assistant
 import (
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 )
 
 // summaryIn is the entry of list with the id canon: how a fake's Summary answers from its List.
-func summaryIn(list []devices.Summary, canon string) (devices.Summary, bool) {
+func summaryIn(list []devicewire.Summary, canon string) (devicewire.Summary, bool) {
 	for _, s := range list {
 		if s.ID == canon {
 			return s, true
 		}
 	}
-	return devices.Summary{}, false
+	return devicewire.Summary{}, false
 }
 
 // fleetMachineByList is fleetMachine as it was: every machine built to pick the one with the id's canonical form.
@@ -43,7 +43,7 @@ func (d *aliasDevs) Canonical(id string) string {
 	return id
 }
 
-func (d *aliasDevs) Summary(id string) (devices.Summary, bool) {
+func (d *aliasDevs) Summary(id string) (devicewire.Summary, bool) {
 	return summaryIn(d.List(), d.Canonical(id))
 }
 

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -91,7 +91,7 @@ func TestReadinessScenariosGolden(t *testing.T) {
 			s := newServiceOn(t, f, &memStore{})
 			if sc.name == "pending" {
 				s.trustSrc = &trustStore{pending: []string{scenarioMachine}}
-				s.devs = &readinessPendingDevices{list: []devices.Summary{{ID: scenarioMachine, Name: scenarioName, Online: true, Reachable: true}}}
+				s.devs = &readinessPendingDevices{list: []devicewire.Summary{{ID: scenarioMachine, Name: scenarioName, Online: true, Reachable: true}}}
 			}
 			out := map[string]any{}
 			if sc.start {

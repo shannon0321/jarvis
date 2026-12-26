@@ -18,7 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -320,14 +320,9 @@ func (w wiringInbox) Channels(ctx context.Context) ([]wiring.Channel, error) {
 		}
 		out = append(out, c)
 	}
-	if ext, ok := w.s.ext.(interface {
-		WiringSources(context.Context) ([]extmgr.WiringSource, bool)
-	}); ok {
-		sources, _ := ext.WiringSources(ctx)
-		for _, src := range sources {
-			if src.Kind == extmgr.WiringConnector && src.Pulls {
-				out = append(out, wiringConnectorChannel(src))
-			}
+	for _, src := range w.s.extensionWiring(ctx) {
+		if src.Kind == extwire.WiringConnector && src.Pulls {
+			out = append(out, wiringConnectorChannel(src))
 		}
 	}
 	pushes, err := w.s.inbox.PushSources(ctx, time.Now().Add(-7*24*time.Hour))
@@ -358,7 +353,7 @@ func (w wiringInbox) directMain(ctx context.Context, v channel.View) bool {
 }
 
 // wiringConnectorChannel is a connector's way into the Inbox, by its last read: enabled but never read is unobserved.
-func wiringConnectorChannel(src extmgr.WiringSource) wiring.Channel {
+func wiringConnectorChannel(src extwire.WiringSource) wiring.Channel {
 	c := wiring.Channel{Class: wiring.Connectors, ID: src.ID, Title: src.Name, Source: src.ID, Coverage: "observed",
 		State: "enabled"}
 	switch {

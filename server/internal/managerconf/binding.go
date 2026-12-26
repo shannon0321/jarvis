@@ -102,3 +102,6 @@ func LocalHubURL(listen string) string {
 func BuiltinCheckArgs() []string {
 	return []string{"manager", "install", "--builtin", "--check"}
 }
+
+// DeployService is the deployment mode for the built-in manager running as a service on the hub's machine.
+const DeployService = "service"

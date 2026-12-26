@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -83,7 +83,7 @@ func ApplyMachineSystem(row *MachineFacts, m *proto.Machine) {
 }
 
 // ControlsFacts formats c as machines_list reports it for a Mac that is up or not.
-func ControlsFacts(c extmgr.MachineControl, id string, up bool, web string, screenDenied bool) *MachineControls {
+func ControlsFacts(c extwire.MachineControl, id string, up bool, web string, screenDenied bool) *MachineControls {
 	out := &MachineControls{ComputerUse: "off", Browser: c.Browser, LiveScreen: Unknown("screen_sharing_off")}
 	if c.ComputerUse != "" {
 		out.ComputerUse = c.Driver

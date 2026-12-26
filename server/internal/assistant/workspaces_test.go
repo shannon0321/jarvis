@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -85,18 +85,18 @@ func (d *boardDevs) Canonical(id string) string {
 	}
 	return id
 }
-func (d *boardDevs) List() []devices.Summary {
+func (d *boardDevs) List() []devicewire.Summary {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := []devices.Summary{}
+	out := []devicewire.Summary{}
 	for _, id := range d.order {
 		if m := d.machines[id]; m != nil {
-			out = append(out, devices.Summary{ID: id, Name: id, Online: m.online})
+			out = append(out, devicewire.Summary{ID: id, Name: id, Online: m.online})
 		}
 	}
 	return out
 }
-func (d *boardDevs) Summary(id string) (devices.Summary, bool) {
+func (d *boardDevs) Summary(id string) (devicewire.Summary, bool) {
 	return summaryIn(d.List(), d.Canonical(id))
 }
 func (d *boardDevs) MachineResources(string) (*proto.Machine, *proto.MetricSample, *bool) {
@@ -132,7 +132,7 @@ func (d *boardDevs) CallNode(ctx context.Context, id, method string, params json
 	m := d.machines[d.canon(id)]
 	d.mu.Unlock()
 	if m == nil {
-		return nil, devices.ErrNoMachine
+		return nil, devicewire.ErrNoMachine
 	}
 	if !m.online || m.fn == nil {
 		return nil, apierr.ErrOffline

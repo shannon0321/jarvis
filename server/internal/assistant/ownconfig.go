@@ -137,3 +137,9 @@ func (c ownConfig) over(h Hello) Hello {
 	}
 	return h
 }
+
+// ValidateOwnConfig checks the assistant's sections before the manager starts.
+func ValidateOwnConfig(file string) error {
+	_, err := readOwnConfig(file)
+	return err
+}

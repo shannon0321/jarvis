@@ -12,7 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -62,7 +62,7 @@ func (v viaNode) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	var out json.RawMessage
 	if v.s.devs == nil {
-		err = devices.ErrNoMachine
+		err = devicewire.ErrNoMachine
 	} else {
 		out, err = v.s.devs.CallNode(ctx, v.machine, proto.MethodModelHTTP, raw)
 	}
@@ -89,7 +89,7 @@ func (e viaPermanentError) SkipAIGate() bool { return true }
 // computer; one this manager no longer has, as at a save. The node's own errors (an old node, the provider out of
 // reach from there) go as they are.
 func (v viaNode) err(ctx context.Context, err error) error {
-	if errors.Is(err, devices.ErrNoMachine) {
+	if errors.Is(err, devicewire.ErrNoMachine) {
 		return viaPermanentError{errViaMachine(v.machine)}
 	}
 	var re *rpc.Error

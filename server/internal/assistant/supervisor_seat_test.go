@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -502,9 +502,9 @@ func TestASupervisorsMachinesListIsDeferredReadOnlyAndExcludesWorkMachines(t *te
 	devs.add("server", "server")
 	devs.add("box", "box")
 	s.devs = devs
-	s.SetExtensions(&controlsExt{controls: map[string]extmgr.MachineControl{
+	s.controls = &controlsExt{controls: map[string]extwire.MachineControl{
 		"box": {ComputerUse: "on", Driver: "native", Browser: true, Reported: true, ScreenSharing: true},
-	}})
+	}}
 	f.mu.Lock()
 	f.devices = []Device{
 		{ID: "server", Name: "server", Online: true, Reachable: true},

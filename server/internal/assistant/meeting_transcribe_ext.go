@@ -5,7 +5,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
 
@@ -21,6 +20,3 @@ type transcribers interface {
 	// extension is uninstalled and installed again (or another one is installed with its id), never on an upgrade.
 	TranscriptionInstall(ref string) string
 }
-
-// The extensions in this process are the manager's transcribers.
-var _ transcribers = (*extmgr.Manager)(nil)

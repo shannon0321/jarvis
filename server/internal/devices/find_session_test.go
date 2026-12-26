@@ -10,7 +10,7 @@ import (
 // FindSession reads the sessions of the machine Views lists with the id, as Views' copies of them were read before
 // #3197: the same answer for each listed session and for none, without copying a session.
 func TestFindSessionReadsTheListedMachine(t *testing.T) {
-	d := ListedMachinesWithSessions(t, 4, 30)
+	d := listedMachinesWithSessions(t, 4, 30)
 	for _, v := range d.Views() {
 		m := d.listed(v.ID)
 		old := m.sessionList() // what the view carried

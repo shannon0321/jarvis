@@ -2,8 +2,13 @@ package managerconf
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/dbpath"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 )
 
 // The built-in manager's own database: where it is, in its
@@ -58,4 +63,46 @@ func ReadOwnDatabase(home string) OwnDatabase {
 		}
 	}
 	return d
+}
+
+// HubConfig is the portion of hub.json used by the built-in manager.
+type HubConfig struct {
+	DatabaseDir string `json:"database_dir"`
+	DatabaseURL string `json:"database_url"`
+	Listen      string `json:"listen"`
+}
+
+// ReadHubConfig reads the hub configuration from home and applies environment overrides.
+// A missing file leaves the defaults in force.
+func ReadHubConfig(home string) (HubConfig, error) {
+	cfg := HubConfig{Listen: ":18660"}
+	b, err := os.ReadFile(filepath.Join(home, "hub.json"))
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			return cfg, fmt.Errorf("hub.json: %w", err)
+		}
+	case !os.IsNotExist(err):
+		return cfg, err
+	}
+	if v := identity.Getenv(dbpath.DirEnv); v != "" {
+		cfg.DatabaseDir = v
+	}
+	if v := identity.Getenv("PERSONA_DATABASE_URL"); v != "" {
+		cfg.DatabaseURL = v
+	}
+	if v := identity.Getenv("PERSONA_LISTEN"); v != "" {
+		cfg.Listen = v
+	}
+	return cfg, nil
+}
+
+// ManagerDatabasePath resolves the built-in manager's SQLite path.
+func (c HubConfig) ManagerDatabasePath(home string) (string, error) {
+	legacy := c.DatabaseURL
+	old := ReadOwnDatabase(home)
+	if legacy == "" && (old.Name != "" || old.URL != "" || old.Container != "") {
+		legacy = "legacy"
+	}
+	return dbpath.Resolve(home, c.DatabaseDir, dbpath.Manager, legacy)
 }

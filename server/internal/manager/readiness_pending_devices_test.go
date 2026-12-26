@@ -1,13 +1,17 @@
-package assistant
+package manager
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/devices"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -59,13 +63,22 @@ func TestReadinessPendingDeviceHandover(t *testing.T) {
 		t.Fatal("device layer did not report its machines")
 	}
 
-	f := newFakeHub()
-	s := withSettings(t, f, New(Options{Hub: f, Devices: d, Trust: d, Logf: testLogf(t)}))
+	hub := &readinessHub{}
+	s := assistant.New(assistant.Options{Hub: hub, Devices: d, Trust: d, Logf: t.Logf})
 	check := func(wantCode, wantMachine string) {
 		t.Helper()
-		r := getReadiness(t, s, "probe=1", "en")
-		step := readinessStep(t, r, StepComputer)
-		if r.Ready || r.Mode != ReadinessSetup || step.Code != wantCode || step.Machine != wantMachine || r.Probe != nil {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/readiness?probe=1", nil)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		var r assistant.Readiness
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &r) != nil {
+			t.Fatalf("readiness: %d %s", rec.Code, rec.Body)
+		}
+		step := r.Steps[0]
+		if step.ID != assistant.StepComputer {
+			t.Fatalf("unexpected first readiness step: %+v", step)
+		}
+		if r.Ready || r.Mode != assistant.ReadinessSetup || step.Code != wantCode || step.Machine != wantMachine || r.Probe != nil {
 			t.Fatalf("readiness after handover: %+v", r)
 		}
 		if wantMachine != "" && (r.Machine == nil || r.Machine.ID != wantMachine || r.Machine.Name != "Example Laptop") {
@@ -76,9 +89,14 @@ func TestReadinessPendingDeviceHandover(t *testing.T) {
 		}
 	}
 	check(proto.CodeMachinePending, "own-laptop")
-	status, body := serveJSON(t, s, "POST", "/api/v1/assistant/conversations", "en", `{"prompt":"Hello","main":true}`)
-	if status != 409 || body["code"] != proto.CodeMachinePending {
-		t.Fatalf("starting before confirmation: %d %v", status, body)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations", strings.NewReader(`{"prompt":"Hello","main":true}`))
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.Code != proto.CodeMachinePending {
+		t.Fatalf("starting before confirmation: %d %s", rec.Code, rec.Body)
 	}
 
 	// A failed trust read must not keep offering the previous confirmation target.
@@ -96,9 +114,22 @@ func TestReadinessPendingDeviceHandover(t *testing.T) {
 	// Confirmation changes the handover and the hub's filtered list. The same computer may still be offline.
 	cfg.Pending = []string{"another-manager"}
 	d.Configure(cfg)
-	f.mu.Lock()
-	f.hello.Assistant.MachineID = "own-laptop"
-	f.devices = []Device{{ID: "own-laptop", Name: "Example Laptop", Kind: "link"}}
-	f.mu.Unlock()
-	check(codeNodeUnreachable, "own-laptop")
+	hub.hello.Assistant.MachineID = "own-laptop"
+	hub.devices = []assistant.Device{{ID: "own-laptop", Name: "Example Laptop", Kind: "link"}}
+	check("node_unreachable", "own-laptop")
+}
+
+type readinessHub struct {
+	assistant.Hub
+	hello   assistant.Hello
+	devices []assistant.Device
+}
+
+func (h *readinessHub) Hello(context.Context) (assistant.Hello, error) { return h.hello, nil }
+
+func (h *readinessHub) DeviceCall(_ context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+	if p.Method == assistant.DeviceDevicesList {
+		return json.Marshal(map[string]any{"devices": h.devices})
+	}
+	return nil, errors.New("no node connection")
 }

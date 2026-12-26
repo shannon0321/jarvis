@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/streams"
 )
@@ -23,12 +23,12 @@ type mirrorDevices struct {
 	lists   map[string][]proto.Session
 }
 
-func (d *mirrorDevices) Views() []devices.View {
+func (d *mirrorDevices) Views() []devicewire.View {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make([]devices.View, 0, len(d.ids))
+	out := make([]devicewire.View, 0, len(d.ids))
 	for _, id := range d.ids {
-		out = append(out, devices.View{Summary: devices.Summary{ID: id, Name: d.names[id], Kind: "ssh", SSHHost: id,
+		out = append(out, devicewire.View{Summary: devicewire.Summary{ID: id, Name: d.names[id], Kind: "ssh", SSHHost: id,
 			Online: true}, Info: proto.NodeInfo{OS: "linux", Arch: "amd64"}})
 	}
 	return out

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -25,16 +25,10 @@ func (d *resourceDevs) MachineResources(id string) (*proto.Machine, *proto.Metri
 
 // controlsExt is extensions that say what can be done on each Mac (machineControlSource), and nothing else.
 type controlsExt struct {
-	ExtensionTools
-	controls map[string]extmgr.MachineControl
+	controls map[string]extwire.MachineControl
 }
 
-func (e *controlsExt) MachineControls() map[string]extmgr.MachineControl { return e.controls }
-
-// AgentTools: no connector of this fake offers tools, so the instructions name no mailbox and no subscription.
-func (e *controlsExt) AgentTools(context.Context, bool) (agents, assistantOnly []proto.Tool) {
-	return nil, nil
-}
+func (e *controlsExt) MachineControls() map[string]extwire.MachineControl { return e.controls }
 
 func TestMachinesListShowsCurrentModelProfileAndTimezone(t *testing.T) {
 	s, _, store := modelService(t)
@@ -316,10 +310,10 @@ func TestMachinesListSaysWhatEachComputerCanDo(t *testing.T) {
 	f.hello.PublicURL = "https://hub.example.com"
 	s := newTestService(t, f)
 	s.devs = &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{"mac": {}, "mini": {}, "box": {}}}
-	s.SetExtensions(&controlsExt{controls: map[string]extmgr.MachineControl{
+	s.controls = &controlsExt{controls: map[string]extwire.MachineControl{
 		"mac":  {ComputerUse: "auto", Driver: "lcu", Browser: true, Reported: true, ScreenSharing: true, ScreenPermission: "missing", ScreenAsked: true},
 		"mini": {Browser: true, Reported: true, ScreenSharing: true, ScreenPermission: "granted"},
-	}})
+	}}
 	text, err := s.toolMachinesList(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

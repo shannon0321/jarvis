@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -119,9 +119,9 @@ type LauncherView struct {
 	ViaMachine string `json:"via_machine,omitempty"`
 	// KeyReference (managed): the key is a reference to a provider extension's secret: the reference and what it
 	// names, never the value (launcher_secrets.go). MachineKeyReferences: the same for the computers' own keys.
-	KeyReference         *extmgr.SecretReferenceView            `json:"key_reference,omitempty"`
-	MachineKeyReferences map[string]*extmgr.SecretReferenceView `json:"machine_key_references,omitempty"`
-	keySealed            string                                 // the stored key, for withKeyReferences
+	KeyReference         *extwire.SecretReferenceView            `json:"key_reference,omitempty"`
+	MachineKeyReferences map[string]*extwire.SecretReferenceView `json:"machine_key_references,omitempty"`
+	keySealed            string                                  // the stored key, for withKeyReferences
 	// Definition per machine (zshrc launchers, detail only): the function body, secrets masked.
 	Definitions map[string]string `json:"definitions,omitempty"`
 	// Details per machine (zshrc launchers, detail only): what the launcher really sets when run (node/launcherprobe.go).

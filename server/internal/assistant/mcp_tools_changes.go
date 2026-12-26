@@ -109,7 +109,7 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 // extension configured, switched, installed, upgraded, removed or started again). Every tool watch lists again, and a
 // conversation whose tools did change is sent tools/list_changed, so turning ego on for a Mac brings browser_look and
 // browser_run to a running conversation at once.
-func (s *Service) extensionToolsChanged() { s.mcpChanges.notify() }
+func (s *Service) ExtensionToolsChanged() { s.mcpChanges.notify() }
 
 // extensionToolsWait bounds the extensions' answer for a revision: a manager whose extensions are still starting does
 // not hold a tool watch up.

@@ -114,7 +114,7 @@ var (
 )
 
 // The parts import each other only through the contract packages: the hub imports no manager or node package, a
-// manager no hub package, the node neither.
+// manager no hub package, the node neither. Only internal/manager wires the sibling managers together.
 func TestPartsStayApart(t *testing.T) {
 	rules := []struct {
 		part      string
@@ -126,6 +126,12 @@ func TestPartsStayApart(t *testing.T) {
 			"the hub only relays: move the code into the manager and reach it over the bus (assistantwire, devicewire, extwire)"},
 		{"manager", managerPart, hubPart,
 			"a manager reaches the hub only over the bus: use the contract packages (assistantwire, devicewire, extwire) instead"},
+		{"assistant", []string{"internal/assistant/..."}, []string{"internal/devices", "internal/extmgr", "internal/manager"},
+			"give the assistant consumer ports and wire them in internal/manager"},
+		{"devices", []string{"internal/devices/..."}, []string{"internal/assistant", "internal/extmgr", "internal/manager"},
+			"give devices consumer ports and wire them in internal/manager"},
+		{"extmgr", []string{"internal/extmgr/..."}, []string{"internal/assistant", "internal/devices", "internal/manager"},
+			"give extensions consumer ports and wire them in internal/manager"},
 		{"node", nodePart, append(slices.Clone(hubPart), managerPart...),
 			"the node talks to its manager only through the node protocol (proto, nodeproto, devicewire): use those types instead"},
 	}
@@ -133,9 +139,14 @@ func TestPartsStayApart(t *testing.T) {
 	used := map[string]bool{}
 	for _, r := range rules {
 		for _, root := range r.roots {
-			for _, dep := range goList(t, "{{.ImportPath}}", true, root) {
+			deps := goList(t, "{{.ImportPath}}", true, root)
+			if strings.HasSuffix(root, "/...") {
+				// Cross-manager tests belong with process composition.
+				deps = append(deps, goList(t, "{{join .TestImports \" \"}} {{join .XTestImports \" \"}}", false, root)...)
+			}
+			for _, dep := range deps {
 				rel, ok := strings.CutPrefix(dep, modulePath)
-				if !ok || slices.ContainsFunc(r.roots, func(own string) bool { return under(rel, own) }) {
+				if !ok || slices.ContainsFunc(r.roots, func(own string) bool { return under(rel, strings.TrimSuffix(own, "/...")) }) {
 					continue
 				}
 				for _, f := range r.forbidden {

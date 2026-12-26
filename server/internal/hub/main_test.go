@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/manager"
 	"github.com/shannon0321/jarvis/server/internal/testhome"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -17,7 +17,7 @@ import (
 func TestMain(m *testing.M) {
 	listenHelpers()
 	if os.Getenv("PERSONA_TEST_ASSISTANT") == "1" {
-		if err := assistant.Main(context.Background(), update.Build{Version: "test"}, os.Stdin); err != nil {
+		if err := manager.RunAssistant(context.Background(), update.Build{Version: "test"}, os.Stdin); err != nil {
 			log.Fatal(err)
 		}
 		return

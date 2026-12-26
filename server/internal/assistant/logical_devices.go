@@ -11,7 +11,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/logicalindex"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/devices"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -103,7 +102,7 @@ func (d *logicalDevices) Canonical(machine string) string {
 	return d.Devices.Canonical(machine)
 }
 
-func (d *logicalDevices) List() []devices.Summary {
+func (d *logicalDevices) List() []devicewire.Summary {
 	out := d.Devices.List()
 	rows, _, err := d.s.logicalIndex()
 	if err != nil {
@@ -133,7 +132,7 @@ func (d *logicalDevices) List() []devices.Summary {
 	return out
 }
 
-func (d *logicalDevices) Summary(machine string) (devices.Summary, bool) {
+func (d *logicalDevices) Summary(machine string) (devicewire.Summary, bool) {
 	if m, ok := d.Devices.Summary(machine); ok {
 		m.ID = d.Canonical(machine)
 		if !m.Online {
@@ -148,10 +147,10 @@ func (d *logicalDevices) Summary(machine string) (devices.Summary, bool) {
 		m.ID = machine
 		return m, found
 	}
-	return devices.Summary{}, false
+	return devicewire.Summary{}, false
 }
 
-func (d *logicalDevices) Shown(machine string) (devices.Shown, bool) {
+func (d *logicalDevices) Shown(machine string) (devicewire.Shown, bool) {
 	if target, ok := d.liveTarget(machine); ok {
 		return d.Devices.Shown(target)
 	}
@@ -161,7 +160,7 @@ func (d *logicalDevices) Shown(machine string) (devices.Shown, bool) {
 	if a, ok := logicalindex.ActiveOn(d.s.logicalIndex, machine); ok {
 		return d.Devices.Shown(a.MachineID)
 	}
-	return devices.Shown{}, false
+	return devicewire.Shown{}, false
 }
 
 func (d *logicalDevices) ConnectedAt(machine string) time.Time {
@@ -364,7 +363,7 @@ func (s *Service) switchPhase(machine, session string) string {
 }
 
 // The manager retains the root bus destination when its original computer disappears.
-func (s *Service) logicalProjectStates(st devicewire.States) devicewire.States {
+func (s *Service) ProjectNodeStates(st devicewire.States) devicewire.States {
 	rows, _, err := s.logicalIndex()
 	if err != nil {
 		return st

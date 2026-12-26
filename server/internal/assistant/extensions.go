@@ -88,9 +88,9 @@ func (b *BusHub) Answer(ctx context.Context, method string, params json.RawMessa
 // TellLocal is an event the extensions tell the assistant in this process (feishu.owner, kb.kick…).
 func (b *BusHub) TellLocal(event string, params json.RawMessage) { b.queueEvent(event, params) }
 
-// ExtensionTools are the nodes' MCP tools and gated commands that are the extensions' (internal/extmgr, in this
+// ExtensionPort are the nodes' MCP tools and gated commands that are the extensions' (internal/extmgr, in this
 // process): the connectors', Cua's, ego's, a gated command's card text, lark-cli's settings for the assistant's machine.
-type ExtensionTools interface {
+type ExtensionPort interface {
 	AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool)
 	CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (proto.ToolResult, bool)
 	// ConnectorTool says whether name is a connector's tool (an extension's), not Cua's or ego's: what a guest
@@ -120,14 +120,11 @@ func (s *Service) ownerHeard(session string) {
 }
 
 // SetExtensions gives the service the extensions' tools (before Run).
-func (s *Service) SetExtensions(e ExtensionTools) {
+func (s *Service) SetExtensions(e ExtensionPort) {
 	s.ext = e
 	source, _ := e.(hookengine.ExtensionSource)
 	s.wireLifecycleHooks(source)
 	s.heard, _ = e.(ownerHeard)
-	if r, ok := e.(launcherSecrets); ok {
-		s.refs = r
-	}
 	s.trans, _ = e.(transcribers)
 	s.repoExt, _ = e.(repository.Extensions)
 	s.repoStarted = nil
@@ -460,8 +457,16 @@ func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, repla
 // mainMachine is where the assistant's conversations run (the extensions give only it the skills' gated commands).
 func (s *Service) mainMachine(ctx context.Context) string { return s.settings(ctx).MachineID }
 
-// userTZ is the user's time zone by name, "" while it is not known.
-func (s *Service) userTZ() string { return s.settings(context.Background()).Timezone }
+// ExtensionPlacement gives extensions the computer and time zone used by the assistant.
+func (s *Service) ExtensionPlacement() (machine, timezone string) {
+	p := s.settings(context.Background())
+	return p.MachineID, p.Timezone
+}
 
-// toolsNow are the assistant's tools (a connector's may not shadow one).
-func (s *Service) toolsNow() []proto.Tool { return s.Tools(context.Background()) }
+// NotifyExtension queues app updates from an extension through the manager's outbox.
+func (b *BusHub) NotifyExtension(event string, params any) error {
+	if bc, ok := params.(Broadcast); ok && event == assistantwire.EventBroadcast && b.out != nil {
+		return b.sendBroadcast(context.Background(), bc)
+	}
+	return b.client.Notify(event, params)
+}

@@ -89,7 +89,7 @@ func (e *env) runManager(ctx context.Context, build update.Build, dir string) er
 	}
 	for {
 		before, _ := assistant.ReadManagerConfig(dir)
-		err := assistant.RunManager(ctx, build, dir)
+		err := runManagerProcess(ctx, build, dir)
 		if errors.Is(err, dbpath.ErrMigrationRequired) {
 			return ConfigError{err}
 		}
@@ -175,7 +175,7 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 		} else {
 			close(watched)
 		}
-		err = runAssistant(run, build, nil, assistant.MainHooks{Ready: func(p assistant.Idle) { idle.Store(&p) }})
+		err = runAssistant(run, build, nil, MainHooks{Ready: func(p assistant.Idle) { idle.Store(&p) }})
 		stop()
 		<-watched
 		if renew.Load() && ctx.Err() == nil {
@@ -217,7 +217,7 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 }
 
 // runAssistant is the built-in manager itself (tests: a stand-in).
-var runAssistant = assistant.MainWith
+var runAssistant = RunAssistantWith
 
 // builtinLock is the file in the built-in manager's directory its own service holds a lock on while it runs.
 const builtinLock = ".service.lock"

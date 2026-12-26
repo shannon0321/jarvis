@@ -20,3 +20,8 @@ func zoneOf(tz string) *time.Location {
 	}
 	return time.Local
 }
+
+// NodeLocation supplies the user time zone to the device manager.
+func (s *Service) NodeLocation() *time.Location {
+	return s.location(context.Background())
+}

@@ -10,17 +10,17 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 type homeRealDevices struct {
 	fakeDevices
-	summaries map[string]devices.Summary
+	summaries map[string]devicewire.Summary
 }
 
-func (d homeRealDevices) Summary(id string) (devices.Summary, bool) {
+func (d homeRealDevices) Summary(id string) (devicewire.Summary, bool) {
 	s, ok := d.summaries[id]
 	return s, ok
 }
@@ -320,7 +320,7 @@ func TestAntigravityUserUploadedAttachmentsPassWhitelistAndCopyAcrossMachines(t 
 	ff := newFakeFiles(f, map[string][]byte{ownUpload: []byte("jpg-bytes"), ownUploadReal: []byte("jpg-real")})
 
 	// With fleet devices (Summary carrying Home + HomeReal): both Home and HomeReal .user_uploaded paths pass.
-	s.devs = &homeRealDevices{summaries: map[string]devices.Summary{
+	s.devs = &homeRealDevices{summaries: map[string]devicewire.Summary{
 		"server": {ID: "server", Name: "server", Home: "/home/me", HomeReal: "/srv/home/me"},
 		"box":    {ID: "box", Name: "box", Home: "/home/box"},
 	}}

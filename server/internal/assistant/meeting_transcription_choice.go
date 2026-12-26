@@ -46,7 +46,7 @@ func (s *Service) meetingChoiceRequest(ctx context.Context, method string, param
 		}
 		if changed {
 			s.settingsChanged(ctx)
-			s.transcriptionReadinessChanged() // named again: probed again
+			s.TranscriptionReadinessChanged() // named again: probed again
 		}
 	}
 	v := s.settings(ctx)

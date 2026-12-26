@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+
 	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -28,24 +30,10 @@ var (
 	secretDescribeKeep = 10 * time.Minute
 )
 
-// SecretError is why a reference did not resolve. Code is for callers (no_provider, provider_off, not_found,
-// not_signed_in, rate_limited, refused, failed); the words read in the asker's language.
-type SecretError struct {
-	Code string
-	// RetryAfter is the provider's own wait for rate_limited, in seconds (0: unknown).
-	RetryAfter float64
-	err        error
-}
-
-func (e *SecretError) Error() string { return e.err.Error() }
-
-func (e *SecretError) Unwrap() error { return e.err }
-
-// Text is the error in l.
-func (e *SecretError) Text(l i18n.Lang) string { return i18n.Localize(e.err, l) }
+type SecretError = extwire.SecretError
 
 func secretErr(code string, args i18n.Args) *SecretError {
-	return &SecretError{Code: code, err: i18n.Err("hub-extension_secrets."+code, args)}
+	return &SecretError{Code: code, Cause: i18n.Err("hub-extension_secrets."+code, args)}
 }
 
 // SecretDescription is a reference in words for people: whose it is and what it names, never a value.

@@ -1,4 +1,4 @@
-package assistant
+package manager
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestServiceModeNeedsABinding(t *testing.T) {
 	t.Setenv("PERSONA_HOME", data)
 	t.Setenv("PERSONA_DATABASE_URL", "")
 	t.Setenv("PERSONA_ASSISTANT_TOKEN", "from-the-environment")
-	t.Setenv("PERSONA_ASSISTANT_DEPLOY", DeployService)
+	t.Setenv("PERSONA_ASSISTANT_DEPLOY", managerconf.DeployService)
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestServiceModeNeedsABinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdin := &readCounter{}
-	err := Main(context.Background(), update.Build{}, stdin)
+	err := RunAssistant(context.Background(), update.Build{}, stdin)
 	if !errors.Is(err, managerconf.ErrNotBound) || stdin.reads > 0 {
 		t.Fatalf("err %v, stdin read %d times", err, stdin.reads)
 	}
@@ -68,5 +68,16 @@ func TestTokenTaken(t *testing.T) {
 	plain.Close()
 	if err := tokenTaken(context.Background(), away, "jb_x", nil, logf); err != nil {
 		t.Fatalf("hub away: %v", err)
+	}
+}
+
+func TestMoveConfigRejectsMalformedAssistantSections(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "manager.json")
+	if err := os.WriteFile(file, []byte(`{"agents":{"triage":"often"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := moveConfig(dir, file, nil, t.Logf); err == nil {
+		t.Fatal("a manager started with agents of the wrong shape")
 	}
 }

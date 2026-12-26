@@ -85,7 +85,7 @@ func TestLogicalAbsorptionPreservesAuthorityAndLiveProjection(t *testing.T) {
 	if err := s.logicalInteractionAnswer(ctx, "active", proto.Resolution{Dismiss: true}, func() error { called = true; return nil }); err != nil || !called {
 		t.Fatalf("active card: %v %v", called, err)
 	}
-	states := s.logicalProjectStates(devicewire.States{Machines: []devicewire.State{{Machine: proto.Machine{ID: "connected"}, Connected: true}}, Absorbed: map[string]string{"server": "connected"}})
+	states := s.ProjectNodeStates(devicewire.States{Machines: []devicewire.State{{Machine: proto.Machine{ID: "connected"}, Connected: true}}, Absorbed: map[string]string{"server": "connected"}})
 	if len(states.Machines) != 2 || states.Machines[1].Machine.ID != "server" || states.Machines[1].TransportFor != "connected" || states.Absorbed["server"] != "connected" {
 		t.Fatalf("retained root transport: %+v", states)
 	}

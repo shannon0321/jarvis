@@ -163,7 +163,7 @@ func (s *Service) transcriptionChoice(v Settings) string {
 
 // transcriptionReadinessChanged: the extensions' registry changed: the answer is probed again (and stands meanwhile),
 // and a live job of an extension no longer installed as the owner named it is ended.
-func (s *Service) transcriptionReadinessChanged() {
+func (s *Service) TranscriptionReadinessChanged() {
 	c := &s.transcriptionReady
 	c.mu.Lock()
 	c.stale = true

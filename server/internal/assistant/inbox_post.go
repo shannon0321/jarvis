@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/deeplink"
@@ -46,7 +47,7 @@ func (s *Service) inboxPostRun(ctx context.Context, task schedule.Task, run sche
 
 // nodeUpdatesStopped is the Inbox's row that the automatic update of the computers stopped at machine (devices'
 // rollout). The owner has to act on it, so it is there whatever the Inbox Sources page says of the assistant's posts.
-func (s *Service) nodeUpdatesStopped(ctx context.Context, machine, name, why string) error {
+func (s *Service) NodeUpdatesStopped(ctx context.Context, machine, name, why string) error {
 	if err := s.inbox.Ready(ctx); err != nil {
 		return err
 	}

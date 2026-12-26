@@ -6,9 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/proto"
-
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The manager is idle unless its own work is going on: one of its conversations on a turn (or their machine not
@@ -29,7 +28,7 @@ func TestManagerIdle(t *testing.T) {
 	}
 	busy := func(want string) {
 		t.Helper()
-		ok, why := managerIdle(ctx, b, s, ext, residentNode)
+		ok, why := b.Idle(ctx, s, ext, residentNode)
 		if want == "" && !ok {
 			t.Fatalf("not idle: %s", why)
 		}
@@ -98,7 +97,7 @@ func TestManagerIdle(t *testing.T) {
 	delete(s.work.triaging, [2]string{"server", "x1"})
 	s.work.mu.Unlock()
 	busy("")
-	if managerIdle(ctx, b, s, nil, residentNode); !waitsOnPerson("interaction.create") || !waitsOnPerson("computer.elicit") || waitsOnPerson("mcp.call") {
+	if b.Idle(ctx, s, nil, residentNode); !waitsOnPerson("interaction.create") || !waitsOnPerson("computer.elicit") || waitsOnPerson("mcp.call") {
 		t.Fatal("waitsOnPerson")
 	}
 

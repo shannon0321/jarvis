@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
@@ -9,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -84,7 +86,24 @@ func (a agentNodes) LegacyCodexSessions(machine, thread string) []string {
 	if !ok {
 		return nil
 	}
-	return devices.LegacyCodexSessions(summary, thread)
+	if summary.Kind != "local" || summary.DataDir == "" || !identity.IsUUID(thread) {
+		return nil
+	}
+	root := identity.HomeDir()
+	local, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil
+	}
+	remote, err := filepath.EvalSymlinks(summary.DataDir)
+	if err != nil || remote != local {
+		return nil
+	}
+	file, err := os.OpenInRoot(local, filepath.Join("companions", "codex.json"))
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	return devicewire.LegacyCodexSessions(file, thread)
 }
 func (a agentNodes) ExecutionMachine(ctx context.Context, ref agents.Ref) string {
 	return a.s.logicalExecutionMachine(ctx, ref.Machine, ref.Session)

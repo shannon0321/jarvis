@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/connector/github"
 	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -392,29 +393,14 @@ func (h *Manager) ghToken(machine string) github.TokenSource {
 
 // ---- where tools and inbox items come from, for Settings › Wiring ----
 
-// The kinds of a WiringSource.
-const (
-	WiringConnector = "connector"
-	WiringComputer  = "computer" // computer use (Cua)
-	WiringBrowser   = "browser"  // the browser (ego)
-	WiringNativeMCP = "native"   // an extension's own MCP server, which the assistant's Claude runs itself
-)
+type WiringSource = extwire.WiringSource
 
-// WiringSource is one of them, as the manager already holds it: no computer, program or account is asked.
-type WiringSource struct {
-	ID, Name, Kind string
-	// Extension contributes it ("" built in), and can switch it with the point's contribution.
-	Extension, Point string
-	State            string // a connector's state; "" when nothing says
-	Enabled          bool
-	Inbox            bool // a connector the inbox pulls from, with that switched on
-	Pulls            bool // a connector the inbox can pull from
-	LastSync         time.Time
-	LastEvent        time.Time
-	Tools            []string // every tool it offers, listed or not
-	Confirm          []string // the tools that always ask first
-	Machines         []string // the computers computer use or the browser is switched on for
-}
+const (
+	WiringConnector = extwire.WiringConnector
+	WiringComputer  = extwire.WiringComputer
+	WiringBrowser   = extwire.WiringBrowser
+	WiringNativeMCP = extwire.WiringNativeMCP
+)
 
 // WiringSources are the connectors, computer use, the browser and the extensions' own MCP servers. false: the
 // extensions are not loaded yet, so there is nothing to say either way.
@@ -465,8 +451,10 @@ func (h *Manager) WiringSources(ctx context.Context) ([]WiringSource, bool) {
 		}
 	}
 	for _, p := range []struct {
-		id, kind, name string
-		tools          []string
+		id    string
+		kind  extwire.WiringSourceKind
+		name  string
+		tools []string
 	}{
 		{cuaExtensionID, WiringComputer, "Cua", []string{"computer_state", "computer_run"}},
 		{egoExtensionID, WiringBrowser, "ego", []string{"browser_run", "browser_look"}},

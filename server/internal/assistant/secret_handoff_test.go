@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/extension"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -29,7 +29,7 @@ func (f *handoffSecretsFake) LauncherSecret(context.Context, string, string, str
 	return "", nil
 }
 func (f *handoffSecretsFake) ForgetLauncherSecrets(string) {}
-func (f *handoffSecretsFake) SecretReference(context.Context, string) *extmgr.SecretReferenceView {
+func (f *handoffSecretsFake) SecretReference(context.Context, string) *extwire.SecretReferenceView {
 	return nil
 }
 func (f *handoffSecretsFake) SecretProviderOf(ref string) (extension.SecretProvider, bool) {

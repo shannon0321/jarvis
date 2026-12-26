@@ -7,9 +7,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// ListedMachinesWithSessions is listedMachines with rows sessions listed on each, for the benchmarks outside the
-// package (devices_test) that drive the devices as another package does.
-func ListedMachinesWithSessions(tb testing.TB, n, rows int) *Devices {
+// listedMachinesWithSessions is listedMachines with rows sessions listed on each.
+func listedMachinesWithSessions(tb testing.TB, n, rows int) *Devices {
 	tb.Helper()
 	d := listedMachines(tb, n)
 	for _, m := range d.machinesNow() {

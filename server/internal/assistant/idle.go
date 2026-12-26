@@ -16,11 +16,11 @@ type Idle func(ctx context.Context) (idle bool, why string)
 // extServing is what idle needs of the extensions (extmgr.Manager): the requests relayed to them being served.
 type extServing interface{ Serving() int64 }
 
-// managerIdle is a running manager's Idle: no request being answered (the hub's: an app's call, an extension's; the
+// Idle checks a running manager's Idle: no request being answered (the hub's: an app's call, an extension's; the
 // computers': an agent's tool call, a write the gate forwarded), no hub event waiting to be handled, no request or
 // stream of the extensions' going (a voice call), and nothing the Manager owns still running. A computer's pending
 // card or question is taken up again after restart.
-func managerIdle(ctx context.Context, b *BusHub, s *Service, ext extServing, resident func(string) bool) (bool, string) {
+func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (bool, string) {
 	if n := b.answering.Load(); n > 0 {
 		return false, fmt.Sprintf("answering %d request(s) of the hub's (an app's call, an extension's)", n)
 	}

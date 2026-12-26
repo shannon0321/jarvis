@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
@@ -68,7 +69,7 @@ func TestMeetingTranscriptionDefaultSetting(t *testing.T) {
 	// Neither enabling a transcriber nor changing unrelated settings opts the user into sending audio.
 	f := newSettingsTranscribers()
 	s.trans = f
-	s.transcriptionReadinessChanged()
+	s.TranscriptionReadinessChanged()
 	check(get(), "device", "", []any{}, true)
 	check(put(`{"recording_days":30,"meeting_transcription_ready":false}`), "device", "", []any{}, true)
 	check(put(`{"meeting_glossary":[" Alice\nBo ","alice bo","","\t ","  A   B  "]}`), "device", "", []any{"Alice Bo", "A B"}, true)
@@ -128,7 +129,7 @@ func TestCleanMeetingGlossary(t *testing.T) {
 }
 
 type settingsTranscribers struct {
-	ExtensionTools
+	ExtensionPort
 	mu    sync.Mutex
 	info  extwire.TranscriptionInfo
 	err   error
@@ -201,7 +202,7 @@ func TestMeetingTranscriptionReadiness(t *testing.T) {
 			if !s.transcriptionReadyNow() {
 				t.Fatal("did not use cached true")
 			}
-			s.transcriptionReadinessChanged()
+			s.TranscriptionReadinessChanged()
 			if s.transcriptionReadyNow() {
 				t.Fatal("ready after availability changed")
 			}
@@ -219,7 +220,7 @@ func TestMeetingTranscriptionReadiness(t *testing.T) {
 	}
 	// A contribution without replay transcribes live; its live sentences become final (meeting-minutes.md "How it ends").
 	f.set(extwire.TranscriptionInfo{Protocol: 1, Features: []string{extwire.TranscriptionLive}}, nil)
-	s.transcriptionReadinessChanged()
+	s.TranscriptionReadinessChanged()
 	if !s.transcriptionReadyNow() {
 		t.Fatal("a contribution with live and no replay is not ready")
 	}
@@ -346,7 +347,7 @@ func TestMeetingTranscriptionDefaultSettingsTool(t *testing.T) {
 	}
 	get("hub", false)
 	s.trans = newSettingsTranscribers()
-	s.transcriptionReadinessChanged()
+	s.TranscriptionReadinessChanged()
 	get("hub", true)
 	for _, setting := range s.ownSettings() {
 		if setting.Key == "assistant.meeting_glossary" || setting.Key == "assistant.meeting_transcription_extension" {
@@ -361,7 +362,7 @@ func TestMeetingTranscriptionCardsAndNoDatabase(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		if ready {
 			s.trans = newSettingsTranscribers()
-			s.transcriptionReadinessChanged()
+			s.TranscriptionReadinessChanged()
 		}
 		change, err := s.setMeetingTranscriptionDefault(ctx, json.RawMessage(`"hub"`))
 		if err != nil {
@@ -415,7 +416,7 @@ func TestMeetingTranscriptionReadinessWakesOnChange(t *testing.T) {
 	f.hook = func(context.Context, string) {
 		change.Do(func() { // while the first probe runs, whose answer is then an old one
 			f.set(extwire.TranscriptionInfo{}, errors.New("disabled"))
-			s.transcriptionReadinessChanged()
+			s.TranscriptionReadinessChanged()
 		})
 		calls <- struct{}{}
 	}

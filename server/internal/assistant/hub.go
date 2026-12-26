@@ -6,7 +6,7 @@
 //
 // The package never imports the hub. It reaches the hub through Hub alone, whose methods are bus methods
 // (AGENTS/protocol/protocol.md "Bus", the shapes in internal/assistantwire), and the hub reaches it through Handler
-// (handler.go). BusHub (bus.go) is both on the bus connection; Main (main.go) is the process.
+// (handler.go). BusHub (bus.go) is both on the bus connection; internal/manager wires the process.
 
 package assistant
 

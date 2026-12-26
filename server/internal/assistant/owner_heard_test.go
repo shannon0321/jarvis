@@ -12,7 +12,7 @@ import (
 
 // heardExt is extensions that listen for the owner's words (ownerHeard), and nothing else.
 type heardExt struct {
-	ExtensionTools
+	ExtensionPort
 	mu    sync.Mutex
 	heard []string
 }

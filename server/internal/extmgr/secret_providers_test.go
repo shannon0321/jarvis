@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	pserve "github.com/shannon0321/jarvis/server/internal/extension/serve"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -147,7 +148,7 @@ func TestSecretProviders(t *testing.T) {
 	}
 	var se *SecretError
 	_, err = h.ResolveSecret(ctx, "exv://Example/item/refuse", purpose, "settings")
-	if !errors.As(err, &se) || !strings.Contains(se.Text(i18n.ZhHans), "Example Vault 拒绝了") || !strings.Contains(se.Text(i18n.En), "policy says no") {
+	if !errors.As(err, &se) || !strings.Contains(i18n.Localize(se, i18n.ZhHans), "Example Vault 拒绝了") || !strings.Contains(i18n.Localize(se, i18n.En), "policy says no") {
 		t.Fatalf("the refusal reads in the asker's language with the provider's words: %v", err)
 	}
 

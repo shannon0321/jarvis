@@ -4,22 +4,22 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type readinessPendingDevices struct {
 	fakeDevices
-	list []devices.Summary
+	list []devicewire.Summary
 }
 
-func (d *readinessPendingDevices) List() []devices.Summary { return d.list }
+func (d *readinessPendingDevices) List() []devicewire.Summary { return d.list }
 
 func TestReadinessPendingComputer(t *testing.T) {
 	f := newFakeHub()
 	trust := &trustStore{pending: []string{"computer"}}
 	s := newServiceTrust(t, f, &memStore{}, trust)
-	s.devs = &readinessPendingDevices{list: []devices.Summary{{ID: "computer", Name: "My computer", Online: true, Reachable: true}}}
+	s.devs = &readinessPendingDevices{list: []devicewire.Summary{{ID: "computer", Name: "My computer", Online: true, Reachable: true}}}
 	for _, lang := range []string{"en", "zh-Hans"} {
 		r := getReadiness(t, s, "probe=1", lang)
 		c := readinessStep(t, r, StepComputer)
@@ -60,14 +60,14 @@ func TestReadinessPendingComputerSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		pending []string
-		own     []devices.Summary
+		own     []devicewire.Summary
 		want    string
 	}{
-		{name: "stable order", pending: []string{"z", "a"}, own: []devices.Summary{{ID: "z"}, {ID: "a"}}, want: "a"},
-		{name: "other manager", pending: []string{"foreign"}, own: []devices.Summary{{ID: "own"}}},
+		{name: "stable order", pending: []string{"z", "a"}, own: []devicewire.Summary{{ID: "z"}, {ID: "a"}}, want: "a"},
+		{name: "other manager", pending: []string{"foreign"}, own: []devicewire.Summary{{ID: "own"}}},
 		{name: "deleted", pending: []string{"deleted"}},
-		{name: "work computer", pending: []string{"work"}, own: []devices.Summary{{ID: "work", Trust: "work"}}},
-		{name: "not pending", own: []devices.Summary{{ID: "own"}}},
+		{name: "work computer", pending: []string{"work"}, own: []devicewire.Summary{{ID: "work", Trust: "work"}}},
+		{name: "not pending", own: []devicewire.Summary{{ID: "own"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHub()
@@ -88,7 +88,7 @@ func TestReadinessPendingComputerSelection(t *testing.T) {
 func TestReadinessConfirmedComputerPrecedesPending(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	s.trustSrc = &trustStore{pending: []string{"pending"}}
-	s.devs = &readinessPendingDevices{list: []devices.Summary{{ID: "server"}, {ID: "pending"}}}
+	s.devs = &readinessPendingDevices{list: []devicewire.Summary{{ID: "server"}, {ID: "pending"}}}
 	f.devices = []Device{{ID: "server", Name: "My server", Online: false, Reachable: false}}
 	r := getReadiness(t, s, "", "en")
 	if r.Machine == nil || r.Machine.ID != "server" || readinessStep(t, r, StepComputer).Code != codeNodeUnreachable {

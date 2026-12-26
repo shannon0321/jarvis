@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/devices"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -153,7 +152,7 @@ func (p devicesPeer) Close(error)           {}
 
 // Viewer is the devices' list of the computers (devices.Devices.Views).
 type Viewer interface {
-	Views() []devices.View
+	Views() []devicewire.View
 }
 
 // sessionFinder reads a computer's sessions where the devices keep them (devices.Devices.FindSession): the mirror

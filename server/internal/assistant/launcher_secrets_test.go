@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/extension"
-	"github.com/shannon0321/jarvis/server/internal/extmgr"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -46,8 +46,8 @@ func (f *fakeLauncherSecrets) SecretProviderOf(ref string) (extension.SecretProv
 	return extension.SecretProvider{Extension: "example-vault", Contribution: "vault", Name: "Example Vault"}, true
 }
 
-func (f *fakeLauncherSecrets) SecretReference(_ context.Context, ref string) *extmgr.SecretReferenceView {
-	return &extmgr.SecretReferenceView{Provider: "example-vault", ProviderName: "Example Vault", Reference: ref, Title: "Item › " + ref[strings.LastIndex(ref, "/")+1:]}
+func (f *fakeLauncherSecrets) SecretReference(_ context.Context, ref string) *extwire.SecretReferenceView {
+	return &extwire.SecretReferenceView{Provider: "example-vault", ProviderName: "Example Vault", Reference: ref, Title: "Item › " + ref[strings.LastIndex(ref, "/")+1:]}
 }
 
 func (f *fakeLauncherSecrets) noted() (resolved, forgot []string) {
@@ -149,9 +149,9 @@ func TestLauncherKeyReferences(t *testing.T) {
 	}
 
 	// The provider extension's details list both.
-	refs := s.launcherReferences(context.Background())
-	if len(refs) != 2 || refs[0] != (extmgr.LauncherReference{Launcher: "gw", LauncherName: "gw", Reference: "exv://Example/item/ok"}) ||
-		refs[1] != (extmgr.LauncherReference{Launcher: "gw", LauncherName: "gw", Machine: "mac", Reference: "exv://Example/item/mac"}) {
+	refs := s.LauncherReferences(context.Background())
+	if len(refs) != 2 || refs[0] != (extwire.LauncherReference{Launcher: "gw", LauncherName: "gw", Reference: "exv://Example/item/ok"}) ||
+		refs[1] != (extwire.LauncherReference{Launcher: "gw", LauncherName: "gw", Machine: "mac", Reference: "exv://Example/item/mac"}) {
 		t.Fatalf("launcher references: %+v", refs)
 	}
 
@@ -177,7 +177,7 @@ func TestLauncherKeyReferences(t *testing.T) {
 	if _, forgot := vault.noted(); len(forgot) < 3 {
 		t.Fatalf("removed: its kept keys dropped: %v", forgot)
 	}
-	if refs := s.launcherReferences(context.Background()); len(refs) != 0 {
+	if refs := s.LauncherReferences(context.Background()); len(refs) != 0 {
 		t.Fatalf("a removed provider's references: %+v", refs)
 	}
 }

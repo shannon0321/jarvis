@@ -244,7 +244,7 @@ func newBinaryEnv(t *testing.T, execErr error) (bin string, write func(script st
 		check, idle time.Duration
 		restart     func([]string) error
 		running     func() (string, os.FileInfo, bool)
-		main        func(context.Context, update.Build, io.Reader, assistant.MainHooks) error
+		main        func(context.Context, update.Build, io.Reader, MainHooks) error
 	}
 	old := saved{binaryCheck, idleCheck, restart, runningBinary, runAssistant}
 	t.Cleanup(func() {
@@ -316,7 +316,7 @@ func runBuiltinTo(t *testing.T, out *syncBuffer, idle assistant.Idle, during fun
 	})
 	defer guard.Stop()
 	var runs atomic.Int64
-	runAssistant = func(run context.Context, _ update.Build, _ io.Reader, h assistant.MainHooks) error {
+	runAssistant = func(run context.Context, _ update.Build, _ io.Reader, h MainHooks) error {
 		if run.Err() != nil { // after a restart that "worked": this process would be another one by now
 			return nil
 		}
@@ -526,7 +526,7 @@ func TestBuiltinRevokedStartsAgainOnlyOnAFileThatRuns(t *testing.T) {
 	})
 	defer guard.Stop()
 	var runs atomic.Int64
-	runAssistant = func(run context.Context, _ update.Build, _ io.Reader, _ assistant.MainHooks) error {
+	runAssistant = func(run context.Context, _ update.Build, _ io.Reader, _ MainHooks) error {
 		if runs.Add(1) == 1 {
 			write("#!/bin/sh\nexit 1\n", 0o755)
 			return bus.ErrRevoked

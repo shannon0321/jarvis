@@ -12,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
-
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -74,7 +73,7 @@ type northStarSince struct {
 // northStarStarted notes, once for the database, when this build began recording (northStarSinceKey). A read or write
 // that fails at start is tried again before each record (northStarNoted), so RecordingSince never stays empty while
 // records are being kept.
-func (s *Service) northStarStarted(ctx context.Context) {
+func (s *Service) RecordNorthStarStart(ctx context.Context) {
 	st := s.store()
 	if st == nil {
 		return
@@ -101,7 +100,7 @@ func (s *Service) northStarNoted() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyTimeout)
 	defer cancel()
-	s.northStarStarted(ctx)
+	s.RecordNorthStarStart(ctx)
 }
 
 // ---- recording ----

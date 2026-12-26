@@ -16,7 +16,7 @@ func testSourcePermission(session, name string, args json.RawMessage, class stri
 }
 
 type sourcePermissionExtension struct {
-	ExtensionTools
+	ExtensionPort
 	got proto.SourcePermission
 }
 

@@ -6,13 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/devices"
 )
-
-// machines.botmux is offered while the manager's own devices switch botmux (Entries asserts it on them).
-var _ settings.BotmuxSwitch = (*devices.Devices)(nil)
 
 // The keys other parts of the manager own are wired to their routes' own writes: a change made with persona_settings is
 // what the app's route reads back, and a value the route refuses is refused by both.

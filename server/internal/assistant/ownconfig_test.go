@@ -112,12 +112,6 @@ func TestOwnConfigKeepsTheLastThatRead(t *testing.T) {
 	if h := b.setHello(Hello{}); h.Owner != "Other" {
 		t.Fatalf("fixed %+v", h)
 	}
-	if err := os.WriteFile(file, []byte(`{"agents":{"triage":"often"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := moveConfig(dir, file, nil, t.Logf); err == nil {
-		t.Fatal("a manager started with agents of the wrong shape")
-	}
 }
 
 // A built-in manager elsewhere (assistant.external) takes the hub's hello-era sections over from the handshake's

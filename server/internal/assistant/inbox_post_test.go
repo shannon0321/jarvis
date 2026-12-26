@@ -8,10 +8,8 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
-
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
-
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -152,7 +150,7 @@ func TestTheStopOfTheComputerUpdatesIsAskedOfTheOwner(t *testing.T) {
 	h := newSpawnHarness(t)
 	setSettings(t, h.s, func(v *Settings) { v.InboxPost = new(false) })
 	why := i18n.T(i18n.Default, "devices-deploy.rollout_gone")
-	if err := h.s.nodeUpdatesStopped(ctx, "mac mini", "Mac mini", why); err != nil {
+	if err := h.s.NodeUpdatesStopped(ctx, "mac mini", "Mac mini", why); err != nil {
 		t.Fatal(err)
 	}
 	var got []inbox.InboxItem

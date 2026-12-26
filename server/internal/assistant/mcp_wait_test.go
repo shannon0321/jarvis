@@ -20,7 +20,7 @@ type mcpWaitDevices struct {
 }
 
 type mcpWaitElicitExtension struct {
-	ExtensionTools
+	ExtensionPort
 	answer func(context.Context) (map[string]any, error)
 }
 

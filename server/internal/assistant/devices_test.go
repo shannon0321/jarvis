@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -60,14 +60,14 @@ func TestDeviceCallsGoToTheDevicesFirst(t *testing.T) {
 func (f *fakeDevices) MachineResources(string) (*proto.Machine, *proto.MetricSample, *bool) {
 	return nil, nil, nil
 }
-func (f *fakeDevices) List() []devices.Summary                 { return nil }
-func (f *fakeDevices) Summary(string) (devices.Summary, bool)  { return devices.Summary{}, false }
-func (f *fakeDevices) Canonical(id string) string              { return id }
-func (f *fakeDevices) Sessions(string) ([]proto.Session, bool) { return nil, false }
+func (f *fakeDevices) List() []devicewire.Summary                { return nil }
+func (f *fakeDevices) Summary(string) (devicewire.Summary, bool) { return devicewire.Summary{}, false }
+func (f *fakeDevices) Canonical(id string) string                { return id }
+func (f *fakeDevices) Sessions(string) ([]proto.Session, bool)   { return nil, false }
 func (f *fakeDevices) AppendSessions(dst []proto.Session, _ string) ([]proto.Session, bool) {
 	return dst, false
 }
-func (f *fakeDevices) Shown(string) (devices.Shown, bool) { return devices.Shown{}, false }
+func (f *fakeDevices) Shown(string) (devicewire.Shown, bool) { return devicewire.Shown{}, false }
 func (f *fakeDevices) SessionsWhere(string, func(*proto.Session) bool) ([]proto.Session, bool) {
 	return nil, false
 }

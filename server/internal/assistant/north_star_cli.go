@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/managerconf"
 )
 
 // NorthStarCommand is `personad assistant north-star [--date YYYY-MM-DD] [--split RFC3339] [--tz Area/City] [--brief lang] [--weekly]`: the
@@ -34,12 +35,12 @@ func NorthStarCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 	if flags.NArg() != 0 {
 		return errors.New("assistant north-star takes no arguments")
 	}
-	cfg, err := readHubConfig()
+	home := identity.HomeDir()
+	cfg, err := managerconf.ReadHubConfig(home)
 	if err != nil {
 		return err
 	}
-	home := identity.HomeDir()
-	mine, err := cfg.managerDatabasePath(home)
+	mine, err := cfg.ManagerDatabasePath(home)
 	if err != nil {
 		return err
 	}

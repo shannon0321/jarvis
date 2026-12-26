@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -158,7 +158,7 @@ func TestLiveRoundsOverKeptListsAreFreshRounds(t *testing.T) {
 // twiceDevs lists its first machine twice, as a list caught between two regroups could.
 type twiceDevs struct{ *fleetDevs }
 
-func (d twiceDevs) List() []devices.Summary {
+func (d twiceDevs) List() []devicewire.Summary {
 	list := d.fleetDevs.List()
 	return append(list, list[0])
 }

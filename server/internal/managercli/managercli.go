@@ -38,7 +38,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 	// image started is this one's child then, and only this reaps it.
 	osproc.ReapInherited()
 	procs.AtStart() // the hub's cap (or its own, as a service of its own), out of what the manager starts
-	if identity.Getenv("PERSONA_ASSISTANT_DEPLOY") == assistant.DeployService {
+	if identity.Getenv("PERSONA_ASSISTANT_DEPLOY") == managerconf.DeployService {
 		// A service of its own (its unit says so): on its binding, waiting when the hub refuses it. Not bound is a
 		// configuration mistake: exit 2, which its unit does not restart.
 		err := manager.RunBuiltin(ctx, build, os.Stdout)
@@ -49,7 +49,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 		}
 		return err
 	}
-	return assistant.Main(ctx, build, stdin)
+	return manager.RunAssistant(ctx, build, stdin)
 }
 
 // Manager is `manager join|run|install|uninstall|status …`: a manager made in the app.

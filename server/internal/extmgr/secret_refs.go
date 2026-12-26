@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+
 	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -19,15 +21,7 @@ import (
 // secretDescribeForView bounds asking a provider for a reference's words while a details page is drawn.
 const secretDescribeForView = 2 * time.Second
 
-// SecretReferenceView is a secret that holds a reference, as its extension's details show it: "From 1Password:
-// op://…" with what it names under it.
-type SecretReferenceView struct {
-	Provider     string `json:"provider"`
-	ProviderName string `json:"provider_name"`
-	Reference    string `json:"reference"`
-	// Title is what the reference names (the provider's words; the reference itself when it can't be asked).
-	Title string `json:"title"`
-}
+type SecretReferenceView = extwire.SecretReferenceView
 
 // SecretUserView is a secret of another extension that holds one of a provider's references, as the provider's
 // details list them: who its approvals cover.
@@ -46,12 +40,7 @@ type SecretUserView struct {
 	Reference     string `json:"reference"`
 }
 
-// LauncherReference is a model provider's key that holds a reference (the assistant's launchers, Options.LauncherReferences).
-type LauncherReference struct {
-	Launcher, LauncherName string
-	Machine                string // "": the provider's own key; else that computer's
-	Reference              string
-}
+type LauncherReference = extwire.LauncherReference
 
 // programSecrets are extension id's secrets as its program gets them: values as stored, references resolved. One
 // that does not resolve fails the whole hand-over, so a program never starts with a secret missing or a reference in
@@ -144,7 +133,7 @@ func (h *Manager) SecretReference(ctx context.Context, reference string) *Secret
 func secretRefError(err error, l i18n.Lang) string {
 	var se *SecretError
 	if errors.As(err, &se) {
-		return se.Text(l)
+		return i18n.Localize(se.Unwrap(), l)
 	}
 	return i18n.Localize(err, l)
 }

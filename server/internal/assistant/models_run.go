@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -150,7 +150,7 @@ func (s *Service) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.R
 	var out json.RawMessage
 	sent := time.Now()
 	if s.devs == nil {
-		err = devices.ErrNoMachine
+		err = devicewire.ErrNoMachine
 	} else {
 		out, err = s.devs.CallNode(ctx, c.ViaMachine, proto.MethodModelRun, raw)
 	}
@@ -204,7 +204,7 @@ func runPrompt(turns []ai.Message) string {
 // modelRunErr says what went wrong in the user's language: the computer offline or gone, the CLI not logged in there,
 // no answer in time. The node's other errors (an old node, what the CLI printed) go as they are.
 func (s *Service) modelRunErr(ctx context.Context, c ai.Config, err error) error {
-	if errors.Is(err, devices.ErrNoMachine) {
+	if errors.Is(err, devicewire.ErrNoMachine) {
 		return errViaMachine(c.ViaMachine)
 	}
 	name := c.ViaMachine

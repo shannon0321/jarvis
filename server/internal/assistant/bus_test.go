@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -126,7 +127,7 @@ func TestAnAppCallWaitsOutASwitchOfTheHub(t *testing.T) {
 
 // The hub's own manager offers the hub no compression (bus.Client.Uncompressed): its child, and the built-in manager's
 // service dialing the hub's local address. A manager elsewhere, or one made in the app, compresses as before (a
-// manager's own service is DeployService too, manager/service.go).
+// manager's own service is managerconf.DeployService too, manager/service.go).
 func TestBusHubUncompressedOnTheHubsMachine(t *testing.T) {
 	for _, c := range []struct {
 		deploy, id, hub string
@@ -134,11 +135,11 @@ func TestBusHubUncompressedOnTheHubsMachine(t *testing.T) {
 	}{
 		{"child", "", "http://127.0.0.1:18660", true},
 		{"child", "", "http://198.51.100.5:18660", true},
-		{DeployService, "", "http://127.0.0.1:18660", true},
-		{DeployService, assistantwire.AssistantID, "http://localhost:18660", true},
-		{DeployService, assistantwire.AssistantID, "http://[::1]:18660", true},
-		{DeployService, assistantwire.AssistantID, "https://203.0.113.7:18661", false},
-		{DeployService, "m_1", "http://127.0.0.1:18660", false},
+		{managerconf.DeployService, "", "http://127.0.0.1:18660", true},
+		{managerconf.DeployService, assistantwire.AssistantID, "http://localhost:18660", true},
+		{managerconf.DeployService, assistantwire.AssistantID, "http://[::1]:18660", true},
+		{managerconf.DeployService, assistantwire.AssistantID, "https://203.0.113.7:18661", false},
+		{managerconf.DeployService, "m_1", "http://127.0.0.1:18660", false},
 		{"external", "", "http://127.0.0.1:18660", false},
 		{"docker", "", "http://127.0.0.1:18660", false},
 	} {

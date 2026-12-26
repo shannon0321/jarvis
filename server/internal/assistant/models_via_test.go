@@ -14,7 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -31,7 +31,7 @@ type viaDevs struct {
 
 func (d *viaDevs) Has(id string) bool         { return id == "server" }
 func (d *viaDevs) Canonical(id string) string { return id }
-func (d *viaDevs) List() []devices.Summary    { return nil }
+func (d *viaDevs) List() []devicewire.Summary { return nil }
 
 func (d *viaDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
 	d.calls.Add(1)
@@ -167,7 +167,7 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 	}{
 		{fmt.Errorf("server: %w", apierr.ErrOffline), offline},
 		{rpc.ErrClosed, offline},
-		{fmt.Errorf("server: %w", devices.ErrNoMachine), i18n.Localize(errViaMachine("server"), lang)},
+		{fmt.Errorf("server: %w", devicewire.ErrNoMachine), i18n.Localize(errViaMachine("server"), lang)},
 		{&rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer’s node can’t send model requests yet. Update the node"}, "Update the node"},
 	} {
 		devs.err = tc.err

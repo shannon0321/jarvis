@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"net/http"
 	"slices"
 	"sort"
@@ -15,7 +14,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/devices"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -67,7 +67,7 @@ type fleetNode struct {
 	connected         time.Time
 	// away: its node is not connected (Summary and List say not reachable); its sessions stay as last listed.
 	away bool
-	// shownUntil: shown as before until then while its node is away (Shown, devices.Shown.Until); unlisted: its node
+	// shownUntil: shown as before until then while its node is away (Shown, devicewire.Shown.Until); unlisted: its node
 	// has given no list on this connection yet (Shown's Listed false).
 	shownUntil time.Time
 	unlisted   bool
@@ -134,7 +134,7 @@ func (d *fleetDevs) CallNode(_ context.Context, id, method string, params json.R
 	n := d.machines[id]
 	if n == nil {
 		d.mu.Unlock()
-		return nil, devices.ErrNoMachine
+		return nil, devicewire.ErrNoMachine
 	}
 	n.calls = append(n.calls, fleetCall{method, params})
 	call := n.call
@@ -149,13 +149,13 @@ func (d *fleetDevs) CallNode(_ context.Context, id, method string, params json.R
 	return json.Marshal(out)
 }
 
-func (d *fleetDevs) List() []devices.Summary {
+func (d *fleetDevs) List() []devicewire.Summary {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var out []devices.Summary
+	var out []devicewire.Summary
 	for _, id := range d.order {
 		n := d.machines[id]
-		out = append(out, devices.Summary{ID: id, Name: n.name, Home: n.home, HomeReal: n.homeReal, Executable: n.executable, Trust: n.trust,
+		out = append(out, devicewire.Summary{ID: id, Name: n.name, Home: n.home, HomeReal: n.homeReal, Executable: n.executable, Trust: n.trust,
 			Online: !n.away, Reachable: !n.away})
 	}
 	return out
@@ -168,26 +168,26 @@ func (d *fleetDevs) MachineResources(string) (*proto.Machine, *proto.MetricSampl
 func (d *fleetDevs) Canonical(id string) string { return id }
 
 // Summary is List's entry for id, found without the others as the devices do.
-func (d *fleetDevs) Summary(id string) (devices.Summary, bool) {
+func (d *fleetDevs) Summary(id string) (devicewire.Summary, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := d.machines[id]
 	if n == nil || !slices.Contains(d.order, id) {
-		return devices.Summary{}, false
+		return devicewire.Summary{}, false
 	}
-	return devices.Summary{ID: id, Name: n.name, Home: n.home, HomeReal: n.homeReal, Executable: n.executable, Trust: n.trust, Kind: n.kind, DataDir: n.dataDir,
+	return devicewire.Summary{ID: id, Name: n.name, Home: n.home, HomeReal: n.homeReal, Executable: n.executable, Trust: n.trust, Kind: n.kind, DataDir: n.dataDir,
 		Online: !n.away, Reachable: !n.away}, true
 }
 
 // Shown is the node's shownUntil and unlisted, as the devices say them.
-func (d *fleetDevs) Shown(id string) (devices.Shown, bool) {
+func (d *fleetDevs) Shown(id string) (devicewire.Shown, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := d.machines[id]
 	if n == nil {
-		return devices.Shown{}, false
+		return devicewire.Shown{}, false
 	}
-	return devices.Shown{Listed: !n.unlisted, Until: n.shownUntil}, true
+	return devicewire.Shown{Listed: !n.unlisted, Until: n.shownUntil}, true
 }
 
 func (d *fleetDevs) Sessions(id string) ([]proto.Session, bool) {

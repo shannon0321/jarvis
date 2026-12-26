@@ -21,14 +21,16 @@ cmd/<program>  →  a root (hub | assistant | devices | extmgr | node)  →  its
 | Part | Packages | May import | Must not import |
 | --- | --- | --- | --- |
 | Hub | `hub`, `hubedge`, `hubcli` | contract and platform packages | any manager, `node`, connectors, `ai` |
-| Managers | `assistant`, `devices`, `extmgr`, `manager` | contract and platform packages, their own domains | `hub` |
+| Manager domains | `assistant`, `devices`, `extmgr` | contract and platform packages, their own domains | `hub`, sibling managers, `manager` |
+| Manager process | `manager` | manager domains, contract and platform packages | `hub` |
 | Node | `node`, `nodecmd`, `link` | contract and platform packages, its own domains | hub, managers, `db`, any database driver |
 | Domain package | `assistant/agents`, `node/ports`, ... | platform and contract packages | its root, a sibling domain |
 | Contract package | `proto`, `rpc`, `nodeproto`, `*wire` | the standard library and other contract packages | everything else |
 
-The composition roots are `hub.Run` (`hub/hub.go`), `assistant.New` and `Service.Run` (`assistant/service.go`,
-`assistant/schedule.go`), `devices.New`, `extmgr.New`, `node.New`. A root wires its domains and implements the
-interfaces they ask for; it holds no logic that a domain could hold.
+The composition roots are `hub.Run` (`hub/hub.go`), `manager.RunAssistant` and the configured manager entry point
+(`manager/composition.go`), and `node.New`. The manager process constructs `assistant`, `devices` and `extmgr` and
+wires them through consumer interfaces and the `devicewire` and `extwire` contracts. The domain constructors wire
+their own subpackages.
 
 The node's runtime host owns managed CLI sessions and projects their structured events into common session and
 item contracts. The terminal host owns shell panes, terminal-hosted agents and interactive child panes opened
@@ -149,7 +151,7 @@ are shrink-only, and a stale entry fails too.
 
 | Rule | Where it is checked |
 | --- | --- |
-| Parts stay apart (table above), transitively | `archguard` `TestPartsStayApart`; `cmd/persona-{hub,manager,node}` link guards with `internal/depguard` |
+| Parts and sibling managers stay apart transitively. Sibling managers also keep each other's implementation out of their tests | `archguard` `TestPartsStayApart`; `cmd/persona-{hub,manager,node}` link guards with `internal/depguard` |
 | Domain packages import neither their root nor a sibling | `archguard` `TestPackageRules`, baseline `package_rules_baseline.json` |
 | Direct writes of variable-length collections from Assistant to settings stay on the frozen list | `archguard` `TestSettingsCollectionWritesStayFrozen` |
 | Hot transcript, stream, state-writer and history projection packages keep exact direct source imports across build tags and exact transitive project dependencies | `archguard` `TestHotPathDependencies` |
