@@ -22,8 +22,8 @@ const (
 	failedMost = 8
 )
 
-// Owner changes when a session appears, moves to another runtime or the node
-// reconnects (including an upgrade). Chat activity alone does not enable archive.
+// Owner records the node connection time and the session's ownership.
+// Blocked archives wait for a node version, runtime or presence change.
 type Owner struct {
 	Connected                                  time.Time
 	Version, Agent, Source, Instance, Launcher string
@@ -120,6 +120,7 @@ func (r Record) View() *proto.NativeArchive {
 
 func (r Record) Due(now time.Time, owner Owner, first, limit time.Duration) bool {
 	if r.Blocked != nil {
+		owner.Connected = r.Blocked.Connected
 		return *r.Blocked != owner
 	}
 	if r.State != Pending {

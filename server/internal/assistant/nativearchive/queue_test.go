@@ -46,9 +46,14 @@ func TestOnlyStructuredArchiveRefusalsWaitForOwnershipChange(t *testing.T) {
 	if held.Due(now.Add(time.Hour), stamp, time.Minute, 30*time.Minute) {
 		t.Fatal("same inventory retried")
 	}
+	if held.Due(now.Add(time.Hour), Observe(now.Add(time.Hour), "one", []proto.Session{row}).Owner(row.SessionID), time.Minute, 30*time.Minute) {
+		t.Fatal("reconnect retried")
+	}
 	changed := row
 	changed.SourceInstanceID = "driver"
-	for _, newOwner := range []Owner{Observe(now, "two", []proto.Session{row}).Owner(row.SessionID), Observe(now, "one", []proto.Session{changed}).Owner(row.SessionID), Observe(now.Add(time.Second), "one", nil).Owner(row.SessionID)} {
+	absent := stamp
+	absent.Present = false
+	for _, newOwner := range []Owner{Observe(now, "two", []proto.Session{row}).Owner(row.SessionID), Observe(now, "one", []proto.Session{changed}).Owner(row.SessionID), absent} {
 		if !held.Due(now, newOwner, time.Minute, 30*time.Minute) {
 			t.Fatal("changed owner ignored")
 		}
