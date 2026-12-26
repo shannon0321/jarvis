@@ -50,7 +50,7 @@ export function HistorySearch({ onPick, onClose }: { onPick: (text: string) => v
 
   return (
     <div
-      className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-[10px] bg-surface p-1 shadow-raised"
+      className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-card bg-surface p-1 shadow-overlay"
       style={{ animation: `pop-in 180ms ${EASE} both`, transformOrigin: "bottom center" }}
     >
       <div className="flex items-center gap-2 px-2 pt-1 pb-1.5">

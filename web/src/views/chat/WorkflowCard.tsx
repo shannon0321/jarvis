@@ -44,7 +44,7 @@ const CHIP: Record<WorkflowStatus, string> = {
   completed: "bg-green-tint text-green",
   failed: "bg-red-tint text-red",
   killed: "bg-red-tint text-red",
-  stalled: "bg-orange-tint text-orange",
+  stalled: "bg-field text-attention",
 };
 
 const PART: Record<AgentRunState, string> = {
@@ -173,7 +173,7 @@ export function WorkflowCard({ run, scope, onJump }: { run: Workflow; scope: str
           <button
             type="button"
             onClick={() => onJump(run.tool_use_id!)}
-            className="flex h-5 shrink-0 items-center gap-1 rounded-[6px] text-[12px] font-medium whitespace-nowrap text-accent-ink hover:underline"
+            className="touch-hit flex h-5 shrink-0 items-center gap-1 rounded-chip text-label font-medium whitespace-nowrap text-accent-ink hover:underline"
             data-workflow-jump
           >
             {t("lib-workflows.show_in_chat")}

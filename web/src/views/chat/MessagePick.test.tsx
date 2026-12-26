@@ -188,6 +188,9 @@ describe("the pick bar", () => {
     act(() => root.render(<ChatActionsContext.Provider value={chat}><PickBar pick={pick} chat={() => fromWith} onEnd={() => {}} /></ChatActionsContext.Provider>));
     const questions = host.querySelector<HTMLButtonElement>("[data-pick-questions]");
     expect(questions?.getAttribute("aria-checked")).toBe("true");
+    // a chosen chip is a lighter grey and ink; the orange stays on its switch mark (DESIGN_SYSTEM.md 2.1)
+    expect(questions?.className).toContain("bg-accent-tint text-ink");
+    expect(questions?.querySelector("span")?.className).toContain("bg-accent");
     act(() => button("pick-forward").click());
     expect(opened.mock.calls[0][0].drafts!.map((d) => d.source.item)).toEqual(["u#1", "r#2"]);
     act(() => questions!.click());

@@ -139,7 +139,8 @@ export function SubagentResult({ card, item, fallback, mid, sid }: { card: strin
     <div className="mb-1" data-subagent-summary data-items={item?.id}>
       <p ref={clamp.ref} className={cx("whitespace-pre-wrap [overflow-wrap:anywhere]", !whole && "line-clamp-4")}>{text}</p>
       {(clamp.cut || whole) && (
-        <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="rounded-full text-[12px] text-accent-ink transition-colors duration-150 ease-(--ease-out-strong) hover:text-accent hover:underline motion-reduce:transition-none">
+        // 36 px on a finger: a 20 px toggle's 44 px touch square would take taps from what follows it (the link, the full text)
+        <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="touch-hit rounded-chip text-label text-accent-ink underline-offset-2 transition-colors duration-(--dur-touch) hover:underline motion-reduce:transition-none pointer-coarse:min-h-9">
           {whole ? t("chat-subagentcard.hide_full_result") : t("chat-subagentcard.show_full_result")}
         </button>
       )}

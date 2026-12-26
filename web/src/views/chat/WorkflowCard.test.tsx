@@ -444,6 +444,14 @@ describe("what moves", () => {
     expect(q('[data-phase="Audit"] .text-green')!.style.animation).toContain("fade-in");
   });
 
+  // neither running nor failed: neutral ground, the amber of what waits for you, never a status wash in orange
+  it("draws a stalled run's chip in amber words on a neutral ground", () => {
+    drawDetailCard([running({ running: false, status: "stalled", ended_at: at(100) })]);
+    const chip = q("[data-workflow-status]")!;
+    expect(chip.className).toContain("bg-field text-attention");
+    expect(chip.className).not.toContain("orange");
+  });
+
   it("turns the chip with a fade when the run ends", () => {
     drawDetailCard([running()]);
     push([running({ running: false, status: "completed", ended_at: at(100) })]);

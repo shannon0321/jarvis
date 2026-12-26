@@ -8,7 +8,7 @@ import { taskOfInjected } from "../../lib/injected";
 import { getSession, useStore } from "../../lib/store";
 import type { Injected } from "../../lib/types";
 import type { UserMessage } from "../../lib/timeline-types";
-import { cx, EASE } from "../../ui/atoms";
+import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { AttachedPhotos } from "./AttachedPhotos";
@@ -114,11 +114,11 @@ export function ResumedDecisions({ notice }: { notice: Pick<Injected, "line" | "
 
 function injectedIcon(n: Injected): { name: IconName; tone: string } {
   if (n.kind === "task_notice") {
-    if (n.state === "needs") return { name: "ask", tone: "text-accent" };
+    if (n.state === "needs") return { name: "ask", tone: "text-attention" };
     if (n.state === "interrupted" || n.state === "failed") return { name: "warning", tone: "text-red" };
     return { name: "check", tone: "text-green" };
   }
-  if (n.kind === "followup") return n.state === "wake" ? { name: "bell", tone: "text-accent" } : { name: "clock", tone: "text-accent" };
+  if (n.kind === "followup") return n.state === "wake" ? { name: "bell", tone: "text-ai" } : { name: "clock", tone: "text-ink-3" };
   return { name: "info", tone: "text-ink-3" };
 }
 
@@ -140,22 +140,22 @@ export function InjectedHint({ msg, sid }: { msg: UserMessage; sid: string }) {
       {(todo || n.detail) && <Chevron open={open} from={todo ? "right" : "down"} size={11} className="text-ink-3" />}
     </>
   );
-  const pill = "flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-inset/80 px-3 py-1 text-[12px] text-ink-2 transition-colors duration-150";
+  const pill = "flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-inset/80 px-3 py-1 text-label text-ink-2 transition-colors duration-150";
   return (
     <div className="flex flex-col items-center gap-2" data-injected={n.kind}>
       {todo ? (
-        <button type="button" className={cx(pill, "hover:bg-hover")} onClick={() => openTask(todo)} aria-label={t("chat-messages.open_task", { line: n.line })}>
+        <button type="button" className={cx(pill, "touch-hit hover:bg-hover")} onClick={() => openTask(todo)} aria-label={t("chat-messages.open_task", { line: n.line })}>
           {body}
         </button>
       ) : n.detail ? (
-        <button type="button" className={cx(pill, "hover:bg-hover")} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <button type="button" className={cx(pill, "touch-hit hover:bg-hover")} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {body}
         </button>
       ) : (
         <span className={pill}>{body}</span>
       )}
       {open && n.detail && (
-        <div className="w-full max-w-[560px] rounded-card bg-inset/75 px-3 py-2 text-[12.5px] leading-relaxed text-ink-2" style={{ animation: `fade-up 180ms ${EASE} both` }}>
+        <div className="motion-arrive w-full max-w-[560px] rounded-card bg-inset/75 px-3 py-2 text-meta leading-relaxed text-ink-2">
           <Markdown text={keepLineBreaks(n.detail)} small />
         </div>
       )}
