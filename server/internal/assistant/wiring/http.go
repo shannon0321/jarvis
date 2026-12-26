@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -38,6 +39,7 @@ func (d *Domain) RegisterRoutes(handle func(string, http.HandlerFunc)) {
 	handle(assistantwire.WiringTraceRoute, owner(d.handleTrace))
 	handle(assistantwire.WiringPauseRoute, owner(d.handlePause))
 	handle(assistantwire.WiringDryRunRoute, owner(d.handleDryRun))
+	handle(assistantwire.WiringAndroidRoute, owner(d.handleAndroid))
 }
 
 func (d *Domain) handleRead(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +57,22 @@ func (d *Domain) handleRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeTagged(w, r, out)
+}
+
+func (d *Domain) handleAndroid(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	machine := query.Get("machine_id")
+	if err != nil || len(query["machine_id"]) > 1 || len(machine) > 128 || strings.ContainsFunc(machine, unicode.IsControl) {
+		writeError(w, ErrInvalid)
+		return
+	}
+	out, err := d.androidStatuses(r.Context(), machine)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	apierr.WriteJSON(w, out)
 }
 
 func (d *Domain) handleBrick(w http.ResponseWriter, r *http.Request) {

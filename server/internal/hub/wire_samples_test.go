@@ -159,6 +159,8 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.WiringPauseResult{}
 	case "wiring_dry_run":
 		target = &assistantwire.WiringDryRun{}
+	case "wiring_android":
+		target = &assistantwire.WiringAndroidStatusResponse{}
 	case "inbox_flow":
 		target = &assistantwire.InboxFlowSnapshot{}
 	case "inbox_flow_runs":

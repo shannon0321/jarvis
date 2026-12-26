@@ -15,37 +15,40 @@ import (
 
 // AndroidStatuses reads the approved built-in source's machine assignments. An absent observation leaves the
 // machine's Android state unknown. The source brick remains the only owner of enablement.
-func (d *Domain) AndroidStatuses(ctx context.Context, devices []assistantwire.Device) map[string]proto.AndroidStatus {
+func (d *Domain) AndroidStatuses(ctx context.Context, devices []assistantwire.Device, machine string) ([]string, map[string]proto.AndroidStatus, error) {
+	machines := []string{}
+	out := make(map[string]proto.AndroidStatus)
 	st := d.deps.Store()
 	if st == nil {
-		return nil
+		return machines, out, nil
 	}
 	brick, found, err := st.ExtensionBrick(ctx, db.BrickSource, nodeproto.AndroidSource)
 	if err != nil || !found || brick.Paused || !brick.Approved() {
-		return nil
+		return machines, out, err
 	}
-	var source struct {
-		Transport string   `json:"transport"`
-		Machines  []string `json:"machines"`
+	var source definition
+	if err := json.Unmarshal([]byte(brick.Body), &source); err != nil {
+		return machines, out, err
 	}
-	if json.Unmarshal([]byte(brick.Body), &source) != nil || source.Transport != "builtin" || len(source.Machines) == 0 {
-		return nil
+	if source.Transport != builtin || len(source.Machines) == 0 {
+		return machines, out, nil
 	}
+	machines = sorted(source.Machines)
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	req := proto.AndroidStatusRequest{Enabled: true, Language: string(d.deps.Language(ctx))}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	out := make(map[string]proto.AndroidStatus)
 	for _, device := range devices {
 		id := device.ID
-		if !device.Reachable || !slices.Contains(source.Machines, id) || d.deps.Canonical(id) != id ||
+		if (machine != "" && id != machine) || !device.Online || !device.Reachable ||
+			!slices.Contains(machines, id) || d.deps.Canonical(id) != id ||
 			d.deps.Work(id) || !d.deps.Announced(id, nodeproto.AndroidMCP) {
 			continue
 		}
 		wg.Go(func() {
 			var status proto.AndroidStatus
-			req := proto.AndroidStatusRequest{Enabled: true}
 			if d.deps.NodeCall(ctx, id, nodeproto.AndroidStatus, req, &status) == nil {
 				mu.Lock()
 				out[id] = status
@@ -54,5 +57,5 @@ func (d *Domain) AndroidStatuses(ctx context.Context, devices []assistantwire.De
 		})
 	}
 	wg.Wait()
-	return out
+	return machines, out, nil
 }

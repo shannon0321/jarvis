@@ -895,5 +895,43 @@
         "/matches/1/action": "ask_owner"
       }
     }
+  },
+  {
+    "name": "wiring_android",
+    "description": "Enabled computers and the live Android status of the computer queried.",
+    "source": [
+      "server/internal/assistantwire/wiring.go"
+    ],
+    "derived": true,
+    "decoder": "wiring_android",
+    "input": {
+      "source_id": "s_YW5kcm9pZA",
+      "machines": [
+        "m_example",
+        "m_laptop"
+      ],
+      "statuses": {
+        "m_example": {
+          "enabled": true,
+          "ready": false,
+          "state": "locked",
+          "model": "Example Phone",
+          "connection": "usb",
+          "locked": true,
+          "authorized": true,
+          "note": "Unlock the phone."
+        }
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/machines/1": "m_laptop",
+        "/source_id": "s_YW5kcm9pZA",
+        "/statuses/m_example/ready": false,
+        "/statuses/m_example/state": "locked",
+        "/statuses/m_laptop": null
+      }
+    }
   }
 ]

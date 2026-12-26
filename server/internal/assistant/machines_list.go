@@ -159,7 +159,7 @@ func (s *Service) collectToolMachines(ctx context.Context, supervisor bool) ([]m
 	controls := s.machineControls()
 	var android map[string]proto.AndroidStatus
 	if !supervisor && s.mcpSources != nil {
-		android = s.mcpSources.AndroidStatuses(ctx, listed.Devices)
+		_, android, _ = s.mcpSources.AndroidStatuses(ctx, listed.Devices, "")
 	}
 	web := ""
 	if len(controls) > 0 {

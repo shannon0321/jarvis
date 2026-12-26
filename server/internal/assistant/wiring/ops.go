@@ -8,9 +8,19 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 )
+
+func (d *Domain) androidStatuses(ctx context.Context, machine string) (assistantwire.WiringAndroidStatusResponse, error) {
+	ops, ok := d.ops.(androidStatusReader)
+	if !ok {
+		return assistantwire.WiringAndroidStatusResponse{}, ErrUnavailable
+	}
+	machines, statuses, err := ops.AndroidStatuses(ctx, machine)
+	return assistantwire.WiringAndroidStatusResponse{SourceID: rowID(sourceRow, builtinmcp.Android), Machines: machines, Statuses: statuses}, err
+}
 
 func (d *Domain) reload(ctx context.Context, req assistantwire.WiringPauseRequest) (assistantwire.MCPSourceReloadResult, error) {
 	var out assistantwire.MCPSourceReloadResult

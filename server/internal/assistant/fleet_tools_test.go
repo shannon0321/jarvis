@@ -21,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	store "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
@@ -29,6 +30,85 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
 )
+
+func TestAndroidWiringStatusReplaysOnlyEnabledReachablePersonalComputers(t *testing.T) {
+	ctx, st := t.Context(), todoTestDB(t)
+	hub := newFakeHub()
+	hub.hello.Locale = string(i18n.ZhHans)
+	devs := &androidReplayDevices{newFleetDevs()}
+	ids := []string{"phone-b", "office", "older", "away", "disabled", "phone-a"}
+	for _, id := range ids {
+		node := devs.add(id, id)
+		node.away = id == "away"
+		if id == "office" {
+			node.trust = "work"
+		}
+		node.call = func(method string, raw json.RawMessage) (any, error) {
+			var req proto.AndroidStatusRequest
+			if method != nodeproto.AndroidStatus || json.Unmarshal(raw, &req) != nil || !req.Enabled || req.Language != hub.hello.Locale {
+				t.Errorf("unexpected node request on %s: %s %s", id, method, raw)
+			}
+			return proto.AndroidStatus{Enabled: true, State: proto.AndroidLocked, Model: id, Connection: "usb", Note: "Unlock the phone."}, nil
+		}
+	}
+	s := New(Options{Hub: hub, Store: func() Store { return st }, Devices: devs, Logf: testLogf(t)})
+	t.Cleanup(s.mcpSources.Close)
+	t.Cleanup(s.fleet.q.Close)
+	const path = "/api/v1/assistant/wiring/android"
+	const source = "android"
+	const body = `{"id":"android","transport":"builtin","machines":["phone-b","older","phone-a","office","away"]}`
+	wantMachines := []string{"away", "office", "older", "phone-a", "phone-b"}
+	counts := map[string]int{}
+	checkCalls := func(probed ...string) {
+		t.Helper()
+		for _, id := range probed {
+			counts[id]++
+		}
+		for _, id := range ids {
+			if got := len(devs.callsTo(id, nodeproto.AndroidStatus)); got != counts[id] {
+				t.Fatalf("%s received %d Android calls, want %d", id, got, counts[id])
+			}
+		}
+	}
+	read := func(query string, machines []string, probed ...string) {
+		t.Helper()
+		w := serveAs(s, "full", http.MethodGet, path+query, "")
+		var out assistantwire.WiringAndroidStatusResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.SourceID != "s_YW5kcm9pZA" ||
+			out.Machines == nil || !slices.Equal(out.Machines, machines) || out.Statuses == nil || len(out.Statuses) != len(probed) {
+			t.Fatalf("GET %s: %d %s", query, w.Code, w.Body)
+		}
+		for _, id := range probed {
+			if status := out.Statuses[id]; !status.Enabled || status.Ready || status.State != proto.AndroidLocked ||
+				status.Model != id || status.Connection != "usb" || status.Note != "Unlock the phone." {
+				t.Fatalf("status on %s: %+v", id, status)
+			}
+		}
+		checkCalls(probed...)
+	}
+	read("", nil)
+	pending, err := st.StageExtensionBrick(ctx, db.BrickSource, source, body, "example-approval", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read("?machine_id=phone-a", nil)
+	if _, err := st.CommitExtensionBrick(ctx, db.BrickSource, source, body, pending.Revision); err != nil {
+		t.Fatal(err)
+	}
+	var wiring assistantwire.Wiring
+	wiringGet(t, s, "/api/v1/assistant/wiring", &wiring)
+	checkCalls()
+	read("", wantMachines, "phone-a", "phone-b")
+	read("?machine_id=phone-b", wantMachines, "phone-b")
+	for _, id := range []string{"disabled", "away", "office", "older"} {
+		read("?machine_id="+id, wantMachines)
+	}
+	if _, err := s.wiringStore().SetExtensionBrickPaused(ctx, db.BrickSource, source, true, "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	read("", nil)
+	read("?machine_id=phone-a", nil)
+}
 
 func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
 	ctx, st := t.Context(), todoTestDB(t)

@@ -903,6 +903,25 @@ export interface WiringLink { type: "brick" | "section" | "inbox" | "node"; id?:
 
 export interface WiringNodeRef { id: string; name: string; last_observed_at?: string }
 
+export type AndroidState = "ready" | "locked" | "unauthorized" | "unplugged" | "missing_adb" | "missing_runtime" | (string & {});
+
+export interface MachineAndroid {
+  enabled: boolean;
+  ready: boolean;
+  state?: AndroidState;
+  model?: string;
+  connection?: string;
+  locked?: boolean;
+  authorized?: boolean;
+  note?: string;
+}
+
+export interface WiringAndroidStatus {
+  source_id: string;
+  machines: string[];
+  statuses: Record<string, MachineAndroid>;
+}
+
 export interface WiringActivation {
   activation_state: "active" | "inactive" | "awaiting_approval" | "definition_changed";
   active_revision?: number;

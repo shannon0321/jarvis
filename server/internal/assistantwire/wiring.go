@@ -4,26 +4,37 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Settings › Wiring (assistant/wiring): what the owner's Agents have wired up, read only, and two brakes. Every route
-// is a full-access device's: none has an extension scope. The reads run no command, call no computer and write
-// nothing. Pause changes source availability, reload refreshes its catalog, and dry run only validates or matches.
+// is a full-access device's: none has an extension scope. The wiring snapshot uses only manager state. The Android
+// route probes enabled computers. Pause changes source availability, reload refreshes its catalog, and dry run
+// only validates or matches.
 const (
-	WiringRoute       = "GET /api/v1/assistant/wiring"
-	WiringBrickRoute  = "GET /api/v1/assistant/wiring/bricks/{id}"
-	WiringTraceRoute  = "GET /api/v1/assistant/wiring/trace"
-	WiringPauseRoute  = "POST /api/v1/assistant/wiring/pause"
-	WiringDryRunRoute = "POST /api/v1/assistant/wiring/dry-run"
+	WiringRoute        = "GET /api/v1/assistant/wiring"
+	WiringBrickRoute   = "GET /api/v1/assistant/wiring/bricks/{id}"
+	WiringTraceRoute   = "GET /api/v1/assistant/wiring/trace"
+	WiringPauseRoute   = "POST /api/v1/assistant/wiring/pause"
+	WiringDryRunRoute  = "POST /api/v1/assistant/wiring/dry-run"
+	WiringAndroidRoute = "GET /api/v1/assistant/wiring/android"
 )
 
 func init() {
-	Routes = append(Routes, WiringRoute, WiringBrickRoute, WiringTraceRoute, WiringPauseRoute, WiringDryRunRoute)
+	Routes = append(Routes, WiringRoute, WiringBrickRoute, WiringTraceRoute, WiringPauseRoute, WiringDryRunRoute, WiringAndroidRoute)
 }
 
 // FeatureSettingsWiring is in the hello's features while the manager serves the routes above.
 const FeatureSettingsWiring = "settings_wiring_v1"
 const FeatureWiringSourceMachines = "wiring_source_machines_v1"
+const FeatureWiringAndroidStatus = "wiring_android_status_v1"
+
+type WiringAndroidStatusResponse struct {
+	SourceID string                         `json:"source_id"`
+	Machines []string                       `json:"machines"`
+	Statuses map[string]proto.AndroidStatus `json:"statuses"`
+}
 
 // The codes of a wiring request that cannot be answered.
 const (

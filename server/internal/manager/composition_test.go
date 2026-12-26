@@ -71,6 +71,15 @@ func TestWiringShowsDisabledMachineExtensions(t *testing.T) {
 			t.Error("an unconfigured connector was listed")
 		}
 	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/wiring/android", nil)
+	req.Header.Set(assistantwire.RoleHeader, "full")
+	res := httptest.NewRecorder()
+	svc.ServeHTTP(res, req)
+	var statuses assistantwire.WiringAndroidStatusResponse
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &statuses) != nil || statuses.SourceID != "s_YW5kcm9pZA" ||
+		statuses.Machines == nil || len(statuses.Machines) != 0 || statuses.Statuses == nil || len(statuses.Statuses) != 0 {
+		t.Fatalf("Android wiring for an unconfigured manager: %d %s", res.Code, res.Body)
+	}
 }
 
 // devices.New and extmgr.New run before svc, ext, and bh are assigned in run();

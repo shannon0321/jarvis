@@ -231,6 +231,16 @@ func (c toolPolicyCompiler) SetMCPSourceMachine(ctx context.Context, id, machine
 	return c.s.mcpSources.SetBuiltinMachine(ctx, id, machine, enabled)
 }
 
+func (c toolPolicyCompiler) AndroidStatuses(ctx context.Context, machine string) ([]string, map[string]proto.AndroidStatus, error) {
+	var devices []Device
+	if fleet := c.s.physicalDevices(); fleet != nil {
+		for _, d := range fleet.List() {
+			devices = append(devices, Device{ID: d.ID, Online: d.Online, Reachable: d.Reachable})
+		}
+	}
+	return c.s.mcpSources.AndroidStatuses(ctx, devices, machine)
+}
+
 func (c toolPolicyCompiler) PreviewMCPImport(ctx context.Context, value json.RawMessage) (json.RawMessage, error) {
 	return c.s.mcpSources.PreviewImport(ctx, value)
 }

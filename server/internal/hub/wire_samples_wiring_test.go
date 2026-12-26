@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type wiringWireClock struct{ now time.Time }
@@ -22,7 +23,16 @@ type wiringWireClock struct{ now time.Time }
 func (c wiringWireClock) Now() time.Time { return c.now }
 
 // wiringWirePorts are a small made-up manager behind Settings › Wiring.
-type wiringWirePorts struct{ now time.Time }
+type wiringWirePorts struct {
+	wiring.SourceOperations
+	now time.Time
+}
+
+func (p wiringWirePorts) AndroidStatuses(context.Context, string) ([]string, map[string]proto.AndroidStatus, error) {
+	return []string{"m_example", "m_laptop"}, map[string]proto.AndroidStatus{
+		"m_example": {Enabled: true, State: proto.AndroidLocked, Model: "Example Phone", Connection: "usb", Locked: new(true), Authorized: new(true), Note: "Unlock the phone."},
+	}, nil
+}
 
 func (p wiringWirePorts) Kind(_ context.Context, kind string) (wiring.KindCatalog, error) {
 	out := wiring.KindCatalog{Role: kind, PolicyRevision: 2, EagerBytes: 7600, Sources: []wiring.Source{{ID: "github",
@@ -103,7 +113,7 @@ func wiringWireSamples(t *testing.T, add wireAdder, now time.Time) {
 		`{"transport":"streamable-http","allowed_hosts":["api.example.com"]}`, "ix_demo", 1); err != nil {
 		t.Fatal(err)
 	}
-	ports := wiringWirePorts{now}
+	ports := wiringWirePorts{now: now}
 	trace := wiring.NewTrace(wiringWireClock{now.Add(-14 * time.Hour)})
 	d := wiring.New(wiring.Dependencies{Clock: wiringWireClock{now}, Catalog: ports, Rules: ports, Inbox: ports, Fleet: ports,
 		Store: func() wiring.Store { return wiringstore.Store{Database: store} }, CardLive: func(_, card string) bool { return card == "ix_demo" }, Trace: trace,
@@ -112,7 +122,9 @@ func wiringWireSamples(t *testing.T, add wireAdder, now time.Time) {
 	d.RegisterRoutes(func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) })
 	serve := func(method, target, body string) json.RawMessage {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(method, target, strings.NewReader(body)))
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		r.Header.Set(assistantwire.RoleHeader, "full")
+		mux.ServeHTTP(w, r)
 		return wireBody(t, w, http.StatusOK)
 	}
 	for _, row := range []assistantwire.WiringTraceRow{
@@ -149,4 +161,8 @@ func wiringWireSamples(t *testing.T, add wireAdder, now time.Time) {
 	add("wiring", "wiring_dry_run", "A dry run: which rules would take a push in; nothing runs.", "wiring_dry_run",
 		serve(http.MethodPost, "/api/v1/assistant/wiring/dry-run", `{"event":"PreToolCall","tool_name":"Bash","command":"git push"}`),
 		map[string]any{"/executed": false, "/matches/1/action": "ask_owner"}, source)
+	add("wiring", "wiring_android", "Enabled computers and the live Android status of the computer queried.", "wiring_android",
+		serve(http.MethodGet, "/api/v1/assistant/wiring/android?machine_id=m_example", ""),
+		map[string]any{"/source_id": "s_YW5kcm9pZA", "/machines/1": "m_laptop", "/statuses/m_example/state": "locked",
+			"/statuses/m_example/ready": false, "/statuses/m_laptop": nil}, source)
 }

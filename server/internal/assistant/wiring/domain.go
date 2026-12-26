@@ -1,6 +1,6 @@
 // Package wiring is Settings › Wiring: what the owner's Agents have wired up, read from what the manager already holds,
-// and two brakes (pausing, and a dry run that only matches). A read runs no command, calls no computer and writes
-// nothing; what has no evidence is unobserved, never zero.
+// and two brakes (pausing, and a dry run that only matches). The wiring snapshot uses only manager state.
+// The Android status route reads live observations from enabled computers.
 package wiring
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Clock is the time a read is made at.
@@ -30,6 +31,10 @@ type SourceOperations interface {
 	ReloadMCPSource(context.Context, string) (assistantwire.MCPSourceReloadResult, error)
 	PreviewMCPImport(context.Context, json.RawMessage) (json.RawMessage, error)
 	PreviewLegoBundle(context.Context, json.RawMessage) (assistantwire.ValidationReport, json.RawMessage, error)
+}
+
+type androidStatusReader interface {
+	AndroidStatuses(context.Context, string) ([]string, map[string]proto.AndroidStatus, error)
 }
 
 // KindCatalog is one kind's tools and where they come from.
