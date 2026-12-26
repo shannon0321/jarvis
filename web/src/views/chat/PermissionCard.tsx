@@ -1,12 +1,16 @@
 // Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
 // as CommandScreenCard does.
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { t } from "../../i18n";
+import { formatList, t } from "../../i18n";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
+import { missingPermissions, screenPath, showsScreen } from "../../lib/computer";
+import { machineWithHub } from "../../lib/mesh";
+import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { allowBody, denyBody } from "../../lib/quick-answers";
 import { cardToolName } from "../../lib/turn-labels";
-import type { Interaction } from "../../lib/types";
+import type { Interaction, Machine } from "../../lib/types";
 import { Button, cx, Kbd, SECRET_INPUT, Switch } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
 import { isLauncherApproval, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
@@ -33,6 +37,48 @@ const takesReference = (key: string) => isSourceField(key) || /^(api|machine)_ke
 export const ownerOnly = (ix: Interaction) => ix.hook_route === "ask_owner";
 // A rule's or the fence's gate on a call, not the agent's own prompt: left to the computer, it refuses the call.
 const isGate = (ix: Interaction) => Boolean(ix.hook_route) && !ix.agent_prompt;
+
+/** The live screen a desktop, browser or phone tool acts on, and what stands in its way there. */
+export interface PeripheralScreen {
+  mid: string;
+  name: string;
+  href: string;
+  locked: boolean;
+  missingPerms: string[];
+}
+
+// Tools that drive a desktop, a browser or a phone: told by their own name, or by their server's.
+const PERIPHERAL_TOOL = /^(computer|browser|mobile)_|_mobile_|playwright|devtools/;
+const PERIPHERAL_SERVER = /playwright|devtools|chrome|mobile/;
+
+/** Resolves the live screen link for a computer, browser or mobile tool approval when its target computer can share its
+ *  screen; null for ordinary tools, launcher approvals, ambiguous names or computers without live screen sharing. */
+export function peripheralScreenTarget(ix: Interaction, machines: Machine[]): PeripheralScreen | null {
+  if (isLauncherApproval(ix)) return null;
+  const { name, args } = personaToolAddress({
+    id: ix.id, seq: 0, role: "assistant", kind: "tool_use", tool_name: ix.tool_name, tool_input: ix.tool_input,
+  });
+  const parsed = parseCallArgs(args) ?? {};
+  const raw = (name || ix.tool_name || "").trim().toLowerCase();
+  const [, scopedServer = "", tool = ""] = /^(?:mcp__(.+?)__)?(.*)$/.exec(raw) ?? [];
+  const server = scopedServer || (ix.mcp_server_name?.trim().toLowerCase() ?? "");
+  if (!PERIPHERAL_TOOL.test(tool) && !PERIPHERAL_SERVER.test(server)) return null;
+  // computer_run and browser_run take a computer's id or its name; local MCP tools default to the session's computer.
+  const key = toolString(parsed.machine) || toolString(parsed.machine_id) || ix.machine_id;
+  if (!key) return null;
+  const lower = key.toLowerCase();
+  const named = machines.filter((m) => m.name.toLowerCase() === lower);
+  const machine = machines.find((m) => m.id === key) ?? (named.length === 1 ? named[0] : undefined);
+  if (!machine || !showsScreen(machine)) return null;
+  return {
+    mid: machine.id,
+    name: machineWithHub(machine.id, machines),
+    href: screenPath(machine.id),
+    locked: machine.computer?.desktop === "locked",
+    // Only computer control needs the macOS permissions: a browser or a phone runs without them.
+    missingPerms: tool.startsWith("computer_") && machine.computer?.enabled ? missingPermissions(machine.computer) : [],
+  };
+}
 
 export function PermissionCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState(false);
@@ -189,6 +235,17 @@ function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNod
   const gate = isGate(ix);
   const [why, ...change] = gate && lead ? lead.split("\n\n") : [];
   const [showInput, setShowInput] = useState(!detail && (!lead || gate && !change.length));
+  const machines = useStore((s) => s.machines);
+  const screen = useMemo(() => peripheralScreenTarget(ix, machines), [ix, machines]);
+  const screenFact = screen
+    ? screen.locked ? t("chat-sessionoverview.screen_locked", { name: screen.name })
+      : screen.missingPerms.length > 0 ? t("chat-sessionoverview.screen_permissions", {
+          name: screen.name,
+          permissions: formatList(screen.missingPerms, { type: "conjunction", style: "narrow" }),
+        })
+        : ""
+    : "";
+  const canToggleInput = hasInput && Boolean(detail || lead);
   // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
   // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
   const from = permissionFrom(ix);
@@ -228,11 +285,33 @@ function PermissionBody({ ix, children }: { ix: Interaction; children?: ReactNod
           {change.length > 0 && <pre className={CODE_BOX}>{change.join("\n\n")}</pre>}
         </>)}
       {children}
-      {hasInput && (detail || lead) && (
-        <button type="button" aria-expanded={showInput} onClick={() => setShowInput((v) => !v)} className="touch-hit flex items-center gap-1 self-start text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:text-ink">
-          <Chevron open={showInput} size={11} />
-          {t(showInput ? "chat-interactions.hide_input" : "chat-interactions.show_input")}
-        </button>
+      {screenFact && (
+        <p data-permission-screen-fact className="text-label leading-snug text-attention [overflow-wrap:anywhere]">
+          {screenFact}
+        </p>
+      )}
+      {(canToggleInput || screen) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pointer-coarse:gap-y-3">
+          {canToggleInput && (
+            <button type="button" aria-expanded={showInput} onClick={() => setShowInput((v) => !v)} className="touch-hit flex items-center gap-1 text-label whitespace-nowrap text-ink-3 transition-colors hover:text-ink">
+              <Chevron open={showInput} size={11} />
+              {t(showInput ? "chat-interactions.hide_input" : "chat-interactions.show_input")}
+            </button>
+          )}
+          {screen && (
+            <a
+              href={screen.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-permission-view-screen
+              title={t("machines-machinedetail.screen_hint")}
+              className="touch-hit inline-flex items-center gap-1 rounded-chip text-label whitespace-nowrap text-accent-ink hover:underline"
+            >
+              <Icon name="monitor" size={12} className="shrink-0" />
+              {t("machines-machinedetail.screen")}
+            </a>
+          )}
+        </div>
       )}
       {showInput && <pre className={cx(CODE_BOX, gate && "[overflow-wrap:anywhere]")}>{JSON.stringify(input, null, 2)}</pre>}
     </div>
