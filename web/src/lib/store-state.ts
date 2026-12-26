@@ -236,16 +236,17 @@ export function getState() {
   applyPendingSessions();
   return state;
 }
-// Selectors may build new arrays / objects: a result shallow-equal to the last one is the last one, so
-// useSyncExternalStore sees a stable snapshot and only re-renders on a real change.
-function shallowEqual(a: unknown, b: unknown): boolean {
+// Selectors may build new arrays / plain objects: a result shallow-equal to the last one is the last one, so
+// useSyncExternalStore sees a stable snapshot and only re-renders on a real change. Non-plain objects (Map, Set,
+// Date, RegExp, class instances) compare by Object.is so empty Object.keys never alias distinct instances.
+export function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
-  if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
-    const ka = Object.keys(a), kb = Object.keys(b);
-    return ka.length === kb.length && ka.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-  }
-  return false;
+  const pa = Object.getPrototypeOf(a);
+  if ((pa !== Object.prototype && pa !== null) || pa !== Object.getPrototypeOf(b)) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 /** Called after every change of the state (lib/error-reports-start.ts watches the hello's features). */
