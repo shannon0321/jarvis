@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,14 +20,15 @@ type A2ARow struct {
 	Revision                     int64
 	Body                         json.RawMessage
 	Created                      time.Time
+	Causal                       hookwire.CausalContext
 }
 
-const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at`
+const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at, causal_root_id, causal_gen, causal_trust`
 
 func scanA2A(row Row) (*A2ARow, error) {
 	r := new(A2ARow)
 	err := row.Scan(&r.ID, &r.Owner, &r.Request, &r.TargetMachine, &r.TargetSession,
-		&r.SourceMachine, &r.SourceSession, &r.State, &r.Revision, &r.Body, &r.Created)
+		&r.SourceMachine, &r.SourceSession, &r.State, &r.Revision, &r.Body, &r.Created, &r.Causal.RootID, &r.Causal.DispatchGen, &r.Causal.Trust)
 	if errors.Is(err, ErrNoRows) {
 		return nil, nil
 	}
@@ -36,10 +38,11 @@ func scanA2A(row Row) (*A2ARow, error) {
 // A2ACreate stores r for delivery now, or returns the message its owner already stored under the same request key.
 func (d *DB) A2ACreate(ctx context.Context, r A2ARow) (*A2ARow, error) {
 	row, err := scanA2A(d.pool.writeRow(ctx, `INSERT INTO a2a_messages
-		(id,owner_key,request_id,target_machine,target_session,source_machine,source_session,state,body,next_check)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_now())
+		(id,owner_key,request_id,target_machine,target_session,source_machine,source_session,state,body,next_check,causal_root_id,causal_gen,causal_trust)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_now(),$10,$11,$12)
 		ON CONFLICT (owner_key,request_id) DO NOTHING RETURNING `+a2aColumns,
-		r.ID, r.Owner, r.Request, r.TargetMachine, r.TargetSession, r.SourceMachine, r.SourceSession, r.State, r.Body))
+		r.ID, r.Owner, r.Request, r.TargetMachine, r.TargetSession, r.SourceMachine, r.SourceSession, r.State, r.Body,
+		r.Causal.RootID, r.Causal.DispatchGen, r.Causal.Trust))
 	if row != nil || err != nil {
 		return row, err
 	}
@@ -140,16 +143,18 @@ type A2ASpawn struct {
 	ID, ParentTask string
 	Label, Words   string // the title its creator gave it; its scope, else its first message
 	MaxTurns       int
+	Causal         hookwire.CausalContext
 }
 
 // A2ASpawn finds the contract of a launch whose opening input was already handed off or reserved.
 func (d *DB) A2ASpawn(ctx context.Context, machine, session string) (spawn A2ASpawn, err error) {
 	err = d.pool.QueryRow(ctx, `SELECT id, coalesce(json_extract(body, '$.start.parent_task'), ''),
 		coalesce(json_extract(body, '$.start.label'), ''), coalesce(json_extract(body, '$.start.scope'), json_extract(body, '$.text'), ''),
-		coalesce(json_extract(body, '$.start.max_turns'), 0) FROM a2a_messages
+		coalesce(json_extract(body, '$.start.max_turns'), 0), causal_root_id, causal_gen, causal_trust FROM a2a_messages
 		WHERE target_machine=$1 AND target_session=$2 AND json_type(body, '$.start') IS NOT NULL
 		AND state IN ('sending','delivered') AND owner_key='session:' || source_machine || '/' || source_session
-		ORDER BY created_at DESC,id DESC LIMIT 1`, machine, session).Scan(&spawn.ID, &spawn.ParentTask, &spawn.Label, &spawn.Words, &spawn.MaxTurns)
+		ORDER BY created_at DESC,id DESC LIMIT 1`, machine, session).Scan(&spawn.ID, &spawn.ParentTask, &spawn.Label, &spawn.Words,
+		&spawn.MaxTurns, &spawn.Causal.RootID, &spawn.Causal.DispatchGen, &spawn.Causal.Trust)
 	if errors.Is(err, ErrNoRows) {
 		err = nil
 	}
@@ -159,12 +164,13 @@ func (d *DB) A2ASpawn(ctx context.Context, machine, session string) (spawn A2ASp
 // A2AReserveSpawnTurn admits one distinct follow-up input. A committed input remains admissible for an idempotent
 // retry. Concurrent attempts at the same input share a slot until any attempt may have delivered it.
 func (d *DB) A2AReserveSpawnTurn(ctx context.Context, launch, input string, remaining int) (allowed, pending bool, err error) {
+	c := CausalFrom(ctx)
 	var attempts int
-	err = d.pool.writeRow(ctx, `INSERT INTO a2a_spawn_turns (launch_id,input_id,pending)
-		SELECT $1,$2,1 WHERE EXISTS (SELECT 1 FROM a2a_spawn_turns WHERE launch_id=$1 AND input_id=$2)
+	err = d.pool.writeRow(ctx, `INSERT INTO a2a_spawn_turns (launch_id,input_id,pending,causal_root_id,causal_gen,causal_trust)
+		SELECT $1,$2,1,$4,$5,$6 WHERE EXISTS (SELECT 1 FROM a2a_spawn_turns WHERE launch_id=$1 AND input_id=$2)
 		OR (SELECT count(*) FROM a2a_spawn_turns WHERE launch_id=$1)<$3
 		ON CONFLICT (launch_id,input_id) DO UPDATE SET pending=CASE WHEN pending=0 THEN 0 ELSE pending+1 END
-		RETURNING pending`, launch, input, remaining).Scan(&attempts)
+		RETURNING pending`, launch, input, remaining, c.RootID, c.DispatchGen, c.Trust).Scan(&attempts)
 	if errors.Is(err, ErrNoRows) {
 		return false, false, nil
 	}
@@ -235,4 +241,79 @@ func (d *DB) A2ALaunchOrigins(ctx context.Context, machine string, sessions []st
 		out = append(out, origin)
 	}
 	return out, rows.Err()
+}
+
+// CausalState is the Manager's durable lineage for one live conversation.
+type CausalState struct {
+	hookwire.CausalContext
+	TurnID, SourceEvent string
+	Active              bool
+}
+
+const selectCausalState = `SELECT turn_id, root_id, dispatch_gen, trust, source_event, active
+	FROM session_causal_state WHERE machine_id=$1 AND session_id=$2`
+
+func scanCausalState(row Row) (CausalState, error) {
+	var s CausalState
+	err := row.Scan(&s.TurnID, &s.RootID, &s.DispatchGen, &s.Trust, &s.SourceEvent, &s.Active)
+	if errors.Is(err, ErrNoRows) {
+		err = nil
+	}
+	return s, err
+}
+
+func (d *DB) CausalState(ctx context.Context, machine, session string) (CausalState, error) {
+	return scanCausalState(d.pool.QueryRow(ctx, selectCausalState, machine, session))
+}
+
+// UpdateCausalState applies a pure transition under the SQLite writer. The
+// transition cannot interleave with another input, boundary or Manager.
+func (d *DB) UpdateCausalState(ctx context.Context, machine, session string, at time.Time, next func(CausalState) CausalState) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		cur, err := scanCausalState(tx.QueryRow(ctx, selectCausalState, machine, session))
+		if err != nil {
+			return err
+		}
+		s := next(cur)
+		if s == cur {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO session_causal_state
+			(machine_id, session_id, turn_id, root_id, dispatch_gen, trust, source_event, active, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			ON CONFLICT(machine_id,session_id) DO UPDATE SET turn_id=excluded.turn_id, root_id=excluded.root_id,
+			dispatch_gen=excluded.dispatch_gen, trust=excluded.trust, source_event=excluded.source_event,
+			active=excluded.active, updated_at=excluded.updated_at`,
+			machine, session, s.TurnID, s.RootID, s.DispatchGen, s.Trust, s.SourceEvent, s.Active, at)
+		return err
+	})
+}
+
+type causalKey struct{}
+
+// WithCausal is the Manager's internal carrier for a lineage snapshot across
+// the tool, queued delivery and node-call adapters.
+func WithCausal(ctx context.Context, causal hookwire.CausalContext) context.Context {
+	return context.WithValue(ctx, causalKey{}, causal)
+}
+
+func CausalFrom(ctx context.Context) hookwire.CausalContext {
+	causal, _ := ctx.Value(causalKey{}).(hookwire.CausalContext)
+	return causal
+}
+
+// A2AOpeningCausal resolves the reserved launch by its durable message ID and
+// actual target before the opening prompt can reach the node.
+func (d *DB) A2AOpeningCausal(ctx context.Context, id, machine, session string) (hookwire.CausalContext, error) {
+	var c hookwire.CausalContext
+	err := d.pool.QueryRow(ctx, `SELECT causal_root_id, causal_gen, causal_trust FROM a2a_messages
+		WHERE id=$1 AND target_machine=$2 AND target_session=$3 AND state='sending' AND json_type(body,'$.start')='object'`,
+		id, machine, session).Scan(&c.RootID, &c.DispatchGen, &c.Trust)
+	if errors.Is(err, ErrNoRows) {
+		return c, nil
+	}
+	if err == nil && c.Trust == "" {
+		c.DispatchGen, c.Trust = 1, hookwire.TrustInternal
+	}
+	return c, err
 }

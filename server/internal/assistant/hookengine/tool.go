@@ -16,6 +16,7 @@ import (
 // ToolCall is one such call, as its hooks see it.
 type ToolCall struct {
 	Session hookwire.SessionContext
+	Causal  hookwire.CausalContext
 	Name    string
 	Args    json.RawMessage
 	// Floor: a tool of the role's floor, which no user gate holds back. Observe rules still see it.
@@ -37,7 +38,7 @@ func (c ToolCall) payload(result json.RawMessage) hookwire.ToolPayload {
 
 func (c ToolCall) invocation(event hookwire.Event, result json.RawMessage) hookwire.Invocation {
 	raw, _ := json.Marshal(c.payload(result))
-	return hookwire.Invocation{Plane: hookwire.Manager, Event: event, Session: c.Session, Payload: raw}
+	return hookwire.Invocation{Plane: hookwire.Manager, Event: event, Session: c.Session, Causal: c.Causal, Payload: raw}
 }
 
 // Judges says whether any rule would see the call, or the stored ones cannot be read. A caller then refuses what it

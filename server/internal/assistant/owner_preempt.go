@@ -96,6 +96,7 @@ func (s *Service) recordDirectOwnerInput(p assistantwire.UserSpokeParams) {
 	if in.ID == "" {
 		in.ID = newTurnID()
 	}
+	s.noteCausalInput(context.Background(), p.MachineID, p.SessionID, in)
 	s.turnMoved(p.SessionID, func() { s.turnCtx.Delivered(p.SessionID, in) })
 	if s.isMain(context.Background(), p.SessionID) {
 		s.knowledge.OwnerTyped(context.Background(), p.Text) // a rule's quote is looked for in it

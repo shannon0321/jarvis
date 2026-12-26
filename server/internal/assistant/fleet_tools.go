@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
@@ -29,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
@@ -36,6 +38,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
+	"github.com/shannon0321/jarvis/server/internal/redact"
 )
 
 func (s *Service) toolRegistry(shared, assistantOnly []proto.Tool) toolreg.Registry {
@@ -327,19 +330,25 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	case role != sessioncap.Supervisor:
 		own = s.granted(registry, meta) // an assistant tool the owner's tool policy gave an Agent
 	}
-	entry, _ := registry.Resolve(meta.Session, name)
+	entry, offered := registry.Resolve(meta.Session, name)
+	cause, err := s.causal.ForToolCall(ctx, s.canonical(meta.Call.MachineID), meta.Call.SessionID)
+	if err != nil {
+		return proto.TextResult(i18n.T(i18n.En, "assistant-causality.state_unavailable"), true)
+	}
+	ctx = db.WithCausal(ctx, cause)
 	// Service.Tool and granted run the assistant's tools: they weigh the assistant's ceilings and then the owner's tool
 	// policy, so that the owner is never asked about a call that is refused anyway.
 	weighed := own != nil && slices.Contains(entry.CapabilitiesTag, "assistant")
+	if offered && weighed {
+		if err := s.assistantCeilings(ctx, ToolCall{Name: compat.Tool(name), MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}); err != nil {
+			return proto.TextResult(i18n.English(err), true)
+		}
+	}
 	// The hooks judge a call that can run before any card asks about it, so a card shows what would run.
 	hooked, judged := s.judgedCall(ctx, registry, meta, name, args)
+	hooked.Causal = cause
 	var verdict hookengine.Verdict
 	if judged {
-		if weighed {
-			if err := s.assistantCeilings(ctx, ToolCall{Name: hooked.Name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}); err != nil {
-				return proto.TextResult(i18n.English(err), true)
-			}
-		}
 		if verdict, err = s.lifecycleHooks.BeforeTool(ctx, hooked, s.askHook(meta, hooked.Name)); err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
@@ -353,11 +362,70 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 			return proto.TextResult(err.Error(), true)
 		}
 	}
+	call := ToolCall{Name: compat.Tool(name), MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID, Arguments: args}
+	if !offered && cause.Trust == hookwire.TrustExternalUntrusted {
+		// Dynamic extension dispatch may accept names outside the catalog. Such
+		// names have no Manager-owned read-only declaration.
+		if _, callable, _ := registry.Unlisted(meta.Session, name); !callable && len(meta.Session.ExtensionTags) == 0 {
+			return proto.TextResult(registry.Refusal(meta.Session, name).Error(), true)
+		}
+	}
+	class := call.Name
+	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" {
+		class = ""
+	}
+	ctx, err = s.authorizeCausalTool(ctx, call, class, !offered || entry.MutatesExternal)
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true)
+	}
 	result, err := registry.Invoke(ctx, meta.Session, meta.Call, name, args, s.invokeExtension, own)
 	if judged {
 		return s.lifecycleHooks.AfterTool(ctx, hooked, verdict, toolreg.Result(result, err))
 	}
 	return toolreg.Result(result, err)
+}
+
+type causalToolCheck struct{ Machine, Session, Name string }
+type causalToolCheckKey struct{}
+
+func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, class string, mutates bool) (context.Context, error) {
+	checked := causalToolCheck{s.canonical(call.MachineID), call.SessionID, call.Name}
+	latest, err := s.causal.ForToolCall(ctx, checked.Machine, checked.Session)
+	if err != nil {
+		return ctx, i18n.Err("assistant-causality.state_unavailable")
+	}
+	cause := causality.Join(db.CausalFrom(ctx), latest)
+	ctx = db.WithCausal(ctx, cause)
+	if approved, _ := ctx.Value(causalToolCheckKey{}).(causalToolCheck); approved == checked {
+		return ctx, nil
+	}
+	if class == "a2a_send" {
+		var target agents.Ref
+		if json.Unmarshal(call.Arguments, &target) == nil && assistantwire.IsPeerAddress(target.Session) {
+			class, mutates = "", true
+		}
+	}
+	args := i18n.Args{"tool": call.Name}
+	refusal := i18n.Err("assistant-causality.owner_required", args)
+	switch causality.Fence(cause, class, call.Arguments, mutates, checked.Session != "" && s.elicitationReachable()) {
+	case hookwire.Deny:
+		return ctx, refusal
+	case hookwire.AskOwner:
+		// AskOwner routes straight to the owner and disables the Main and
+		// Always shortcuts. The card is single-use and stays on owner clients.
+		input := json.RawMessage(redact.Strict(string(call.Arguments), redactedMark))
+		if !json.Valid(input) {
+			input, _ = json.Marshal(string(input))
+		}
+		r, err := s.askHub(ctx, proto.Interaction{MachineID: call.MachineID, SessionID: call.SessionID,
+			Kind: proto.IxPermission, ToolName: call.Name, ToolInput: input, Private: true, HookRoute: string(hookwire.AskOwner),
+			Summary: i18n.T(s.lang(ctx), "assistant-causality.approval", args)})
+		if err != nil || !r.UserAllowed() {
+			return ctx, refusal
+		}
+		return context.WithValue(ctx, causalToolCheckKey{}, checked), nil
+	}
+	return ctx, nil
 }
 
 func (s *Service) invokeExtension(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
@@ -380,7 +448,7 @@ func (s *Service) invokeAssistant(ctx context.Context, call toolreg.CallContext,
 // ceilings every assistant call passes and then the policy.
 func (s *Service) granted(registry toolreg.Registry, meta toolreg.ModelSession) toolreg.Handler {
 	return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-		own := ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID}
+		own := ToolCall{Name: name, MachineID: call.MachineID, SessionID: call.SessionID, Arguments: args}
 		if err := s.assistantCeilings(ctx, own); err != nil {
 			return proto.ToolResult{}, err
 		}
@@ -390,6 +458,10 @@ func (s *Service) granted(registry toolreg.Registry, meta toolreg.ModelSession) 
 		entry, ok := registry.Builtin(name)
 		if !ok {
 			return proto.ToolResult{}, toolreg.Unknown(name)
+		}
+		ctx, err := s.authorizeCausalTool(ctx, own, name, entry.MutatesExternal)
+		if err != nil {
+			return proto.ToolResult{}, err
 		}
 		return entry.Invoke(s.callerContext(ctx, own), call, args)
 	}

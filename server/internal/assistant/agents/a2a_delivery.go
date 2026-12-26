@@ -26,11 +26,19 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
+
+func deliveryCausal(ctx context.Context, c hookwire.CausalContext) context.Context {
+	if c.Trust == "" {
+		c.DispatchGen, c.Trust = 1, hookwire.TrustInternal
+	}
+	return db.WithCausal(ctx, c)
+}
 
 const (
 	// a2aConfirmFor: a delivery whose echo is not seen this long after the attempt is given up as unconfirmed.
@@ -184,7 +192,7 @@ func (s *Domain) a2aDeliver(ctx context.Context, st Store, m *message, sess prot
 		ctx = devicewire.WithSourcePermission(ctx, proto.SourcePermission{})
 	}
 	var receipt a2aDeliveryReceipt
-	err := s.nodes.Call(ctx, to.Machine, assistantwire.DeviceSessionSend, params, &receipt)
+	err := s.nodes.Call(deliveryCausal(ctx, m.Causal), to.Machine, assistantwire.DeviceSessionSend, params, &receipt)
 	return s.a2aDeliveryAnswered(ctx, st, m, false, receipt, err)
 }
 
@@ -227,7 +235,7 @@ func (s *Domain) a2aResume(ctx context.Context, st Store, m *message, sess proto
 			Session proto.Session
 			a2aDeliveryReceipt
 		}
-		err := s.nodes.Resume(ctx, to.Machine, params, &out)
+		err := s.nodes.Resume(deliveryCausal(ctx, m.Causal), to.Machine, params, &out)
 		resumed := out.Session.SessionID
 		if err == nil && (resumed != "" && resumed != to.Session || out.Session.StartError != "") {
 			err = errors.New(textfmt.FirstNonEmpty(out.Session.StartError, "the session came back under another id"))
@@ -464,7 +472,7 @@ func (s *Domain) a2aBounce(ctx context.Context, st Store, m *message) error {
 		key += "-" + m.Input.State
 	}
 	n := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: noticeOwner, Request: key,
-		TargetMachine: m.SourceMachine, TargetSession: m.SourceSession, State: a2aQueued},
+		TargetMachine: m.SourceMachine, TargetSession: m.SourceSession, State: a2aQueued, Causal: m.Causal},
 		messageBody: messageBody{Text: text, Notice: true}}
 	if err := n.encode(); err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -67,6 +68,9 @@ func (s *Domain) AdmitSpawnTurn(ctx context.Context, ref Ref, input string) (fin
 	spawn, err := st.A2ASpawn(ctx, ref.Machine, ref.Session)
 	if err != nil || spawn.MaxTurns == 0 || input == a2aDeliveryID(spawn.ID) {
 		return nil, err
+	}
+	if db.CausalFrom(ctx).Trust == "" {
+		ctx = db.WithCausal(ctx, spawn.Causal)
 	}
 	allowed, pending, err := st.A2AReserveSpawnTurn(ctx, spawn.ID, input, spawn.MaxTurns-1)
 	if err != nil {

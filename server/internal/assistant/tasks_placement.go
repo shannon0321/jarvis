@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
@@ -125,6 +126,9 @@ func (s *Service) taskDirectoryExists(ctx context.Context, machine, dir string) 
 // and answers the machine's id and the session's: the machine it reached is the one the agent is linked to (looking it
 // up again after the start could find another, or none). A failed start counts against the launcher there.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
+	if t.Causal.Trust != "" {
+		ctx = db.WithCausal(ctx, t.Causal)
+	}
 	t.startedAgent = ""
 	t.preparedSession = nil
 	defer func() {
@@ -433,6 +437,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	expectID, _ := params["session_id"].(string)
 	if !managedRole && !legacyCatalog {
 		expectID = managedStartSessionID(s.launcherCLI(ctx, m.ID, s.startLauncher(ctx, picked)))
+	}
+	if expectID == "" && t.Causal.Trust != "" {
+		if t.preparedSession != nil {
+			expectID = t.preparedSession.LogicalID
+		} else {
+			expectID = newStartSessionID()
+		}
 	}
 	if expectID != "" {
 		params["session_id"] = expectID

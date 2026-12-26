@@ -35,6 +35,7 @@ type PlanReroute = tasks.Reroute
 
 // PlanTask is one task of a plan, as the assistant proposed it and the user may have edited it.
 type PlanTask struct {
+	Causal    hookwire.CausalContext          `json:"causal,omitzero"`
 	Resources []assistantwire.ResourceRequest `json:"resources,omitempty"`
 	CheckIn   string                          `json:"check_in,omitempty"`
 	Title     string                          `json:"title"`

@@ -11,7 +11,7 @@
 // LateWindow of the turn before: those the model had no tool boundary left to read. An input that was accepted and then
 // refused is taken out again (Refused). The book is in memory only:
 // after a restart a running turn is unknown until the next one, and a tool that needs the owner's word treats it as
-// not given.
+// not given. The Manager separately persists causal lineage at input and turn boundaries.
 package turnctx
 
 import (

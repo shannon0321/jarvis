@@ -740,7 +740,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		err = s.linkPlanAgent(linkCtx, t, mid, sid, false)
 		if err == nil {
 			s.recordPlanAgent(linkCtx, planID, i, t.TodoID, mid, sid)
-			s.deliverTaskFirstInput(linkCtx, t.TodoID, mid, sid, t.preparedSession)
+			s.deliverTaskFirstInput(db.WithCausal(linkCtx, t.Causal), t.TodoID, mid, sid, t.preparedSession)
 		}
 		linkCancel()
 		if errors.Is(err, db.ErrTodoCompleted) {
@@ -936,7 +936,7 @@ func (s *Service) startPlanWorker(planID, conversation string, index int, t Plan
 				s.logf("task %s: worker %q: %v", d.TodoID, w.Title, err)
 			}
 			s.recordPlanAgent(lctx, planID, index, d.TodoID, mid, sid)
-			s.deliverTaskFirstInput(lctx, d.TodoID, mid, sid, d.preparedSession)
+			s.deliverTaskFirstInput(db.WithCausal(lctx, d.Causal), d.TodoID, mid, sid, d.preparedSession)
 			return
 		}
 	}
@@ -1391,7 +1391,23 @@ func (s *Service) retryTaskFirstInputs(ctx context.Context) {
 			binding.NativeID = row.SessionID
 		}
 		if lead.SessionID == binding.NativeID {
-			s.deliverTaskFirstInput(ctx, binding.TodoID, binding.Machine, binding.NativeID, &binding)
+			first := ctx
+			if root.PlanID != "" {
+				plan, err := s.loadPlan(ctx, root.PlanID)
+				if err != nil && !errors.Is(err, errPlanNotFound) {
+					s.logf("causality: recover plan lineage: %v", err)
+					continue
+				}
+				if plan != nil {
+					for _, task := range plan.Tasks {
+						if task.TodoID == root.ID {
+							first = db.WithCausal(ctx, task.Causal)
+							break
+						}
+					}
+				}
+			}
+			s.deliverTaskFirstInput(first, binding.TodoID, binding.Machine, binding.NativeID, &binding)
 		}
 	}
 }

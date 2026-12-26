@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
@@ -57,6 +58,16 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 		if event == proto.EventTurnStarted {
 			s.supervise.runs.NativeApplied(s.sessionKey(machine, p.SessionID), p.ClientMessageID)
 		}
+		s.inOrder(func() {
+			ctx, turn := context.Background(), strconv.FormatUint(uint64(p.Turn), 10)
+			observe := s.causal.Start
+			if event == proto.EventTurnEnded {
+				observe = s.causal.End
+			}
+			if err := observe(ctx, s.canonical(machine), p.SessionID, turn); err != nil {
+				s.logf("causality: native turn boundary: %v", err)
+			}
+		})
 		if s.sessionReads.ObserveBoundary(machine, p.SessionID, p.Turn, event == proto.EventTurnEnded, time.Now()) {
 			if row, ok := s.nodeSession(machine, p.SessionID); ok && (row.Status == proto.StatusIdle || row.Status == proto.StatusDone) {
 				s.publishSessions(machine)

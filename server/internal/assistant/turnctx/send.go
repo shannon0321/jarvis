@@ -1,6 +1,7 @@
 package turnctx
 
 import (
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -49,6 +50,19 @@ func continues(text string) bool {
 // OfOwner is the owner's own message id (the app's client_msg_id) saying text.
 func OfOwner(id, text string) Input {
 	return Input{ID: id, Origin: Owner, Owner: &OwnerInput{MessageID: id, Text: text}}
+}
+
+// CausalInput classifies an individual input. A relayed quote of the owner or
+// the book's aggregate ByOwner status cannot elevate a turn's trust.
+func (in Input) CausalInput() hookwire.CausalContext {
+	switch {
+	case in.Kind == proto.SourceInbox:
+		return hookwire.CausalContext{RootID: in.ID, Trust: hookwire.TrustExternalUntrusted}
+	case in.Origin == Owner && in.Owner != nil && in.Owner.Conversation == "":
+		return hookwire.CausalContext{RootID: "own:" + in.ID, Trust: hookwire.TrustOwner}
+	default:
+		return hookwire.CausalContext{RootID: "sys:" + in.ID, Trust: hookwire.TrustInternal}
+	}
 }
 
 // LocalOwnerInputs excludes relayed owner inputs, whose uploads belong to a different conversation.

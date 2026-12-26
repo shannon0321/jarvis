@@ -1,0 +1,5 @@
+{
+  "approval": "Approve this call to {tool}? The current turn includes input from an untrusted source.",
+  "owner_required": "This turn includes untrusted input. {tool} requires live owner approval.",
+  "state_unavailable": "Persona could not verify the origin of this turn."
+}

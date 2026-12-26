@@ -1,0 +1,5 @@
+{
+  "approval": "允许本次调用 {tool}？当前轮次含有来自不受信任来源的输入。",
+  "owner_required": "当前轮次含有不受信任的输入。调用 {tool} 需要所有者实时批准。",
+  "state_unavailable": "Persona 无法验证当前轮次的输入来源。"
+}

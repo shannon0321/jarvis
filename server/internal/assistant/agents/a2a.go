@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -58,6 +59,7 @@ type Store interface {
 	A2AUpdate(context.Context, db.A2ARow, *time.Time) (bool, error)
 	A2ANextCheck(context.Context) (time.Time, error)
 	A2AClaim(context.Context, int) ([]db.A2ARow, error)
+	CausalState(context.Context, string, string) (db.CausalState, error)
 	A2AStarts(context.Context, string, time.Time) ([]db.A2ARow, error)
 	A2ATaskStarts(context.Context, string, string, time.Time) ([]db.A2ARow, error)
 	A2ASpawn(context.Context, string, string) (db.A2ASpawn, error)
@@ -193,6 +195,24 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	m := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: c.Owner, Request: key, TargetMachine: to.Machine,
 		TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session, State: a2aQueued},
 		messageBody: messageBody{Text: text, SourceTitle: c.title, Start: start}}
+	m.Causal = db.CausalFrom(ctx)
+	if m.Causal.Trust == "" && c.Ref.Session != "" {
+		// Older entry points can reach the delivery domain without a tool snapshot.
+		state, err := st.CausalState(ctx, c.Ref.Machine, c.Ref.Session)
+		if err != nil {
+			return nil, err
+		}
+		m.Causal = state.CausalContext
+		if m.Causal.Trust == "" {
+			m.Causal.DispatchGen = 1
+		}
+	}
+	if m.Causal.RootID == "" {
+		m.Causal.RootID = "sys:" + m.ID
+	}
+	if m.Causal.Trust == "" || m.Causal.Trust == hookwire.TrustOwner {
+		m.Causal.Trust = hookwire.TrustInternal
+	}
 	if start == nil {
 		m.Permission = devicewire.SourcePermissionFrom(ctx)
 	}

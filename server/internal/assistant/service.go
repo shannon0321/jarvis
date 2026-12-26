@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentsdisplay"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
@@ -65,7 +66,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
@@ -260,7 +263,8 @@ type Service struct {
 	turns        *quietturn.Book // supervision batches and push holds (supervise_finish.go)
 	preempt      preempt.Book    // owner_preempt.go
 	turnCtx      turnctx.Book    // what started each conversation's turn (assistant/turnctx)
-	tbriefs      taskBriefBook   // task_brief.go
+	causal       *causality.Domain
+	tbriefs      taskBriefBook // task_brief.go
 
 	supervisionFlow *supervision.Domain
 
@@ -392,6 +396,7 @@ func New(o Options) *Service {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
+	s.causal = causality.New(causality.Dependencies{Store: storeOf[causality.Store](s), Clock: time.Now})
 	s.consumers = s.newInboxConsumers() // the Inbox takes them
 	s.inbox = s.newInboxDomain(inboxClock{})
 	s.chans.domain = s.newChannelDomain()
@@ -746,10 +751,24 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		cancel()
 		return rpc.NotSent(err)
 	}
-	finishSpawn, err := s.agents.AdmitSpawnInput(ctx, s.canonical(device), method, params)
+	session, input, cause, err := s.causalSend(ctx, device, method, params, turnIn)
 	if err != nil {
 		cancel()
 		return rpc.NotSent(err)
+	}
+	finishSpawn, err := s.agents.AdmitSpawnInput(db.WithCausal(ctx, cause), s.canonical(device), method, params)
+	if err != nil {
+		cancel()
+		return rpc.NotSent(err)
+	}
+	if session != "" && cause.Trust != "" {
+		if err := s.causal.Admit(ctx, s.canonical(device), session, input, cause); err != nil {
+			cancel()
+			if finishSpawn != nil {
+				finishSpawn(false)
+			}
+			return rpc.NotSent(err)
+		}
 	}
 	var runDelivered func(bool) supervision.RunUpdate
 	if targets := supervision.RunTargets(ctx); len(targets) > 0 {
@@ -783,6 +802,14 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		s.supervisedWriteDelivered(ctx, device, method, params)
 		round.Sent(&s.preempt, res, time.Now())
 		s.turnDelivered(params, res, turnIn)
+		if session == "" && turnIn != nil && inputDelivered(res) {
+			var out struct {
+				SessionID string `json:"session_id"`
+			}
+			if json.Unmarshal(res, &out) == nil {
+				s.noteCausalInput(ctx, device, out.SessionID, *turnIn)
+			}
+		}
 		if turnIn != nil {
 			s.sentIntoWake(ctx, device, params)
 		}
@@ -1047,7 +1074,67 @@ func (s *Service) TurnStarted(ctx context.Context, r SessionRef) {
 	}
 }
 
+// causalSend identifies the target before handing an input to the node. A2A
+// launch dispatch is asynchronous and recovers its snapshot by reservation ID.
+func (s *Service) causalSend(ctx context.Context, machine, method string, params any, in *turnctx.Input) (session, input string, cause hookwire.CausalContext, err error) {
+	p, _ := params.(map[string]any)
+	session, _ = p["session_id"].(string)
+	input, _ = p["client_msg_id"].(string)
+	inherited := db.CausalFrom(ctx)
+	switch method {
+	case DeviceSessionStart:
+		if resume, _ := p["resume_session_id"].(string); resume != "" {
+			session = resume
+		} else if id, ok := strings.CutPrefix(input, proto.A2ADeliveryPrefix); ok {
+			if st, ok := s.store().(interface {
+				A2AOpeningCausal(context.Context, string, string, string) (hookwire.CausalContext, error)
+			}); ok {
+				inherited, err = st.A2AOpeningCausal(ctx, id, s.canonical(machine), session)
+			}
+		}
+	case DeviceSessionSend, DeviceSessionSendOnce, DeviceAssistantSend, proto.MethodSessionSendUnseen:
+	default:
+		return "", "", hookwire.CausalContext{}, nil
+	}
+	if err != nil {
+		return session, input, cause, err
+	}
+	if input == "" {
+		input, _ = p["once_id"].(string)
+	}
+	// The external peer callback router generates these IDs for its notices
+	// to Main or an Agent. The callback's text is supplied by the peer.
+	if strings.HasPrefix(input, "xa2a-"+assistantwire.PeerTaskPrefix) {
+		inherited = causality.Join(inherited, hookwire.CausalContext{RootID: input, Trust: hookwire.TrustExternalUntrusted})
+	}
+	if input == "" && in != nil {
+		input = in.ID
+	}
+	if input == "" {
+		input = session // the reserved session identifies an opening input without a client message ID
+	}
+	if inherited.Trust != "" {
+		if inherited.RootID == "" {
+			inherited.RootID = "sys:" + input
+		}
+		return session, input, causality.InternalChild(inherited), nil
+	}
+	if in != nil {
+		cause = in.CausalInput()
+	}
+	return session, input, cause, nil
+}
+
+func (s *Service) noteCausalInput(ctx context.Context, machine, session string, in turnctx.Input) {
+	if err := s.causal.Admit(ctx, s.canonical(machine), session, in.ID, in.CausalInput()); err != nil {
+		s.logf("causality: record input: %v", err)
+	}
+}
+
 func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn bool, at time.Time) {
+	if err := s.causal.Start(ctx, s.canonical(r.MachineID), r.SessionID, ""); err != nil {
+		s.logf("causality: start turn: %v", err)
+	}
 	s.turnMoved(r.SessionID, func() {
 		if t, started := s.turnCtx.ObserveStart(r.SessionID, newTurn); started {
 			s.turns.Begin(r.SessionID, t.TurnID, string(t.Origin))
@@ -1062,14 +1149,17 @@ func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn
 }
 
 // Close both books in event order. Async completion must never end the next turn.
-func (s *Service) endTurnContext(id string) bool {
-	s.turnMoved(id, func() { s.turnCtx.Ended(id) })
-	_, stamped := s.turns.End(id)
+func (s *Service) endTurnContext(ctx context.Context, r SessionRef) bool {
+	if err := s.causal.End(ctx, s.canonical(r.MachineID), r.SessionID, ""); err != nil {
+		s.logf("causality: end turn: %v", err)
+	}
+	s.turnMoved(r.SessionID, func() { s.turnCtx.Ended(r.SessionID) })
+	_, stamped := s.turns.End(r.SessionID)
 	return stamped
 }
 
 func (s *Service) queueTurnEnded(ctx context.Context, r SessionRef, at time.Time) {
-	stamped := s.endTurnContext(r.SessionID)
+	stamped := s.endTurnContext(ctx, r)
 	updates := s.supervise.runs.Ended(s.sessionKey(r.MachineID, r.SessionID), at)
 	go func() {
 		s.recordSupervisionRuns(context.WithoutCancel(ctx), updates...)
@@ -1078,7 +1168,7 @@ func (s *Service) queueTurnEnded(ctx context.Context, r SessionRef, at time.Time
 }
 
 func (s *Service) TurnEnded(ctx context.Context, r SessionRef) {
-	s.finishTurn(ctx, r, s.endTurnContext(r.SessionID))
+	s.finishTurn(ctx, r, s.endTurnContext(ctx, r))
 }
 
 func (s *Service) finishTurn(ctx context.Context, r SessionRef, stamped bool) {

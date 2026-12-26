@@ -181,6 +181,10 @@ func (s *Service) toolResult(ctx context.Context, call ToolCall) proto.ToolResul
 	if err := s.policyGate(ctx, registry, meta, call.Name, call.Arguments); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
+	ctx, err = s.authorizeCausalTool(ctx, call, call.Name, entry.MutatesExternal)
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true)
+	}
 	return toolreg.Result(entry.Invoke(s.callerContext(ctx, call), meta.Call, call.Arguments))
 }
 
