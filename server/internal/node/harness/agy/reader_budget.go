@@ -31,12 +31,7 @@ func (r *Reader) now() time.Time {
 }
 
 func (g *generation) held() int64 {
-	held := g.bytes
-	// A fork holds the parent even if that generation left the LRU.
-	if g.fork != nil {
-		held += g.fork.held()
-	}
-	return held
+	return g.bytes
 }
 
 // Measure once at publication. Charge slice capacity and the major variable payloads.
@@ -117,7 +112,7 @@ func (r *Reader) trimLocked(now time.Time) {
 	for last := r.lru.Back(); last != nil; last = r.lru.Back() {
 		g := last.Value.(*generation)
 		over := r.lru.Len() > maxGenerations || held > maxGenerationBytes
-		if !over && now.Sub(time.Unix(0, g.used.Load())) < generationIdle {
+		if !over && now.Sub(g.used) < generationIdle {
 			break
 		}
 		delete(r.cache, g.ref)
@@ -125,7 +120,7 @@ func (r *Reader) trimLocked(now time.Time) {
 		held -= g.held()
 	}
 	if last := r.lru.Back(); last != nil && r.sweep == nil {
-		wait := time.Unix(0, last.Value.(*generation).used.Load()).Add(generationIdle).Sub(now)
+		wait := last.Value.(*generation).used.Add(generationIdle).Sub(now)
 		r.sweep = time.AfterFunc(max(wait, time.Minute), r.swept)
 	}
 }

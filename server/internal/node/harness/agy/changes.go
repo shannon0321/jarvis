@@ -43,9 +43,7 @@ func (r *Reader) WatchChanges(ctx context.Context, ref Ref, notify func(), activ
 	}
 	mark := &watchMark{}
 	mark.changes.Store(1) // nothing read under this watch yet
-	r.mu.Lock()
-	r.watched[ref] = mark
-	r.mu.Unlock()
+	r.watch(ref, mark)
 	active.Store(true)
 	go func() {
 		defer active.Store(false)
@@ -73,19 +71,21 @@ func (r *Reader) WatchChanges(ctx context.Context, ref Ref, notify func(), activ
 	}()
 }
 
+func (r *Reader) watch(ref Ref, mark *watchMark) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.watched[ref] = mark
+}
+
 func (r *Reader) unwatch(ref Ref, mark *watchMark) {
 	r.mu.Lock()
 	if r.watched[ref] == mark {
 		delete(r.watched, ref)
+		if e := r.cache[ref]; e != nil {
+			e.Value = e.Value.(*generation).withoutBodies()
+		}
 	}
 	r.mu.Unlock()
-}
-
-// mark is ref's watch, nil while none watches it.
-func (r *Reader) mark(ref Ref) *watchMark {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.watched[ref]
 }
 
 // unchanged reports that g, the last generation read of its conversation, still answers for it: its watch saw no
@@ -95,8 +95,13 @@ func (g *generation) unchanged(mark *watchMark, seen uint64) bool {
 	if g == nil || g.fork != nil || g.overlay.Fork != nil || g.full.file == nil && g.compact.file == nil {
 		return false
 	}
-	if mark != nil && mark.read.Load() == seen {
-		return true
+	if mark != nil {
+		switch read := mark.read.Load(); read {
+		case 0:
+			return false // A newly watched generation still needs its bodies.
+		case seen:
+			return true
+		}
 	}
 	brain := filepath.Join(g.ref.Root, "brain", g.ref.Conversation)
 	same := func(path string, was os.FileInfo) bool {

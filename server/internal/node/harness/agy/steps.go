@@ -47,6 +47,7 @@ type agyStep struct {
 	rendered        [32]byte
 	backgroundStart string
 	stripped        bool
+	nativeClientID  bool
 }
 
 func (s *agyStep) stripBody() {
@@ -179,6 +180,7 @@ func (f *agyFold) add(raw []byte) {
 	if json.Unmarshal(line, &step) != nil {
 		return
 	}
+	step.nativeClientID = step.ClientMsgID != ""
 	if f.compact {
 		for _, call := range step.ToolCalls {
 			if call != nil {

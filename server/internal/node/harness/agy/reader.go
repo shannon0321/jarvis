@@ -219,11 +219,11 @@ type generation struct {
 	overlay     overlay
 	inputFile   os.FileInfo
 	inputs      map[int]clientInput
-	fork        *generation
+	fork        *atomic.Bool // the parent projection's append lease also identifies its snapshot
 	effective   []agyStep
 	projection  *Projection
 	bytes       int64
-	used        atomic.Int64 // when it was last read, in Unix nanoseconds (reader_budget.go)
+	used        time.Time // last read, protected by Reader.mu
 }
 
 type nativeExport struct {
@@ -235,27 +235,27 @@ type nativeExport struct {
 	appendLease *atomic.Bool
 }
 
-func (r *Reader) current(ref Ref) *generation {
+func (r *Reader) current(ref Ref) (*generation, *watchMark) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if e := r.cache[ref]; e != nil {
 		r.lru.MoveToFront(e)
 		g := e.Value.(*generation)
-		g.used.Store(r.now().UnixNano())
-		return g
+		g.used = r.now()
+		return g, r.watched[ref]
 	}
-	return nil
+	return nil, r.watched[ref]
 }
 
-// commit compares generations, never file metadata. An older read racing a publication must retry from the winner.
-func (r *Reader) commit(ref Ref, before, next *generation) bool {
+// commit fences both the cached generation and the watch that owns its body retention.
+func (r *Reader) commit(ref Ref, before, next *generation, mark *watchMark) bool {
 	if !next.projection.rowOnly {
 		next.bytes = next.retainedBytes()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.cache[ref]
-	if e == nil && before != nil || e != nil && e.Value != before {
+	if r.watched[ref] != mark || e == nil && before != nil || e != nil && e.Value != before {
 		return false
 	}
 	r.publishRowLocked(next)
@@ -263,7 +263,7 @@ func (r *Reader) commit(ref Ref, before, next *generation) bool {
 		return true
 	}
 	now := r.now()
-	next.used.Store(now.UnixNano())
+	next.used = now
 	if e != nil {
 		e.Value = next
 		r.lru.MoveToFront(e)
@@ -272,6 +272,24 @@ func (r *Reader) commit(ref Ref, before, next *generation) bool {
 	}
 	r.trimLocked(now)
 	return true
+}
+
+// End a watch without losing the revision or altering a snapshot in use by another read.
+func (g *generation) withoutBodies() *generation {
+	next := *g
+	for _, export := range []*nativeExport{&next.full, &next.compact} {
+		export.fold.steps = copyWithoutBodies(export.fold.steps)
+		export.appendLease = new(atomic.Bool)
+	}
+	next.effective = copyWithoutBodies(g.effective)
+	next.bytes = next.retainedBytes()
+	return &next
+}
+
+func copyWithoutBodies(steps []agyStep) []agyStep {
+	steps = slices.Clone(steps)
+	stripSettledSteps(steps)
+	return steps
 }
 
 func sameFile(a, b os.FileInfo) bool {
@@ -305,49 +323,62 @@ func (r *Reader) Read(ref Ref) (*Projection, error) {
 }
 
 func (r *Reader) read(ref Ref, chain []Ref, summary bool) (*generation, error) {
+	result, err := r.readChain(ref, chain, summary)
+	return result.generation, err
+}
+
+// A fork keeps its parent's identity in the cache. It borrows the parent and
+// ancestors only for the duration of a read.
+type readResult struct {
+	*generation
+	parent *readResult
+}
+
+func (r *Reader) readChain(ref Ref, chain []Ref, summary bool) (readResult, error) {
 	if len(chain) >= 16 || slices.Contains(chain, ref) {
-		return nil, os.ErrInvalid
+		return readResult{}, os.ErrInvalid
 	}
 	for range 4 {
-		before, mark := r.current(ref), r.mark(ref)
+		before, mark := r.current(ref)
 		var seen uint64
 		if mark != nil {
 			seen = mark.changes.Load()
 		}
 		if before.unchanged(mark, seen) { // changes.go
-			return before, nil
+			return readResult{generation: before}, nil
 		}
-		g, err := r.readOnce(ref, chain, before, summary && before == nil)
+		result, err := r.readOnce(ref, chain, before, mark, summary && before == nil)
 		if !errors.Is(err, errChanged) {
-			if err == nil && g != nil && mark != nil {
+			if err == nil && result.generation != nil && !result.projection.rowOnly && mark != nil {
 				mark.read.Store(seen)
 			}
-			return g, err
+			return result, err
 		}
 	}
-	return nil, errChanged
+	return readResult{}, errChanged
 }
 
-func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool) (*generation, error) {
+func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchMark, rowOnly bool) (readResult, error) {
 	brain, err := ref.open()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return readResult{}, nil
 		}
-		return nil, err
+		return readResult{}, err
 	}
 	defer brain.Close()
 	full, err := readNativeExport(brain, ref.Conversation, TranscriptPath, before, false)
 	if err != nil {
-		return nil, err
+		return readResult{}, err
 	}
 	compact, err := readNativeExport(brain, ref.Conversation, compactTranscriptPath, before, true)
 	if err != nil {
-		return nil, err
+		return readResult{}, err
 	}
 	ovFile, _ := regularStat(brain, overlayPath)
 	inputFile, _ := regularStat(brain, inputPath)
 	next := &generation{ref: ref, full: full, compact: compact, overlayFile: ovFile, inputFile: inputFile}
+	startingWatch := mark != nil && mark.read.Load() == 0
 	unchanged := before != nil && sameFile(full.file, before.full.file) && sameFile(compact.file, before.compact.file)
 	sameOverlay := before != nil && sameFile(ovFile, before.overlayFile)
 	sameInputs := before != nil && sameFile(inputFile, before.inputFile)
@@ -362,25 +393,36 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 		next.overlay = readOverlay(brain, ovFile)
 	}
 	ov := next.overlay
-	if unchanged && sameOverlay && sameInputs && ov.Fork == nil && before.fork == nil {
-		return before, nil
+	if !startingWatch && unchanged && sameOverlay && sameInputs && ov.Fork == nil && before.fork == nil {
+		return readResult{generation: before}, nil
 	}
 	steps, rev, info := reconcileExports(full, compact)
+	result := readResult{generation: next}
 	if ov.Fork != nil && len(steps) == 0 {
 		source := Ref{ref.Root, ov.Fork.Source}
-		next.fork, _ = r.read(source, append(chain, ref), false)
+		parent, err := r.readChain(source, append(chain, ref), false)
+		if errors.Is(err, errChanged) {
+			return readResult{}, err
+		}
+		if parent.generation != nil {
+			result.parent = &parent
+			next.fork = parent.projection.appendLease
+		}
 	}
-	if unchanged && sameOverlay && sameInputs && next.fork == before.fork {
-		return before, nil
+	sameSnapshot := unchanged && sameOverlay && sameInputs && next.fork == before.fork
+	if !startingWatch && sameSnapshot {
+		result.generation = before
+		return result, nil
 	}
 	source, sourceInfo := ref, info
 	kind := classify(steps, info)
-	if next.fork != nil && len(next.fork.effective) > 0 {
-		source = next.fork.projection.source
-		sourceInfo = next.fork.projection.file
-		steps, err = next.forkPrefix()
+	parent := result.parent
+	if parent != nil && len(parent.effective) > 0 {
+		source = parent.projection.source
+		sourceInfo = parent.projection.file
+		steps, err = result.forkPrefix()
 		if err != nil {
-			return nil, err
+			return readResult{}, err
 		}
 	}
 	forked := next.fork != nil && len(steps) > 0
@@ -406,7 +448,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 	if ovHash != "" {
 		h.token += ":overlay:" + ovHash
 		if forked {
-			h.token += ":" + agyDigest(next.fork.projection.token)
+			h.token += ":" + agyDigest(parent.projection.token)
 		}
 	}
 	if info != nil || ovHash != "" || before != nil && before.projection.rev != 0 {
@@ -423,18 +465,20 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 			micros = max(micros, ovFile.ModTime().UnixMicro())
 		}
 		h.rev = (1 << 51) + max(0, micros)
-		if before != nil && before.projection.token == h.token {
+		if sameSnapshot {
+			h.rev = before.projection.rev
+		} else if before != nil && before.projection.token == h.token {
 			h.rev = max(h.rev, before.projection.rev+1)
 		}
 	}
 	start := 0
-	if before != nil && before.projection.mapping != nil && before.projection.token == h.token && before.projection.kind == h.kind &&
+	if before != nil && !startingWatch && before.projection.mapping != nil && before.projection.token == h.token && before.projection.kind == h.kind &&
 		next.fork == nil && !before.projection.fallbackTimes && canAppendSteps(before.effective, next.effective) {
 		start = len(before.effective)
 		h.continueProjection(before.projection)
-	} else if before != nil && next.fork == nil {
+	} else if before != nil && next.fork == nil && (mark == nil || startingWatch) {
 		if err := restoreExports(brain, &next.full, &next.compact); err != nil {
-			return nil, err
+			return readResult{}, err
 		}
 		steps, _, _ = reconcileExports(next.full, next.compact)
 		next.effective, _ = next.overlaySteps(steps, false)
@@ -449,10 +493,11 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 		}
 	}
 	h.mapSteps(next.effective[start:], fallback)
-	stripSettledSteps(next.full.fold.steps)
-	stripSettledSteps(next.compact.fold.steps)
-	stripSettledSteps(steps)
-	stripSettledSteps(next.effective)
+	if mark == nil && !rowOnly {
+		stripSettledSteps(next.full.fold.steps)
+		stripSettledSteps(next.compact.fold.steps)
+		stripSettledSteps(next.effective)
+	}
 	if !rowOnly {
 		if sameOverlay {
 			h.workItems = before.projection.workItems
@@ -466,7 +511,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 	currentOverlay, _ := regularStat(brain, overlayPath)
 	currentInputs, _ := regularStat(brain, inputPath)
 	if exportStillContains(brain, TranscriptPath, full) && exportStillContains(brain, compactTranscriptPath, compact) &&
-		sameFile(ovFile, currentOverlay) && sameFile(inputFile, currentInputs) && r.commit(ref, before, next) {
+		sameFile(ovFile, currentOverlay) && sameFile(inputFile, currentInputs) && r.commit(ref, before, next, mark) {
 		if r.onUnhandledEvent != nil && len(h.unhandled) > 0 {
 			seen := make(map[string]UnhandledEvent)
 			if before != nil {
@@ -480,9 +525,9 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, rowOnly bool
 				}
 			}
 		}
-		return next, nil
+		return result, nil
 	}
-	return nil, errChanged
+	return readResult{}, errChanged
 }
 
 var errChanged = errors.New("conversation export changed during read")
@@ -496,35 +541,44 @@ func (g *generation) overlaySteps(steps []agyStep, forked bool) ([]agyStep, stri
 	return annotateInputs(steps, g.inputs), hash
 }
 
-// forkPrefix rebuilds the parent's effective steps from the export snapshots it projected.
-func (g *generation) forkPrefix() ([]agyStep, error) {
-	parent := g.fork
-	var steps []agyStep
-	if parent.fork != nil {
-		var err error
-		steps, err = parent.forkPrefix()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		brain, err := parent.ref.open()
-		if err != nil {
-			return nil, errChanged
-		}
-		defer brain.Close()
-		full, compact := parent.full, parent.compact
-		if err := restoreExports(brain, &full, &compact); err != nil {
-			return nil, err
-		}
-		steps, _, _ = reconcileExports(full, compact)
+// forkPrefix borrows the parent's snapshot and owns the slice the child will transform.
+func (g readResult) forkPrefix() ([]agyStep, error) {
+	steps, err := g.parent.effectiveBodies()
+	if err != nil {
+		return nil, err
 	}
-	steps, _ = parent.overlaySteps(steps, parent.fork != nil && len(steps) > 0)
 	through := *g.overlay.Fork.Through + 1
 	i, _ := slices.BinarySearchFunc(steps, through, compareStep)
 	for i < len(steps) && steps[i].seq == through {
 		i++
 	}
 	return slices.Clone(steps[:i]), nil
+}
+
+func (g readResult) effectiveBodies() ([]agyStep, error) {
+	if !slices.ContainsFunc(g.effective, stepBodyStripped) {
+		return g.effective, nil
+	}
+	if g.parent != nil {
+		steps, err := g.forkPrefix()
+		if err != nil {
+			return nil, err
+		}
+		steps, _ = g.overlaySteps(steps, len(steps) > 0)
+		return steps, nil
+	}
+	brain, err := g.ref.open()
+	if err != nil {
+		return nil, errChanged
+	}
+	defer brain.Close()
+	full, compact := g.full, g.compact
+	if err := restoreExports(brain, &full, &compact); err != nil {
+		return nil, err
+	}
+	steps, _, _ := reconcileExports(full, compact)
+	steps, _ = g.overlaySteps(steps, false)
+	return steps, nil
 }
 
 func restoreExports(brain *os.Root, full, compact *nativeExport) error {
@@ -539,18 +593,35 @@ func (g *nativeExport) restoreBodies(brain *os.Root, path string) error {
 	if !slices.ContainsFunc(g.fold.steps, stepBodyStripped) {
 		return nil
 	}
-	fresh := nativeExport{file: g.file, fold: agyFold{conversation: g.fold.conversation, compact: g.fold.compact}}
-	if err := fresh.parse(brain, path, nil); err != nil {
+	file, err := openRootFile(brain, path)
+	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return errChanged
 		}
 		return err
 	}
-	if fresh.length != g.length || fresh.samples != g.samples {
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(g.file, opened) || opened.Size() < g.file.Size() ||
+		opened.Size() == g.file.Size() && !sameFile(g.file, opened) {
+		return errChanged
+	}
+	fresh := nativeExport{fold: agyFold{conversation: g.fold.conversation, compact: g.fold.compact}}
+	if err := fresh.readLines(file, g.length); err != nil {
+		return err
+	}
+	samples, err := exportSamples(file, g.length)
+	if err != nil || fresh.length != g.length || samples != g.samples ||
+		!slices.EqualFunc(fresh.fold.steps, g.fold.steps, sameFoldedBody) {
 		return errChanged
 	}
 	g.fold = fresh.fold
+	g.appendLease = new(atomic.Bool)
 	return nil
+}
+
+func sameFoldedBody(a, b agyStep) bool {
+	return a.record == b.record && a.key == b.key && a.backgroundStart == b.backgroundStart
 }
 
 func stepBodyStripped(s agyStep) bool { return s.stripped }
@@ -674,23 +745,8 @@ func (g *nativeExport) parse(brain *os.Root, path string, before *nativeExport) 
 	if _, err := file.Seek(g.length, io.SeekStart); err != nil {
 		return err
 	}
-	lines := bufio.NewReaderSize(io.LimitReader(file, g.file.Size()-g.length), 64<<10)
-	for {
-		line, err := lines.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			prefix := slices.Clone(line)
-			var tail []byte
-			tail, err = lines.ReadBytes('\n')
-			line = append(prefix, tail...)
-		}
-		if errors.Is(err, io.EOF) {
-			break // Only consume complete records.
-		}
-		if err != nil {
-			return err
-		}
-		g.length += int64(len(line))
-		g.fold.add(line)
+	if err := g.readLines(file, g.file.Size()); err != nil {
+		return err
 	}
 	g.samples, err = exportSamples(file, g.length)
 	if err != nil {
@@ -704,6 +760,27 @@ func (g *nativeExport) parse(brain *os.Root, path string, before *nativeExport) 
 		}
 	}
 	return nil
+}
+
+func (g *nativeExport) readLines(file *os.File, end int64) error {
+	lines := bufio.NewReaderSize(io.LimitReader(file, end-g.length), 64<<10)
+	for {
+		line, err := lines.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			prefix := slices.Clone(line)
+			var tail []byte
+			tail, err = lines.ReadBytes('\n')
+			line = append(prefix, tail...)
+		}
+		if errors.Is(err, io.EOF) {
+			return nil // Only consume complete records.
+		}
+		if err != nil {
+			return err
+		}
+		g.length += int64(len(line))
+		g.fold.add(line)
+	}
 }
 
 // Compact and full are two exports of the same steps. A compact tail can land first, or have no

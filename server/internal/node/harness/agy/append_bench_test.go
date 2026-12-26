@@ -53,6 +53,77 @@ func BenchmarkSettledReaderHeap(b *testing.B) {
 	// The idle sweep retains r through the test process's heap profile.
 }
 
+func BenchmarkWatchedNonAppendRefresh(b *testing.B) {
+	const turns = 1280
+	var full, compact strings.Builder
+	body := strings.Repeat("synthetic command output\n", 562)
+	for i := range turns {
+		seq := 4 * i
+		input := agyParseLine(seq, "USER_INPUT", "DONE", stamp, "Inspect the build output")
+		plan := agyParseLine(seq+1, "PLANNER_RESPONSE", "DONE", stamp, "I will inspect it.")
+		answer := agyParseLine(seq+3, "PLANNER_RESPONSE", "DONE", stamp, "The build passed.")
+		full.WriteString(input + plan + agyParseLine(seq+2, "GENERIC", "DONE", stamp, body) + answer)
+		compact.WriteString(input + plan + agyParseLine(seq+2, "GENERIC", "DONE", stamp, body[:1600]) + answer)
+	}
+	running := agyParseLine(4*turns, "GENERIC", "RUNNING", stamp, "Command running")
+	full.WriteString(running)
+	compact.WriteString(running)
+	for _, change := range []string{"completion", "inputs", "overlay"} {
+		b.Run(change, func(b *testing.B) {
+			ref := Ref{b.TempDir(), agyTestID}
+			fullPath := writeFixture(b, ref, TranscriptPath, full.String())
+			compactPath := writeFixture(b, ref, compactTranscriptPath, compact.String())
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				b.StopTimer()
+				r := New(Dependencies{Clock: testClock{}})
+				// Drive the registered watch's sequence directly so delivery timing is outside the benchmark.
+				mark := &watchMark{}
+				mark.changes.Store(1)
+				r.watched[ref] = mark
+				first := readFixture(b, r, ref)
+				var sidecar string
+				switch change {
+				case "completion":
+					done := agyParseLine(4*turns, "GENERIC", "DONE", stamp, "Command finished")
+					appendFixture(b, fullPath, done)
+					appendFixture(b, compactPath, done)
+				case "inputs":
+					if err := ref.RecordClientInput(0, nativeTime(stamp), "example-input"); err != nil {
+						b.Fatal(err)
+					}
+					sidecar = filepath.Join(ref.Root, "brain", ref.Conversation, inputPath)
+				case "overlay":
+					sidecar = writeFixture(b, ref, overlayPath, fmt.Sprintf(`{"version":1,"notices":[{"at":0,"created_at":%q,"code":"mode_switched","text":"Planning"}]}`, stamp))
+				}
+				mark.changes.Add(1)
+				runtime.GC()
+				b.StartTimer()
+				next, err := r.Read(ref)
+				b.StopTimer()
+				if err != nil || next == first || next.appendDelta.previousRevision != 0 {
+					b.Fatalf("did not remap the watched conversation: %v", err)
+				}
+				if sidecar != "" {
+					if err := os.Remove(sidecar); err != nil {
+						b.Fatal(err)
+					}
+				} else {
+					if err := os.Truncate(fullPath, int64(full.Len())); err != nil {
+						b.Fatal(err)
+					}
+					if err := os.Truncate(compactPath, int64(compact.Len())); err != nil {
+						b.Fatal(err)
+					}
+				}
+				r.stopSweep()
+			}
+			b.ReportMetric(float64(full.Len()+compact.Len()), "initial-B")
+		})
+	}
+}
+
 func BenchmarkSingleLineAppend19MB(b *testing.B) {
 	b.StopTimer()
 	ref := Ref{Root: b.TempDir(), Conversation: agyTestID}

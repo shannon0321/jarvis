@@ -85,7 +85,7 @@ func annotateInputs(steps []agyStep, inputs map[int]clientInput) []agyStep {
 	out := append([]agyStep(nil), steps...)
 	for i := range out {
 		s := &out[i]
-		if s.ClientMsgID != "" || s.Type != "USER_INPUT" {
+		if s.nativeClientID || s.ClientMsgID != "" || s.Type != "USER_INPUT" {
 			continue
 		}
 		in, ok := inputs[s.seq-1]

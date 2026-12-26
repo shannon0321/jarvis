@@ -253,18 +253,19 @@ func TestReaderRejectsAStaleGenerationCommit(t *testing.T) {
 	ref := Ref{t.TempDir(), agyTestID}
 	agyTestFile(t, ref.Root, ref.Conversation, agyParseLine(0, "USER_INPUT", "DONE", stamp, "First"))
 	readFixture(t, r, ref)
-	before := r.current(ref)
+	before, _ := r.current(ref)
 	attempt := make(chan bool, 1)
 	commit := make(chan struct{})
 	go func() {
 		stale := &generation{ref: ref, projection: empty(ref)}
 		<-commit
-		attempt <- r.commit(ref, before, stale)
+		attempt <- r.commit(ref, before, stale, nil)
 	}()
 	agyTestFile(t, ref.Root, ref.Conversation, agyParseLine(0, "USER_INPUT", "DONE", stamp, "Replacement"))
 	wanted := readFixture(t, r, ref)
 	close(commit)
-	if <-attempt || r.current(ref).projection != wanted || wanted.items[0].Text != "Replacement" {
+	current, _ := r.current(ref)
+	if <-attempt || current.projection != wanted || wanted.items[0].Text != "Replacement" {
 		t.Fatal("stale generation displaced a committed read")
 	}
 }
@@ -497,7 +498,9 @@ func TestSummaryReusesReductionWithoutBodyAndTracksGenerations(t *testing.T) {
 	first := read()
 	row := read()
 	for range 10 {
-		if read() != row || r.current(ref) != nil {
+		next := read()
+		current, _ := r.current(ref)
+		if next != row || current != nil {
 			t.Fatal("reparsed an unchanged export or admitted body")
 		}
 	}

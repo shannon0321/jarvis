@@ -18,9 +18,7 @@ func TestAReadUnderAQuietWatchReusesTheGeneration(t *testing.T) {
 	r := New(Dependencies{Clock: testClock{}})
 	mark := &watchMark{}
 	mark.changes.Store(1)
-	r.mu.Lock()
-	r.watched[ref] = mark
-	r.mu.Unlock()
+	r.watch(ref, mark)
 	first := readFixture(t, r, ref)
 	appendFixture(t, file, agyParseLine(1, "PLANNER_RESPONSE", "DONE", stamp, "second"))
 	if again := readFixture(t, r, ref); again != first {
@@ -72,7 +70,8 @@ func TestWatchChangesMarksItsConversationUntilItEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r.WatchChanges(ctx, ref, func() { notified <- struct{}{} }, &active)
-	if !active.Load() || r.mark(ref) == nil {
+	_, mark := r.current(ref)
+	if !active.Load() || mark == nil {
 		t.Fatal("the watch did not start")
 	}
 	<-notified // its first read
@@ -87,9 +86,12 @@ func TestWatchChangesMarksItsConversationUntilItEnds(t *testing.T) {
 		t.Fatal("the read after a reported write kept the generation")
 	}
 	cancel()
-	for deadline := time.Now().Add(5 * time.Second); active.Load() || r.mark(ref) != nil; runtime.Gosched() {
+	for deadline := time.Now().Add(5 * time.Second); active.Load(); runtime.Gosched() {
 		if time.Now().After(deadline) {
 			t.Fatal("the watch did not end")
 		}
+	}
+	if _, mark := r.current(ref); mark != nil {
+		t.Fatal("the watch mark was retained")
 	}
 }

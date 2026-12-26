@@ -13,7 +13,7 @@ import (
 func (r *Reader) held(t *testing.T, id string, size int64, used time.Time) {
 	t.Helper()
 	g := &generation{ref: Ref{Root: "/data", Conversation: id}, bytes: size}
-	g.used.Store(used.UnixNano())
+	g.used = used
 	r.mu.Lock()
 	r.cache[g.ref] = r.lru.PushFront(g)
 	r.mu.Unlock()
