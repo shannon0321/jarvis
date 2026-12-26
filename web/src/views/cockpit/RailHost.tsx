@@ -66,12 +66,18 @@ export const showsInspector = (column: Column, agent?: AgentRef): boolean =>
   Boolean(agent && !column.panel && (column.inspector || column.task === undefined));
 
 /** What the column's own bar says: from a panel to inspector/task/list, from inspector to its task/list,
- *  from a part to its goal, from a task to the list of all. */
+ *  from a prerequisite or cross-goal jump back to the task that opened it, from a part to its goal,
+ *  from a task to the list of all. */
 function useBar(column: Column, agent?: AgentRef): Bar {
-  const { task, inspector, panel } = column;
-  const [title, goal] = useMissionPart(({ tasks }) => {
+  const { task, inspector, panel, was } = column;
+  const from = !was?.panel && !was?.inspector ? was?.task ?? undefined : undefined;
+  const [title, goal, fromTitle] = useMissionPart(({ tasks }) => {
     const todo = tasks.get(task?.id ?? "")?.todo;
-    return [todo?.title ?? task?.title, todo?.part_of === todo?.id ? undefined : tasks.get(todo?.part_of ?? "")?.todo] as const;
+    return [
+      todo?.title ?? task?.title,
+      todo?.part_of === todo?.id ? undefined : tasks.get(todo?.part_of ?? "")?.todo,
+      from ? tasks.get(from.id)?.todo?.title ?? from.title : undefined,
+    ] as const;
   });
   const all = t("cockpit.palette_tasks");
   const live = t("cockpit.inspector_title");
@@ -91,6 +97,9 @@ function useBar(column: Column, agent?: AgentRef): Bar {
     };
   }
   if (!task) return { name: all };
+  if (from && from.id !== task.id && from.id !== goal?.id) {
+    return { name: title ?? "", under: fromTitle || t("assistant-tasks.task_fallback"), back: () => backTo({ task: from }) };
+  }
   return { name: title ?? "", under: goal?.title ?? all, back: () => backTo({ task: goal ? { id: goal.id, title: goal.title } : null }) };
 }
 

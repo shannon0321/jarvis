@@ -18,6 +18,8 @@ export const lasted = (since: string | undefined, now: number) => { const at = t
 export const shortName = (name: string) => /[①-⑳]|#\d+/.exec(name)?.[0] ?? name;
 /** What others wrote may say itself that it is a wait. */
 const SAYS_WAIT = /^(?:等待|等|wait(?:ing|s)?\s+(?:for|on)\s)\s*/i;
+/** A self-standing status label needs no leading "Waits for" / "等" ("已过审待发版", "Queued for release"). */
+const IS_STATUS = /^(?:已|待|正在|排队)|中$|^(?:approved|queued|ready|pending|scheduled|holding|in\s+line)\b/i;
 const bare = (what: string | undefined) => (what ?? "").trim().replace(SAYS_WAIT, "").replace(/[。.]$/, "");
 /** Whose look it is. */
 const looker = (who: string | undefined) => t(who === "main" ? "sidebar.main_chat" : "cockpit.role_supervisor");
@@ -40,6 +42,7 @@ function subject({ kind, who, what, more }: TodoWait): string {
   const thing = bare(what);
   // what names itself who holds it says them once
   const by = who && !thing.startsWith(who) ? who : "", gap = /[A-Za-z0-9]$/.test(by) && /^[A-Za-z0-9]/.test(thing) ? " " : "";
+  if (kind === "outside" && !by && thing && IS_STATUS.test(thing)) return thing;
   return by && thing ? t("lib-state-labels.wait_by", { who: by, what: gap + thing }) : by || thing ? t("lib-state-labels.wait_for", { what: thing || by }) : t("lib-state-labels.wait_outside");
 }
 

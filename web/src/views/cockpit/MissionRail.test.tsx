@@ -13,8 +13,12 @@ vi.hoisted(() => {
 import { t } from "../../i18n";
 import { getCockpit, setWhole } from "../../lib/cockpit";
 import { resetCachedDecisions } from "../../lib/decisions";
+import { column } from "../../lib/entry";
+import { setLit, useLit } from "../../lib/lit";
 import { getState, putTodo, refresh, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
+import type { Session } from "../../lib/types";
+import { todoView } from "../../test-support/todo-view";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
 
@@ -61,6 +65,8 @@ describe("the rail beside the main conversation", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    history.replaceState(null, "", "/");
+    setLit(null);
     reset();
     for (const name of getCockpit().whole) setWhole(name, false);
     vi.unstubAllGlobals();
@@ -170,5 +176,98 @@ describe("the rail beside the main conversation", () => {
     expect(zone("reminders")).toBeNull();
     expect(zone("done")).not.toBeNull();
     expect(host.textContent).not.toContain("用时");
+  });
+
+  it("renders a workerless prerequisite wait on Line 2 (direct to blocker), keeps external status plain, and routes BatonLine to the upstream Agent", async () => {
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const upstreamSession = { machine_id: "mac", session_id: "s-up", title: "扩展平台 S5.4 入站接缝实现", cwd: "/w", status: "working", state: "working", updated_at: ago(1), todo: { id: "step_s54" } as Session["todo"] } as Session;
+    const waiterSession = {
+      machine_id: "mac", session_id: "s-wait", title: "联调验收与报告汇总", cwd: "/w", status: "idle", state: "idle", updated_at: ago(12),
+      wait: { kind: "agent", who: "扩展平台 S5.4 入站接缝实现", since: ago(12) },
+      work: { phase: "blocked", on: "agent", agent: { machine_id: "mac", session_id: "s-up", label: "扩展平台 S5.4 入站接缝实现" }, turn_at: ago(12) },
+    } as Session;
+    const goal = task("goal_w", { title: "发布扩展平台 Wave 2", view: todoView("agent_running", { steps: { done: 0, total: 1, running: 1 } }) });
+    const crossDep = task("step_s54", { part_of: "goal_w", title: "① 实现 S5.4 入站接缝与钩子评估", agents: [{ machine_id: "mac", session_id: "s-up", linked_at: ago(25) }], view: todoView("agent_running") });
+    const siblingDep = task("sib_a", { title: "前置服务升级", agents: [{ machine_id: "mac", session_id: "s-up", linked_at: ago(25) }], view: todoView("agent_running") });
+    const workerlessCross = task("wait_cross", {
+      title: "同步上线公告",
+      view: todoView("parked", { reason: "queued", next_actor: "system", since: ago(20), waiting_on: [{ id: "step_s54", title: "① 实现 S5.4 入站接缝与钩子评估", parent: "发布扩展平台 Wave 2" }, { id: "sib_a", title: "前置服务升级" }], wait: { kind: "task", what: "① 实现 S5.4 入站接缝与钩子评估", more: 1, since: ago(20) } }),
+    });
+    const workerlessSibling = task("wait_sib", {
+      title: "执行灰度切换",
+      view: todoView("parked", { reason: "queued", next_actor: "system", since: ago(15), waiting_on: [{ id: "sib_a", title: "前置服务升级" }], wait: { kind: "task", what: "前置服务升级", since: ago(15) } }),
+    });
+    const agentWait = task("wait_agent", {
+      title: "汇总联调验收报告",
+      agents: [{ machine_id: "mac", session_id: "s-wait", linked_at: ago(30) }],
+      view: todoView("someone_else", { since: ago(12), wait: { kind: "agent", who: "扩展平台 S5.4 入站接缝实现", since: ago(12) } }),
+    });
+    const releaseQueue = task("wait_release", {
+      title: "合入发布车次 #105",
+      view: todoView("parked", { since: ago(8), wait: { kind: "outside", what: "已过审待发版" } }),
+    });
+    const readOnlyAgent = task("wait_bot", {
+      title: "等外部机器人回执",
+      view: todoView("someone_else", { since: ago(5), wait: { kind: "agent", who: "Release bot" } }),
+    });
+    todos = [goal, crossDep, siblingDep, workerlessCross, workerlessSibling, agentWait, releaseQueue, readOnlyAgent];
+    let lit: string[] = [];
+    function Lit() { lit = [...useLit()?.ids ?? []]; return null; }
+    await refresh();
+    Object.assign(getState(), { conn: "online", machines: [{ id: "mac", name: "MacBook", online: true }], sessions: { mac: [upstreamSession, waiterSession] } });
+    for (const id of ["active", "waiting"]) setWhole(id, true);
+    await act(async () => root.render(<MissionProvider><Lit /><MissionRail /></MissionProvider>));
+    await act(async () => vi.dynamicImportSettled());
+
+    const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-rail-task="${id}"]`)!.closest<HTMLElement>(".ck-row")!;
+    // 1. Workerless task with upstream blockers: Line 1 drops "等 ① 做完" (keeps elapsed time); Line 2 has Mark + full title + +1 + chevron
+    const crossRow = rowOf("wait_cross");
+    expect(crossRow.querySelector(".ck-end")!.textContent).toBe("20 分钟");
+    const crossWait = crossRow.querySelector<HTMLButtonElement>("[data-wait-row]")!;
+    expect([crossWait.tagName, crossWait.dataset.waitRow, crossWait.querySelector("[data-mark]")!.getAttribute("data-mark"), crossWait.querySelector(".ck-wait-title")!.textContent, crossWait.textContent]).toEqual([
+      "BUTTON", "step_s54", "live", "① 实现 S5.4 入站接缝与钩子评估", `${t("cockpit.waits_for")}① 实现 S5.4 入站接缝与钩子评估+1`,
+    ]);
+    expect(crossWait.querySelector('[data-icon="chevronRight"]')).not.toBeNull();
+    // Clicking cross-Goal prerequisite opens it directly; mouse hover lights its parent goal row in the list
+    await act(async () => {
+      const ev = new MouseEvent("pointerover", { bubbles: true });
+      Object.defineProperty(ev, "pointerType", { value: "mouse" });
+      crossWait.dispatchEvent(ev);
+    });
+    expect([lit, rowOf("goal_w").hasAttribute("data-lit")]).toEqual([["step_s54"], true]);
+    await click(crossWait);
+    expect(column().task).toMatchObject({ id: "step_s54", title: "① 实现 S5.4 入站接缝与钩子评估" });
+
+    // 2. Same-list visible prerequisite locates & focuses in place without turning the column page
+    const beforeTask = column().task;
+    const sibWait = rowOf("wait_sib").querySelector<HTMLButtonElement>("[data-wait-row]")!;
+    await click(sibWait);
+    expect(column().task).toEqual(beforeTask);
+    expect(document.activeElement).toBe(host.querySelector('[data-rail-task="sib_a"]'));
+    expect(rowOf("sib_a").hasAttribute("data-located") || rowOf("sib_a").querySelector(".ck-locate-wash") !== null).toBe(true);
+
+    // 3. Task with worker waiting on upstream Agent routes to upstream Agent (s-up), NOT waiting worker (s-wait), and lights on mouse hover
+    const agentRow = rowOf("wait_agent");
+    const agentWaitBtn = agentRow.querySelector<HTMLButtonElement>("[data-wait-row]")!;
+    expect(agentWaitBtn.querySelector(".ck-wait-title")!.textContent).toBe("扩展平台 S5.4 入站接缝实现");
+    await act(async () => {
+      const ev = new MouseEvent("pointerover", { bubbles: true });
+      Object.defineProperty(ev, "pointerType", { value: "mouse" });
+      agentWaitBtn.dispatchEvent(ev);
+    });
+    expect(lit).toEqual(["step_s54"]);
+    await click(agentWaitBtn);
+    expect(location.pathname).toBe("/s/mac/s-up");
+
+    // 4. External release-queue status renders verbatim without "等" prefix, with zero blocker dot and zero chevron
+    const relRow = rowOf("wait_release");
+    expect(relRow.querySelector("[data-wait-row]")).toBeNull();
+    expect(relRow.querySelector(".ck-holder [data-mark]")).toBeNull();
+    expect(relRow.querySelector('.ck-holder [data-icon="chevronRight"]')).toBeNull();
+    expect(relRow.querySelector(".ck-words")!.textContent).toBe("已过审待发版");
+
+    // 5. Read-only agent wait without session address renders as <div> without chevron
+    const botWait = rowOf("wait_bot").querySelector<HTMLElement>("[data-wait-row]")!;
+    expect([botWait.tagName, botWait.querySelector('[data-icon="chevronRight"]')]).toEqual(["DIV", null]);
   });
 });

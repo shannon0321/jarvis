@@ -43,7 +43,37 @@ describe("the line of a wait", () => {
     [{ kind: "check", who: "supervisor" }, "等督办来看"],
     // a kind a newer manager names says at least whom it waits for
     [{ kind: "approval" as TodoWait["kind"], what: "法务" }, "等法务"],
+    // self-standing status labels render verbatim without a doubled "等" prefix
+    [{ kind: "outside", what: "已过审待发版" }, "已过审待发版"],
+    [{ kind: "outside", what: "排队合车发版中", since: at(-10) }, "排队合车发版中 · 10 分钟"],
+    [{ kind: "outside", what: "待合并发布。" }, "待合并发布"],
+    [{ kind: "outside", what: "正在灰发" }, "正在灰发"],
+    [{ kind: "outside", what: "发版审批中" }, "发版审批中"],
+    [{ kind: "outside", what: "等 已过审待发版" }, "已过审待发版"],
+    [{ kind: "outside", what: "Queued for release" }, "Queued for release"],
+    [{ kind: "outside", what: "In line for deploy" }, "In line for deploy"],
+    // noun targets keep their leading "等"
+    [{ kind: "outside", what: "CI" }, "等CI"],
+    [{ kind: "outside", what: "PR #7" }, "等PR #7"],
   ])("%o", (wait, want) => expect(line(wait)).toBe(want));
+
+  it("renders English self-standing outside statuses verbatim while keeping noun targets prefixed", async () => {
+    await initI18n("en");
+    try {
+      expect(line({ kind: "outside", what: "Queued for release" })).toBe("Queued for release");
+      expect(line({ kind: "outside", what: "Approved for train 105" })).toBe("Approved for train 105");
+      expect(line({ kind: "outside", what: "Ready to deploy" })).toBe("Ready to deploy");
+      expect(line({ kind: "outside", what: "Pending release window" })).toBe("Pending release window");
+      expect(line({ kind: "outside", what: "Scheduled for 18:00" })).toBe("Scheduled for 18:00");
+      expect(line({ kind: "outside", what: "Holding for freeze" })).toBe("Holding for freeze");
+      expect(line({ kind: "outside", what: "In line for release" })).toBe("In line for release");
+      expect(line({ kind: "outside", what: "CI" })).toBe("Waits for CI");
+      expect(line({ kind: "outside", what: "PR #7" })).toBe("Waits for PR #7");
+      expect(line({ kind: "outside", who: "Release desk", what: "Release desk approval" })).toBe("Waits for Release desk approval");
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
 
   it("says for how long only from a minute on, and no time that is long past", () => {
     expect(line({ kind: "command", what: "sleep 300", since: at(-0.5) })).toBe("等后台命令 sleep 300");

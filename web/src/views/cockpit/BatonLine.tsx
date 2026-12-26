@@ -1,14 +1,16 @@
 // The line under a task in a list: who has it now, and how they stand; at its end, dim, the other of the two that share it, whoever does the
 // work and whoever checks it. Once the task is handed on the two trade places, and nothing else moves. A goal has a dot for each of its
-// parts there.
-import { useState, type CSSProperties } from "react";
+// parts there. While a task waits on an upstream task or Agent, the line names that blocker and leads straight to it.
+import { useState, type CSSProperties, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
-import { useAgentTitle } from "../../lib/agent-title";
+import { ownTitle, useAgentTitle } from "../../lib/agent-title";
 import type { Baton, PartCounts } from "../../lib/baton";
+import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
 import { clock, shortDuration } from "../../lib/format";
 import { jumpToDispatchMessage, openAgentBeside, openTask, showMain } from "../../lib/handoff";
+import { litBy, setLit } from "../../lib/lit";
 import { mainHasIt, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
 import { stateName } from "../../lib/state-labels";
@@ -16,16 +18,113 @@ import { useStore } from "../../lib/store";
 import { timeMs } from "../../lib/times";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoAgent } from "../../lib/todos";
+import { waitChainOf, type WaitState, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
-import { cx, Spinner } from "../../ui/atoms";
+import { cx, EASE, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { scrollBehavior } from "../../ui/stream/motion";
+import { Mark } from "../../ui/WorkMark";
+import { useMission } from "./mission-context";
 import { revealNeed } from "./reveal-need";
 
 const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
 
+let stopLocate: (() => void) | undefined;
+
+/** Finds `todoId` already visible in the same scrollable rail, brings it into comfort view, focuses it, and plays a
+ *  single-winner one-shot wash (compositor-only opacity; static 1500 ms `[data-located]` under reduced motion). */
+function locateTaskInRail(origin: HTMLElement, todoId: string): boolean {
+  const scroller = origin.closest("[data-rail-scroll], [data-task-scroll]");
+  if (!scroller) return false;
+  const target = [...scroller.querySelectorAll<HTMLElement>("[data-rail-task]")].find((el) => el.dataset.railTask === todoId);
+  if (!target || target.closest(".ck-row") === origin.closest(".ck-row")) return false;
+  const sr = scroller.getBoundingClientRect(), tr = target.getBoundingClientRect();
+  const dist = tr.top < sr.top + 32 ? sr.top + 32 - tr.top : tr.bottom > sr.bottom - 32 ? tr.bottom - (sr.bottom - 32) : 0;
+  if (dist > 0) target.scrollIntoView?.({ block: "center", behavior: scrollBehavior() });
+  target.focus({ preventScroll: true });
+  stopLocate?.();
+  const host = target.closest<HTMLElement>(".ck-row") ?? target;
+  if (prefersReducedMotion() || !exitsPlay() || typeof host.animate !== "function") {
+    host.setAttribute("data-located", "");
+    const timer = setTimeout(() => { host.removeAttribute("data-located"); stopLocate = undefined; }, 1500);
+    stopLocate = () => { clearTimeout(timer); host.removeAttribute("data-located"); stopLocate = undefined; };
+  } else {
+    const wash = document.createElement("span");
+    wash.setAttribute("aria-hidden", "true");
+    wash.className = "ck-locate-wash";
+    host.append(wash);
+    const anim = wash.animate(
+      [{ opacity: 0, offset: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.45 }, { opacity: 0, offset: 1 }],
+      { duration: 1200, delay: dist > 80 ? 120 : 0, iterations: 1, easing: EASE, fill: "both" },
+    );
+    const remove = () => { wash.remove(); if (stopLocate === cancel) stopLocate = undefined; };
+    const cancel = () => { anim.cancel(); remove(); };
+    stopLocate = cancel;
+    void anim.finished.then(remove, remove);
+  }
+  return true;
+}
+
+function waitMarkWord(state: WaitState): string | undefined {
+  if (state === "unknown") return undefined;
+  if (state === "done") return t("cockpit.finished");
+  if (state === "undone") return t("lib-todos.review_cancelled");
+  const names = { needs: "needs_you", failed: "failed", live: "working", handed: "working", waits: "waiting", away: "offline", agent: "idle" } as const;
+  return stateName(names[state]);
+}
+
+/** A task's Line 2 waiting branch: "Waits ● <Unified Blocker Title> +N", routing directly to the upstream task or Agent. */
+export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonly WaitUpstream[]; baton?: string; nudge?: boolean }) {
+  const [first] = waits, more = waits.length - 1;
+  const ref = first.kind === "agent" ? first.agent : undefined;
+  const named = useAgentTitle(ref?.mid, ref?.sid ?? "");
+  const title = first.kind === "agent" ? ownTitle(named ?? first.title) : first.title;
+  const said = waitMarkWord(first.state);
+  const broken = first.kind === "task" && first.broken;
+  const clickable = first.kind === "task" || Boolean(ref);
+  const lit = first.kind === "task" ? [first.todoId] : first.on ? [first.on.id] : [];
+  const go = (e: MouseEvent<HTMLButtonElement>) => {
+    setLit(null);
+    if (first.kind === "task") {
+      if (!locateTaskInRail(e.currentTarget, first.todoId)) openTask(first.todoId, first.title);
+    } else if (ref) {
+      openAgentBeside(ref.mid, ref.sid);
+    }
+  };
+  const body = (
+    <>
+      <span className="shrink-0">{t("cockpit.waits_for")}</span>
+      <span {...said ? { role: "img", "aria-label": said } : { "aria-hidden": true }} className="inline-flex shrink-0"><Mark state={first.state} inline calm /></span>
+      <span className="ck-wait-title" data-broken={broken || undefined}>{title}</span>
+      {more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
+      {clickable && <Icon name="chevronRight" size={10} className="ck-wait-go" />}
+    </>
+  );
+  const label = `${t("cockpit.waits_for")} ${title}${more > 0 ? ` +${more}` : ""}`;
+  const attrs = {
+    "data-wait-row": first.kind === "task" ? first.todoId : "",
+    "data-baton": baton,
+    "data-flip-sub": "",
+    title: more > 0 ? `${title} (+${more})` : title,
+    className: cx("ck-holder ck-wait", nudge && "text-attention!"),
+  };
+  if (!clickable) return <div {...attrs}>{body}</div>;
+  return <button type="button" {...attrs} aria-label={label} onClick={go} {...litBy(lit, "rail")}>{body}</button>;
+}
+
 /** `why`: what there is to say of how the task stands (lib/mission.ts taskLook). `need`: its question to its owner. */
-export function BatonLine({ row, why, baton: { has, works, checks, turns: under, since }, need, now }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number }) {
+export function BatonLine({ row, why, baton, need, now, waits }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number; waits?: readonly WaitUpstream[] }) {
+  const { tasks, needs, online } = useMission(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
+  const ownerAsk = baton.has === "owner" && Boolean(need) && !row.failed;
+  const waiting = !ownerAsk && (baton.has === "nobody" || baton.has === "outside");
+  const resolved = waits ?? (waiting && row.todo ? waitChainOf(row.todo, row, tasks, lookup, machines, needs, online).waitingOn : undefined);
+  const leads = resolved?.length && waiting && (!row.failed || resolved[0].kind === "task" && resolved[0].broken) ? resolved : undefined;
+  if (leads) return <WaitBranch waits={leads} baton={baton.has} nudge={row.place?.nudge} />;
+  return <BatonHolder row={row} why={why} baton={baton} need={need} now={now} />;
+}
+
+function BatonHolder({ row, why, baton: { has, works, checks, turns: under, since }, need, now }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number }) {
   const lookup = useTodoLookup(), machines = useStore((s) => s.machines);
   useModelLists();
   const holds = has === "works" || has === "nobody" ? works : has === "checks" && checks !== "main" ? checks : undefined;
@@ -71,7 +170,7 @@ export function BatonLine({ row, why, baton: { has, works, checks, turns: under,
         {checks === "main" ? <Icon name="main" size={14} /> : session(checks) ? <SessionMark s={session(checks)!} size={14} decorative /> : <AgentMark agent={checks.agent} size={14} decorative />}
       </span>}
       {turns && <span key={`turns ${has}`} data-fresh={was.fresh || undefined} role="img" aria-label={stateName("working")} className="ck-turns"><Spinner size={10} className="text-status-working" /></span>}
-      <span key={has} data-fresh={was.fresh || undefined} className={cx("ck-words", tone)} style={{ "--before": has === "owner" || has === "outside" ? "0px" : turns ? "36px" : "20px", "--after": has === "checks" ? "36px" : checks || has === "owner" || has === "outside" ? "22px" : "0px" } as CSSProperties}>{words}</span>
+      <span key={has} data-fresh={was.fresh || undefined} className={cx("ck-words", tone)} style={{ "--before": has === "owner" || has === "outside" ? "0px" : turns ? "36px" : "20px", "--after": has === "checks" ? "36px" : checks || (has === "owner" || has === "outside") && works ? "22px" : "0px" } as CSSProperties}>{words}</span>
     </button>
   );
 }

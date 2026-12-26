@@ -9,14 +9,14 @@ import { goalCheck } from "../../lib/goal-check";
 import { openTask } from "../../lib/handoff";
 import { closedWord, needAt, taskAnchorIds, type MissionRow, type TaskLook } from "../../lib/mission";
 import { prLink } from "../../lib/pr-link";
-import { dependencyName } from "../../lib/task-dependencies";
+import { useStore } from "../../lib/store";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
-import type { TodoDependency } from "../../lib/todo-view-wire";
 import { closedUndone, heldDelivery, todoClosedAt } from "../../lib/todos";
-import { waitLine } from "../../lib/waits";
+import { waitChainOf } from "../../lib/wait-chain";
+import { lasted, waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { Icon } from "../../ui/icons";
-import { BatonLine, PartsStrip, partWords } from "./BatonLine";
+import { BatonLine, PartsStrip, partWords, WaitBranch } from "./BatonLine";
 import { useLookOf, useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
@@ -35,11 +35,14 @@ export const closedEnd = (row: MissionRow) =>
 
 /** `mark`: in place of its own. `end`: before its own. */
 export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: number; agent?: AgentRef; mark?: ReactNode; end?: string }) {
-  const { needs, tasks, online } = useMission(), todos = useScopedTodos();
+  const { needs, tasks, online } = useMission(), todos = useScopedTodos(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
   const look = useLookOf()(row), { state } = look, baton = batonOf(row, state, todos), parts = row.group && state !== "undone" && state !== "done" ? partsOf(row, tasks, online) : undefined;
   // its own question, else a part's, or a topic's part's
   const need = needAt(row.id, needs, tasks);
-  const says = [end, parts?.live ? t("cockpit.parts_live", { count: parts.live }) : !baton && endOf(row, look, now)].filter(Boolean).join(" · ");
+  const chain = !parts && row.todo && (state === "waits" || state === "failed") ? waitChainOf(row.todo, row, tasks, lookup, machines, needs, online) : undefined;
+  const leads = chain?.waitingOn.length && (state === "waits" || row.failed && !need && chain.waitingOn[0].kind === "task" && chain.waitingOn[0].broken) ? chain.waitingOn : undefined;
+  const waited = leads && state === "waits" ? (row.place?.nudge ? t("cockpit.nudge") : lasted(chain!.since, now)) : "";
+  const says = [end, parts?.live ? t("cockpit.parts_live", { count: parts.live }) : leads ? waited : !baton && endOf(row, look, now)].filter(Boolean).join(" · ");
   // a goal says in red how many of its parts failed, at the very end: the rest gives way where the line is short
   const broke = parts?.failed ? <span className="shrink-0 text-red">{t("cockpit.parts_failed", { count: parts.failed })}</span> : null;
   return (
@@ -47,7 +50,9 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
       mark={mark ?? <Mark calm state={row.failed && row.asking ? "failed" : state} />} onOpen={() => openTask(row.id, row.title)} onAsk={need ? () => revealNeed(need.key) : undefined}
       end={broke ? <span className="flex gap-1">{says && <><span className="truncate">{says}</span>·</>}{broke}</span> : says} roomy={Boolean(broke)}
       tip={parts && partWords(parts)} lit={parts ? parts.live > 0 : baton?.has === "works" || baton?.has === "checks"}
-      branch={parts ? <><PartsStrip counts={parts} /><GoalChecker todo={row.todo} todos={todos} /></> : baton && <BatonLine row={row} why={look.why} baton={baton} need={need} now={now} />} />
+      branch={parts ? <><PartsStrip counts={parts} /><GoalChecker todo={row.todo} todos={todos} /></>
+        : leads ? <WaitBranch waits={leads} baton={baton?.has ?? "outside"} />
+          : baton && <BatonLine row={row} why={look.why} baton={baton} need={need} now={now} waits={[]} />} />
   );
 }
 
@@ -60,17 +65,5 @@ function GoalChecker({ todo, todos }: { todo: MissionRow["todo"]; todos: ReturnT
     <span role="img" aria-label={t(lead ? "todos.verdict_by_agent" : "todos.verdict_by_main")} data-goal-checks={lead ? agentKey(lead) : "main"} className="ck-checks">
       {!lead ? <Icon name="main" size={14} /> : session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={lead.agent} size={14} decorative />}
     </span>
-  );
-}
-
-/** What a task waits on before it can start, in one line: each leads there. One that was called off holds it for good. */
-export function TaskLinks({ waiting }: { waiting: readonly TodoDependency[] }) {
-  return (
-    <p data-task-waits className="flex flex-wrap gap-x-2 text-meta text-ink-3">
-      {t("cockpit.waits_for")}
-      {waiting.map((link) => link.ended ? <span key={link.id} className="text-red [overflow-wrap:anywhere]">{t("cockpit.prerequisite_ended", { title: dependencyName(link) })}</span>
-        : <button key={link.id} type="button" data-task-link={link.id} onClick={() => openTask(link.id, link.title)}
-          className="touch-hit min-w-0 rounded-chip text-left text-ink underline decoration-line-strong underline-offset-4 [overflow-wrap:anywhere] hover:decoration-current">{dependencyName(link)}</button>)}
-    </p>
   );
 }

@@ -58,7 +58,11 @@ export class ColumnTurn extends Component<Props> {
     setLit(null);
     this.comeBack();
     if (was.held || turns && !writing()) {
-      const from = back && [...page.querySelectorAll<HTMLElement>("[data-rail-task]")].find((row) => row.dataset.railTask === prev.page);
+      const from = back && (
+        [...page.querySelectorAll<HTMLElement>("[data-rail-task]")].find((row) => row.dataset.railTask === prev.page)
+        ?? [...page.querySelectorAll<HTMLElement>("[data-blocker]")].find((row) => row.dataset.blocker === `task:${prev.page}`)
+        ?? [...page.querySelectorAll<HTMLElement>("[data-wait-row]")].find((row) => row.dataset.waitRow === prev.page)
+      );
       if (from) from.focus({ preventScroll: true }); else enter(page);
     }
     if (!turns || beside === null || !exitsPlay()) return;

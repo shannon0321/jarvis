@@ -3,22 +3,35 @@
 
 /* ── One row for everything the right column lists: a mark, a name, what the end says, and on a branch from the mark whoever has it
    now, or a goal's parts. The row is one target; what lies on it, the branch and a mark that asks, are targets of their own for a mouse. ── */
-.ck-row { position: relative; isolation: isolate; border-radius: 9px; }
-.ck-open { position: relative; display: grid; width: 100%; min-width: 0; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; text-align: start; font-size: 14px; line-height: 20px; color: var(--ink); transition: background-color var(--dur-touch) var(--ease-out-strong); }
+.ck-row { position: relative; isolation: isolate; border-radius: 9px; scroll-margin-block: 48px; }
+.ck-open { position: relative; display: grid; width: 100%; min-width: 0; grid-template-columns: 16px minmax(0, 1fr) fit-content(min(168px, 44%)); column-gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; text-align: start; font-size: 14px; line-height: 20px; color: var(--ink); transition: background-color var(--dur-touch) var(--ease-out-strong); }
 .ck-row[data-held] > .ck-open { padding-bottom: 29px; }
 .ck-row[data-faint] > .ck-open { color: var(--ink-3); }
 @media (hover: hover) { .ck-open:hover { background: var(--hover); } }
 .ck-row[data-current] > .ck-open { background: var(--side-on); box-shadow: var(--side-on-edge); }
 .ck-row[data-lit] > .ck-open { background: var(--lit); }
+.ck-row[data-located] > .ck-open { background: var(--lit); box-shadow: inset 0 0 0 1px var(--lit-ring); }
+.ck-locate-wash { position: absolute; inset: 0; z-index: 2; border-radius: inherit; background: var(--lit); box-shadow: inset 0 0 0 1px var(--lit-ring); pointer-events: none; }
 .ck-open:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
 .ck-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-end { justify-self: end; max-width: 168px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.ck-open > .ck-end { max-width: 100%; }
 .ck-end.text-attention { font-weight: 500; color: var(--attention); }
 /* who has it, on the branch, over the width of the row: at its start whoever has it, at its end the other of the two. Each logo knows both
    places, so that it goes from one to the other when the task is handed on. */
 .ck-holder { position: absolute; inset-block-end: 7px; inset-inline: 30px 4px; container-type: inline-size; height: 20px; border-radius: 6px; text-align: start; font-size: 12.5px; line-height: 20px; color: var(--ink-3); transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
 @media (hover: hover) { .ck-holder:hover { background: var(--hover-2); color: var(--ink); } }
 .ck-holder:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
+/* a task's second line while it waits on another task or Agent: "Waits ● <title> +N", leading directly to the blocker */
+.ck-wait { display: flex; align-items: center; gap: 5px; max-width: 100%; overflow: hidden; padding-inline: 6px; }
+.ck-wait-title { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.ck-wait-title[data-broken] { color: var(--ink-3); text-decoration: line-through; }
+.ck-wait-go { flex: none; margin-inline-start: auto; opacity: .45; transition: opacity var(--dur-touch) var(--ease-out-strong), transform var(--dur-touch) var(--ease-out-strong); }
+@media (hover: hover) {
+  button.ck-wait:hover .ck-wait-title { color: var(--ink); }
+  button.ck-wait:hover .ck-wait-go, button.ck-wait:focus-visible .ck-wait-go { opacity: 1; transform: translateX(1px); }
+}
+div.ck-wait:hover, div.ck-wait:active { background: none; color: var(--ink-3); }
 .ck-side { position: absolute; inset-block: 0; inset-inline-start: 6px; display: flex; align-items: center; gap: 3px; color: var(--ink-2); transition: transform var(--dur-layout) var(--ease-out-strong), opacity var(--dur-layout) var(--ease-out-strong); }
 .ck-side:is([data-slot="right"], [data-slot="out"]) { transform: translateX(calc(100cqi - 12px - 100%)); opacity: .5; }
 .ck-side[data-slot="out"] { opacity: 0; }
@@ -55,6 +68,7 @@
   .ck-row[data-held]::after { inset-block-start: 31px; }
   .ck-holder, .ck-row > .ck-parts, .ck-row > .ck-checks { inset-block-end: 9px; }
   .ck-holder, .ck-ask { pointer-events: none; }
+  .ck-wait-go { display: none; }
 }
 
 /* ── What is under way stands on a ground of its own, flat, with a hairline between two of its rows; what waits and what is over stand on
@@ -71,7 +85,7 @@
 .ck-ground > li:first-child :is(.ck-row, .ck-open) { border-start-start-radius: 14px; border-start-end-radius: 14px; }
 .ck-ground > li:last-child :is(.ck-row, .ck-open) { border-end-start-radius: 14px; border-end-end-radius: 14px; }
 /* the one that is open lies inside the ground, clear of its edges */
-.ck-ground .ck-row[data-current]:not([data-lit]) > .ck-open { background: none; box-shadow: none; }
+.ck-ground .ck-row[data-current]:not([data-lit], [data-located]) > .ck-open { background: none; box-shadow: none; }
 .ck-ground .ck-row[data-current]::before { content: ""; position: absolute; z-index: -1; inset: 4px; border-radius: 8px; background: var(--side-on); box-shadow: var(--side-on-edge); }
 [data-rail-zone="waiting"] .ck-open { color: var(--ink-2); }
 [data-rail-zone="reminders"] .ck-open { color: var(--ink-3); }
@@ -237,6 +251,7 @@ button.ck-ref { transition: background-color var(--dur-touch) var(--ease-out-str
 @media (prefers-reduced-motion: reduce) {
   .ck-tick, :is(.ck-words, .ck-turns)[data-fresh] { animation: none; }
   .ck-swap { animation: none; }
+  .ck-wait-go { transition: none; transform: none !important; }
 }
 
 /* over a phone's keyboard the words need the room more than the folded rail does (lib/viewport.ts) */
