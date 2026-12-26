@@ -76,25 +76,53 @@ export function BatonLine({ row, why, baton: { has, works, checks, turns: under,
   );
 }
 
-/** Dots a line has room for, and beside a bar. */
-const ROOM = 36, BESIDE = 24;
+/** Dots a line has at most; a narrower line takes fewer. */
+const ROOM = 36;
 
 /** The counts in words, for a tip, a screen reader and the goal's own page. */
 export const partWords = ({ done, live, needs, failed, waits }: PartCounts) => dots(done > 0 && t("cockpit.parts_done", { count: done }), live > 0 && t("cockpit.parts_at", { count: live }), needs > 0 && t("cockpit.parts_needs", { count: needs }),
   failed > 0 && t("cockpit.parts_failed", { count: failed }), waits > 0 && t("cockpit.parts_waiting", { count: waits }));
 
+/** The room a line has for the strip: its own box where the styles set that (a goal's row), else what the line leaves beside
+ *  whatever else stands on it, which has half at most. 0 where it is not laid out. */
+function roomOn(strip: HTMLElement) {
+  const line = strip.parentElement!;
+  if (line.classList.contains("ck-row")) return strip.clientWidth;
+  const css = getComputedStyle(line), px = (value: string) => parseFloat(value) || 0;
+  let room = line.clientWidth - px(css.paddingLeft) - px(css.paddingRight);
+  for (const other of line.children) if (other !== strip) room -= Math.min(other.scrollWidth, line.clientWidth / 2) + px(css.columnGap);
+  return Math.max(0, room);
+}
+
 /** A goal's parts, a dot for each: what is over, what somebody is at, what waits for the owner, what failed, what waits. Where
  *  they are too many for the line what is over is one bar, by its share, and what is left of the rest is a number. */
 export function PartsStrip({ counts, said }: { counts: PartCounts; /** The words stand beside it. */ said?: boolean }) {
-  const { done, live, needs, failed, waits } = counts, total = done + live + needs + failed + waits, folds = total > ROOM;
+  const { done, live, needs, failed, waits } = counts, total = done + live + needs + failed + waits, left = total - done;
+  const [width, setWidth] = useState(0);
+  // a new function at each draw, so it measures then, as what stands beside it may have changed, and again on every resize. It
+  // always hands back its cleanup: React calls a ref without one once more, with nothing
+  const watch = (strip: HTMLSpanElement | null) => {
+    const measure = () => setWidth(roomOn(strip!));
+    measure();
+    const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    sized?.observe(strip!);
+    sized?.observe(strip!.parentElement!);
+    return () => sized?.disconnect();
+  };
+  // nothing measured yet: the most a line ever takes
+  const line = width || Infinity, folds = total > ROOM || total * 8 - 3 > line;
+  // "+N" takes its width off first, 8 px a character at most, so it is always whole; the bar gives way on a narrow line
+  const plus = (String(left).length + 1) * 8;
+  const bar = folds && done > 0 && line >= plus + 28 ? Math.round(Math.max(24, Math.min(72, 120 * done / total, line / 4))) : 0;
+  const beside = line - (bar && bar + 4);
   // what asks for somebody is never the part that is left out
-  let room = folds ? BESIDE : ROOM;
+  let room = !folds ? total : left <= ROOM && left * 8 - 3 <= beside ? left : Math.max(0, Math.min(ROOM, Math.floor((beside - plus) / 8)));
   const fit = (count: number) => { const shown = Math.min(count, room); room -= shown; return shown; };
-  const [asks, broke] = [fit(needs), fit(failed)], [at, rest] = [fit(live), fit(waits)], over = total - done - asks - broke - at - rest;
+  const [asks, broke] = [fit(needs), fit(failed)], [at, rest] = [fit(live), fit(waits)], over = left - asks - broke - at - rest;
   const row = (state: string, count: number) => Array.from({ length: count }, (_, i) => <i key={`${state}${i}`} data-part={state} />);
   return (
-    <span data-parts={total} {...said ? { "aria-hidden": true } : { role: "img", "aria-label": partWords(counts) }} className="ck-parts">
-      {folds ? <i data-part="bar" style={{ width: Math.round(Math.min(96, Math.max(28, 150 * done / total))) }} /> : row("done", done)}
+    <span ref={watch} data-parts={total} {...said ? { "aria-hidden": true } : { role: "img", "aria-label": partWords(counts) }} className="ck-parts">
+      {folds ? bar > 0 && <i data-part="bar" style={{ width: bar }} /> : row("done", done)}
       {row("live", at)}{row("needs", asks)}{row("failed", broke)}{row("rest", rest)}{over > 0 && <span>+{over}</span>}
     </span>
   );

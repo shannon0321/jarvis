@@ -29,9 +29,12 @@
 :is(.ck-words, .ck-turns)[data-fresh] { animation: fade-in var(--dur-state) var(--ease-out-strong) calc(var(--dur-layout) / 2) backwards; }
 .ck-row[data-held]::after { content: ""; position: absolute; inset-block-start: 27px; inset-inline-start: 17.5px; width: 9px; height: 12px; border: 0 solid var(--line-strong); border-block-end-width: 1px; border-inline-start-width: 1px; border-end-start-radius: 5px; pointer-events: none; }
 .ck-row[data-held="lit"]::after { border-color: color-mix(in srgb, var(--status-working) 70%, var(--line)); }
-/* a goal's parts, a dot for each */
-.ck-parts { display: flex; align-items: center; gap: 3px; height: 20px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.ck-row > .ck-parts { position: absolute; inset-block-end: 7px; inset-inline-start: 36px; pointer-events: none; }
+/* a goal's parts, a dot for each, as many as its line has room for (BatonLine.tsx); nothing of it ever leaves its box */
+.ck-parts { display: flex; align-items: center; gap: 3px; min-width: 0; height: 20px; overflow: hidden; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ck-row > .ck-parts { position: absolute; inset-block-end: 7px; inset-inline: 36px 10px; pointer-events: none; }
+.ck-row:has(> .ck-checks) > .ck-parts { inset-inline-end: 30px; }
+/* on a topic's shut line the words keep their own width, which the dots leave them, and give way first */
+.ut-node-meta-line > .ck-words { flex: 0 99 auto; }
 .ck-row > .ck-checks { position: absolute; inset-block-end: 7px; inset-inline-end: 10px; display: flex; height: 20px; align-items: center; color: var(--ink-2); opacity: .5; pointer-events: none; }
 /* over is green (the owner's ask, 2026-12-25) */
 .ck-parts > i { display: block; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--hue-green); transition: background-color var(--dur-state); }
@@ -171,10 +174,16 @@ button.ck-tray { transition: box-shadow var(--dur-touch) var(--ease-out-strong);
 .ck-seg[data-seg="chosen"]::after { opacity: 1; transform: none; }
 .ck-seg[aria-current] { flex-grow: 2; }
 .ck-seg[aria-current]::before { background: var(--ink-2); }
-/* on a narrow phone the run is marks alone, as wide as they need to be told apart: its count beside them is what a finger presses.
-   Last, to have its way over the rules above */
+/* past a dozen the pieces are slivers: the line goes, and the count beside it opens them all. Where the line was what stood at
+   the end, the count takes that place */
+.ck-segs:has(> .ck-seg:nth-child(13)) { display: none; }
+.ck-segs.ml-auto:has(> .ck-seg:nth-child(13)) + [data-tray-queue] { margin-inline-start: auto; }
+/* on a narrow phone the run is marks alone, as wide as they need to be told apart, and gone past six: its count beside them is
+   what a finger presses. Last, to have its way over the rules above */
 @media (width < 400px) {
   .ck-segs { width: min(20%, calc((var(--pieces) + 1) * 8px)); }
+  .ck-segs:has(> .ck-seg:nth-child(7)) { display: none; }
+  .ck-segs.ml-auto:has(> .ck-seg:nth-child(7)) + [data-tray-queue] { margin-inline-start: auto; }
   .ck-seg { pointer-events: none; }
   .ck-seg::before, .ck-seg::after { inset: 18.5px 1px; }
 }
@@ -227,9 +236,7 @@ button.ck-ref { transition: background-color var(--dur-touch) var(--ease-out-str
 
 @media (prefers-reduced-motion: reduce) {
   .ck-tick, :is(.ck-words, .ck-turns)[data-fresh] { animation: none; }
-  .ck-open, .ck-holder, .ck-side, .ck-parts > i, [data-task-anchor], button.ck-ref, .ck-ref-go { transition-duration: 1ms; }
   .ck-swap { animation: none; }
-  .ck-seg, .ck-seg::before, .ck-seg::after { transition-duration: 1ms; }
 }
 
 /* over a phone's keyboard the words need the room more than the folded rail does (lib/viewport.ts) */
