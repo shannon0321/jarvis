@@ -424,3 +424,106 @@ func TestHookEffects(t *testing.T) {
 		}
 	}
 }
+
+// An InboxReceived rule that files items or lowers their tier keeps them from the owner, and a filed push from the main
+// conversation: it waits on the owner's card. One that only raises, notes or passes is saved at once, and so is turning
+// a filing off or taking it away.
+func TestInboxFilingsWaitOnTheCard(t *testing.T) {
+	r := newHookRig(t)
+	rule := func(id, payload string) string {
+		return `{"id":"` + id + `","event":"InboxReceived","match":{"sources":["github"]},"handler":{"type":"declarative",` +
+			`"action":"transform_payload","transform_payload":` + payload + `}}`
+	}
+	for _, tc := range []struct{ id, payload, effect string }{
+		{"file", `{"archive":true}`, "archives matching Inbox items as they arrive"},
+		{"fyi", `{"tier":"fyi"}`, "sorts matching Inbox items as FYI"},
+		{"noise", `{"tier":"noise","note":"quiet"}`, "sorts matching Inbox items as Folded"},
+	} {
+		cards := len(r.cards)
+		dry := r.report(`{"action":"set","key":"hooks","dry_run":true,"value":` + rule(tc.id, tc.payload) + `}`)
+		if dry.RequiresApproval == nil || !*dry.RequiresApproval || len(dry.Reasons) != 1 || dry.Reasons[0].Why != whyCutsOff {
+			t.Fatalf("%s: dry run %+v", tc.id, dry)
+		}
+		if res := r.call(`{"action":"set","key":"hooks","value":` + rule(tc.id, tc.payload) + `}`); res.IsError || res.Content[0].Text != approvalops.WaitingText {
+			t.Fatalf("%s was saved without the card: %+v", tc.id, res)
+		}
+		if _, in := r.rules()[tc.id]; in || len(r.cards) != cards+1 {
+			t.Fatalf("%s: in force before the answer: %v", tc.id, r.rules())
+		}
+		if summary := r.cards[cards].ix.Summary; !strings.Contains(summary, "InboxReceived") || !strings.Contains(summary, tc.effect) {
+			t.Fatalf("%s: card %q", tc.id, summary)
+		}
+	}
+	cards := len(r.cards)
+	for id, payload := range map[string]string{"raise": `{"tier":"action"}`, "noted": `{"note":"from a bot"}`} {
+		if got := r.set(rule(id, payload)); !slices.Equal(got.Saved, []string{id}) {
+			t.Fatalf("%s: %+v", id, got)
+		}
+	}
+	if got := r.set(`{"id":"keep","event":"InboxReceived","match":{"sources":["github"]},"handler":{"type":"declarative","action":"pass"}}`); !slices.Equal(got.Saved, []string{"keep"}) || len(r.cards) != cards {
+		t.Fatalf("a narrowing rule raised a card: %+v", got)
+	}
+	if _, err := r.answer(true); err != nil { // the last card: the noise rule
+		t.Fatal(err)
+	}
+	if _, in := r.rules()["noise"]; !in {
+		t.Fatal("allowed, and not in force")
+	}
+	off := strings.Replace(rule("noise", `{"tier":"noise","note":"quiet"}`), `"event"`, `"enabled":false,"event"`, 1)
+	if got := r.set(off); !slices.Equal(got.Saved, []string{"noise"}) || len(r.cards) != cards {
+		t.Fatalf("turning a filing off: %+v", got)
+	}
+	if got := r.report(`{"action":"remove","key":"hooks","id":"noise"}`); !slices.Equal(got.Removed, []string{"noise"}) || len(r.cards) != cards {
+		t.Fatalf("removing a filing: %+v", got)
+	}
+	// The way back to a filing goes through the card again.
+	if res := r.call(`{"action":"set","key":"hooks","value":` + rule("noise", `{"tier":"noise"}`) + `}`); res.Content[0].Text != approvalops.WaitingText || len(r.cards) != cards+1 {
+		t.Fatalf("back without the card: %+v", res)
+	}
+}
+
+// Persona's Dependabot rule is listed off, turned on only by the owner's card, and off at once again; it cannot be
+// changed. The host compiles each change as it is made.
+func TestTheBuiltinStartsOffAndIsTurnedOnByTheCard(t *testing.T) {
+	r := newHookRig(t)
+	compiled := 0
+	r.h.OnChange(func() { compiled++ })
+	const builtin = "builtin/fold-dependabot"
+	for _, call := range []string{`{"action":"list","key":"hooks"}`, `{"action":"get","key":"hooks"}`, `{"action":"get","key":"hooks","id":"` + builtin + `"}`} {
+		if out := r.call(call).Content[0].Text; !strings.Contains(out, builtin) || !strings.Contains(out, `"disabled":true`) {
+			t.Fatalf("%s: %s", call, out)
+		}
+	}
+	if rules := r.rules(); len(rules) != 0 {
+		t.Fatalf("in force before anyone turned it on: %v", rules)
+	}
+	on := `{"id":"` + builtin + `","enabled":true}`
+	if res := r.call(`{"action":"set","key":"hooks","value":` + on + `}`); res.IsError || res.Content[0].Text != approvalops.WaitingText || len(r.cards) != 1 {
+		t.Fatalf("%+v, %d cards", res, len(r.cards))
+	}
+	if summary := r.cards[0].ix.Summary; !strings.Contains(summary, builtin) || !strings.Contains(summary, "archives matching Inbox items") || !strings.Contains(summary, `"senders":["dependabot[bot]","dependabot[bot] (bot)"]`) {
+		t.Fatalf("card %q", summary)
+	}
+	if _, in := r.rules()[builtin]; in || compiled != 0 {
+		t.Fatalf("on before the answer (%d compiles)", compiled)
+	}
+	if _, err := r.answer(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.rules()[builtin]; got.Rule.Off() || got.Rule.Match.Sources[0] != "github" || compiled != 1 {
+		t.Fatalf("after the answer: %+v (%d compiles)", got.Rule, compiled)
+	}
+	changed := `{"id":"` + builtin + `","event":"InboxReceived","match":{"sources":["lark"]},"handler":{"type":"declarative","action":"pass"}}`
+	if res := r.call(`{"action":"set","key":"hooks","value":` + changed + `}`); !res.IsError || !strings.Contains(res.Content[0].Text, "only turned on or off") {
+		t.Fatalf("a changed builtin: %+v", res)
+	}
+	if got := r.set(`{"id":"` + builtin + `","enabled":false}`); !slices.Equal(got.Saved, []string{builtin}) || len(r.cards) != 1 || compiled != 2 {
+		t.Fatalf("off again: %+v, %d compiles", got, compiled)
+	}
+	if got := r.report(`{"action":"remove","key":"hooks","id":"` + builtin + `"}`); !slices.Equal(got.Removed, []string{builtin}) || len(r.cards) != 1 {
+		t.Fatalf("removed: %+v", got)
+	}
+	if out := r.call(`{"action":"list","key":"hooks"}`).Content[0].Text; !strings.Contains(out, builtin) || !strings.Contains(out, `"disabled":true`) {
+		t.Fatalf("after removing: %s", out)
+	}
+}

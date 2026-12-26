@@ -140,7 +140,7 @@ func (m migratedInboxItem) Update(t connector.InboxThing, changes inboxfeishu.Mi
 	if wrote {
 		m.round.changed = append(m.round.changed, it)
 	}
-	if changes.Retier {
+	if changes.Retier && it.RuleOf != ruleSorted(it) {
 		if !wrote {
 			b.roundWrite(it)
 		}

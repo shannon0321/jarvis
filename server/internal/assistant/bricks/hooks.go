@@ -73,6 +73,7 @@ type Hooks struct {
 	keptAt   uint64
 	read     bool
 	cards    map[string]bool // the cards this process raised and can still apply
+	changed  func()          // told of each change of the stored rules (OnChange)
 }
 
 func NewHooks(deps HookDependencies) *Hooks { return &Hooks{deps: deps, cards: map[string]bool{}} }
@@ -80,7 +81,16 @@ func NewHooks(deps HookDependencies) *Hooks { return &Hooks{deps: deps, cards: m
 // Revision moves with every change of the stored rules.
 func (h *Hooks) Revision() uint64 { return h.revision.Load() }
 
-func (h *Hooks) moved() { h.revision.Add(1) }
+func (h *Hooks) moved() {
+	h.revision.Add(1)
+	if h.changed != nil {
+		h.changed()
+	}
+}
+
+// OnChange has f run after each change of the stored rules, for a host that compiles them ahead of what they judge. It
+// is set before the hooks are used.
+func (h *Hooks) OnChange(f func()) { h.changed = f }
 
 // Rules are the stored rules in force: approved, and not paused by the owner. One the breaker paused stays, marked, so a
 // closed gate keeps refusing.
@@ -287,12 +297,33 @@ func (d hookDocument) changes() []hookChange {
 	return out
 }
 
+// switched reads a write of one of Persona's own rules that only turns it on or off, {"id","enabled"}, as that rule
+// with the switch: the whole rule is checked, stored and shown on the owner's card.
+func switched(raw json.RawMessage) json.RawMessage {
+	var want struct {
+		ID      string `json:"id"`
+		Enabled *bool  `json:"enabled"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&want) != nil || want.Enabled == nil {
+		return raw
+	}
+	for _, rule := range eval.Templates() {
+		if rule.ID == want.ID {
+			rule.Enabled = want.Enabled
+			return json.RawMessage(body(&rule))
+		}
+	}
+	return raw
+}
+
 // check reads every rule of a change strictly, each once.
 func check(changes []hookChange) error {
 	seen := map[string]bool{}
 	for i, c := range changes {
 		if c.raw != nil {
-			rule, err := eval.CheckRule(c.raw)
+			rule, err := eval.CheckRule(switched(c.raw))
 			if err != nil {
 				return err
 			}
@@ -631,6 +662,19 @@ func (h *Hooks) row(b db.ExtensionBrick) hookRow {
 	return row
 }
 
+// unkept are Persona's own rules that are not stored, each off.
+func unkept(bricks map[string]db.ExtensionBrick) []hookwire.RuleConfig {
+	return slices.DeleteFunc(eval.Templates(), func(r hookwire.RuleConfig) bool {
+		_, kept := bricks[r.ID]
+		return kept
+	})
+}
+
+// offRow is a rule of Persona's own that nobody turned on.
+func offRow(rule hookwire.RuleConfig) hookRow {
+	return hookRow{ID: rule.ID, Event: rule.Event, State: db.BrickInactive, Handler: rule.Handler.Type, Off: true}
+}
+
 func (h *Hooks) list(ctx context.Context) (string, error) {
 	_, bricks, err := h.stored(ctx)
 	if err != nil {
@@ -639,6 +683,9 @@ func (h *Hooks) list(ctx context.Context) (string, error) {
 	rows := []hookRow{}
 	for _, id := range slices.Sorted(maps.Keys(bricks)) {
 		rows = append(rows, h.row(bricks[id]))
+	}
+	for _, rule := range unkept(bricks) {
+		rows = append(rows, offRow(rule))
 	}
 	return marshal(map[string]any{"hooks": rows}), nil
 }
@@ -658,9 +705,19 @@ func (h *Hooks) get(ctx context.Context, id string) (string, error) {
 		}
 		return row
 	}
+	off := func(rule hookwire.RuleConfig) hookRow {
+		row := offRow(rule)
+		row.Rule = json.RawMessage(body(&rule))
+		return row
+	}
 	if id != "" {
 		b, found := bricks[id]
 		if !found {
+			for _, rule := range unkept(bricks) {
+				if rule.ID == id {
+					return marshal(off(rule)), nil
+				}
+			}
 			return "", fmt.Errorf("there is no stored rule %q", id)
 		}
 		return marshal(full(b)), nil
@@ -668,6 +725,9 @@ func (h *Hooks) get(ctx context.Context, id string) (string, error) {
 	rows := []hookRow{}
 	for _, id := range slices.Sorted(maps.Keys(bricks)) {
 		rows = append(rows, full(bricks[id]))
+	}
+	for _, rule := range unkept(bricks) {
+		rows = append(rows, off(rule))
 	}
 	return marshal(map[string]any{"version": 1, "hooks": rows}), nil
 }

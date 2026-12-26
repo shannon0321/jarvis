@@ -47,6 +47,7 @@ func (d *Domain) Wait() { d.sends.Wait() }
 // Step ends the leases that ran out, starts every send that is due and there is room for, and says how long until
 // there may be more to do. A send outlives ctx: it is recorded even as Run stops.
 func (d *Domain) Step(ctx context.Context) time.Duration {
+	d.deps.Rules.Refresh() // off every lock: the ingest paths read the compiled rules alone
 	st := d.deps.Store()
 	if st == nil {
 		return tick

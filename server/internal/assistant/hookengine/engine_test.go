@@ -56,3 +56,29 @@ func TestManagerRulesApplyAtOrchestrationBoundaries(t *testing.T) {
 		t.Fatalf("escalation: %+v", a)
 	}
 }
+
+// extensionRules contributes the rules it is given.
+type extensionRules []hookwire.RuleConfig
+
+func (r extensionRules) HookRules(context.Context, hookwire.Invocation) []hookwire.RuleConfig {
+	return r
+}
+
+func (extensionRules) CallExtension(context.Context, hookwire.HandlerConfig, hookwire.Invocation) ([]byte, error) {
+	return nil, nil
+}
+
+// An Inbox match key on a tool event never reaches a computer: an older build would drop it and run the rule on every
+// call.
+func TestARuleWithAnInboxKeyIsNotSentToAComputer(t *testing.T) {
+	t.Parallel()
+	ext := extensionRules{
+		{ID: "demo/inbox-key", Event: hookwire.PreToolCall, Match: hookwire.Matcher{Senders: []string{"bot"}}, Handler: hookwire.HandlerConfig{Type: hookwire.Extension, ExtensionID: "demo"}},
+		{ID: "demo/plain", Event: hookwire.PreToolCall, Match: hookwire.Matcher{ToolNames: []string{"Bash"}}, Handler: hookwire.HandlerConfig{Type: hookwire.Extension, ExtensionID: "demo"}},
+	}
+	got, _, err := FromNode(t.Context(), Relay{Extensions: ext, Modern: true}, "box", hookwire.MethodRules,
+		json.RawMessage(`{"session_id":"s1","event":"PreToolCall"}`))
+	if rules, ok := got.([]hookwire.RuleConfig); err != nil || !ok || len(rules) != 1 || rules[0].ID != "demo/plain" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

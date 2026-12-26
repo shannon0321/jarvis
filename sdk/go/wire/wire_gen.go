@@ -360,10 +360,11 @@ const (
 	LifecycleHookEventTaskSignalRaised     = "TaskSignalRaised"
 	LifecycleHookEventTaskReviewed         = "TaskReviewed"
 	LifecycleHookEventOwnerEscalated       = "OwnerEscalated"
+	LifecycleHookEventInboxReceived        = "InboxReceived"
 )
 
 // LifecycleHookEvents are the values of LifecycleHookEvent, in order.
-var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated"}
+var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived"}
 
 // Values of LifecycleHookPlane.
 const (
@@ -385,15 +386,25 @@ const (
 var LifecycleHookFailures = []string{"fail_open", "fail_closed", "ask_owner"}
 
 type LifecycleHookMatcher struct {
-	Roles        []string               `json:"roles,omitempty"`
-	Harnesses    []string               `json:"harnesses,omitempty"`
-	CwdGlobs     []string               `json:"cwd_globs,omitempty"`
-	ToolKinds    []string               `json:"tool_kinds,omitempty"`
-	ToolNames    []string               `json:"tool_names,omitempty"`
-	CommandRegex string                 `json:"command_regex,omitempty"`
-	PathGlobs    []string               `json:"path_globs,omitempty"`
-	SignalKinds  []string               `json:"signal_kinds,omitempty"`
-	Any          []LifecycleHookMatcher `json:"any,omitempty"`
+	Roles        []string `json:"roles,omitempty"`
+	Harnesses    []string `json:"harnesses,omitempty"`
+	CwdGlobs     []string `json:"cwd_globs,omitempty"`
+	ToolKinds    []string `json:"tool_kinds,omitempty"`
+	ToolNames    []string `json:"tool_names,omitempty"`
+	CommandRegex string   `json:"command_regex,omitempty"`
+	PathGlobs    []string `json:"path_globs,omitempty"`
+	SignalKinds  []string `json:"signal_kinds,omitempty"`
+	// InboxReceived only, as the keys that follow: a connector's id, or http:<source> for a push.
+	Sources       []string               `json:"sources,omitempty"`
+	AdapterIds    []string               `json:"adapter_ids,omitempty"`
+	ChannelKinds  []string               `json:"channel_kinds,omitempty"`
+	Conversations []string               `json:"conversations,omitempty"`
+	Senders       []string               `json:"senders,omitempty"`
+	AddressedTo   []string               `json:"addressed_to,omitempty"`
+	Kinds         []string               `json:"kinds,omitempty"`
+	TitleRegex    string                 `json:"title_regex,omitempty"`
+	TextRegex     string                 `json:"text_regex,omitempty"`
+	Any           []LifecycleHookMatcher `json:"any,omitempty"`
 }
 
 // LifecycleHookItem: an enabled extension receives hook.<event> for matching lifecycle invocations. The event

@@ -93,6 +93,8 @@ func (r Relay) rules(ctx context.Context, in hookwire.Invocation) ([]hookwire.Ru
 			}
 		}
 	}
+	// An older computer drops a match key it does not know: a rule with one its event cannot mean stays here.
+	out = slices.DeleteFunc(slices.Clone(out), func(rule hookwire.RuleConfig) bool { return eval.CheckEvent(rule) != nil })
 	if in.Event == hookwire.PreToolCall || in.Event == hookwire.PostToolCall {
 		out = r.withoutOwned(out)
 	}
@@ -186,6 +188,22 @@ func (e *Engine) Preview(in hookwire.Invocation, stored []eval.Stored) []eval.Ou
 	}
 	in.Plane = hookwire.Manager
 	return e.evaluator.Preview(in, stored)
+}
+
+// InboxGate is eval's InboxGate: what the InboxReceived rules decide of an item, from the compiled rules alone.
+func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
+	if e == nil {
+		return hookwire.Decision{Action: hookwire.Pass}, ""
+	}
+	in.Plane = hookwire.Manager
+	return e.evaluator.InboxGate(in)
+}
+
+// Refresh compiles the rules again if a hooks file or the stored ones moved. It may read both.
+func (e *Engine) Refresh() {
+	if e != nil {
+		e.evaluator.Refresh()
+	}
 }
 
 // Run applies a payload transformation through the caller's typed validation and returns the hook decision. With an

@@ -349,8 +349,8 @@ export interface Contributes {
   [key: string]: unknown;
 }
 
-export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | (string & {});
-export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated"] as const;
+export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | (string & {});
+export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived"] as const;
 
 export type LifecycleHookPlane = "node" | "manager" | (string & {});
 export const LIFECYCLE_HOOK_PLANES = ["node", "manager"] as const;
@@ -367,6 +367,16 @@ export interface LifecycleHookMatcher {
   command_regex?: string;
   path_globs?: string[];
   signal_kinds?: string[];
+  /** InboxReceived only, as the keys that follow: a connector's id, or http:<source> for a push. */
+  sources?: string[];
+  adapter_ids?: string[];
+  channel_kinds?: string[];
+  conversations?: string[];
+  senders?: string[];
+  addressed_to?: string[];
+  kinds?: string[];
+  title_regex?: string;
+  text_regex?: string;
   any?: LifecycleHookMatcher[];
 }
 

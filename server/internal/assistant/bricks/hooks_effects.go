@@ -61,9 +61,10 @@ type hookReport struct {
 	Note             string          `json:"note,omitempty"`
 }
 
-// restricts: the rule may refuse, question or rewrite what it matches, so taking it away or changing it widens.
+// restricts: the rule may refuse, question or rewrite what it matches, so taking it away or changing it widens. An
+// InboxReceived rule holds items back (grants), so taking one away holds nothing back.
 func restricts(r hookwire.RuleConfig) bool {
-	if r.Off() || r.Observes() {
+	if r.Off() || r.Observes() || r.Event == hookwire.InboxReceived {
 		return false
 	}
 	return r.Handler.Type != hookwire.Declarative || slices.Contains(
@@ -84,6 +85,13 @@ func grants(r hookwire.RuleConfig) []string {
 		return []string{whyPosts}
 	case hookwire.Extension:
 		return []string{whyCallsExtension}
+	}
+	// Filing an item or lowering its tier keeps it from the owner, and a filed push from the main conversation.
+	if r.Event == hookwire.InboxReceived {
+		if holdsBack(h) {
+			return []string{whyCutsOff}
+		}
+		return nil
 	}
 	var out []string
 	switch h.Action {
@@ -107,6 +115,13 @@ func grants(r hookwire.RuleConfig) []string {
 		}
 	}
 	return out
+}
+
+// holdsBack: an InboxReceived rule files the items it takes, or lowers their tier.
+func holdsBack(h hookwire.HandlerConfig) bool {
+	var f hookwire.InboxFiling
+	return h.Action == hookwire.TransformPayload &&
+		(json.Unmarshal(h.TransformPayload, &f) != nil || f.Archive || f.Tier == "fyi" || f.Tier == "noise")
 }
 
 // whyExpands is why applying next over prior needs the owner, none when it only narrows. A nil next removes the rule, a
@@ -201,7 +216,18 @@ func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
 		case hookwire.AskSupervisor:
 			parts = append(parts, t("asks_supervisor", nil))
 		case hookwire.TransformPayload:
-			parts = append(parts, t("rewrites", i18n.Args{"input": textfmt.Clip(string(h.TransformPayload), 400)}))
+			var filing hookwire.InboxFiling // zero for another event, whose rewrite is shown as written
+			if rule.Event == hookwire.InboxReceived {
+				_ = json.Unmarshal(h.TransformPayload, &filing)
+			}
+			switch {
+			case filing.Archive:
+				parts = append(parts, t("files_inbox", nil))
+			case filing.Tier != "":
+				parts = append(parts, t("tiers_inbox", i18n.Args{"tier": i18n.T(l, "assistant-inbox_chain.tier_"+filing.Tier)}))
+			default:
+				parts = append(parts, t("rewrites", i18n.Args{"input": textfmt.Clip(string(h.TransformPayload), 400)}))
+			}
 		case hookwire.ContinueTurn:
 			parts = append(parts, t("continues", i18n.Args{"limit": hookwire.ContinueLimit}))
 		case hookwire.Suppress:

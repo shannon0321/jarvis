@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
 // Store is the delivery ledger (satisfied by *db.DB).
@@ -61,6 +62,24 @@ type Refused struct{ Err error }
 func (r Refused) Error() string { return r.Err.Error() }
 func (r Refused) Unwrap() error { return r.Err }
 
+// Rules are the owner's lifecycle hooks as the consumers read them.
+type Rules interface {
+	// Gate is what the InboxReceived rules decide of in, and the deciding rule's id, "" when none decides. It reads the
+	// compiled rules alone, no file, store or handler, so it may run under the Inbox's lock.
+	Gate(in hookwire.Invocation) (hookwire.Decision, string)
+	// Refresh compiles the rules again if they moved. It may read files and the store, so it runs under no lock.
+	Refresh()
+}
+
+// noRules decide nothing: a manager without lifecycle hooks.
+type noRules struct{}
+
+func (noRules) Gate(hookwire.Invocation) (hookwire.Decision, string) {
+	return hookwire.Decision{Action: hookwire.Pass}, ""
+}
+
+func (noRules) Refresh() {}
+
 type Clock interface {
 	Now() time.Time
 	After(time.Duration) <-chan time.Time
@@ -70,6 +89,7 @@ type Dependencies struct {
 	Store  func() Store // nil without a database: nothing is in the ledger
 	Book   Book
 	Agents Agents
+	Rules  Rules // nil: none
 	Clock  Clock
 	Logf   func(string, ...any)
 }
@@ -87,6 +107,9 @@ func New(deps Dependencies) *Domain {
 	}
 	if deps.Logf == nil {
 		deps.Logf = func(string, ...any) {}
+	}
+	if deps.Rules == nil {
+		deps.Rules = noRules{}
 	}
 	return &Domain{deps: deps, kick: make(chan struct{}, 1)}
 }

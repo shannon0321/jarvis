@@ -9,7 +9,7 @@ func LifecycleHookPlane(event string) string {
 		wire.LifecycleHookEventTurnEnd, wire.LifecycleHookEventSessionIdle:
 		return wire.LifecycleHookPlaneNode
 	case wire.LifecycleHookEventTaskPlanned, wire.LifecycleHookEventTaskSignalRaised, wire.LifecycleHookEventTaskReviewed,
-		wire.LifecycleHookEventOwnerEscalated:
+		wire.LifecycleHookEventOwnerEscalated, wire.LifecycleHookEventInboxReceived:
 		return wire.LifecycleHookPlaneManager
 	}
 	return ""

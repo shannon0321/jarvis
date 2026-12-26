@@ -15,6 +15,8 @@
   "rewrites": "改写为 {input}",
   "continues": "让这一轮继续（最多 {limit} 次）",
   "suppresses": "隐藏这条汇报",
+  "files_inbox": "匹配的收件箱事项一到就归档，不再送到你和主对话面前",
+  "tiers_inbox": "匹配的收件箱事项一到就归为「{tier}」",
   "passes": "放行",
   "adds": "加一段模型会读到的文字：{text}",
   "and": "，并",

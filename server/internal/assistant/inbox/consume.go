@@ -65,10 +65,18 @@ func (b *inboxBook) applyPlan(it *InboxItem, p db.InboxPlan, now time.Time) {
 	} else if p.Note != "" {
 		it.Reason = p.Note
 	}
+	if p.Tier != "" || p.Note != "" {
+		it.RuleOf = ruleSorted(it)
+	}
 	if p.Archive {
 		b.file(it, now, "read")
 	}
 }
+
+// ruleSorted marks (in RuleOf, which no listing shows) the version of an item that a declarative rule tiered or noted: a
+// connector that reports that version again with its own tier leaves it as the rule set it, and a new version is sorted
+// anew. It never reads as a Last, so RuleOf's other meaning, tiered by rules, stays as it was.
+func ruleSorted(it *InboxItem) string { return "rule:" + inboxVersion(it) }
 
 // connectorEvent is what the consumers see of a connector's item.
 func connectorEvent(it *InboxItem, now time.Time) assistantwire.InboxEvent {
@@ -93,11 +101,16 @@ func connectorEvent(it *InboxItem, now time.Time) assistantwire.InboxEvent {
 	case it.Lark != nil:
 		channel = "im_dm"
 	}
+	addressed := ""
+	if it.Lark != nil && it.Lark.AtMe {
+		addressed = "owner" // the value a push's addressed_to says it with
+	}
 	return assistantwire.InboxEvent{
 		ItemID: it.ID, Version: inboxVersion(it), IngestOrigin: assistantwire.InboxFromConnector, Source: it.Source,
 		ThreadKey: "conn:" + it.Source + ":" + thread, Trust: assistantwire.TrustExternalUntrusted, Kind: it.Kind,
 		ChannelKind: channel, Conversation: &assistantwire.ChannelConversation{ID: thread, Name: it.Where},
-		Sender: it.Sender, Title: it.Title, Text: cmp.Or(it.Context, it.Preview), URL: sourceLink(it).URL, ArrivedAt: now,
+		Sender: it.Sender, AddressedTo: addressed, Title: it.Title, Text: cmp.Or(it.Context, it.Preview), URL: sourceLink(it).URL,
+		ArrivedAt: now,
 	}
 }
 

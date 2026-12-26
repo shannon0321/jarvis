@@ -10,12 +10,15 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func (s *Service) inboxRoutes() {
+	// A change of the stored rules applies to the next item, not at the consumers' next look.
+	s.hookRules.OnChange(func() { s.lifecycleHooks.Refresh() })
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
 	s.consumers.RegisterRoutes(s.handle)
@@ -24,8 +27,18 @@ func (s *Service) inboxRoutes() {
 // newInboxConsumers is what handles the Inbox's new items (assistant/inboxconsumers).
 func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
 	return inboxconsumers.New(inboxconsumers.Dependencies{Store: storeOf[inboxconsumers.Store](s), Book: inboxReader{s},
-		Agents: inboxAgents{s}, Clock: inboxClock{}, Logf: s.logf})
+		Agents: inboxAgents{s}, Rules: inboxRules{s}, Clock: inboxClock{}, Logf: s.logf})
 }
+
+// inboxRules are the manager's lifecycle hooks, the one evaluator, as the Inbox's consumers read them. The hooks are
+// wired after the consumers and again with the extensions, so each call reads them as they are.
+type inboxRules struct{ s *Service }
+
+func (a inboxRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
+	return a.s.lifecycleHooks.InboxGate(in)
+}
+
+func (a inboxRules) Refresh() { a.s.lifecycleHooks.Refresh() }
 
 // inboxReader reads the Inbox, which is built after its consumers.
 type inboxReader struct{ s *Service }

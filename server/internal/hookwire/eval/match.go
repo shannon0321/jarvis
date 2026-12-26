@@ -10,7 +10,24 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
+// InboxPayload is what an InboxReceived rule matches of the item its invocation holds (assistantwire.InboxEvent).
+type InboxPayload struct {
+	Source       string `json:"source"`
+	AdapterID    string `json:"adapter_id"`
+	ChannelKind  string `json:"channel_kind"`
+	Conversation struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"conversation"`
+	Sender      string `json:"sender"`
+	AddressedTo string `json:"addressed_to"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
+	Text        string `json:"text"`
+}
+
 type matchPayload struct {
+	InboxPayload
 	ToolName   string   `json:"tool_name"`
 	RawName    string   `json:"raw_tool_name"`
 	ToolKind   string   `json:"tool_kind"`
@@ -31,7 +48,7 @@ type predicate func(hookwire.SessionContext, matchPayload) bool
 // compileMatcher is m as it matches, nil when m says nothing and so matches everything.
 func compileMatcher(m hookwire.Matcher) (predicate, error) {
 	if m.Roles == nil && m.Harnesses == nil && m.ToolKinds == nil && m.ToolNames == nil && m.SignalKinds == nil &&
-		m.CommandRegex == "" && m.CwdGlobs == nil && m.PathGlobs == nil && m.Any == nil {
+		m.CommandRegex == "" && m.CwdGlobs == nil && m.PathGlobs == nil && m.Any == nil && inboxKey(m) == "" {
 		return nil, nil
 	}
 	return compilePredicate(m)
@@ -43,14 +60,30 @@ func decodePayload(raw json.RawMessage) matchPayload {
 	return p
 }
 
+// compileExpr compiles a match regex, nil when there is none.
+func compileExpr(key, expr string) (*regexp.Regexp, error) {
+	if expr == "" {
+		return nil, nil
+	}
+	r, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s", key)
+	}
+	return r, nil
+}
+
 func compilePredicate(m hookwire.Matcher) (predicate, error) {
-	var command *regexp.Regexp
-	var err error
-	if m.CommandRegex != "" {
-		command, err = regexp.Compile(m.CommandRegex)
-		if err != nil {
-			return nil, fmt.Errorf("invalid command_regex")
-		}
+	command, err := compileExpr("command_regex", m.CommandRegex)
+	if err != nil {
+		return nil, err
+	}
+	title, err := compileExpr("title_regex", m.TitleRegex)
+	if err != nil {
+		return nil, err
+	}
+	text, err := compileExpr("text_regex", m.TextRegex)
+	if err != nil {
+		return nil, err
 	}
 	cwd, err := compileGlobs(m.CwdGlobs)
 	if err != nil {
@@ -73,6 +106,12 @@ func compilePredicate(m hookwire.Matcher) (predicate, error) {
 			!(listed(m.ToolNames, p.ToolName) || listed(m.ToolNames, p.RawName)) || !listed(m.SignalKinds, p.SignalKind) ||
 			(command != nil && (p.Command == "" || !command.MatchString(p.Command)) && (p.ToolInput.Command == "" || !command.MatchString(p.ToolInput.Command))) ||
 			(len(cwd) != 0 && !matchesGlob(cwd, s.Cwd)) {
+			return false
+		}
+		if !listed(m.Sources, p.Source) || !listed(m.AdapterIds, p.AdapterID) || !listed(m.ChannelKinds, p.ChannelKind) ||
+			!(listed(m.Conversations, p.Conversation.ID) || listed(m.Conversations, p.Conversation.Name)) ||
+			!listed(m.Senders, p.Sender) || !listed(m.AddressedTo, p.AddressedTo) || !listed(m.Kinds, p.Kind) ||
+			title != nil && !title.MatchString(p.Title) || text != nil && !text.MatchString(p.Text) {
 			return false
 		}
 		if len(path) != 0 && !matchesGlob(path, p.Path, p.ToolInput.Path, p.ToolInput.FilePath) &&

@@ -117,7 +117,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				open.Read = false
 				b.offerParent(open, thingParent(t))
 				changed = append(changed, open)
-			} else if t.Tier != "" && (open.Tier != string(t.Tier) || open.Reason != t.Why) {
+			} else if t.Tier != "" && (open.Tier != string(t.Tier) || open.Reason != t.Why) && open.RuleOf != ruleSorted(open) {
 				// The rules decide this one now (an item tiered before, or under other options).
 				b.roundWrite(open)
 				setRuleTier(open, t)

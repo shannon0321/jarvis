@@ -15,6 +15,8 @@
   "rewrites": "rewrites it to {input}",
   "continues": "keeps the turn going (at most {limit} times)",
   "suppresses": "hides the report",
+  "files_inbox": "archives matching Inbox items as they arrive, before they reach you or the main conversation",
+  "tiers_inbox": "sorts matching Inbox items as {tier} when they arrive",
   "passes": "lets it pass",
   "adds": "adds text the model reads: {text}",
   "and": " and ",

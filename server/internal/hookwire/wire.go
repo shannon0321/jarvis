@@ -55,7 +55,17 @@ const (
 	TaskSignalRaised     Event = wire.LifecycleHookEventTaskSignalRaised
 	TaskReviewed         Event = wire.LifecycleHookEventTaskReviewed
 	OwnerEscalated       Event = wire.LifecycleHookEventOwnerEscalated
+	// InboxReceived is a new version of an item on its way into the Inbox, its payload the item as a rule sees it.
+	InboxReceived Event = wire.LifecycleHookEventInboxReceived
 )
+
+// InboxFiling is the transform_payload of an InboxReceived rule: file the item, set its tier (action, fyi or noise),
+// say why. A key left out leaves that as it is.
+type InboxFiling struct {
+	Archive bool   `json:"archive,omitempty"`
+	Tier    string `json:"tier,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
 
 type Invocation struct {
 	SchemaVersion string          `json:"schema_version"`

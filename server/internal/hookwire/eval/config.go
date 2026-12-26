@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -87,8 +88,183 @@ func strictly(raw []byte, v any) error {
 	return d.Decode(v)
 }
 
+// builtinPrefix starts the ids of Persona's own rules.
+const builtinPrefix = "builtin/"
+
+// Templates are the rules Persona ships, each off: the owner turns one on by keeping it under its id.
+func Templates() []hookwire.RuleConfig {
+	// The GitHub connector names a sender by its login, a newest move by a bot with " (bot)" after it: a person's move
+	// on a Dependabot pull request has the person as its sender, and comes in.
+	return []hookwire.RuleConfig{{
+		ID: builtinPrefix + "fold-dependabot", Event: hookwire.InboxReceived, Enabled: new(false),
+		Match: hookwire.Matcher{Sources: []string{"github"}, Senders: []string{"dependabot[bot]", "dependabot[bot] (bot)"}},
+		Handler: hookwire.HandlerConfig{Type: hookwire.Declarative, Decision: hookwire.Decision{Action: hookwire.TransformPayload,
+			TransformPayload: json.RawMessage(`{"archive":true,"note":"Dependabot"}`)}},
+	}}
+}
+
+// shipped says whether rule is the template of its id, whatever its switch.
+func shipped(rule hookwire.RuleConfig) bool {
+	written := func(r hookwire.RuleConfig) string {
+		r.Enabled = nil
+		if r.Mode == hookwire.ModeGate {
+			r.Mode = ""
+		}
+		raw, _ := json.Marshal(r)
+		var v any
+		_ = json.Unmarshal(raw, &v) // its keys in one order, a transform's too
+		raw, _ = json.Marshal(v)
+		return string(raw)
+	}
+	return slices.ContainsFunc(Templates(), func(t hookwire.RuleConfig) bool { return written(t) == written(rule) })
+}
+
+// CheckEvent refuses a rule that says what its event cannot mean. An Inbox match key belongs to InboxReceived alone: an
+// older computer drops a key it does not know, and would then run the rule on every call of another event. An
+// InboxReceived rule runs on an item's way into the Inbox, at times under the Inbox's lock, so it is declarative (pass,
+// or transform_payload with archive, tier and note), and says by an Inbox key what it takes: it may not take everything.
+func CheckEvent(rule hookwire.RuleConfig) error {
+	if rule.Event != hookwire.InboxReceived {
+		if key := inboxKey(rule.Match); key != "" {
+			return fmt.Errorf("match.%s is a key of %s alone", key, hookwire.InboxReceived)
+		}
+		return nil
+	}
+	h := rule.Handler
+	switch {
+	case rule.ID == "":
+		return errors.New("an InboxReceived rule has an id: its filings are recorded under it")
+	case strings.HasPrefix(rule.ID, builtinPrefix) && !shipped(rule):
+		return errors.New("a built-in rule is only turned on or off: copy it under another id to change it")
+	case rule.Observes():
+		return errors.New("an InboxReceived rule decides on the item's way in: there is no observe mode for it yet")
+	case h.Type != hookwire.Declarative || len(h.Command) > 0 || h.URL != "" || h.SecretRef != "" || h.ExtensionID != "" ||
+		h.ContributionID != "" || h.Method != "":
+		return errors.New("an InboxReceived rule is declarative: it may not run a command or call a URL or an extension")
+	case len(h.InjectContext) > 0 || len(h.EmitMessages) > 0:
+		return errors.New("an InboxReceived rule adds no text: its action is pass or transform_payload")
+	}
+	if key := toolKey(rule.Match); key != "" {
+		return fmt.Errorf("match.%s is not a key of InboxReceived", key)
+	}
+	if !narrows(rule.Match) {
+		return errors.New("match needs sources, adapter_ids, channel_kinds, conversations, senders, addressed_to, kinds, " +
+			"title_regex or text_regex leaving something out: a rule may not take every item")
+	}
+	switch {
+	case h.Action == hookwire.TransformPayload:
+		return checkFiling(h.TransformPayload)
+	case h.Action != hookwire.Pass:
+		return fmt.Errorf("an InboxReceived rule's action is pass or transform_payload, not %q", h.Action)
+	case h.TransformPayload != nil:
+		return errors.New("a pass changes nothing: transform_payload goes with action transform_payload")
+	}
+	return nil
+}
+
+// checkFiling: the transform_payload of an InboxReceived rule names archive, tier and note alone, each of its kind.
+func checkFiling(raw json.RawMessage) error {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) != nil || keys == nil {
+		return errors.New("transform_payload is a JSON object")
+	}
+	for key := range keys {
+		if key != "archive" && key != "tier" && key != "note" {
+			return fmt.Errorf("transform_payload takes archive, tier and note, not %q", key)
+		}
+	}
+	var filing hookwire.InboxFiling
+	if err := json.Unmarshal(raw, &filing); err != nil {
+		return fmt.Errorf("transform_payload: %w", err)
+	}
+	if _, named := keys["tier"]; named && !slices.Contains([]string{"action", "fyi", "noise"}, filing.Tier) {
+		return errors.New("transform_payload: tier is action, fyi or noise")
+	}
+	return nil
+}
+
+// inboxKey names an InboxReceived match key m has, in any branch, "" for none.
+func inboxKey(m hookwire.Matcher) string {
+	switch {
+	case m.Sources != nil:
+		return "sources"
+	case m.AdapterIds != nil:
+		return "adapter_ids"
+	case m.ChannelKinds != nil:
+		return "channel_kinds"
+	case m.Conversations != nil:
+		return "conversations"
+	case m.Senders != nil:
+		return "senders"
+	case m.AddressedTo != nil:
+		return "addressed_to"
+	case m.Kinds != nil:
+		return "kinds"
+	case m.TitleRegex != "":
+		return "title_regex"
+	case m.TextRegex != "":
+		return "text_regex"
+	}
+	for _, branch := range m.Any {
+		if key := inboxKey(branch); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// toolKey names a match key m has, in any branch, that an InboxReceived item has nothing for, "" for none.
+func toolKey(m hookwire.Matcher) string {
+	switch {
+	case m.Roles != nil:
+		return "roles"
+	case m.Harnesses != nil:
+		return "harnesses"
+	case m.ToolKinds != nil:
+		return "tool_kinds"
+	case m.ToolNames != nil:
+		return "tool_names"
+	case m.CommandRegex != "":
+		return "command_regex"
+	case m.CwdGlobs != nil:
+		return "cwd_globs"
+	case m.PathGlobs != nil:
+		return "path_globs"
+	case m.SignalKinds != nil:
+		return "signal_kinds"
+	}
+	for _, branch := range m.Any {
+		if key := toolKey(branch); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// narrows says whether an Inbox match leaves some item out: by one of its own keys, or by every one of its any.
+func narrows(m hookwire.Matcher) bool {
+	for _, list := range [][]string{m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds} {
+		if len(list) > 0 {
+			return true
+		}
+	}
+	return leavesOut(m.TitleRegex) || leavesOut(m.TextRegex) ||
+		len(m.Any) > 0 && !slices.ContainsFunc(m.Any, func(b hookwire.Matcher) bool { return !narrows(b) })
+}
+
+// leavesOut: a regex that matches the empty string matches every text. One that does not compile is for the compiler to
+// refuse.
+func leavesOut(expr string) bool {
+	if expr == "" {
+		return false
+	}
+	re, err := regexp.Compile(expr)
+	return err != nil || !re.MatchString("")
+}
+
 // DecodeRule reads one rule of a hooks file or of the store. A match key, a mode or a value nobody knows is an error:
-// read on, the rule would reach further than it says. Another unknown key is returned apart, for the log.
+// read on, the rule would reach further than it says, and so is what its event cannot mean (CheckEvent). Another unknown
+// key is returned apart, for the log.
 func DecodeRule(raw json.RawMessage) (rule hookwire.RuleConfig, unknown, err error) {
 	if err := json.Unmarshal(raw, &rule); err != nil {
 		return rule, nil, err
@@ -104,6 +280,9 @@ func DecodeRule(raw json.RawMessage) (rule hookwire.RuleConfig, unknown, err err
 	}
 	if !knownMode(rule.Mode) {
 		return rule, nil, fmt.Errorf("unknown mode %q", rule.Mode)
+	}
+	if err := CheckEvent(rule); err != nil {
+		return rule, nil, err
 	}
 	return rule, strictly(raw, &hookwire.RuleConfig{}), nil
 }
@@ -122,7 +301,7 @@ func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 		return rule, err
 	}
 	switch {
-	case !ruleID.MatchString(rule.ID):
+	case !ruleID.MatchString(rule.ID) && !strings.HasPrefix(rule.ID, builtinPrefix): // CheckEvent holds those to their template
 		return rule, fmt.Errorf("id %q: up to 64 of a-z, 0-9, '.', '_' and '-', a letter or digit first", rule.ID)
 	case rule.Event.Plane() == "":
 		return rule, fmt.Errorf("%s: unknown event %q", rule.ID, rule.Event)
@@ -132,6 +311,9 @@ func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 		return rule, fmt.Errorf("%s: an empty list in match would match everything: leave the key out", rule.ID)
 	}
 	if _, err := compileMatcher(rule.Match); err != nil {
+		return rule, fmt.Errorf("%s: %w", rule.ID, err)
+	}
+	if err := CheckEvent(rule); err != nil {
 		return rule, fmt.Errorf("%s: %w", rule.ID, err)
 	}
 	if err := checkHandler(rule); err != nil {
@@ -195,7 +377,8 @@ func checkHandler(rule hookwire.RuleConfig) error {
 
 // emptyList: a list of m or of a branch is there but empty.
 func emptyList(m hookwire.Matcher) bool {
-	for _, list := range [][]string{m.Roles, m.Harnesses, m.ToolKinds, m.ToolNames, m.SignalKinds, m.CwdGlobs, m.PathGlobs} {
+	for _, list := range [][]string{m.Roles, m.Harnesses, m.ToolKinds, m.ToolNames, m.SignalKinds, m.CwdGlobs, m.PathGlobs,
+		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds} {
 		if list != nil && len(list) == 0 {
 			return true
 		}
