@@ -55,6 +55,14 @@ describe("设置 › 通知", () => {
     expect(sys.getAttribute("aria-checked")).toBe("false");
     expect(host.textContent).toContain("已拒绝");
     expect(host.textContent).toContain("网站设置");
+    const pill = [...host.querySelectorAll("span")].find((el) => el.textContent === "已拒绝")!;
+    expect(pill.className).toContain("bg-field");
+    expect(pill.className).toContain("text-attention");
+    expect(pill.className).not.toContain("bg-orange-tint");
+    expect(pill.className).not.toContain("text-orange");
+    const note = host.querySelector("p:last-of-type")!;
+    expect(note.className).toContain("text-label");
+    expect(note.className).not.toContain("text-[11.5px]");
   });
 
   it("浏览器不支持：开关点不了，并说明", async () => {

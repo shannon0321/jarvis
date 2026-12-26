@@ -149,4 +149,31 @@ describe("Settings category navigation", () => {
     expect([history.length, location.search]).toEqual([entries, "?tab=rules"]);
     expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_rules"));
   });
+
+  it("uses canvas with a hairline on the desktop rail, token classes on nav rows, and no inline 320ms page animation", async () => {
+    await mount("/settings");
+    const aside = host.querySelector("aside")!;
+    expect(aside.className).toContain("bg-canvas");
+    expect(aside.className).toContain("border-r");
+    expect(aside.className).toContain("border-line");
+    expect(aside.className).not.toContain("bg-inset");
+
+    const current = nav().querySelector<HTMLButtonElement>('[aria-current="page"]')!;
+    expect(current.className).toContain("rounded-control");
+    expect(current.className).toContain("text-meta");
+    expect(current.className).toContain("focus-visible:z-10");
+    expect(current.className).not.toContain("rounded-[7px]");
+    expect(current.className).not.toContain("text-[13px]");
+
+    const regionBody = host.querySelector('[role="region"] > div')!;
+    expect(regionBody.getAttribute("style")).toBeNull();
+
+    const footer = host.querySelector('[data-settings-group="this-browser"] > p')!;
+    expect(footer.className).toContain("text-label");
+    expect(footer.className).not.toContain("text-submeta");
+
+    const hint = host.querySelector('[data-settings-row="install-app"] .mt-0\\.5')!;
+    expect(hint.className).toContain("text-label");
+    expect(hint.className).not.toContain("text-[11.5px]");
+  });
 });

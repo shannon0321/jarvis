@@ -79,6 +79,11 @@ describe("Persona 关闭时 (#7459)", () => {
     await render();
     expect(text()).toContain("上一条通知没有发出去：403 BadJwtToken");
     expect(text()).toContain("未送达");
+    const pill = [...host.querySelectorAll("span")].find((el) => el.textContent === "未送达")!;
+    expect(pill.className).toContain("bg-red-tint");
+    expect(pill.className).toContain("text-red");
+    expect(pill.className).not.toContain("bg-orange-tint");
+    expect(pill.className).not.toContain("text-orange");
   });
 
   it("浏览器拒绝了通知：说去网站设置里允许，开关不能打开", async () => {
@@ -86,6 +91,11 @@ describe("Persona 关闭时 (#7459)", () => {
     await render();
     expect(text()).toContain("这个浏览器禁止了本站的通知");
     expect(toggle().disabled).toBe(true);
+    const pill = [...host.querySelectorAll("span")].find((el) => el.textContent === "已拒绝")!;
+    expect(pill.className).toContain("bg-field");
+    expect(pill.className).toContain("text-attention");
+    expect(pill.className).not.toContain("bg-orange-tint");
+    expect(pill.className).not.toContain("text-orange");
   });
 
   it("打开时浏览器拒绝：提示一句，开关不动", async () => {

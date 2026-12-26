@@ -239,6 +239,12 @@ describe("provider import", () => {
     expect(variants.textContent).toContain(t("lib-providers.merge_into", { name: "team_gw" }));
     expect(variants.textContent).toContain(t("lib-providers.brings", { names: "DISABLE_TELEMETRY" }));
     expect(q('[data-import="cc_team"]').textContent).toContain(t("lib-providers.split_count", { count: 2 }));
+    const listCard = q(`ul[aria-label="${t("settings-providerimport.list_label")}"]`);
+    const hideCard = q("[data-import-hide]").parentElement!;
+    for (const card of [listCard, hideCard]) {
+      expect(card.className).toContain("shadow-card");
+      expect(card.className).not.toContain("shadow-btn");
+    }
   });
 
   it("names what gets created by the name it will be saved under, and posts the names it was given", async () => {

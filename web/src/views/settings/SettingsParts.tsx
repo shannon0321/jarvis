@@ -5,7 +5,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 
 export const settingsInputClass =
-  "h-8 w-full rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
+  "h-8 w-full rounded-control bg-field px-2.5 text-meta text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 
 export function Group({ title, footer, children, right, anchor, id }: { title?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; anchor?: string; id?: string }) {
   return (
@@ -17,7 +17,7 @@ export function Group({ title, footer, children, right, anchor, id }: { title?: 
         </div>
       )}
       <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">{children}</div>
-      {footer && <p className="mt-1.5 text-submeta leading-relaxed text-ink-3">{footer}</p>}
+      {footer && <p className="mt-1.5 text-label leading-relaxed text-ink-3">{footer}</p>}
     </section>
   );
 }
@@ -87,7 +87,7 @@ export function NoMatch({ anchor, text, onClear }: { anchor: string; text: strin
 }
 
 export function SettingsHint({ children, id, caution, alert }: { children: React.ReactNode; id?: string; caution?: boolean; alert?: boolean }) {
-  return <p id={id} role={alert ? "alert" : undefined} className={cx("px-4 py-2.5 text-[11.5px] leading-relaxed", alert ? "text-red" : caution ? "text-orange" : "text-ink-3")}>{children}</p>;
+  return <p id={id} role={alert ? "alert" : undefined} className={cx("px-4 py-2.5 text-label leading-relaxed", alert ? "text-red" : caution ? "text-orange" : "text-ink-3")}>{children}</p>;
 }
 
 // A row's destructive action, confirmed in the row itself: the trigger gives way to "Cancel" and the confirm button. A
@@ -166,9 +166,9 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
       )}
       <div className="min-w-0 flex-1">
         <div className="truncate text-meta font-medium text-ink max-sm:whitespace-normal max-sm:break-words">{label}</div>
-        {hint && <div className={cx("mt-0.5 text-[11.5px] text-ink-3", wrapHint ? "leading-snug" : "truncate max-sm:whitespace-normal max-sm:break-words")}>{hint}</div>}
+        {hint && <div className={cx("mt-0.5 text-label text-ink-3", wrapHint ? "leading-snug" : "truncate max-sm:whitespace-normal max-sm:break-words")}>{hint}</div>}
       </div>
-      {children !== undefined && <div className={cx("flex min-w-0 items-center gap-2 text-[12.5px] text-ink-2", wrapValue ? "max-w-1/2 shrink break-all" : "shrink-0", stackOnNarrow && "max-sm:w-full", mono && "font-mono")}>{children}</div>}
+      {children !== undefined && <div className={cx("flex min-w-0 items-center gap-2 text-meta text-ink-2", wrapValue ? "max-w-1/2 shrink break-all" : "shrink-0", stackOnNarrow && "max-sm:w-full", mono && "font-mono")}>{children}</div>}
       {onClick && <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />}
     </>
   );
@@ -185,7 +185,7 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
 export function RowFailed({ text, retry, onRetry }: { text: React.ReactNode; retry: string; onRetry: () => void }) {
   return (
     <div className="flex items-center gap-3 px-4 py-3">
-      <p className="min-w-0 flex-1 text-[12.5px] text-red">{text}</p>
+      <p className="min-w-0 flex-1 text-meta text-red">{text}</p>
       <Button tone="secondary" icon="retry" onClick={onRetry}>
         {retry}
       </Button>
@@ -194,7 +194,7 @@ export function RowFailed({ text, retry, onRetry }: { text: React.ReactNode; ret
 }
 
 /** `animated`: crossfade tone changes (#2757). `wrap`: keep long explanatory chips inside a narrow row. */
-export function Pill({ children, tone, animated, wrap }: { children: React.ReactNode; tone?: "accent" | "green" | "red" | "orange"; animated?: boolean; wrap?: boolean }) {
+export function Pill({ children, tone, animated, wrap }: { children: React.ReactNode; tone?: "accent" | "green" | "red" | "orange" | "attention"; animated?: boolean; wrap?: boolean }) {
   return (
     <span
       style={animated ? { transitionTimingFunction: EASE } : undefined}
@@ -202,7 +202,7 @@ export function Pill({ children, tone, animated, wrap }: { children: React.React
         animated && "transition-[background-color,color,box-shadow] duration-(--dur-state)",
         "inline-flex items-center rounded-chip px-2 text-label font-medium",
         wrap ? "min-h-5.5 max-w-full whitespace-normal break-words py-0.5 leading-snug" : "h-5.5 shrink-0 whitespace-nowrap leading-tight",
-        tone === "accent" ? "bg-accent-tint text-accent-ink" : tone === "green" ? "bg-green-tint text-green" : tone === "red" ? "bg-red-tint text-red" : tone === "orange" ? "bg-orange-tint text-orange" : "bg-inset text-ink-2 shadow-hairline",
+        tone === "accent" ? "bg-accent-tint text-accent-ink" : tone === "green" ? "bg-green-tint text-green" : tone === "red" ? "bg-red-tint text-red" : tone === "attention" ? "bg-field text-attention" : tone === "orange" ? "bg-orange-tint text-orange" : "bg-inset text-ink-2 shadow-hairline",
       )}
     >
       {children}

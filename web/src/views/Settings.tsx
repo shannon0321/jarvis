@@ -9,7 +9,7 @@ import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo,
 import { lazyPage } from "../lib/lazy-page";
 import { install, useInstall, type InstallState } from "../lib/pwa";
 import { useStore } from "../lib/store";
-import { Button, cx, EASE, Loading } from "../ui/atoms";
+import { Button, cx, Loading } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
 import { SegmentedTrack } from "../ui/Segmented";
 import { setTheme, useTheme, type Theme } from "./theme";
@@ -132,7 +132,7 @@ export function Settings() {
               <SettingsList onPick={pick} />
             </div>
           ) : (
-            <div key={ASSISTANT_TABS.has(tab) ? `${tab}@${picked ?? ""}` : tab} className="mx-auto max-w-[760px] px-5 py-6 sm:px-8" style={phone ? undefined : { animation: `fade-up 320ms ${EASE} both` }}>
+            <div key={ASSISTANT_TABS.has(tab) ? `${tab}@${picked ?? ""}` : tab} className="mx-auto max-w-[760px] px-5 py-6 sm:px-8">
               {tab === "general" && <General onOpenRules={() => drill("rules")} />}
               {tab === "notifications" && <Suspense fallback={<Loading />}><NotificationSettings /></Suspense>}
               {tab === "models" && <Suspense fallback={<Loading />}><ModelsPage purpose={sub} onPurpose={(id) => pick("models", id)} /></Suspense>}
@@ -158,7 +158,7 @@ function useTabGroups() {
 function SettingsNav({ tab, onPick, contentId }: { tab: Tab; onPick: (k: Tab) => void; contentId: string }) {
   const groups = useTabGroups();
   return (
-    <aside className="relative z-10 flex w-46 shrink-0 flex-col bg-inset">
+    <aside className="relative z-10 flex w-46 shrink-0 flex-col border-r border-line bg-canvas">
       <nav aria-label={t("settings.categories")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {groups.map((group) => (
           <div key={group.label} role="group" aria-label={group.label} className="pt-3 first:pt-1">
@@ -180,7 +180,7 @@ function NavRow({ k, selected, contentId, onPick }: { k: Tab; selected: boolean;
       aria-current={selected ? "page" : undefined}
       aria-controls={contentId}
       className={cx(
-        "relative flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left text-[13px] transition-colors focus-visible:z-10",
+        "relative flex h-8 w-full items-center gap-2 rounded-control px-2.5 text-left text-meta transition-colors focus-visible:z-10",
         selected ? "sidebar-row-float font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
       )}
     >

@@ -236,8 +236,26 @@ describe("BrowserSection first enable and download", () => {
     expect(link.textContent).toBe("下载 ego lite");
     expect(link.target).toBe("_blank");
     expect(host.querySelectorAll("[data-step]")).toHaveLength(2);
+    const todoBadge = host.querySelector<HTMLElement>("[data-step] > span:first-child")!;
+    expect(todoBadge.className).toContain("bg-field");
+    expect(todoBadge.className).toContain("text-ink-2");
+    expect(todoBadge.className).not.toContain("bg-accent-tint");
+    expect(todoBadge.className).not.toContain("text-accent-ink");
     expect(button("安装 ego lite")).toBeUndefined();
     act(() => button("再检查一次")!.click());
     expect(pending[1]).toMatchObject({ method: "GET", path });
+  });
+
+  it("keeps completed steps green while todo steps stay neutral", async () => {
+    const mixed: MachineBrowser = { enabled: true, installed: true, set_up: true, ready: true, analytics: "on" };
+    render("mac", mixed);
+    await answer(pending[0]!, mixed);
+    const doneBadge = host.querySelector<HTMLElement>('[data-step="setup"] > span:first-child')!;
+    const todoBadge = host.querySelector<HTMLElement>('[data-step="analytics"] > span:first-child')!;
+    expect(doneBadge.className).toContain("bg-green-tint");
+    expect(doneBadge.className).toContain("text-green");
+    expect(todoBadge.className).toContain("bg-field");
+    expect(todoBadge.className).toContain("text-ink-2");
+    expect(todoBadge.className).not.toContain("text-accent-ink");
   });
 });

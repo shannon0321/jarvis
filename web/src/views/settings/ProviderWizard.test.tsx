@@ -2875,5 +2875,21 @@ describe("tiers", () => {
       await flush();
       expect(text()).not.toContain(t("settings-providerwizard.tiers_title"));
     });
+
+    it("draws step circles in neutral high-contrast ink and inset, never brand orange", async () => {
+      await draw({ name: "gw", source: "persona", base_url: "https://gw.example.com", has_key: true, model: OPUS, models: [{ id: OPUS }] } as ProviderView);
+      toStep(t("settings-providerwizard.step_models"));
+      await flush();
+      const badges = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] ol li button > span:first-child')];
+      expect(badges).toHaveLength(2);
+      expect(badges[0]!.className).toContain("bg-inset");
+      expect(badges[0]!.className).toContain("text-ink");
+      expect(badges[0]!.className).toContain("shadow-hairline");
+      expect(badges[0]!.className).not.toContain("bg-accent-tint");
+      expect(badges[0]!.className).not.toContain("text-accent");
+      expect(badges[1]!.className).toContain("bg-ink");
+      expect(badges[1]!.className).toContain("text-page");
+      expect(badges[1]!.className).not.toContain("bg-accent");
+    });
   });
 });

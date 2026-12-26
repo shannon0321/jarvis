@@ -275,7 +275,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
                 onClick={() => go(s)}
                 className="touch-hit flex min-w-0 items-center gap-1.5 rounded-control text-[12px] disabled:opacity-50"
               >
-                <span className={cx("flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums", s === step ? "bg-accent text-white" : i < at ? "bg-accent-tint text-accent" : "bg-inset text-ink-3 shadow-hairline")}>
+                <span className={cx("flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums", s === step ? "bg-ink text-page" : i < at ? "bg-inset text-ink shadow-hairline" : "bg-inset text-ink-3 shadow-hairline")}>
                   {i < at || (done && s === step) ? <Icon name="check" size={10} /> : i + 1}
                 </span>
                 <span className={cx("truncate whitespace-nowrap", s === step ? "font-medium text-ink" : "text-ink-3")}>{stepTitle(s)}</span>

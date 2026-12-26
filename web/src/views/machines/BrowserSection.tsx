@@ -235,7 +235,7 @@ function Steps({ steps }: { steps: BrowserStep[] }) {
           <li key={step.id} data-step={step.id} className="flex items-start gap-2 text-[12px] leading-relaxed">
             <span
               aria-label={step.done ? t("machines-browsersection.step_done") : t("machines-browsersection.step_todo")}
-              className={cx("mt-[2px] flex size-4 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold tabular-nums", step.done ? "bg-green-tint text-green" : "bg-accent-tint text-accent-ink")}
+              className={cx("mt-[2px] flex size-4 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold tabular-nums", step.done ? "bg-green-tint text-green" : "bg-field text-ink-2")}
             >
               {step.done ? <Icon name="check" size={9} /> : n}
             </span>

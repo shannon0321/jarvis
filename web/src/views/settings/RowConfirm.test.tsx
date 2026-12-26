@@ -5,7 +5,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { RowConfirm } from "./SettingsParts";
+import { RowConfirm, RowFailed, SettingsHint, settingsInputClass } from "./SettingsParts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -84,5 +84,20 @@ describe("RowConfirm focus", () => {
     click(button("Revoke"));
     click(button("Elsewhere"));
     expect(document.activeElement).toBe(button("Elsewhere"));
+  });
+
+  it("uses design-scale text tokens on shared settings parts", () => {
+    act(() => root.render(<>
+      <SettingsHint>hint</SettingsHint>
+      <RowFailed text="failed" retry="Retry" onRetry={() => {}} />
+    </>));
+    const hint = host.querySelector("p")!;
+    expect(hint.className).toContain("text-label");
+    expect(hint.className).not.toContain("text-[11.5px]");
+    const failed = host.querySelectorAll("p")[1]!;
+    expect(failed.className).toContain("text-meta");
+    expect(failed.className).not.toContain("text-[12.5px]");
+    expect(settingsInputClass).toContain("text-meta");
+    expect(settingsInputClass).not.toContain("text-[12.5px]");
   });
 });

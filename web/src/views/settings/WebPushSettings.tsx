@@ -61,8 +61,8 @@ export function WebPushSettings() {
   return (
     <Group title={t("settings-notifications.webpush_title")} anchor="web-push" footer={t("settings-notifications.webpush_footer")}>
       <Row icon="send" label={t("settings-notifications.webpush")} hint={webPushHint(support, s, permission)} wrapHint>
-        {on && s.status?.failed_at && <Pill tone="orange">{t("settings-notifications.webpush_failed_pill")}</Pill>}
-        {usable && !on && permission === "denied" && <Pill tone="orange">{t("settings-notifications.denied_pill")}</Pill>}
+        {on && s.status?.failed_at && <Pill tone="red">{t("settings-notifications.webpush_failed_pill")}</Pill>}
+        {usable && !on && permission === "denied" && <Pill tone="attention">{t("settings-notifications.denied_pill")}</Pill>}
         <Switch
           on={on}
           onChange={(next) => void toggle(next)}

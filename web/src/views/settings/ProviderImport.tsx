@@ -173,7 +173,7 @@ export function ProviderImport({ open, onClose, onImported, machine: start, alia
           )}
           {list && !error && list.length === 0 && <p className="py-6 text-center text-[12.5px] text-ink-3">{t("settings-providerimport.empty")}</p>}
           {list && list.length > 0 && (
-            <ul aria-label={t("settings-providerimport.list_label")} className="overflow-hidden rounded-card bg-surface shadow-btn">
+            <ul aria-label={t("settings-providerimport.list_label")} className="overflow-hidden rounded-card bg-surface shadow-card">
               {list.map((p) => (
                 <ImportItem key={p.name} p={p} on={picked.has(p.name)} split={split.has(p.name)}
                   onToggle={() => flip(setPicked, p.name)} onSplit={(on) => flip(setSplit, p.name, on)} />
@@ -181,7 +181,7 @@ export function ProviderImport({ open, onClose, onImported, machine: start, alia
             </ul>
           )}
           {list && sources.length > 0 && (
-            <div className="overflow-hidden rounded-card bg-surface shadow-btn">
+            <div className="overflow-hidden rounded-card bg-surface shadow-card">
               <button type="button" role="checkbox" aria-checked={hide} onClick={() => setHide((h) => !h)} data-import-hide
                 aria-labelledby={`${hideId}-label`} aria-describedby={`${hideId}-hint`}
                 className="touch-hit flex w-full items-start gap-3 px-3 py-2.5 text-left focus-ring-inset transition-colors hover:bg-hover">

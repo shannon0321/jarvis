@@ -35,7 +35,7 @@ export function NotificationSettings() {
     <>
       <Group title={t("settings-notifications.system_title")} anchor="system" footer={t(system.permission === "denied" ? "settings-notifications.system_denied" : "settings-notifications.system_footer")}>
         <Row icon="bell" anchor="notify-system" label={t("settings-notifications.system")} hint={permissionHint(system.permission, system.on)}>
-          {system.permission === "denied" && <Pill tone="orange">{t("settings-notifications.denied_pill")}</Pill>}
+          {system.permission === "denied" && <Pill tone="attention">{t("settings-notifications.denied_pill")}</Pill>}
           <Switch
             on={systemActive}
             onChange={(on) => void toggleSystem(on)}
@@ -47,7 +47,7 @@ export function NotificationSettings() {
 
       <WebPushSettings />
 
-      <p className="px-1 text-[11.5px] leading-relaxed text-ink-3">{t("settings-notifications.device_note")}</p>
+      <p className="px-1 text-label leading-relaxed text-ink-3">{t("settings-notifications.device_note")}</p>
     </>
   );
 }
