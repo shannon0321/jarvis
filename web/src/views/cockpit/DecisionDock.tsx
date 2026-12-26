@@ -324,7 +324,7 @@ function HandOver({ task, action, many, draft }: { task: Todo; action: OwnerActi
         {review && <Chevron from="down" open={Boolean(menu.anchor)} className="text-ink-3" />}
       </Button>
       {menu.anchor && review && <Menu anchor={menu.anchor} align="right" onClose={menu.close} items={[
-        { key: "main", label: t("cockpit.send_to_main"), icon: "main", onSelect: draft },
+        { key: "main", label: t("cockpit.draft_in_main"), icon: "main", onSelect: draft },
         { key: "review", label: t("cockpit.second_opinion"), icon: "review", onSelect: review },
       ]} />}
     </>

@@ -40,7 +40,7 @@
   "recover_hand": "交给主对话",
   "hand_to_main": "转主对话",
   "hand_to_main_words": "帮我处理这个问题：「{question}」",
-  "send_to_main": "交给主对话",
+  "draft_in_main": "写给主对话…",
   "second_opinion": "换个模型复核",
   "second_opinion_words": "换一个模型复核这份交付，再来问我。",
   "tomorrow_at": "明天 {time}",

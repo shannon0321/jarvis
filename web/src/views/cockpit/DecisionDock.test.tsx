@@ -1303,7 +1303,7 @@ describe("a second opinion on the work, from the same control", () => {
     expect([toMain().textContent, toMain().getAttribute("aria-haspopup"), toMain().getAttribute("aria-expanded")]).toEqual([t("cockpit.hand_to_main"), "menu", "false"]);
     await click(toMain());
     expect([entries().map((row) => row.textContent), toMain().getAttribute("aria-expanded"), sent(), storedDraft(box)])
-      .toEqual([[t("cockpit.send_to_main"), t("cockpit.second_opinion")], "true", [], ""]);
+      .toEqual([[t("cockpit.draft_in_main"), t("cockpit.second_opinion")], "true", [], ""]);
     await click(entries()[0]);
     expect([entries(), mode(), storedDraft(box), sent()]).toEqual([[], "folded", t("cockpit.hand_to_main_words", { question: "Pick a day for one" }), []]);
   });

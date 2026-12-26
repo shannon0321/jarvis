@@ -40,7 +40,7 @@
   "recover_hand": "Hand to Main chat",
   "hand_to_main": "Hand to Main",
   "hand_to_main_words": "Please take this question over: “{question}”",
-  "send_to_main": "Send to Main",
+  "draft_in_main": "Draft in Main…",
   "second_opinion": "Second opinion",
   "second_opinion_words": "Have a different model check this work, then ask me again.",
   "tomorrow_at": "Tomorrow {time}",
