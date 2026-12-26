@@ -111,7 +111,13 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&p); err != nil {
-		return nil, &rpcError{Code: -32602, Message: err.Error()}
+		message := err.Error()
+		if strings.HasPrefix(message, "json: unknown field ") {
+			// Most often the named tool's own parameters sent beside name. Decoding goes on past them, so name is set.
+			name := cmp.Or(strings.TrimSpace(p.Name), "<tool>")
+			message += `; the named tool's parameters go inside arguments: {"name":` + strconv.Quote(name) + `,"arguments":{...}}`
+		}
+		return nil, &rpcError{Code: -32602, Message: message}
 	}
 	p.Name = compat.MCPCallToolName(strings.TrimSpace(p.Name))
 	load := len(p.Load) > 0 // structured output sends an unused load as []

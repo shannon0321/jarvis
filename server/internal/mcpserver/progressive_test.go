@@ -220,6 +220,26 @@ func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T
 	}
 }
 
+// A flat call puts the named tool's parameters beside name. Its refusal shows the shape that carries them, with the
+// name the caller gave wherever it stood; another decoding error gets no such advice.
+func TestPersonaCallShowsAFlatCallTheShapeToSend(t *testing.T) {
+	const shape = `; the named tool's parameters go inside arguments: {"name":`
+	var c progressiveCatalog
+	for args, want := range map[string]string{
+		`{"name":"agent_send","session_id":"example","text":"Go on"}`: `"session_id"` + shape + `"agent_send","arguments":{...}}`,
+		`{"limit":8,"name":"todo_list"}`:                              `"limit"` + shape + `"todo_list","arguments":{...}}`,
+		`{"session_id":"example","text":"Go on"}`:                     `"session_id"` + shape + `"<tool>","arguments":{...}}`,
+	} {
+		_, err := c.handle(t.Context(), "test", progressiveRequestOf(args))
+		if err == nil || err.Code != -32602 || err.Message != "json: unknown field "+want {
+			t.Errorf("%s: %+v", args, err)
+		}
+	}
+	if _, err := c.handle(t.Context(), "test", progressiveRequestOf(`{"name":5}`)); err == nil || strings.Contains(err.Message, "arguments") {
+		t.Errorf("a wrong type was answered as a flat call: %+v", err)
+	}
+}
+
 func TestAgyPersonaCallUsesVerifiedRoleAndForwardsTheInnerTool(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "0")
 	t.Setenv("PERSONA_SESSION_ID", "agy-example")
