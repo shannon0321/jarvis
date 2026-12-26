@@ -227,8 +227,14 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		// Resumed without a first message, then the text sent with compact_if_full: the node compacts it with its own
 		// /compact first and sends once that is done (#11137).
 		delete(startParams, "prompt")
-	} else if id, ok := params["client_msg_id"]; ok {
-		startParams["client_msg_id"] = id
+	} else {
+		// The first message keeps its input id: without one the resume reads as the session's opening input again, and
+		// its causality would keep that turn's trust (causalSend).
+		for _, key := range []string{"client_msg_id", "once_id"} {
+			if id, ok := params[key]; ok {
+				startParams[key] = id
+			}
+		}
 	}
 	err = s.sessionDriver(am.ID).Resume(sctx, startParams, &res)
 	if err != nil {

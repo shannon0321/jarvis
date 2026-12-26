@@ -104,9 +104,12 @@ func (n *Node) promptChanged(id, pane, rev string, d *screen.Dialog) error {
 
 // sendOpts are the optional fields of session.send.
 type sendOpts struct {
-	ReceiptOnly    bool `json:"receipt_only"`
-	modelPick      *agentSendModelPick
-	ClientMsgID    string `json:"client_msg_id"`
+	ReceiptOnly bool `json:"receipt_only"`
+	modelPick   *agentSendModelPick
+	ClientMsgID string `json:"client_msg_id"`
+	// OnceID keeps a send its sender may repeat once, as ClientMsgID does, for words that are not the owner's: a
+	// client_msg_id would make the line read as theirs (bound_todo's Inbox sends).
+	OnceID         string `json:"once_id"`
 	TaskID         string `json:"task_id"`
 	WorkspaceID    string `json:"workspace_id"`
 	WorkspaceLabel string `json:"workspace_label"`

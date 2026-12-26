@@ -115,6 +115,25 @@ func TestRuntimeDrivenToldWhenTheRunningRuntimeListsItLater(t *testing.T) {
 	waitFor(t, "pi-web told", func() bool { return slices.Equal(web.drivenSessions(), []string{id}) })
 }
 
+// A runtime's session.send that its sender may repeat under one once_id goes once too, without a client_msg_id
+// (bound_todo's Inbox sends).
+func TestRuntimeSessionSendHonoursOnceID(t *testing.T) {
+	n, _ := runtimeNode(t)
+	const id = "01a1b2c3-0000-7000-8000-000000000004"
+	web := dialRuntime(t, n, map[string]any{"runtime": "pi-web", "agent": "pi", "caps": map[string]any{"send": true}})
+	web.answer = func(string, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil }
+	_ = web.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": id, "status": "idle"}}})
+	waitFor(t, "listed", func() bool { return n.runtimes.ownerOf(id) != nil })
+	for _, once := range []string{"inbox-run-1", "inbox-run-1", "inbox-run-2"} {
+		if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": id, "text": "new review comment", "once_id": once}); err != nil {
+			t.Fatalf("send %s: %v", once, err)
+		}
+	}
+	if got := web.got("session.send"); len(got) != 2 {
+		t.Fatalf("the runtime got %d sends, want 2: %s", len(got), got)
+	}
+}
+
 // A runtime's send that only queued behind the running turn, and an interrupt it saw through to the end, say so
 // through the node: the manager tells "queued" and "stopped" apart from plain success (#8097).
 func TestRuntimeSendQueuedAndInterruptSettledPassThrough(t *testing.T) {

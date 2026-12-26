@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -262,6 +263,14 @@ func TestBoundTodoResumesAStoppedAgent(t *testing.T) {
 		Status: proto.StatusOffline, State: proto.StateOffline, ReadOnlyReason: "stopped", UpdatedAt: time.Now(),
 		Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle}})
 	resumingNode(f)
+	// The agent's opening turn was the owner's and is over. Its start named no input, so the session id names it: the
+	// resume must not read as a retry of it, which would keep the owner's trust for the Inbox's words.
+	if err := st.UpdateCausalState(context.Background(), "box", "sec00001", time.Now(), func(db.CausalState) db.CausalState {
+		return db.CausalState{CausalLineage: db.CausalLineage{RootID: "own:sec00001", Trust: string(hookwire.TrustOwner)},
+			SourceEvent: "sec00001"}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	putItems(t, s, it)
 	boundPass(s)
 	starts := nodeCalls(f, DeviceSessionStart)

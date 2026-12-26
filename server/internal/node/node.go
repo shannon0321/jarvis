@@ -1858,13 +1858,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if opts.OwnerInput && ownerInputExact(params) {
 			ctx, owner = withOwnerDelivery(ctx) // ccplugin.go: which way the owner's message went in
 		}
-		// A sender whose message is not the owner's keeps it once under once_id, as an assistant.send does: a
-		// client_msg_id would make the line read as the owner's.
-		var once struct {
-			OnceID string `json:"once_id"`
-		}
-		_ = json.Unmarshal(params, &once)
-		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, once.OnceID), previous, func() error {
+		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), previous, func() error {
 			if retry != nil {
 				return n.sendUnseen(ctx, p.SessionID, p.Text, p.Images, opts, *retry)
 			}

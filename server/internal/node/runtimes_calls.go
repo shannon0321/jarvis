@@ -326,7 +326,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		}
 		var said json.RawMessage // what the runtime answered: it may say the message only queued behind the turn
 		destinationID := p.SessionID
-		err := n.sends.onceReplacing(opts.ClientMsgID, previous, func() error {
+		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), previous, func() error {
 			row, _ := h.row(p.SessionID)
 			switchable := runtimeSwitchSession(h, row)
 			if switchable || retry != nil {
