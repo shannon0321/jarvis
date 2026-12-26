@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -23,7 +24,8 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 			continue
 		}
 		in := prompts.SettingsDescribe{Key: e.Key, Title: e.Setting.Title, About: e.About, Actions: strings.Join(e.Actions, ", "),
-			Value: e.Value, Risk: riskOf(e.Meta.Risk), Applies: e.Meta.Applies, Preflight: e.Meta.Preflight, Revert: e.Meta.Raw != nil}
+			Value: e.Value, Risk: riskOf(e.Meta.Risk), Applies: e.Meta.Applies, Preflight: e.Meta.Preflight, Revert: e.Meta.Raw != nil,
+			DryRun: cmp.Or(e.DryRun, assistantwire.DryRunSupported)}
 		if e.Title != nil {
 			in.Title = e.Title(i18n.En)
 		}
@@ -44,7 +46,8 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 	for _, st := range hub {
 		if st.Key == key {
 			in := prompts.SettingsDescribe{Key: st.Key, Title: st.Title, About: st.About, Actions: strings.Join(st.Actions, ", "),
-				Value: st.Value, Risk: st.Risk, Applies: st.Applies, Schema: string(st.Schema), Current: st.Current, Relayed: true}
+				Value: st.Value, Risk: st.Risk, Applies: st.Applies, Schema: string(st.Schema), Current: st.Current, Relayed: true,
+				DryRun: cmp.Or(st.DryRun, assistantwire.DryRunUnsupported)}
 			if st.Risk == "" { // an owner that does not say: hub and extension settings apply at once unless they take a secret
 				in.Risk, in.Applies = RiskNormal, cmp.Or(st.Applies, "at once, by the hub or the extension that owns it; a secret it takes is typed on the owner's card")
 			}

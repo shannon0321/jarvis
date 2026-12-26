@@ -1,0 +1,6 @@
+lego_bundle (Lego bundle): MCP sources, the tool policy and hooks changed together, with at most one card.
+Actions: describe, set (value: any of the three parts; dry_run: true checks them all and saves nothing), revert (value: a revert_token of this key). Only the main conversation saves it.
+Value: {"mcp_sources"?, "tool_policy"?, "hooks"?, "invocation"?}. Each part is what that key's own set takes (describe it): mcp_sources a source definition or a document, which replaces every source; tool_policy the whole policy; hooks one rule or {"version":1,"hooks":[…]}. invocation tries the hooks, as theirs does.
+Checked together: every source:<id> the policy or a hook names must be a source in force or one in the bundle. A dry run answers with every fault at once (valid: false, issues by path), else with each part's effects, warnings, and requires_approval.
+Applies: a bundle that only narrows is saved at once with one revert_token. One that widens anything waits on one owner card for all of it, and is made whole when allowed, or not at all.
+Example: {"mcp_sources":{"id":"tracker","transport":"streamable-http","url":"https://mcp.example.com/mcp","read_only_tools":["search"]},"tool_policy":{"version":1,"roles":{"reviewer":{"extends":"worker","allow":["source:tracker"],"deny":["tag:write"]}}}}

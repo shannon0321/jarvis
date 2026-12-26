@@ -50,8 +50,9 @@ func (c LauncherControl) mainLauncher(ctx context.Context, name string) bool {
 
 func LauncherSetting() assistantwire.Setting {
 	return assistantwire.Setting{Key: "launchers", Title: "Managed launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
-		About: "Managed gateways and model counts, hidden shell launchers and shell alias imports. Add, remove, import, base_url, key, header and env changes require a native owner card.",
-		Value: "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
+		DryRun: assistantwire.DryRunCardPreview,
+		About:  "Managed gateways and model counts, hidden shell launchers and shell alias imports. Add, remove, import, base_url, key, header and env changes require a native owner card.",
+		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
 }
 
 // Only public fields travel in the settings tool. In particular neither

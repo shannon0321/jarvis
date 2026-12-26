@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
+	"github.com/shannon0321/jarvis/server/internal/db"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -54,6 +55,15 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	prompt, told := s.rulesFirst(sctx, m.ID, prompt, place)
 	params := map[string]any{"cwd": last.Cwd, "launcher": last.Launcher, "model": "", "effort": "", "tab_name": t.Title,
 		"prompt": prompt}
+	role, err := s.roles.Of(sctx, s.canonical(last.MachineID), last.SessionID)
+	if err != nil {
+		return proto.Session{}, err
+	}
+	if role != "" { // the new Agent goes on under the same derived role, bound before it can call anything
+		id := cmpOr(managedStartSessionID(last.Agent), newStartSessionID())
+		params["session_id"] = id
+		s.roles.Reserve(s.canonical(m.ID), id, role)
+	}
 	if last.PermissionMode != "" {
 		params["permission_mode"] = last.PermissionMode
 	}
@@ -74,11 +84,12 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	c := res.Session
 	c.MachineID = cmp.Or(c.MachineID, m.ID)
 	told(c.SessionID)
+	s.roles.Reserve(s.canonical(m.ID), c.SessionID, role)
 	link := s.linkTodoAgent
 	if t.DoneAt != nil {
 		link = s.linkTodoAgentOfDoneTask
 	}
-	if err := link(sctx, t.ID, m.ID, c.SessionID, t.Title, cmp.Or(c.Cwd, last.Cwd), cmp.Or(c.Agent, last.Agent)); err != nil {
+	if err := link(db.WithAssignedRole(sctx, role), t.ID, m.ID, c.SessionID, t.Title, cmp.Or(c.Cwd, last.Cwd), cmp.Or(c.Agent, last.Agent)); err != nil {
 		s.logf("task %s: new agent %s/%s not linked: %v", t.ID, m.ID, short(c.SessionID), err)
 	}
 	// The task's ledger goes on with the new agent: an open task without a supervisor gets one, as any Agent Persona

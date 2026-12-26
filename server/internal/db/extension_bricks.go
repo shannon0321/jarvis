@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -361,4 +363,121 @@ func applyBrick(ctx context.Context, tx *Tx, kind string, c BrickChange) error {
 		return err
 	})
 	return err
+}
+
+// BundleChange is one definition of a bundle: a write of several kinds that happens whole or not at all. Body becomes
+// the active definition, an empty source body deactivating it, and Remove deletes the brick. Revision is the active one
+// the change was made against. Staged waits on the card as a candidate first. A source's catalog and sealed values go
+// with it.
+type BundleChange struct {
+	Kind, ID, Body                    string
+	Revision                          int64
+	Remove, Staged                    bool
+	Catalog, SealedEnv, SealedHeaders string
+}
+
+// BundleDigest pins what a bundle makes of every definition it touches.
+func BundleDigest(changes []BundleChange) string {
+	lines := make([]string, len(changes))
+	for i, c := range changes {
+		made := BrickDigest(c.Body)
+		if c.Remove {
+			made = "removed"
+		}
+		lines[i] = c.Kind + " " + c.ID + " " + made
+	}
+	slices.Sort(lines)
+	return BrickDigest(strings.Join(lines, "\n"))
+}
+
+// StageExtensionBundle keeps each staged change as the candidate of card card, in place of an earlier one; the
+// definitions in force stay.
+func (d *DB) StageExtensionBundle(ctx context.Context, changes []BundleChange, card string) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		for _, c := range changes {
+			if !c.Staged {
+				continue
+			}
+			if _, err := writeBrickIn(ctx, tx, c.Kind, c.ID, c.Body, c.Revision, func(tx *Tx, _ ExtensionBrick) error {
+				_, err := tx.Exec(ctx, `UPDATE extension_bricks SET pending_body = $3, pending_digest = $4, pending_card_id = $5,
+					updated_at = persona_now() WHERE kind = $1 AND id = $2`, c.Kind, c.ID, c.Body, BrickDigest(c.Body), card)
+				return err
+			}); err != nil {
+				return fmt.Errorf("%s: %w", c.ID, err)
+			}
+		}
+		return nil
+	})
+}
+
+// PromoteExtensionBundle makes every change, or none. With a card, digest must be that of exactly these changes, and
+// the card's candidates exactly the staged ones: anything changed meanwhile fails the whole with ErrBrickChanged.
+// Without one the changes need no approval.
+func (d *DB) PromoteExtensionBundle(ctx context.Context, changes []BundleChange, card, digest string) error {
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if card != "" {
+			staged, waiting := 0, 0
+			for _, c := range changes {
+				if c.Staged {
+					staged++
+				}
+			}
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM extension_bricks WHERE pending_card_id = $1`, card).Scan(&waiting); err != nil {
+				return err
+			}
+			if BundleDigest(changes) != digest || waiting != staged {
+				return ErrBrickChanged
+			}
+		}
+		for _, c := range changes {
+			if err := promoteBundled(ctx, tx, c, card); err != nil {
+				return fmt.Errorf("%s: %w", c.ID, err)
+			}
+		}
+		return nil
+	})
+}
+
+func promoteBundled(ctx context.Context, tx *Tx, c BundleChange, card string) error {
+	if c.Remove {
+		return applyBrick(ctx, tx, c.Kind, BrickChange{ID: c.ID, Revision: c.Revision, Remove: true})
+	}
+	digest := BrickDigest(c.Body)
+	_, err := writeBrickIn(ctx, tx, c.Kind, c.ID, c.Body, c.Revision, func(tx *Tx, cur ExtensionBrick) error {
+		if c.Staged && card != "" && (cur.PendingCardID != card || cur.PendingDigest != digest || cur.PendingBody != c.Body) {
+			return ErrBrickChanged
+		}
+		// A source no card showed changes only what the owner already let in force (SaveExtensionSources).
+		if !c.Staged && c.Kind == BrickSource && c.Body != "" && !cur.Approved() {
+			return ErrBrickChanged
+		}
+		if _, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $3, digest = $4, approved_digest = $4,
+			revision = revision + 1, pending_body = '', pending_digest = '', pending_card_id = '', `+freshBreaker+`,
+			updated_at = persona_now() WHERE kind = $1 AND id = $2`, c.Kind, c.ID, c.Body, digest); err != nil {
+			return err
+		}
+		if c.Kind != BrickSource {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `UPDATE extension_bricks SET tool_catalog = $3, sealed_env = $4, sealed_headers = $5
+			WHERE kind = $1 AND id = $2`, c.Kind, c.ID, c.Catalog, c.SealedEnv, c.SealedHeaders)
+		return err
+	})
+	return err
+}
+
+// DiscardExtensionBundle drops every candidate of card card, of every kind, and with it each brick that never had an
+// active definition: nothing of the bundle stays.
+func (d *DB) DiscardExtensionBundle(ctx context.Context, card string) error {
+	if card == "" {
+		return errors.New("a bundle's card ID is required")
+	}
+	return d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM extension_bricks WHERE revision = 0 AND pending_card_id = $1`, card); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE extension_bricks SET pending_body = '', pending_digest = '', pending_card_id = '',
+			updated_at = persona_now() WHERE pending_card_id = $1`, card)
+		return err
+	})
 }

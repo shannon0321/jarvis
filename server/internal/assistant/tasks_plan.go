@@ -21,6 +21,7 @@ import (
 	probes "github.com/shannon0321/jarvis/server/internal/assistant/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -227,6 +228,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		s.resolveTaskRepo(ctx, t) // the kind planStartsAtOnce looks up
 		problems = appendTaskError(problems, i, s.effectGate().Admit(ctx, effectgate.Task{Machine: t.Machine, Cwd: t.Cwd, Phase: t.Phase, Effects: t.Effects,
 			Gated: t.RequestGate != "", After: t.After, Accepted: t.Phase == effectgate.PhaseEffect && len(s.unaccepted(ctx, t.After, true)) == 0}))
+		problems = appendTaskError(problems, i, s.planRole(ctx, machine, sessionID, t))
 	}
 	if err := planwire.Rejected(problems); err != nil {
 		return proto.ToolResult{}, err
@@ -383,10 +385,48 @@ func (s *Service) workerPlacementProblems(ctx context.Context, i int, t PlanTask
 	return problems
 }
 
-// checkRole accepts the default worker role and the explicit spelling used by older callers.
+// checkRole accepts the default worker role, the explicit spelling used by older callers, and a derived role, which is
+// kept beside the worker it varies.
 func (t *PlanTask) checkRole() (err error) {
-	t.Role, err = tasks.WorkerRole(t.Role)
+	var derived string
+	t.Role, derived, err = tasks.WorkerRole(t.Role)
+	if derived != "" {
+		t.AssignedRole = derived
+	}
 	return err
+}
+
+// planRole refuses a task whose Agents would be born with a derived role the planner may not hand them
+// (spawnRole), on any computer they are to run on. A planner of a derived role asks for no Supervisor Agent: one
+// would hold what the planner does not.
+func (s *Service) planRole(ctx context.Context, machine, sessionID string, t *PlanTask) error {
+	on := []string{t.Machine}
+	for _, w := range t.Workers {
+		if w.Machine != "" && !slices.Contains(on, w.Machine) {
+			on = append(on, w.Machine)
+		}
+	}
+	for _, target := range on {
+		if _, err := s.spawnRole(ctx, machine, sessionID, target, t.AssignedRole); err != nil {
+			return roleRefusal(err)
+		}
+	}
+	if !t.AutoSupervisor || s.fromMainConversation(ctx, ToolCall{MachineID: s.canonical(machine), SessionID: sessionID}) {
+		return nil
+	}
+	mine, err := s.roles.Of(ctx, s.canonical(machine), sessionID)
+	if err != nil || mine == "" {
+		return err
+	}
+	return roleRefusal(sessioncap.EscalationError{Reason: "you hold a derived role: leave supervisor out, since a Supervisor Agent holds tools you do not"})
+}
+
+func roleRefusal(err error) error {
+	var escalation sessioncap.EscalationError
+	if errors.As(err, &escalation) {
+		return proto.RefuseWork(proto.WorkErrorRoleEscalation, err)
+	}
+	return proto.RefuseWork(proto.WorkErrorInvalidArguments, err)
 }
 
 // refused gives each problem of err (one, or a joined list) the refusal code, so each is still reported on a line of its own.

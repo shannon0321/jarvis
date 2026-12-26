@@ -930,7 +930,8 @@ func (s *Service) startPlanWorker(planID, conversation string, index int, t Plan
 	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer lcancel()
 	if err == nil {
-		if err = s.linkTodoAgentWithSource(lctx, d.TodoID, mid, sid, w.Title, d.Cwd, d.startedAgent, "", "manual", ""); err != nil {
+		s.roles.Reserve(s.canonical(mid), sid, d.AssignedRole)
+		if err = s.linkTodoAgentWithSource(db.WithAssignedRole(lctx, d.AssignedRole), d.TodoID, mid, sid, w.Title, d.Cwd, d.startedAgent, "", "manual", ""); err != nil {
 			go s.stopCancelledAgent(context.WithoutCancel(ctx), d.TodoID, mid, sid) // started, but the to-do closed meanwhile
 		} else {
 			if err := s.setAssignment(lctx, d.TodoID, mid, sid, memberAssignment(w, time.Now().UTC())); err != nil {

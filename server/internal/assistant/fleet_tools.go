@@ -59,7 +59,7 @@ func newToolRegistry(shared, assistantOnly []proto.Tool, bind func(toolreg.ToolM
 }
 
 func (s *Service) newMCPSources() *mcpsources.Domain {
-	return mcpsources.New(mcpsources.Dependencies{
+	return mcpsources.New(s.bundleSinks(mcpsources.Dependencies{
 		Store: storeOf[mcpsources.Store](s), Runner: mcpsources.SandboxRunner{},
 		NodeCall: s.nodeCall, Work: s.isWorkMachine,
 		Canonical: func(id string) string {
@@ -81,7 +81,101 @@ func (s *Service) newMCPSources() *mcpsources.Domain {
 		CardLive: func(id string) bool { _, ok := s.pendingIx(id); return ok }, Effects: s.mcpSourceEffects,
 		Changed: s.mcpChanges.notify, Language: s.lang, Home: identity.HomeDir(), Now: time.Now,
 		Random: func() string { return randomHex(12) },
-	})
+	}))
+}
+
+// bundleSinks lets a lego_bundle take the MCP sources' writes and card under its context's sink (bundleSourcePort).
+// The card also names the owner's derived roles, which mcp_sources' catalog of role names cannot.
+func (s *Service) bundleSinks(deps mcpsources.Dependencies) mcpsources.Dependencies {
+	store, prepare := deps.Store, deps.Prepare
+	deps.Store = func() mcpsources.Store {
+		if st := store(); st != nil {
+			return sinkSources{st}
+		}
+		return nil
+	}
+	deps.Prepare = func(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
+		policy, _, _ := s.ownerPolicy(ctx)
+		if proposed, ok := proposedPolicy(ctx); ok {
+			policy = proposed
+		}
+		ix.Summary = s.namedRoles(ctx, policy, ix.Summary)
+		if sink, ok := bricks.SourceSinkFrom(ctx); ok && sink.Card != nil {
+			return approvalops.Outcome{}, sink.Card(ctx, ix, op)
+		}
+		return prepare(ctx, ix, op)
+	}
+	return deps
+}
+
+// sinkSources is the MCP sources' store as a lego_bundle sees it: a change made under its sink goes to the sink.
+type sinkSources struct{ mcpsources.Store }
+
+func (st sinkSources) StageExtensionSources(ctx context.Context, changes []db.SourceChange, card string) error {
+	if sink, ok := bricks.SourceSinkFrom(ctx); ok && sink.Stage != nil {
+		return sink.Stage(ctx, changes)
+	}
+	return st.Store.StageExtensionSources(ctx, changes, card)
+}
+
+func (st sinkSources) SaveExtensionSources(ctx context.Context, changes []db.SourceChange, card string) error {
+	if sink, ok := bricks.SourceSinkFrom(ctx); ok && sink.Commit != nil {
+		return sink.Commit(ctx, changes, card)
+	}
+	return st.Store.SaveExtensionSources(ctx, changes, card)
+}
+
+// bundleSourcePort is mcp_sources as a lego_bundle drives it: its own persona_settings calls, whose writes and card go
+// to the context's sink (bundleSinks).
+type bundleSourcePort struct{ s *Service }
+
+func (p bundleSourcePort) change(ctx context.Context, call ToolCall, action string, value json.RawMessage, dryRun bool) (json.RawMessage, error) {
+	args, err := json.Marshal(map[string]any{"action": action, "key": mcpsources.Key, "value": value, "dry_run": dryRun})
+	if err != nil {
+		return nil, err
+	}
+	res := p.s.mcpSources.Tool(ctx, call, args)
+	var text string
+	if len(res.Content) > 0 {
+		text = res.Content[0].Text
+	}
+	if res.IsError {
+		return nil, errors.New(text)
+	}
+	return json.RawMessage(text), nil
+}
+
+func (p bundleSourcePort) DryRun(ctx context.Context, call ToolCall, action string, value json.RawMessage) (json.RawMessage, error) {
+	return p.change(ctx, call, action, value, true)
+}
+
+func (p bundleSourcePort) Run(ctx context.Context, call ToolCall, action string, value json.RawMessage) (json.RawMessage, error) {
+	return p.change(ctx, call, action, value, false)
+}
+
+func (p bundleSourcePort) Active(ctx context.Context) ([]string, error) {
+	st, ok := p.s.store().(mcpsources.Store)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, b := range rows {
+		if b.Approved() {
+			ids = append(ids, b.ID)
+		}
+	}
+	return ids, nil
+}
+
+// newLegoBundle is persona_settings' lego_bundle over the policy, the hooks and the MCP sources' port.
+func (s *Service) newLegoBundle() *bricks.Bundle {
+	return bricks.NewBundle(bricks.BundleDependencies{Store: storeOf[bricks.BundleStore](s), Policy: s.toolPolicy, Hooks: s.hookRules,
+		Sources: bundleSourcePort{s}, Main: s.fromMainConversation, Approve: s.waitPreparedCard, Language: s.lang, Now: time.Now,
+		Random: func() string { return randomHex(12) }, Logf: func(format string, args ...any) { s.logf(format, args...) }})
 }
 
 func (s *Service) resolveMCPSourceSecret(ctx context.Context, ref, id string) (string, error) {
@@ -196,6 +290,18 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	case assistant && !work:
 		role = sessioncap.Assistant
 	}
+	// A session born with one of the owner's derived roles acts under it; a guest's grant and Main never give way to one.
+	var born string
+	if !guest && !guestHint && !main {
+		if born, err = s.roles.Of(ctx, s.canonical(machine), session); err != nil {
+			return toolreg.ModelSession{}, err
+		}
+	}
+	policy, _, unread := s.ownerPolicy(ctx)
+	derived := policy.Derived(born)
+	if derived != nil && derived.Extends == sessioncap.KindGuest && role == sessioncap.Worker {
+		role = sessioncap.Guest
+	}
 	var contributions func() []json.RawMessage
 	if source, ok := s.ext.(interface {
 		RoleProfiles(context.Context) []json.RawMessage
@@ -207,9 +313,17 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	if skipped := access.Skipped(); skipped != nil {
 		s.logf("roles: left out: %v", skipped)
 	}
-	policy, _, unread := s.ownerPolicy(ctx)
-	if policy != nil && role != "" {
-		access.Policy = access.Policy.Under(policy.For(s.conversationKind(ctx, machine, session, role)))
+	if role != "" {
+		switch kind := s.conversationKind(ctx, machine, session, role); {
+		case born == "":
+			if policy != nil {
+				access.Policy = access.Policy.Under(policy.For(kind))
+			}
+		case derived != nil && derived.Extends == kind:
+			access.Policy = access.Policy.Under(derived)
+		default: // the role is gone, or is no longer a variation of what this session is
+			access.Policy = access.Policy.Under(sessioncap.Gone())
+		}
 	}
 	err = errors.Join(err, unread)
 	return toolreg.ModelSession{
@@ -492,7 +606,8 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 }
 
 // asksOwnerItself reports a persona_settings write that would be asked for on its handler's own owner card too, which
-// says what changes: the tool policy, hooks, MCP sources, managed launchers and a model binding's bypassPermissions.
+// says what changes: the tool policy, hooks, MCP sources, a lego_bundle of those, managed launchers and a model
+// binding's bypassPermissions.
 // Those handlers take that card for every change they make while approvalops.OwnerRequired, so the fence leaves the
 // approval to it instead of asking twice. A write added to one of them must take its card on such a call too.
 func (s *Service) asksOwnerItself(args json.RawMessage) bool {
@@ -505,11 +620,13 @@ func (s *Service) asksOwnerItself(args json.RawMessage) bool {
 		return false
 	}
 	if a.Key == "" && a.Action == "revert" { // the token names the owner, as the settings dispatch reads it
-		return s.toolPolicy.Owns(a.Value) || s.hookRules.Owns(a.Value) || s.mcpSources.Owns(a.Value)
+		return s.toolPolicy.Owns(a.Value) || s.hookRules.Owns(a.Value) || s.mcpSources.Owns(a.Value) || s.legoBundle.Owns(a.Value)
 	}
 	switch a.Key {
 	case bricks.Key, bricks.HooksKey, mcpsources.Key:
 		return slices.Contains([]string{"set", "add", "remove", "revert", "import"}, a.Action)
+	case bricks.BundleKey:
+		return a.Action == "set" || a.Action == "revert"
 	case "launchers": // sync and restore have no card; an import without an alias only lists
 		var v struct{ Alias string }
 		return a.Action == "add" || a.Action == "set" || a.Action == "remove" ||

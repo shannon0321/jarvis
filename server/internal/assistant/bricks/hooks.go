@@ -163,7 +163,7 @@ func (h *Hooks) Key() string { return HooksKey }
 func (h *Hooks) Setting() assistantwire.Setting {
 	return assistantwire.Setting{Key: HooksKey, Title: "Lifecycle hooks", Actions: []string{"get", "set", "add", "remove", "revert", "import", "export"},
 		About: "rules run at lifecycle events: deny or ask about a tool call, run a command, post to a webhook",
-		Value: "one rule, or a hooks.json document (describe it first)"}
+		Value: "one rule, or a hooks.json document (describe it first)", DryRun: assistantwire.DryRunSupported}
 }
 
 // Owns says whether a revert_token is one of the hooks'.
@@ -204,25 +204,29 @@ func (h *Hooks) Tool(ctx context.Context, call assistantwire.ToolCall, raw json.
 		text, err = h.get(ctx, idOf(a))
 	case "set", "add":
 		var doc hookDocument
-		if doc, err = readDocument(a.Value); err == nil {
-			text, err = h.change(ctx, call, doc.changes(), a.Action == "add", a.DryRun, doc.Invocation)
+		if doc, err = readDocument(a.Value); err != nil {
+			var found faults
+			found.add("$", err)
+			err = found.err()
+			break
 		}
+		text, err = h.change(ctx, call, doc.changes(), a.Action == "add", a.DryRun, doc.Invocation, doc.at)
 	case "remove":
 		id := idOf(a)
 		if id == "" {
 			err = errors.New("remove takes the rule's id")
 			break
 		}
-		text, err = h.change(ctx, call, []hookChange{{id: id}}, false, a.DryRun, nil)
+		text, err = h.change(ctx, call, []hookChange{{id: id}}, false, a.DryRun, nil, hookDocument{single: true}.at)
 	case "revert":
 		var changes []hookChange
 		if changes, err = revertedHooks(a.Value); err == nil {
-			text, err = h.change(ctx, call, changes, false, a.DryRun, nil)
+			text, err = h.change(ctx, call, changes, false, a.DryRun, nil, hookDocument{}.at)
 		}
 	case "import":
 		var doc hookDocument
 		if doc, err = h.readFile(); err == nil {
-			text, err = h.change(ctx, call, doc.changes(), false, a.DryRun, nil)
+			text, err = h.change(ctx, call, doc.changes(), false, a.DryRun, nil, doc.at)
 		}
 	case "export":
 		text, err = h.export(ctx)
@@ -230,6 +234,9 @@ func (h *Hooks) Tool(ctx context.Context, call assistantwire.ToolCall, raw json.
 		err = errors.New("hooks takes list, describe, get, set, add, remove, revert, import and export")
 	}
 	if err != nil {
+		if res, ok := refused(HooksKey, a.DryRun, err); ok {
+			return res
+		}
 		return proto.TextResult(i18n.English(err), true)
 	}
 	return proto.TextResult(text, false)
@@ -255,6 +262,16 @@ type hookDocument struct {
 	Version    int               `json:"version"`
 	Hooks      []json.RawMessage `json:"hooks"`
 	Invocation *hookInvocation   `json:"invocation,omitempty"`
+	// single: one rule was sent, not a document of them.
+	single bool
+}
+
+// at is the place of the document's i-th rule.
+func (d hookDocument) at(i int) string {
+	if d.single {
+		return "$"
+	}
+	return fmt.Sprintf("$.hooks[%d]", i)
 }
 
 type hookInvocation struct {
@@ -271,7 +288,7 @@ func readDocument(value json.RawMessage) (hookDocument, error) {
 	}
 	if _, document := keys["hooks"]; !document {
 		if _, invocation := keys["invocation"]; !invocation {
-			return hookDocument{Version: 1, Hooks: []json.RawMessage{value}}, nil
+			return hookDocument{Version: 1, Hooks: []json.RawMessage{value}, single: true}, nil
 		}
 	}
 	var doc hookDocument
@@ -329,38 +346,46 @@ func switched(raw json.RawMessage) (json.RawMessage, error) {
 	return nil, fmt.Errorf("there is no built-in rule %q; Persona's are %s", want.ID, strings.Join(own, ", "))
 }
 
-// check reads every rule of a change strictly, each once.
-func (h *Hooks) check(changes []hookChange) error {
+// check reads every rule of a change strictly, each once. at names the place of the i-th.
+func (h *Hooks) check(changes []hookChange, at func(int) string) error {
 	seen := map[string]bool{}
+	var found faults
 	for i, c := range changes {
 		if c.raw != nil {
-			written, err := switched(c.raw)
+			rule, err := checkRule(c.raw)
 			if err != nil {
-				return err
-			}
-			rule, err := eval.CheckRule(written)
-			if err != nil {
-				return err
-			}
-			if err := noSecrets(rule); err != nil {
-				return err
+				found.add(at(i), err)
+				continue
 			}
 			if c := rule.Coalesce; c != nil && c.Cron != "" {
 				if h.deps.CheckCron == nil {
 					return errors.New("this manager does not validate Inbox cron schedules")
 				}
 				if err := h.deps.CheckCron(c.Cron); err != nil {
-					return fmt.Errorf("%s: coalesce.cron: %w", rule.ID, err)
+					found.add(at(i), fmt.Errorf("%s: coalesce.cron: %w", rule.ID, err))
+					continue
 				}
 			}
 			changes[i].id, changes[i].rule = rule.ID, &rule
 		}
 		if seen[changes[i].id] {
-			return fmt.Errorf("%s: a document holds each id once", changes[i].id)
+			found.add(at(i), fmt.Errorf("%s: a document holds each id once", changes[i].id))
 		}
 		seen[changes[i].id] = true
 	}
-	return nil
+	return found.err()
+}
+
+func checkRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
+	written, err := switched(raw)
+	if err != nil {
+		return hookwire.RuleConfig{}, err
+	}
+	rule, err := eval.CheckRule(written)
+	if err != nil {
+		return hookwire.RuleConfig{}, err
+	}
+	return rule, noSecrets(rule)
 }
 
 // noSecrets refuses a secret written into a rule: it would be kept and shown as written.
@@ -427,67 +452,96 @@ func body(rule *hookwire.RuleConfig) string {
 	return string(b)
 }
 
-// change applies changes, or with dryRun only says what applying them would do and, with an invocation, what would
-// match it. A change that only narrows is saved at once; what needs the owner waits together on one card. On a call
-// marked approvalops.OwnerRequired every change needs the owner.
-func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes []hookChange, adding, dryRun bool,
-	invocation *hookInvocation) (string, error) {
-	if len(changes) == 0 && invocation == nil {
-		return "", errors.New("there is no rule in that")
-	}
-	if err := h.check(changes); err != nil {
-		return "", err
+// hookPlan is a change of stored rules, weighed and not yet made: what only narrows and what needs the owner.
+type hookPlan struct {
+	st                   HookStore
+	bricks               map[string]db.ExtensionBrick
+	narrowing, expanding []pendingRule
+	report               hookReport
+}
+
+// plan checks changes and weighs each against the stored rule, writing nothing. at names the place of the i-th change
+// in what the caller sent.
+func (h *Hooks) plan(ctx context.Context, changes []hookChange, adding, dryRun bool, at func(int) string) (hookPlan, error) {
+	if err := h.check(changes, at); err != nil {
+		return hookPlan{}, err
 	}
 	st, bricks, err := h.stored(ctx)
 	if err != nil {
-		return "", err
+		return hookPlan{}, err
 	}
-	r := hookReport{Key: HooksKey, DryRun: dryRun}
-	var narrowing, expanding []pendingRule
-	for _, c := range changes {
-		b, found := bricks[c.id]
+	p := hookPlan{st: st, bricks: bricks, report: hookReport{Key: HooksKey, DryRun: dryRun}}
+	var found faults
+	for i, c := range changes {
+		b, stored := bricks[c.id]
 		prior := approved(b)
 		switch {
-		case adding && found && c.rule != nil:
-			return "", fmt.Errorf("%s is there already: set changes it", c.id)
-		case c.rule == nil && !found:
-			return "", fmt.Errorf("there is no stored rule %q", c.id)
+		case adding && stored && c.rule != nil:
+			found.add(at(i), fmt.Errorf("%s is there already: set changes it", c.id))
+			continue
+		case c.rule == nil && !stored:
+			found.add(at(i), fmt.Errorf("there is no stored rule %q", c.id))
+			continue
 		case c.rule != nil && prior != nil && body(c.rule) == body(prior):
 			// Saving what is in force again resumes a rule the breaker paused, and drops a change that waits.
 			switch {
 			case b.Paused && b.PausedBy == "breaker":
-				r.Resumed = append(r.Resumed, c.id)
+				p.report.Resumed = append(p.report.Resumed, c.id)
 			case b.PendingDigest != "" && !approvalops.OwnerRequired(ctx): // on a marked call the change stays waiting
-				r.Withdrawn = append(r.Withdrawn, c.id)
+				p.report.Withdrawn = append(p.report.Withdrawn, c.id)
 			default:
 				continue
 			}
-			narrowing = append(narrowing, pendingRule{hookChange: c, brick: b, same: true})
+			p.narrowing = append(p.narrowing, pendingRule{hookChange: c, brick: b, same: true})
 			continue
 		}
-		p := pendingRule{hookChange: c, brick: b, prior: prior, why: whyExpands(prior, c.rule)}
-		if len(p.why) == 0 {
-			narrowing = append(narrowing, p)
+		rule := pendingRule{hookChange: c, brick: b, prior: prior, why: whyExpands(prior, c.rule)}
+		if len(rule.why) == 0 {
+			p.narrowing = append(p.narrowing, rule)
 		} else {
-			expanding = append(expanding, p)
-			for _, why := range p.why {
-				r.Reasons = append(r.Reasons, hookReason{ID: c.id, Why: why})
+			p.expanding = append(p.expanding, rule)
+			for _, why := range rule.why {
+				p.report.Reasons = append(p.report.Reasons, hookReason{ID: c.id, Why: why})
 			}
 		}
 	}
+	return p, found.err()
+}
+
+// preview matches a synthetic invocation against the rules as they would be once p applied. Nothing runs.
+func (h *Hooks) preview(p *hookPlan, changes []hookChange, invocation hookInvocation) error {
+	if h.deps.Preview == nil {
+		return errors.New("this manager cannot try the rules")
+	}
+	matches := h.deps.Preview(hookwire.Invocation{Event: invocation.Event, Session: invocation.Session, Payload: invocation.Payload},
+		h.after(p.bricks, changes))
+	p.report.Matches = &matches
+	p.report.Note = "matched against the manager's rules; a computer's own hooks files are not read, and nothing ran"
+	return nil
+}
+
+// change applies changes, or with dryRun only says what applying them would do and, with an invocation, what would
+// match it. A change that only narrows is saved at once; what needs the owner waits together on one card. On a call
+// marked approvalops.OwnerRequired every change needs the owner.
+func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes []hookChange, adding, dryRun bool,
+	invocation *hookInvocation, at func(int) string) (string, error) {
+	if len(changes) == 0 && invocation == nil {
+		return "", errors.New("there is no rule in that")
+	}
+	p, err := h.plan(ctx, changes, adding, dryRun, at)
+	if err != nil {
+		return "", err
+	}
+	st, r, narrowing, expanding := p.st, p.report, p.narrowing, p.expanding
 	if dryRun {
 		widens := len(expanding) > 0
-		r.RequiresApproval = &widens
+		p.report.RequiresApproval = &widens
 		if invocation != nil {
-			if h.deps.Preview == nil {
-				return "", errors.New("this manager cannot try the rules")
+			if err := h.preview(&p, changes, *invocation); err != nil {
+				return "", err
 			}
-			matches := h.deps.Preview(hookwire.Invocation{Event: invocation.Event, Session: invocation.Session, Payload: invocation.Payload},
-				h.after(bricks, changes))
-			r.Matches = &matches
-			r.Note = "matched against the manager's rules; a computer's own hooks files are not read, and nothing ran"
 		}
-		return receiptHooks(r), nil
+		return receiptHooks(p.report), nil
 	}
 	if approvalops.OwnerRequired(ctx) { // nothing is saved or resumed before the card
 		expanding, narrowing, r.Resumed = append(expanding, narrowing...), nil, nil

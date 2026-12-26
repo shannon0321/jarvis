@@ -46,9 +46,11 @@ const (
 // ErrUnread is InForce's error when the store could not say what is in force.
 var ErrUnread = errors.New("tool_policy not read")
 
-// View is what one kind of conversation gets under a policy, as discovery lists it.
+// View is what one kind of conversation, or one of the owner's derived roles, gets under a policy, as discovery lists it.
 type View struct {
-	Role                 string
+	Role string
+	// Base and Title are a derived role's: the built-in kind it varies and its name for people.
+	Base, Title          string
 	Tools                []Tool
 	EagerBytes, AgyBytes int      // what the up-front declarations and persona_call weigh, as sent and as Antigravity takes them
 	Overflow             []string // up-front tools Antigravity would keep behind persona_call
@@ -126,7 +128,7 @@ func (d *Domain) Key() string { return Key }
 func (d *Domain) Setting() assistantwire.Setting {
 	return assistantwire.Setting{Key: Key, Title: "Tool policy", Actions: []string{"get", "set", "revert", "import", "export"},
 		About: "which tools each kind of conversation gets, declares up front and asks the owner before running",
-		Value: "the whole policy document (describe it first)"}
+		Value: "the whole policy document (describe it first)", DryRun: assistantwire.DryRunSupported}
 }
 
 // Owns says whether a revert_token is one of the policy's.
@@ -180,6 +182,9 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 		err = errors.New("tool_policy takes list, describe, get, set, revert, import and export")
 	}
 	if err != nil {
+		if res, ok := refused(Key, a.DryRun, err); ok {
+			return res
+		}
 		return proto.TextResult(i18n.English(err), true)
 	}
 	return proto.TextResult(text, false)
@@ -290,22 +295,45 @@ func (d *Domain) base(ctx context.Context, b db.ExtensionBrick) string {
 	return noPolicy
 }
 
-// change saves the document raw, or with dryRun only says what saving it would do.
-func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage, dryRun bool) (string, error) {
+// policyPlan is a change of the policy, weighed and not yet made.
+type policyPlan struct {
+	body, before string
+	brick        db.ExtensionBrick
+	// unchanged: the document is what is in force, and the stored row is that.
+	unchanged bool
+	effects   effects
+}
+
+// plan weighs the document raw against the one in force, writing nothing.
+func (d *Domain) plan(ctx context.Context, raw json.RawMessage) (Store, policyPlan, error) {
 	body, err := d.deps.Policy.Check(raw)
 	if err != nil {
-		return "", err
+		return nil, policyPlan{}, err
 	}
 	if len(body) > db.MaxBrickBody {
-		return "", db.ErrBrickTooLarge // a dry run says so too
+		return nil, policyPlan{}, db.ErrBrickTooLarge // a dry run says so too
 	}
 	st, brick, _, err := d.brick(ctx)
 	if err != nil {
+		return nil, policyPlan{}, err
+	}
+	p := policyPlan{body: body, before: d.base(ctx, brick), brick: brick}
+	if p.unchanged = body == p.before && (brick.Body == "" || brick.Approved()); p.unchanged {
+		return st, p, nil
+	}
+	p.effects, err = d.weigh(ctx, p.before, body)
+	return st, p, err
+}
+
+// change saves the document raw, or with dryRun only says what saving it would do.
+func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage, dryRun bool) (string, error) {
+	st, p, err := d.plan(ctx, raw)
+	if err != nil {
 		return "", err
 	}
-	before := d.base(ctx, brick)
+	body, before, brick, effects := p.body, p.before, p.brick, p.effects
 	// Setting what is in force changes nothing, unless the stored row is not that: then it is saved again.
-	if body == before && (brick.Body == "" || brick.Approved()) {
+	if p.unchanged {
 		if brick.PendingDigest == "" || dryRun || approvalops.OwnerRequired(ctx) {
 			return receipt(report{Unchanged: true, DryRun: dryRun}), nil
 		}
@@ -314,10 +342,6 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 			return "", err
 		}
 		return receipt(report{Unchanged: true, Withdrawn: brick.PendingDigest}), nil
-	}
-	effects, err := d.weigh(ctx, before, body)
-	if err != nil {
-		return "", err
 	}
 	if dryRun {
 		widens := len(effects.Reasons) > 0

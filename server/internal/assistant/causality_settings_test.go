@@ -171,6 +171,11 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 	const hooks = `{"action":"set","key":"hooks","value":{"version":1,"hooks":[`
 	policy := func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickPolicy) }
 	hookRows := func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickHook) }
+	allRows := func(t *testing.T, m *taintedMain) string {
+		return policy(t, m) + hookRows(t, m) + m.bricks(t, db.BrickSource)
+	}
+	const bundle = `{"action":"set","key":"lego_bundle","value":{`
+	const denyA2A = `"tool_policy":{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}`
 	for _, tc := range []struct {
 		name, args string
 		setup      func(t *testing.T, m *taintedMain)
@@ -196,6 +201,12 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 			args:  `{"action":"remove","key":"mcp_sources","id":"demo"}`,
 			state: func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickSource) },
 			setup: approvedSource},
+		{name: "lego bundle that only narrows", state: allRows, shows: []string{"may no longer use a2a_create", "Add no-push"},
+			args: bundle + denyA2A + `,"hooks":` + denyHookDemo + `}}`},
+		{name: "lego bundle that widens", state: allRows, shows: []string{"may now use todo_create"},
+			args: bundle + `"tool_policy":{"version":1,"roles":{"worker":{"allow":["todo_create"]}}}}}`},
+		{name: "lego bundle that removes an MCP source", state: allRows, shows: []string{"demo", "may no longer use a2a_create"},
+			args: bundle + `"mcp_sources":{"version":1,"sources":[]},` + denyA2A + `}}`, setup: approvedSource},
 		{name: "about me, which has no card of its own", shows: []string{"set assistant.notes\nPrefers short replies."},
 			args:  `{"action":"set","key":"assistant.notes","value":"Prefers short replies."}`,
 			state: func(t *testing.T, m *taintedMain) string { return m.s.notes(t.Context()) }},
@@ -411,15 +422,20 @@ func TestTaintedRevertAsksOnce(t *testing.T) {
 	token(`{"action":"set","key":"assistant.idle_close_hours","value":5}`)
 	hours := token(`{"action":"set","key":"assistant.idle_close_hours","value":6}`)
 	policy := token(`{"action":"set","key":"tool_policy","value":{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}}`)
+	bundle := token(`{"action":"set","key":"lego_bundle","value":{"hooks":` + denyHookDemo + `}}`)
 	taint(t, m.s, "server", "conv1")
 	for _, tc := range []struct{ token, shows string }{
 		{hours, "revert assistant.idle_close_hours\n5"},
 		{policy, "a2a_create"}, // the policy's own card
+		{bundle, "Remove no-push"},
 	} {
-		before := m.bricks(t, db.BrickPolicy) + m.s.settings(t.Context()).idleCloseAfter().String()
+		state := func() string {
+			return m.bricks(t, db.BrickPolicy) + m.bricks(t, db.BrickHook) + m.s.settings(t.Context()).idleCloseAfter().String()
+		}
+		before := state()
 		cards, res := answerCards(t, m.s, false, m.settings(`{"action":"revert","value":"`+tc.token+`"}`))
 		oneUntrustedCard(t, cards, tc.shows)
-		if after := m.bricks(t, db.BrickPolicy) + m.s.settings(t.Context()).idleCloseAfter().String(); after != before {
+		if after := state(); after != before {
 			t.Errorf("reverted without the owner: %s", resultText(res))
 		}
 		toldWhy(t, res, "persona_settings", "the owner declined it")
@@ -444,6 +460,15 @@ func TestTaintedSetOfWhatIsInForceKeepsTheWaitingChange(t *testing.T) {
 			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
 				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
 			inForce: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + watchHookDemo + `]}}`,
+			setup: func(t *testing.T, m *taintedMain) {
+				if _, err := m.store.CommitExtensionBrick(t.Context(), db.BrickHook, "watch", watchHookDemo, 0); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "lego bundle", kind: db.BrickHook, id: "watch",
+			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
+				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
+			inForce: `{"action":"set","key":"lego_bundle","value":{"hooks":` + watchHookDemo + `}}`,
 			setup: func(t *testing.T, m *taintedMain) {
 				if _, err := m.store.CommitExtensionBrick(t.Context(), db.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
@@ -492,6 +517,10 @@ func TestAsksOwnerItself(t *testing.T) {
 	s, _, _ := modelService(t)
 	for args, want := range map[string]bool{
 		`{"action":"set","key":"tool_policy"}`:                                                      true,
+		`{"action":"set","key":"lego_bundle"}`:                                                      true,
+		`{"action":"revert","key":"lego_bundle"}`:                                                   true,
+		`{"action":"set","key":"lego_bundle","dry_run":true}`:                                       false,
+		`{"action":"describe","key":"lego_bundle"}`:                                                 false,
 		`{"action":"revert","key":"hooks"}`:                                                         true,
 		`{"action":"remove","key":"mcp_sources"}`:                                                   true,
 		`{"action":"add","key":"launchers"}`:                                                        true,

@@ -12,6 +12,8 @@ type SettingsDescribe struct {
 	Risk, Applies, Preflight, Current string
 	// Revert: each change answers with a revert_token; Relayed: the hub or an extension owns the setting.
 	Revert, Relayed bool
+	// DryRun is one of assistantwire.DryRun*.
+	DryRun string
 }
 
 // RenderSettingsDescribe is persona_settings' describe of one key.
@@ -40,6 +42,11 @@ func SettingsLaunchers() string {
 // SettingsToolPolicy is the describe of persona_settings' tool_policy key.
 func SettingsToolPolicy() string {
 	return strings.TrimSpace(render("assistant/settings_tool_policy", nil))
+}
+
+// SettingsLegoBundle is the describe of persona_settings' lego_bundle key.
+func SettingsLegoBundle() string {
+	return strings.TrimSpace(render("assistant/settings_lego_bundle", nil))
 }
 
 // SettingsHooks is the describe of persona_settings' hooks key.

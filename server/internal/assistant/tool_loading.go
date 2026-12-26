@@ -150,6 +150,14 @@ func (c toolPolicyCompiler) Views(ctx context.Context, body string) ([]bricks.Vi
 	for _, kind := range sessioncap.Kinds {
 		views = append(views, c.view(ctx, kind, policy.For(kind)))
 	}
+	if policy != nil {
+		for _, id := range policy.DerivedIDs() {
+			role := policy.Derived(string(id))
+			view := c.view(ctx, role.Extends, role)
+			view.Role, view.Base, view.Title = string(id), string(role.Extends), role.Title()
+			views = append(views, view)
+		}
+	}
 	return views, nil
 }
 
@@ -231,6 +239,9 @@ func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsourc
 	if err != nil {
 		return mcpsources.RoleChanges{}, err
 	}
+	if proposed, ok := proposedPolicy(ctx); ok {
+		policy = proposed
+	}
 	sourceOf := make(map[string]string, len(after))
 	for _, tool := range after {
 		sourceOf[tool.Name] = tool.Source
@@ -238,13 +249,18 @@ func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsourc
 	roles := mcpsources.RoleChanges{Added: map[string][]string{}, OnDiscovery: map[string][]string{}}
 	c := toolPolicyCompiler{s}
 	var effects []bricks.RoleDiff
-	compare := func(kind sessioncap.Kind, work bool) {
-		owner := policy.For(kind)
-		next := c.viewWithSources(ctx, kind, owner, after, work)
-		if diff := bricks.CompareViews(c.viewWithSources(ctx, kind, owner, before, work), next); diff != nil {
+	compare := func(name string, kind sessioncap.Kind, owner *sessioncap.KindPolicy, work bool) {
+		was, next := c.viewWithSources(ctx, kind, owner, before, work), c.viewWithSources(ctx, kind, owner, after, work)
+		if !work {
+			next.Role = name
+		}
+		if diff := bricks.CompareViews(was, next); diff != nil {
+			if owner != nil && owner.Extends != "" {
+				diff.Base, diff.Title = string(owner.Extends), owner.Title()
+			}
 			effects = append(effects, *diff)
-			for _, name := range diff.Added {
-				if id, ok := sourceOf[name]; ok && !slices.Contains(roles.Added[id], next.Role) {
+			for _, tool := range diff.Added {
+				if id, ok := sourceOf[tool]; ok && !slices.Contains(roles.Added[id], next.Role) {
 					roles.Added[id] = append(roles.Added[id], next.Role)
 				}
 			}
@@ -256,13 +272,46 @@ func (s *Service) mcpSourceEffects(ctx context.Context, before, after []mcpsourc
 		}
 	}
 	for _, kind := range sessioncap.Kinds {
-		compare(kind, false)
+		compare(string(kind), kind, policy.For(kind), false)
 	}
-	compare(sessioncap.KindWorker, true)
+	compare(string(sessioncap.KindWorker), sessioncap.KindWorker, policy.For(sessioncap.KindWorker), true)
+	if policy != nil {
+		for _, id := range policy.DerivedIDs() {
+			role := policy.Derived(string(id))
+			compare(string(id), role.Extends, role, false)
+		}
+	}
 	if len(effects) != 0 {
 		roles.Diff, err = json.Marshal(effects)
 	}
 	return roles, err
+}
+
+// proposedPolicy is the tool policy a lego_bundle under way would make.
+func proposedPolicy(ctx context.Context) (*sessioncap.ToolPolicy, bool) {
+	sink, ok := bricks.SourceSinkFrom(ctx)
+	if !ok || sink.Policy == "" {
+		return nil, false
+	}
+	p, err := sessioncap.ParseToolPolicy([]byte(sink.Policy))
+	return &p, err == nil
+}
+
+// namedRoles puts the owner's derived roles' names where a card has none for them: mcp_sources words its roles by the
+// catalog of built-in ones, which shows an unknown role's key.
+func (s *Service) namedRoles(ctx context.Context, policy *sessioncap.ToolPolicy, text string) string {
+	if policy == nil {
+		return text
+	}
+	l, ids := s.lang(ctx), policy.DerivedIDs()
+	slices.SortStableFunc(ids, func(a, b sessioncap.Kind) int { return cmp.Compare(len(b), len(a)) }) // the longest key first
+	var pairs []string
+	for _, id := range ids {
+		role := policy.Derived(string(id))
+		pairs = append(pairs, "assistant-tool_policy.role_"+string(id), i18n.T(l, "assistant-tool_policy.role_derived",
+			i18n.Args{"name": cmp.Or(role.Title(), string(id)), "base": i18n.T(l, "assistant-tool_policy.role_"+string(role.Extends))}))
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 // A pending source has no verified tool names yet. Show explicit grants that could apply once it is discovered.

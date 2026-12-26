@@ -5,15 +5,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/secretkey"
 )
 
 func TestMCPSourceReplayThroughManager(t *testing.T) {
@@ -164,5 +168,240 @@ func TestMCPSourceReplayThroughManager(t *testing.T) {
 	}
 	if !s.ownedToolNames(t.Context())(name) || s.ownedToolNames(t.Context())("Bash") {
 		t.Fatal("which tools are the manager's to judge")
+	}
+}
+
+// A lego_bundle is checked whole, asks with one card, and is made whole or not at all; one that only narrows asks none,
+// and its revert_token takes it back the same way.
+func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
+	f.mu.Lock()
+	f.hello.Locale = "en"
+	f.mu.Unlock()
+	ctx := t.Context()
+	s.models.secret = secretkey.NewWithFallback(filepath.Join(t.TempDir(), "secret.key"))
+	var sent atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Store(r.Header.Get("Authorization"))
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1"}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"get-item","description":"Read a demo item","inputSchema":{"type":"object"}}]}`
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(upstream.Close)
+	t.Cleanup(s.mcpSources.Close)
+	settings := func(args string) proto.ToolResult {
+		return s.mcpCall(ctx, "server", "conv1", "persona_settings", json.RawMessage(args), true)
+	}
+	bundle := func(value string, dryRun bool) proto.ToolResult {
+		return settings(fmt.Sprintf(`{"action":"set","key":"lego_bundle","dry_run":%t,"value":%s}`, dryRun, value))
+	}
+	hook := `{"id":"record-reviews","event":"TaskReviewed","mode":"observe","handler":{"type":"http","url":"https://audit.example.com/reviews"}}`
+	value := fmt.Sprintf(`{"mcp_sources":{"id":"demo","transport":"streamable-http","url":%q,"secret_headers":["Authorization"]},`+
+		`"tool_policy":{"version":1,"roles":{"reviewer":{"extends":"worker","allow":["source:demo"]}}},"hooks":%s}`, upstream.URL, hook)
+	rows := func() string {
+		t.Helper()
+		var out []string
+		for _, kind := range []string{db.BrickSource, db.BrickPolicy, db.BrickHook} {
+			list, err := database.ExtensionBricks(ctx, kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range list {
+				out = append(out, fmt.Sprintf("%s/%s live=%t waiting=%t", b.Kind, b.ID, b.Body != "" && b.Approved(), b.PendingCardID != ""))
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+
+	// A dry run writes nothing, raises nothing and calls nobody.
+	dry := bundle(value, true)
+	for _, want := range []string{`"valid":true`, `"requires_approval":true`, `"mcp_sources":{`, `"reviewer"`, `"why":"posts_to_a_url"`} {
+		if dry.IsError || !strings.Contains(dry.Content[0].Text, want) {
+			t.Fatalf("dry run lacks %s: %+v", want, dry)
+		}
+	}
+	if rows() != "" || len(s.pendingInteractions()) != 0 || sent.Load() != nil {
+		t.Fatalf("a dry run did something: %q %v", rows(), sent.Load())
+	}
+	// ask raises the bundle's card and hands it to the caller to answer; the call's answer follows.
+	ask := func(call func() proto.ToolResult) (proto.Interaction, <-chan proto.ToolResult) {
+		t.Helper()
+		done := make(chan proto.ToolResult, 1)
+		go func() { done <- call() }()
+		waitFor(t, "a card", func() bool { return len(s.pendingInteractions()) == 1 || len(done) == 1 })
+		if len(done) == 1 {
+			t.Fatalf("no card: %+v", <-done)
+		}
+		return s.pendingInteractions()[0], done
+	}
+	answer := func(ix proto.Interaction, allow bool) {
+		t.Helper()
+		r := proto.Resolution{Allow: &allow}
+		if allow && len(ix.Fields) > 0 {
+			r.Values = map[string]string{"demo.header.Authorization": "Bearer demo-token"}
+		}
+		if err := s.resolveApproved(devicewire.WithOwnerAnswer(ctx), ix.ID, r, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ix, done := ask(func() proto.ToolResult { return bundle(value, false) })
+	for _, want := range []string{"MCP sources:", "MCP source demo", "after discovery: reviewer (a role of Worker Agents)",
+		"reviewer (a role of Worker Agents): also reaches tools added later", "record-reviews", "https://audit.example.com/reviews"} {
+		if !strings.Contains(ix.Summary, want) {
+			t.Errorf("card lacks %q:\n%s", want, ix.Summary)
+		}
+	}
+	if n := strings.Count(ix.Summary, "Bundle "); n != 1 || strings.Contains(ix.Summary, "assistant-tool_policy.") ||
+		ix.ToolName != approvalops.LauncherTool || !ix.Private || len(ix.Fields) != 1 || !ix.Fields[0].Secret {
+		t.Errorf("card: %s %v %+v\n%s", ix.ToolName, ix.Private, ix.Fields, ix.Summary)
+	}
+	if got := rows(); got != "source/demo live=false waiting=true, policy/roles live=false waiting=true, hook/record-reviews live=false waiting=true" {
+		t.Fatalf("staged: %s", got)
+	}
+	answer(ix, false)
+	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "nothing of the bundle changed") {
+		t.Fatalf("declined: %+v", res)
+	}
+	waitFor(t, "the declined bundle to go", func() bool { return rows() == "" })
+
+	// A candidate changed after the card was made fails the whole bundle.
+	ix, done = ask(func() proto.ToolResult { return bundle(value, false) })
+	if _, err := database.Exec(ctx, `UPDATE extension_bricks SET pending_body = '{"version":1,"roles":{}}' WHERE kind = 'policy'`); err != nil {
+		t.Fatal(err)
+	}
+	answer(ix, true)
+	if res := <-done; !strings.Contains(res.Content[0].Text, "Nothing was applied") {
+		t.Fatalf("a tampered bundle: %+v", res)
+	}
+	waitFor(t, "the stale bundle to go", func() bool { return rows() == "" })
+
+	ix, done = ask(func() proto.ToolResult { return bundle(value, false) })
+	answer(ix, true)
+	res := <-done
+	if res.IsError || !strings.Contains(res.Content[0].Text, "The owner allowed it.") || !strings.Contains(res.Content[0].Text, `"revert_token":"lb1.`) {
+		t.Fatalf("allowed: %+v", res)
+	}
+	if got := rows(); got != "source/demo live=true waiting=false, policy/roles live=true waiting=false, hook/record-reviews live=true waiting=false" {
+		t.Fatalf("made: %s", got)
+	}
+	source, _, err := database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	if err != nil || !strings.Contains(source.ToolCatalog, "demo_get_item") || source.SealedHeaders == "" ||
+		strings.Contains(source.SealedHeaders, "demo-token") || sent.Load() != "Bearer demo-token" {
+		t.Fatalf("source: %+v %v, sent %v", source, err, sent.Load())
+	}
+	rules, err := s.hookRules.Rules()
+	if err != nil || len(rules) != 1 || rules[0].Rule.ID != "record-reviews" {
+		t.Fatalf("hooks in force: %+v %v", rules, err)
+	}
+	if policy, _, err := s.ownerPolicy(ctx); err != nil || policy.Derived("reviewer") == nil {
+		t.Fatalf("policy in force: %v", err)
+	}
+
+	// Narrowing all three asks nothing and is made at once, with one way back.
+	disabled := strings.TrimSuffix(hook, "}") + `,"enabled":false}`
+	narrow := `{"mcp_sources":{"version":1,"sources":[]},"tool_policy":{"version":1,"roles":{}},"hooks":` + disabled + `}`
+	res = answerOrNoCard(t, s, func() proto.ToolResult { return bundle(narrow, false) })
+	var made struct {
+		Saved  bool   `json:"saved"`
+		Revert string `json:"revert_token"`
+	}
+	text := res.Content[0].Text
+	if res.IsError || json.Unmarshal([]byte(text[strings.Index(text, "{"):]), &made) != nil || !made.Saved || made.Revert == "" {
+		t.Fatalf("narrowing: %+v", res)
+	}
+	if got := rows(); got != "source/demo live=false waiting=false, policy/roles live=true waiting=false, hook/record-reviews live=true waiting=false" {
+		t.Fatalf("narrowed: %s", got)
+	}
+	if rules, _ := s.hookRules.Rules(); len(rules) != 1 || !rules[0].Rule.Off() {
+		t.Fatalf("the narrowed hook: %+v", rules)
+	}
+	// The way back widens, so it waits on one card again, secrets and all.
+	ix, done = ask(func() proto.ToolResult { return settings(`{"action":"revert","value":"` + made.Revert + `"}`) })
+	answer(ix, true)
+	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "The owner allowed it.") {
+		t.Fatalf("revert: %+v", res)
+	}
+	source, _, err = database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	if policy, _, perr := s.ownerPolicy(ctx); err != nil || perr != nil || !source.Approved() || source.Body == "" || policy.Derived("reviewer") == nil {
+		t.Fatalf("reverted: %+v %v %v", source, err, perr)
+	}
+	if rules, _ := s.hookRules.Rules(); len(rules) != 1 || rules[0].Rule.Off() {
+		t.Fatalf("the reverted hook: %+v", rules)
+	}
+
+	// A part that only narrows waits with the part that widens: nothing is made before the owner answers.
+	deny := `{"id":"no-push","event":"PreToolCall","match":{"tool_names":["Bash"],"command_regex":"git push"},"handler":{"type":"declarative","action":"deny","reason":"not today"}}`
+	mixed := `{"mcp_sources":{"version":1,"sources":[]},"tool_policy":{"version":1,"roles":{"worker":{"allow":["todo_create"]}}},"hooks":` + deny + `}`
+	before := rows()
+	ix, done = ask(func() proto.ToolResult { return bundle(mixed, false) })
+	for _, want := range []string{"Remove MCP source demo and its tools.", "Worker Agents: may now use todo_create.", "no-push"} {
+		if !strings.Contains(ix.Summary, want) {
+			t.Errorf("card lacks %q:\n%s", want, ix.Summary)
+		}
+	}
+	if rules, _ := s.hookRules.Rules(); len(rules) != 1 || ix.ToolName != "persona_settings" || len(ix.Fields) != 0 {
+		t.Fatalf("before the answer: %d rules, card %s %+v", len(rules), ix.ToolName, ix.Fields)
+	}
+	if source, _, _ := database.ExtensionBrick(ctx, db.BrickSource, "demo"); source.Body == "" {
+		t.Fatal("the source went before the owner answered")
+	}
+	answer(ix, true)
+	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, `"removed":["demo"]`) {
+		t.Fatalf("mixed: %+v", res)
+	}
+	source, _, err = database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	rules, _ = s.hookRules.Rules()
+	if policy, _, perr := s.ownerPolicy(ctx); err != nil || perr != nil || source.Body != "" || len(rules) != 2 ||
+		policy.For(sessioncap.KindWorker) == nil || policy.Derived("reviewer") != nil || rows() == before {
+		t.Fatalf("mixed made: %+v %v, %d rules", source, err, len(rules))
+	}
+
+	before = rows()
+	for name, tc := range map[string]struct{ value, want, never string }{
+		"a source that is not there": {`{"tool_policy":{"version":1,"roles":{"rv":{"extends":"worker","allow":["source:ghost"]}}}}`,
+			`"path":"$.tool_policy.roles.rv.allow[0]"`, ""},
+		"a removed source still named": {`{"mcp_sources":{"version":1,"sources":[]},"tool_policy":{"version":1,"roles":{"reviewer":{"extends":"worker","allow":["source:demo"]}}}}`,
+			`"path":"$.tool_policy.roles.reviewer.allow[0]"`, ""},
+		"faults in every part": {`{"tool_policy":{"version":1,"roles":{"x":{}}},"hooks":{"version":1,"hooks":[{"id":"ok","event":"Nope","handler":{"type":"declarative","action":"deny"}}]},"mcp_sources":{"id":"Bad"}}`,
+			`"path":"$.hooks.hooks[0]"`, ""},
+		"a secret in an argument": {`{"mcp_sources":{"id":"leak","transport":"stdio","command":["/bin/leak","--token=sk-demo-000000000000"]}}`,
+			`"path":"$.mcp_sources"`, "sk-demo"},
+		"a secret program": {`{"hooks":{"id":"run","event":"TurnEnd","handler":{"type":"command","command":["./sk-demo-000000000000"]}}}`,
+			`"path":"$.hooks"`, "sk-demo"},
+		"a misspelled part": {`{"tool_polciy":{"version":1,"roles":{}}}`, `tool_polciy`, ""},
+		"no part":           {`{}`, "names no part", ""},
+	} {
+		for _, dryRun := range []bool{true, false} {
+			res := bundle(tc.value, dryRun)
+			text := res.Content[0].Text
+			if res.IsError == dryRun || !strings.Contains(text, `"valid":false`) || !strings.Contains(text, tc.want) ||
+				tc.never != "" && strings.Contains(text, tc.never) {
+				t.Errorf("%s (dry run %t): %+v", name, dryRun, res)
+			}
+		}
+	}
+	if rows() != before || len(s.pendingInteractions()) != 0 {
+		t.Fatalf("a refused bundle changed something: %s", rows())
+	}
+	if res := settings(`{"action":"set","key":"lego_bundle","dryrun":true,"value":` + narrow + `}`); !res.IsError || rows() != before {
+		t.Fatalf("a misspelled dry_run wrote: %+v", res)
 	}
 }

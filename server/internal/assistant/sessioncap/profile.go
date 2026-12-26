@@ -3,7 +3,6 @@ package sessioncap
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -130,6 +129,9 @@ func (p Policy) Owner() *KindPolicy { return p.owner }
 
 // ReadAccess binds receipts to the effective role and its restrictions.
 func (p Policy) ReadAccess() any {
+	if p.owner != nil && p.owner.under != nil {
+		return []any{p.base.ID, p.layers, p.guest, p.owner, p.owner.under}
+	}
 	if p.owner != nil {
 		return []any{p.base.ID, p.layers, p.guest, p.owner}
 	}
@@ -141,7 +143,7 @@ func (p Policy) Custom() bool    { return len(p.layers) > 0 }
 func (p Policy) Order() []string { return p.base.AllowTools }
 
 // Widens: the owner's tool policy allows something beyond the role.
-func (p Policy) Widens() bool { return p.owner != nil && len(p.owner.Allow) > 0 }
+func (p Policy) Widens() bool { return p.owner.widens() }
 
 // Disabled: the owner's tool policy, and nothing else, keeps name from this conversation.
 func (p Policy) Disabled(name string, tags []string, workNode bool) bool {
@@ -194,14 +196,12 @@ func (p Policy) Select(name string, tags []string, workNode bool) (template stri
 	own := p.base.selected(name, tags, workNode)
 	verdict := p.owner.eligible(name, tags)
 	if slices.Contains(tags, "mcp") {
-		if p.owner == nil || !slices.Contains(p.owner.Allow, name) && !slices.ContainsFunc(tags, func(tag string) bool {
-			return strings.HasPrefix(tag, "source:") && slices.Contains(p.owner.Allow, tag)
-		}) {
+		if !p.owner.admitsBrokered(name, tags) {
 			return "", nil, false
 		}
 		own = false
 	}
-	if p.base.ID == Guest && !slices.Contains(p.guest, name) || !own && (verdict <= 0 || !p.grants(tags, workNode)) {
+	if p.base.ID == Guest && !p.guestMay(name, tags) || !own && (verdict <= 0 || !p.grants(tags, workNode)) {
 		return "", nil, false
 	}
 	if override := p.base.SchemaOverrides[name]; len(override) > 0 {
@@ -222,6 +222,14 @@ func (p Policy) Select(name string, tags []string, workNode bool) (template stri
 		}
 	}
 	return template, schema, true
+}
+
+// guestMay: a guest keeps to its grant. A role derived from guest has none from elsewhere: its allow lists are it.
+func (p Policy) guestMay(name string, tags []string) bool {
+	if p.owner != nil && p.owner.Extends == KindGuest {
+		return closeness(p.owner.Allow, name, tags) > 0
+	}
+	return slices.Contains(p.guest, name)
 }
 
 func (p RoleCapabilityProfile) selected(name string, tags []string, workNode bool) bool {

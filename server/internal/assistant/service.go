@@ -255,7 +255,10 @@ type Service struct {
 	toolPolicy *bricks.Domain
 	mcpSources *mcpsources.Domain
 	// hookRules is persona_settings' hooks and the stored rules the lifecycle hooks run (extensions.go).
-	hookRules    *bricks.Hooks
+	hookRules *bricks.Hooks
+	// legoBundle is persona_settings' lego_bundle; roles are the derived roles sessions were born with (fleet_tools.go).
+	legoBundle   *bricks.Bundle
+	roles        *sessioncap.Assignments
 	policies     sessioncap.Compiled
 	wiringTrace  *wiring.Trace     // what this manager saw since it started, for Settings › Wiring
 	pauses       pauseBook         // the owner's hook pauses as last read (extensions.go)
@@ -481,6 +484,8 @@ func New(o Options) *Service {
 	s.savedPrompts = saved.NewPrompts(savedHost)
 	s.toolPolicy = s.newToolPolicy()
 	s.mcpSources = s.newMCPSources()
+	s.legoBundle = s.newLegoBundle()
+	s.roles = sessioncap.NewAssignments(storeOf[sessioncap.RoleStore](s))
 	s.settingsTool = s.newSettingsTool()
 	s.toolUse = s.newToolUse()
 	saved.Register(savedHost)

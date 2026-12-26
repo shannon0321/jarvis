@@ -60,6 +60,7 @@ type Start struct {
 	Effort      string `json:"effort,omitempty"`
 	Run         Run    `json:"run,omitzero"` // the resolved launcher and model settings
 	Label       string `json:"label,omitempty"`
+	Role        string `json:"role,omitempty"` // the derived role the Agent is born with (tool_policy's extends)
 	Pending     bool   `json:"pending"`
 	// Detached: the a2a_create call stopped waiting before the start ended, so a failure is sent to its caller as a
 	// notice (a2aBounce).
@@ -119,6 +120,7 @@ type a2aCreateArgs struct {
 	Deliverable string `json:"deliverable"`
 	MaxTurns    *int   `json:"max_turns"`
 	FanoutLimit *int   `json:"fanout_limit"`
+	Role        string `json:"role"`
 }
 
 // a2aCreated is what a2a_create answers: the new peer session, which a2a_send reaches.
@@ -127,6 +129,7 @@ type a2aCreated struct {
 	InputID  string `json:"input_id,omitempty"`
 	Title    string `json:"title,omitempty"`
 	Launcher string `json:"launcher,omitempty"`
+	Role     string `json:"role,omitempty"`
 	Note     string `json:"note,omitempty"`
 }
 
@@ -191,6 +194,9 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 		return nil, err
 	}
 	start.Run = run
+	if start.Role, err = s.spawnRole(ctx, c.Ref, machine, strings.TrimSpace(a.Role)); err != nil {
+		return nil, err
+	}
 	to := Ref{Machine: machine}
 	// Admission serializes the capacity check and the store.
 	unlock := s.admission.Lock()
@@ -211,6 +217,17 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 		return nil, errA2AUnavailable
 	}
 	return s.a2aStore(ctx, st, c, to, a.Prompt, start, keys[0])
+}
+
+// spawnRole is the derived role a new peer of caller on machine is born with, "" for none.
+func (s *Domain) spawnRole(ctx context.Context, caller Ref, machine, role string) (string, error) {
+	if s.roles == nil {
+		if role != "" {
+			return "", fmt.Errorf("%w: this manager gives no derived roles; omit role", errA2AInvalid)
+		}
+		return "", nil
+	}
+	return s.roles.Spawn(ctx, caller, machine, role)
 }
 
 func (s *Domain) validateLaunchDirectory(ctx context.Context, dev assistantwire.Device, cwd string, createDir bool) error {
@@ -332,7 +349,7 @@ func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2a
 		return a2aCreated{}, errors.New(m.Why)
 	}
 	out := a2aCreated{Ref: m.target(), InputID: a2aDeliveryID(m.ID), Title: cmp.Or(m.Start.Label, m.Start.Title),
-		Launcher: textfmt.FirstNonEmpty(m.Start.Ran, m.Start.Run.Launcher, m.Start.Launcher)}
+		Launcher: textfmt.FirstNonEmpty(m.Start.Ran, m.Start.Run.Launcher, m.Start.Launcher), Role: m.Start.Role}
 	if m.Start.Pending {
 		out.Session = ""
 		out.Note = "It is still starting. Its first message to you, or Persona's notice if it does not start, comes as a new message."

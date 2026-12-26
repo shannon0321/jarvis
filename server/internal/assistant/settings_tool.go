@@ -246,7 +246,7 @@ func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args j
 func (s *Service) newSettingsTool() *settings.Domain[Settings] {
 	return settings.New(settings.Dependencies[Settings]{
 		Hub: settingsHub{s}, Launchers: s.manageLaunchers, Connections: settingsConnections{s}, Registry: settingsRegistry{s},
-		Owners:    []settings.Owner{s.toolPolicy, s.mcpSources, s.hookRules},
+		Owners:    []settings.Owner{s.toolPolicy, s.mcpSources, s.hookRules, s.legoBundle},
 		Directory: settingsDirectory{s}, Language: s.lang, Now: time.Now,
 		Preferences: s.profileStore, Logf: func(format string, args ...any) { s.logf(format, args...) },
 		ValidatePreference: func(v Settings) error {

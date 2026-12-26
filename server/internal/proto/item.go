@@ -684,6 +684,8 @@ const (
 	WorkErrorAgentBusy        = "agent_busy"           // the Agent is on another task it cannot take this one beside
 	WorkErrorViewOnly         = "view_only"            // Persona cannot send to the Agent
 	WorkErrorResumeRefused    = "resume_refused"       // the stopped Agent is not the caller's to resume
+	// WorkErrorRoleEscalation: the derived role would give the new Agent more than the caller holds.
+	WorkErrorRoleEscalation = "role_escalation_refused"
 )
 
 // WorkRefusal is a refusal of agent_send or task_plan with the code its error receipt carries.

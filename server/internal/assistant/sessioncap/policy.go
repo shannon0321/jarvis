@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -18,22 +19,27 @@ import (
 // runs (ask, allow_exec). A selector is a tool's name, source:<id> or tag:<label> (its domain or capability tag, read or
 // write). The closest selector decides; at one closeness deny, lazy and ask win. The floor is never denied, deferred or
 // asked about, and the ceilings (a guest's grant, a work computer, the knowledge store, a supervisor's scope, the
-// dispatch rules) stay over whatever it allows.
+// dispatch rules) stay over whatever it allows. The owner's own roles are variations of these kinds (derived.go).
 
-// ToolPolicy is the policy document.
+// ToolPolicy is the policy document. Roles holds the built-in kinds' entries and the owner's derived roles.
 type ToolPolicy struct {
 	Version int                  `json:"version"`
 	Roles   map[Kind]*KindPolicy `json:"roles"`
 }
 
-// KindPolicy is what the policy says of one kind of conversation, as lists of selectors.
+// KindPolicy is what the policy says of one kind of conversation, or of a derived role, as lists of selectors.
 type KindPolicy struct {
-	Allow     []string `json:"allow,omitempty"`
-	Deny      []string `json:"deny,omitempty"`
-	Eager     []string `json:"eager,omitempty"`
-	Lazy      []string `json:"lazy,omitempty"`
-	Ask       []string `json:"ask,omitempty"`
-	AllowExec []string `json:"allow_exec,omitempty"`
+	// Extends and Meta are a derived role's alone: the built-in kind it varies and its name for people.
+	Extends   Kind      `json:"extends,omitempty"`
+	Meta      *RoleMeta `json:"meta,omitempty"`
+	Allow     []string  `json:"allow,omitempty"`
+	Deny      []string  `json:"deny,omitempty"`
+	Eager     []string  `json:"eager,omitempty"`
+	Lazy      []string  `json:"lazy,omitempty"`
+	Ask       []string  `json:"ask,omitempty"`
+	AllowExec []string  `json:"allow_exec,omitempty"`
+	// under is the entry of a derived role's base kind, read where the role's own lists say nothing (ToolPolicy.For).
+	under *KindPolicy
 }
 
 // The approval a policy gives a call (Approval).
@@ -53,12 +59,18 @@ func (k Kind) Role() Role {
 	return Role(k)
 }
 
-// For is what p says of kind, nil when nothing.
+// For is what p says of kind, nil when nothing: of a derived role, its own lists over its base kind's.
 func (p *ToolPolicy) For(kind Kind) *KindPolicy {
 	if p == nil {
 		return nil
 	}
-	return p.Roles[kind]
+	k := p.Roles[kind]
+	if k == nil || k.Extends == "" {
+		return k
+	}
+	over := *k
+	over.under = p.Roles[k.Extends]
+	return &over
 }
 
 var (
@@ -78,24 +90,39 @@ func (k *KindPolicy) lists() []struct {
 }
 
 // ParseToolPolicy decodes a policy document strictly, repeated selectors and empty entries dropped. {"version":1} with
-// no roles restricts nothing.
+// no roles restricts nothing. A refused document's error names every fault (assistantwire.ValidationIssues).
 func ParseToolPolicy(raw []byte) (ToolPolicy, error) {
 	var p ToolPolicy
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
-		return ToolPolicy{}, fmt.Errorf("tool_policy: %w", err)
+		return ToolPolicy{}, refusedDocument{fmt.Errorf("tool_policy: %w", err), decodeIssues(raw, err)}
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
-		return ToolPolicy{}, errors.New("tool_policy: one JSON object, nothing after it")
+		var faults faults
+		faults.add(errors.New("tool_policy: one JSON object, nothing after it"), "$", "one JSON object, nothing after it", "", "")
+		return ToolPolicy{}, faults.err()
 	}
+	var faults faults
 	if p.Version != 1 {
-		return ToolPolicy{}, errors.New("tool_policy: version must be 1")
+		faults.add(errors.New("tool_policy: version must be 1"), "$.version", "version must be 1", "1", `"version": 1`)
 	}
 	roles := map[Kind]*KindPolicy{}
-	for kind, k := range p.Roles {
-		if !slices.Contains(Kinds, kind) {
-			return ToolPolicy{}, fmt.Errorf("tool_policy: unknown role %q (roles: main, assistant, scheduled, supervisor, worker, guest)", kind)
+	for _, kind := range slices.Sorted(maps.Keys(p.Roles)) {
+		k := p.Roles[kind]
+		at := "$.roles." + safeName(string(kind))
+		builtin := slices.Contains(Kinds, kind)
+		switch {
+		case !builtin && (k == nil || k.Extends == ""):
+			faults.add(fmt.Errorf("tool_policy: unknown role %q (roles: main, assistant, scheduled, supervisor, worker, guest; "+
+				"a role of your own sets extends)", safeName(string(kind))), at, "not a built-in role, and it extends none", "extends: "+baseNames(),
+				`{"reviewer":{"extends":"worker","deny":["tag:write"]}}`)
+			continue
+		case !builtin:
+			checkDerived(&faults, at, kind, k)
+		case k != nil && (k.Extends != "" || k.Meta != nil):
+			faults.add(fmt.Errorf("tool_policy: roles.%s: a built-in role takes no extends or meta", kind), at,
+				"a built-in role takes no extends or meta", "lists of selectors only", "")
 		}
 		if k == nil {
 			continue
@@ -103,10 +130,14 @@ func ParseToolPolicy(raw []byte) (ToolPolicy, error) {
 		empty := true
 		for _, l := range k.lists() {
 			var kept []string
-			for _, s := range *l.list {
+			for i, s := range *l.list {
 				valid := policyName.MatchString(s) || policySource.MatchString(s) || policyTag.MatchString(s) && !strings.HasPrefix(s, "tag:source:")
 				if !valid {
-					return ToolPolicy{}, fmt.Errorf("tool_policy: roles.%s.%s: %q is not a tool name, source:<id> or tag:<label>", kind, l.name, s)
+					faults.add(fmt.Errorf("tool_policy: roles.%s.%s: %q is not a tool name, source:<id> or tag:<label>",
+						safeName(string(kind)), l.name, shown(s)),
+						fmt.Sprintf("%s.%s[%d]", at, l.name, i), "not a tool name, source:<id> or tag:<label>",
+						"a tool name, source:<id> or tag:<label>", "source:demo")
+					continue
 				}
 				if !slices.Contains(kept, s) {
 					kept = append(kept, s)
@@ -115,9 +146,12 @@ func ParseToolPolicy(raw []byte) (ToolPolicy, error) {
 			*l.list = kept
 			empty = empty && kept == nil
 		}
-		if !empty {
+		if !builtin || !empty {
 			roles[kind] = k
 		}
+	}
+	if err := faults.err(); err != nil {
+		return ToolPolicy{}, err
 	}
 	p.Roles = roles
 	return p, nil
@@ -134,16 +168,20 @@ func (p ToolPolicy) Canonical() []byte {
 
 // CheckTags refuses a tag selector no tool carries: a typo would deny or allow nothing without a word.
 func (p ToolPolicy) CheckTags(known func(tag string) bool) error {
-	for kind, k := range p.Roles {
+	var faults faults
+	for _, kind := range slices.Sorted(maps.Keys(p.Roles)) {
+		k := p.Roles[kind]
 		for _, l := range k.lists() {
-			for _, s := range *l.list {
+			for i, s := range *l.list {
 				if tag, ok := strings.CutPrefix(s, "tag:"); ok && !known(tag) {
-					return fmt.Errorf("tool_policy: roles.%s.%s: no tool is tagged %q", kind, l.name, tag)
+					faults.add(fmt.Errorf("tool_policy: roles.%s.%s: no tool is tagged %q", kind, l.name, shown(tag)),
+						fmt.Sprintf("$.roles.%s.%s[%d]", safeName(string(kind)), l.name, i), "no tool carries this tag",
+						"a domain or capability tag, or tag:read or tag:write", "tag:write")
 				}
 			}
 		}
 	}
-	return nil
+	return faults.err()
 }
 
 // Selected is one selector of a policy, where it stands.
@@ -154,11 +192,11 @@ type Selected struct {
 
 // Later are the selectors of after that could give a tool no list holds yet more than before did: one newly allowed or
 // let run without asking, or no longer denied or asked about, that is a source, a tag or a name no tool has (known).
-// What the tools that are listed gain is read off their lists instead.
+// What the tools that are listed gain is read off their lists instead. A derived role is compared with what it reached
+// before, a new one with its base kind.
 func Later(before, after ToolPolicy, known func(string) bool) []Selected {
 	var out []Selected
-	for _, kind := range Kinds {
-		b, a := orEmpty(before.For(kind)), orEmpty(after.For(kind))
+	compare := func(kind Kind, b, a KindPolicy) {
 		for _, c := range []struct {
 			list     string
 			from, to []string // a selector of from that to lacks widens
@@ -170,6 +208,16 @@ func Later(before, after ToolPolicy, known func(string) bool) []Selected {
 				out = append(out, Selected{kind, c.list, s})
 			}
 		}
+	}
+	for _, kind := range Kinds {
+		compare(kind, orEmpty(before.Roles[kind]), orEmpty(after.Roles[kind]))
+	}
+	for _, id := range after.DerivedIDs() {
+		was := orEmpty(before.Roles[after.Roles[id].Extends])
+		if before.Derived(string(id)) != nil {
+			was = before.reach(id)
+		}
+		compare(id, was, after.reach(id))
 	}
 	return out
 }
@@ -184,16 +232,20 @@ func orEmpty(k *KindPolicy) KindPolicy {
 // Notes are the selectors that do nothing now: ones naming a floor tool in deny, lazy or ask, which no policy moves,
 // and names no tool has (known).
 func (p ToolPolicy) Notes(known func(string) bool) (floorImmune, unknown []Selected) {
-	for _, kind := range Kinds {
-		k := p.For(kind)
+	for _, kind := range slices.Concat(Kinds, p.DerivedIDs()) {
+		k := p.Roles[kind]
 		if k == nil {
 			continue
+		}
+		role := kind.Role()
+		if k.Extends != "" {
+			role = k.Extends.Role()
 		}
 		for _, l := range k.lists() {
 			for _, s := range *l.list {
 				switch {
 				case strings.Contains(s, ":"):
-				case onFloor(kind.Role(), s) && (l.name == "deny" || l.name == "lazy" || l.name == "ask"):
+				case onFloor(role, s) && (l.name == "deny" || l.name == "lazy" || l.name == "ask"):
 					floorImmune = append(floorImmune, Selected{kind, l.name, s})
 				case !known(s):
 					unknown = append(unknown, Selected{kind, l.name, s})
@@ -237,34 +289,58 @@ func said(yes, no []string, name string, tags []string) int {
 	return 0
 }
 
+// decide is what the lists of k say of name, or where they say nothing, what a derived role's base kind's say.
+func (k *KindPolicy) decide(lists func(*KindPolicy) (yes, no []string), name string, tags []string) int {
+	for ; k != nil; k = k.under {
+		yes, no := lists(k)
+		if v := said(yes, no, name, tags); v != 0 {
+			return v
+		}
+	}
+	return 0
+}
+
 // eligible: +1 the policy allows name, -1 it denies it, 0 it says nothing.
 func (k *KindPolicy) eligible(name string, tags []string) int {
-	if k == nil {
-		return 0
-	}
-	return said(k.Allow, k.Deny, name, tags)
+	return k.decide(func(k *KindPolicy) ([]string, []string) { return k.Allow, k.Deny }, name, tags)
 }
 
 // disclosed: +1 the policy declares name up front, -1 it keeps it behind persona_call, 0 it says nothing.
 func (k *KindPolicy) disclosed(name string, tags []string) int {
-	if k == nil {
-		return 0
-	}
-	return said(k.Eager, k.Lazy, name, tags)
+	return k.decide(func(k *KindPolicy) ([]string, []string) { return k.Eager, k.Lazy }, name, tags)
 }
 
 // Approval is what the policy says of running name: ApprovalAsk, ApprovalAllowExec or "" for nothing.
 func (k *KindPolicy) Approval(name string, tags []string) string {
-	if k == nil {
-		return ""
-	}
-	switch said(k.AllowExec, k.Ask, name, tags) {
+	switch k.decide(func(k *KindPolicy) ([]string, []string) { return k.AllowExec, k.Ask }, name, tags) {
 	case -1:
 		return ApprovalAsk
 	case 1:
 		return ApprovalAllowExec
 	}
 	return ""
+}
+
+// widens: an allow list gives something beyond the role.
+func (k *KindPolicy) widens() bool {
+	for ; k != nil; k = k.under {
+		if len(k.Allow) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// admitsBrokered: an allow list names the brokered tool or its source. A tag never admits one.
+func (k *KindPolicy) admitsBrokered(name string, tags []string) bool {
+	for ; k != nil; k = k.under {
+		if slices.Contains(k.Allow, name) || slices.ContainsFunc(tags, func(tag string) bool {
+			return strings.HasPrefix(tag, "source:") && slices.Contains(k.Allow, tag)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // Shut is what applies when a stored policy cannot be and none before it is known: every kind of conversation keeps

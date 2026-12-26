@@ -20,14 +20,18 @@ type A2ARow struct {
 	Body                         json.RawMessage
 	Created                      time.Time
 	Causal                       CausalLineage
+	// AssignedRole is the derived role the Agent this message starts is born with, "" for none. It is set once, by
+	// A2ACreate.
+	AssignedRole string
 }
 
-const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at, causal_root_id, causal_gen, causal_trust`
+const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at, causal_root_id, causal_gen, causal_trust, assigned_role`
 
 func scanA2A(row Row) (*A2ARow, error) {
 	r := new(A2ARow)
 	err := row.Scan(&r.ID, &r.Owner, &r.Request, &r.TargetMachine, &r.TargetSession,
-		&r.SourceMachine, &r.SourceSession, &r.State, &r.Revision, &r.Body, &r.Created, &r.Causal.RootID, &r.Causal.DispatchGen, &r.Causal.Trust)
+		&r.SourceMachine, &r.SourceSession, &r.State, &r.Revision, &r.Body, &r.Created, &r.Causal.RootID, &r.Causal.DispatchGen, &r.Causal.Trust,
+		&r.AssignedRole)
 	if errors.Is(err, ErrNoRows) {
 		return nil, nil
 	}
@@ -37,11 +41,11 @@ func scanA2A(row Row) (*A2ARow, error) {
 // A2ACreate stores r for delivery now, or returns the message its owner already stored under the same request key.
 func (d *DB) A2ACreate(ctx context.Context, r A2ARow) (*A2ARow, error) {
 	row, err := scanA2A(d.pool.writeRow(ctx, `INSERT INTO a2a_messages
-		(id,owner_key,request_id,target_machine,target_session,source_machine,source_session,state,body,next_check,causal_root_id,causal_gen,causal_trust)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_now(),$10,$11,$12)
+		(id,owner_key,request_id,target_machine,target_session,source_machine,source_session,state,body,next_check,causal_root_id,causal_gen,causal_trust,assigned_role)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_now(),$10,$11,$12,$13)
 		ON CONFLICT (owner_key,request_id) DO NOTHING RETURNING `+a2aColumns,
 		r.ID, r.Owner, r.Request, r.TargetMachine, r.TargetSession, r.SourceMachine, r.SourceSession, r.State, r.Body,
-		r.Causal.RootID, r.Causal.DispatchGen, r.Causal.Trust))
+		r.Causal.RootID, r.Causal.DispatchGen, r.Causal.Trust, r.AssignedRole))
 	if row != nil || err != nil {
 		return row, err
 	}

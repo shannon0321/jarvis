@@ -17,5 +17,11 @@
   "lazy": "{role}: loads when needed {tools}.",
   "named": "Your rules or instructions name {tools}.",
   "digest": "Policy {digest}",
-  "ask": "Your tool policy asks you before {tool} runs."
+  "ask": "Your tool policy asks you before {tool} runs.",
+  "role_derived": "{name} (a role of {base})",
+  "bundle_title": "Lego bundle",
+  "bundle_sources": "MCP sources:",
+  "bundle_source_changed": "MCP source {id} changes.",
+  "bundle_source_removed": "Remove MCP source {id} and its tools.",
+  "bundle_digest": "Bundle {digest}, made whole or not at all"
 }

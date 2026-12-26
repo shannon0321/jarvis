@@ -17,5 +17,11 @@
   "lazy": "{role}：用到时才加载 {tools}。",
   "named": "你的规矩或指令里提到了 {tools}。",
   "digest": "策略版本 {digest}",
-  "ask": "按你的工具策略，运行 {tool} 前先问你。"
+  "ask": "按你的工具策略，运行 {tool} 前先问你。",
+  "role_derived": "{name}（{base}的角色）",
+  "bundle_title": "组合变更",
+  "bundle_sources": "MCP 来源：",
+  "bundle_source_changed": "MCP 来源 {id} 有改动。",
+  "bundle_source_removed": "移除 MCP 来源 {id} 及其工具。",
+  "bundle_digest": "组合 {digest}，整体生效或完全不改"
 }

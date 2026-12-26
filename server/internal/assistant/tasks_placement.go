@@ -445,6 +445,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			expectID = newStartSessionID()
 		}
 	}
+	if t.AssignedRole != "" {
+		// A derived role binds before the Agent can call anything, so its session id is reserved.
+		if expectID == "" {
+			expectID = newStartSessionID()
+		}
+		s.roles.Reserve(s.canonical(m.ID), expectID, t.AssignedRole)
+	}
 	if expectID != "" {
 		params["session_id"] = expectID
 	}

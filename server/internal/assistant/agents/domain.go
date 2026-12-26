@@ -94,6 +94,13 @@ type Peers interface {
 	Dispatch(ctx context.Context, b a2aengine.Binding, env a2aengine.Envelope) (a2aengine.Outcome, error)
 }
 
+// Roles are the owner's derived roles (tool_policy's extends).
+type Roles interface {
+	// Spawn is the role a new peer of caller on machine is born with, "" for none: role as the call names it, refused
+	// when the policy does not define it for a new Agent or it holds what caller does not.
+	Spawn(ctx context.Context, caller Ref, machine, role string) (string, error)
+}
+
 // Clock supplies both timestamps and the waits driven by them.
 type Clock interface {
 	Now() time.Time
@@ -133,7 +140,9 @@ type Dependencies struct {
 	Peers Peers
 	// Standing: nil hands the owner's rules to no peer.
 	Standing Standing
-	Logf     func(string, ...any)
+	// Roles: nil gives no peer a derived role.
+	Roles Roles
+	Logf  func(string, ...any)
 }
 
 // Standing is the owner's standing rules as a new peer Agent is told them (assistant/knowledge); later changes reach it
@@ -163,6 +172,7 @@ type Domain struct {
 	logf            func(string, ...any)
 	peers           Peers
 	standing        Standing
+	roles           Roles
 	wake            chan struct{}
 }
 
@@ -174,7 +184,8 @@ func New(deps Dependencies) *Domain {
 		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
 		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission,
 		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
-		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, wake: make(chan struct{}, 1),
+		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, roles: deps.Roles,
+		wake: make(chan struct{}, 1),
 	}
 }
 

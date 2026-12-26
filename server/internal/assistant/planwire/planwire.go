@@ -28,7 +28,7 @@ type Task struct {
 	Repo          string                          `json:"repo"`       // the repository it works on, for the owner's rules
 	Supervisor    bool                            `json:"supervisor"` // true: a Supervisor Agent reviews it; else the planning conversation does
 	DoneWhen      []string                        `json:"done_when"`  // checkable results
-	Role          string                          `json:"role"`       // an older caller may specify "worker"
+	Role          string                          `json:"role"`       // "worker" (the default) or a derived role of tool_policy
 	Tier          string                          `json:"tier"`
 	Model         string                          `json:"model"`
 	Effort        string                          `json:"effort"`

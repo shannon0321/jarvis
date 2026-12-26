@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -203,8 +204,13 @@ func (d *Domain[P]) list(ctx context.Context, call assistantwire.ToolCall, query
 	if err != nil {
 		return "", err
 	}
+	for i := range all {
+		all[i].DryRun = cmp.Or(all[i].DryRun, assistantwire.DryRunUnsupported) // a relayed set takes none here
+	}
 	for _, e := range entries {
-		all = append(all, e.Setting)
+		setting := e.Setting
+		setting.DryRun = cmp.Or(setting.DryRun, assistantwire.DryRunSupported) // apply answers it
+		all = append(all, setting)
 	}
 	for _, o := range d.deps.Owners {
 		all = append(all, o.Setting())

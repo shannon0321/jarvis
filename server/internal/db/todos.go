@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1120,6 +1121,30 @@ func (d *DB) AttachUnassignedTodoAgent(ctx context.Context, todoID, machineID, s
 	return changed, err
 }
 
+type assignedRoleKey struct{}
+
+// WithAssignedRole carries the derived role the Agent linked under ctx was born with into its link's write.
+func WithAssignedRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, assignedRoleKey{}, role)
+}
+
+// AssignedRole is the derived role the session was born with, "" for none: that of the launch which reserved it
+// (a2a_create), else that of its to-do links, which all carry the one it was born with.
+func (d *DB) AssignedRole(ctx context.Context, machineID, sessionID string) (string, error) {
+	var role string
+	err := d.pool.QueryRow(ctx, `SELECT assigned_role FROM (
+		SELECT assigned_role, 0 AS source FROM a2a_messages
+			WHERE target_machine = $1 AND target_session = $2 AND json_type(body, '$.start') IS NOT NULL
+			AND owner_key = 'session:' || source_machine || '/' || source_session AND assigned_role <> ''
+		UNION ALL
+		SELECT assigned_role, 1 FROM todo_agents WHERE machine_id = $1 AND session_id = $2 AND assigned_role <> ''
+		) ORDER BY source LIMIT 1`, machineID, sessionID).Scan(&role)
+	if errors.Is(err, ErrNoRows) {
+		return "", nil
+	}
+	return role, err
+}
+
 // linkTodoAgentWithSource links an agent to a todo, refusing a todo that is done (ErrTodoCompleted) unless allowDone:
 // a done todo keeps the agents started for it (tasks_close.go retires them), it just gets no new ones by hand.
 func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone, keepOwner bool, linkedAt time.Time) (bool, []string, error) {
@@ -1183,21 +1208,32 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 			}
 		}
 
+		// A derived role is the session's from its birth: every later link carries it, so none widens the session.
+		role, _ := ctx.Value(assignedRoleKey{}).(string)
+		var born string
+		err = tx.QueryRow(ctx, `SELECT assigned_role FROM todo_agents
+			WHERE machine_id = $1 AND session_id = $2 AND assigned_role <> '' LIMIT 1`, machineID, sessionID).Scan(&born)
+		if err != nil && !errors.Is(err, ErrNoRows) {
+			return err
+		}
+		role = cmp.Or(born, role)
+
 		// Upsert link on target todo. Clears dismissed_at and sets source/via.
-		_, err = tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at)
-			VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, NULL)
+		_, err = tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at, assigned_role)
+			VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, NULL, $11)
 			ON CONFLICT (todo_id, machine_id, session_id) DO UPDATE SET
 				linked_at = $4,
 				released_at = NULL,
 				dismissed_at = NULL,
 				source = $9,
 				via = $10,
+				assigned_role = $11,
 				assignment = CASE WHEN todo_agents.released_at IS NOT NULL OR todo_agents.dismissed_at IS NOT NULL THEN NULL ELSE todo_agents.assignment END,
 				title = CASE WHEN $5 != '' THEN $5 ELSE todo_agents.title END,
 				cwd = CASE WHEN $6 != '' THEN $6 ELSE todo_agents.cwd END,
 				agent = CASE WHEN $7 != '' THEN $7 ELSE todo_agents.agent END,
 				start_error = $8`,
-			todoID, machineID, sessionID, linkedAt, title, cwd, agent, startError, source, via)
+			todoID, machineID, sessionID, linkedAt, title, cwd, agent, startError, source, via, role)
 		if err != nil {
 			return err
 		}

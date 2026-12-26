@@ -62,8 +62,8 @@ func (p Policy) Ranks(kind Kind, names []string, tags func(string) []string) (ra
 				chosen[name] = false
 			}
 		}
-		if p.owner != nil {
-			for _, name := range p.owner.Eager {
+		for k := p.owner; k != nil; k = k.under {
+			for _, name := range k.Eager {
 				if chosen[name] {
 					named = append(named, name)
 				}

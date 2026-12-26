@@ -124,7 +124,8 @@ func (t PlanTask) linkSource() (source, via string) {
 // linkPlanAgent links the agent just started for plan task t to its todo.
 func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string, allowDone bool) error {
 	source, via := t.linkSource()
-	err := s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone)
+	s.roles.Reserve(s.canonical(mid), sid, t.AssignedRole) // at once: the launcher may have picked its own session id
+	err := s.linkTodoAgentWithSourceAllowingDone(db.WithAssignedRole(ctx, t.AssignedRole), t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone)
 	if err == nil && t.Role == roleLeader {
 		if root, ok := s.todoNow(t.TodoID); ok {
 			if err := s.putSupervisorTitle(ctx, mid, sid, s.supervisorSessionTitle(ctx, root.Title)); err != nil {

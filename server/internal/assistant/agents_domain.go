@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -30,7 +33,84 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 			}
 		},
 		StartTimeout: func() time.Duration { return agentStartTimeout }, Logf: s.logf, Peers: s.peerA2A, Standing: agentStanding{s},
+		Roles: agentRoles{s},
 	})
+}
+
+// agentRoles gives a2a_create's new Agents the owner's derived roles, never more than their starter holds.
+type agentRoles struct{ s *Service }
+
+func (a agentRoles) Spawn(ctx context.Context, caller agents.Ref, machine, role string) (string, error) {
+	return a.s.spawnRole(ctx, caller.Machine, caller.Session, machine, role)
+}
+
+// spawnRole is the derived role the Agent that the session of machine starts on target is born with, "" for none. It is
+// refused when the tool policy defines no such role for a new Agent, or when the Agent would hold what its starter does
+// not (sessioncap.CanSpawnRole). A plain start of a plain session is as it always was.
+func (s *Service) spawnRole(ctx context.Context, machine, session, target, role string) (string, error) {
+	machine = s.canonical(machine)
+	mine, err := s.roles.Of(ctx, machine, session)
+	if err != nil || role == "" && mine == "" {
+		return "", err
+	}
+	policy, _, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return "", err
+	}
+	kind := sessioncap.KindWorker
+	var derived *sessioncap.KindPolicy
+	if role != "" {
+		if derived = policy.Derived(role); derived == nil {
+			return "", fmt.Errorf("tool_policy has no role %q for a new Agent (persona_settings describe tool_policy)", role)
+		}
+		if kind = derived.Extends; kind != sessioncap.KindWorker && kind != sessioncap.KindGuest {
+			return "", fmt.Errorf("role %q extends %s: a new Agent takes a role that extends worker or guest", role, kind)
+		}
+	}
+	if !s.isWorkMachine(machine) && s.fromMainConversation(ctx, ToolCall{MachineID: machine, SessionID: session}) {
+		return role, nil
+	}
+	meta, err := s.toolSession(ctx, machine, session, s.assistantDiscovery(ctx, machine, session), false)
+	if err != nil {
+		return "", err
+	}
+	mineRole := sessioncap.Role(meta.Call.Role)
+	child := sessioncap.Builtin(kind.Role(), nil).Under(policy.For(kind))
+	if derived != nil {
+		child = sessioncap.Builtin(kind.Role(), nil).Under(derived)
+	}
+	held, err := s.effectiveTools(ctx, meta.Session.Policy.(sessioncap.Policy), meta.Session.WorkNode, meta.Call.Assistant)
+	if err != nil {
+		return "", err
+	}
+	given, err := s.effectiveTools(ctx, child, s.isWorkMachine(target), kind == sessioncap.KindGuest)
+	if err != nil {
+		return "", err
+	}
+	if err := sessioncap.CanSpawnRole(held, given, s.conversationKind(ctx, machine, session, mineRole), kind); err != nil {
+		return "", err
+	}
+	return role, nil
+}
+
+// effectiveTools are the tools policy lists for a session on a computer for work or not, each with whether a call of
+// it waits for the owner; assistant: its extension tools are the assistant conversations' too.
+func (s *Service) effectiveTools(ctx context.Context, policy sessioncap.Policy, work, assistant bool) (sessioncap.Effective, error) {
+	var shared, own []proto.Tool
+	if !work {
+		shared, own = s.extensionCatalog(ctx, assistant)
+	}
+	brokered, err := s.mcpSources.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Only listed, never called: no handlers are bound.
+	registry := newToolRegistry(shared, own, nil, nil, s.mcpSourceProvider(brokered, policy))
+	out := sessioncap.Effective{}
+	for _, t := range registry.Catalog(toolreg.Session{Policy: policy, Knowledge: s.knowledge.Mounted(), WorkNode: work}, nil) {
+		out[t.Name] = policy.Asks(t.Name, registry.Tags(t.Name))
+	}
+	return out, nil
 }
 
 // agentStanding hands a new peer Agent the owner's rules; a work computer's gets none.

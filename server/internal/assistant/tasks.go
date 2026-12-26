@@ -122,7 +122,9 @@ type PlanTask struct {
 	// Parent is the supervisor's task ID in a stored worker plan.
 	Role   string `json:"role,omitempty"`
 	Parent string `json:"parent,omitempty"`
-	OnDone string `json:"on_done,omitempty"` // "wake": its acceptance sends the planning conversation one message (uplink)
+	// AssignedRole is the derived role (tool_policy's extends) the task's Agents are born with, "" for none.
+	AssignedRole string `json:"assigned_role,omitempty"`
+	OnDone       string `json:"on_done,omitempty"` // "wake": its acceptance sends the planning conversation one message (uplink)
 	// PartOf and After: the request the task's to-do is a piece of and the pieces of it the to-do waits for
 	// (todo_pieces.go), checked when the plan is made and written on the to-do when the task starts; left out, a task on
 	// a to-do (todo_id) keeps that to-do's own. Not what the apps send back with an edit.

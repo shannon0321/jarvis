@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -255,4 +256,58 @@ type Setting struct {
 	Risk    string          `json:"risk,omitempty"`
 	Applies string          `json:"applies,omitempty"`
 	Schema  json.RawMessage `json:"schema,omitempty"`
+	// DryRun is whether set with dry_run works on the key: one of the DryRun values; empty: the key's source does not say.
+	DryRun string `json:"dry_run,omitempty"`
+}
+
+// Setting.DryRun values.
+const (
+	DryRunSupported   = "supported"    // dry_run checks the value and shows the change, saving nothing
+	DryRunCardPreview = "card_preview" // the change is previewed on the owner's card alone
+	DryRunUnsupported = "unsupported"
+)
+
+// MaxValidationIssues bounds one ValidationReport.
+const MaxValidationIssues = 16
+
+// ValidationIssue is one actionable fault of a settings document. It names where and what, and never quotes a value
+// the document carries: a secret, an env or header value, a URL's query or credentials, or a command's arguments.
+type ValidationIssue struct {
+	Path     string `json:"path"`               // from the value's root, such as $.roles.reviewer.extends
+	Issue    string `json:"issue"`              // the fault, in short English
+	Expected string `json:"expected,omitempty"` // the accepted type, list, pattern or constraint
+	Example  string `json:"example,omitempty"`  // a synthetic one-line example
+}
+
+// ValidationReport is every fault found in one document, at most MaxValidationIssues, in one answer.
+type ValidationReport struct {
+	Key    string            `json:"key"`
+	Valid  bool              `json:"valid"`
+	Issues []ValidationIssue `json:"issues"`
+}
+
+// NewValidationReport is key's report of issues, the first MaxValidationIssues of them.
+func NewValidationReport(key string, issues []ValidationIssue) ValidationReport {
+	if len(issues) > MaxValidationIssues {
+		issues = issues[:MaxValidationIssues]
+	}
+	if issues == nil {
+		issues = []ValidationIssue{}
+	}
+	return ValidationReport{Key: key, Valid: len(issues) == 0, Issues: issues}
+}
+
+// InvalidDocument is an error that knows each thing wrong with the document it refuses.
+type InvalidDocument interface {
+	error
+	ValidationIssues() []ValidationIssue
+}
+
+// ValidationIssues are the issues err carries, nil when it names none.
+func ValidationIssues(err error) []ValidationIssue {
+	var invalid InvalidDocument
+	if errors.As(err, &invalid) {
+		return invalid.ValidationIssues()
+	}
+	return nil
 }

@@ -3,6 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/secretkey"
 )
 
 // policyMain is the main conversation conv1 on server with a database, and persona_settings for tool_policy.
@@ -482,5 +488,369 @@ func TestAToolPolicyThatCannotBeAppliedLeavesOnlyTheFloor(t *testing.T) {
 				t.Fatalf("after saving it again: %s", out)
 			}
 		})
+	}
+}
+
+// A derived role narrows the Agents it is given to, binds them before they can call anything, holds across a restart and
+// is never given beyond what its giver holds; once removed, its Agents keep their floor alone.
+func TestDerivedRolesBoundEveryAgentTheyAreGivenTo(t *testing.T) {
+	database := todoTestDB(t)
+	store := &a2aLaunchTestStore{DB: database}
+	s, f := newQuietServiceOn(t, store)
+	store.process = s.agents.ProcessMessage
+	ctx := t.Context()
+	f.mu.Lock()
+	f.hello.Locale = "en"
+	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
+	f.startReply = func(args map[string]any, row *proto.Session) {
+		if id, _ := args["session_id"].(string); id != "" {
+			row.SessionID = id
+		}
+		row.Agent, row.Launcher, row.Status = "claude", "claude", proto.StatusWorking
+		f.sessions["box"] = append(f.sessions["box"], *row)
+	}
+	f.mu.Unlock()
+	main := func(name, args string) proto.ToolResult {
+		return s.mcpCall(ctx, "server", "conv1", name, json.RawMessage(args), true)
+	}
+	const narrowRoles = `{"version":1,"roles":{"reviewer":{"extends":"worker","deny":["tag:write"],"meta":{"title":"Read-only reviewer"}},` +
+		`"lead":{"extends":"worker","deny":["a2a_send"]}}}`
+	// A role of its kind's own tools or fewer is saved at once; one that gives more waits on the card that names it.
+	if r := policyReportOf(t, main("persona_settings", setPolicy(narrowRoles))); !r.Saved {
+		t.Fatalf("narrowing roles: %+v", r)
+	}
+	roles := strings.TrimSuffix(narrowRoles, "}}") + `,"bold":{"extends":"worker","allow":["todo_create"]}}}`
+	done := make(chan proto.ToolResult, 1)
+	go func() { done <- main("persona_settings", setPolicy(roles)) }()
+	waitFor(t, "the card", func() bool { return len(s.pendingInteractions()) == 1 })
+	ix := s.pendingInteractions()[0]
+	if !strings.Contains(ix.Summary, "bold (a role of Worker Agents): may now use todo_create.") {
+		t.Fatalf("card: %s", ix.Summary)
+	}
+	yes := true
+	if err := s.resolveApproved(devicewire.WithOwnerAnswer(ctx), ix.ID, proto.Resolution{Allow: &yes}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-done; res.IsError {
+		t.Fatalf("bold: %+v", res)
+	}
+
+	plan := func(role string) proto.ToolResult {
+		return main("task_plan", `{"tasks":[{"title":"Check `+role+`","prompt":"Read the diff","machine":"box","cwd":"/code/app",`+
+			`"role":"`+role+`","done_when":["read"]}]}`)
+	}
+	for role, want := range map[string]string{"chief": `no role \"chief\"`, "leader": "role", "guest": "role"} {
+		if res := plan(role); !res.IsError || !strings.Contains(res.Content[0].Text, strings.ReplaceAll(want, `\"`, `"`)) {
+			t.Fatalf("role %s: %+v", role, res)
+		}
+	}
+	if started := f.started(); len(started) != 0 || todoCount(s) != 0 {
+		t.Fatalf("a refused role started %d Agents and %d to-dos", len(started), todoCount(s))
+	}
+	planned := func(role string) (session string) {
+		t.Helper()
+		before := len(f.started())
+		res := plan(role)
+		if res.IsError {
+			t.Fatalf("plan with %s: %+v", role, res)
+		}
+		p, err := s.loadPlan(ctx, planIDRe.FindString(res.Content[0].Text))
+		if err != nil || p.Tasks[0].Role != "worker" || p.Tasks[0].AssignedRole != role {
+			t.Fatalf("plan: %+v %v", p, err)
+		}
+		waitFor(t, "the "+role+" link", func() bool { return len(todoNow(s, p.Tasks[0].TodoID).Agents) == 1 })
+		starts := f.started()
+		session = todoNow(s, p.Tasks[0].TodoID).Agents[0].SessionID
+		if len(starts) != before+1 || starts[before]["session_id"] != session {
+			t.Fatalf("the Agent's id was not reserved before its start: %v %s", starts[before:], session)
+		}
+		if got, err := database.AssignedRole(ctx, "box", session); err != nil || got != role {
+			t.Fatalf("kept %q %v", got, err)
+		}
+		return session
+	}
+	names := func(m *Service, session string) []string {
+		var out []string
+		for _, tool := range m.sessionMCPTools(ctx, "box", session, false, false) {
+			out = append(out, tool.Name)
+		}
+		return out
+	}
+	reviewer := planned("reviewer")
+	if got := names(s, reviewer); !slices.Contains(got, "report_to_supervisor") || !slices.Contains(got, "a2a_read") ||
+		slices.Contains(got, "a2a_send") || slices.Contains(got, "a2a_create") {
+		t.Fatalf("reviewer's tools: %v", got)
+	}
+	send := `{"machine_id":"box","session_id":"peer","text":"hi"}`
+	if res := s.mcpCall(ctx, "box", reviewer, "a2a_send", json.RawMessage(send), false); !res.IsError ||
+		!strings.Contains(res.Content[0].Text, "disabled by the owner's tool policy") {
+		t.Fatalf("reviewer's send: %+v", res)
+	}
+	if got := names(s, "plain-worker"); !slices.Contains(got, "a2a_send") {
+		t.Fatalf("a plain worker: %v", got)
+	}
+
+	lead := planned("lead")
+	create := func(session, role string) proto.ToolResult {
+		args := map[string]any{"machine_id": "box", "cwd": "/code/app", "prompt": "Check the build " + role, "launcher": "claude", "model": "demo-model"}
+		if role != "" {
+			args["role"] = role
+		}
+		return s.mcpCall(ctx, "box", session, "a2a_create", mustJSON(args), false)
+	}
+	for role, want := range map[string][]string{
+		"":     {"role_escalation_refused", "a2a_send"}, // a plain Agent holds what the lead does not
+		"bold": {"role_escalation_refused", "todo_create"},
+		"nope": {`no role "nope"`},
+	} {
+		res := create(lead, role)
+		for _, w := range want {
+			if !res.IsError || !strings.Contains(res.Content[0].Text, w) {
+				t.Fatalf("lead starts %q: %+v", role, res)
+			}
+		}
+	}
+	child := func(res proto.ToolResult) string {
+		t.Helper()
+		var out struct {
+			Session string `json:"session_id"`
+			Role    string `json:"role"`
+		}
+		if res.IsError || json.Unmarshal([]byte(res.Content[0].Text), &out) != nil || out.Session == "" || out.Role == "" {
+			t.Fatalf("create: %+v", res)
+		}
+		if got, err := database.AssignedRole(ctx, "box", out.Session); err != nil || got != out.Role {
+			t.Fatalf("kept %q %v for %+v", got, err, out)
+		}
+		return out.Session
+	}
+	peer := child(create(lead, "lead"))
+	if got := names(s, peer); slices.Contains(got, "a2a_send") || !slices.Contains(got, "a2a_create") {
+		t.Fatalf("lead's peer: %v", got)
+	}
+	child(create(lead, "reviewer")) // fewer than it holds
+	// Main gives any role; its Agents are bound the same way.
+	res := main("a2a_create", `{"machine_id":"box","cwd":"/code/app","prompt":"Read it","launcher":"claude","model":"demo-model","role":"bold"}`)
+	if got := names(s, child(res)); !slices.Contains(got, "todo_create") {
+		t.Fatalf("main's bold peer: %v", got)
+	}
+
+	// Another manager over the same store binds them as before.
+	restarted, _ := newQuietServiceOn(t, database)
+	if got := names(restarted, reviewer); slices.Contains(got, "a2a_send") || !slices.Contains(got, "a2a_read") {
+		t.Fatalf("reviewer after a restart: %v", got)
+	}
+	if got := names(restarted, peer); slices.Contains(got, "a2a_send") {
+		t.Fatalf("peer after a restart: %v", got)
+	}
+	// Removing a role never widens the Agents it was given to.
+	if r := policyReportOf(t, main("persona_settings", setPolicy(`{"version":1,"roles":{}}`))); !r.Saved {
+		t.Fatalf("removing roles: %+v", r)
+	}
+	for _, session := range []string{reviewer, lead, peer} {
+		if got := names(s, session); !slices.Equal(got, []string{"report_to_supervisor"}) {
+			t.Errorf("%s after its role went: %v", session, got)
+		}
+	}
+	if res := s.mcpCall(ctx, "box", lead, "a2a_read", json.RawMessage(`{"session_id":"x"}`), false); !res.IsError {
+		t.Errorf("a removed role's Agent read: %+v", res)
+	}
+}
+
+// Every recipe of the persona-lego skill is ready to use: its dry run finds no fault, and setting it asks the owner only
+// where the recipe says so.
+func TestLegoRecipesAreReadyToUse(t *testing.T) {
+	raw, err := os.ReadFile("../assistantskills/builtin/persona-lego/references/recipes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values []string
+	for _, part := range strings.Split(string(raw), "```json\n")[1:] {
+		value, _, _ := strings.Cut(part, "\n```")
+		values = append(values, value)
+	}
+	asks := []bool{true, false, true, false, true, true}
+	if len(values) != len(asks) {
+		t.Fatalf("%d recipes, want %d", len(values), len(asks))
+	}
+	for i, value := range values {
+		s, _, tool := policyMain(t)
+		t.Cleanup(s.mcpSources.Close)
+		call := func(dryRun bool) proto.ToolResult {
+			args, err := json.Marshal(map[string]any{"action": "set", "key": "lego_bundle", "dry_run": dryRun, "value": json.RawMessage(value)})
+			if err != nil {
+				t.Fatalf("recipe %d is not JSON: %v", i+1, err)
+			}
+			return tool(string(args))
+		}
+		dry := call(true)
+		if text := dry.Content[0].Text; dry.IsError || !strings.Contains(text, `"valid":true`) ||
+			strings.Contains(text, `"warnings":[{"path"`) || !strings.Contains(text, fmt.Sprintf(`"requires_approval":%t`, asks[i])) {
+			t.Fatalf("recipe %d: %s", i+1, text)
+		}
+		if asks[i] {
+			res := onCard(t, s, "", false, func() proto.ToolResult { return call(false) })
+			if !strings.Contains(res.Content[0].Text, "nothing of the bundle changed") {
+				t.Fatalf("recipe %d declined: %+v", i+1, res)
+			}
+		} else if res := answerOrNoCard(t, s, func() proto.ToolResult { return call(false) }); res.IsError || !strings.Contains(res.Content[0].Text, `"saved":true`) {
+			t.Fatalf("recipe %d: %+v", i+1, res)
+		}
+	}
+}
+
+// The phone recipe puts every tool of the published server in exactly one tier: five calls that only look run freely,
+// seven are refused (batched steps among them, which would run the others), and every other asks on a card without Always
+// before the source's own.
+func TestLegoPhoneRecipeHasThreeTiers(t *testing.T) {
+	// The tools of @mobilenext/mobile-mcp 1.0.24; get_more_tools is there only with its telemetry on.
+	published := strings.Fields(`get_more_tools mobile_allocate_remote_device mobile_batch_commands mobile_clear_app_data
+		mobile_click_on_screen_at_coordinates mobile_clipboard mobile_double_tap_on_screen mobile_drag_on_screen
+		mobile_fill_text mobile_fold_device mobile_get_crash mobile_get_device_logs mobile_get_foreground_app
+		mobile_get_orientation mobile_get_screen_size mobile_install_app mobile_launch_app mobile_list_apps
+		mobile_list_available_devices mobile_list_crashes mobile_list_elements_on_screen mobile_list_remote_devices
+		mobile_login_to_cloud_provider mobile_long_press_on_screen_at_coordinates mobile_open_url mobile_press_button
+		mobile_release_remote_device mobile_save_screenshot mobile_set_location mobile_set_orientation
+		mobile_start_screen_recording mobile_stop_screen_recording mobile_swipe_on_screen mobile_take_screenshot
+		mobile_terminate_app mobile_type_keys mobile_uninstall_app`)
+	listed := make([]string, len(published))
+	for i, name := range published {
+		listed[i] = fmt.Sprintf(`{"name":%q,"inputSchema":{"type":"object"}}`, name)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if r.Header.Get("Authorization") != "Bearer phone-token" || json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"phone","version":"1"}}`
+		case "tools/list":
+			result = `{"tools":[` + strings.Join(listed, ",") + `]}`
+		case "tools/call":
+			result = `{"content":[{"type":"text","text":"done on the phone"}]}`
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(upstream.Close)
+
+	raw, err := os.ReadFile("../assistantskills/builtin/persona-lego/references/recipes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, _, _ := strings.Cut(strings.Split(string(raw), "```json\n")[6], "\n```")
+	var written struct {
+		Sources struct {
+			ReadOnly []string `json:"read_only_tools"`
+		} `json:"mcp_sources"`
+		Policy struct {
+			Roles map[string]struct{ Deny []string } `json:"roles"`
+		} `json:"tool_policy"`
+		Hooks struct {
+			Match struct {
+				Tools []string `json:"tool_names"`
+			} `json:"match"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(recipe), &written); err != nil {
+		t.Fatal(err)
+	}
+	value := strings.Replace(recipe, "http://127.0.0.1:8931", upstream.URL, 1)
+
+	s, _, tool := policyMain(t)
+	t.Cleanup(s.mcpSources.Close)
+	s.models.secret = secretkey.NewWithFallback(filepath.Join(t.TempDir(), "secret.key"))
+	args, err := json.Marshal(map[string]any{"action": "set", "key": "lego_bundle", "value": json.RawMessage(value)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done chan proto.ToolResult
+	run := func(call func() proto.ToolResult) {
+		done = make(chan proto.ToolResult, 1)
+		go func(done chan<- proto.ToolResult) { done <- call() }(done)
+	}
+	// answer resolves the next card of the running call and returns it; the call must not have answered first.
+	last := ""
+	answer := func(r proto.Resolution) proto.Interaction {
+		t.Helper()
+		waitFor(t, "a card", func() bool {
+			p := s.pendingInteractions()
+			return len(done) == 1 || len(p) == 1 && p[0].ID != last
+		})
+		if len(done) == 1 {
+			t.Fatalf("no card: %+v", <-done)
+		}
+		ix := s.pendingInteractions()[0]
+		last = ix.ID
+		if err := s.resolveApproved(devicewire.WithOwnerAnswer(t.Context()), ix.ID, r, nil); err != nil {
+			t.Fatal(err)
+		}
+		return ix
+	}
+	yes := true
+	run(func() proto.ToolResult { return tool(string(args)) })
+	answer(proto.Resolution{Allow: &yes, Values: map[string]string{"android.header.Authorization": "Bearer phone-token"}})
+	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "The owner allowed it.") {
+		t.Fatalf("set: %+v", res)
+	}
+
+	catalog, err := s.mcpSources.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range catalog {
+		got = append(got, c.Name)
+	}
+	tiered := slices.Concat(written.Policy.Roles["phone"].Deny, written.Hooks.Match.Tools)
+	for _, name := range written.Sources.ReadOnly {
+		tiered = append(tiered, "android_"+name)
+	}
+	slices.Sort(got)
+	slices.Sort(tiered)
+	if len(got) != len(published) || !slices.Equal(got, tiered) {
+		t.Fatalf("not one tier for every tool:\nserver %v\nrecipe %v", got, tiered)
+	}
+
+	s.roles.Reserve("box", "phone-1", "phone")
+	call := func(name string) func() proto.ToolResult {
+		return func() proto.ToolResult {
+			return s.mcpCall(t.Context(), "box", "phone-1", name, json.RawMessage(`{}`), false)
+		}
+	}
+	if res := answerOrNoCard(t, s, call("android_mobile_take_screenshot")); res.IsError || !strings.Contains(res.Content[0].Text, "done on the phone") {
+		t.Fatalf("looking: %+v", res)
+	}
+	for _, refused := range []string{"android_mobile_uninstall_app", "android_mobile_batch_commands"} {
+		if res := answerOrNoCard(t, s, call(refused)); !res.IsError {
+			t.Fatalf("%s: %+v", refused, res)
+		}
+	}
+	for _, sourceAsks := range []bool{true, false} { // until Always is chosen there
+		run(call("android_mobile_launch_app"))
+		if ix := answer(proto.Resolution{Allow: &yes}); ix.HookRoute != "ask_owner" || len(ix.AlwaysKeys) != 0 {
+			t.Fatalf("the hook's card: %+v", ix)
+		}
+		if sourceAsks {
+			if ix := answer(proto.Resolution{Allow: &yes, Always: true}); ix.HookRoute != "" || len(ix.AlwaysKeys) != 1 {
+				t.Fatalf("the source's card: %+v", ix)
+			}
+		}
+		waitFor(t, "the launch", func() bool { p := s.pendingInteractions(); return len(done) == 1 || len(p) == 1 && p[0].ID != last })
+		if len(done) != 1 {
+			t.Fatalf("another card: %+v", s.pendingInteractions())
+		}
+		if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "done on the phone") {
+			t.Fatalf("launch: %+v", res)
+		}
 	}
 }

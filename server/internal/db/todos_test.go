@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -674,4 +675,62 @@ func (d *DB) AutoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 // LinkTodoAgent links an agent manually to a todo.
 func (d *DB) LinkTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError string, linkedAt time.Time) ([]string, error) {
 	return d.LinkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, "manual", "", linkedAt)
+}
+
+// The derived role a session was born with is read back after a reopen, from its launch first, else from its first to-do
+// link that has one.
+func TestAssignedRoleOutlivesTheManager(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manager.sqlite")
+	d, err := Open(t.Context(), path, ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	ctx, now := t.Context(), time.Now().Truncate(time.Millisecond)
+	link := func(todo, session, role string) {
+		t.Helper()
+		if _, err := d.LinkTodoAgentWithSource(WithAssignedRole(ctx, role), todo, "box", session, "Agent", "/cwd", "claude", "", "manual", "", now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+	}
+	for _, id := range []string{"td1", "td2"} {
+		if err := d.CreateTodo(ctx, TodoRow{ID: id, Title: id, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("td1", "worker", "reviewer")
+	link("td2", "worker", "helper")
+	link("td1", "worker", "") // a later link without one keeps the role it was born with
+	if _, err := d.A2ACreate(ctx, A2ARow{ID: "a1", Owner: "session:box/main", Request: "r1", TargetMachine: "box", TargetSession: "peer",
+		SourceMachine: "box", SourceSession: "main", State: "queued", Body: []byte(`{"start":{}}`), AssignedRole: "reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+	// A notice and a plain message give their recipient no role, whatever they carry.
+	for id, row := range map[string]A2ARow{
+		"n1": {Owner: "persona", TargetSession: "told", SourceSession: "main", Body: []byte(`{"start":{}}`), AssignedRole: "reviewer"},
+		"m1": {Owner: "session:box/main", TargetSession: "told", SourceSession: "main", Body: []byte(`{}`), AssignedRole: "reviewer"},
+	} {
+		row.ID, row.Request, row.TargetMachine, row.SourceMachine, row.State = id, id, "box", "box", "queued"
+		if _, err := d.A2ACreate(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+	if d, err = Open(ctx, path, ManagerSet); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	for session, want := range map[string]string{"worker": "reviewer", "peer": "reviewer", "told": "", "nobody": ""} {
+		if got, err := d.AssignedRole(ctx, "box", session); err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", session, got, err, want)
+		}
+	}
+	if got, err := d.AssignedRole(ctx, "other", "worker"); err != nil || got != "" {
+		t.Errorf("another computer: %q %v", got, err)
+	}
+	row, err := d.A2AGet(ctx, "a1")
+	if err != nil || row.AssignedRole != "reviewer" {
+		t.Fatalf("launch: %+v %v", row, err)
+	}
 }

@@ -202,3 +202,115 @@ func TestResealExtensionBricks(t *testing.T) {
 		t.Fatalf("sealed values %d %v", len(vals), err)
 	}
 }
+
+// A bundle stages its candidates under one card and becomes active whole: only the changes the card showed, over the
+// definitions they were compared with. Declining it leaves nothing.
+func TestAnExtensionBundleIsMadeWholeOrNotAtAll(t *testing.T) {
+	d, ctx := brickDB(t), t.Context()
+	if _, err := d.CommitExtensionBrick(ctx, BrickPolicy, "roles", `{"old":1}`, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CommitExtensionBrick(ctx, BrickHook, "old-hook", `{"h":0}`, 0); err != nil {
+		t.Fatal(err)
+	}
+	changes := []BundleChange{
+		{Kind: BrickPolicy, ID: "roles", Body: `{"new":1}`, Revision: 1, Staged: true},
+		{Kind: BrickHook, ID: "new-hook", Body: `{"h":1}`, Staged: true},
+		{Kind: BrickHook, ID: "old-hook", Revision: 1, Remove: true},
+		{Kind: BrickSource, ID: "demo", Body: `{"s":1}`, Staged: true, Catalog: `[]`, SealedEnv: "env", SealedHeaders: "hdr"},
+	}
+	digest := BundleDigest(changes)
+	if digest != BundleDigest([]BundleChange{changes[3], changes[2], changes[1], changes[0]}) {
+		t.Fatal("the digest depends on the order")
+	}
+	stage := func(card string) {
+		t.Helper()
+		if err := d.StageExtensionBundle(ctx, changes, card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() string {
+		t.Helper()
+		var out []string
+		for _, kind := range []string{BrickPolicy, BrickHook, BrickSource} {
+			rows, err := d.ExtensionBricks(ctx, kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range rows {
+				out = append(out, fmt.Sprintf("%s/%s=%s@%d pending=%s card=%s", b.Kind, b.ID, b.Body, b.Revision, b.PendingBody, b.PendingCardID))
+			}
+		}
+		return strings.Join(out, "; ")
+	}
+	before := state()
+	stage("ix_1")
+	if got := state(); !strings.Contains(got, `policy/roles={"old":1}@1 pending={"new":1} card=ix_1`) {
+		t.Fatalf("staged: %s", got)
+	}
+	// A rejected card leaves no trace, and the definitions in force are as they were.
+	if err := d.DiscardExtensionBundle(ctx, "ix_1"); err != nil {
+		t.Fatal(err)
+	}
+	if after := state(); after != before {
+		t.Fatalf("residue: %s, was %s", after, before)
+	}
+	if err := d.PromoteExtensionBundle(ctx, changes, "ix_1", digest); !errors.Is(err, ErrBrickChanged) {
+		t.Fatalf("a discarded card: %v", err)
+	}
+	// Tampered or changed candidates fail the whole bundle.
+	stage("ix_2")
+	for name, try := range map[string]struct {
+		card, digest string
+		changes      []BundleChange
+	}{
+		"another card":      {"ix_x", digest, changes},
+		"another digest":    {"ix_2", BundleDigest(changes[:2]), changes},
+		"a change left out": {"ix_2", BundleDigest(changes[:3]), changes[:3]},
+	} {
+		if err := d.PromoteExtensionBundle(ctx, try.changes, try.card, try.digest); !errors.Is(err, ErrBrickChanged) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := d.Exec(ctx, `UPDATE extension_bricks SET pending_body = '{"sneaky":1}' WHERE kind = 'policy'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PromoteExtensionBundle(ctx, changes, "ix_2", digest); !errors.Is(err, ErrBrickChanged) {
+		t.Fatalf("a tampered candidate: %v", err)
+	}
+	if got := state(); strings.Contains(got, "new-hook={") || !strings.Contains(got, `old-hook={"h":0}@1`) {
+		t.Fatalf("part of a refused bundle was made: %s", got)
+	}
+	if err := d.DiscardExtensionBundle(ctx, "ix_2"); err != nil {
+		t.Fatal(err)
+	}
+	stage("ix_3")
+	if err := d.PromoteExtensionBundle(ctx, changes, "ix_3", digest); err != nil {
+		t.Fatal(err)
+	}
+	want := `policy/roles={"new":1}@2 pending= card=; hook/new-hook={"h":1}@1 pending= card=; source/demo={"s":1}@1 pending= card=`
+	if got := state(); got != want {
+		t.Fatalf("made: %s, want %s", got, want)
+	}
+	source, _, err := d.ExtensionBrick(ctx, BrickSource, "demo")
+	if err != nil || !source.Approved() || source.ToolCatalog != `[]` || source.SealedEnv != "env" || source.SealedHeaders != "hdr" {
+		t.Fatalf("source: %+v %v", source, err)
+	}
+	// Without a card only what is already in force may change, and a change against an old revision fails it all.
+	direct := []BundleChange{{Kind: BrickPolicy, ID: "roles", Body: `{"narrow":1}`, Revision: 2},
+		{Kind: BrickSource, ID: "other", Body: `{"s":2}`}}
+	if err := d.PromoteExtensionBundle(ctx, direct, "", ""); !errors.Is(err, ErrBrickChanged) {
+		t.Fatalf("a new source without a card: %v", err)
+	}
+	direct[1] = BundleChange{Kind: BrickHook, ID: "new-hook", Body: `{"h":2}`, Revision: 9}
+	if err := d.PromoteExtensionBundle(ctx, direct, "", ""); !errors.Is(err, ErrBrickChanged) {
+		t.Fatalf("an old revision: %v", err)
+	}
+	if got := state(); got != want {
+		t.Fatalf("a failed direct bundle wrote: %s", got)
+	}
+	direct[1].Revision = 1
+	if err := d.PromoteExtensionBundle(ctx, direct, "", ""); err != nil {
+		t.Fatal(err)
+	}
+}

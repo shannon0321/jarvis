@@ -195,6 +195,9 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	m := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: c.Owner, Request: key, TargetMachine: to.Machine,
 		TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session, State: a2aQueued},
 		messageBody: messageBody{Text: text, SourceTitle: c.title, Start: start}}
+	if start != nil {
+		m.AssignedRole = start.Role
+	}
 	m.Causal = db.CausalFrom(ctx)
 	if m.Causal.Trust == "" && c.Ref.Session != "" {
 		// Older entry points can reach the delivery domain without a tool snapshot.
@@ -242,6 +245,9 @@ func a2aRetryKeys(to Ref, text string, start *Start, now time.Time) []string {
 	}
 	if start != nil && start.CreateDir {
 		fields = append(fields, "create_dir", "true")
+	}
+	if start != nil && start.Role != "" {
+		fields = append(fields, "role", start.Role)
 	}
 	if start != nil && start.SpawnContract != (SpawnContract{}) {
 		contract, _ := json.Marshal(start.SpawnContract)

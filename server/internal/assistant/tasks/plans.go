@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
 type PlanStore interface {
@@ -69,11 +71,19 @@ func AppendPlanProblem(problems []error, index int, err error) []error {
 	return problems
 }
 
-func WorkerRole(role string) (string, error) {
-	if role != "" && role != "worker" {
-		return role, fmt.Errorf("role %q is invalid: omit role or use %q", role, "worker")
+// derivedRole is the shape of a derived role's id (assistant/sessioncap).
+var derivedRole = lazyre.New(`^[a-z][a-z0-9_-]{1,31}$`)
+
+// WorkerRole reads a task's role: the built-in worker, omitted or named, or one of the owner's derived roles beside it,
+// which the manager checks against the planner's authority before anything starts.
+func WorkerRole(role string) (worker, derived string, err error) {
+	switch {
+	case role == "" || role == "worker":
+		return "worker", "", nil
+	case derivedRole.MatchString(role) && !slices.Contains([]string{"main", "assistant", "scheduled", "supervisor", "guest", "leader"}, role):
+		return "worker", role, nil
 	}
-	return "worker", nil
+	return role, "", fmt.Errorf("role %q is invalid: omit role, use %q, or name a role of tool_policy", role, "worker")
 }
 
 // MemoryPlans provides the storeless plan ledger. The Manager guards accesses
