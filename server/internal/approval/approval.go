@@ -22,6 +22,20 @@ var ErrNotApplied = errors.New("the operation was not applied")
 // LauncherTool identifies a Manager-owned credential or gateway confirmation.
 const LauncherTool = "launcher_approval"
 
+type ownerRequiredKey struct{}
+
+// RequireOwner marks a call whose approval is left to its own owner card (the taint fence's mark for a settings write
+// with such a card): a handler changes nothing on a marked call without that card, however small the change.
+func RequireOwner(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerRequiredKey{}, true)
+}
+
+// OwnerRequired reports RequireOwner's mark.
+func OwnerRequired(ctx context.Context) bool {
+	required, _ := ctx.Value(ownerRequiredKey{}).(bool)
+	return required
+}
+
 // Operation is one immutable proposal and its owner-specific apply path. Apply
 // must recheck current state immediately before changing anything. Discard
 // releases any owner-side handle without applying; it is optional for direct

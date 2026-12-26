@@ -143,7 +143,7 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 		}
 	}
 	if a.Action == "revert" {
-		key, value, err := revertOf(a.Value)
+		key, value, err := RevertOf(a.Value)
 		if err != nil || a.Key != "" && a.Key != key {
 			return proto.TextResult("revert takes the revert_token of a change as value (and its key, if any)", true)
 		}
@@ -314,7 +314,8 @@ func revertToken(key string, before json.RawMessage) string {
 	return revertPrefix + base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func revertOf(value json.RawMessage) (string, json.RawMessage, error) {
+// RevertOf is the setting and the value a revert_token sets again.
+func RevertOf(value json.RawMessage) (string, json.RawMessage, error) {
 	var token string
 	if err := json.Unmarshal(value, &token); err != nil || !strings.HasPrefix(token, revertPrefix) {
 		return "", nil, errors.New("not a revert_token")

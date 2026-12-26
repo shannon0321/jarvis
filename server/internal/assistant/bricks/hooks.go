@@ -428,7 +428,8 @@ func body(rule *hookwire.RuleConfig) string {
 }
 
 // change applies changes, or with dryRun only says what applying them would do and, with an invocation, what would
-// match it. A change that only narrows is saved at once; what needs the owner waits together on one card.
+// match it. A change that only narrows is saved at once; what needs the owner waits together on one card. On a call
+// marked approvalops.OwnerRequired every change needs the owner.
 func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes []hookChange, adding, dryRun bool,
 	invocation *hookInvocation) (string, error) {
 	if len(changes) == 0 && invocation == nil {
@@ -456,7 +457,7 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 			switch {
 			case b.Paused && b.PausedBy == "breaker":
 				r.Resumed = append(r.Resumed, c.id)
-			case b.PendingDigest != "":
+			case b.PendingDigest != "" && !approvalops.OwnerRequired(ctx): // on a marked call the change stays waiting
 				r.Withdrawn = append(r.Withdrawn, c.id)
 			default:
 				continue
@@ -487,6 +488,9 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 			r.Note = "matched against the manager's rules; a computer's own hooks files are not read, and nothing ran"
 		}
 		return receiptHooks(r), nil
+	}
+	if approvalops.OwnerRequired(ctx) { // nothing is saved or resumed before the card
+		expanding, narrowing, r.Resumed = append(expanding, narrowing...), nil, nil
 	}
 	if len(narrowing) == 0 && len(expanding) == 0 {
 		r.Unchanged = true

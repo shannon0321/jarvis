@@ -201,7 +201,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 	if action != "remove" && c.Validate(ctx, v.pending(in)) != nil { // what the owner will type stands in
 		return proto.TextResult("invalid_launcher_settings", true)
 	}
-	if action == "set" && v.Base == nil && v.KeyMode == "" && !v.needsCard() {
+	if action == "set" && v.Base == nil && v.KeyMode == "" && !v.needsCard() && !approval.OwnerRequired(ctx) {
 		saved, err := c.Save(ctx, in, old)
 		if err != nil {
 			return proto.TextResult("launcher_update_failed", true)

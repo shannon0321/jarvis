@@ -130,7 +130,7 @@ func TestRevertTokenIsLeftOutForLongValues(t *testing.T) {
 	if revertToken("k", json.RawMessage(`"`+strings.Repeat("x", revertMax)+`"`)) != "" || revertToken("k", nil) != "" {
 		t.Fatal("a token for a value too long to send back or for none")
 	}
-	key, value, err := revertOf(json.RawMessage(`"` + revertToken("ui.theme", json.RawMessage(`"dark"`)) + `"`))
+	key, value, err := RevertOf(json.RawMessage(`"` + revertToken("ui.theme", json.RawMessage(`"dark"`)) + `"`))
 	if err != nil || key != "ui.theme" || string(value) != `"dark"` {
 		t.Fatalf("round trip: %q %s %v", key, value, err)
 	}

@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/artifactwatch"
+	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
@@ -22,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
@@ -441,26 +445,103 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 		}
 	}
 	args := i18n.Args{"tool": call.Name}
-	refusal := i18n.Err("assistant-causality.owner_required", args)
+	refuse := func(reason string) error { return i18n.Err("assistant-causality."+reason, args) }
 	switch causality.Fence(cause, fence.class, call.Arguments, fence.mutates, checked.Session != "" && s.elicitationReachable()) {
 	case hookwire.Deny:
-		return ctx, refusal
+		return ctx, refuse("owner_offline")
 	case hookwire.AskOwner:
+		if fence.class == "persona_settings" && s.asksOwnerItself(call.Arguments) {
+			return approvalops.RequireOwner(ctx), nil // one card, its handler's (waitPreparedCard)
+		}
 		// AskOwner routes straight to the owner and disables the Main and
 		// Always shortcuts. The card is single-use and stays on owner clients.
 		input := json.RawMessage(redact.Strict(string(call.Arguments), redactedMark))
 		if !json.Valid(input) {
 			input, _ = json.Marshal(string(input))
 		}
+		summary := i18n.T(s.lang(ctx), "assistant-causality.approval", args)
+		if fence.class == "persona_settings" {
+			input, summary = settingsFenceCard(call.Arguments, input, summary)
+		}
 		r, err := s.askHub(ctx, proto.Interaction{MachineID: call.MachineID, SessionID: call.SessionID,
 			Kind: proto.IxPermission, ToolName: call.Name, ToolInput: input, Private: true, HookRoute: string(hookwire.AskOwner),
-			Summary: i18n.T(s.lang(ctx), "assistant-causality.approval", args)})
-		if err != nil || !r.UserAllowed() {
-			return ctx, refusal
+			Summary: summary})
+		switch {
+		case err != nil:
+			s.logf("causality: ask the owner about %s: %v", call.Name, err)
+			return ctx, refuse("owner_offline")
+		case r.UserDenied():
+			return ctx, refuse("owner_denied")
+		case !r.UserAllowed():
+			return ctx, refuse("owner_timeout")
 		}
 		return context.WithValue(ctx, causalToolCheckKey{}, checked), nil
 	}
 	return ctx, nil
+}
+
+// asksOwnerItself reports a persona_settings write that would be asked for on its handler's own owner card too, which
+// says what changes: the tool policy, hooks, MCP sources, managed launchers and a model binding's bypassPermissions.
+// Those handlers take that card for every change they make while approvalops.OwnerRequired, so the fence leaves the
+// approval to it instead of asking twice. A write added to one of them must take its card on such a call too.
+func (s *Service) asksOwnerItself(args json.RawMessage) bool {
+	var a struct {
+		Action, Key string
+		Value       json.RawMessage
+		DryRun      bool `json:"dry_run"`
+	}
+	if json.Unmarshal(args, &a) != nil || a.DryRun { // a dry run raises no card of its own
+		return false
+	}
+	if a.Key == "" && a.Action == "revert" { // the token names the owner, as the settings dispatch reads it
+		return s.toolPolicy.Owns(a.Value) || s.hookRules.Owns(a.Value) || s.mcpSources.Owns(a.Value)
+	}
+	switch a.Key {
+	case bricks.Key, bricks.HooksKey, mcpsources.Key:
+		return slices.Contains([]string{"set", "add", "remove", "revert", "import"}, a.Action)
+	case "launchers": // sync and restore have no card; an import without an alias only lists
+		var v struct{ Alias string }
+		return a.Action == "add" || a.Action == "set" || a.Action == "remove" ||
+			a.Action == "import" && json.Unmarshal(a.Value, &v) == nil && strings.TrimSpace(v.Alias) != ""
+	}
+	var v struct {
+		PermissionMode string `json:"permission_mode"`
+	}
+	return a.Action == "set" && json.Unmarshal(a.Value, &v) == nil && v.PermissionMode == proto.ModeBypass &&
+		slices.ContainsFunc(modelPurposes, func(p ModelPurpose) bool { return a.Key == "models."+p.ID })
+}
+
+// settingsFenceCard is what the fence's own card shows for a settings write without a card of its own: after the
+// question, the action and the setting by name, then the new value with secrets masked (a revert's is the value its
+// token restores). input is the redacted arguments, where the name "key" reads as a secret's and is put back.
+func settingsFenceCard(args, input json.RawMessage, question string) (json.RawMessage, string) {
+	var a struct {
+		Action, Key, ID string
+		Value           json.RawMessage
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &a) != nil || json.Unmarshal(input, &fields) != nil {
+		return input, question
+	}
+	if a.Action == "revert" {
+		if key, value, err := settings.RevertOf(a.Value); err == nil {
+			a.Key, a.Value = key, value
+		}
+	}
+	name := redact.Text(a.Key, redactedMark)
+	change := strings.Join(strings.Fields(a.Action+" "+name+" "+redact.Text(a.ID, redactedMark)), " ")
+	if value := string(a.Value); value != "" && value != "null" {
+		var text string
+		if json.Unmarshal(a.Value, &text) == nil {
+			value = text
+		}
+		change += "\n" + redact.Strict(value, redactedMark)
+	}
+	if fields["key"] != nil {
+		fields["key"], _ = json.Marshal(name)
+		input, _ = json.Marshal(fields)
+	}
+	return input, question + "\n\n" + change
 }
 
 func (s *Service) invokeExtension(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {

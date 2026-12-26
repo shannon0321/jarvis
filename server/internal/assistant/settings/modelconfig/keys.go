@@ -289,12 +289,16 @@ func (d *Domain) set(ctx context.Context, u Use, raw json.RawMessage) (*settings
 		return i18n.Args{"purpose": d.deps.Name(l, u.ID), "key": u.key(),
 			"before": bindingText(l, before) + mark(r.facts.Override.Provider != ""), "after": bindingText(l, after) + mark(r.out.binding.Provider != "")}
 	}
-	if r.out.binding.PermissionMode == bypass && r.facts.Override.PermissionMode != bypass {
-		card := func(l i18n.Lang) string { return i18n.T(l, "assistant-model_settings.change_bypass", args(l)) }
+	bypassing := r.out.binding.PermissionMode == bypass && r.facts.Override.PermissionMode != bypass
+	card := func(l i18n.Lang) string { return i18n.T(l, "assistant-model_settings.change", args(l)) }
+	if bypassing {
+		card = func(l i18n.Lang) string { return i18n.T(l, "assistant-model_settings.change_bypass", args(l)) }
+	}
+	if bypassing || approval.OwnerRequired(ctx) {
 		return &settings.Change{Card: card, Apply: func(ctx context.Context) (string, error) { return d.ownerCard(ctx, u, card, in) }}, nil
 	}
 	return &settings.Change{
-		Card: func(l i18n.Lang) string { return i18n.T(l, "assistant-model_settings.change", args(l)) },
+		Card: card,
 		Apply: func(ctx context.Context) (string, error) {
 			if err := d.commit(ctx, u, in); err != nil {
 				return "", u.refusal(err)
@@ -343,8 +347,9 @@ func (in Patch) target() (launcher, model string) {
 	return launcher, model
 }
 
-// ownerCard saves a change to bypassPermissions only once the owner allows it on a native card: a conversation may not
-// grant itself, or what it starts, a mode that skips every permission prompt.
+// ownerCard saves a change only once the owner allows it on a native card: one to bypassPermissions (a conversation may
+// not grant itself, or what it starts, a mode that skips every permission prompt), and any on a call marked
+// approval.OwnerRequired.
 func (d *Domain) ownerCard(ctx context.Context, u Use, card func(i18n.Lang) string, in Patch) (string, error) {
 	now := d.deps.Now().UTC()
 	shown, _ := json.Marshal(map[string]string{"setting": u.key(), "action": "set"})
@@ -368,7 +373,7 @@ func (d *Domain) ownerCard(ctx context.Context, u Use, card func(i18n.Lang) stri
 		}}
 	out, err := d.deps.Approve(ctx, ix, op)
 	if err != nil {
-		return "", fmt.Errorf("%s: permission_mode bypassPermissions waits for the owner's native card, which could not be shown (%v); nothing changed", u.key(), err)
+		return "", fmt.Errorf("%s: this change waits for the owner's native card, which could not be shown (%v); nothing changed", u.key(), err)
 	}
 	return out.Text, nil
 }

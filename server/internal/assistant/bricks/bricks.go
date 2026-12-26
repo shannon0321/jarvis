@@ -306,7 +306,7 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 	before := d.base(ctx, brick)
 	// Setting what is in force changes nothing, unless the stored row is not that: then it is saved again.
 	if body == before && (brick.Body == "" || brick.Approved()) {
-		if brick.PendingDigest == "" || dryRun {
+		if brick.PendingDigest == "" || dryRun || approvalops.OwnerRequired(ctx) {
 			return receipt(report{Unchanged: true, DryRun: dryRun}), nil
 		}
 		// Setting what is in force withdraws the change that waits.
@@ -323,7 +323,7 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 		widens := len(effects.Reasons) > 0
 		return receipt(report{DryRun: true, RequiresApproval: &widens, effects: effects}), nil
 	}
-	if len(effects.Reasons) == 0 {
+	if len(effects.Reasons) == 0 && !approvalops.OwnerRequired(ctx) {
 		saved, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, policyID, body, brick.Revision)
 		if errors.Is(err, db.ErrBrickChanged) {
 			return "", errors.New("the policy changed meanwhile: get it and set it again")

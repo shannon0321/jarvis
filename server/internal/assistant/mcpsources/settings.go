@@ -229,7 +229,8 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		resuming := b.Approved() && b.Paused && b.PausedBy == "breaker" && e.change.Body == b.Body
 		e.rotateSecrets = target.rotateSecrets && e.change.Body == b.Body && !resuming
 		reasons := approvalReasons(e)
-		if e.change.Body == b.Body && len(reasons) == 0 && b.PendingCardID == "" && !resuming {
+		// Saving what is in force drops a change that waits, except on a marked call: it would go before the card.
+		if e.change.Body == b.Body && len(reasons) == 0 && (b.PendingCardID == "" || approvalops.OwnerRequired(ctx)) && !resuming {
 			continue
 		}
 		fx := effect{ID: target.ID, After: json.RawMessage(e.change.Body), Reasons: reasons}
@@ -269,7 +270,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		return jsonString(report), nil
 	}
 	report.Revert = &undo
-	if report.RequiresApproval {
+	if report.RequiresApproval || approvalops.OwnerRequired(ctx) {
 		return d.prepare(ctx, call, st, edits, report, roles)
 	}
 	return d.save(ctx, st, edits, report, "", nil)

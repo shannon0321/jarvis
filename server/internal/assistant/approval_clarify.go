@@ -7,6 +7,8 @@ import (
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -52,6 +54,9 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if reservedCard(ix) && !(op.NativeOnly && ix.ToolName == approvalops.LauncherTool) || ix.Kind != proto.IxPermission || op.Apply == nil {
 		return approvalops.Outcome{}, errClarifyUnavailable
 	}
+	if approvalops.OwnerRequired(ctx) { // the taint fence left its approval to this card (asksOwnerItself)
+		ix, op = s.untrustedCard(ctx, ix, op)
+	}
 	live := ix.MachineID != "" && ix.SessionID != ""
 	if live {
 		if err := s.conversationAvailable(ctx, ix.MachineID, ix.SessionID); err == nil {
@@ -83,6 +88,18 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 		return approvalops.Outcome{}, state.err
 	}
 	return state.outcome, nil
+}
+
+// untrustedCard is a settings card that stands for the taint fence's own: it says that the turn took in untrusted
+// input, and like the fence's card it is private, the owner's alone and answered with the fence's refusals.
+func (s *Service) untrustedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (proto.Interaction, approvalops.Operation) {
+	ix.Summary = i18n.T(s.lang(ctx), "assistant-causality.untrusted") + "\n\n" + ix.Summary
+	ix.Private, ix.HookRoute = true, string(hookwire.AskOwner)
+	args := i18n.Args{"tool": "persona_settings"}
+	op.NativeOnly = true
+	op.Denied = i18n.T(i18n.En, "assistant-causality.owner_denied", args)
+	op.Unanswered = i18n.T(i18n.En, "assistant-causality.owner_timeout", args)
+	return ix, op
 }
 
 // awaitPrepared releases only the original tool call when it moves to the waiting window. Final resolution, expiry and
