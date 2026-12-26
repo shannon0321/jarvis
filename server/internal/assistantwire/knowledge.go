@@ -36,22 +36,26 @@ type KnowledgeRule struct {
 // KnowledgeRules are the owner's rules: those in force, and those they ended or whose date passed, which can be
 // restored. A replaced rule is in neither.
 type KnowledgeRules struct {
-	Rules []KnowledgeRule `json:"rules"`
-	Ended []KnowledgeRule `json:"ended"`
+	Rules           []KnowledgeRule `json:"rules"`
+	Ended           []KnowledgeRule `json:"ended"`
+	ClearedDisputed []string        `json:"cleared_disputed,omitempty"`
 }
 
 // The operations of KnowledgeRulesPost.
 const (
-	KnowledgeRuleEnd     = "end"     // Page
-	KnowledgeRuleRestore = "restore" // Page
-	KnowledgeRuleUndo    = "undo"    // Line: the main conversation's line about a change
+	KnowledgeRuleEnd            = "end"             // Page
+	KnowledgeRuleRestore        = "restore"         // Page
+	KnowledgeRuleUndo           = "undo"            // Line: the main conversation's line about a change
+	KnowledgeRuleClearDispute   = "clear_dispute"   // Page
+	KnowledgeRuleRestoreDispute = "restore_dispute" // Page, Disputed
 )
 
 // KnowledgeRuleRequest changes a rule as the owner does in the app; the answer is the rules after it.
 type KnowledgeRuleRequest struct {
-	Op   string `json:"op"`
-	Page string `json:"page,omitempty"`
-	Line string `json:"line,omitempty"`
+	Op       string   `json:"op"`
+	Page     string   `json:"page,omitempty"`
+	Line     string   `json:"line,omitempty"`
+	Disputed []string `json:"disputed,omitempty"`
 }
 
 type KnowledgeStoreConfig struct {

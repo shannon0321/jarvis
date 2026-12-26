@@ -347,6 +347,92 @@ func TestTheOwnerEndsRestoresAndUndoesOnlyTheRuleFields(t *testing.T) {
 	}
 }
 
+func TestTheOwnerClearsAndRestoresARuleDispute(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := rulesStore(t, nil)
+	s.rule(t, "simplicity-first", "Delete before you add.", ScopeGlobal, "")
+	page := rulePage("simplicity-first")
+
+	var messages []string
+	s.engine.run = func(ctx context.Context, dir string, args ...string) (string, error) {
+		if gitSubcommand(args) == "commit" {
+			messages = append(messages, args[3])
+		}
+		return s.git.run(ctx, dir, args...)
+	}
+
+	if _, err := s.patchRule(t, page, PagePatch{Dispute: "First objection."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.patchRule(t, page, PagePatch{Dispute: "Second objection."}); err != nil {
+		t.Fatal(err)
+	}
+	wantDisputed := []string{"2026-01-02: First objection.", "2026-01-02: Second objection."}
+	if got := s.only(t).Disputed; !slices.Equal(got, wantDisputed) {
+		t.Fatalf("disputed before clear = %q, want %q", got, wantDisputed)
+	}
+
+	cleared, res, err := s.engine.ClearRuleDispute(ctx, page, "app/owner")
+	if err != nil || res.Status != "committed" || !slices.Equal(cleared, wantDisputed) {
+		t.Fatalf("ClearRuleDispute = %q, %+v, %v", cleared, res, err)
+	}
+	afterClear := s.only(t)
+	if afterClear.Text != "Delete before you add." || !afterClear.InForce(ruleDay) || len(afterClear.Disputed) != 0 {
+		t.Fatalf("rule after clear = %+v", afterClear)
+	}
+	if body := s.text(t, page); !strings.Contains(body, "Said by the owner.") || strings.Contains(body, "disputed:") {
+		t.Fatalf("page after clear:\n%s", body)
+	}
+	if len(messages) == 0 || !strings.Contains(messages[len(messages)-1], "Knowledge-Source: app/owner") {
+		t.Fatalf("commit message missing owner source: %q", messages)
+	}
+
+	// Clearing a rule with no dispute is refused.
+	if _, _, err := s.engine.ClearRuleDispute(ctx, page, "app/owner"); err == nil {
+		t.Fatal("expected error when clearing non-disputed rule")
+	}
+
+	// Restoring puts the exact cleared disputes back.
+	if _, err := s.engine.RestoreRuleDispute(ctx, page, cleared, "app/owner"); err != nil {
+		t.Fatalf("RestoreRuleDispute: %v", err)
+	}
+	if got := s.only(t).Disputed; !slices.Equal(got, wantDisputed) {
+		t.Fatalf("disputed after restore = %q, want %q", got, wantDisputed)
+	}
+
+	// Restoring again once a dispute is already present is refused as ErrRuleChangedSince.
+	if _, err := s.engine.RestoreRuleDispute(ctx, page, cleared, "app/owner"); !errors.Is(err, ErrRuleChangedSince) {
+		t.Fatalf("second restore err = %v, want ErrRuleChangedSince", err)
+	}
+
+	// Clearing succeeds even after the rule's repository page was retired.
+	s.rule(t, "sidebar", "Group the sidebar by folder.", "repo:persona", "none")
+	repoRule := rulePage("sidebar")
+	if _, err := s.patchRule(t, repoRule, PagePatch{Dispute: "Try time order."}); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.engine.Document(ctx, personaRepo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.engine.Change(ctx, Change{Operation: "retire", Paths: []string{personaRepo}, Reason: "moved",
+		Message: "knowledge: retire", expected: doc.Ref, source: "test/agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := s.engine.ClearRuleDispute(ctx, repoRule, "app/owner"); err != nil || len(got) != 1 {
+		t.Fatalf("clear dispute on retired-repo rule = %q, %v", got, err)
+	}
+
+	// Restoring after the rule ended is refused as ErrRuleChangedSince.
+	if _, err := s.engine.EndRule(ctx, repoRule, "app/owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.engine.RestoreRuleDispute(ctx, repoRule, []string{"2026-01-02: Try time order."}, "app/owner"); !errors.Is(err, ErrRuleChangedSince) {
+		t.Fatalf("restore on ended rule err = %v, want ErrRuleChangedSince", err)
+	}
+}
+
 func TestRepositoriesAreKnownByTheirNameAndAliases(t *testing.T) {
 	t.Parallel()
 	s := rulesStore(t, nil)

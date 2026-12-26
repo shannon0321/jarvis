@@ -98,6 +98,13 @@ describe("the owner's rules in Settings", () => {
     expect(pills()).toEqual([`${t("knowledge-settings.scope_all")}12`, `${t("knowledge-settings.all_work")}5`, "alpha4", "beta3"]);
     await act(async () => button("alpha4").click());
     expect(button("alpha4").getAttribute("aria-pressed")).toBe("true");
+    // R5: active scope filter chip is flat (rounded-chip bg-accent-tint font-medium text-ink, no shadow-btn)
+    expect(button("alpha4").className).toContain("rounded-chip");
+    expect(button("alpha4").className).toContain("bg-accent-tint");
+    expect(button("alpha4").className).toContain("font-medium");
+    expect(button("alpha4").className).toContain("text-ink");
+    expect(button("alpha4").className).not.toContain("shadow-btn");
+    expect(button("alpha4").className).not.toContain("rounded-control");
     expect(lines("rules")).toHaveLength(4);
     expect(line("alpha rule 1.").textContent).toBe("alpha rule 1."); // its scope is picked, so the line does not say it again
     await act(async () => button(`${t("knowledge-settings.scope_all")}12`).click());
@@ -188,6 +195,62 @@ describe("the owner's rules in Settings", () => {
     await type("sidebar");
     expect(lines("rules-disputed")).toHaveLength(1);
     expect(lines("rules")).toHaveLength(0);
+  });
+
+  it("clears a rule's dispute in one press with an undo toast, and hides keep on undisputed rules", async () => {
+    const disputedRule = rule("x.md", "Ship on Fridays.", "global", { disputed: ["2026-12-25: Fridays are for fixes."] });
+    const cleanRule = rule("a.md", "Delete before you add.", "global");
+    const keptRule = rule("x.md", "Ship on Fridays.", "global");
+    await mount({ rules: [cleanRule, disputedRule], ended: [] });
+
+    // Undisputed rules never offer the keep button.
+    await act(async () => line("Delete before you add.").click());
+    expect(button(t("knowledge-settings.keep"))).toBeUndefined();
+
+    // Disputed rule offers keep; clicking sends clear_dispute and moves the rule out of review with an Undo toast.
+    await act(async () => line("Ship on Fridays.").click());
+    const clearedFromServer = ["2026-12-25: Fridays are for fixes.", "2026-12-26: Added concurrently."];
+    vi.mocked(changeKnowledgeRule).mockResolvedValue({
+      rules: [cleanRule, keptRule],
+      ended: [],
+      cleared_disputed: clearedFromServer,
+    });
+    await act(async () => button(t("knowledge-settings.keep")).click());
+    expect(changeKnowledgeRule).toHaveBeenLastCalledWith({ op: "clear_dispute", page: "x.md" });
+    expect(lines("rules-disputed")).toHaveLength(0);
+    expect(lines("rules")).toHaveLength(2);
+    const [message, tone, action] = vi.mocked(toast).mock.lastCall!;
+    expect(message).toBe(t("knowledge-settings.kept_toast"));
+    expect(tone).toBe("ok");
+    expect(action?.label).toBe(t("knowledge-settings.undo"));
+
+    // Undo restores the exact cleared_disputed returned by the server.
+    vi.mocked(changeKnowledgeRule).mockResolvedValue({
+      rules: [cleanRule, rule("x.md", "Ship on Fridays.", "global", { disputed: clearedFromServer })],
+      ended: [],
+    });
+    await act(async () => action!.run());
+    expect(changeKnowledgeRule).toHaveBeenLastCalledWith({
+      op: "restore_dispute",
+      page: "x.md",
+      disputed: clearedFromServer,
+    });
+    expect(lines("rules-disputed")).toHaveLength(1);
+    expect(vi.mocked(toast).mock.lastCall![0]).toBe(t("knowledge-settings.dispute_restored_toast"));
+
+    // Falls back to the rule's local disputed list if an older server omits cleared_disputed, and surfaces errors.
+    await act(async () => line("Ship on Fridays.").click());
+    vi.mocked(changeKnowledgeRule).mockResolvedValue({ rules: [cleanRule, keptRule], ended: [] });
+    await act(async () => button(t("knowledge-settings.keep")).click());
+    const [, , fallbackUndo] = vi.mocked(toast).mock.lastCall!;
+    vi.mocked(changeKnowledgeRule).mockRejectedValueOnce(new Error("rule changed"));
+    await act(async () => fallbackUndo!.run());
+    expect(changeKnowledgeRule).toHaveBeenLastCalledWith({
+      op: "restore_dispute",
+      page: "x.md",
+      disputed: clearedFromServer,
+    });
+    expect(vi.mocked(toast).mock.lastCall!.slice(0, 2)).toEqual(["rule changed", "error"]);
   });
 
   it("says a new rule and a change to one in the main conversation, naming no page", async () => {

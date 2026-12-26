@@ -617,6 +617,35 @@ func TestRuleDisputePreservesRuleTextAndSurfacesToSupervisor(t *testing.T) {
 	if !foundReport {
 		t.Fatalf("expected rule dispute surfaced to supervisor feed, got %+v", items)
 	}
+
+	// Owner clears the dispute via POST /rules (keeping the rule active) and can undo via restore_dispute.
+	mux := http.NewServeMux()
+	s.knowledge.Register(func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, h) }, func(http.ResponseWriter, *http.Request) bool { return true })
+	clearW := httptest.NewRecorder()
+	mux.ServeHTTP(clearW, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/knowledge/rules",
+		strings.NewReader(`{"op":"clear_dispute","page":"`+rulePath+`"}`)))
+	var afterClear assistantwire.KnowledgeRules
+	if clearW.Code != http.StatusOK || json.Unmarshal(clearW.Body.Bytes(), &afterClear) != nil {
+		t.Fatalf("clear_dispute: %d %s", clearW.Code, clearW.Body)
+	}
+	if len(afterClear.Rules) != 1 || afterClear.Rules[0].Rule != "Delete before you add." ||
+		len(afterClear.Rules[0].Disputed) != 0 || len(afterClear.ClearedDisputed) != 1 {
+		t.Fatalf("after clear_dispute = %+v", afterClear)
+	}
+	restoreBody := mustMarshalJSON(t, assistantwire.KnowledgeRuleRequest{
+		Op:       assistantwire.KnowledgeRuleRestoreDispute,
+		Page:     rulePath,
+		Disputed: afterClear.ClearedDisputed,
+	})
+	restoreW := httptest.NewRecorder()
+	mux.ServeHTTP(restoreW, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/knowledge/rules", strings.NewReader(string(restoreBody))))
+	var afterRestore assistantwire.KnowledgeRules
+	if restoreW.Code != http.StatusOK || json.Unmarshal(restoreW.Body.Bytes(), &afterRestore) != nil {
+		t.Fatalf("restore_dispute: %d %s", restoreW.Code, restoreW.Body)
+	}
+	if len(afterRestore.Rules) != 1 || !slices.Equal(afterRestore.Rules[0].Disputed, afterClear.ClearedDisputed) {
+		t.Fatalf("after restore_dispute = %+v", afterRestore)
+	}
 }
 
 func TestCompletionDebtNudgeFiresOnceOnlyWhenStaleOrEmptySearch(t *testing.T) {

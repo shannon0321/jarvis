@@ -716,6 +716,7 @@ export interface KnowledgeRule {
 export interface KnowledgeRules {
   rules: KnowledgeRule[];
   ended: KnowledgeRule[];
+  cleared_disputed?: string[];
 }
 
 /** One knowledge page as the app reader displays it (GET /assistant/knowledge/page?ref=…). */

@@ -25,7 +25,7 @@ type Lines interface {
 // ownerSource marks the writes the owner makes in the app.
 const ownerSource = "app/owner"
 
-var errRuleRequest = errors.New("op is end or restore with a page, or undo with a line")
+var errRuleRequest = errors.New("op is end, restore, clear_dispute or restore_dispute with a page, or undo with a line")
 
 // rules are the owner's rules as Settings shows them.
 func (d *Domain) rules(ctx context.Context) (assistantwire.KnowledgeRules, error) {
@@ -52,37 +52,47 @@ func (d *Domain) rules(ctx context.Context) (assistantwire.KnowledgeRules, error
 }
 
 // changeRule is what the owner does to a rule in the app.
-func (d *Domain) changeRule(ctx context.Context, in assistantwire.KnowledgeRuleRequest) error {
+// For clear_dispute it returns the cleared dispute notes so the caller can offer undo.
+func (d *Domain) changeRule(ctx context.Context, in assistantwire.KnowledgeRuleRequest) ([]string, error) {
 	switch {
 	case in.Op == assistantwire.KnowledgeRuleEnd && in.Page != "":
 		_, err := d.store.EndRule(ctx, in.Page, ownerSource)
-		return err
+		return nil, err
 	case in.Op == assistantwire.KnowledgeRuleRestore && in.Page != "":
 		_, err := d.store.RestoreRule(ctx, in.Page, ownerSource)
-		return err
+		return nil, err
+	case in.Op == assistantwire.KnowledgeRuleClearDispute && in.Page != "":
+		cleared, _, err := d.store.ClearRuleDispute(ctx, in.Page, ownerSource)
+		return cleared, err
+	case in.Op == assistantwire.KnowledgeRuleRestoreDispute && in.Page != "" && len(in.Disputed) > 0:
+		_, err := d.store.RestoreRuleDispute(ctx, in.Page, in.Disputed, ownerSource)
+		return nil, err
 	case in.Op == assistantwire.KnowledgeRuleUndo && in.Line != "" && d.lines != nil:
 		change, undone, err := d.lines.Line(ctx, in.Line)
 		if err != nil || undone { // a second press, or one on another device
-			return err
+			return nil, err
 		}
 		if _, err := d.store.UndoRule(ctx, change.Pages, ownerSource); err != nil {
-			return err
+			return nil, err
 		}
-		return d.lines.AddUndo(ctx, in.Line, change)
+		return nil, d.lines.AddUndo(ctx, in.Line, change)
 	}
-	return errRuleRequest
+	return nil, errRuleRequest
 }
 
 func (d *Domain) serveRules(w http.ResponseWriter, r *http.Request) {
+	var cleared []string
 	if r.Method == http.MethodPost {
 		var in assistantwire.KnowledgeRuleRequest
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil {
 			apierr.WriteCode(w, http.StatusBadRequest, "knowledge_rule_refused", i18n.Err("assistant-knowledge.rule_refused", i18n.Args{"reason": errRuleRequest.Error()}))
 			return
 		}
-		switch err := d.changeRule(r.Context(), in); {
+		var err error
+		cleared, err = d.changeRule(r.Context(), in)
+		switch {
 		case errors.Is(err, engine.ErrRuleChangedSince):
 			apierr.WriteCode(w, http.StatusConflict, "knowledge_rule_changed", i18n.Err("assistant-knowledge.rule_changed"))
 			return
@@ -96,5 +106,6 @@ func (d *Domain) serveRules(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusServiceUnavailable, "knowledge_store_unavailable", i18n.Err("assistant-knowledge.store_unavailable"))
 		return
 	}
+	rules.ClearedDisputed = cleared
 	apierr.WriteJSON(w, rules)
 }

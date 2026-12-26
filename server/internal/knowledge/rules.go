@@ -386,8 +386,10 @@ func checkChangedRules(pages []Page, changes map[string]update) error {
 			before = old.Metadata
 		}
 		m := p.Metadata
-		if before.Rule == m.Rule && before.Until == m.Until && slices.Equal(before.AppliesTo, m.AppliesTo) &&
-			slices.Equal(before.Disputed, m.Disputed) {
+		if before.Rule == m.Rule && before.Until == m.Until && slices.Equal(before.AppliesTo, m.AppliesTo) {
+			if len(m.Disputed) > maxDisputes {
+				return fmt.Errorf("%s: a page keeps at most %d disputes", p.Path, maxDisputes)
+			}
 			continue
 		}
 		if err := checkRule(p, repos); err != nil {
@@ -772,6 +774,93 @@ func (e *Engine) RestoreRule(ctx context.Context, page, source string) (ChangeRe
 		}
 		f.Status, f.SupersededBy = "current", ""
 		return f, nil
+	})
+}
+
+// ClearRuleDispute removes open disputes from an active standing rule while keeping the rule and its body intact.
+// It returns the cleared dispute notes so the owner can undo the action.
+func (e *Engine) ClearRuleDispute(ctx context.Context, page, source string) ([]string, ChangeResult, error) {
+	today := e.now().UTC().Format(time.DateOnly)
+	var cleared []string
+	res, err := e.patchRuleDispute(ctx, "knowledge: the owner kept a disputed rule", source, page, func(p sourcePage) (Change, error) {
+		cleared = nil
+		if p.Metadata.Rule == "" || p.Metadata.Status != "current" || p.Metadata.Until != "" && p.Metadata.Until < today {
+			return Change{}, errors.New("this rule is not in force")
+		}
+		if len(p.Metadata.Disputed) == 0 {
+			return Change{}, errors.New("this rule is not disputed")
+		}
+		cleared = slices.Clone(p.Metadata.Disputed)
+		return Change{Operation: "patch", Paths: []string{page}, Clear: []string{"disputed"}}, nil
+	})
+	if err != nil {
+		return nil, res, err
+	}
+	return cleared, res, nil
+}
+
+// RestoreRuleDispute restores previously cleared dispute notes on an active rule that has not changed since.
+func (e *Engine) RestoreRuleDispute(ctx context.Context, page string, disputed []string, source string) (ChangeResult, error) {
+	clean, err := cleanDisputes(disputed)
+	if err != nil {
+		return ChangeResult{}, err
+	}
+	today := e.now().UTC().Format(time.DateOnly)
+	return e.patchRuleDispute(ctx, "knowledge: the owner restored a rule dispute", source, page, func(p sourcePage) (Change, error) {
+		if p.Metadata.Rule == "" || p.Metadata.Status != "current" || p.Metadata.Until != "" && p.Metadata.Until < today || len(p.Metadata.Disputed) > 0 {
+			return Change{}, ErrRuleChangedSince
+		}
+		return Change{Operation: "patch", Paths: []string{page}, Add: map[string][]string{"disputed": clean}}, nil
+	})
+}
+
+func cleanDisputes(raw []string) ([]string, error) {
+	if len(raw) == 0 || len(raw) > maxDisputes {
+		return nil, fmt.Errorf("disputed takes 1 to %d notes", maxDisputes)
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		note := strings.TrimSpace(item)
+		if note == "" || strings.ContainsAny(note, "\r\n\x00") || utf8.RuneCountInString(note) > maxDisputeRunes*2 {
+			return nil, fmt.Errorf("each dispute is one line of at most %d characters", maxDisputeRunes*2)
+		}
+		if !slices.Contains(out, note) {
+			out = append(out, note)
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) patchRuleDispute(ctx context.Context, message, source, page string, build func(sourcePage) (Change, error)) (ChangeResult, error) {
+	if !pagePath(page) || !strings.HasPrefix(page, "knowledge/") {
+		return ChangeResult{}, errors.New("a rule lives on a knowledge page")
+	}
+	opts := TransactionOptions{source: source, Message: message, owner: true}
+	return e.transact(ctx, opts, func(ctx context.Context, r repo, root *os.Root, _ *ChangeResult) (map[string]update, error) {
+		raw, err := readPage(root, page)
+		if err != nil {
+			return nil, errors.New("this rule's page is gone")
+		}
+		p, err := parsePage(page, string(raw))
+		if err != nil {
+			return nil, err
+		}
+		edit, err := build(p)
+		if err != nil {
+			return nil, err
+		}
+		changes, err := planChanges(root, edit, e.now())
+		if err != nil {
+			return nil, err
+		}
+		corpus, err := e.indexed(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := verifyChanges(ctx, corpus, changes, Change{Operation: "patch", Paths: []string{page}, source: source}, r.Path, e.now()); err != nil {
+			return nil, err
+		}
+		return changes, planRegistry(root, changes)
 	})
 }
 

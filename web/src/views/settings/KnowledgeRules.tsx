@@ -41,9 +41,12 @@ const holds = (rule: KnowledgeRule, needle: string) =>
   [rule.rule, scopeName(rule.applies_to), ...(rule.quotes ?? []).map((quote) => quote.replace(CARD, ""))]
     .some((text) => text.toLowerCase().includes(needle));
 
+type RuleBusyOp = "end" | "restore" | "clear_dispute" | "restore_dispute";
+
 /** One rule on one line; a press opens what it rests on and what the owner can do with it. */
-function RuleRow({ rule, ended, marked, scope, open, busy, onToggle, onAct }: {
-  rule: KnowledgeRule; ended?: boolean; marked?: boolean; scope?: string; open: boolean; busy: boolean; onToggle: () => void; onAct: () => void;
+function RuleRow({ rule, ended, marked, scope, open, busyOp, onToggle, onAct, onKeep }: {
+  rule: KnowledgeRule; ended?: boolean; marked?: boolean; scope?: string; open: boolean; busyOp?: RuleBusyOp;
+  onToggle: () => void; onAct: () => void; onKeep?: () => void;
 }) {
   return (
     <li>
@@ -62,16 +65,21 @@ function RuleRow({ rule, ended, marked, scope, open, busy, onToggle, onAct }: {
         <div className={cx("flex flex-col gap-1.5 px-4 pt-0.5 pb-3 text-label text-ink-2", marked && "pl-8")}>
           {rule.quotes?.map((quote) => <p key={quote} className="break-words">{said(quote)}</p>)}
           {rule.disputed?.map((text) => <p key={text} className="break-words text-attention">{t("knowledge-settings.disputed", { text })}</p>)}
-          <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
-            <span className="mr-auto text-ink-3">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-ink-3">
               {[rule.since && t("knowledge-settings.since", { date: day(rule.since) }), rule.until && t("knowledge-settings.until", { date: day(rule.until) })].filter(Boolean).join(" · ")}
             </span>
-            {!ended && <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("knowledge-settings.edit_text", { scope: scopeName(rule.applies_to), rule: rule.rule }))}>
-              {t("knowledge-settings.edit_in_chat")}
-            </Button>}
-            <Button size="sm" busy={busy} onClick={onAct}>
-              {ended ? t("knowledge-settings.restore") : t("knowledge-settings.end")}
-            </Button>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              {!ended && <Button size="sm" icon="chat" disabled={Boolean(busyOp)} onClick={() => void prefillPersona(t("knowledge-settings.edit_text", { scope: scopeName(rule.applies_to), rule: rule.rule }))}>
+                {t("knowledge-settings.edit_in_chat")}
+              </Button>}
+              <Button size="sm" busy={busyOp === (ended ? "restore" : "end")} disabled={Boolean(busyOp)} onClick={onAct}>
+                {ended ? t("knowledge-settings.restore") : t("knowledge-settings.end")}
+              </Button>
+              {onKeep && <Button size="sm" tone="primary" busy={busyOp === "clear_dispute"} disabled={Boolean(busyOp)} onClick={onKeep}>
+                {t("knowledge-settings.keep")}
+              </Button>}
+            </div>
           </div>
         </div>
       </Collapse>
@@ -80,8 +88,8 @@ function RuleRow({ rule, ended, marked, scope, open, busy, onToggle, onAct }: {
 }
 
 const pill = (on: boolean) => cx(
-  "touch-hit inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-meta whitespace-nowrap transition-colors duration-(--dur-touch) pointer-coarse:h-9",
-  on ? "bg-accent-tint text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink active:bg-hover-2",
+  "touch-hit inline-flex h-7 shrink-0 items-center gap-1.5 rounded-chip px-2.5 text-meta whitespace-nowrap transition-colors duration-(--dur-touch) pointer-coarse:h-9",
+  on ? "bg-accent-tint font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink active:bg-hover-2",
 );
 
 /** "All" and the scopes, each with how many rules it has. Past PILLS scopes a menu holds the rest and says which it picked.
@@ -136,7 +144,7 @@ export function KnowledgeRules() {
   const [retry, setRetry] = useState(0);
   const [open, setOpen] = useState("");
   const [showEnded, setShowEnded] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState<{ page: string; op: RuleBusyOp } | null>(null);
   const [picked, setPicked] = useState("");
   const [query, setQuery] = useState("");
 
@@ -154,7 +162,7 @@ export function KnowledgeRules() {
   }, [retry]);
 
   const change = async (op: "end" | "restore", page: string) => {
-    setBusy(page);
+    setBusy({ page, op });
     try {
       setData(await changeKnowledgeRule({ op, page }));
       setOpen("");
@@ -166,7 +174,38 @@ export function KnowledgeRules() {
     } catch (error) {
       toast(errorText(error), "error");
     } finally {
-      setBusy("");
+      setBusy((cur) => (cur?.page === page ? null : cur));
+    }
+  };
+
+  const restoreDispute = async (page: string, disputed: string[]) => {
+    setBusy({ page, op: "restore_dispute" });
+    try {
+      setData(await changeKnowledgeRule({ op: "restore_dispute", page, disputed }));
+      toast(t("knowledge-settings.dispute_restored_toast"), "ok");
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      setBusy((cur) => (cur?.page === page ? null : cur));
+    }
+  };
+
+  const keep = async (rule: KnowledgeRule) => {
+    setBusy({ page: rule.page, op: "clear_dispute" });
+    try {
+      const next = await changeKnowledgeRule({ op: "clear_dispute", page: rule.page });
+      setData(next);
+      setOpen("");
+      const restored = next.cleared_disputed?.length ? next.cleared_disputed : rule.disputed;
+      toast(
+        t("knowledge-settings.kept_toast"),
+        "ok",
+        restored?.length ? { label: t("knowledge-settings.undo"), run: () => void restoreDispute(rule.page, restored) } : undefined,
+      );
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      setBusy((cur) => (cur?.page === rule.page ? null : cur));
     }
   };
 
@@ -188,9 +227,10 @@ export function KnowledgeRules() {
 
   const row = (rule: KnowledgeRule, { tag, ...kind }: { tag: boolean; ended?: boolean; marked?: boolean }) => (
     <RuleRow key={rule.page} {...kind} rule={rule} scope={tag ? scopeName(rule.applies_to) : undefined}
-      open={open === rule.page} busy={busy === rule.page}
+      open={open === rule.page} busyOp={busy?.page === rule.page ? busy.op : undefined}
       onToggle={() => setOpen((page) => page === rule.page ? "" : rule.page)}
-      onAct={() => void change(kind.ended ? "restore" : "end", rule.page)} />
+      onAct={() => void change(kind.ended ? "restore" : "end", rule.page)}
+      onKeep={kind.marked ? () => void keep(rule) : undefined} />
   );
 
   return (
