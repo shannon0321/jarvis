@@ -155,7 +155,7 @@ func TestP21CheckDueHealthyWorkingSilentlyDefersAndSuppressesColdCacheWake(t *te
 		Title: todo.Title,
 
 		DoneWhen: []string{"Second round passes"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("supervisePlanTask reuse: %v", err)
 	}
 	reused := todoNow(s, todo.ID)

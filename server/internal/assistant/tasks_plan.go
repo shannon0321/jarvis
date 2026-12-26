@@ -69,16 +69,22 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 		t.Attachments = paths
 		tasks[i] = t
 	}
-	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, problems...)
+	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, nil, problems...)
 }
 
 // planTasks plans tasks as sessionID's task_plan (machine is where its attachments are): what toolTaskPlanFrom does once the
 // call is decoded into tasks, and the way for the hub's own code to plan tasks that carry what no tool call may say.
 func (s *Service) planTasks(ctx context.Context, machine, sessionID string, tasks []PlanTask, problems ...error) (proto.ToolResult, error) {
-	return s.planTasksWithParent(ctx, machine, sessionID, tasks, nil, problems...)
+	return s.planTasksWithParent(ctx, machine, sessionID, tasks, nil, nil, problems...)
 }
 
-func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID string, tasks []PlanTask, partOf *planwire.Parent, problems ...error) (proto.ToolResult, error) {
+type supervisorPlan struct {
+	origin, conversation, caller, root string
+	explicitParent                     bool
+	recheck                            func(context.Context) error
+}
+
+func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID string, tasks []PlanTask, partOf *planwire.Parent, scoped *supervisorPlan, problems ...error) (proto.ToolResult, error) {
 	ctx = s.withTurn(ctx, sessionID) // a plan's own call carries its turn already; the hub's starts may not
 	if len(tasks) == 0 {
 		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("tasks is empty"))
@@ -131,13 +137,17 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	}
 	reused := map[string]bool{}
 	unconfirmed := map[string]bool{}
+	conversation := sessionID
+	if scoped != nil {
+		conversation = scoped.conversation
+	}
 	for i := range tasks {
 		t := &tasks[i]
 		if t.ReuseTodo == "" {
 			continue
 		}
 		id := t.ReuseTodo
-		reuse, err := s.reusableTodo(ctx, sessionID, id, t.Role, false)
+		reuse, err := s.reusableTodo(ctx, conversation, id, t.Role, false, scoped)
 		if reused[id] {
 			err = fmt.Errorf("todo_id %s is already the todo of another task in this plan", id)
 		}
@@ -156,7 +166,25 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		problems = appendTaskError(problems, i, err)
 		tasks[i].RelatedTo = ids
 	}
-	parent, err := s.planParent(ctx, sessionID, tasks, partOf)
+	var parent taskParent
+	var err error
+	switch {
+	case scoped == nil:
+		parent, err = s.planParent(ctx, sessionID, tasks, partOf)
+	case partOf.Group != "":
+		parent, err = s.resolveSupervisorPlanGroup(ctx, scoped, partOf.Ref, partOf.Group)
+	default:
+		// The supervisor's scope names the exact parent. Title grouping and
+		// follow-up redirection could move the work outside that scope.
+		parent.id = partOf.Ref
+	}
+	if scoped != nil {
+		for i := range tasks {
+			if tasks[i].ReuseTodo == "" || scoped.explicitParent {
+				tasks[i].PartOf = parent.id
+			}
+		}
+	}
 	if err != nil {
 		problems = append(problems, err)
 	}
@@ -238,11 +266,15 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err := s.hookPlan(ctx, machine, p); err != nil {
 		return proto.ToolResult{}, err
 	}
+	p.Conversation = conversation
 	routine := s.conversationRoutine(ctx, machine, sessionID)
 	for i := range p.Tasks {
 		t := &p.Tasks[i]
 		t.Schedule = routine
-		t.Mentioned, t.AttachFrom = s.mentionedAttachments(ctx, machine, sessionID, t.Prompt, t.Attachments), ""
+		t.AttachFrom = ""
+		if scoped == nil {
+			t.Mentioned = s.mentionedAttachments(ctx, machine, sessionID, t.Prompt, t.Attachments)
+		}
 		if len(t.Attachments)+len(t.Mentioned) > 0 {
 			t.AttachFrom = machine
 		}
@@ -255,12 +287,18 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		seated[t.ID] = true
 	}
 	s.planRules(ctx, p.Tasks)
-	dups := s.planDuplicates(ctx, p.Tasks, parent.first) // before the plan's own todos exist
-	started, err := s.dispatchPlan(ctx, p, parent)
+	receipt := prompts.PlanReceipt{}
+	if scoped == nil {
+		receipt.Duplicates = s.planDuplicates(ctx, p.Tasks, parent.first) // before the plan's own todos exist
+	}
+	started, err := s.dispatchPlan(ctx, p, planDispatch{parent: parent, scoped: scoped})
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
-	receipt := prompts.PlanReceipt{Plan: started.ID, Duplicates: dups, Parents: s.planParents(ctx, sessionID, started.Tasks)}
+	receipt.Plan = started.ID
+	if scoped == nil {
+		receipt.Parents = s.planParents(ctx, sessionID, started.Tasks)
+	}
 	dispatch := proto.WorkReceipt{V: 1, Tool: "task_plan", PlanID: started.ID, Count: len(started.Tasks)}
 	for _, t := range started.Tasks {
 		row := prompts.PlanReceiptTask{

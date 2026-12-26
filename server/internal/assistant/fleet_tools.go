@@ -478,8 +478,13 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	// Service.Tool and granted run the assistant's tools: they weigh the assistant's ceilings and then the owner's tool
 	// policy, so that the owner is never asked about a call that is refused anyway.
 	weighed := own != nil && slices.Contains(entry.CapabilitiesTag, "assistant")
+	scopedPlan := role == sessioncap.Supervisor && compat.Tool(name) == "task_plan"
 	if offered && weighed {
 		if err := s.assistantCeilings(ctx, ToolCall{Name: compat.Tool(name), MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID}); err != nil {
+			return proto.TextResult(i18n.English(err), true)
+		}
+	} else if offered && scopedPlan {
+		if err := s.guardRefusal(ctx, meta.Call.MachineID, meta.Call.SessionID, "task_plan"); err != nil {
 			return proto.TextResult(i18n.English(err), true)
 		}
 	}
@@ -498,7 +503,7 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	}
 	call := ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID, Arguments: args}
 	fence := causalToolFence{class: compat.Tool(name), mutates: !offered || entry.MutatesExternal}
-	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" {
+	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" || scopedPlan {
 		fence.class = ""
 	}
 	if !offered {

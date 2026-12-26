@@ -56,6 +56,7 @@ func SupervisorProfile() RoleToolProfile {
 			"agent_send":           json.RawMessage(`"leader_agent_send"`),
 			"report_to_supervisor": json.RawMessage(`"leader_report_to_supervisor"`),
 			"machine_exec":         json.RawMessage(`"leader_machine_exec"`),
+			"task_plan":            json.RawMessage(`"leader_task_plan"`),
 		},
 		AllowOnWorkNode:  &off,
 		InteractionRoute: InteractionRoute{OwnQuestions: SupervisorFirst, WorkerQuestions: "self_first_then_main"},
@@ -171,10 +172,10 @@ func (p Policy) Asks(name string, tags []string) bool {
 }
 
 // grants says the owner's policy may add a tool to this role: a role there is, off a work computer the role may not be
-// on, and for a supervisor nothing of the assistant's own, which its scope refuses whatever is declared.
+// on, and for a supervisor only scoped planning among the assistant's own tools.
 func (p Policy) grants(tags []string, workNode bool) bool {
 	return p.base.ID != "" && !(workNode && p.base.AllowOnWorkNode != nil && !*p.base.AllowOnWorkNode) &&
-		!(p.base.ID == Supervisor && slices.Contains(tags, "assistant"))
+		!(p.base.ID == Supervisor && slices.Contains(tags, "assistant") && !slices.Contains(tags, "orchestration:plan"))
 }
 
 func (p Policy) QuestionRoute() string {

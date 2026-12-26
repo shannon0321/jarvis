@@ -17,6 +17,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machinedeploy"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
@@ -33,11 +34,30 @@ import (
 
 // ---- dispatching a plan ----
 
+type planDispatch struct {
+	parent taskParent
+	scoped *supervisorPlan
+}
+
 // dispatchPlan records p as started, opens or reuses a todo for each task, emits its feed and event updates,
 // and starts the agents in the background.
-func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...taskParent) (*TaskPlan, error) {
+func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...planDispatch) (*TaskPlan, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
+	}
+	var dispatch planDispatch
+	if len(options) != 0 {
+		dispatch = options[0]
+	}
+	parent, origin, caller := dispatch.parent, p.Conversation, ""
+	if dispatch.scoped != nil {
+		origin, caller = dispatch.scoped.origin, dispatch.scoped.caller
+	}
+	supervisor := func(t PlanTask) string {
+		if caller != "" {
+			return caller
+		}
+		return s.planTaskSupervisor(ctx, p.Conversation, t)
 	}
 	now := time.Now().UTC()
 	if p.CreatedAt.IsZero() {
@@ -92,11 +112,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		s.resolveTaskRepo(ctx, task)
 		task.RequestGate = s.planRequestGate(*task)
 		slots[i] = firstNonEmpty(task.ReuseTodo, task.ReservedTodoID)
-		supervisors[i] = s.planTaskSupervisor(ctx, p.Conversation, *task)
-	}
-	var parent taskParent
-	if len(grouping) != 0 {
-		parent = grouping[0]
+		supervisors[i] = supervisor(*task)
 	}
 	if parent.title != "" || parent.requestedTitle != "" || parent.group != "" {
 		s.taskParentMu.Lock()
@@ -104,8 +120,10 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		// A concurrent plan may already have saved the first standalone task
 		// or created the parent since validation.
 		var err error
-		if parent.group != "" {
-			parent, err = s.resolveTaskGroup(ctx, p.Conversation, parent.grandparent, parent.group)
+		if parent.group != "" && dispatch.scoped != nil {
+			parent, err = s.resolveSupervisorPlanGroup(ctx, dispatch.scoped, parent.grandparent, parent.group)
+		} else if parent.group != "" {
+			parent, err = s.resolveTaskGroup(ctx, origin, parent.grandparent, parent.group)
 		} else if ref := parent.requestedTitle; ref != "" {
 			parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref})
 		} else {
@@ -118,7 +136,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 			task := &p.Tasks[i]
 			task.PartOf = parent.id
 			task.RequestGate = s.planRequestGate(*task, parent)
-			supervisors[i] = s.planTaskSupervisor(ctx, p.Conversation, *task)
+			supervisors[i] = supervisor(*task)
 		}
 		if parent.id == "" && parent.requestedTitle != "" {
 			p.Tasks[0].DeferredParentTitle = parent.requestedTitle
@@ -127,6 +145,11 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 	order, problems := s.planPieces(ctx, p.Tasks, slots, parent)
 	if err := planwire.Rejected(problems); err != nil {
 		return nil, err
+	}
+	if dispatch.scoped != nil {
+		if err := dispatch.scoped.recheck(ctx); err != nil {
+			return nil, planwire.Rejected([]error{err})
+		}
 	}
 	p.State = planStarted
 	if existing, err := s.loadPlan(ctx, p.ID); err == nil && existing != nil {
@@ -137,7 +160,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		return nil, err
 	}
 	defer s.discardEmptyTaskParent(ctx, parent)
-	if err := s.createTaskParent(ctx, p.Conversation, p.Tasks[0].Project, parent); err != nil {
+	if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
 		return nil, err
 	}
 	planOwners := map[string]tasks.WorkspaceOwner{}
@@ -152,7 +175,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		if t.ReuseTodo != "" {
 			// The todo is already there with its own title, notes and task card in the conversation's feed (a Lark topic
 			// opened it): the task runs on it, and nothing is made or shown twice.
-			todo, err = s.takeTodoForTask(ctx, p.ID, p.Conversation, *t)
+			todo, err = s.takeTodoForTask(ctx, p.ID, p.Conversation, *t, dispatch.scoped)
 			if err != nil {
 				t.Error = err.Error()
 				continue
@@ -168,7 +191,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 			todo, err = s.startPieces(ctx, *t, todo)
 		} else {
 			title := s.taskTitle(ctx, t.Title, t.Prompt)
-			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, p.Conversation, p.ID, t.Project)
+			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, origin, p.ID, t.Project)
 			row.PartOf, row.After = t.PartOf, t.After
 			if t.containerWorkspace() && len(t.Workspace.Container.SelectedRepoIDs) > 0 {
 				todo, err = s.createTaskTodoWithRepositories(ctx, row, t.Workspace.Container.SelectedRepoIDs)
@@ -182,7 +205,12 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 			continue
 		}
 		if todo.PartOf != "" {
-			if err := s.reopenTaskParent(ctx, todo.PartOf); err != nil {
+			if dispatch.scoped == nil {
+				err = s.reopenTaskParent(ctx, todo.PartOf)
+			} else if s.seatOf(todo) != dispatch.scoped.root {
+				err = errLeaderScope
+			}
+			if err != nil {
 				if t.ReuseTodo == "" {
 					err = s.discardUnstartedSubtask(ctx, todo.ID, err)
 				} else if before.PartOf != todo.PartOf || !slices.Equal(before.After, todo.After) {
@@ -240,7 +268,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 			if t.Parent == "" && t.ReuseTodo == "" && sup != p.Conversation && !s.isLeaderRef(sup) {
 				s.taskCard(ctx, sup, todo.ID, "")
 			}
-			if err := s.supervisePlanTask(ctx, todo.ID, sup, t); err != nil {
+			if err := s.supervisePlanTask(ctx, todo.ID, sup, t, dispatch.scoped); err != nil {
 				s.failPlanSupervision(ctx, todo, t, err)
 				continue
 			}
@@ -283,7 +311,9 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, grouping ...tas
 		}
 	}
 	s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, p)})
-	s.seatPlan(ctx, p) // with the to-do ids kept: a task's model tier is read from its plan
+	if dispatch.scoped == nil {
+		s.seatPlan(ctx, p) // scoped dispatch already has a seat and cannot start another supervisor
+	}
 	// Pre-claim workspaces that have a later queued sibling in this same plan so deterministic FIFO order holds
 	// before goroutines reach admitTaskWorkspace.
 	for i := range p.Tasks {
@@ -348,8 +378,10 @@ func (s *Service) failPlanSupervision(ctx context.Context, todo Todo, t *PlanTas
 	reason := clip(oneLine(fmt.Sprintf("record supervision: %v", cause)), 200)
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
-	if err := s.failTodo(fctx, todo.ID, reason); err != nil {
-		s.logf("task %s: fail after supervision error: %v", todo.ID, err)
+	if !errors.Is(cause, errLeaderScope) {
+		if err := s.failTodo(fctx, todo.ID, reason); err != nil {
+			s.logf("task %s: fail after supervision error: %v", todo.ID, err)
+		}
 	}
 	t.Error = reason
 	// No async start body will run, so release every claim that body would have released.
@@ -362,14 +394,23 @@ func (s *Service) failPlanSupervision(ctx context.Context, todo Todo, t *PlanTas
 }
 
 // supervisePlanTask records the supervision of a task the plan started: its supervisor, done_when and estimate.
-func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, t *PlanTask) error {
+func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, t *PlanTask, scoped *supervisorPlan) error {
 	checkAt, err := supervision.PlanCheckAt(t.CheckIn, time.Now())
 	if err != nil {
 		return err
 	}
-	_, _, err = s.updateSupervision(ctx, id, func(v *Supervision) bool {
+	var guard func(Todo) bool
+	if scoped != nil {
+		guard = func(todo Todo) bool { return s.supervisorMayWrite(todo, scoped.root, scoped.caller) }
+	}
+	_, updated, err := s.updateSupervisionGuarded(ctx, id, guard, func(v *Supervision) bool {
 		if v.Assigned() {
 			supervisor = v.Supervisor // a transfer that won before this write stays authoritative
+		} else if scoped != nil {
+			v.Supervise(scoped.caller, autosupervise.Auto, scoped.conversation)
+		}
+		if scoped != nil && t.ReuseTodo != "" {
+			resetSupervisionRound(v)
 		}
 		v.OnDone = t.OnDone
 		v.NextCheckAt, v.CheckNote = &checkAt, ""
@@ -381,6 +422,9 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 		v.AutoSupervisor = t.AutoSupervisor
 		return true
 	})
+	if err == nil && !updated && scoped != nil {
+		return errLeaderScope
+	}
 	if err != nil {
 		s.logf("task %s: supervision: %v", id, err)
 	}
@@ -392,11 +436,18 @@ func notReusable(id, why string) error {
 	return fmt.Errorf("todo_id %s cannot be used: %s (leave todo_id out and the task gets a todo of its own)", id, why)
 }
 
-func (s *Service) taskTodoForConversation(ctx context.Context, conversation, id string) (Todo, error) {
+func (s *Service) taskTodoForConversation(ctx context.Context, conversation, id string, scope ...*supervisorPlan) (Todo, error) {
 	t, ok := s.todoNow(id)
 	switch {
 	case !ok:
 		return Todo{}, notReusable(id, "there is no such todo")
+	case len(scope) > 0 && scope[0] != nil:
+		scoped := scope[0]
+		machine, session, _ := parseLeaderRef(scoped.caller)
+		root, lead, active := s.leaderTask(ctx, machine, session)
+		if !active || root.ID != scoped.root || !s.leaderSubtree(ctx, root, lead)[id] || !s.supervisorMayWrite(t, root.ID, scoped.caller) {
+			return Todo{}, notReusable(id, "it is outside your supervised tree")
+		}
 	case s.isMain(ctx, conversation) && (supervisesMembers(t) || s.agentSupervised(t)):
 	case conversation == "" || t.Origin != conversation && (t.Supervision == nil || t.Supervision.Supervisor != conversation):
 		return Todo{}, notReusable(id, "it was not opened from this conversation, nor is it supervised by it")
@@ -414,8 +465,8 @@ type todoReuse struct {
 // confirmation can be replaced by an explicit plan. Stopped or archived links can be released at
 // takeover. Missing observations and unreachable computers do not prove a linked agent stopped.
 // taking is set when this caller already holds the plan and start claims.
-func (s *Service) reusableTodo(ctx context.Context, conversation, id, role string, taking bool) (todoReuse, error) {
-	t, err := s.taskTodoForConversation(ctx, conversation, id)
+func (s *Service) reusableTodo(ctx context.Context, conversation, id, role string, taking bool, scope ...*supervisorPlan) (todoReuse, error) {
+	t, err := s.taskTodoForConversation(ctx, conversation, id, scope...)
 	if err != nil {
 		return todoReuse{}, err
 	}
@@ -435,7 +486,7 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id, role strin
 	}
 	if taking {
 		// A launch can link its Agent and clear its claim while this caller reads the queue.
-		t, err = s.taskTodoForConversation(ctx, conversation, id)
+		t, err = s.taskTodoForConversation(ctx, conversation, id, scope...)
 		if err != nil {
 			return todoReuse{}, err
 		}
@@ -512,7 +563,7 @@ func (s *Service) todoAgentStopped(ctx context.Context, a TodoAgent) bool {
 // start and a plan taking it over never both start an agent on it, whichever comes first (#10365). The stopped agents
 // still linked to it are let go first: the new agent is the one working on it, in a new round of the to-do's
 // supervision (startSupervisionRound).
-func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation string, task PlanTask) (Todo, error) {
+func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation string, task PlanTask, scope ...*supervisorPlan) (Todo, error) {
 	id := task.ReuseTodo
 	claimed, busy := s.taskWorkflow.ClaimBinding(id)
 	if busy {
@@ -521,7 +572,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 	if !claimed {
 		return Todo{}, notReusable(id, errStartingAgain)
 	}
-	reuse, err := s.reusableTodo(ctx, conversation, id, task.Role, true)
+	reuse, err := s.reusableTodo(ctx, conversation, id, task.Role, true, scope...)
 	if err != nil {
 		s.releaseTakenTodo(id)
 		return Todo{}, err
@@ -566,7 +617,9 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		}
 	}
 	// The new Agent's work is a new round of its supervision: an earlier round's acceptance is history now (#11553).
-	s.startSupervisionRound(ctx, id)
+	if len(scope) == 0 || scope[0] == nil {
+		s.startSupervisionRound(ctx, id)
+	}
 	t, _ := s.todoNow(id)
 	return formatTodo(t), nil
 }

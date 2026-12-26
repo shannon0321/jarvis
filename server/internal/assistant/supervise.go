@@ -207,16 +207,18 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 	if t, ok := s.todoNow(id); !ok || t.Supervision == nil {
 		return
 	}
-	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-		last := v.LastReview()
-		if last == nil || last.Verdict != reviewAccepted && last.Verdict != reviewCancelled && last.Verdict != supervision.MainCloseout {
-			return false
-		}
-		v.State, v.Round, v.StalledReworkRounds = "", 0, 0
-		return true
-	}); err != nil {
+	if _, _, err := s.updateSupervision(ctx, id, resetSupervisionRound); err != nil {
 		s.logf("task %s: new supervision round: %v", id, err)
 	}
+}
+
+func resetSupervisionRound(v *Supervision) bool {
+	last := v.LastReview()
+	if last == nil || last.Verdict != reviewAccepted && last.Verdict != reviewCancelled && last.Verdict != supervision.MainCloseout {
+		return false
+	}
+	v.State, v.Round, v.StalledReworkRounds = "", 0, 0
+	return true
 }
 
 var pendingSince = supervision.PendingSince

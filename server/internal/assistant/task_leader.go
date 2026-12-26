@@ -14,8 +14,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
@@ -1102,6 +1106,9 @@ func (s *Service) leaderScopedTool(ctx context.Context, machine, session, name s
 	case "agent_send":
 		res, err := s.leaderAgentSend(ctx, lead, args)
 		return toolreg.Result(withRefusalReceipt(name, s.lang(ctx), res, err))
+	case "task_plan":
+		res, err := s.leaderTaskPlan(ctx, root, lead, args)
+		return toolreg.Result(withRefusalReceipt(name, s.lang(ctx), res, err))
 	case machineexec.Tool:
 		res, err = s.leaderMachineExec(ctx, lead, args)
 	case "machines_list":
@@ -1113,6 +1120,99 @@ func (s *Service) leaderScopedTool(ctx context.Context, machine, session, name s
 		return proto.TextResult(i18n.English(err), true)
 	}
 	return proto.TextResult(res, false)
+}
+
+func (s *Service) leaderTaskPlan(ctx context.Context, root Todo, lead TodoAgent, args json.RawMessage) (proto.ToolResult, error) {
+	if err := s.dispatchToolGuard(ctx, lead.MachineID, lead.SessionID, "task_plan"); err != nil {
+		return proto.ToolResult{}, err
+	}
+	wire, parent, problems := plandecode.Decode(args, prompts.Tool("task_plan").InputSchema, s.briefsOptional)
+	if err := planwire.Rejected(problems); err != nil {
+		return proto.ToolResult{}, err
+	}
+	if parent == nil {
+		parent = &planwire.Parent{}
+	}
+	check := taskleader.ScopeInput{PartOf: parent.Ref, Group: parent.Group}
+	tasks := make([]PlanTask, len(wire))
+	for i, w := range wire {
+		t := planTaskOf(w)
+		check.Tasks = append(check.Tasks, taskleader.ScopeTask{ReuseTodo: t.ReuseTodo, After: t.After, Supersedes: t.Supersedes,
+			RelatedTo: w.RelatedTo, Attachments: w.Attachments, AutoSupervisor: t.AutoSupervisor,
+			Role: t.Role, Effects: t.Effects, EffectPhase: t.Phase == effectgate.PhaseEffect})
+		problems = appendTaskError(problems, i, conditions.ValidateResources(t.Resources))
+		tasks[i] = t
+	}
+	ref, err := s.checkLeaderPlanScope(ctx, root, lead, check)
+	if err != nil {
+		return proto.ToolResult{}, planwire.Rejected([]error{err})
+	}
+	scoped := &supervisorPlan{origin: root.Origin, conversation: cmp.Or(s.conversationAbove(ctx, root), root.Origin),
+		caller: leaderRef(lead.MachineID, lead.SessionID), root: root.ID, explicitParent: parent.Ref != "" || parent.Group != ""}
+	parent.Ref = ref
+	scoped.recheck = func(ctx context.Context) error {
+		current, _, active := s.leaderTask(ctx, lead.MachineID, lead.SessionID)
+		if !active || current.ID != root.ID || current.Origin != root.Origin {
+			return errLeaderScope
+		}
+		_, err := s.checkLeaderPlanScope(ctx, current, lead, check)
+		return err
+	}
+	return s.planTasksWithParent(ctx, lead.MachineID, lead.SessionID, tasks, parent, scoped, problems...)
+}
+
+func (s *Service) checkLeaderPlanScope(ctx context.Context, root Todo, lead TodoAgent, check taskleader.ScopeInput) (string, error) {
+	check.Root, check.RootParent = root.ID, root.PartOf
+	check.Tree = s.leaderSubtree(ctx, root, lead)
+	check.Open = func(id string) bool {
+		t, _ := s.todoNow(id)
+		return s.leaderOpen(t) && t.DoneBy != db.DoneBySuperseded
+	}
+	check.Tasks = slices.Clone(check.Tasks)
+	for i := range check.Tasks {
+		task := &check.Tasks[i]
+		after := task.After
+		if len(after) == 0 && task.ReuseTodo != "" {
+			t, _ := s.todoNow(task.ReuseTodo)
+			after = t.After
+		}
+		// Superseded prerequisites follow their replacements when workers start.
+		task.After = append(slices.Clone(after), s.standIns("", cleanIDs(after))...)
+	}
+	parent, err := taskleader.ScopeCheck(check)
+	if err != nil {
+		return "", err
+	}
+	caller := leaderRef(lead.MachineID, lead.SessionID)
+	t, _ := s.todoNow(parent)
+	if parent == root.ID && s.seatOf(t) != root.ID || parent != root.ID && !s.supervisorMayWrite(t, root.ID, caller) {
+		return "", fmt.Errorf("part_of %s is outside your supervision seat: %w", parent, errLeaderScope)
+	}
+	for _, task := range check.Tasks {
+		if id := task.ReuseTodo; id != "" {
+			t, _ := s.todoNow(id)
+			if !s.supervisorMayWrite(t, root.ID, caller) {
+				return "", notReusable(id, "it is outside your supervision seat")
+			}
+		}
+	}
+	return parent, nil
+}
+
+func (s *Service) supervisorMayWrite(t Todo, root, caller string) bool {
+	supervisor := supervisorOf(t)
+	return t.ID != root && s.leaderOpen(t) && t.DoneBy != db.DoneBySuperseded &&
+		s.seatOf(t) == root && (supervisor == "" || supervisor == caller)
+}
+
+func (s *Service) resolveSupervisorPlanGroup(ctx context.Context, scoped *supervisorPlan, root, group string) (taskParent, error) {
+	parent, err := s.resolveTaskGroup(ctx, scoped.origin, root, group)
+	if err == nil && parent.title == "" {
+		if t, _ := s.todoNow(parent.id); !s.supervisorMayWrite(t, scoped.root, scoped.caller) {
+			return taskParent{}, fmt.Errorf("group %s is outside your supervision seat: %w", parent.id, errLeaderScope)
+		}
+	}
+	return parent, err
 }
 
 // leaderSubtree uses current part-of and worker links. Before an Agent links,
