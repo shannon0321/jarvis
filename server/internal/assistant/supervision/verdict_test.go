@@ -160,6 +160,8 @@ func TestReadVerdictDropsBlankStubBranches(t *testing.T) {
 		`{"todo_id":"t","accept":{"evidence":[{"criterion":0,"proof":""}]},"close":{"outcome":"cannot","why":"x"}}`: "close",
 		`{"todo_id":"t","accept":{},"rework":{},"verification":[{"criterion":1,"subject_fingerprint":"sha:1"}]}`:    "accept",
 		`{"todo_id":"t","accept":{}}`: "accept",
+		// What GPT sent: a close whose outcome, an enum, is filled and whose why is not.
+		`{"todo_id":"t","accept":{"evidence":[{"criterion":1,"proof":"p"}],"also_done":[]},"rework":{"gaps":[""],"member":""},"wait":{"actor":"","after":[],"in":"","label":"","link":"","summary":"","watch":""},"close":{"outcome":"cannot","why":""},"verification":[]}`: "accept",
 	} {
 		v, err := ReadVerdict(json.RawMessage(in))
 		if err != nil {

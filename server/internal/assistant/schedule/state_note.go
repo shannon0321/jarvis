@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ type TaskStateNote struct {
 	Text      string    `json:"text"`
 	Revision  uint64    `json:"revision"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Run       string    `json:"run,omitempty"` // the run that saved it; an owner's edit clears it
 }
 
 func (n *TaskStateNote) revision() uint64 {
@@ -100,7 +102,7 @@ func TaskStatePrompt(task Task) string {
 
 // RunState is a run's slot for the state it hands to the next run. The run key in its prompt is the run's id, and only
 // the conversation the run went into may use it. The latest run sent owns the task's note: sending a run closes the
-// slots of the ones before it.
+// slots of the ones before it. Until then the run may open its slot again once it has saved, from a later turn.
 type RunState struct {
 	Base      uint64  `json:"base"`           // revision of the note the run was given
 	Text      *string `json:"text,omitempty"` // staged; nil until the run calls schedule_state_set
@@ -125,6 +127,14 @@ func closeEarlierState(runs []ScheduleRun, i int) {
 	}
 }
 
+// replaced: a run of the same task after runs[i] was sent, may have been, or is going out, so the task's note is that
+// run's. One that was skipped or did not start sent nothing.
+func replaced(runs []ScheduleRun, i int) bool {
+	return slices.ContainsFunc(runs[i+1:], func(r ScheduleRun) bool {
+		return r.RefID == runs[i].RefID && r.Status != RunSkipped && (r.SessionID != "" || r.DeliveryUnknown || r.Phase != "")
+	})
+}
+
 // OpenRunState opens the state slot of run id and gives t the note and the run key its prompt carries.
 func (s *Domain) OpenRunState(id string, t Task) Task {
 	sc, err := s.lockedSchedule(context.Background())
@@ -146,10 +156,12 @@ func (s *Domain) ToolScheduleStateSet(_ context.Context, machine, session string
 	var input struct {
 		RunKey string  `json:"run_key"`
 		Text   *string `json:"text"`
+		State  *string `json:"state"` // the name some models give text
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
 	}
+	input.Text = cmp.Or(input.Text, input.State)
 	if input.RunKey == "" || input.Text == nil || machine == "" || session == "" {
 		return "", fmt.Errorf("schedule_state_set requires the current run key and state text")
 	}
@@ -165,17 +177,27 @@ func (s *Domain) ToolScheduleStateSet(_ context.Context, machine, session string
 	if i < 0 || (sc.runs[i].SessionID != "" && (sc.runs[i].SessionID != session || sc.runs[i].MachineID != machine)) {
 		return "", fmt.Errorf("the run key must come from the current scheduled turn")
 	}
+	j := sc.indexLocked(sc.runs[i].RefID)
 	slot := sc.runs[i].State
-	if slot == nil {
-		return "", fmt.Errorf("this scheduled run is no longer accepting state")
+	late := slot == nil
+	if late {
+		// The slot is closed. While the note is still the one this run wrote and no later run has it, what a later turn
+		// of the run learns is staged again, and saved as the first was once that turn ends well.
+		if j < 0 || sc.tasks[j].StateNote == nil || sc.tasks[j].StateNote.Run != input.RunKey || replaced(sc.runs, i) {
+			return "", fmt.Errorf("this scheduled run is no longer accepting state; do not retry")
+		}
+		slot = &RunState{Base: sc.tasks[j].StateNote.Revision}
 	}
-	if j := sc.indexLocked(sc.runs[i].RefID); j < 0 || sc.tasks[j].StateNote.revision() != slot.Base {
+	if j < 0 || sc.tasks[j].StateNote.revision() != slot.Base {
 		return "", fmt.Errorf("the task's saved state was changed during this run and stays as it is")
 	}
 	runs := slices.Clone(sc.runs)
 	runs[i].State = &RunState{Base: slot.Base, Text: input.Text, MachineID: machine, SessionID: session}
 	if err := s.saveLocked(sc, change{runs: runs}); err != nil {
 		return "", err
+	}
+	if late { // the run's watcher is done: this one saves what was just staged
+		go s.WatchRun(runs[i], sc.tasks[j], true)
 	}
 	return "State staged, but not yet saved. The hub attempts to save it after confirming that this run succeeded.", nil
 }
@@ -208,15 +230,16 @@ func (s *Domain) waitStaged(ctx context.Context, id string) bool {
 }
 
 // commitState makes the state run id staged the task's note, unless the note changed since the run was given it.
-func (s *Domain) commitState(id string) {
+// closed: the save closed the run's slot, so a slot it has after this is a later turn's and has a watcher of its own.
+func (s *Domain) commitState(id string) (closed bool) {
 	sc, err := s.lockedSchedule(context.Background())
 	if err != nil {
-		return
+		return false
 	}
 	i := runIndex(sc.runs, id)
 	if i < 0 || sc.runs[i].State == nil || sc.runs[i].State.Text == nil {
 		sc.mu.Unlock()
-		return
+		return false
 	}
 	slot, task := *sc.runs[i].State, sc.runs[i].RefID
 	runs := slices.Clone(sc.runs)
@@ -225,6 +248,7 @@ func (s *Domain) commitState(id string) {
 	if j := sc.indexLocked(task); j >= 0 && sc.tasks[j].Repeat != RepeatOnce && sc.tasks[j].StateNote.revision() == slot.Base {
 		tasks = slices.Clone(sc.tasks)
 		tasks[j].StateNote = nextTaskState(tasks[j].StateNote, *slot.Text, s.deps.Clock.Now())
+		tasks[j].StateNote.Run = id
 		for k := range runs { // a later run that is still starting read the note before this save: it replaces this one
 			if later := runs[k].State; later != nil && runs[k].RefID == task && later.Base == slot.Base {
 				moved := *later
@@ -237,14 +261,15 @@ func (s *Domain) commitState(id string) {
 	sc.mu.Unlock()
 	if err != nil {
 		s.deps.Logf("task %s: could not save state for run %s: %v", task, id, err)
-		return
+		return false
 	}
 	s.BroadcastSchedule()
+	return true
 }
 
 const TaskStateMaxBytes = 4096
 
 const (
-	TaskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key "    // i18n-ignore: English prompt delimiters, not Chinese copy
-	TaskStateRunTail = " and the updated state text (up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
+	TaskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key "                                                         // i18n-ignore: English prompt delimiters, not Chinese copy
+	TaskStateRunTail = " and the updated state text (up to 4096 bytes; through persona_call if it is not in your tool list). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
 )

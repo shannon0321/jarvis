@@ -23,7 +23,12 @@ const (
 func (s *Domain) WatchRun(run ScheduleRun, t Task, attached bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), RunMaxWatch)
 	defer cancel()
-	defer s.closeRun(run.ID)
+	closed := false
+	defer func() {
+		if !closed { // a slot the run has after commitState closed it is a later turn's, with a watcher of its own
+			s.closeRun(run.ID)
+		}
+	}()
 	own := run.Phase == PhaseRunning // else its turn has ended already, and only its state is waited for
 	if own {
 		begun := s.turnBegun(ctx, run)
@@ -71,7 +76,7 @@ func (s *Domain) WatchRun(run ScheduleRun, t Task, attached bool) {
 			return
 		}
 	}
-	s.commitState(run.ID)
+	closed = s.commitState(run.ID)
 }
 
 // turnError is why the conversation's last turn failed; "" when it did not.

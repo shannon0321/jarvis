@@ -900,14 +900,16 @@ func todoNotAllowed(err error) (string, error) {
 
 // ---- helpers ----
 
-// toolTodoArg is the todo the arguments' id names.
+// toolTodoArg is the todo the arguments' id names, or their todo_id, as task_review and ask_escalate call it.
 func (s *Service) toolTodoArg(args json.RawMessage) (Todo, error) {
 	var a struct {
-		ID string `json:"id"`
+		ID     string `json:"id"`
+		TodoID string `json:"todo_id"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return Todo{}, fmt.Errorf("arguments: %w", err)
 	}
+	a.ID = cmp.Or(a.ID, a.TodoID)
 	t, ok := s.todoNow(strings.TrimSpace(a.ID))
 	if !ok {
 		return Todo{}, fmt.Errorf("no to-do %q: todo_list has their ids", a.ID)

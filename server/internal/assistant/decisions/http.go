@@ -173,6 +173,12 @@ func (d *Domain) Tool(ctx context.Context, name string, args json.RawMessage) (p
 		var in CompleteRequest
 		if err = strict(args, &in); err == nil {
 			out, err = d.Complete(ctx, in)
+			var coded *Error
+			if errors.As(err, &coded) && coded.Code == CodeNotExecuting {
+				if cur, got := d.Get(ctx, in.ID); got == nil && cur.State == in.Outcome {
+					return proto.TextResult("Already closed as "+cur.State+"; nothing to record.", false), nil
+				}
+			}
 		}
 	default:
 		err = fmt.Errorf("unknown decisions tool %s", name)

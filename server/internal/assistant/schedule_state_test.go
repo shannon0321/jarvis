@@ -178,7 +178,8 @@ func TestTaskStateRecurringFollowupLeavesMainChat(t *testing.T) {
 // #8913: a run's turn ends while a subagent it launched, or a worker it delegated to, still works. An assistant
 // conversation then reads as done; the other side's report wakes it later, and a supervision message and another
 // conversation's message come in between. The run stages its state once all that is in, whatever started the turn, and
-// it is saved when that turn ends well. Another conversation cannot use its key, nor anyone after it was used.
+// it is saved when that turn ends well. Another conversation cannot use its key. A later turn saves what it learned
+// after that, even when the next time was skipped for it, until a newer run is sent.
 func TestTaskStateRunGoesOnInALaterTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		node := newFakeHub().withMachine()
@@ -220,9 +221,30 @@ func TestTaskStateRunGoesOnInALaterTurn(t *testing.T) {
 		if task, _ := taskByID(s, "patrol"); task.StateNote == nil || task.StateNote.Text != "last reported #101" {
 			t.Fatalf("the run's state was not saved: %+v", task.StateNote)
 		}
-		if _, err := stage(sid, "late"); err == nil || !strings.Contains(err.Error(), "no longer accepting") {
-			t.Fatalf("a run that is over took state: %v", err)
+		// A later turn of the latest run adds what it learned, and the next run starts from it.
+		turn(proto.StateWorking, proto.StatusWorking, waiting, peer)
+		if _, err := runNow(t, s, "patrol"); !errors.Is(err, schedule.ErrTaskBusy) {
+			t.Fatalf("a run went into the chat at work: %v", err)
 		}
+		if result, err := stage(sid, "last reported #102"); err != nil || !strings.Contains(result, "not yet saved") {
+			t.Fatalf("the latest run's late update was refused: %q, %v", result, err)
+		}
+		turn(proto.StateUnread, proto.StatusDone, waiting, peer, proto.Item{ID: "report2", Role: "assistant", Kind: proto.KindText, Text: "New issue #102"})
+		if task, _ := taskByID(s, "patrol"); task.StateNote == nil || task.StateNote.Text != "last reported #102" {
+			t.Fatalf("the late update was not saved: %+v", task.StateNote)
+		}
+		if _, err := runNow(t, s, "patrol"); err != nil {
+			t.Fatal(err)
+		}
+		if next := node.lastSend(t)["text"].(string); !strings.Contains(next, "last reported #102") {
+			t.Fatalf("the next run did not get the late update: %s", next)
+		}
+		if _, err := stage(sid, "stale"); err == nil || !strings.Contains(err.Error(), "no longer accepting") {
+			t.Fatalf("a run replaced by a newer one took state: %v", err)
+		}
+		node.setSessions("server", proto.Session{SessionID: sid, Assistant: true, Status: proto.StatusDone, State: proto.StateIdle})
+		<-time.After(48 * time.Hour) // the second run's watcher ends inside the bubble
+		synctest.Wait()
 	})
 }
 

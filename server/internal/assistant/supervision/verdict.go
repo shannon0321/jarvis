@@ -171,7 +171,7 @@ func (v *Verdict) dropStubs() {
 	rework := v.Rework != nil && (len(nonBlank(v.Rework.Gaps)) > 0 || !blank(v.Rework.Member))
 	wait := v.Wait != nil && (len(nonBlank(v.Wait.After)) > 0 || !blank(v.Wait.In, v.Wait.Note, v.Wait.For, v.Wait.Until,
 		v.Wait.Label, v.Wait.Summary, v.Wait.Actor, v.Wait.Link, v.Wait.Watch, v.Wait.Source, v.Wait.On))
-	closing := v.Close != nil && !blank(v.Close.Outcome, v.Close.Why)
+	closing := v.Close != nil && !blank(v.Close.Why) // outcome is an enum: models that fill every property pick one
 	said := 0
 	for _, is := range []bool{accept, rework, wait, closing} {
 		if is {

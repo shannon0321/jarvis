@@ -131,6 +131,9 @@ func TestTodoTools(t *testing.T) {
 		if list, _ := e.tool("todo_list", nil); !strings.Contains(list, id) || strings.Contains(list, "priority") || strings.Contains(list, "due") {
 			t.Fatalf("list shows the plan: %s", list)
 		}
+		if got, err := e.tool("todo_get", map[string]any{"todo_id": id}); err != nil || !strings.Contains(got, "Submit the homework") {
+			t.Fatalf("todo_id, as task_review names it: %s %v", got, err)
+		}
 		if _, err := e.tool("todo_get", map[string]any{"id": "todo_none"}); err == nil {
 			t.Error("an unknown id was read")
 		}

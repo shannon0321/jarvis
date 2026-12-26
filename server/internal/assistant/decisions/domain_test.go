@@ -532,6 +532,34 @@ func TestToolsReadAndCompleteADecision(t *testing.T) {
 	}
 }
 
+// A card the owner's answer closed already, reported again with the same outcome, is no error: there is nothing left to
+// record. Another outcome stays refused, as the domain refuses every second completion.
+func TestReportingAClosedCardAgainIsNoError(t *testing.T) {
+	t.Parallel()
+	f, ctx := newFixture(t), t.Context()
+	asked, err := f.d.Request(ctx, RequestArgs{Question: "Release?", Options: []string{"Wait", "Go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pick(t, asked.Decision, "o1")
+	report := func(outcome string) (string, bool) {
+		res, err := f.d.Tool(ctx, "decision_complete", []byte(`{"id":"`+asked.Decision.ID+`","outcome":"`+outcome+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].Text, res.IsError
+	}
+	if text, failed := report(OutcomeCompleted); failed || text != "Already closed as completed; nothing to record." {
+		t.Fatalf("the same outcome: %q %v", text, failed)
+	}
+	if text, failed := report(OutcomeFailed); !failed || !strings.Contains(text, "only a decision the owner sent") {
+		t.Fatalf("another outcome: %q %v", text, failed)
+	}
+	if _, err := f.d.Complete(ctx, CompleteRequest{ID: asked.Decision.ID, Outcome: OutcomeCompleted}); codeOf(err) != CodeNotExecuting {
+		t.Fatalf("the domain completed a closed card: %v", err)
+	}
+}
+
 func TestResumeCarriesTheRecordedOwnerAnswer(t *testing.T) {
 	t.Parallel()
 	f, ctx := newFixture(t), t.Context()
