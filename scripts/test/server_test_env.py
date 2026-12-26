@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run server tests without inheriting a live Persona profile or runtime configuration."""
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -133,6 +135,17 @@ def run_tests(command, environment=None):
         raise ValueError("invalid Go build flags")
     environment["GOFLAGS"] = with_trimpath(goflags)
     temp_dir = trusted_test_temp_root()
+    child = interrupted = None
+
+    def interrupt(signum, _frame):
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+            # Defer interruption until sandbox creation and Popen have returned.
+            if child is not None:
+                raise SystemExit(128 + signum)
+
+    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGINT)}
     # Go makes t.TempDir()'s directories, its build directory and the test binary with the process's umask. Under 002
     # (Ubuntu's default for a user with their own group) they are group-writable, and node's external adapter refuses
     # its own test fixtures there (external_adapter_unix.go). The tests run as on a 022 host (#10280).
@@ -146,9 +159,29 @@ def run_tests(command, environment=None):
             environment.update(HOME=str(home), TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
                                GOTMPDIR=str(temporary),
                                PATH=without_programs(environment.get("PATH", ""), home / "path"))
-            return subprocess.run(command, env=environment).returncode
+            try:
+                if interrupted is not None:
+                    return 128 + interrupted
+                child = subprocess.Popen(command, env=environment, start_new_session=True)
+                if interrupted is not None:
+                    raise SystemExit(128 + interrupted)
+                status = child.wait()
+                child = None
+            except SystemExit:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, interrupted)
+                with suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=5)
+                # Stop any group member still running before deleting its sandbox.
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+                raise
+        return status if interrupted is None else 128 + interrupted
     finally:
         os.umask(previous)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
 
 def main():

@@ -821,6 +821,41 @@ func TestA2ASendResumesOnlyWhatTheNodeCanResume(t *testing.T) {
 	<-h.resumed
 }
 
+func TestA2AResumeSettlesMissingWorkdirsAndRetriesUnsentCalls(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.delivered = "none"
+	for _, tc := range []struct {
+		name  string
+		err   error
+		state string
+		tries int
+	}{
+		{"workdir gone", &rpc.Error{Code: proto.CodeWorkdirGone}, a2aFailed, 0},
+		{"no folder", &rpc.Error{Code: proto.CodeNoFolder}, a2aFailed, 0},
+		{"timeout", rpc.NotSent(context.DeadlineExceeded), a2aQueued, 1},
+		{"offline", &rpc.Error{Code: devicewire.CodeMachineOffline}, a2aQueued, 1},
+		{"transport closed", rpc.NotSent(rpc.ErrClosed), a2aQueued, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := s.a2aStore(t.Context(), st, from, to, "Resume the session.", nil, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.a2aAnswered(t.Context(), st, m.ID, true, tc.err); err != nil {
+				t.Fatal(err)
+			}
+			m = a2aReload(t, st, m.ID)
+			if m.State != tc.state || m.Tries != tc.tries {
+				t.Fatalf("state = %q, tries = %d; want %q, %d", m.State, m.Tries, tc.state, tc.tries)
+			}
+			if bounced := a2aBounceOf(t, st, m.ID) != nil; bounced != (tc.state == a2aFailed) {
+				t.Fatalf("sender notice = %t for state %q", bounced, m.State)
+			}
+		})
+	}
+}
+
 type refusalTestClock struct{ Clock }
 
 func (refusalTestClock) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {

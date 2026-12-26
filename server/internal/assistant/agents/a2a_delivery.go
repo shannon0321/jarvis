@@ -310,12 +310,12 @@ func a2aRefusalCode(err error) string {
 	return ""
 }
 
-// a2aResumeImpossible: a resume refusal that cannot pass later: the session is not there to resume, or the runtime
-// owning it cannot resume it. A refused resume of another kind (resume_not_allowed: the 5-minute settle of an
+// a2aResumeImpossible: a resume refusal that cannot pass later: the session or its working directory is gone, or
+// the runtime owning it cannot resume it. A refused resume of another kind (resume_not_allowed: the 5-minute settle of an
 // uncertain earlier start, or the owner's Stop the row shows by the next look) waits instead, a2aResumeRefusals times.
 func a2aResumeImpossible(code string) bool {
 	switch code {
-	case "runtime_session", "not_found", "invalid_request", "unsupported":
+	case "runtime_session", "not_found", "invalid_request", "unsupported", proto.CodeWorkdirGone, proto.CodeNoFolder:
 		return true
 	}
 	return false

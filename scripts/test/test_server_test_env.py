@@ -2,7 +2,10 @@
 import importlib.util
 import json
 import os
+import select
+import shlex
 import shutil
+import signal
 import stat
 from types import SimpleNamespace
 from pathlib import Path
@@ -19,6 +22,13 @@ SPEC.loader.exec_module(ISOLATION)
 
 
 class ServerTestEnvironmentTests(unittest.TestCase):
+    def mock_commands(self, run):
+        def start(command, **kwargs):
+            result = run(command, **kwargs)
+            return SimpleNamespace(wait=lambda: result.returncode)
+
+        return mock.patch.multiple(ISOLATION.subprocess, run=run, Popen=start)
+
     def test_parent_proxy_routes_are_removed_without_changing_the_parent_or_build_inputs(self):
         proxies = {key: "http://proxy.example.invalid:8080" for key in (
             "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
@@ -83,10 +93,60 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     self.assertEqual(child[key], value)
                 return subprocess.CompletedProcess(command, 23)
 
-            with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+            with self.mock_commands(run):
                 self.assertEqual(ISOLATION.run_tests(["go", "test", "./..."], environment), 23)
             self.assertEqual(len(homes), 1)
             self.assertFalse(homes[0].exists())
+
+    def test_signals_stop_the_test_command_and_clean_up_its_sandbox(self):
+        code = """\
+from pathlib import Path
+import os
+import signal
+import sys
+
+def stop(signum, _frame):
+    os.write(1, str(signum).encode())
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+home = Path.home()
+(home / "tmp" / "test-artifact").touch()
+print(home, flush=True)
+sys.stdin.read(1)
+"""
+        parent = """\
+import signal, subprocess, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+sys.exit(subprocess.call(sys.argv[1:]))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
+            go = root / "go"
+            go.write_text("#!/bin/sh\nprintf '%s\\n' " + shlex.quote(json.dumps(caches)) + "\n")
+            go.chmod(0o700)
+            python = [sys.executable, "-I"]
+            command = [*python, SPEC.origin, "--", *python, "-c", parent, *python, "-c", code]
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(signal=sig), subprocess.Popen(
+                    command, env={"PATH": directory}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                ) as runner:
+                    try:
+                        self.assertTrue(select.select([runner.stdout], [], [], 5)[0], "test command did not start")
+                        sandbox = Path(runner.stdout.readline().strip())
+                        self.assertTrue(sandbox.name.startswith("pst-"), sandbox)
+                        self.addCleanup(shutil.rmtree, sandbox, ignore_errors=True)
+                        self.assertTrue((sandbox / "tmp" / "test-artifact").is_file())
+                        runner.send_signal(sig)
+                        self.assertEqual(runner.wait(timeout=10), 128 + sig)
+                        self.assertFalse(sandbox.exists(), sandbox)
+                        self.assertEqual(runner.communicate(timeout=5)[0].strip(), str(sig.value))
+                    finally:
+                        if runner.poll() is None:
+                            runner.kill()
 
     def test_the_machines_own_coding_clis_are_not_found(self):
         # A test that reached one would run it on the owner's account.
@@ -113,7 +173,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     self.assertIsNotNone(shutil.which(name, path=seen[-1]), name)
                 return subprocess.CompletedProcess(command, 0)
 
-            with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+            with self.mock_commands(run):
                 self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": path}), 0)
             entries = seen[0].split(os.pathsep)
             self.assertEqual((entries[0], entries[2], entries[3]), (str(plain), "", str(root / "missing")))
@@ -172,7 +232,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
 
             previous = os.umask(0o002)
             try:
-                with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+                with self.mock_commands(run):
                     self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": "/usr/bin"}), 0)
                 after = os.umask(0o002)
             finally:
@@ -200,7 +260,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     seen["GOFLAGS"] = kwargs["env"].get("GOFLAGS")
                     return subprocess.CompletedProcess(command, 0)
 
-                with self.subTest(effective=effective), mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+                with self.subTest(effective=effective), self.mock_commands(run):
                     self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": "/usr/bin"}), 0)
                     self.assertIn("GOFLAGS", seen["query"])
                     self.assertEqual(seen["GOFLAGS"], expected)
