@@ -53,5 +53,7 @@
   "receipt_sent_other": "{count} decisions confirmed",
   "more_one": "{count} more",
   "more_other": "{count} more",
+  "hand_many_to_main": "Hand {count} questions to Main",
+  "hand_many_to_main_words": "Please take these {count} questions over:\n{list}",
   "receipt_passed_on": "The conversation that asked is gone. Main picks it up."
 }

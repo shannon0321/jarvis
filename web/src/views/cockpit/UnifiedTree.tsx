@@ -18,7 +18,7 @@ import { setWhole, useCockpit } from "../../lib/cockpit";
 import { useScopedTodos } from "../../lib/current-assistant";
 import type { GoalCheck } from "../../lib/goal-check";
 import { openTask } from "../../lib/handoff";
-import { waitsForOwner, type MissionNeed, type MissionRow } from "../../lib/mission";
+import { mainHasIt, waitsForOwner, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
 import { useStore } from "../../lib/store";
 import type { AgentPart, calledIn, TaskTeam as Team } from "../../lib/task-tree";
@@ -31,10 +31,12 @@ import { dotsRoom, memberAgentsList, subtaskMembers, type ClassifiedMember, type
 import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { cx } from "../../ui/atoms";
+import { Chevron } from "../../ui/icons/IconTurn";
 import { Glide } from "./Glide";
 import { useLookOf, useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
+import { Mark } from "./Row";
 import { CollabBranchUnits, FoldDots, SingleWorkerRow, TreeGroupRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
 import { useFinishedHold, type OpenTier } from "./use-finished-hold";
 import "./unified-tree.css";
@@ -46,6 +48,8 @@ const setFold = (key: string, open: boolean) => { setWhole(`xo:${key}`, open); s
 
 const DONE_FIRST_BATCH = 16;
 const DONE_ROW_ESTIMATE_PX = 32;
+/** Healthy running rows shown before the rest fold behind one quiet line; trouble and focused rows never fold. */
+const HEALTHY_RUN_VISIBLE = 6;
 /** At or past the foot of a shut topic's two lines: 56 px high under a finger, 52 with a mouse (unified-tree.css). */
 const SHUT_TOPIC_PX = 56;
 
@@ -132,8 +136,14 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const slicesOf = (topic: MissionRow) => topic.group!.children.flatMap((child) => rows.get(child.id) ?? []);
   const everyPart = parts.flatMap((part) => part.group ? [part, ...slicesOf(part)] : [part]);
   const counts = new Map(topics.map((topic) => [topic.id, partsOf(topic, rows, online)]));
-  // A topic with a slice that failed is as urgent as one that asks: both stay on top and open.
+  // A topic with a slice that failed, stalled or is in rework stays urgent on top and open.
   const failedIn = (part: MissionRow) => Boolean(counts.get(part.id)?.failed);
+  const hasRework = (part: MissionRow) =>
+    part.todo?.supervision?.state === "rework"
+    || Boolean(part.group && slicesOf(part).some((slice) => slice.place?.zone !== "done" && slice.todo?.supervision?.state === "rework"));
+  const hasStalled = (part: MissionRow) =>
+    Boolean(part.todo?.stalled)
+    || Boolean(part.group && slicesOf(part).some((slice) => slice.place?.zone !== "done" && Boolean(slice.todo?.stalled)));
 
   // Compute each open subtask's primary worker + recursive 3-tier collaborating sub-agents.
   const partMembers = useMemo(() => {
@@ -244,10 +254,18 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     if (!inside.length) return undefined;
     return inside.some((h) => h.from === "run") || prevTiersRef.current.get(part.id) === "run" ? "run" : "wait";
   };
-  const urgentRank = (p: MissionRow) => {
-    if (heldTier(p)) return 1;
+  const hasTroubledHelper = (part: MissionRow) =>
+    Boolean(effectiveMembers.get(part.id)?.runningHelpers.some((h) => h.mark === "needs" || h.mark === "failed"));
+  const isUrgent = (p: MissionRow) => {
     const { state } = lookOf(p);
-    return state === "needs" || state === "failed" || failedIn(p) ? 0 : 1;
+    return state === "needs" || state === "failed" || Boolean(p.failed) || failedIn(p) || hasStalled(p) || hasTroubledHelper(p);
+  };
+  const isTrouble = (p: MissionRow) => isUrgent(p) || hasRework(p);
+  const urgentRank = (p: MissionRow) => {
+    if (heldTier(p)) return 2;
+    if (isUrgent(p)) return 0;
+    if (hasRework(p)) return 1;
+    return 2;
   };
 
   // Use one batch base per render so multiple rows entering Waiting together preserve their relative order
@@ -301,8 +319,70 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const hasFocus = (topic: MissionRow) => [topic, ...slicesOf(topic), ...topic.group!.agents].some((part) =>
     (part.place?.zone !== "done" || held.has(flipKey(part))) && isOn(part, agent)
     || foldOpen(whole, `x:${part.id}`, false) && holdsFocus(folded(effectiveMembers.get(part.id))));
+  const isFocusedPart = (part: MissionRow): boolean => {
+    if (!focus) return false;
+    if (part.group) return hasFocus(part);
+    const primary = part.todo ? ownerAgent(part.todo) : undefined;
+    const m = effectiveMembers.get(part.id);
+    return isOn(part, agent)
+      || Boolean(primary && agentKey(primary) === focus)
+      || Boolean(m && (holdsFocus(m.runningHelpers) || foldOpen(whole, `x:${part.id}`, false) && holdsFocus(folded(m))));
+  };
   const isOpen = (topic: MissionRow) => foldOpen(whole, `grp:${topic.id}`,
-    waitsForOwner(topic) || failedIn(topic) || hasFocus(topic) || small && tiers.get(topic.id) === "run");
+    waitsForOwner(topic) || failedIn(topic) || hasRework(topic) || hasStalled(topic) || hasFocus(topic) || small && tiers.get(topic.id) === "run");
+
+  // Trouble-first running collapse: never fold needs/failed/stalled/rework/focused rows; fold healthy running rows past 6
+  // behind one quiet line that still names who holds the baton on them, with 1-click expand persisted in `whole`.
+  const partitionRunning = (list: readonly MissionRow[], scopeId: string) => {
+    const trouble: MissionRow[] = [];
+    const healthy: MissionRow[] = [];
+    for (const part of list) {
+      if (isTrouble(part) || Boolean(heldTier(part))) trouble.push(part);
+      else healthy.push(part);
+    }
+    const foldKey = `run:${scopeId}`;
+    const overflow = healthy.slice(HEALTHY_RUN_VISIBLE);
+    const pinnedOverflow = overflow.filter(isFocusedPart);
+    const collapsible = overflow.filter((part) => !isFocusedPart(part));
+    const hasFold = collapsible.length > 0;
+    const open = hasFold && foldOpen(whole, foldKey, false);
+    const head = [...trouble, ...healthy.slice(0, HEALTHY_RUN_VISIBLE), ...(open ? [] : pinnedOverflow)];
+    const extra = open ? overflow : [];
+    return { foldKey, hasFold, open, head, extra, hidden: collapsible };
+  };
+  const rootRun = partitionRunning(running, todo.id);
+  const topicRuns = new Map(topics.map((topic) => [topic.id, partitionRunning(inside.get(topic.id)!.running, topic.id)]));
+
+  const healthyFoldInfo = (hidden: readonly MissionRow[]) => {
+    let agentsCount = 0;
+    let supervisorCount = 0;
+    let mainCount = 0;
+    for (const part of hidden) {
+      if (part.group) {
+        agentsCount++;
+        continue;
+      }
+      const { state } = lookOf(part);
+      const baton = batonOf(part, state, todos);
+      if (baton?.has === "checks" || state === "handed") {
+        if (baton?.checks === "main" || (part.todo && mainHasIt(part.todo))) mainCount++;
+        else supervisorCount++;
+      } else {
+        agentsCount++;
+      }
+    }
+    const count = hidden.length;
+    const mark: "live" | "handed" = agentsCount > 0 ? "live" : "handed";
+    if (supervisorCount === 0 && mainCount === 0) return { label: t("cockpit.healthy_running_agents", { count }), mark };
+    if (agentsCount === 0 && mainCount === 0) return { label: t("cockpit.healthy_running_supervisor", { count }), mark };
+    if (agentsCount === 0 && supervisorCount === 0) return { label: t("cockpit.healthy_running_main", { count }), mark };
+    const holders = [
+      agentsCount > 0 && t("cockpit.healthy_holder_agents", { count: agentsCount }),
+      supervisorCount > 0 && t("cockpit.healthy_holder_supervisor", { count: supervisorCount }),
+      mainCount > 0 && t("cockpit.healthy_holder_main", { count: mainCount }),
+    ].filter(Boolean).join(" · ");
+    return { label: t("cockpit.healthy_running_mixed", { count, holders }), mark };
+  };
 
   // What waits and what is over stands behind the root's dots. They open by themselves only where nothing under the root
   // is at work, which would else be a bare line, or where they hold the Agent in the middle of the page. A press stands.
@@ -333,10 +413,12 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const leadRuns = checksPart ? runsOn(checksPart.agent, lookup(checksPart.agent.machine_id, checksPart.agent.session_id), leadComputer) : undefined;
   const rootCurrent = Boolean(checksPart && agent?.mid === checksPart.agent.machine_id && agent.sid === checksPart.agent.session_id);
 
-  // Every fold of the tree, for the root's menu: the root's, each topic's, and each subtask's that holds helpers.
+  // Every fold of the tree, for the root's menu: the root's, any healthy-running folds, each topic's, and each subtask's that holds helpers.
   const folds = [
     ...rootHidden.length ? [rootFold] : [],
+    ...rootRun.hasFold ? [rootRun.foldKey] : [],
     ...topics.map((topic) => `grp:${topic.id}`),
+    ...topics.flatMap((topic) => topicRuns.get(topic.id)!.hasFold ? [topicRuns.get(topic.id)!.foldKey] : []),
     ...[...effectiveMembers].flatMap(([partId, m]) => folded(m).length ? [`x:${partId}`] : []),
   ];
   const setAll = folds.length ? (open: boolean) => () => { for (const key of folds) setFold(key, open); } : undefined;
@@ -365,16 +447,18 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     if (!p.group) return partHeightSig(p, tier);
     // shut, it is two lines until it is over and its tick has been seen, then one
     if (!isOpen(p)) return `grp:${p.id}:shut:${p.place?.zone}${held.has(flipKey(p)) ? ":held" : ""}`;
-    const inner = inside.get(p.id)!;
+    const inner = inside.get(p.id)!, innerRun = topicRuns.get(p.id)!;
     const list = (slices: readonly MissionRow[], at: "run" | "wait") => slices.map((s) => partHeightSig(s, at)).join(",");
-    return `grp:${p.id}[${list(inner.running, "run")};${topicAgents.get(p.id)!.map((a) => a.id).join(",")};W:${list(inner.waiting, "wait")};D:${inner.over.slice(0, DONE_FIRST_BATCH).map((s) => s.id).join(",")}]`;
+    const runSig = `${list(innerRun.head, "run")}${innerRun.hasFold ? (innerRun.open ? `+O:${list(innerRun.extra, "run")}` : `+h:${innerRun.hidden.length}`) : ""}`;
+    return `grp:${p.id}[${runSig};${topicAgents.get(p.id)!.map((a) => a.id).join(",")};W:${list(inner.waiting, "wait")};D:${inner.over.slice(0, DONE_FIRST_BATCH).map((s) => s.id).join(",")}]`;
   };
 
   // Structural order string for Glide (excludes what is drawn after settling so offscreen rows 17..N mount cleanly).
+  const rootRunSig = `${rootRun.head.map((p) => rowSig(p, "run")).join(",")}${rootRun.hasFold ? (rootRun.open ? `+O:${rootRun.extra.map((p) => rowSig(p, "run")).join(",")}` : `+h:${rootRun.hidden.length}`) : ""}`;
   const order = [
     headerKey ?? "",
     rootSig,
-    running.map((p) => rowSig(p, "run")).join(","),
+    rootRunSig,
     shownAgents.map((a) => `${a.id}:${a.afterClose ? "c" : ""}:${a.away ? "a" : ""}`).join(","),
     rootOpen ? `W:${waiting.map((p) => rowSig(p, "wait")).join(",")};D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.group ? rowSig(p, "wait") : p.id).join(",")}` : `s:${rootHidden.length}`,
     dotsRoom(rootMarks),
@@ -434,16 +518,65 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     );
   };
 
+  const renderHealthyFold = (
+    partRun: ReturnType<typeof partitionRunning>,
+    spot: Pick<Spot, "d" | "up" | "zone" | "last" | "rails" | "divided">,
+  ) => {
+    const { foldKey, open, hidden } = partRun;
+    const { label, mark } = healthyFoldInfo(hidden);
+    const text = open ? t("cockpit.show_less") : label;
+    return (
+      <div
+        key={`more:${foldKey}`}
+        data-flip={`more:${foldKey}`}
+        data-up={spot.up}
+        data-d={spot.d}
+        data-zone={spot.zone}
+        data-last={spot.last ? "" : undefined}
+        data-elbow-y="10.5"
+        data-holds={!open ? hidden.flatMap(hiddenIn).join(" ") : undefined}
+        className={cx("ut-u", ROW_CLASS[spot.d], spot.zone && spot.d === 1 && "ut-run-row")}
+      >
+        {rails(spot.rails)}
+        {spot.divided && <span aria-hidden className="ut-divider" />}
+        <div className="ut-node">
+          <button
+            type="button"
+            data-rail-stop
+            data-branch-head={foldKey}
+            data-healthy-fold={foldKey}
+            aria-expanded={open}
+            aria-label={text}
+            title={open ? t("cockpit.show_less") : label}
+            onClick={() => setFold(foldKey, !open)}
+            className="ut-node-btn"
+          >
+            <span className="ut-node-head">
+              <span aria-hidden className="ut-node-mark">
+                {!open && <Mark state={mark} calm />}
+              </span>
+              <span data-flip-title className="ck-title ut-trunc-text text-label font-normal text-ink-3 tabular-nums">{text}</span>
+              <span className="ck-end ut-node-end"><Chevron open={open} from="down" className="text-ink-3" /></span>
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderTopic = (topic: MissionRow, spot: Spot) => {
     const { tier, d, up, zone, last, divided } = spot;
     const key = flipKey(topic), open = isOpen(topic);
-    const { running, waiting, over } = inside.get(topic.id)!, woken = topicAgents.get(topic.id)!;
+    const { waiting, over } = inside.get(topic.id)!, innerRun = topicRuns.get(topic.id)!, woken = topicAgents.get(topic.id)!;
     const childRails = last ? spot.rails : [...spot.rails, trunk(d)];
     const inner: Pick<Spot, "d" | "up" | "zone" | "rails" | "onSheet"> = { d: 2, up: key, zone, rails: childRails, onSheet: true };
     const shown = shownOf(topic.id, over);
+    const afterRun = Boolean(woken.length || waiting.length || over.length);
     const content = (
       <>
-        {running.map((slice, i) => renderPart(slice, { ...inner, tier: "run", last: i === running.length - 1 && !woken.length && !waiting.length && !over.length }))}
+        {innerRun.head.map((slice, i) => renderPart(slice, { ...inner, tier: "run", last: !innerRun.hasFold && !afterRun && i === innerRun.head.length - 1 }))}
+        {innerRun.open && innerRun.extra.map((slice) => renderPart(slice, { ...inner, tier: "run", last: false }))}
+        {innerRun.hasFold && renderHealthyFold(innerRun, { d: 2, up: key, zone, rails: childRails, last: !afterRun })}
         {woken.map(({ id, title, session, afterClose }, i) => (
           <div key={id} data-flip={id} data-up={key} data-d="2" data-zone={zone} data-last={i === woken.length - 1 && !waiting.length && !over.length ? "" : undefined} data-elbow-y="10.5" className={cx("ut-u", ROW_CLASS[2])}>
             {rails(childRails)}
@@ -466,7 +599,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           data-elbow-y="10.5"
           // Shutting, a running topic's sheet rolls up to the foot of this unit, so its trunk goes out there too: ending
           // under the mark, it would be left hanging beside the second line until the move is over.
-          data-trunk-start={!open && zone ? SHUT_TOPIC_PX : undefined}
+          data-trunk-start={!open && zone && !spot.onSheet ? SHUT_TOPIC_PX : undefined}
           data-holds={open ? undefined : hiddenIn(topic).slice(1).join(" ")}
           className={cx("ut-u", ROW_CLASS[d], zone && d === 1 && "ut-run-row")}
         >
@@ -475,8 +608,8 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           {open && <span aria-hidden className="ut-child-stem" />}
           <TreeGroupRow part={topic} open={open} tier={tier} counts={counts.get(topic.id)!} agent={agent} freshDone={held.has(key)} onToggle={() => setFold(`grp:${topic.id}`, !open)} />
         </div>
-        {/* under a running topic its own sheet unrolls; inside the root's fold it lies on that one, as sheets do not nest */}
-        {open && (zone ? <div data-sheet={key} data-zone={zone} className="ut-sheet">{content}</div> : content)}
+        {/* under a running topic its own sheet unrolls; inside an outer fold it lies on that one, as sheets do not nest */}
+        {open && (zone && !spot.onSheet ? <div data-sheet={key} data-zone={zone} className="ut-sheet">{content}</div> : content)}
       </Fragment>
     );
   };
@@ -504,10 +637,21 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
 
           {running.length + shownAgents.length > 0 && (
             <div data-task-parts>
-              {running.map((part, i) => renderRow(part, {
+              {rootRun.head.map((part, i) => renderRow(part, {
                 tier: "run", d: 1, up: "root", zone: "run", rails: [], divided: i > 0,
-                last: !rootSheet && shownAgents.length === 0 && i === running.length - 1,
+                last: !rootRun.hasFold && !rootSheet && shownAgents.length === 0 && i === rootRun.head.length - 1,
               }))}
+              {rootRun.open && rootRun.extra.length > 0 && (
+                <div data-sheet={rootRun.foldKey} data-zone="run" className="ut-sheet">
+                  {rootRun.extra.map((part) => renderRow(part, {
+                    tier: "run", d: 1, up: "root", zone: "run", rails: [], divided: true, onSheet: true, last: false,
+                  }))}
+                </div>
+              )}
+              {rootRun.hasFold && renderHealthyFold(rootRun, {
+                d: 1, up: "root", zone: "run", rails: [], divided: rootRun.head.length > 0 || rootRun.open,
+                last: !rootSheet && shownAgents.length === 0,
+              })}
               {shownAgents.map(({ id, title, session, afterClose }, i) => (
                 <div key={id} data-flip={id} data-up="root" data-d="1" data-zone="run" data-last={!rootSheet && i === shownAgents.length - 1 ? "" : undefined} data-elbow-y="10.5" className="ut-u ut-part-row ut-run-row">
                   {(running.length > 0 || i > 0) && <span aria-hidden className="ut-divider" />}

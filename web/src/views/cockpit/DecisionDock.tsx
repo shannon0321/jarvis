@@ -10,15 +10,21 @@ import { t } from "../../i18n";
 import { focusComposer } from "../../lib/card-keys";
 import { foldTray, needShown, questionOf, setOpenNeed, shownQuestion, useCockpit } from "../../lib/cockpit";
 import { clearChoice, isChosen } from "../../lib/decision-batch";
+import { supportsCustom } from "../../lib/decision-drafts";
 import { onMoves, useAway } from "../../lib/decision-echo";
+import { uuid } from "../../lib/format";
+import { addContext } from "../../lib/links";
 import type { MissionNeed } from "../../lib/mission";
 import { MissionContext } from "../../lib/mission-store";
+import { prefillPersona } from "../../lib/outbox";
 import type { OwnerAction } from "../../lib/owner-actions";
 import { hasProof } from "../../lib/proof";
+import { href } from "../../lib/router";
 import { composing } from "../../lib/send-history";
 import { EDITABLE } from "../../lib/shortcuts";
 import { TAP_GUARD_MS } from "../../lib/tap-guard";
-import type { Todo } from "../../lib/todos";
+import { openAsk, type Todo } from "../../lib/todos";
+import { isConnectionApproval, isLauncherApproval, isSecretHandoff } from "../../lib/tool-detail";
 import { hasFinePointer } from "../../lib/viewport";
 import { Button, cx, IconButton, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -27,6 +33,7 @@ import { escapeLayerOpen } from "../../ui/overlay";
 import { openingCard, useChatTapGuardView } from "../chat/card-tap-guard";
 import { sendFromTray } from "../chat/interaction-actions";
 import { TrayCard } from "../chat/interaction-card-context";
+import { ownerOnly } from "../chat/PermissionCard";
 import { begin, carrying, look, move, stands, useDockMoves } from "./carry";
 import "./cockpit.css";
 import "../../ui/work-mark.css";
@@ -52,6 +59,87 @@ const PRESSED = "button, a[href], summary, [role=button]";
 const PARTS = ".ck-write, [data-card-frame-actions], [data-proof-waits], [data-proof] [data-turn-images]";
 /** Whoever has the keyboard there has a use of its own for a digit. */
 const ELSEWHERE = `${EDITABLE}, .xterm, [role=menu], [role=listbox], [role=dialog]`;
+/** Minimum queued plain worker questions before QueuePeek offers one-click batch drafting to Main. */
+const BATCH_HAND_MIN = 3;
+const UNSAFE_DECISION_CATEGORY = /(permission|secret|taint|ask_owner|security|auth|pairing|credential)/i;
+
+export interface BatchHandEntry { todo: Todo; need: MissionNeed }
+
+/** Strict allowlist for batch hand-off to Main: only plain, ordinary worker questions. Permission approvals, secret
+ *  inputs, owner-only (`ask_owner`) and S5.1 taint-fenced cards, terminals, pairings, reminders, recovery cards and
+ *  high-risk or confirmation-gated decisions are never eligible. */
+export function batchHandable(need: MissionNeed): BatchHandEntry | undefined {
+  const todo = askedTask(need);
+  if (!todo) return undefined;
+  const { action } = need;
+  switch (action.kind) {
+    case "interaction": {
+      const ix = action.interaction;
+      if (
+        ix.kind !== "question"
+        || ownerOnly(ix)
+        || Boolean(ix.hook_route)
+        || Boolean(ix.private)
+        || Boolean(ix.secret)
+        || Boolean(ix.fields?.length)
+        || isSecretHandoff(ix)
+        || isLauncherApproval(ix)
+        || isConnectionApproval(ix)
+        || Boolean(ix.interactive_terminal_id)
+        || Boolean(ix.dialog)
+        || Boolean(ix.connection)
+        || Boolean(ix.elicitation)
+        || ix.reversible === false
+      ) return undefined;
+      return { todo, need };
+    }
+    case "decision": {
+      const d = action.decision;
+      if (
+        !supportsCustom(d)
+        || d.card.risk_level === "high"
+        || d.card.actions.some((a) => a.confirm || a.style === "danger")
+        || UNSAFE_DECISION_CATEGORY.test(d.card.category ?? "")
+        || UNSAFE_DECISION_CATEGORY.test(d.source)
+      ) return undefined;
+      return { todo, need };
+    }
+    case "task_action": {
+      if (action.action.kind !== "question") return undefined;
+      const ask = openAsk(todo);
+      if (
+        todo.view?.actions?.some((a) => a.id === action.action.id && a.requires_confirm)
+        || ask?.default === "never"
+        || ask?.why_owner === "irreversible"
+        || ask?.why_owner === "visible_to_others"
+        || ask?.why_owner === "only_owner_knows"
+        || Boolean(ask?.resume_terminal)
+        || todo.view?.asks?.some((a) => a.kind === "tool" || a.kind === "secret" || a.kind === "plan" || a.kind === "signin")
+      ) return undefined;
+      return { todo, need };
+    }
+    case "pairing":
+    case "terminal_input":
+      return undefined;
+    default: {
+      const exhaustive: never = action;
+      return exhaustive;
+    }
+  }
+}
+
+/** Combines multiple ordinary worker questions into one unsent draft in Main's composer with each unique task attached. */
+async function batchDraftToMain(entries: readonly BatchHandEntry[]) {
+  if (!entries.length) return;
+  const list = entries.map(({ todo, need }) => (need.ask === todo.title ? `- ${need.ask}` : `- ${todo.title}: ${need.ask}`)).join("\n");
+  const key = await prefillPersona(t("decisions.hand_many_to_main_words", { count: entries.length, list }));
+  const seen = new Set<string>();
+  for (const { todo } of entries) {
+    if (seen.has(todo.id)) continue;
+    seen.add(todo.id);
+    addContext(key, { id: uuid(), kind: "context", title: todo.title, url: href({ name: "todos", id: todo.id }), text: "", attrs: { todo_id: todo.id } });
+  }
+}
 
 /** What is seen of the questions that are `gone` from the tray: the whole of it, or where others wait on, the one open in it. */
 const cardOf = (gone: (need: MissionNeed) => boolean, { needs, open }: { needs: readonly MissionNeed[]; open?: MissionNeed }, tray: HTMLElement | null) =>
@@ -275,6 +363,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   // a worker's question can be left to Main: it goes into Main's box as words, and the tray makes way for them
   const task = askedTask(open);
   const toMain = task && (() => { void draftToMain(task, open); fold(); });
+  const batchToMain = (entries: readonly BatchHandEntry[]) => { void batchDraftToMain(entries); fold(); };
 
   if (folded) return (
     <button ref={drawn} type="button" data-decision-dock="folded" aria-expanded={false} onMouseDown={(e) => e.preventDefault()} onClick={unfold}
@@ -303,7 +392,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
         {/* a list left open was the card's before: each card has its own, under a key that is not its name's beside it */}
         {task && toMain && <HandOver key={`to-main:${opened}`} task={task} action={open.action} many={many} draft={toMain} />}
         {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} className={cx(!toMain && "ml-auto")} />}
-        {many && <QueuePeek items={items} at={at} opened={opened} onOpen={go} />}
+        {many && <QueuePeek items={items} at={at} opened={opened} onOpen={go} onBatchToMain={batchToMain} />}
         <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx("z-2", !many && !toMain && "ml-auto")} />
       </header>
       <div className="ck-deck" {...many && swipe}>
@@ -358,10 +447,23 @@ function Segments({ items, opened, onOpen, className }: { items: readonly TrayIt
   );
 }
 
-/** The open question's place in the run, which opens all of them, the most pressing first, to see and jump to; none is answered here. */
-function QueuePeek({ items, at, opened, onOpen }: { items: readonly TrayItem[]; at: number; opened?: string; onOpen: (key: string, back: boolean) => void }) {
+/** The open question's place in the run, which opens all of them, the most pressing first, to see and jump to; none is answered here.
+ *  When 3+ ordinary, unchosen worker questions wait, offers one quiet draft-to-Main action at the foot while keeping
+ *  permissions, secrets, owner-only (`ask_owner`) and S5.1 taint cards strictly out of reach. */
+function QueuePeek({ items, at, opened, onOpen, onBatchToMain }: {
+  items: readonly TrayItem[];
+  at: number;
+  opened?: string;
+  onOpen: (key: string, back: boolean) => void;
+  onBatchToMain: (entries: readonly BatchHandEntry[]) => void;
+}) {
   const menu = useMenu();
   const label = t("decisions.queue", { n: at + 1, total: items.length });
+  const handable = useMemo(() => items.flatMap((item) => {
+    if (item.chosen) return [];
+    const entry = batchHandable(item.need);
+    return entry ? [entry] : [];
+  }), [items]);
   const rows = items.map(({ need, chosen }, i): MenuItem => {
     const holds = need.todo?.view?.unblocks?.length ?? 0;
     return {
@@ -379,6 +481,15 @@ function QueuePeek({ items, at, opened, onOpen }: { items: readonly TrayItem[]; 
       onSelect: () => onOpen(need.key, i < at),
     };
   });
+  if (handable.length >= BATCH_HAND_MIN) {
+    rows.push({
+      key: "batch-to-main",
+      label: t("decisions.hand_many_to_main", { count: handable.length }),
+      icon: "main",
+      divider: true,
+      onSelect: () => onBatchToMain(handable),
+    });
+  }
   return (
     <>
       <button type="button" data-tray-queue aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} aria-label={label} title={label} onClick={menu.open}

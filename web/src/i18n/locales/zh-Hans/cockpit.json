@@ -107,5 +107,12 @@
   "tree_actions": "树操作",
   "tree_expand_all": "展开全部",
   "tree_collapse_all": "收起全部",
+  "healthy_running_agents_other": "其余 {count} 个由 Agent 运行中",
+  "healthy_running_supervisor": "其余 {count} 个待督办核对",
+  "healthy_running_main": "其余 {count} 个待主对话验收",
+  "healthy_running_mixed": "其余 {count} 个运行中 · {holders}",
+  "healthy_holder_agents_other": "Agent {count}",
+  "healthy_holder_supervisor": "督办 {count}",
+  "healthy_holder_main": "主对话 {count}",
   "open_group": "打开专题"
 }

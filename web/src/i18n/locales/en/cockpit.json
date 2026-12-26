@@ -107,5 +107,14 @@
   "tree_actions": "Tree actions",
   "tree_expand_all": "Expand all",
   "tree_collapse_all": "Collapse all",
+  "healthy_running_agents_one": "{count} more running · Agent",
+  "healthy_running_agents_other": "{count} more running · Agents",
+  "healthy_running_supervisor": "{count} more · with supervisor",
+  "healthy_running_main": "{count} more · with Main chat",
+  "healthy_running_mixed": "{count} more in flight · {holders}",
+  "healthy_holder_agents_one": "{count} Agent",
+  "healthy_holder_agents_other": "{count} Agents",
+  "healthy_holder_supervisor": "{count} supervisor",
+  "healthy_holder_main": "{count} Main",
   "open_group": "Open group"
 }

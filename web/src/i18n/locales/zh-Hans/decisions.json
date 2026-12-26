@@ -49,5 +49,7 @@
   "receipt_count_other": "{count} 项决策",
   "receipt_sent_other": "已确认 {count} 项决策",
   "more_other": "还有 {count} 项",
+  "hand_many_to_main": "将 {count} 个普通提问转交主对话",
+  "hand_many_to_main_words": "帮我一起处理这 {count} 个问题：\n{list}",
   "receipt_passed_on": "当时提问的对话已经不在，由主对话接着做。"
 }

@@ -37,11 +37,11 @@ import { Toasts } from "../../ui/atoms";
 import { ChatDockCards, DecisionTail } from "../chat/ChatDock";
 import { SEEN_MS } from "../chat/receipt-arrival";
 import { DecisionFocus } from "./DecisionFocus";
+import { batchHandable } from "./DecisionDock";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
 import { RailContext } from "./rail-context";
 import { aboutTask } from "./to-main";
-import "./DecisionDock"; // it comes late, and reading its modules is not on the first test's time
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1565,5 +1565,147 @@ describe("a card about a task", () => {
     await open(shown() === "Pick a day for ship" ? "Pick a day for next" : "Pick a day for ship");
     // there at once, with no second read
     expect([tiles().length, reads.length]).toEqual([2, 2]);
+  });
+});
+
+describe("batch handing plain questions to Main from QueuePeek (W3-1 security redlines)", () => {
+  const box = "mac/main";
+  afterEach(() => { for (const { id } of getContexts(box)) removeContext(box, id); });
+  const batchItem = () => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((el) => el.textContent?.includes(t("decisions.hand_many_to_main", { count: 0 }).replace("0", "").trim().slice(0, 4)));
+
+  it("strictly excludes permissions, secret cards, ask_owner gates, S5.1 taint cards, terminals, pairings, recovery and high-risk decisions in batchHandable", () => {
+    const workerTodo = work("w1", "Worker slice");
+    const needOf = (action: Parameters<typeof batchHandable>[0]["action"], todo: Todo | null = workerTodo) =>
+      ({ key: "k", ask: "Question?", from: todo?.title ?? "", at: 0, todo: todo ?? undefined, action }) as Parameters<typeof batchHandable>[0];
+    const ixAction = (ix: Partial<Interaction>) => ({
+      kind: "interaction" as const, id: "ix", revision: "1",
+      interaction: { id: "ix", machine_id: "mac", session_id: "s1", kind: "question", created_at: at, questions: [{ question: "Port?" }], ...ix } as Interaction,
+    });
+
+    // Allowed: plain ordinary worker question (interaction, normal decision, non-confirm expired task question)
+    expect(batchHandable(needOf(ixAction({})))?.todo.id).toBe("w1");
+    expect(batchHandable(needOf({ kind: "decision", id: "d1", revision: "v1", decision: question("d1", {}, { todo_id: "w1" }) }))?.todo.id).toBe("w1");
+    const expiredPlain = ranOut("plain", "Which branch?");
+    expect(batchHandable(needOf({ kind: "task_action", id: "answer", revision: at, todo: expiredPlain, action: { kind: "question", id: "answer", revision: at } }, expiredPlain))?.todo.id).toBe(expiredPlain.id);
+
+    // FORBIDDEN — Veto redlines:
+    // 1. Any permission approval card (Bash, MCP tool, etc.)
+    expect(batchHandable(needOf(ixAction({ kind: "permission", tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x" } })))).toBeUndefined();
+    // 2. Secret handoff card & launcher approval with secret fields & question carrying secret/fields
+    expect(batchHandable(needOf(ixAction({ kind: "permission", tool_name: "secret_handoff" })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "permission", tool_name: "launcher_approval", fields: [{ key: "api_key", label: "API key", secret: true }] })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", secret: true })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", fields: [{ key: "tok", label: "Token", secret: true }] })))).toBeUndefined();
+    // 3. ask_owner hook cards (both permission AND question) & ask_supervisor hook gates
+    expect(batchHandable(needOf(ixAction({ kind: "permission", hook_route: "ask_owner" })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", hook_route: "ask_owner" })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", hook_route: "ask_supervisor" })))).toBeUndefined();
+    // 4. S5.1 causal taint fence cards (private: true + ask_owner, or private: true alone)
+    expect(batchHandable(needOf(ixAction({ kind: "permission", private: true, hook_route: "ask_owner" })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", private: true })))).toBeUndefined();
+    // 5. Screen prompts, elicitation forms, connection approvals, interactive terminals, irreversible interactions
+    expect(batchHandable(needOf(ixAction({ kind: "screen", dialog: { question: "Continue?", rev: "r1", options: [{ key: "1", label: "Yes" }] } })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "elicitation", elicitation: { mode: "form", message: "Enter token" } })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", interactive_terminal_id: "term-1" })))).toBeUndefined();
+    expect(batchHandable(needOf(ixAction({ kind: "question", reversible: false })))).toBeUndefined();
+    // 6. High-risk, danger, confirm-gated, strict-category, or Main-owned (no todo) decisions
+    expect(batchHandable(needOf({ kind: "decision", id: "d2", revision: "v1", decision: question("d2", { risk_level: "high" }, { todo_id: "w1" }) }))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "decision", id: "d3", revision: "v1", decision: question("d3", { category: "permission" }, { todo_id: "w1" }) }))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "decision", id: "d4", revision: "v1", decision: question("d4", { category: "secret_gate" }, { todo_id: "w1" }) }))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "decision", id: "d5", revision: "v1", decision: question("d5", { actions: [{ id: "o1", label: "Delete", on_pick: "answer", style: "danger" }] }, { todo_id: "w1" }) }))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "decision", id: "d6", revision: "v1", decision: question("d6", { actions: [{ id: "o1", label: "Run", on_pick: "answer", confirm: true }] }, { todo_id: "w1" }) }))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "decision", id: "d7", revision: "v1", decision: question("d7") }, null))).toBeUndefined();
+    // 7. Irreversible expired task asks, personal reminders, recovery, pairings, terminal waits
+    const expiredFinal = ranOut("final", "Delete prod?", { final: true });
+    expect(batchHandable(needOf({ kind: "task_action", id: "answer", revision: at, todo: expiredFinal, action: { kind: "question", id: "answer", revision: at } }, expiredFinal))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "task_action", id: "complete", revision, todo: personal, action: { kind: "personal", id: "complete", revision } }, personal))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "task_action", id: "failed_start", revision: at, todo: workerTodo, action: { kind: "recovery", id: "failed_start", revision: at } }, workerTodo))).toBeUndefined();
+    expect(batchHandable(needOf({ kind: "pairing", id: "p1", revision: at, pairing: { peer_id: "p1", name: "Peer", state: "pending_approval", requested_at: at, expires_at: "2099-01-01T00:00:00Z" } as A2APairingRequest }, null))).toBeUndefined();
+  });
+
+  it("hides batch hand-off when fewer than 3 ordinary questions exist even if many permission/secret/ask_owner/taint cards wait", async () => {
+    todos = [work("w1", "Slice 1"), work("w2", "Slice 2"), work("w3", "Slice 3"), work("w4", "Slice 4")];
+    decisions = [question("q1", {}, { todo_id: "w1" }), question("q2", {}, { todo_id: "w2" }), question("hi", { risk_level: "high" }, { todo_id: "w3" })];
+    await show([
+      asked("perm1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "Bash", tool_input: { command: "rm -rf /tmp/a" } }),
+      asked("taint1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "persona_settings", private: true, hook_route: "ask_owner", summary: "Tainted settings write" }),
+      asked("secret1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "launcher_approval", fields: [{ key: "api_key", label: "Key", secret: true }] }),
+      asked("owner1", { kind: "question", session_id: "s1", hook_route: "ask_owner", questions: [{ question: "Owner-only question?", options: [{ label: "Yes" }] }] }),
+    ]);
+    expect(queue().textContent).toBe("1/7");
+    await click(queue());
+    expect(batchItem()).toBeUndefined();
+  });
+
+  it("batches ONLY the unchosen plain worker questions into one unsent Main draft and never touches permission, secret, ask_owner, or S5.1 taint cards", async () => {
+    todos = [work("w1", "Slice 1"), work("w2", "Slice 2"), work("w3", "Slice 3"), work("w4", "Slice 4")];
+    decisions = [
+      question("q1", {}, { todo_id: "w1" }),
+      question("q2", {}, { todo_id: "w2" }),
+      question("q3", {}, { todo_id: "w3" }),
+      question("q4", { risk_level: "high" }, { todo_id: "w4" }),
+      question("main-only"),
+    ];
+    await show([
+      asked("perm1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "Bash", tool_input: { command: "deploy.sh" }, summary: "Allow deploy.sh" }),
+      asked("secret1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "secret_handoff", summary: "Store API secret" }),
+      asked("taint1", { kind: "permission", session_id: "s1", questions: undefined, tool_name: "persona_settings", private: true, hook_route: "ask_owner", summary: "S5.1 tainted write" }),
+      asked("owner-q", { kind: "question", session_id: "s1", hook_route: "ask_owner", questions: [{ question: "Confirm owner rule?", options: [{ label: "Yes" }] }] }),
+    ]);
+
+    expect(queue().textContent).toBe("1/9");
+    await click(queue());
+    const action = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((el) => el.textContent === t("decisions.hand_many_to_main", { count: 3 }));
+    expect(action).toBeDefined();
+
+    await click(action);
+    const draft = storedDraft(box);
+    // Unsent draft in Main composer + tray folded; zero API writes fired automatically.
+    expect([mode(), sent()]).toEqual(["folded", []]);
+    expect(draft).toContain("Slice 1: Pick a day for q1");
+    expect(draft).toContain("Slice 2: Pick a day for q2");
+    expect(draft).toContain("Slice 3: Pick a day for q3");
+    // Hard Veto redline: NONE of the sensitive or Main-only cards appear in the draft or attached contexts!
+    for (const forbidden of ["q4", "main-only", "deploy.sh", "API secret", "S5.1", "Confirm owner rule"]) {
+      expect(draft).not.toContain(forbidden);
+    }
+    expect(getContexts(box).map((c) => c.attrs?.todo_id).sort()).toEqual(["w1", "w2", "w3"]);
+  });
+
+  it("includes plain worker interaction questions and skips questions whose answer is already chosen", async () => {
+    const s = (id: string): Session => ({ machine_id: "mac", session_id: id, title: `Worker ${id}`, cwd: "/w", status: "needs_you", state: "needs_you", updated_at: at });
+    todos = [
+      work("w1", "Slice 1", { agents: [{ machine_id: "mac", session_id: "s1", linked_at: at }] }),
+      work("w2", "Slice 2", { agents: [{ machine_id: "mac", session_id: "s2", linked_at: at }] }),
+      work("w3", "Slice 3", { agents: [{ machine_id: "mac", session_id: "s3", linked_at: at }] }),
+      work("w4", "Slice 4", { agents: [{ machine_id: "mac", session_id: "s4", linked_at: at }] }),
+    ];
+    await refresh();
+    act(() => {
+      Object.assign(getState(), {
+        interactions: [
+          asked("ix1", { session_id: "s1", questions: [{ question: "Port for s1?", options: [{ label: "8080" }, { label: "9090" }] }] }),
+          asked("ix2", { session_id: "s2", questions: [{ question: "Port for s2?", options: [{ label: "8080" }, { label: "9090" }] }] }),
+          asked("ix3", { session_id: "s3", questions: [{ question: "Port for s3?", options: [{ label: "8080" }, { label: "9090" }] }] }),
+          asked("ix4", { session_id: "s4", questions: [{ question: "Port for s4?", options: [{ label: "8080" }, { label: "9090" }] }] }),
+        ],
+        conn: "online",
+      });
+      applyCompleteSessions([s("s1"), s("s2"), s("s3"), s("s4")]);
+    });
+    await draw();
+    wait();
+    // Choose an answer on the first question: only the remaining 3 unchosen questions are offered for batch hand-off.
+    await choose("8080");
+    await click(queue());
+    const action = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((el) => el.textContent === t("decisions.hand_many_to_main", { count: 3 }));
+    expect(action).toBeDefined();
+    await click(action);
+    const draft = storedDraft(box);
+    expect(draft).not.toContain("Port for s1?");
+    expect(draft).toContain("Slice 2: Port for s2?");
+    expect(draft).toContain("Slice 3: Port for s3?");
+    expect(draft).toContain("Slice 4: Port for s4?");
+    expect(getContexts(box).map((c) => c.attrs?.todo_id).sort()).toEqual(["w2", "w3", "w4"]);
   });
 });
