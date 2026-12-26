@@ -215,6 +215,23 @@ class ExtensionSchemaTests(unittest.TestCase):
             with self.subTest(example=f.name):
                 self.assertNotEqual(self.v.validate(f.name.split(".")[0], json.loads(f.read_text(), parse_float=Decimal if f.name.startswith("UIStream") else float)), [])
 
+    def test_inbox_observe_handler_requires_the_selected_payload(self):
+        for kind, payload in (
+            ("agent", {"target": {"kind": "main"}}),
+            ("command", {"command": ["/example/notify"]}),
+            ("http", {"url": "https://example.com/notify"}),
+            ("extension", {"extension_id": "example"}),
+        ):
+            with self.subTest(kind=kind):
+                handler = {"type": kind, **payload}
+                self.assertEqual(self.v.validate("InboxObserveHandler", handler), [])
+                self.assertNotEqual(self.v.validate("InboxObserveHandler", {"type": kind}), [])
+                if kind == "agent":
+                    self.assertEqual(self.v.validate("InboxObserveHandler", dict(handler, settle="handled")), [])
+                else:
+                    self.assertNotEqual(self.v.validate("InboxObserveHandler", dict(handler, settle="")), [])
+                    self.assertNotEqual(self.v.validate("InboxObserveHandler", dict(handler, target={"kind": "main"})), [])
+
     def test_schema_keywords_are_known(self):
         # A keyword neither validator knows is silently ignored (maxProperties and uniqueItems were, #4012): every
         # keyword the schemas use is one both validate, or an annotation (description, title, format, x-*).

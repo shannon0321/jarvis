@@ -430,11 +430,14 @@ export interface InboxCoalesce {
   window_ms?: number;
   /** Cron in the owner's timezone. A batch never runs early. */
   cron?: string;
+  /** Defaults to 20 when omitted. */
   max_batch?: number;
 }
 
 export interface InboxRuleLimits {
+  /** Defaults to 30 when omitted. */
   max_runs_per_hour?: number;
+  /** Defaults to 2 when omitted. */
   max_concurrent?: number;
 }
 

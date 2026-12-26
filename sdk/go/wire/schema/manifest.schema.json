@@ -445,7 +445,7 @@
         "by": {"type": "string", "enum": ["thread", "conversation", "source", "rule"]},
         "window_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000},
         "cron": {"type": "string", "minLength": 1, "description": "Cron in the owner's timezone. A batch never runs early."},
-        "max_batch": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}
+        "max_batch": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Defaults to 20 when omitted."}
       },
       "required": ["by"],
       "allOf": [{"oneOf": [
@@ -456,8 +456,8 @@
     "InboxRuleLimits": {
       "type": "object", "additionalProperties": false, "x-side": "plugin",
       "properties": {
-        "max_runs_per_hour": {"type": "integer", "minimum": 1, "default": 30},
-        "max_concurrent": {"type": "integer", "minimum": 1, "default": 2}
+        "max_runs_per_hour": {"type": "integer", "minimum": 1, "description": "Defaults to 30 when omitted."},
+        "max_concurrent": {"type": "integer", "minimum": 1, "description": "Defaults to 2 when omitted."}
       }
     },
     "InboxAgentTarget": {
@@ -481,13 +481,14 @@
         "failure_policy": {"$ref": "#/$defs/LifecycleHookFailure"}
       },
       "required": ["type"],
-      "allOf": [
-        {"if": {"properties": {"type": {"const": "agent"}}}, "then": {"required": ["target"]},
-         "else": {"not": {"anyOf": [{"required": ["target"]}, {"required": ["settle"]}]}}},
-        {"if": {"properties": {"type": {"const": "command"}}}, "then": {"required": ["command"]}},
-        {"if": {"properties": {"type": {"const": "http"}}}, "then": {"required": ["url"]}},
-        {"if": {"properties": {"type": {"const": "extension"}}}, "then": {"required": ["extension_id"]}}
-      ]
+      "allOf": [{"oneOf": [
+        {"properties": {"type": {"const": "agent"}}, "required": ["target"]},
+        {"not": {"anyOf": [{"required": ["target"]}, {"required": ["settle"]}]}, "oneOf": [
+          {"properties": {"type": {"const": "command"}}, "required": ["command"]},
+          {"properties": {"type": {"const": "http"}}, "required": ["url"]},
+          {"properties": {"type": {"const": "extension"}}, "required": ["extension_id"]}
+        ]}
+      ]}]
     },
     "SessionRoleRoute": {
       "type": "string", "enum": ["owner_direct", "supervisor_first", "self_first_then_main"]

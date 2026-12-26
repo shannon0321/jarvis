@@ -3,10 +3,12 @@
 
 import argparse
 from contextlib import closing
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -16,6 +18,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "server/internal/db/migrations"
 STAMP = "2026-01-01T00:00:00.123456789Z"
+RFC3339_NANO = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})T(\d{1,2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|[+-]\d{2}:\d{2})",
+    re.ASCII,
+)
 SEED = {
     "hub": [
         ("INSERT INTO hub_settings(key,value) VALUES (?,?)", ("fixture", '{"display":true}')),
@@ -71,10 +77,37 @@ def parse_args(argv=None):
     return args
 
 
+def normalize_timestamp(value):
+    """Match the database's persona_time (Go RFC3339Nano to fixed-width UTC)."""
+    if value is None:
+        return None
+    match = RFC3339_NANO.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise ValueError("invalid RFC3339 timestamp")
+    year, month, day, hour, minute, second = map(int, match.groups()[:6])
+    fraction, zone = match.group(7, 8)
+
+    # Use an equivalent Gregorian year so datetime can handle year zero and UTC rollover at both ends.
+    calendar_year = 2000 + year % 400
+    moment = datetime(calendar_year, month, day, hour, minute, second)
+    if zone != "Z":
+        zone_hours, zone_minutes = int(zone[1:3]), int(zone[4:6])
+        if zone_hours > 24 or zone_minutes > 60:
+            raise ValueError("RFC3339 offset out of range")
+        offset = timedelta(hours=zone_hours, minutes=zone_minutes)
+        moment = moment - offset if zone[0] == "+" else moment + offset
+
+    utc_year = year + moment.year - calendar_year
+    sign = "-" if utc_year < 0 else ""
+    nanos = (fraction or "")[:9].ljust(9, "0")
+    return f"{sign}{abs(utc_year):04d}-{moment:%m-%dT%H:%M:%S}.{nanos}Z"
+
+
 def connect(path, *, readonly=False):
     query = "?mode=ro" if readonly else "?mode=rwc"
     conn = sqlite3.connect(path.resolve().as_uri() + query, uri=True)
     conn.create_function("persona_now", 0, lambda: STAMP)
+    conn.create_function("persona_time", 1, normalize_timestamp, deterministic=True)
     conn.create_function("persona_uuid", 0, lambda: str(uuid.uuid4()))
     conn.create_function("octet_length", 1, lambda text: len(text.encode()), deterministic=True)
     conn.execute("PRAGMA foreign_keys=ON")

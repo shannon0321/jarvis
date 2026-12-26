@@ -461,13 +461,16 @@ type InboxCoalesce struct {
 	By       string `json:"by"`
 	WindowMs int    `json:"window_ms,omitempty"`
 	// Cron in the owner's timezone. A batch never runs early.
-	Cron     string `json:"cron,omitempty"`
-	MaxBatch int    `json:"max_batch,omitempty"`
+	Cron string `json:"cron,omitempty"`
+	// Defaults to 20 when omitted.
+	MaxBatch int `json:"max_batch,omitempty"`
 }
 
 type InboxRuleLimits struct {
+	// Defaults to 30 when omitted.
 	MaxRunsPerHour int `json:"max_runs_per_hour,omitempty"`
-	MaxConcurrent  int `json:"max_concurrent,omitempty"`
+	// Defaults to 2 when omitted.
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
 }
 
 type InboxAgentTarget struct {
