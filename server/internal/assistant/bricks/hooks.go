@@ -297,25 +297,32 @@ func (d hookDocument) changes() []hookChange {
 	return out
 }
 
-// switched reads a write of one of Persona's own rules that only turns it on or off, {"id","enabled"}, as that rule
-// with the switch: the whole rule is checked, stored and shown on the owner's card.
-func switched(raw json.RawMessage) json.RawMessage {
+// switched reads a write that only turns one of Persona's own rules on or off, {"id","enabled"} with or without the
+// rule's event, as that rule with the switch: the whole rule is checked, stored and shown on the owner's card.
+func switched(raw json.RawMessage) (json.RawMessage, error) {
 	var want struct {
-		ID      string `json:"id"`
-		Enabled *bool  `json:"enabled"`
+		ID      string         `json:"id"`
+		Event   hookwire.Event `json:"event"`
+		Enabled *bool          `json:"enabled"`
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&want) != nil || want.Enabled == nil {
-		return raw
+	if d.Decode(&want) != nil || want.Enabled == nil || !strings.HasPrefix(want.ID, "builtin/") {
+		return raw, nil
 	}
+	var own []string
 	for _, rule := range eval.Templates() {
-		if rule.ID == want.ID {
-			rule.Enabled = want.Enabled
-			return json.RawMessage(body(&rule))
+		own = append(own, rule.ID)
+		if rule.ID != want.ID {
+			continue
 		}
+		if want.Event != "" && want.Event != rule.Event {
+			return nil, fmt.Errorf("%s is an %s rule", rule.ID, rule.Event)
+		}
+		rule.Enabled = want.Enabled
+		return json.RawMessage(body(&rule)), nil
 	}
-	return raw
+	return nil, fmt.Errorf("there is no built-in rule %q; Persona's are %s", want.ID, strings.Join(own, ", "))
 }
 
 // check reads every rule of a change strictly, each once.
@@ -323,7 +330,11 @@ func check(changes []hookChange) error {
 	seen := map[string]bool{}
 	for i, c := range changes {
 		if c.raw != nil {
-			rule, err := eval.CheckRule(switched(c.raw))
+			written, err := switched(c.raw)
+			if err != nil {
+				return err
+			}
+			rule, err := eval.CheckRule(written)
 			if err != nil {
 				return err
 			}

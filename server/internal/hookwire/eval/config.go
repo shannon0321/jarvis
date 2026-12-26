@@ -91,6 +91,9 @@ func strictly(raw []byte, v any) error {
 // builtinPrefix starts the ids of Persona's own rules.
 const builtinPrefix = "builtin/"
 
+// inboxKeys are the Inbox match keys of InboxReceived, as its errors name them.
+const inboxKeys = "sources, adapter_ids, channel_kinds, conversations, senders, addressed_to, kinds, title_regex, text_regex"
+
 // Templates are the rules Persona ships, each off: the owner turns one on by keeping it under its id.
 func Templates() []hookwire.RuleConfig {
 	// The GitHub connector names a sender by its login, a newest move by a bot with " (bot)" after it: a person's move
@@ -145,11 +148,10 @@ func CheckEvent(rule hookwire.RuleConfig) error {
 		return errors.New("an InboxReceived rule adds no text: its action is pass or transform_payload")
 	}
 	if key := toolKey(rule.Match); key != "" {
-		return fmt.Errorf("match.%s is not a key of InboxReceived", key)
+		return fmt.Errorf("match.%s is not a key of InboxReceived, whose keys are %s and any", key, inboxKeys)
 	}
 	if !narrows(rule.Match) {
-		return errors.New("match needs sources, adapter_ids, channel_kinds, conversations, senders, addressed_to, kinds, " +
-			"title_regex or text_regex leaving something out: a rule may not take every item")
+		return fmt.Errorf("match needs one of %s leaving something out: a rule may not take every item", inboxKeys)
 	}
 	switch {
 	case h.Action == hookwire.TransformPayload:
@@ -301,7 +303,8 @@ func CheckRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 		return rule, err
 	}
 	switch {
-	case !ruleID.MatchString(rule.ID) && !strings.HasPrefix(rule.ID, builtinPrefix): // CheckEvent holds those to their template
+	// A built-in rule's id is InboxReceived's alone, and CheckEvent holds such a rule to its template.
+	case !ruleID.MatchString(rule.ID) && !(rule.Event == hookwire.InboxReceived && strings.HasPrefix(rule.ID, builtinPrefix)):
 		return rule, fmt.Errorf("id %q: up to 64 of a-z, 0-9, '.', '_' and '-', a letter or digit first", rule.ID)
 	case rule.Event.Plane() == "":
 		return rule, fmt.Errorf("%s: unknown event %q", rule.ID, rule.Event)

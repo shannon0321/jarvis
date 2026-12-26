@@ -497,6 +497,19 @@ func TestTheBuiltinStartsOffAndIsTurnedOnByTheCard(t *testing.T) {
 	if rules := r.rules(); len(rules) != 0 {
 		t.Fatalf("in force before anyone turned it on: %v", rules)
 	}
+	// A switch may name the rule's event; an unknown built-in is named back, and no other rule takes a built-in's id.
+	if dry := r.report(`{"action":"set","key":"hooks","dry_run":true,"value":{"id":"` + builtin + `","event":"InboxReceived","enabled":true}}`); dry.RequiresApproval == nil || !*dry.RequiresApproval {
+		t.Fatalf("with its event: %+v", dry)
+	}
+	for value, want := range map[string]string{
+		`{"id":"builtin/fold-renovate","enabled":true}`:                                                   `there is no built-in rule "builtin/fold-renovate"; Persona's are ` + builtin,
+		`{"id":"` + builtin + `","event":"PreToolCall","enabled":true}`:                                   builtin + " is an InboxReceived rule",
+		`{"id":"` + builtin + `","event":"PreToolCall","handler":{"type":"declarative","action":"deny"}}`: `id "` + builtin + `"`,
+	} {
+		if res := r.call(`{"action":"set","key":"hooks","value":` + value + `}`); !res.IsError || !strings.Contains(res.Content[0].Text, want) {
+			t.Fatalf("%s: %+v", value, res)
+		}
+	}
 	on := `{"id":"` + builtin + `","enabled":true}`
 	if res := r.call(`{"action":"set","key":"hooks","value":` + on + `}`); res.IsError || res.Content[0].Text != approvalops.WaitingText || len(r.cards) != 1 {
 		t.Fatalf("%+v, %d cards", res, len(r.cards))

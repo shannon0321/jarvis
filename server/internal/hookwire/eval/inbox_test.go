@@ -100,6 +100,19 @@ func TestInboxRulesAreStrictlyRead(t *testing.T) {
 	}
 }
 
+// The errors name the keys that work, and a built-in's id is InboxReceived's alone.
+func TestInboxRuleErrorsNameWhatWorks(t *testing.T) {
+	t.Parallel()
+	_, err := CheckRule(json.RawMessage(inboxRule("a", `{"sources":["github"],"roles":["main"]}`, filing(`{"archive":true}`))))
+	if err == nil || !strings.Contains(err.Error(), "match.roles is not a key of InboxReceived, whose keys are "+inboxKeys+" and any") {
+		t.Fatalf("a tool key: %v", err)
+	}
+	_, err = CheckRule(json.RawMessage(`{"id":"builtin/fold-dependabot","event":"PreToolCall","handler":{"type":"declarative","action":"deny"}}`))
+	if err == nil || !strings.Contains(err.Error(), `id "builtin/fold-dependabot"`) {
+		t.Fatalf("a built-in's id on a tool call: %v", err)
+	}
+}
+
 // One rule that says too much is off with a diagnostic; the file's other rules run.
 func TestABadInboxRuleDisablesItselfAlone(t *testing.T) {
 	t.Parallel()
