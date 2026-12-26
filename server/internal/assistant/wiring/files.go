@@ -14,6 +14,7 @@ import (
 
 // HookEvents are the events a hook can be declared on.
 var HookEvents = []hookwire.Event{hookwire.SessionStart, hookwire.UserInputSubmit, hookwire.TurnStart,
+	hookwire.PreCompact, hookwire.NodeUpgrade,
 	hookwire.PreToolCall, hookwire.PostToolCall, hookwire.InteractionRequested, hookwire.TurnEnd, hookwire.SessionIdle,
 	hookwire.TaskPlanned, hookwire.TaskSignalRaised, hookwire.TaskReviewed, hookwire.OwnerEscalated,
 	hookwire.ChannelReceived, hookwire.ChannelSend}

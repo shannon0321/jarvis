@@ -14,7 +14,7 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 		native := hookSettingsForOS("windows", bin, dir)
 		legacy := hookSettingsForOS("linux", bin, dir)
 		events := native["hooks"].(map[string]any)
-		if len(events) != 9 || events["SessionEnd"] == nil {
+		if len(events) != 10 || events["SessionEnd"] == nil || events["PreCompact"] == nil {
 			t.Fatalf("unexpected hook events: %v", events)
 		}
 		expectedArgs := []string{"hook"}

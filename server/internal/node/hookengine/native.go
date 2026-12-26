@@ -12,6 +12,8 @@ func NativeEvent(name, notification string) hookwire.Event {
 	switch name {
 	case "SessionStart":
 		return hookwire.SessionStart
+	case "PreCompact":
+		return hookwire.PreCompact
 	case "UserPromptSubmit":
 		return hookwire.UserInputSubmit
 	case "TurnStart":

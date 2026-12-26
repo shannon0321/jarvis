@@ -103,6 +103,15 @@ func (r Relay) rules(ctx context.Context, in hookwire.Invocation) ([]hookwire.Ru
 	if in.Event == hookwire.PreToolCall || in.Event == hookwire.PostToolCall {
 		out = r.withoutOwned(out)
 	}
+	if in.Event.ObserveOnly() {
+		// A computer older than modes would run these as gates; one older than the event's watching takes the mode.
+		if !r.Modern {
+			return nil, nil
+		}
+		for i := range out {
+			out[i].Mode = hookwire.ModeObserve
+		}
+	}
 	return out, nil
 }
 
@@ -246,6 +255,19 @@ func (e *Engine) Refresh() {
 	if e != nil {
 		e.evaluator.Refresh()
 	}
+}
+
+// Watch tells the observe rules of an event that only watches (hookwire.Event.ObserveOnly). Their handlers run on the
+// observe workers; a caller that may not wait for the rules to be read calls it off its own path.
+func (e *Engine) Watch(event hookwire.Event, session hookwire.SessionContext, payload any) {
+	if e == nil {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	e.evaluator.Watch(hookwire.Invocation{Plane: hookwire.Manager, Event: event, Session: session, Payload: raw})
 }
 
 // Run applies a payload transformation through the caller's typed validation and returns the hook decision. With an

@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -467,6 +469,34 @@ func TestAStagedBuildIsFinishedBeforeTheHubsNewerOne(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("confirms=%d transfers of the hub's build=%d, want both", confirms, begun)
+		}
+	}
+}
+
+// The lifecycle hooks hear each kept step of a computer's update once (a phase written again is not a step), its failure
+// with the error.
+func TestEachStepOfANodeUpdateReachesTheHooks(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		h, m, n, bin := linkedDeployFixture(t, kindService)
+		var steps []string
+		h.opts.NodeUpgrade = func(machine string, s hookwire.NodeUpgradePayload) {
+			if machine != "example-node" || s.Version != h.hubVersion() || (s.Error != "") != (s.State == "failed") {
+				t.Errorf("step of %s: %+v", machine, s)
+			}
+			steps = append(steps, strings.TrimSpace(s.State+" "+s.Phase))
+		}
+		want := []string{"queued waiting_idle", "queued transferring", "queued restarting", "queued confirming", "succeeded"}
+		if fail {
+			n.installErr = &rpc.Error{Code: "invalid_update", Message: "binary self-check failed"}
+			want = []string{"queued waiting_idle", "queued transferring", "queued restarting", "failed"}
+		}
+		record := nodeDeployRecord{Target: h.hubVersion(), State: "queued", Phase: "waiting_idle"}
+		if err := m.saveDeployRecord(t.Context(), record); err != nil { // as a start does, before the run
+			t.Fatal(err)
+		}
+		m.runRPCDeployment(t.Context(), nodePackage{Version: record.Target, path: bin}, record)
+		if !slices.Equal(steps, want) {
+			t.Fatalf("fail %v: %q, want %q", fail, steps, want)
 		}
 	}
 }

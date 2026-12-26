@@ -363,10 +363,12 @@ const (
 	LifecycleHookEventInboxReceived        = "InboxReceived"
 	LifecycleHookEventChannelReceived      = "ChannelReceived"
 	LifecycleHookEventChannelSend          = "ChannelSend"
+	LifecycleHookEventPreCompact           = "PreCompact"
+	LifecycleHookEventNodeUpgrade          = "NodeUpgrade"
 )
 
 // LifecycleHookEvents are the values of LifecycleHookEvent, in order.
-var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend"}
+var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade"}
 
 // Values of LifecycleHookPlane.
 const (
@@ -412,7 +414,8 @@ type LifecycleHookMatcher struct {
 }
 
 // LifecycleHookItem: an enabled extension receives hook.<event> for matching lifecycle invocations. The event
-// determines the plane.
+// determines the plane. SessionStart, PreCompact and NodeUpgrade only watch: what the handler answers there decides
+// nothing.
 type LifecycleHookItem struct {
 	ID            string                `json:"id"`
 	Event         string                `json:"event"`

@@ -349,8 +349,8 @@ export interface Contributes {
   [key: string]: unknown;
 }
 
-export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | "ChannelReceived" | "ChannelSend" | (string & {});
-export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend"] as const;
+export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | "ChannelReceived" | "ChannelSend" | "PreCompact" | "NodeUpgrade" | (string & {});
+export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend", "PreCompact", "NodeUpgrade"] as const;
 
 export type LifecycleHookPlane = "node" | "manager" | (string & {});
 export const LIFECYCLE_HOOK_PLANES = ["node", "manager"] as const;
@@ -386,6 +386,7 @@ export interface LifecycleHookMatcher {
 
 /**
  * An enabled extension receives hook.<event> for matching lifecycle invocations. The event determines the plane.
+ * SessionStart, PreCompact and NodeUpgrade only watch: what the handler answers there decides nothing.
  */
 export interface LifecycleHookItem {
   id: string;

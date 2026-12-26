@@ -46,6 +46,8 @@ func hookSettingsForOS(goos, bin, dir string) map[string]any {
 	}
 	notify := map[string]any{"hooks": []any{hook(10)}}
 	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
+	watch := hook(10) // async: nothing waits on it, a compaction least of all
+	watch["async"] = true
 	return map[string]any{"hooks": map[string]any{
 		// PreToolCall rules apply to all native tools, including those Claude already permits.
 		"PreToolUse":        []any{blocking("*")},
@@ -57,6 +59,7 @@ func hookSettingsForOS(goos, bin, dir string) map[string]any {
 		"UserPromptSubmit":  []any{notify},
 		"SessionStart":      []any{notify},
 		"SessionEnd":        []any{notify},
+		"PreCompact":        []any{map[string]any{"hooks": []any{watch}}},
 	}}
 }
 

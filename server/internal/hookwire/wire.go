@@ -286,8 +286,12 @@ type Meta struct {
 // Off says the rule is disabled.
 func (r RuleConfig) Off() bool { return r.Enabled != nil && !*r.Enabled }
 
-// Observes says the rule only watches.
-func (r RuleConfig) Observes() bool { return r.Mode == ModeObserve }
+// Observes says the rule only watches: by its mode, or because its event only watches.
+func (r RuleConfig) Observes() bool { return r.Mode == ModeObserve || r.Event.ObserveOnly() }
+
+// ObserveOnly says whether rules only hear of the event: none decides, holds back or rewrites what happens, whatever its
+// mode says, and nothing waits for it.
+func (e Event) ObserveOnly() bool { return e == SessionStart || e == PreCompact || e == NodeUpgrade }
 
 type HandlerType string
 
@@ -350,4 +354,27 @@ func ValidToolTransform(tool ToolPayload, raw json.RawMessage) bool {
 		return json.Unmarshal(input["command"], &command) == nil && command != ""
 	}
 	return true
+}
+
+// PreCompact is a conversation about to be compacted, NodeUpgrade a step of a computer's Persona update. Both, and
+// SessionStart, only watch (Event.ObserveOnly).
+const (
+	PreCompact  Event = wire.LifecycleHookEventPreCompact
+	NodeUpgrade Event = wire.LifecycleHookEventNodeUpgrade
+)
+
+// PreCompactPayload is PreCompact's payload. Trigger is manual (/compact, or Persona's compact of a conversation), auto
+// (the CLI's own) or before_send (Persona compacts a nearly full Agent before a message goes in).
+type PreCompactPayload struct {
+	Trigger string `json:"trigger"`
+}
+
+// NodeUpgradePayload is NodeUpgrade's payload: a step of a computer's update as the manager kept it, the computer in the
+// invocation's session. State is queued, succeeded or failed; a queued step's Phase is waiting_idle, transferring,
+// restarting, pending_reload (staged, waiting for its host) or confirming. Error has its credentials left out.
+type NodeUpgradePayload struct {
+	State   string `json:"state"`
+	Phase   string `json:"phase,omitempty"`
+	Version string `json:"version"`
+	Error   string `json:"error,omitempty"`
 }

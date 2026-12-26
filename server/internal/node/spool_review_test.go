@@ -204,6 +204,8 @@ func TestReplayHoldsUntilTheStateComes(t *testing.T) {
 	}
 	n.ahead.note(live(moved, "w1:p1"))
 	n.ahead.note(live(fresh, "w1:p2"))
+	compacting, _ := json.Marshal(map[string]any{"hook_event_name": "PreCompact", "session_id": quiet})
+	n.ahead.note(sockRequest{Kind: "hook", Input: compacting}) // reports nothing, so the quiet one has not moved on
 	n.bindPane("w1:p2", fresh)
 	reportOnly := live(fresh, "w1:p9")
 	reportOnly.ReportOnly = true

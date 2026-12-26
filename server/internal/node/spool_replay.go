@@ -120,10 +120,11 @@ type replayAhead struct {
 
 // note records a live hook that passed the gate (serveSock), unless the replay is done. A resumed hook is not news: it
 // asks again for an event reported already, or kept by standby (which told it to retry), whose kept copy the replay
-// still has to hand over. A report-only hook binds no pane, so its pane is not taken.
+// still has to hand over. A report-only hook binds no pane, so its pane is not taken. PreCompact reports nothing, so it is
+// no news either.
 func (a *replayAhead) note(req sockRequest) {
 	var in hookInput
-	if req.Resume || json.Unmarshal(req.Input, &in) != nil {
+	if req.Resume || json.Unmarshal(req.Input, &in) != nil || in.HookEventName == "PreCompact" {
 		return
 	}
 	a.mu.Lock()

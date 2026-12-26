@@ -38,8 +38,9 @@ func holdsForPhone(in hookInput, req sockRequest) bool {
 
 // spooled says whether standby keeps a hook's event: what the node reports to the manager (notifyHookEvent). A
 // resumed hook was reported by the node it first reached; a global report-only one only for the events it reports.
+// PreCompact is reported to nobody (handleHook).
 func spooled(in hookInput, req sockRequest) bool {
-	if req.Resume || !validID(in.SessionID) {
+	if req.Resume || !validID(in.SessionID) || in.HookEventName == "PreCompact" {
 		return false
 	}
 	return !req.ReportOnly || reportedEvent(in)

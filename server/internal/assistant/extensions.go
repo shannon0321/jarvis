@@ -24,10 +24,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/redact"
 )
 
 // The manager carries the extensions, the connectors and the bots too (internal/extmgr):
@@ -299,6 +301,16 @@ func (s *Service) hooks(ctx context.Context) *hookengine.Engine {
 		return nil
 	}
 	return s.lifecycleHooks
+}
+
+// NodeUpgraded tells the NodeUpgrade rules of a step of computer machine's update. It returns at once: the owner's brake,
+// the rules and their handlers are read and run off the update's path, which nothing of theirs can hold or fail.
+func (s *Service) NodeUpgraded(machine string, step hookwire.NodeUpgradePayload) {
+	go func() {
+		ctx := context.Background()
+		step.Error = clip(oneLine(redact.Text(i18n.DeploymentText(s.lang(ctx), step.Error), redactedMark)), 300)
+		s.hooks(ctx).Watch(hookwire.NodeUpgrade, hookwire.SessionContext{MachineID: machine}, step)
+	}()
 }
 
 // heldRules drops the extension rules the owner paused, for the manager's hooks and for a computer's alike; nothing is

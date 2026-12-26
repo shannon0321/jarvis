@@ -141,7 +141,7 @@ func CheckEvent(rule hookwire.RuleConfig) error {
 		if key := inboxKey(rule.Match); key != "" {
 			return fmt.Errorf("match.%s is not a key of %s", key, rule.Event)
 		}
-		return nil
+		return checkWatched(rule)
 	}
 	switch {
 	case rule.ID == "":
@@ -401,6 +401,21 @@ func DecodeRule(raw json.RawMessage) (rule hookwire.RuleConfig, unknown, err err
 
 func knownMode(mode hookwire.Mode) bool {
 	return mode == "" || mode == hookwire.ModeGate || mode == hookwire.ModeObserve
+}
+
+// checkWatched: a rule of an event that only watches (hookwire.Event.ObserveOnly) may not say it decides or adds text.
+func checkWatched(rule hookwire.RuleConfig) error {
+	h := rule.Handler
+	switch {
+	case !rule.Event.ObserveOnly():
+		return nil
+	case rule.Mode == hookwire.ModeGate:
+		return fmt.Errorf("%s only watches: leave mode out or set it to observe", rule.Event)
+	case h.Type == hookwire.Declarative && (h.Action != hookwire.Pass && h.Action != hookwire.EmitMessages ||
+		len(h.InjectContext) > 0 || h.TransformPayload != nil):
+		return fmt.Errorf("%s only watches: a declarative rule's action is pass or emit_messages", rule.Event)
+	}
+	return nil
 }
 
 // ruleID is the id of a rule kept by the store: extension rules alone have a slash.

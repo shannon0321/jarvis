@@ -115,3 +115,28 @@ func TestTheInboxGateIsCompiledWithTheEngine(t *testing.T) {
 		t.Fatalf("decided by %q, %d reads", by, store.reads)
 	}
 }
+
+// A computer is sent the rules of an event that only watches with the observe mode written, so one older than that
+// watching runs none as a gate, and one older than modes is sent none.
+func TestRulesOfAWatchOnlyEventReachAComputerAsObservers(t *testing.T) {
+	t.Parallel()
+	store := &countedRules{rules: []eval.Stored{{Revision: 1, Rule: hookwire.RuleConfig{ID: "log", Event: hookwire.SessionStart,
+		Handler: hookwire.HandlerConfig{Type: hookwire.Command, Command: []string{"/bin/true"}}}}}}
+	ext := extensionRules{{ID: "demo/start", Event: hookwire.SessionStart, Handler: hookwire.HandlerConfig{Type: hookwire.Extension, ExtensionID: "demo"}}}
+	for _, modern := range []bool{true, false} {
+		got, _, err := FromNode(t.Context(), Relay{Extensions: ext, Store: store, Modern: modern}, "box", hookwire.MethodRules,
+			json.RawMessage(`{"session_id":"s1","event":"SessionStart"}`))
+		rules, ok := got.([]hookwire.RuleConfig)
+		if err != nil || !ok || modern != (len(rules) == 2) || !modern && len(rules) != 0 {
+			t.Fatalf("modern %v: %+v %v", modern, got, err)
+		}
+		for _, rule := range rules {
+			if rule.Mode != hookwire.ModeObserve {
+				t.Fatalf("%s sent as %q", rule.ID, rule.Mode)
+			}
+		}
+	}
+	if ext[0].Mode != "" {
+		t.Fatalf("the extension's own rule was rewritten: %+v", ext[0])
+	}
+}

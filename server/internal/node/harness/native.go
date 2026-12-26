@@ -40,6 +40,9 @@ type Profile struct {
 	Hooks                   BridgeHooks
 
 	TerminalExitConfirmation bool
+	// CompactionHook: a terminal or assistant session of the CLI runs Persona's PreCompact hook before it compacts, so the
+	// node says none of its compactions itself (generated_session_config.go; a runtime loads no hooks).
+	CompactionHook bool
 
 	// SkillScope confines the CLI's skills to the conversation directory's (skillscope.Project); nil when it cannot.
 	SkillScope skillscope.Adapter
@@ -48,7 +51,7 @@ type Profile struct {
 func Profiles() []Profile {
 	overview := BridgeHooks{Session: turnmodel.ApplyOverview}
 	profiles := []Profile{
-		{ID: "claude", Hooks: overview, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude},
+		{ID: "claude", Hooks: overview, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
 		{ID: "codex", Hooks: overview, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
 		{ID: "agy", Hooks: overview, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
 		{ID: "runtime", Route: StartRuntime},
@@ -131,6 +134,9 @@ func (a *Native) SlashProfileEnvironment() string {
 }
 
 func (a *Native) SlashDisableArgument() string { return a.profile.SlashDisableArgument }
+
+// CompactionHook reports whether the CLI tells Persona's hooks of its own compactions.
+func (a *Native) CompactionHook() bool { return a != nil && a.profile.CompactionHook }
 
 // SkillScope is the harness's skill scope adapter, nil for none.
 func (a *Native) SkillScope() skillscope.Adapter {

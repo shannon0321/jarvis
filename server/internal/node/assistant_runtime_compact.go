@@ -50,6 +50,8 @@ func (n *Node) assistantCompactRuntime(ctx context.Context, id string, onlyRunni
 		return err
 	}
 	n.publishSessionsSoon()
+	row, _ := host.row(id) // a runtime loads none of Claude Code's hooks: its compaction is said here
+	n.observeCompaction(id, row.Agent, row.Cwd, "manual")
 	params := map[string]any{"session_id": id, "text": "/compact", "assistant": true}
 	var reply struct {
 		Queued bool `json:"queued"`

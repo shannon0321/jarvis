@@ -154,6 +154,9 @@ func (n *Node) compactAssistantProc(ctx context.Context, p *assistantProc) error
 	p.mu.Unlock()
 	n.setCompaction(id, &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now().UTC()})
 	var err error
+	if !n.nativeHarness(p.agent).CompactionHook() {
+		n.observeCompaction(id, p.agent, n.sessionCwd(id), "manual")
+	}
 	if p.agent == "codex" {
 		err = p.cx.compact(ctx)
 	} else {

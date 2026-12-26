@@ -289,6 +289,9 @@ func (n *Node) compactLocked(ctx context.Context, id string) (result error) {
 		}
 		n.finishRuntimeCompaction(id, phase, failure)
 	}()
+	if kind := n.nativeHarnessID(id); !n.nativeHarness(kind).CompactionHook() {
+		n.observeCompaction(id, kind, n.sessionCwd(id), "before_send")
+	}
 	if err := n.sendLocked(ctx, id, "/compact", nil, sendOpts{}); err != nil {
 		if !maybeDelivered(err) {
 			return fmt.Errorf("/compact was not taken: %w", err)

@@ -96,6 +96,12 @@ authority over permission decisions and managed task gates. Each tool call is ju
 `PreToolCall` and `PostToolCall` for Persona's own and brokered tools (`manager_mcp_hooks_v1`), a node for its CLIs'
 native tools, keeping the manager's last rules while it does not answer. Built-in gates are no user rules.
 
+`SessionStart`, `PreCompact` and `NodeUpgrade` only watch (`hookwire.Event.ObserveOnly`): their rules decide and add
+nothing, whatever their mode, and no session start, compaction or node update waits for them. Built-in gates still
+answer in line (compaction recovery at `SessionStart`). Claude Code reports its own compactions through its
+`PreCompact` hook, registered `async`; the node reports the ones Persona starts on other CLIs; `NodeUpgrade` is each
+step of a computer's update as the manager keeps it. A computer without rule modes (`hooks_v2`) is sent none of them.
+
 Managed supervisor starts use the adapter's declared role capability and a reserved session ID. The Manager
 saves the role and scope before native startup so the session's MCP ticket can discover the right catalog from
 its first request. Discovery resolves the reserved identity in the Manager's store. Action authority begins when the

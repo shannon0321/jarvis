@@ -99,7 +99,10 @@ func TestStandbyAnswers(t *testing.T) {
 	if r := reply(hookReq("Stop", "", func(r *sockRequest) { r.ReportOnly = true })); r["output"] != nil {
 		t.Fatalf("report-only: %v", r)
 	}
-	_ = reply(hookReq("PostToolUse", "Read", func(r *sockRequest) { r.ReportOnly = true })) // not a reported event
+	_ = reply(hookReq("PostToolUse", "Read", func(r *sockRequest) { r.ReportOnly = true }))  // not a reported event
+	if r := reply(hookReq("PreCompact", "", nil)); r["output"] != nil || r["retry"] != nil { // reported to nobody
+		t.Fatalf("a PreCompact: %v", r)
+	}
 	if r := reply(sockRequest{Kind: "ask", Attempt: "a1", Input: json.RawMessage(`{"question":"q"}`)}); r["retry"] != true {
 		t.Fatalf("ask: %v", r)
 	}

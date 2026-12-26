@@ -79,6 +79,21 @@ func (e *Engine) Approval(ctx context.Context, in hookwire.Invocation, valid fun
 	return e.evaluator.Rules(ctx, in, valid)
 }
 
+// Notify tells the observe rules of an event that only watches (hookwire.Event.ObserveOnly), off the caller: what
+// raised it waits for nothing, session and payload being read on the way too.
+func (e *Engine) Notify(event hookwire.Event, session func() hookwire.SessionContext, payload any) {
+	if e == nil {
+		return
+	}
+	go func() {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		e.evaluator.Watch(hookwire.Invocation{Plane: hookwire.Node, Event: event, Session: session(), Payload: raw})
+	}()
+}
+
 func (e *Engine) managerJudges(tool string) bool { return e.judged != nil && e.judged(tool) }
 
 // calledPersonaTool is the Persona tool a PreToolCall or PostToolCall invocation calls, persona_call's inner one.

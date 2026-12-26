@@ -4,6 +4,10 @@ import "github.com/shannon0321/jarvis/sdk/go/wire"
 
 func LifecycleHookPlane(event string) string {
 	switch event {
+	case wire.LifecycleHookEventPreCompact:
+		return wire.LifecycleHookPlaneNode
+	case wire.LifecycleHookEventNodeUpgrade:
+		return wire.LifecycleHookPlaneManager
 	case wire.LifecycleHookEventSessionStart, wire.LifecycleHookEventUserInputSubmit, wire.LifecycleHookEventTurnStart,
 		wire.LifecycleHookEventPreToolCall, wire.LifecycleHookEventPostToolCall, wire.LifecycleHookEventInteractionRequested,
 		wire.LifecycleHookEventTurnEnd, wire.LifecycleHookEventSessionIdle:

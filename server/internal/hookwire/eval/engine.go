@@ -125,10 +125,16 @@ func (wallClock) Now() time.Time { return time.Now() }
 type selection struct{ builtins, rules, observe, report bool }
 
 // Run refreshes the rules, puts in to the built-in gates and the gate rules that match it, in order, and hands it to
-// the observe rules.
+// the observe rules. For an event that only watches (hookwire.Event.ObserveOnly) only the built-in gates run in this
+// call: the rules hear of it off it, so neither reading them, the host's answer for them nor a handler holds it.
 func (e *Engine) Run(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (Result, error) {
 	if e == nil {
 		return passed(), nil
+	}
+	if in.Event.ObserveOnly() {
+		out, err := e.dispatch(ctx, in, valid, selection{builtins: true})
+		go e.Watch(in)
+		return out, err
 	}
 	e.Refresh()
 	return e.dispatch(ctx, in, valid, selection{builtins: true, rules: true, observe: true})

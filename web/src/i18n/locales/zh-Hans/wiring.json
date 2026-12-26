@@ -151,6 +151,8 @@
   "mode_observe": "观察",
   "sentence": "{moment}：{effect}",
   "event_SessionStart": "会话开始时",
+  "event_PreCompact": "压缩对话之前",
+  "event_NodeUpgrade": "电脑升级时",
   "event_InboxReceived": "收件箱来新内容时",
   "event_UserInputSubmit": "发消息时",
   "event_TurnStart": "回合开始时",

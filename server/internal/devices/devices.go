@@ -27,6 +27,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -122,6 +123,9 @@ type Options struct {
 	// the assistant puts it in the Inbox. nil: only the log.
 	UpdatesStopped     func(ctx context.Context, machine, name, why string) error
 	InteractionPending func(machine, session string) bool
+	// NodeUpgrade hears of each step of a computer's update once it is kept, its error as kept: for the lifecycle hooks.
+	// It is called on the update's own path, so it must return at once.
+	NodeUpgrade func(machine string, step hookwire.NodeUpgradePayload)
 }
 
 // Devices is every computer the manager carries.

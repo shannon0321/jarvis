@@ -382,6 +382,7 @@ type hookInput struct {
 	URL             string          `json:"url"`
 	ElicitationID   string          `json:"elicitation_id"`
 	RequestedSchema json.RawMessage `json:"requested_schema"`
+	Trigger         string          `json:"trigger"` // PreCompact's: manual or auto
 }
 
 // errNodeGone: the hub connection ended while a hook waited (the node is going away).
@@ -425,6 +426,14 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (out any, err er
 	}
 	if req.ReportOnly && !n.takesReport(in) {
 		return nil, nil // before the counters: a session the plugin reports for would count each prompt twice
+	}
+	if in.HookEventName == "PreCompact" {
+		// It only watches, and prints nothing: Claude Code would take it as compaction instructions. A subagent compacting
+		// is not its conversation compacting.
+		if !req.ReportOnly && in.AgentID == "" {
+			n.observeCompaction(in.SessionID, "claude", in.Cwd, in.Trigger)
+		}
+		return nil, nil
 	}
 	n.ultracodeHook(req, in)
 	var nativeOut any
@@ -1068,6 +1077,16 @@ func (n *Node) hookSession(session, harness, cwd string) hookwire.SessionContext
 	place := physicalDirs.lookup(info.Cwd)
 	info.RepoRoot, info.Branch = place.worktree, place.branch
 	return info
+}
+
+// observeCompaction tells the PreCompact rules that session id is about to be compacted (trigger as
+// hookwire.PreCompactPayload says), none for a blocked Agent folder's. The compaction waits for nothing.
+func (n *Node) observeCompaction(id, harness, cwd, trigger string) {
+	if n.sessionBlocked(id, cwd) {
+		return
+	}
+	n.lifecycleHooks.Notify(hookwire.PreCompact, func() hookwire.SessionContext { return n.hookSession(id, harness, cwd) },
+		hookwire.PreCompactPayload{Trigger: trigger})
 }
 
 func (n *Node) evaluateLifecycle(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (eval.Result, error) {

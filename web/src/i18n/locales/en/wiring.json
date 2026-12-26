@@ -151,6 +151,8 @@
   "mode_observe": "Watch",
   "sentence": "{moment}: {effect}",
   "event_SessionStart": "When a session starts",
+  "event_PreCompact": "Before a conversation is compacted",
+  "event_NodeUpgrade": "When a computer updates",
   "event_InboxReceived": "When something reaches the inbox",
   "event_UserInputSubmit": "When a message is sent",
   "event_TurnStart": "When a turn starts",

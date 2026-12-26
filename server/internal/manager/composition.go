@@ -37,6 +37,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/errreport"
 	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/link"
@@ -321,6 +322,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		UpdatesStopped: func(ctx context.Context, machine, name, why string) error {
 			return svc.NodeUpdatesStopped(ctx, machine, name, why)
 		},
+		NodeUpgrade:            func(machine string, step hookwire.NodeUpgradePayload) { svc.NodeUpgraded(machine, step) },
 		HiddenAgentDirsChanged: func(machine string) { svc.HiddenAgentDirsChanged(machine) },
 		Location:               func() *time.Location { return svc.NodeLocation() },
 		UpdateHandoffGrace:     func() time.Duration { return svc.NodeUpdateHandoffGrace() },

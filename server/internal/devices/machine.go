@@ -125,6 +125,8 @@ type Machine struct {
 	deployErr   string
 	deployPhase string
 	deployRun   *deployRun
+	// upgradeSaid: the last step of its update the lifecycle hooks heard of (deploy_rpc.go sayUpgrade).
+	upgradeSaid atomic.Value
 	// dropped: how often the connection broke before this computer had build droppedBuild (deploy.go rolloutWait).
 	dropped         int
 	droppedBuild    string

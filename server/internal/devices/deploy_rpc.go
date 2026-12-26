@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/deployment"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -98,7 +99,24 @@ func (m *Machine) saveDeployRecord(ctx context.Context, record nodeDeployRecord)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return m.d.opts.Store.PutSetting(ctx, m.deployRecordKey(), record)
+	if err := m.d.opts.Store.PutSetting(ctx, m.deployRecordKey(), record); err != nil {
+		return err
+	}
+	m.sayUpgrade(record)
+	return nil
+}
+
+// sayUpgrade tells the lifecycle hooks of a kept step of the node's update. A queued step written again (the same phase
+// before and after a download, say) is not said again.
+func (m *Machine) sayUpgrade(record nodeDeployRecord) {
+	if m.d.opts.NodeUpgrade == nil {
+		return
+	}
+	step := hookwire.NodeUpgradePayload{State: record.State, Phase: record.Phase, Version: record.Target, Error: record.Error}
+	if said := m.upgradeSaid.Swap(step); said == step && step.State == "queued" {
+		return
+	}
+	m.d.opts.NodeUpgrade(m.cfg.ID, step)
 }
 
 func (m *Machine) deploymentPhase(ctx context.Context, record *nodeDeployRecord, phase string) error {
