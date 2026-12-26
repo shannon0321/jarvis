@@ -1,13 +1,14 @@
 // The tray over Main's message box: everything that waits for the owner, and the one place it is answered. One question is a
 // card whose choice is sent by the click. Several are a deck that shows one card: a choice slides on to the next question with
-// none, and the foot sends what is chosen in one go while the rest goes on waiting. What is sent leaves the tray at once and becomes the
-// receipt in Main (carry.ts); refused, it comes back with its choice. The tray opens by itself and never takes the keyboard: a question
-// asked for (revealNeed) does.
+// none, its place in the run opens them all to jump to, and the foot sends what is chosen in one go while the rest goes on waiting. What
+// is sent leaves the tray at once and becomes the receipt in Main (carry.ts); refused, it comes back with its choice. A worker's question
+// can be left to Main instead, as words in its box (to-main.ts). The tray opens by itself and never takes the keyboard: a question asked
+// for (revealNeed) does.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { focusComposer } from "../../lib/card-keys";
-import { foldTray, needShown, setOpenNeed, useCockpit } from "../../lib/cockpit";
+import { foldTray, needShown, questionOf, setOpenNeed, shownQuestion, useCockpit } from "../../lib/cockpit";
 import { clearChoice, isChosen } from "../../lib/decision-batch";
 import { onMoves, useAway } from "../../lib/decision-echo";
 import type { MissionNeed } from "../../lib/mission";
@@ -16,8 +17,9 @@ import { composing } from "../../lib/send-history";
 import { EDITABLE } from "../../lib/shortcuts";
 import { TAP_GUARD_MS } from "../../lib/tap-guard";
 import { hasFinePointer } from "../../lib/viewport";
-import { Button, cx, IconButton } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { Chevron } from "../../ui/icons/IconTurn";
 import { escapeLayerOpen } from "../../ui/overlay";
 import { openingCard, useChatTapGuardView } from "../chat/card-tap-guard";
 import { sendFromTray } from "../chat/interaction-actions";
@@ -29,8 +31,9 @@ import { useMissionPart } from "./mission-context";
 import { play, playOut } from "./motion";
 import { NeedBody } from "./NeedCard";
 import { useRailControls } from "./rail-context";
-import { NeedSource } from "./NeedSource";
-import { questionOf, useTrayItems, type TrayItem } from "./tray-items";
+import { askerOf, NeedSource } from "./NeedSource";
+import { askedTask, draftToMain } from "./to-main";
+import { useTrayItems, type TrayItem } from "./tray-items";
 import { useSwipe } from "./use-swipe";
 
 /** How long a question stands open by itself before it keeps its place. */
@@ -80,7 +83,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   // stands before it, not in its place. As the page loads the questions come one kind after another.
   // Answered, it gives its place to the one after it; past the last it is the first one's turn again.
   const place = useRef(0);
-  const open = needs.find((need) => need.key === openNeed) ?? needs.find((need) => questionOf(need.key) === questionOf(openNeed)) ?? needs[place.current] ?? needs[0];
+  const open = shownQuestion(needs, openNeed, place.current);
   const opened = open?.key;
   const now = useRef({ all, needs, open });
   useEffect(() => { now.current = { all, needs, open }; });
@@ -251,6 +254,9 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   if (!open) return null;
   const count = t("decisions.waiting", { count: needs.length });
   const card = items[at]?.card;
+  // a worker's question can be left to Main: it goes into Main's box as words, and the tray makes way for them
+  const task = askedTask(open);
+  const toMain = task && (() => { void draftToMain(task, open); fold(); });
 
   if (folded) return (
     <button ref={drawn} type="button" data-decision-dock="folded" aria-expanded={false} onMouseDown={(e) => e.preventDefault()} onClick={unfold}
@@ -267,14 +273,22 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     <section ref={drawn} data-decision-dock={many ? "deck" : "one"} aria-label={count} onKeyDownCapture={onKeyInside}
       onFocus={() => { typing.current = true; }} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) typing.current = false; }}
       className="ck-tray flex min-h-0 w-full shrink flex-col overflow-clip rounded-card">
-      <header className="flex h-10 shrink-0 items-center gap-2.5 pr-2 pl-3.5">
+      {/* a deck's head, and one with its own button, is 44 px on touch, and its buttons stand over the card's own title, which reaches
+          up into it: the room a finger needs for them */}
+      <header className={cx("@container flex h-10 shrink-0 items-center gap-2.5 pr-2 pl-3.5", (many || toMain) && "pointer-coarse:h-11", many && "max-[400px]:gap-2")}>
         <span aria-hidden data-lead className="ck-dot" data-s="needs" />
         <h3 className="shrink-0 text-meta font-semibold text-ink">{t("decisions.title")}
-          {many && <span data-tray-count className="sr-only">{chosen.length ? t("decisions.chosen_of", { chosen: chosen.length, total: items.length }) : `${at + 1} / ${items.length}`}</span>}
+          {/* where one stands in the run its button says; how many are chosen is heard here */}
+          {many && chosen.length > 0 && <span data-tray-count className="sr-only">{t("decisions.chosen_of", { chosen: chosen.length, total: items.length })}</span>}
         </h3>
         <NeedSource key={opened} need={open} className="ck-swap" />
-        {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} />}
-        <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx(!many && "ml-auto")} />
+        {/* in a narrow tray the run needs the room, and the button is its mark alone, its words still heard */}
+        {toMain && <Button size="sm" tone="quiet" icon="main" testId="tray-to-main" title={t("cockpit.hand_to_main")} onClick={toMain} className={cx("z-2 ml-auto", many && "@max-md:px-2")}>
+          <span className={many ? "@max-md:sr-only" : undefined}>{t("cockpit.hand_to_main")}</span>
+        </Button>}
+        {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} className={cx(!toMain && "ml-auto")} />}
+        {many && <QueuePeek items={items} at={at} opened={opened} onOpen={go} />}
+        <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx("z-2", !many && !toMain && "ml-auto")} />
       </header>
       <div className="ck-deck" {...many && swipe}>
         <DeckCard key={opened} gone={gone} data-open-need data-need={open.action.kind} tabIndex={-1} onFocusCapture={() => setOpenNeed(opened)}
@@ -292,16 +306,49 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   );
 }
 
-/** Every question as a piece of one thin line, each a way to it: filled once it has its answer. */
-function Segments({ items, opened, onOpen }: { items: readonly TrayItem[]; opened?: string; onOpen: (key: string, index: number) => void }) {
+/** Every question as a piece of one thin line, each a way to it: filled once it has its answer. On a narrow phone they are marks alone. */
+function Segments({ items, opened, onOpen, className }: { items: readonly TrayItem[]; opened?: string; onOpen: (key: string, index: number) => void; className?: string }) {
   return (
-    <div role="group" aria-label={t("decisions.progress")} style={{ "--pieces": items.length } as CSSProperties} className="ck-segs ml-auto flex max-w-60 shrink-0 items-center">
+    <div role="group" aria-label={t("decisions.progress")} style={{ "--pieces": items.length } as CSSProperties} className={cx("ck-segs flex max-w-60 shrink-0 items-center", className)}>
       {items.map(({ need, chosen }, i) => {
         const state = chosen ? "chosen" : "waits";
         return <button key={need.key} type="button" data-seg={state} aria-current={need.key === opened ? "step" : undefined} title={need.ask}
           aria-label={t(`decisions.seg_${state}`, { n: i + 1, title: need.ask })} onClick={() => onOpen(need.key, i)} className="ck-seg" />;
       })}
     </div>
+  );
+}
+
+/** The open question's place in the run, which opens all of them, the most pressing first, to see and jump to; none is answered here. */
+function QueuePeek({ items, at, opened, onOpen }: { items: readonly TrayItem[]; at: number; opened?: string; onOpen: (key: string, back: boolean) => void }) {
+  const menu = useMenu();
+  const label = t("decisions.queue", { n: at + 1, total: items.length });
+  const rows = items.map(({ need, chosen }, i): MenuItem => {
+    const holds = need.todo?.view?.unblocks?.length ?? 0;
+    return {
+      key: need.key,
+      label: need.ask,
+      detail: [askerOf(need), holds > 0 && t("decisions.queue_unblocks", { count: holds }), chosen && t("decisions.queue_chosen")].filter(Boolean).join(" · ") || undefined,
+      tip: need.ask,
+      oneLine: true,
+      // as in the line beside: amber while it waits, the tray's orange tick once it has its answer
+      lead: <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
+        {chosen ? <span data-queue-chosen className="flex size-3.5 items-center justify-center rounded-full bg-accent text-card"><Icon name="check" size={9} /></span> : <span className="ck-dot" data-s="needs" />}
+      </span>,
+      radio: true,
+      checked: need.key === opened,
+      onSelect: () => onOpen(need.key, i < at),
+    };
+  });
+  return (
+    <>
+      <button type="button" data-tray-queue aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} aria-label={label} title={label} onClick={menu.open}
+        className="touch-hit z-2 flex h-7 shrink-0 items-center gap-0.5 rounded-chip px-1.5 text-label text-ink-2 tabular-nums transition-colors duration-(--dur-touch) hover:bg-hover hover:text-ink aria-expanded:bg-hover">
+        {at + 1}/{items.length}
+        <Chevron from="down" open={Boolean(menu.anchor)} className="text-ink-3" />
+      </button>
+      {menu.anchor && <Menu anchor={menu.anchor} align="right" width={300} items={rows} onClose={menu.close} />}
+    </>
   );
 }
 

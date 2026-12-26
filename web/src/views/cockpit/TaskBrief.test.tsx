@@ -254,6 +254,22 @@ describe("a goal", () => {
     expect(getCockpit().openNeed).toContain("one");
   });
 
+  it("three levels deep, says how many parts failed, never that it is at work, and takes the owner to the first of them", async () => {
+    const topic = task("inbox", { part_of: "p", title: "Inbox" });
+    // at work and broken off at once: the goal's own state is still running, so its word would be that
+    const broke = task("a-broke", { part_of: "inbox", agents: [link("broke")], start_error: "Branch conflict", view: todoView("failed_start", { section: "working", next_actor: "system" }) });
+    const live = task("b-live", { part_of: "inbox", agents: [link("live")] });
+    await open([goal, topic, broke, live], [session("broke", "working"), session("live", "working")]);
+    const end = () => q<HTMLButtonElement>("[data-task-end] [data-ask]")!;
+    expect([mark(heading()), end().textContent, end().classList.contains("text-red")]).toEqual(["failed", t("cockpit.parts_failed", { count: 1 }), true]);
+    // shut, the press opens the topic again and lands on the part that failed; it asks nothing, so the tray is left alone
+    const before = getCockpit().openNeed, topicHead = () => q('[data-branch-head="grp:inbox"]')!;
+    await click(topicHead());
+    expect([topicHead().getAttribute("aria-expanded"), row("a-broke")]).toEqual(["false", null]);
+    await click(end());
+    expect([topicHead().getAttribute("aria-expanded"), document.activeElement === row("a-broke"), getCockpit().openNeed]).toEqual(["true", true, before]);
+  });
+
   it("keeps folder · model · effort on working parts, never switching to session activity or background command progress", async () => {
     const claudeTask = task("p-claude", { part_of: "p", agents: [link("c1"), lead], ...supervised("") });
     const agyTask = task("p-agy", { part_of: "p", agents: [link("a1", { agent: "agy" }), lead], ...supervised("") });

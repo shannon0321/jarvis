@@ -40,14 +40,14 @@ export function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }:
       {it.lead}
       {it.icon && <Icon name={it.icon} size={14} className={it.danger ? "" : "text-ink-3"} />}
       {detail ? (
-        // label over its explanation, both wrapping: the explanation never pushes the label (or the check) off the row, and has its
-        // whole width under a note at the row's end
+        // label over its explanation, both wrapping unless the row keeps to one line each: the explanation never pushes the label (or the
+        // check) off the row, and has its whole width under a note at the row's end
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 break-words">{label}{tag}</span>{hint}</span>
-          <span id={detailId} className="mt-0.5 block text-submeta leading-snug break-words whitespace-pre-line text-ink-3">{detail}</span>
+          <span className="flex items-baseline gap-2"><span className={cx("min-w-0 flex-1", it.oneLine ? "truncate" : "break-words")}>{label}{tag}</span>{hint}</span>
+          <span id={detailId} className={cx("mt-0.5 block text-submeta leading-snug text-ink-3", it.oneLine ? "truncate" : "break-words whitespace-pre-line")}>{detail}</span>
         </span>
       ) : (
-        <span className={cx("min-w-0 flex-1", it.wrap ? "break-all" : "truncate pointer-coarse:whitespace-normal pointer-coarse:break-words", it.mono && "font-mono")}>{label}{tag}</span>
+        <span className={cx("min-w-0 flex-1", it.wrap ? "break-all" : it.oneLine ? "truncate" : "truncate pointer-coarse:whitespace-normal pointer-coarse:break-words", it.mono && "font-mono")}>{label}{tag}</span>
       )}
       {it.state && <StatePill state={it.state} dot={false} />}
       {!working && it.waiting && <span data-menu-waiting role="img" aria-label={it.waiting} title={it.waiting} className="size-2 shrink-0 rounded-full bg-amber" />}

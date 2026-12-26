@@ -819,9 +819,9 @@ export async function askPersona(text: string): Promise<void> {
 /**
  * askPersona that only writes: the text waits, unsent, in the box of Persona's main conversation, which opens so the
  * owner can read, change and send it; with no main conversation yet, in the box that starts one. What the box holds
- * stays, with the text under it, and a text already there is not added again. Nothing is sent.
+ * stays, with the text under it, and a text already there is not added again. Nothing is sent. Returns that box's key.
  */
-export async function prefillPersona(text: string): Promise<void> {
+export async function prefillPersona(text: string): Promise<string> {
   let a = getState().assistant;
   if (!a?.main) {
     await refreshAssistant().catch(() => {});
@@ -831,6 +831,7 @@ export async function prefillPersona(text: string): Promise<void> {
   const key = a?.main && machine ? conversationKey(machine, a.main) : newMainDraft();
   if (!splitComposerDraft(storedDraft(key)).text.includes(text.trim())) sendDraft(key, { type: "append", text });
   navigate({ name: "persona" });
+  return key;
 }
 
 /** Opens owner's main conversation (owner none: the default's) and sends text there with the launcher and model picked

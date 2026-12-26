@@ -37,6 +37,8 @@
   "delivery": "Delivery",
   "nudge": "Time to chase",
   "recover_hand": "Hand to Main chat",
+  "hand_to_main": "Hand to Main",
+  "hand_to_main_words": "Please take this question over: “{question}”",
   "tomorrow_at": "Tomorrow {time}",
   "rail_fold": "Fold the task rail",
   "superseded": "Superseded",

@@ -39,6 +39,14 @@ const set = (patch: Partial<CockpitState>) => {
   for (const listener of listeners) listener();
 };
 
+/** Which question it is, whatever became of it since: a new version of it keeps its place. */
+export const questionOf = (key: string | undefined) => key?.slice(0, key.lastIndexOf("@"));
+
+/** The question the tray shows of those that wait: the one asked for, else its newer version, else the one at `place`, else the first. */
+export function shownQuestion<T extends { key: string }>(needs: readonly T[], openNeed: string | undefined, place = 0): T | undefined {
+  return needs.find(({ key }) => key === openNeed) ?? needs.find(({ key }) => questionOf(key) === questionOf(openNeed)) ?? needs[place] ?? needs[0];
+}
+
 export const getCockpit = () => state;
 export const setWhole = (name: string, on: boolean) => set({ whole: on ? [...state.whole.filter((x) => x !== name), name] : state.whole.filter((x) => x !== name) });
 /** Has the tray show `need`, and gives it the keyboard. */

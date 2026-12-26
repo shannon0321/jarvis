@@ -171,6 +171,13 @@ button.ck-tray { transition: box-shadow var(--dur-touch) var(--ease-out-strong);
 .ck-seg[data-seg="chosen"]::after { opacity: 1; transform: none; }
 .ck-seg[aria-current] { flex-grow: 2; }
 .ck-seg[aria-current]::before { background: var(--ink-2); }
+/* on a narrow phone the run is marks alone, as wide as they need to be told apart: its count beside them is what a finger presses.
+   Last, to have its way over the rules above */
+@media (width < 400px) {
+  .ck-segs { width: min(20%, calc((var(--pieces) + 1) * 8px)); }
+  .ck-seg { pointer-events: none; }
+  .ck-seg::before, .ck-seg::after { inset: 18.5px 1px; }
+}
 /* an answer: a key, and once it is chosen the tray's own dot with a tick */
 .ck-tray [data-key-hint] { border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color 120ms, color 120ms, border-radius 120ms; }
 .ck-tray :is(button[aria-pressed="true"], [data-written]):not(.ck-write > *) { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }

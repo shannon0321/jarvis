@@ -21,8 +21,10 @@ import { clearEchoes } from "../../lib/decision-echo";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { DECISIONS_CHANGED, resetCachedDecisions } from "../../lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "../../lib/entity-reference-live";
+import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
 import { clearInteractionDrafts } from "../../lib/interaction-drafts";
+import { getContexts, removeContext } from "../../lib/links";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { SEAL_MS } from "../../lib/seal";
 import { applyCompleteSessions, getState, refresh, reset } from "../../lib/store";
@@ -107,6 +109,8 @@ const composer = () => host.querySelector<HTMLTextAreaElement>("[data-composer-i
 const segments = () => [...dock()!.querySelectorAll<HTMLButtonElement>("[data-seg]")];
 const states = () => segments().map((seg) => `${seg.getAttribute("aria-current") ? "*" : ""}${seg.dataset.seg}`);
 const count = () => dock()!.querySelector("[data-tray-count]")!.textContent;
+/** Where the open question stands in the run, on the button that opens all of them. */
+const queue = () => dock()!.querySelector<HTMLButtonElement>("[data-tray-queue]")!;
 const card = () => dock()!.querySelector<HTMLElement>("[data-open-need]");
 const shown = () => card()?.querySelector("[data-card-frame-title]")?.textContent;
 const choice = (label: string, within: Element = card()!) => [...within.querySelectorAll<HTMLButtonElement>("[data-card-frame] button[aria-pressed]")].find((b) => b.textContent!.includes(label))!;
@@ -544,7 +548,7 @@ describe("several, one at a time", () => {
     // where one stands is in the line itself, and in words for who cannot see it
     expect([count(), dock()!.querySelector("[data-tray-count]")!.className]).toEqual([t("decisions.chosen_of", { chosen: 1, total: 3 }), "sr-only"]);
     await click(byId("tray-clear"));
-    expect([states(), count()]).toEqual([["*waits", "waits", "waits"], "1 / 3"]);
+    expect([states(), queue().textContent, dock()!.querySelector("[data-tray-count]")]).toEqual([["*waits", "waits", "waits"], "1/3", null]);
     expect(writes).toEqual([]);
   });
 
@@ -599,7 +603,7 @@ describe("several, one at a time", () => {
     expect(dock()!.querySelectorAll("[data-card-frame]")).toHaveLength(1);
     expect(dock()!.querySelector("ul, [role=list], input[type=checkbox], select, [role=radiogroup], [role=tablist]")).toBeNull();
     expect([...dock()!.querySelectorAll("header button")].map((b) => b.getAttribute("aria-label"))).toEqual([
-      ...[1, 2, 3].map((n) => t("decisions.seg_waits", { n, title: `Pick a day for ${["one", "two", "three"][n - 1]}` })), t("decisions.fold")]);
+      ...[1, 2, 3].map((n) => t("decisions.seg_waits", { n, title: `Pick a day for ${["one", "two", "three"][n - 1]}` })), t("decisions.queue", { n: 1, total: 3 }), t("decisions.fold")]);
     // what is recommended, or risky, is said in words and is never chosen by itself
     expect(states()).toEqual(["*waits", "waits", "waits"]);
     await click(segments()[1]);
@@ -1196,5 +1200,78 @@ describe("a reminder that is due", () => {
     await click(button(document.body, t("cockpit.reminder_tomorrow")));
     expect(writes.at(-1)!.body).toEqual({ remind_at: new Date(2026, 10, 11, 9).toISOString() });
     expect([dock(), mark()]).toEqual([null, "reminder"]);
+  });
+});
+
+describe("the place in the run", () => {
+  /** The rows of the list the place in the run opens. */
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
+
+  it("opens all of them, what holds up the most first, and goes to the one picked", async () => {
+    todos = [work("held", "Ship it", { view: { ...work("held", "").view!, unblocks: [{ id: "x", title: "Docs" }, { id: "y", title: "Site" }] } })];
+    decisions = [question("one"), question("two", {}, { todo_id: "held" }), question("three")];
+    await show();
+    expect([shown(), queue().textContent, queue().getAttribute("aria-label")]).toEqual(["Pick a day for two", "1/3", t("decisions.queue", { n: 1, total: 3 })]);
+    await click(queue());
+    expect(rows().map((row) => [row.textContent, row.getAttribute("aria-checked")])).toEqual([
+      [`Pick a day for twoShip it · ${t("decisions.queue_unblocks", { count: 2 })}`, "true"], ["Pick a day for one", "false"], ["Pick a day for three", "false"]]);
+    await click(rows()[2]);
+    expect([rows().length, shown(), queue().textContent]).toEqual([0, "Pick a day for three", "3/3"]);
+    expect(document.activeElement).toBe(queue());
+    // chosen on its card, it says so in the list
+    await choose("Today");
+    await click(queue());
+    expect([rows()[2].textContent, rows().map((row) => Boolean(row.querySelector("[data-queue-chosen]")))]).toEqual([`Pick a day for three${t("decisions.queue_chosen")}`, [false, false, true]]);
+    // Esc puts the list away and leaves the tray open
+    await press("Escape");
+    expect([rows().length, mode()]).toEqual([0, "deck"]);
+  });
+
+  it("has no button for a single question", async () => {
+    decisions = [question("one")];
+    await show();
+    expect([mode(), dock()!.querySelector("[data-tray-queue], [data-tray-count], [data-seg]")]).toEqual(["one", null]);
+  });
+});
+
+describe("a worker's question left to Main", () => {
+  const box = "mac/main";
+  afterEach(() => { for (const { id } of getContexts(box)) removeContext(box, id); });
+  const toMain = () => byId("tray-to-main");
+
+  it("goes into Main's box as words with its task, unsent, and the tray makes way", async () => {
+    todos = [work("held", "Ship it")];
+    decisions = [question("one", {}, { todo_id: "held" })];
+    await show();
+    expect(toMain()!.textContent).toBe(t("cockpit.hand_to_main"));
+    await click(toMain());
+    const words = t("cockpit.hand_to_main_words", { question: "Pick a day for one" });
+    expect([mode(), storedDraft(box), sent()]).toEqual(["folded", words, []]);
+    expect(getContexts(box).map(({ kind, title, text, attrs }) => ({ kind, title, text, attrs }))).toEqual([{ kind: "context", title: "Ship it", text: "", attrs: { todo_id: "held" } }]);
+    // it still waits: opened again and pressed again, nothing is in the box twice
+    await click(dock());
+    await click(toMain());
+    expect([storedDraft(box), getContexts(box).length, shown()]).toEqual([words, 1, undefined]);
+  });
+
+  it("says a permission by what its Agent says it is for, never by the command it would run", async () => {
+    todos = [work("held", "Ship it")];
+    await show([{ id: "p1", machine_id: "mac", session_id: "s1", kind: "permission", created_at: at, tool_name: "Bash",
+      tool_input: { command: "rm -rf /tmp/build", description: "Clear the build folder" } } as Interaction]);
+    await click(toMain());
+    expect(storedDraft(box)).toBe(t("cockpit.hand_to_main_words", { question: "Clear the build folder" }));
+  });
+
+  it("is offered for a worker's question alone: not Main's own, nor a reminder of the owner's, nor work that stopped", async () => {
+    todos = [work("held", "Ship it"), personal, work("broken", "Archive the logs", { start_error: "No such folder", agents: [],
+      view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0, since: at, next_actor: "owner", action_policy_version: 1, asks: [{ id: "a", kind: "retry" }] } } as unknown as Partial<Todo>)];
+    decisions = [question("one", {}, { todo_id: "held" }), question("two")];
+    await show();
+    const offered: unknown[] = [];
+    for (let i = 0; i < segments().length; i++) {
+      await click(segments()[i]);
+      if (toMain()) offered.push(shown());
+    }
+    expect([segments().length, offered]).toEqual([4, ["Pick a day for one"]]);
   });
 });

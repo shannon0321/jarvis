@@ -1,7 +1,8 @@
 // What waits in a composer to go with the next message, as <persona-context>: one chip each above the input, × to drop it. An Agent is its row in the
-// left column in small; of a page it is the passage, or its title for a whole one; a workspace, a repository, a skill and a file by their names.
-// A forwarded message is a card of its own (views/chat/ForwardCard.tsx ForwardBars), not a chip.
+// left column in small; of a page it is the passage, or its title for a whole one; a workspace, a repository, a skill, a file and a task by their
+// names. A forwarded message is a card of its own (views/chat/ForwardCard.tsx ForwardBars), not a chip.
 import { WHOLE, type ContextRef } from "../../lib/links";
+import { taskOf } from "../../lib/turn-input";
 import { EASE } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { t } from "../../i18n";
@@ -10,7 +11,8 @@ import { agentOf, AgentWord } from "./AgentRef";
 const ICONS: Record<ContextRef["kind"], IconName> = { context: "quote", forward: "quote", edit: "spark", skill: "spark", workspace: "folder", repository: "git", file: "file" };
 
 /** What stands in the chip and its tip. */
-function words(r: ContextRef): { /** What its icon does not say. */ kind?: string; label: string; tip: string } {
+function words(r: ContextRef): { /** What its icon does not say. */ kind?: string; label: string; tip: string; icon?: IconName } {
+  if (taskOf(r)) return { icon: "todo", label: r.title, tip: r.title };
   if (r.kind === "skill") {
     const label = `${r.title} · ${r.text.split(/\n| · /, 1)[0]}`;
     return { kind: t("link-contextchips.skill"), label, tip: label };
@@ -31,7 +33,7 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
   return (
     <div className="flex flex-wrap gap-1.5 px-0.5 pt-0.5" aria-label={t("link-contextchips.label")}>
       {refs.map((r) => {
-        const agent = agentOf(r), { kind, label, tip } = words(r), tall = r.kind === "skill" || r.kind === "file";
+        const agent = agentOf(r), { kind, label, tip, icon = ICONS[r.kind] } = words(r), tall = r.kind === "skill" || r.kind === "file";
         return (
           <span
             key={r.id}
@@ -41,7 +43,7 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
             style={agent ? undefined : { animation: `pop-in 180ms ${EASE} both` }}
           >
             {agent ? <AgentWord {...agent} title={r.title} /> : <>
-              <Icon name={ICONS[r.kind]} size={12} className="shrink-0 text-ink-3" />
+              <Icon name={icon} size={12} className="shrink-0 text-ink-3" />
               {kind && <span className="shrink-0 text-submeta font-semibold text-ink-3">{kind}</span>}
               <span className="min-w-0 truncate">{label}</span>
             </>}

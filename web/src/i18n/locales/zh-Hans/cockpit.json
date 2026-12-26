@@ -37,6 +37,8 @@
   "delivery": "交付",
   "nudge": "该催了",
   "recover_hand": "交给主对话",
+  "hand_to_main": "转主对话",
+  "hand_to_main_words": "帮我处理这个问题：「{question}」",
   "tomorrow_at": "明天 {time}",
   "rail_fold": "收起任务栏",
   "superseded": "已被取代",

@@ -822,7 +822,8 @@ tests read and a preview can serve.
   themselves: the task an Agent was opened from is there again, at its place, with the keyboard on the row that was pressed.
 - **The right column** (`RailHost.tsx`) shows the list of everything, a goal or a task, and on that a file, Git or a link. It stands beside
   every page but the terminals. `⌘\` and the button at the end of the header fold it to a strip, one line under the header over the whole
-  width: the task at hand and its state, never the name the header has already. That it is under way its mark says, without a word. Opened
+  width: the task at hand and its state, never the name the header has already. That it is under way its mark says, without a word. On Main
+  it never names the task whose question is open over the message box, nor a goal that waits for nothing but that. Opened
   from there, or where it has no room, it floats at the right edge.
 - **It follows the middle only when asked by the page itself.** Main starts it from the list, and an Agent opened anywhere else than in the
   column from the task it is on (`TurnToItsTask`), its own first where it had several. An Agent opened from a task leaves the column as it is.
@@ -842,6 +843,7 @@ tests read and a preview can serve.
   evidence line is seen whole.
 - **Its head** is the owner's orange dot, "To decide" and the name of what the question is about, which opens it; a question Main asks for
   itself names nobody. Nothing on the card says once more that it waits.
+  A worker's question has "Hand to Main" there: it puts the task and the question in Main's box, unsent, and folds the tray.
 - **Its colour** is the theme's orange, for what the owner has done and where they are; the rest is grey, whatever a card would paint
   elsewhere. Red stays red and says one of two things: an answer did not go through, or a choice destroys.
 - **One question** is a card with two lines of why and its answers. A click or its digit sends it, except where the answer is dangerous or
@@ -857,8 +859,9 @@ tests read and a preview can serve.
   way back to the computer and why an answer did not get through. Of a title of more than about five lines the last ones stay.
 - **Several** are asked one at a time. A click or a digit chooses and sends nothing; the choice is seen for a moment, then the next question
   with no answer comes. The line in the head is the questions, a piece for each: grey while it waits, dark for the open one, orange once it has
-  its answer. A piece, the arrow keys or a finger that takes the card aside (`use-swipe.ts`) go to any of them; there are no buttons for it, and
-  the count is said to a screen reader alone. The foot is there from the first choice to the last one taken back: "Clear" and "Send chosen (K)",
+  its answer. A piece, the arrow keys or a finger that takes the card aside (`use-swipe.ts`) go to any of them. The open one's place in the run,
+  "2/5", opens all of them, the most pressing first; under 400 px the pieces are marks alone and the place is pressed.
+  The foot is there from the first choice to the last one taken back: "Clear" and "Send chosen (K)",
   "Send all (N)" once all are, which then has the keyboard for one Enter. A held Enter never sends.
 - **The tray's height has one owner** (`growth.ts`, called by `carry.ts` alone). Under words that are being read the tray comes from
   nothing, opaque and with its card in it from the first frame; the next question, the field for the owner's own words, the button that
@@ -928,8 +931,9 @@ tests read and a preview can serve.
 - **A task's page has one order** (`TaskBrief.tsx`), with parts or without: its mark and its name, who is on it, its parts, what it waits for,
   what it must meet, what it delivered, and last, folded, the record of its supervision and the details: decisions, related tasks, and the order
   as it was given. Nothing says that it is empty, and nothing is said twice. When it was created leads to where Main gave it out.
-- **What is wrong is said in words at the end of the name**: that it needs the owner, in amber, or what failed, in red, and the words lead to
-  the question in the tray. Where somebody checks the task, the question itself is the first line of its tree instead. A finished task has the
+- **What is wrong is said in words at the end of the name**: that it needs the owner, in amber, or what failed, in red (a goal that failed by its parts
+  says how many did), and the words lead to the question in the tray, else to the first part that failed.
+  Where somebody checks the task, the question itself is the first line of its tree instead. A finished task has the
   time it closed there. What it must meet stands open while the task is under way and has no parts. Of a finished one what came out of it stands
   first, how it went out, its pull request and the files its checks name, and what it had to meet is one line, "checked 3/3": once Main
   says no more than one sentence of finished work, this page is where its proof is. A fold stays as it was left (`DetailFold`).

@@ -1,6 +1,7 @@
 // One task as a page of the right column: its mark and its name, who is on it, a goal's parts as the same rows as the list it was
 // opened from, what it must meet, what it hangs on and delivered, and at its foot a box that always talks to Main (TaskComposer.tsx).
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { useTeamNames } from "../../lib/agent-title";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
@@ -8,8 +9,9 @@ import { useScopedTodos } from "../../lib/current-assistant";
 import { openTask } from "../../lib/handoff";
 import { useShownManager } from "../../lib/manager-choice";
 import { clock } from "../../lib/format";
+import { flashLit } from "../../lib/lit";
 import { compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos";
-import { askOf, rowAlone, taskLook } from "../../lib/mission";
+import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
 import { waitingOn } from "../../lib/task-dependencies";
 import { partsOf } from "../../lib/baton";
@@ -64,6 +66,24 @@ export function TaskPage({ id, title, agent }: { id: string; title: string; agen
   </>;
 }
 
+/** A goal's first part that failed, as its tree lists them (UnifiedTree.tsx), is shown: a shut topic opens, and the subtask that
+ *  failed in it is brought into sight, lit, and takes the keyboard. */
+function showFailed(tree: Element, broke: (id: string) => boolean, tasks: Mission["tasks"]) {
+  // a topic stands by its own button, which opens it; a subtask by its row
+  const stops = () => [...tree.querySelectorAll<HTMLElement>("[data-branch-head^='grp:'], [data-rail-task]")];
+  const idOf = (el: HTMLElement) => el.dataset.railTask ?? el.dataset.branchHead!.slice("grp:".length);
+  let at = stops().find((el) => broke(idOf(el)));
+  if (at?.dataset.branchHead) {
+    const head = at, topic = idOf(head);
+    if (head.getAttribute("aria-expanded") === "false") flushSync(() => head.click());
+    at = stops().find((el) => !el.dataset.branchHead && tasks.get(idOf(el))?.todo?.part_of === topic && broke(idOf(el))) ?? head;
+  }
+  if (!at) return;
+  at.scrollIntoView?.({ block: "nearest" });
+  at.focus({ preventScroll: true });
+  flashLit(idOf(at), 1200);
+}
+
 function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<typeof useTodoDetail>; owner: string; agent?: AgentRef }) {
   const { needs, online, tasks } = useMission();
   const todos = useScopedTodos(), lookup = useTodoLookup();
@@ -98,6 +118,12 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const hasTreeRoot = Boolean(group || checked || team.rows.length || team.ended.length);
   const failed = state === "failed" || row.failed && row.asking, wrong = failed || state === "needs" && !(asked.length && hasTreeRoot);
   const parts = group && !todo.done_at ? partsOf(row, tasks, online) : undefined;
+  // a goal that failed by its parts says how many did, never the word of its own state, which is still at work
+  const broken = failed && !todo.start_error ? parts?.failed : 0;
+  const broke = (id: string) => {
+    const part = tasks.get(id);
+    return Boolean(part && (part.group ? partsOf(part, tasks, online).failed : taskLook(part, online).state === "failed"));
+  };
   // what it waits for, and until when, is said below by whoever waits
   const end = state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
   const hasLiveStrip = Boolean(useAgentLiveSummary(agent));
@@ -130,8 +156,9 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
           {parts && <p data-task-parts-line className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label leading-5 text-ink-3 tabular-nums [word-break:keep-all]"><PartsStrip counts={parts} said />{partWords(parts)}</p>}
         </div>
         {(wrong || end) && <span data-task-end className="mt-0.75 flex max-w-[45%] shrink-0 gap-2 text-label text-ink-3 tabular-nums">
-          {wrong && <button type="button" data-ask disabled={!ask} title={ask && t("decisions.review")} onClick={() => ask && revealNeed(ask)}
-            className={cx("touch-hit min-w-0 truncate rounded-chip font-medium enabled:hover:underline", failed ? "text-red" : "text-attention")}>{failed ? row.label : word}</button>}
+          {wrong && <button type="button" data-ask disabled={!ask && !broken} title={ask && t("decisions.review")}
+            onClick={(e) => ask ? revealNeed(ask) : showFailed(e.currentTarget.closest("[data-task-scroll]")!, broke, tasks)}
+            className={cx("touch-hit min-w-0 truncate rounded-chip font-medium enabled:hover:underline", failed ? "text-red" : "text-attention")}>{broken ? t("cockpit.parts_failed", { count: broken }) : failed ? row.label : word}</button>}
           {end && <span className="min-w-0 truncate">{end}</span>}
         </span>}
         </div>

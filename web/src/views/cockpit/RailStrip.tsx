@@ -2,7 +2,11 @@
 // It reads the same mission as the rail, so nothing here counts for itself.
 import { useContext } from "react";
 import { t } from "../../i18n";
+import { partsOf } from "../../lib/baton";
+import { shownQuestion, useCockpit } from "../../lib/cockpit";
+import { useAway } from "../../lib/decision-echo";
 import { useColumn } from "../../lib/entry";
+import { needAt, type MissionRow } from "../../lib/mission";
 import { openInspector } from "../../lib/panel";
 import { chordKeys } from "../../lib/shortcuts";
 import { cx } from "../../ui/atoms";
@@ -37,15 +41,17 @@ export function RailFold() {
 
 /** One sentence, the task at hand, in a line of its own under the bar, so that what scrolls ends at an edge. It opens the rail, and it
  *  is out of sight while that stands over it; with no work there is no strip, nor where the bar says that very name, nor on a phone
- *  where Back shows that very task. */
+ *  where Back shows that very task. On Main it never says again what the question open over the message box says. */
 function Strip() {
-  const { fresh, active, waiting, tasks } = useMission();
+  const { fresh, active, waiting, tasks, needs, online } = useMission();
   const lookOf = useLookOf();
   const { floating, show, agent } = useRailControls();
   const { task } = useColumn();
   const bar = useContext(PageBar);
   const phone = bar?.phone !== undefined;
   const live = useAgentLiveSummary(agent);
+  const { openNeed, trayFolded } = useCockpit();
+  const away = useAway();
 
   // On an Agent page (never on Main Chat): show the Agent's live summary strip (1024px medium & 390px phone).
   // On a phone, hide when a brand-new blank session has zero telemetry to keep maximum chat height.
@@ -61,10 +67,17 @@ function Strip() {
     );
   }
 
-  // Main chat (or non-Agent page): task at hand, never an Agent live strip.
-  const row = tasks.get(task?.id ?? "") ?? fresh[0] ?? [...active].sort((a, b) => b.movedAt - a.movedAt)[0] ?? waiting[0];
+  // Main chat (or non-Agent page): task at hand, never an Agent live strip. The question open in Main's tray (DecisionDock.tsx)
+  // says its task there, so neither that task is said here, nor a goal over it that waits for nothing else.
+  const asked = agent || trayFolded ? [] : needs.filter(({ action }) => !away(action));
+  const open = shownQuestion(asked, openNeed), others = asked.filter((need) => need !== open);
+  const said = ({ id }: MissionRow) => Boolean(open?.todo && (id === open.todo.id || needAt(id, [open], tasks) && !needAt(id, others, tasks)));
+  const row = [tasks.get(task?.id ?? ""), ...fresh, ...[...active].sort((a, b) => b.movedAt - a.movedAt), ...waiting].find((row): row is MissionRow => Boolean(row && !said(row)));
   if (!row || bar?.name === row.title.trim() || bar?.phone?.task === row.id) return null;
   const { word, state } = lookOf(row);
+  // a goal that failed by its parts says how many did, as its page does, never the word of its own state
+  const broken = state === "failed" && row.group ? partsOf(row, tasks, online).failed : 0;
+  const says = broken ? t("cockpit.parts_failed", { count: broken }) : word;
 
   return (
     <div data-strip className={cx("flex h-8 shrink-0 border-b border-line/70 text-label text-ink-3 [@media(pointer:coarse)]:h-11", floating && "invisible")}>
@@ -73,7 +86,7 @@ function Strip() {
         <Mark state={state} />
         <span className="min-w-0 truncate font-medium text-ink">{row.title}</span>
         {/* that it is under way its mark says, so only a screen reader hears it in words too */}
-        {word && <span data-strip-state className={state === "live" ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{word}</span>}
+        {says && <span data-strip-state className={state === "live" ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{says}</span>}
       </button>
     </div>
   );

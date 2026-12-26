@@ -25,7 +25,7 @@ import { RailFold, RailToggle } from "./views/cockpit/RailStrip";
 import { TaskAnchorLine, useDispatchAnchors } from "./views/cockpit/TaskAnchor";
 import { setToken } from "./lib/api";
 import { afterBack, onOverlayEntry } from "./lib/back-close";
-import { setOpenNeed, setRail } from "./lib/cockpit";
+import { foldTray, setOpenNeed, setRail } from "./lib/cockpit";
 import { resetDecisionDrafts } from "./lib/decision-drafts";
 import { resetCachedDecisions } from "./lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "./lib/entity-reference-live";
@@ -252,6 +252,10 @@ describe("the sidebar and an Agent in the middle", () => {
     answers["/api/v1/todos"] = { todos: [asks] };
     await act(() => refresh());
     await go({ name: "persona" });
+    // the question open over the message box says its task there already: the strip says it only once that is folded
+    expect(strip()).toBeNull();
+    onTestFinished(() => foldTray(false));
+    await act(async () => foldTray(true));
     expect(strip()?.closest("[data-agent-fold-strip]")).toBeNull();
     expect(strip()?.textContent).toBe(`Another task${t("lib-state-labels.needs_you")}`);
     expect(strip()!.querySelector("[data-strip-state]")!.classList.contains("sr-only")).toBe(false);

@@ -69,6 +69,8 @@ export interface MenuItem {
   inline?: boolean;
   /** The label wraps (breaking anywhere) instead of ending in …: a value that must be read in full, like a path. */
   wrap?: boolean;
+  /** The label and the detail keep to one line each, ending in …, on touch too: rows of a list to jump through, whose tip says the rest. */
+  oneLine?: boolean;
   /** A line to read, not a choice (#4054): plain text that wraps at word breaks, with the hint after it; the keys and
    *  the pointer pass over it. A menu of notes only is a popover that explains something. */
   note?: boolean;
