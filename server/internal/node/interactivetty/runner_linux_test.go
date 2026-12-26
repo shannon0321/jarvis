@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anmitsu/go-shlex"
 	"github.com/creack/pty"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/ttyexec"
+	"mvdan.cc/sh/v3/shell"
 )
 
 type ptyHost struct {
@@ -42,7 +42,7 @@ func (h *ptyHost) CreateSpace(_ context.Context, _, label string) (*host.Created
 }
 
 func (h *ptyHost) Run(_ context.Context, _ host.PaneRef, line string) error {
-	words, err := shlex.Split(line, true)
+	words, err := shell.Fields(line, func(string) string { return "" })
 	if err != nil || len(words) != 3 || words[1] != RunnerCommand {
 		return fmt.Errorf("unexpected runner command")
 	}

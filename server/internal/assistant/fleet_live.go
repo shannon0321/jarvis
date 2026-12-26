@@ -40,23 +40,21 @@ func (s *Service) liveChanged() {
 	}
 }
 
-// liveLoop works out Persona Link's summary of the fleet when it changed, at most every 100 ms, and looks again every
-// 15 s; the devices get it.
+const liveInterval = 500 * time.Millisecond
+
+// liveLoop refreshes Persona Link's summary immediately after a quiet period, then coalesces changes for 500 ms.
+// The 15 s refresh releases the copies kept during churn.
 func (s *Service) liveLoop(ctx context.Context) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	sig := s.fleet.live.ch()
-	// Each machine's list as the last round decorated it. While the fleet keeps changing, the next round copies the
-	// rows over them instead of into new arrays: a copy of every machine's list up to ten times a second was half of
-	// what the manager allocated under churn (#3197). The 15 s look takes new arrays and gives these back, so a
-	// fleet gone quiet holds no second copy of its lists.
+	// Reuse each machine's row storage while changes keep arriving (#3197).
 	var lists map[string][]proto.Session
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-sig:
-			time.Sleep(100 * time.Millisecond)
 			if lists == nil {
 				lists = map[string][]proto.Session{}
 			}
@@ -66,32 +64,37 @@ func (s *Service) liveLoop(ctx context.Context) {
 		l := s.lang(context.Background())
 		agents, ixs, told := s.fleetInputsInto(lists)
 		s.devs.SetAttention(linkAttention(l, agents, ixs, told)) // sent on only when it changed
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(liveInterval):
+		}
 	}
 }
 
-// fleetInputs is every machine's agents as the fleet sees them, the pending interactions (oldest first), and which of
-// those are the user's (pendingCards). Each agent points into its machine's decorated list, a copy of its own that
-// nothing else holds and the fleet only reads: liveLoop builds the fleet up to ten times a second, and a copy of every
-// session per agent (1.5 KB each) was most of what that allocated.
+// fleetInputs returns Persona Link's agents, their pending interactions (oldest first), and which cards are the user's.
 func (s *Service) fleetInputs() ([]fleetInput, []proto.Interaction, map[string]bool) {
 	return s.fleetInputsInto(nil)
 }
 
-// fleetInputsInto is fleetInputs with each machine's rows copied over the list kept for it in kept (liveLoop's own,
-// from its last round), which then holds this round's lists; nil takes new arrays, as fleetInputs. Every round still
-// copies and decorates every list whole, only into the arrays of the last one. The agents point into kept's lists
-// until the next round: the summary it makes keeps strings and numbers, never a
-// row or a pointer to one.
+// fleetInputsInto reuses the row storage in kept when non-nil. Agent pointers remain valid until the next round;
+// the summary keeps only values.
 func (s *Service) fleetInputsInto(kept map[string][]proto.Session) ([]fleetInput, []proto.Interaction, map[string]bool) {
 	machines := s.fleetMachines()
 	lists := make([][]proto.Session, len(machines))
 	n := 0
 	for i, m := range machines {
 		// A machine listed twice would decorate into the same array twice: only its first list is kept.
-		if kept == nil || slices.ContainsFunc(machines[:i], func(o fleetMachine) bool { return o.ID == m.ID }) {
-			lists[i] = s.decorated(m.ID)
-		} else {
+		reuse := kept != nil && !slices.ContainsFunc(machines[:i], func(o fleetMachine) bool { return o.ID == m.ID })
+		if reuse {
 			lists[i] = s.decoratedInto(m.ID, kept[m.ID])
+		} else {
+			lists[i] = s.decorated(m.ID)
+		}
+		lists[i] = slices.DeleteFunc(lists[i], func(sess proto.Session) bool {
+			return sess.Archived || sess.Quiet || sess.HiddenByDirectory()
+		})
+		if reuse {
 			keepList(kept, m.ID, lists[i])
 		}
 		s.projectOwnerAttention(m.ID, lists[i], false)
@@ -107,9 +110,6 @@ func (s *Service) fleetInputsInto(kept map[string][]proto.Session) ([]fleetInput
 		list := lists[i]
 		for j := range list {
 			sess := &list[j]
-			if sess.Quiet || sess.HiddenByDirectory() { // a quiet task's agent: the main conversation tells about it (#1731)
-				continue
-			}
 			agents = append(agents, fleetInput{
 				// Its own space, not muted's lookup of the node's row: that scanned the machine's list once per session.
 				Machine: m.Name, Session: sess, Muted: s.mutedAs(m.ID, sess.SessionID, sess.SpaceName),
