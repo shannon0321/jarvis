@@ -5,5 +5,14 @@
   "err_bad_cookies": "Couldn’t read the cookies to import",
   "err_no_cookies": "No cookies to import",
   "err_which_sites": "Which sites should be cleared?",
-  "err_outdated": "The personad on this computer is too old to import cookies. Redeploy it"
+  "err_outdated": "The personad on this computer is too old to import cookies. Redeploy it",
+  "rpc_missing": "ego-browser is unavailable. Install ego lite and finish first-time setup",
+  "rpc_timeout": "ego-browser timed out",
+  "rpc_run_failed": "ego-browser did not finish: {detail}",
+  "rpc_no_result": "ego-browser returned no result",
+  "rpc_bad_result": "Could not read the ego-browser result",
+  "rpc_import_limit": "You can import up to {limit} cookies at once",
+  "rpc_no_valid_cookies": "There are no cookies to import. They are all expired or invalid",
+  "rpc_user_in_control": "You're controlling Persona's task space in ego. Hand it back, then import the cookies",
+  "rpc_unreadable": "Could not read ego's sign-ins on this Mac. Select Try Again. If that fails, reopen ego lite on that Mac"
 }

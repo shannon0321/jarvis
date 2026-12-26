@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -109,26 +110,23 @@ func parseConsole(out string, uid int) string {
 
 // computerReady: whether the assistant can operate the Mac now, and if not what is missing, for the app.
 func computerReady(c proto.Computer) (bool, string) {
-	var missing []string
-	if c.Accessibility == "missing" {
-		missing = append(missing, "辅助功能")
-	}
-	if c.ScreenRecording == "missing" {
-		missing = append(missing, "屏幕录制")
-	}
 	switch {
 	case !c.Installed:
-		return false, "这台 Mac 上没有装 Cua Driver"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_missing_cua")
 	case !c.Daemon:
-		return false, "Cua Driver 没在运行，助手要用时会自动打开它"
-	case len(missing) > 0:
-		return false, "Cua Driver 还没有" + strings.Join(missing, "、") + "权限：在这台 Mac 上运行 cua-driver permissions grant，在弹出的窗口里允许"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_daemon")
+	case c.Accessibility == "missing" && c.ScreenRecording == "missing":
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_permission_both")
+	case c.Accessibility == "missing":
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_permission_access")
+	case c.ScreenRecording == "missing":
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_permission_screen")
 	case c.Accessibility != "granted" || c.ScreenRecording != "granted":
-		return false, "读不到 Cua Driver 的权限"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_permission_unknown")
 	case c.Desktop == "locked":
-		return false, "这台 Mac 锁屏了：解锁后才能操控。屏幕共享开着时，可以在它的画面上输登录密码解锁"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_locked")
 	case c.Desktop == "away":
-		return false, "这台 Mac 现在没有你登录的桌面（退出登录或切到了别的用户），操控不了"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_away")
 	}
 	return true, ""
 }

@@ -117,7 +117,7 @@ func TestCookieScriptNeverGivesNullAndItsErrorsAreSaidPlainly(t *testing.T) {
 		return map[string]json.RawMessage{"error": json.RawMessage(`"Cannot read properties of null (reading 'length')"`)}, nil
 	}
 	_, err := svc.BrowserCookies(context.Background(), "browser.cookies.list", nil)
-	if err == nil || err.Error() != cookiesUnreadable || strings.Contains(err.Error(), "Cannot read") {
+	if err == nil || err.Error() != "读不到这台 Mac 上 ego 的登录，点「再试一次」；还不行就在那台 Mac 上重新打开 ego lite" || strings.Contains(err.Error(), "Cannot read") {
 		t.Fatal(err)
 	}
 	if len(logged) != 1 || !strings.Contains(logged[0], "Cannot read properties of null") {

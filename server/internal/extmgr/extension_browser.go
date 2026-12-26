@@ -21,9 +21,7 @@ const DefaultBrowserBackend = "ego"
 
 var browserSlotRe = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
-// BrowserBackend is a pluggable cross-machine browser automation driver exposed to extensions granted browser.run
-// (#12866). The default implementation is ego lite (egoBrowserBackend); additional backends such as CDP or Playwright
-// can implement this interface and register via Manager.RegisterBrowserBackend.
+// BrowserBackend drives browser automation for extensions granted browser.run.
 type BrowserBackend interface {
 	Name() string
 	Machines(ctx context.Context) ([]wire.BrowserMachine, error)

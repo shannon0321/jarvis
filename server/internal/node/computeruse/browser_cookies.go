@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -20,6 +19,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -31,9 +31,6 @@ const (
 
 // cookieMark starts the line the script prints its result on.
 const cookieMark = "@@persona-cookies@@"
-
-// cookiesUnreadable is what the user is told when ego's side of a call failed.
-const cookiesUnreadable = "读不到这台 Mac 上 ego 的登录，点「再试一次」；还不行就在那台 Mac 上重新打开 ego lite"
 
 // cdpCookie is a cookie as CDP's Network.setCookies takes it.
 type cdpCookie struct {
@@ -167,7 +164,7 @@ func cookieScript(set []cdpCookie, clear []string, clearAll bool) string {
 func (d *Service) runEgoCommand(ctx context.Context, script, mark string) (map[string]json.RawMessage, error) {
 	bin := d.egoBin()
 	if bin == "" {
-		return nil, errors.New("ego-browser 不在：先装 ego lite 并做完首次设置")
+		return nil, i18n.Err("hub-browser_cookies.rpc_missing")
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -181,13 +178,13 @@ func (d *Service) runEgoCommand(ctx context.Context, script, mark string) (map[s
 	i := strings.LastIndex(text, mark)
 	if i < 0 {
 		if cctx.Err() != nil {
-			return nil, errors.New("ego-browser 超时")
+			return nil, i18n.Err("hub-browser_cookies.rpc_timeout")
 		}
 		// what ego printed may echo the script: never pass it on, it may hold cookie values
 		if runErr != nil {
-			return nil, fmt.Errorf("ego-browser 没有运行完：%v", runErr)
+			return nil, i18n.Err("hub-browser_cookies.rpc_run_failed", i18n.Args{"detail": runErr.Error()})
 		}
-		return nil, errors.New("ego-browser 没有给出结果")
+		return nil, i18n.Err("hub-browser_cookies.rpc_no_result")
 	}
 	line := text[i+len(mark):]
 	if j := strings.IndexByte(line, '\n'); j >= 0 {
@@ -195,7 +192,7 @@ func (d *Service) runEgoCommand(ctx context.Context, script, mark string) (map[s
 	}
 	var r map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(line), &r); err != nil {
-		return nil, errors.New("ego-browser 的结果读不懂")
+		return nil, i18n.Err("hub-browser_cookies.rpc_bad_result")
 	}
 	return r, nil
 }
@@ -203,11 +200,11 @@ func (d *Service) runEgoCommand(ctx context.Context, script, mark string) (map[s
 // cookiesCall runs one browser.cookies.* call: import (set), clear (sites or all), or just list.
 func (d *Service) cookiesCall(ctx context.Context, set []proto.BrowserCookie, clear []string, clearAll bool) (*proto.BrowserCookies, error) {
 	if len(set) > maxImport {
-		return nil, fmt.Errorf("一次最多导入 %d 条 cookie", maxImport)
+		return nil, i18n.Err("hub-browser_cookies.rpc_import_limit", i18n.Args{"limit": maxImport})
 	}
 	cdp, skipped := toCDP(set, d.now())
 	if len(set) > 0 && len(cdp) == 0 {
-		return nil, errors.New("没有能导入的 cookie：都已过期或格式不对")
+		return nil, i18n.Err("hub-browser_cookies.rpc_no_valid_cookies")
 	}
 	sites := make([]string, 0, len(clear))
 	for _, s := range clear {
@@ -224,12 +221,12 @@ func (d *Service) cookiesCall(ctx context.Context, set []proto.BrowserCookie, cl
 		_ = json.Unmarshal(raw, &msg)
 		_ = json.Unmarshal(r["code"], &code)
 		if code == "EGO_TASK_SPACE_USER_IN_CONTROL" || strings.Contains(msg, "USER_IN_CONTROL") {
-			return nil, errors.New("你正在 ego 里接管 Persona 的任务空间：先交还，再导入")
+			return nil, i18n.Err("hub-browser_cookies.rpc_user_in_control")
 		}
 		// What failed in the script is ours to look at, not the user's: a JavaScript error said nothing they could act
 		// on (#1926). The log has it; no cookie's name or value is in such a message.
 		d.cookieLog("browser cookies: ego script failed: %s", oneLine(msg, 2))
-		return nil, errors.New(cookiesUnreadable)
+		return nil, i18n.Err("hub-browser_cookies.rpc_unreadable")
 	}
 	var cs []rawCookie
 	_ = json.Unmarshal(r["cookies"], &cs)
@@ -258,12 +255,12 @@ func (d *Service) BrowserCookies(ctx context.Context, method string, params json
 		return d.cookiesCall(ctx, nil, nil, false)
 	case "browser.cookies.import":
 		if len(p.Cookies) == 0 {
-			return nil, errors.New("没有要导入的 cookie")
+			return nil, i18n.Err("hub-browser_cookies.err_no_cookies")
 		}
 		return d.cookiesCall(ctx, p.Cookies, nil, false)
 	case "browser.cookies.clear":
 		if !p.All && len(p.Sites) == 0 {
-			return nil, errors.New("清除哪些网站？")
+			return nil, i18n.Err("hub-browser_cookies.err_which_sites")
 		}
 		return d.cookiesCall(ctx, nil, p.Sites, p.All)
 	}

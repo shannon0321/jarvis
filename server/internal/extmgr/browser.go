@@ -22,20 +22,21 @@ import (
 
 const egoExtensionID = "ego"
 
-const egoConfig = `{
+func egoManifest(h *Manager) *extension.Manifest {
+	t := func(key string) string { return i18n.T(i18n.Default, "hub-browser.manifest_"+key) }
+	label := func(key string) string { return jsonString(t(key)) }
+	config := `{
   "type": "object",
   "properties": {
-    "machines": {"type": "array", "title": "能用的浏览器", "description": "打开的 Mac 上，助手才能用 ego lite。开关即时生效，和它机器页上的「允许助手用这台的浏览器」是同一个", "items": {"type": "string", "format": "machine", "x-os": ["darwin"]}, "uniqueItems": true},
-    "confirm": {"type": "boolean", "title": "操作前在手机上确认", "description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 hub 的日志", "default": false}
+    "machines": {"type": "array", "title": ` + label("machines_title") + `, "description": ` + label("machines_description") + `, "items": {"type": "string", "format": "machine", "x-os": ["darwin"]}, "uniqueItems": true},
+    "confirm": {"type": "boolean", "title": ` + label("confirm_title") + `, "description": ` + label("confirm_description") + `, "default": false}
   }
 }`
-
-func egoManifest(h *Manager) *extension.Manifest {
 	items, _ := json.Marshal([]extension.ComputerItem{{ID: egoExtensionID, Name: "ego lite"}})
-	return &extension.Manifest{ManifestVersion: extension.ManifestVersion, ID: egoExtensionID, Name: "浏览器（ego lite）", Version: h.version,
-		Description: "让助手在你的 Mac 上用 ego lite 打开网页、点按、填表、截图，用的是你在 ego 里登录过的网站。要在那台 Mac 上装好 ego lite 并做完它的首次设置。",
+	return &extension.Manifest{ManifestVersion: extension.ManifestVersion, ID: egoExtensionID, Name: t("name"), Version: h.version,
+		Description: t("description"),
 		Homepage:    "https://lite.ego.app", Contributes: map[string]json.RawMessage{"browser": items},
-		Configuration: json.RawMessage(egoConfig), Node: builtinNode("machines")}
+		Configuration: json.RawMessage(config), Node: builtinNode("machines")}
 }
 
 // browserOf is m's proto.Machine.Browser: nil unless m is a Mac and the hub has the plugin. While the plugin is off it

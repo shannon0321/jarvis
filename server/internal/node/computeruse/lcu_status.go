@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -134,15 +135,15 @@ func (d *Service) lcuStatus(ctx context.Context) proto.Computer {
 func (d *Service) lcuReady(c proto.Computer) (bool, string) {
 	switch {
 	case d.installOS == "darwin" && d.installArch != "arm64":
-		return false, "LCU 只支持 Apple 芯片的 Mac"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_lcu_apple")
 	case !c.Installed:
-		return false, "这台 Mac 上没有装 LCU"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_lcu_missing")
 	case !c.ChatGPT:
-		return false, "LCU 需要官方 ChatGPT 桌面版提供运行时：先安装它（Persona 不会下载或登录），再点安装 LCU"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_lcu_runtime")
 	case c.Desktop == "locked":
-		return false, "这台 Mac 锁屏了：解锁后才能操控。屏幕共享开着时，可以在它的画面上输登录密码解锁"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_locked")
 	case c.Desktop == "away":
-		return false, "这台 Mac 现在没有你登录的桌面（退出登录或切到了别的用户），操控不了"
+		return false, i18n.T(i18n.Default, "hub-computer.rpc_away")
 	}
 	return true, ""
 }

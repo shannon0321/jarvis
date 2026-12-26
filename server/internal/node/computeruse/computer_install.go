@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -59,14 +60,14 @@ func jobLimit(kind string) time.Duration {
 	}
 }
 
-func jobVerb(kind string) string {
+func jobBusy(kind string) error {
 	switch kind {
 	case "install":
-		return "安装"
+		return i18n.Err("hub-computer.rpc_busy_install")
 	case "grant":
-		return "请求授权"
+		return i18n.Err("hub-computer.rpc_busy_grant")
 	default:
-		return "打开"
+		return i18n.Err("hub-computer.rpc_busy_open")
 	}
 }
 
@@ -74,7 +75,7 @@ func (s *jobSlot) start(kind string, run func(ctx context.Context, step func(str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if j := s.job; j != nil && j.State == "running" {
-		return fmt.Errorf("正在%s，等它做完", jobVerb(j.Kind))
+		return jobBusy(j.Kind)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobLimit(kind))
 	job := &proto.ComputerJob{Kind: kind, State: "running", Started: s.now().UTC()}
@@ -93,7 +94,7 @@ func (s *jobSlot) start(kind string, run func(ctx context.Context, step func(str
 		case err != nil:
 			job.State, job.Error = "failed", err.Error()
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				job.Error = "超时（" + jobLimit(kind).String() + "）"
+				job.Error = i18n.T(i18n.Default, "hub-computer.rpc_timeout", i18n.Args{"duration": jobLimit(kind).String()})
 			}
 		default:
 			job.State, job.Step = "done", ""
@@ -135,12 +136,12 @@ func (d *Service) cancelJob() bool { return d.cuaJob.cancelInstall() }
 // files left alone, with its usage statistics off (also for the install itself).
 func (d *Service) installCua(ctx context.Context, step func(string)) error {
 	if d.installOS != "darwin" {
-		return errors.New("只能装在 Mac 上")
+		return i18n.Err("hub-computer.rpc_mac_only")
 	}
 	if d.cuaBin() != "" {
-		return errors.New("已经装好了")
+		return i18n.Err("hub-computer.rpc_installed")
 	}
-	step("下载安装器")
+	step(i18n.T(i18n.Default, "hub-computer.rpc_download_installer"))
 	dir, err := os.MkdirTemp("", "persona-cua-install-")
 	if err != nil {
 		return err
@@ -149,7 +150,7 @@ func (d *Service) installCua(ctx context.Context, step func(string)) error {
 	for _, name := range [...]string{"install.sh", "_install-rust.sh", "_install-common.sh"} {
 		data, err := fetchScript(ctx, d.cuaInstallBase+name)
 		if err != nil {
-			return fmt.Errorf("下载 %s：%w", name, err)
+			return fmt.Errorf("%s%w", i18n.T(i18n.Default, "hub-computer.rpc_download_file", i18n.Args{"name": name, "detail": ""}), err)
 		}
 		if err := checkScript(name, data); err != nil {
 			return err
@@ -158,7 +159,7 @@ func (d *Service) installCua(ctx context.Context, step func(string)) error {
 			return err
 		}
 	}
-	step("下载并校验 Cua Driver，装进「应用程序」")
+	step(i18n.T(i18n.Default, "hub-computer.rpc_install_cua"))
 	args := []string{filepath.Join(dir, "install.sh"), "--no-modify-path"}
 	if _, err := exec.LookPath("cosign"); err == nil {
 		args = append(args, "--require-signature") // the release's Sigstore bundle too
@@ -173,15 +174,15 @@ func (d *Service) installCua(ctx context.Context, step func(string)) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("安装器失败（%v）：%s", err, oneLine(out.String(), 4))
+		return i18n.Err("hub-computer.rpc_installer_failed", i18n.Args{"reason": i18n.Verbatim(err.Error()), "detail": oneLine(out.String(), 4)})
 	}
 	bin := d.cuaBin()
 	if bin == "" {
-		return fmt.Errorf("装完找不到 cua-driver：%s", oneLine(out.String(), 2))
+		return i18n.Err("hub-computer.rpc_cua_not_found", i18n.Args{"detail": oneLine(out.String(), 2)})
 	}
-	step("关闭 Cua 的使用统计")
+	step(i18n.T(i18n.Default, "hub-computer.rpc_telemetry_step"))
 	if o, err := cuaRun(ctx, bin, "telemetry", "disable"); err != nil {
-		return fmt.Errorf("装好了，但没能关闭使用统计：%s", textfmt.CompactFirstLine(o))
+		return i18n.Err("hub-computer.rpc_telemetry_failed", i18n.Args{"detail": textfmt.CompactFirstLine(o)})
 	}
 	return nil
 }
@@ -195,10 +196,10 @@ func checkScript(name string, data []byte) error {
 		bash = bytes.HasPrefix(data, []byte("#")) && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("<"))
 	}
 	if !bash {
-		return fmt.Errorf("%s 不像 Cua 的安装脚本", name)
+		return i18n.Err("hub-computer.rpc_bad_cua_script", i18n.Args{"name": name})
 	}
 	if name == "_install-rust.sh" && !bytes.Contains(data, []byte("SHA256SUMS")) {
-		return errors.New("安装器不再对照 SHA256SUMS 校验发布包，没有运行")
+		return i18n.Err("hub-computer.rpc_missing_sha")
 	}
 	return nil
 }
@@ -208,15 +209,15 @@ func checkScript(name string, data []byte) error {
 func (d *Service) grantCua(ctx context.Context, step func(string)) error {
 	bin := d.cuaBin()
 	if bin == "" {
-		return errors.New("这台 Mac 上没有装 Cua Driver")
+		return i18n.Err("hub-computer.rpc_missing_cua")
 	}
-	step("等你在那台 Mac 上点「允许」")
+	step(i18n.T(i18n.Default, "hub-computer.rpc_wait_permission"))
 	out, err := exec.CommandContext(ctx, bin, "permissions", "grant").CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("没能请求授权：%s", textfmt.CompactFirstLine(strings.TrimSpace(string(out))))
+		return i18n.Err("hub-computer.rpc_grant_failed", i18n.Args{"detail": textfmt.CompactFirstLine(strings.TrimSpace(string(out)))})
 	}
 	return nil
 }
@@ -241,7 +242,7 @@ func fetchScript(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > cuaScriptMost {
-		return nil, errors.New("太大")
+		return nil, i18n.Err("hub-computer.rpc_download_large")
 	}
 	return data, nil
 }

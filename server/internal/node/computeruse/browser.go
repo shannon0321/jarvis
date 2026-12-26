@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -125,7 +126,7 @@ func runEgoProbe(ctx context.Context, bin string) BrowserProbe {
 	cmd.WaitDelay = egoOutputWait
 	out, err := cmd.CombinedOutput()
 	if err != nil || !bytes.Contains(out, []byte("ready ")) {
-		return BrowserProbe{Note: "ego-browser 没跑通：" + oneLine(string(out), 2)}
+		return BrowserProbe{Note: i18n.T(i18n.Default, "hub-browser.rpc_probe", i18n.Args{"detail": oneLine(string(out), 2)})}
 	}
 	return BrowserProbe{Ready: true}
 }
@@ -133,13 +134,13 @@ func runEgoProbe(ctx context.Context, bin string) BrowserProbe {
 func browserNote(b proto.Browser, probe string) string {
 	switch {
 	case !b.Installed:
-		return "这台 Mac 上没有装 ego lite"
+		return i18n.T(i18n.Default, "hub-browser.rpc_missing")
 	case !b.SetUp:
-		return "ego lite 还没做完首次设置"
+		return i18n.T(i18n.Default, "hub-browser.rpc_setup")
 	case probe != "":
 		return probe
 	case !b.Ready:
-		return "还不知道 ego-browser 能不能用"
+		return i18n.T(i18n.Default, "hub-browser.rpc_unknown")
 	}
 	return ""
 }
@@ -149,21 +150,21 @@ func browserNote(b proto.Browser, probe string) string {
 // check is verifyEgoApp's spctl, before and after the copy.
 func (d *Service) installEgo(ctx context.Context, step func(string)) error {
 	if d.installOS != "darwin" {
-		return errors.New("只能装在 Mac 上")
+		return i18n.Err("hub-computer.rpc_mac_only")
 	}
 	if d.egoApp() != "" {
-		return errors.New("已经装好了")
+		return i18n.Err("hub-computer.rpc_installed")
 	}
 	app, done, err := d.fetchEgo(ctx, step)
 	if err != nil {
 		return err
 	}
 	defer done()
-	step("装进「应用程序」")
+	step(i18n.T(i18n.Default, "hub-browser.rpc_applications_step"))
 	dest := filepath.Join("/Applications", egoName+".app")
 	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", app, dest).CombinedOutput(); err != nil {
 		_ = os.RemoveAll(dest) // a copy cut short would count as installed from then on
-		return fmt.Errorf("没装进「应用程序」：%s", oneLine(string(out), 2))
+		return i18n.Err("hub-browser.rpc_applications", i18n.Args{"detail": oneLine(string(out), 2)})
 	}
 	if err := d.verifyEgoApp(ctx, dest); err != nil {
 		_ = os.RemoveAll(dest)
@@ -183,17 +184,17 @@ func (d *Service) fetchEgo(ctx context.Context, step func(string)) (app string, 
 	if err != nil {
 		return "", nil, err
 	}
-	step("下载 ego lite")
+	step(i18n.T(i18n.Default, "hub-browser.rpc_download_step"))
 	dmg := filepath.Join(dir, "egolite.dmg")
 	if err := download(ctx, link, dmg); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("下载安装包：%w", err)
+		return "", nil, fmt.Errorf("%s%w", i18n.T(i18n.Default, "hub-browser.rpc_download", i18n.Args{"detail": ""}), err)
 	}
-	step("校验签名和公证")
+	step(i18n.T(i18n.Default, "hub-browser.rpc_verify_step"))
 	mount := filepath.Join(dir, "mnt")
 	if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg).CombinedOutput(); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("打不开安装包：%s", oneLine(string(out), 2))
+		return "", nil, i18n.Err("hub-browser.rpc_open_package", i18n.Args{"detail": oneLine(string(out), 2)})
 	}
 	done = func() {
 		_ = exec.Command("/usr/bin/hdiutil", "detach", "-force", mount).Run()
@@ -211,15 +212,15 @@ func (d *Service) fetchEgo(ctx context.Context, step func(string)) (app string, 
 // codesign's --strict: it fails on a Finder attribute inside the shipped app (2026-11-04, 0.6.2).
 func checkEgoApp(ctx context.Context, app string) error {
 	if out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", app).CombinedOutput(); err != nil {
-		return fmt.Errorf("签名校验没通过：%s", oneLine(string(out), 2))
+		return i18n.Err("hub-browser.rpc_signature", i18n.Args{"detail": oneLine(string(out), 2)})
 	}
 	info, _ := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=2", app).CombinedOutput()
 	if !strings.Contains(string(info), "TeamIdentifier="+egoTeam) {
-		return errors.New("签名不是 Citro Labs 的，没有安装")
+		return i18n.Err("hub-browser.rpc_signer")
 	}
 	gk, _ := exec.CommandContext(ctx, "/usr/sbin/spctl", "-a", "-vv", "-t", "exec", app).CombinedOutput()
 	if !strings.Contains(string(gk), "accepted") || !strings.Contains(string(gk), "Notarized") {
-		return fmt.Errorf("没有通过公证检查：%s", oneLine(string(gk), 2))
+		return i18n.Err("hub-browser.rpc_notarization", i18n.Args{"detail": oneLine(string(gk), 2)})
 	}
 	return nil
 }
@@ -251,11 +252,11 @@ func download(ctx context.Context, url, path string) error {
 func (d *Service) openEgo(ctx context.Context, step func(string)) error {
 	app := d.egoApp()
 	if app == "" {
-		return errors.New("这台 Mac 上没有装 ego lite")
+		return i18n.Err("hub-browser.rpc_missing")
 	}
-	step("在那台 Mac 上打开 ego lite")
+	step(i18n.T(i18n.Default, "hub-browser.rpc_open_step"))
 	if out, err := exec.CommandContext(ctx, "/usr/bin/open", app).CombinedOutput(); err != nil {
-		return fmt.Errorf("打不开 ego lite：%s", oneLine(string(out), 2))
+		return i18n.Err("hub-browser.rpc_open", i18n.Args{"detail": oneLine(string(out), 2)})
 	}
 	return nil
 }
@@ -316,7 +317,7 @@ func (d *Service) BrowserCall(ctx context.Context, params json.RawMessage) (*pro
 			return nil, fmt.Errorf("timed out (%s)", timeout)
 		}
 		if runErr != nil {
-			return nil, fmt.Errorf("ego-browser：%s", oneLine(text, 4))
+			return nil, i18n.Err("hub-browser.err_run_failed", i18n.Args{"detail": oneLine(text, 4)})
 		}
 		return nil, errors.New("ego-browser gave no result")
 	}
