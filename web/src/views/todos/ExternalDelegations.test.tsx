@@ -112,4 +112,31 @@ describe("external delegations", () => {
     await act(async () => button(host, "进行中").click());
     expect(host.textContent).not.toContain("暂时无法加载");
   });
+
+  it.each([["another tab", ["进行中"]], ["the same tab opened again", ["进行中", "全部"]]])(
+    "finishes reading %s when a cancel is answered meanwhile", async (_name, path) => {
+      let cancelled!: (value: unknown) => void;
+      let read!: (value: unknown) => void;
+      a2a.cancel.mockImplementation(() => new Promise((resolve) => { cancelled = resolve; }));
+      await render();
+      await act(async () => button(host, "取消委托").click());
+      for (const tab of path.slice(0, -1)) await act(async () => button(host, tab).click());
+      // the read of the tab the owner ends on is still out when the cancel is answered
+      a2a.tasks.mockImplementation(() => new Promise((resolve) => { read = resolve; }));
+      await act(async () => button(host, path.at(-1)!).click());
+      await act(async () => cancelled(task({ state: "cancelled" })));
+      await act(async () => read({ tasks: [task({ task_id: "xa2a_9" })] }));
+      expect(host.querySelector('[data-a2a-task="xa2a_9"]')).not.toBeNull();
+    });
+
+  it("drops a refresh that was out when the cancel was answered", async () => {
+    a2a.cancel.mockResolvedValue(task({ state: "cancelled" }));
+    await render();
+    let read!: (value: unknown) => void;
+    a2a.tasks.mockImplementation(() => new Promise((resolve) => { read = resolve; }));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click());
+    await act(async () => button(host, "取消委托").click());
+    await act(async () => read({ tasks: [task({})] }));
+    expect(host.querySelector('[data-a2a-task="xa2a_1"]')!.textContent).toContain("已取消");
+  });
 });

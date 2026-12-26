@@ -70,11 +70,14 @@ function Delegations({ focus }: Props) {
     return () => { asked.current++; window.clearInterval(timer); };
   }, [load]);
 
+  // load is a new function after each change of view, so a cancel answered after one leaves the new view's read alone
+  const latest = useRef(load);
+  latest.current = load;
   const cancel = async (task: A2ATask) => {
     setBusy(task.task_id);
     try {
       const next = await cancelA2ATask(task.task_id);
-      asked.current++;
+      if (latest.current === load) asked.current++;
       setListing((l) => l && { ...l, rows: l.rows.map((x) => (x.task_id === next.task_id ? next : x)) });
       toast(t("outbox.a2a_cancelled"), "ok");
     } catch (e) {
