@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+)
+
+// a2aListBytes is the most one answer of the plain session list holds (a2a_sessions without max_bytes, view, cursor or
+// prefix). A longer list comes in pages, one entry a line, whose next_cursor starts with a2aListID.
+const (
+	a2aListBytes = 8 << 10
+	a2aListID    = "list"
 )
 
 // Tool runs A2A tool name for the session ref that called it.
@@ -79,8 +87,11 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 			return nil, errA2AInvalid
 		}
 		var scope readview.Scope
+		bind := func() readview.Scope {
+			return s.views.Bind(ctx, c.Ref.Machine+"\x00"+c.Ref.Session, name, cfg, a.Machine, a.Presets, a.Query, a.Prefix)
+		}
 		if a.Active() || a.Prefix != "" {
-			scope = s.views.Bind(ctx, c.Ref.Machine+"\x00"+c.Ref.Session, name, cfg, a.Machine, a.Presets, a.Query, a.Prefix)
+			scope = bind()
 		}
 		if a.Query != "" {
 			var hits any = map[string]any{"hits": []any{}}
@@ -97,7 +108,7 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 		if err != nil {
 			return nil, err
 		}
-		if scope.Bound() {
+		if scope.Bound() && a.ID() != a2aListID {
 			var lines []string
 			for _, session := range sessions {
 				raw, err := json.Marshal(session)
@@ -124,10 +135,41 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 			}
 			return a.Project(strings.Join(lines, "\n"), scope, s.clock.Now())
 		}
+		var list any = sessions
+		entries := sessions
 		if a.Presets {
-			return map[string]any{"sessions": sessions, "computers": s.a2aComputers(ctx, cfg, a.Machine)}, nil
+			computers := s.a2aComputers(ctx, cfg, a.Machine)
+			list = map[string]any{"sessions": sessions, "computers": computers}
+			entries = append([]any{computers}, sessions...)
 		}
-		return sessions, nil
+		if !scope.Bound() {
+			raw, err := json.Marshal(list)
+			if err != nil || len(raw) <= a2aListBytes {
+				return list, err
+			}
+			scope = bind()
+		}
+		// A list over a2aListBytes, or a later page of one: the computers first, and pages that end between entries.
+		lines := make([]string, len(entries))
+		for i, entry := range entries {
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				return nil, err
+			}
+			lines[i] = string(raw)
+		}
+		data, now := strings.Join(lines, "\n"), s.clock.Now()
+		a.Max = cmp.Or(a.Max, a2aListBytes)
+		page, err := a.Slice(data, a2aListID, scope, now)
+		if end := strings.LastIndexByte(page.Text, '\n') + 1; err == nil && page.Next != "" && end >= 4 {
+			a.Max = end
+			page, err = a.Slice(data, a2aListID, scope, now)
+		}
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(page)
+		return string(raw), err
 	case "a2a_read":
 		var a struct {
 			Ref
@@ -371,17 +413,33 @@ func a2aTitle(sess proto.Session, ref Ref) string {
 }
 
 // a2aDiscoverAll lists the internal sessions caller self can message (kind internal) and, unless the list is for one
-// computer, the enabled external peers (kind external, session_id peer:<id>) with their capabilities.
+// computer, the enabled external peers (kind external, session_id peer:<id>) with their capabilities, in a2aRank order.
 func (s *Domain) a2aDiscoverAll(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string) ([]any, error) {
 	out := []any{}
 	for _, p := range s.a2aDiscover(ctx, cfg, self, machine) {
 		out = append(out, p)
 	}
-	if s.peers == nil || machine != "" {
-		return out, nil
+	var err error
+	if s.peers != nil && machine == "" {
+		var external []any
+		external, err = s.peers.PeerSessions(ctx)
+		out = append(out, external...)
 	}
-	external, err := s.peers.PeerSessions(ctx)
-	return append(out, external...), err
+	slices.SortStableFunc(out, func(x, y any) int { return cmp.Compare(a2aRank(x), a2aRank(y)) })
+	return out, err
+}
+
+// a2aRank orders the list: Agents at work (working, blocked) first, then those free to take a message (idle, done and
+// the external ones), then those not running.
+func a2aRank(entry any) int {
+	p, internal := entry.(a2aSession)
+	switch {
+	case !internal || p.Status == proto.StatusIdle || p.Status == proto.StatusDone:
+		return 1
+	case p.Status == proto.StatusWorking || p.Status == proto.StatusBlocked:
+		return 0
+	}
+	return 2
 }
 
 // a2aSession is an internal session as a2a_sessions lists it.
@@ -394,7 +452,8 @@ type a2aSession struct {
 	Launcher string `json:"launcher,omitempty"`
 }
 
-// a2aDiscover lists the sessions caller self can message: live ones and those active in the last day.
+// a2aDiscover lists the sessions caller self can message: live ones and those active in the last day, by computer and
+// id, so that a list reads the same, and its next_cursor holds, in whatever order a computer reports them.
 func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string) []a2aSession {
 	out := []a2aSession{}
 	for _, d := range s.machines.List(ctx) {
@@ -409,6 +468,9 @@ func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, s
 			}
 		}
 	}
+	slices.SortFunc(out, func(x, y a2aSession) int {
+		return cmp.Or(strings.Compare(x.Machine, y.Machine), strings.Compare(x.Session, y.Session))
+	})
 	return out
 }
 
