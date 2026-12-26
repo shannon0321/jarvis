@@ -86,6 +86,7 @@ func nativeFixtureViews(t *testing.T) map[string][]byte {
 func TestFitNativeMatchesOracle(t *testing.T) {
 	fitted, unchanged, accepted := 0, 0, 0
 	for name, raw := range nativeFixtureViews(t) {
+		var canonical string
 		for _, slot := range UISlots {
 			for version := 1; version <= UIVersion; version++ {
 				for _, lang := range []i18n.Lang{i18n.En, i18n.Lang("zh-Hans")} {
@@ -101,7 +102,10 @@ func TestFitNativeMatchesOracle(t *testing.T) {
 						continue
 					}
 					accepted++
-					if canonicalOf(t, raw) == string(got) {
+					if canonical == "" {
+						canonical = canonicalOf(t, raw)
+					}
+					if canonical == string(got) {
 						unchanged++
 					} else {
 						fitted++

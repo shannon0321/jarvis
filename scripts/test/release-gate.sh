@@ -32,10 +32,10 @@ step() {
 }
 go_p=$(python3 scripts/test/machine_limits.py go-p) || exit 2
 GO_TEST_JOBS=$(python3 scripts/test/machine_limits.py go-jobs) || exit 2
-export GO_TEST_JOBS
+export GO_TEST_JOBS GO_TEST_P="$go_p" GOMAXPROCS="${GOMAXPROCS:-$go_p}"
 gotest() {
   (cd server && python3 -I ../scripts/test/server_test_env.py -- \
-    python3 -I ../scripts/test/go_test_partitioned.py go test -count=1 -p "$go_p" -timeout 30m "$@")
+    python3 -I ../scripts/test/go_test_partitioned.py go test -count=1 -timeout 30m "$@")
 }
 
 step "static gates" sh scripts/test/tier0.sh ${base:+"$base"}

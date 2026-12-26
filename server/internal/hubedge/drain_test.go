@@ -7,19 +7,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-// streamed is a long answer read as it comes: started once its first chunk is in, then the whole body (or what came
-// before it was cut) and how its read ended.
+// streamed holds an answer after its first chunk until the test lets it finish or the slot stops.
 type streamed struct {
-	started chan struct{}
-	result  chan streamResult
+	resume func()
+	result chan streamResult
 }
 
 type streamResult struct {
@@ -27,27 +29,43 @@ type streamResult struct {
 	err  error
 }
 
-// stream asks for /stream: chunks lines spread over d, then the end line naming the slot that served it.
-func (te *testEdge) stream(d time.Duration, chunks int) streamed {
-	s := streamed{started: make(chan struct{}), result: make(chan streamResult, 1)}
+func (te *testEdge) stream(chunks int) streamed {
+	te.t.Helper()
+	resume := make(chan struct{})
+	s := streamed{resume: sync.OnceFunc(func() { close(resume) }), result: make(chan streamResult, 1)}
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-resume:
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	}))
+	te.t.Cleanup(gate.Close)
+	te.t.Cleanup(s.resume)
+	started := make(chan error, 1)
 	go func() {
-		long := &http.Client{Timeout: d + 30*time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-		resp, err := long.Get(fmt.Sprintf("%s/stream?ms=%d&chunks=%d", te.url, d.Milliseconds(), chunks))
+		long := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		resp, err := long.Get(fmt.Sprintf("%s/stream?chunks=%d&gate=%s", te.url, chunks, url.QueryEscape(gate.URL)))
 		if err != nil {
-			close(s.started)
-			s.result <- streamResult{err: err}
+			started <- err
 			return
 		}
 		defer resp.Body.Close()
 		br := bufio.NewReader(resp.Body)
 		first, err := br.ReadString('\n')
-		close(s.started)
-		rest, rerr := io.ReadAll(br)
-		if err == nil {
-			err = rerr
+		if err == nil && first != "chunk 0\n" {
+			err = fmt.Errorf("unexpected first chunk: %q", first)
 		}
+		started <- err
+		if err != nil {
+			return
+		}
+		rest, err := io.ReadAll(br)
 		s.result <- streamResult{body: first + string(rest), err: err}
 	}()
+	if err := <-started; err != nil {
+		te.t.Fatalf("start stream: %v", err)
+	}
 	return s
 }
 
@@ -83,8 +101,7 @@ func TestOverlappedSwitchFinishesTheLongRequest(t *testing.T) {
 	te := startEdge(t, "v1", nil)
 	slot := strings.Fields(te.waitFor("v1"))[1]
 	const chunks = 40
-	long := te.stream(4*time.Second, chunks)
-	<-long.started
+	long := te.stream(chunks)
 	done, err := Switch(te.control, te.binary("v2"), te.binary("v1"), time.Minute, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +117,7 @@ func TestOverlappedSwitchFinishesTheLongRequest(t *testing.T) {
 		t.Fatalf("the long answer ended before the new slot served new requests: %q %v", r.body, r.err)
 	default:
 	}
+	long.resume()
 	r := <-long.result
 	if want := wholeStream(chunks, "v1", slot); r.err != nil || r.body != want {
 		t.Fatalf("the long answer across the overlapped switch: %q, %v; want it whole from v1", r.body, r.err)
@@ -128,8 +146,7 @@ func TestStrictOrderForAMigrationBuild(t *testing.T) {
 			t.Setenv(envTestOrder, orderFile)
 			te := startEdge(t, "v1", func(o *Options) { o.Strict = c.strict })
 			slot := strings.Fields(te.waitFor("v1"))[1]
-			long := te.stream(6*time.Second, 60)
-			<-long.started
+			long := te.stream(60)
 			done, err := Switch(te.control, te.binary(c.to), te.binary("v1"), time.Minute, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -138,6 +155,7 @@ func TestStrictOrderForAMigrationBuild(t *testing.T) {
 				t.Fatalf("the switch to %s overlapped: %+v", c.to, done)
 			}
 			te.waitFor(c.to)
+			long.resume()
 			if r := <-long.result; r.err == nil && r.body == wholeStream(60, "v1", slot) {
 				t.Fatal("the long answer survived a strict switch: the old slot ran on beside the new one")
 			}
@@ -154,8 +172,7 @@ func TestSwitchWhileASlotDrains(t *testing.T) {
 	te := startEdge(t, "v1", nil)
 	first := strings.Fields(te.waitFor("v1"))[1]
 	const chunks = 40
-	long := te.stream(4*time.Second, chunks)
-	<-long.started
+	long := te.stream(chunks)
 	for _, to := range []string{"v2", "v1"} {
 		if done, err := Switch(te.control, te.binary(to), "", time.Minute, nil); err != nil || !done.Overlap {
 			t.Fatalf("switch to %s: %+v, %v", to, done, err)
@@ -164,6 +181,7 @@ func TestSwitchWhileASlotDrains(t *testing.T) {
 	if now := strings.Fields(te.waitFor("v1"))[1]; now == first {
 		t.Fatalf("v1 serves again under %s, the name the draining slot still has", first)
 	}
+	long.resume()
 	if r := <-long.result; r.err != nil || r.body != wholeStream(chunks, "v1", first) {
 		t.Fatalf("the long answer across two switches: %q, %v", r.body, r.err)
 	}

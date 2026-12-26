@@ -116,6 +116,9 @@ func machineZoneLines(path string) ([]zoneHit, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !localZone.Match(source) {
+		return nil, nil
+	}
 	var siblings [][]byte
 	if bytes.Contains(source, []byte(".Local()")) {
 		entries, err := os.ReadDir(filepath.Dir(path))
@@ -136,7 +139,7 @@ func machineZoneLines(path string) ([]zoneHit, error) {
 	}
 	var hits []zoneHit
 	sc := bufio.NewScanner(bytes.NewReader(maskBooleanLocalCalls(source, siblings...)))
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	sc.Buffer(nil, 1<<20)
 	for n := 1; sc.Scan(); n++ {
 		code, _, _ := strings.Cut(sc.Text(), "//") // comments may name it
 		if localZone.MatchString(code) {

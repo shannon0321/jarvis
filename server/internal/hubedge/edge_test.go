@@ -25,7 +25,7 @@ import (
 // The test binary doubles as the hub: run by the edge under one of these names (a symlink to it), it is a slot.
 //
 //	v1, v2         serve; GET / answers "<name> <slot> <remote> <local>"; /crash exits 1; /switch?to=&expect=&kind= asks
-//	               the edge to switch (the answer says how that went); /stream?ms=&chunks= streams its answer over ms
+//	               the edge to switch (the answer says how that went); /stream pauses after its first chunk at a test gate
 //	               and ends it with "end <name> <slot>". Their standby says Overlap (no migration).
 //	m2             v2 with a migration: its standby does not say Overlap
 //	bad-standby    exits before it says standby
@@ -120,6 +120,8 @@ func fakeSlot(name string) int {
 	srv := &http.Server{ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, localKey{}, c.LocalAddr().String())
 	}}
+	streamCtx, stopStreams := context.WithCancel(context.Background())
+	defer stopStreams()
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/op":
@@ -157,12 +159,25 @@ func fakeSlot(name string) int {
 			s.Confirmed()
 		case "/stream":
 			q := r.URL.Query()
-			ms, _ := strconv.Atoi(q.Get("ms"))
 			chunks, _ := strconv.Atoi(q.Get("chunks"))
-			for i := range chunks {
+			fmt.Fprint(w, "chunk 0\n")
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				return
+			}
+			ctx, cancel := context.WithCancel(streamCtx)
+			defer cancel()
+			defer context.AfterFunc(r.Context(), cancel)()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, q.Get("gate"), nil)
+			if err != nil {
+				return
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return
+			}
+			resp.Body.Close()
+			for i := 1; i < chunks; i++ {
 				fmt.Fprintf(w, "chunk %d\n", i)
-				http.NewResponseController(w).Flush()
-				time.Sleep(time.Duration(ms/chunks) * time.Millisecond)
 			}
 			fmt.Fprintf(w, "end %s %s", name, s.Name)
 			return
@@ -177,6 +192,8 @@ func fakeSlot(name string) int {
 		_ = ln.Close() // nothing new comes here now; what is in flight goes on
 		s.Drained()
 		within = DrainWait
+	} else {
+		stopStreams()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()

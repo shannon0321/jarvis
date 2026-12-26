@@ -30,7 +30,7 @@ type namedFleet struct {
 func newNamedFleet(t *testing.T) *namedFleet {
 	t.Helper()
 	database := todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: database, launched: make(chan struct{}, 1)}
+	store := &a2aLaunchTestStore{DB: database}
 	f := newFakeHub()
 	s := newServiceOn(t, f, store)
 	store.process = s.agents.ProcessMessage
@@ -115,6 +115,10 @@ func (n *namedFleet) start(from agents.Ref, args map[string]any, called string, 
 	if res.IsError || json.Unmarshal([]byte(resultText(res)), &created) != nil || created.Session == "" {
 		n.t.Fatalf("a2a_create: %s", resultText(res))
 	}
+	waitFor(n.t, "the started peer's name to be recorded", func() bool {
+		name, err := n.s.agentName(ctx, "box", created.Session)
+		return err == nil && (name.InitialTitle != "" || name.DerivedTitle != "")
+	})
 	return created.Session
 }
 

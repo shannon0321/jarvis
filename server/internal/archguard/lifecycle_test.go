@@ -124,16 +124,19 @@ func TestLifecycleStateTransactionsAreLocal(t *testing.T) {
 }
 
 func TestAdaptersDependOnContractsAndPlatform(t *testing.T) {
-	for _, adapter := range []string{
-		"agy", "agy/agyruntime",
-		"claude", "claude/peer", "claude/profile", "claude/terminal",
-		"codex", "codex/appserver/external", "codex/desktop", "codex/profile", "codex/terminal",
-	} {
-		root := "internal/node/harness/" + adapter
-		for _, dep := range goList(t, "{{.ImportPath}}", true, root) {
+	roots := []string{
+		"internal/node/harness/agy", "internal/node/harness/agy/agyruntime",
+		"internal/node/harness/claude", "internal/node/harness/claude/peer", "internal/node/harness/claude/profile", "internal/node/harness/claude/terminal",
+		"internal/node/harness/codex", "internal/node/harness/codex/appserver/external", "internal/node/harness/codex/desktop",
+		"internal/node/harness/codex/profile", "internal/node/harness/codex/terminal",
+	}
+	deps := packageDeps(t, roots...)
+	controllers := slices.Concat(hubPart, managerPart)
+	for _, root := range roots {
+		for _, dep := range deps[importPath(root)] {
 			rel, ok := strings.CutPrefix(dep, modulePath)
 			if ok && (rel == "internal/node" || under(rel, "internal/nodecmd") ||
-				slices.ContainsFunc(append(slices.Clone(hubPart), managerPart...), func(p string) bool { return under(rel, p) })) {
+				slices.ContainsFunc(controllers, func(p string) bool { return under(rel, p) })) {
 				t.Errorf("%s depends on controller package %s", root, rel)
 			}
 		}

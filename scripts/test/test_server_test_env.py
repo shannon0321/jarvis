@@ -248,8 +248,13 @@ sys.exit(subprocess.call(sys.argv[1:]))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
-            for effective, expected in ((None, "-trimpath"), ("", "-trimpath"), ("-mod=mod", "-mod=mod -trimpath"),
-                                        ("-trimpath=false", "-trimpath=false")):
+            for effective, overrides, expected, procs, jobs in (
+                (None, {}, "-trimpath", "2", "1"),
+                ("", {"GOMAXPROCS": "", "GO_TEST_P": "", "GO_TEST_JOBS": ""}, "-trimpath", "2", "1"),
+                ("-mod=mod -p=3", {}, "-mod=mod -p=3 -trimpath", "2", "1"),
+                ("-trimpath=false", {"GOMAXPROCS": "8", "GO_TEST_P": "16", "GO_TEST_JOBS": "0"},
+                 "-trimpath=false -p=16", "8", "0"),
+            ):
                 seen = {}
 
                 def run(command, **kwargs):
@@ -257,13 +262,15 @@ sys.exit(subprocess.call(sys.argv[1:]))
                         seen["query"] = command
                         values = dict(caches) if effective is None else dict(caches, GOFLAGS=effective)
                         return subprocess.CompletedProcess(command, 0, json.dumps(values))
-                    seen["GOFLAGS"] = kwargs["env"].get("GOFLAGS")
+                    seen.update(kwargs["env"])
                     return subprocess.CompletedProcess(command, 0)
 
-                with self.subTest(effective=effective), self.mock_commands(run):
-                    self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": "/usr/bin"}), 0)
+                with self.subTest(effective=effective, overrides=overrides), self.mock_commands(run):
+                    self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": "/usr/bin", **overrides}), 0)
                     self.assertIn("GOFLAGS", seen["query"])
                     self.assertEqual(seen["GOFLAGS"], expected)
+                    self.assertEqual(seen["GOMAXPROCS"], procs)
+                    self.assertEqual(seen["GO_TEST_JOBS"], jobs)
             result = subprocess.CompletedProcess(["go", "env"], 0, json.dumps(dict(caches, GOFLAGS=["-trimpath"])))
             with mock.patch.object(ISOLATION.subprocess, "run", return_value=result) as run:
                 with self.assertRaises(ValueError):

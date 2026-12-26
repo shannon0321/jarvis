@@ -65,6 +65,19 @@ func goList(t *testing.T, format string, deps bool, pkgs ...string) []string {
 	return strings.Fields(string(out))
 }
 
+// packageDeps lists each root's transitive dependencies in one go list call.
+// The non-standard entries also identify which dependencies are outside the standard library.
+func packageDeps(t *testing.T, roots ...string) map[string][]string {
+	t.Helper()
+	const format = `{{if not .Standard}}{{.ImportPath}}|{{join .Deps ","}}{{end}}`
+	deps := make(map[string][]string)
+	for _, line := range goList(t, format, true, roots...) {
+		path, imports, _ := strings.Cut(line, "|")
+		deps[path] = strings.FieldsFunc(imports, func(r rune) bool { return r == ',' })
+	}
+	return deps
+}
+
 // importPath is a listed package's import path: a path under the module, or a full one for the SDK's contracts
 // (github.com/…/sdk/go/wire, another module).
 func importPath(p string) string {
@@ -81,8 +94,12 @@ func under(rel, pkg string) bool { return rel == pkg || strings.HasPrefix(rel, p
 // share them without importing each other's code.
 func TestContractsArePure(t *testing.T) {
 	contracts := readList(t, "contracts.txt")
+	deps := packageDeps(t, contracts...)
 	for _, c := range contracts {
-		for _, dep := range goList(t, "{{if not .Standard}}{{.ImportPath}}{{end}}", true, c) {
+		for _, dep := range deps[importPath(c)] {
+			if _, nonStandard := deps[dep]; !nonStandard {
+				continue
+			}
 			rel, ok := strings.CutPrefix(dep, modulePath)
 			switch {
 			case !ok && slices.Contains(contracts, dep): // the SDK's contract (checked pure as a listed package itself)
@@ -137,14 +154,16 @@ func TestPartsStayApart(t *testing.T) {
 	}
 	allowed := readList(t, "boundary_allowed.txt")
 	used := map[string]bool{}
+	deps := packageDeps(t, slices.Concat(hubPart, managerPart, nodePart)...)
 	for _, r := range rules {
 		for _, root := range r.roots {
-			deps := goList(t, "{{.ImportPath}}", true, root)
+			closure := deps[importPath(root)]
 			if strings.HasSuffix(root, "/...") {
+				closure = goList(t, "{{.ImportPath}}", true, root)
 				// Cross-manager tests belong with process composition.
-				deps = append(deps, goList(t, "{{join .TestImports \" \"}} {{join .XTestImports \" \"}}", false, root)...)
+				closure = append(closure, goList(t, "{{join .TestImports \" \"}} {{join .XTestImports \" \"}}", false, root)...)
 			}
-			for _, dep := range deps {
+			for _, dep := range closure {
 				rel, ok := strings.CutPrefix(dep, modulePath)
 				if !ok || slices.ContainsFunc(r.roots, func(own string) bool { return under(rel, strings.TrimSuffix(own, "/...")) }) {
 					continue

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run server tests without inheriting a live Persona profile or runtime configuration."""
+"""Run server tests in an isolated environment with bounded Go concurrency.
+
+GOMAXPROCS defaults to 2, which also sets Go's default -p. GO_TEST_P overrides
+the package limit, and an explicit -p on the command takes precedence.
+GO_TEST_JOBS defaults to one process per split package.
+"""
 import argparse
 from contextlib import suppress
 import json
@@ -111,6 +116,8 @@ def trusted_test_temp_root():
 def run_tests(command, environment=None):
     parent = os.environ if environment is None else environment
     environment = clean_environment(parent)
+    environment["GOMAXPROCS"] = environment.get("GOMAXPROCS") or "2"
+    environment["GO_TEST_JOBS"] = environment.get("GO_TEST_JOBS") or "1"
     # Resolve only build/toolchain cache locations before replacing HOME. Never carry the service profile into Go.
     # Toolchain resolution may need the parent's network route; only test children
     # must not inherit it. Keep runtime/profile isolation in both environments.
@@ -133,7 +140,12 @@ def run_tests(command, environment=None):
     goflags = caches.get("GOFLAGS") or ""
     if not isinstance(goflags, str):
         raise ValueError("invalid Go build flags")
-    environment["GOFLAGS"] = with_trimpath(goflags)
+    goflags = with_trimpath(goflags)
+    if packages := environment.get("GO_TEST_P"):
+        if not packages.isascii() or not packages.isdecimal() or int(packages) < 1:
+            raise ValueError("GO_TEST_P must be a positive integer")
+        goflags += f" -p={packages}"
+    environment["GOFLAGS"] = goflags
     temp_dir = trusted_test_temp_root()
     child = interrupted = None
 

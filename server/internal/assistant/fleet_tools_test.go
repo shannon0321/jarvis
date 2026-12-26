@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,7 +111,7 @@ func TestA2ASendCannotBypassSupervisionIntoMain(t *testing.T) {
 // peers that may start their own; one task shares four active slots by default.
 func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 	database := todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: database, launched: make(chan struct{}, 1)}
+	store := &a2aLaunchTestStore{DB: database}
 	s, f := newQuietServiceOn(t, store)
 	store.process = s.agents.ProcessMessage
 	ctx := t.Context()
@@ -306,7 +307,7 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 type a2aLaunchTestStore struct {
 	*db.DB
 	process  func(context.Context, string) error
-	launched chan struct{}
+	launches sync.Map // message ID to launch completion channel
 }
 
 func (s *a2aLaunchTestStore) A2ACreate(ctx context.Context, row db.A2ARow) (*db.A2ARow, error) {
@@ -314,11 +315,39 @@ func (s *a2aLaunchTestStore) A2ACreate(ctx context.Context, row db.A2ARow) (*db.
 	if err != nil {
 		return nil, err
 	}
+	var body struct{ Start *agents.Start }
+	if err := json.Unmarshal(created.Body, &body); err != nil {
+		return nil, err
+	}
+	var done chan struct{}
+	if body.Start != nil && body.Start.Pending {
+		done = make(chan struct{})
+		s.launches.Store(created.ID, done)
+		defer s.launches.Delete(created.ID)
+	}
 	if err := s.process(ctx, created.ID); err != nil {
 		return nil, err
 	}
+	if done != nil {
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		select {
+		case <-done:
+		case <-wait.Done():
+			return nil, fmt.Errorf("launch did not settle: %w", wait.Err())
+		}
+	}
 	return s.A2AGet(ctx, created.ID)
+}
 
+func (s *a2aLaunchTestStore) A2AUpdate(ctx context.Context, row db.A2ARow, next *time.Time) (bool, error) {
+	updated, err := s.DB.A2AUpdate(ctx, row, next)
+	if updated && err == nil && next == nil {
+		if done, ok := s.launches.LoadAndDelete(row.ID); ok {
+			close(done.(chan struct{}))
+		}
+	}
+	return updated, err
 }
 
 func TestStandbyManagerDisablesA2A(t *testing.T) {
