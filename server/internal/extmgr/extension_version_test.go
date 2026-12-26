@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/extmgr/extcli"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -159,14 +160,14 @@ func TestExtensionHubVersionMessages(t *testing.T) {
 	t.Run("cli_keeps_terminal_language", func(t *testing.T) {
 		srv := httptest.NewServer(mux)
 		defer srv.Close()
-		client := extensionClient{cfg: &Config{Listen: strings.TrimPrefix(srv.URL, "http://"), Token: h.cfg.Token}, lang: i18n.ZhHans}
-		err := client.call(t.Context(), "POST", "/api/v1/extensions/-/preview", map[string]string{"source": "dir:" + pkg}, nil)
+		client := extcli.NewClient(strings.TrimPrefix(srv.URL, "http://"), h.cfg.Token, i18n.ZhHans)
+		err := client.Do(t.Context(), "POST", "/api/v1/extensions/-/preview", map[string]string{"source": "dir:" + pkg}, nil)
 		want := "这个扩展需要更新版本的 hub，请先更新 hub（需要 >=202612010000，现在是 202611041200）（HTTP 400）"
 		if err == nil || err.Error() != want {
 			t.Fatalf("CLI error = %v; want %q", err, want)
 		}
 		var upgrades upgradesView
-		if err := client.call(t.Context(), "GET", "/api/v1/extensions/-/upgrades", nil, &upgrades); err != nil {
+		if err := client.Do(t.Context(), "GET", "/api/v1/extensions/-/upgrades", nil, &upgrades); err != nil {
 			t.Fatal(err)
 		}
 		if len(upgrades.Upgrades) != 1 || upgrades.Upgrades[0].Detail != strings.TrimSuffix(want, "（HTTP 400）") {

@@ -1,4 +1,4 @@
-package extmgr
+package extcli
 
 import (
 	"archive/tar"
@@ -325,13 +325,13 @@ func (p *devProject) build(ctx context.Context, platform string, stderr io.Write
 		return &buildError{i18n.T(p.lang, "extmgr-cli.build_failed", i18n.Args{"platform": platform, "error": err}), err}
 	}
 	if p.kind == "ts" && platform == "darwin-arm64" && runtime.GOOS == "darwin" {
-		return signedForMac(ctx, out)
+		return signedForMac(ctx, out, codesign)
 	}
 	return nil
 }
 
-// codesign runs Apple's codesign; a variable so tests can stand in for it.
-var codesign = func(ctx context.Context, args ...string) error {
+// codesign runs Apple's codesign.
+func codesign(ctx context.Context, args ...string) error {
 	if _, err := exec.LookPath("codesign"); err != nil {
 		return errNoCodesign
 	}
@@ -350,7 +350,7 @@ var errBunUnsigned = errors.New("bun left the program unsigned")
 // signedForMac makes sure a program bun compiled for an Apple-silicon Mac is signed: macOS kills an unsigned arm64
 // program the moment it starts. bun signs what it compiles; some versions (1.3.12 from npm, 2026-11) leave it unsigned
 // in a form codesign cannot sign either, and the extension then dies with no word (#2555).
-func signedForMac(ctx context.Context, out string) error {
+func signedForMac(ctx context.Context, out string, codesign func(context.Context, ...string) error) error {
 	if err := codesign(ctx, "-v", out); err == nil || errors.Is(err, errNoCodesign) {
 		return nil
 	}

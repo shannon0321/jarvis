@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -661,15 +662,31 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
-func TestPrintUpgrades(t *testing.T) {
-	var b strings.Builder
-	printUpgrades(i18n.ZhHans, &b, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{
+func TestExtensionCommandPrintsUpgrades(t *testing.T) {
+	print := func(lang i18n.Lang, view upgradesView) string {
+		t.Helper()
+		t.Setenv("PERSONA_LANG", string(lang))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer fixture-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(view)
+		}))
+		defer srv.Close()
+		writeHubJSON(t, strings.TrimPrefix(srv.URL, "http://"), "fixture-token")
+		var out strings.Builder
+		if err := ExtensionCommand(t.Context(), []string{"upgrades"}, strings.NewReader(""), &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	out := print(i18n.ZhHans, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{
 		{ID: "example-a", From: "1.0.0", To: "1.1.0", State: upgradeWaitingIdle, Detail: "扩展正在用"},
 		{ID: "example-b", Market: "m1", From: "0.6.0", To: "0.7.0", State: upgradeNeedsConsent,
 			AddedPermissions: []extension.PermissionLine{{Title: "访问更多网络", Detail: "api.example.com"}}},
 		{ID: "example-c", From: "2.0.0", To: "2.1.0", State: upgradeSkipped},
 	}})
-	out := b.String()
 	for _, want := range []string{"扩展自动升级：开", "可升级：", "example-a", "等空闲：扩展正在用", "等你确认：",
 		"要多一项权限：访问更多网络（api.example.com）", "market:m1/example-b", "已跳过：", "回滚过"} {
 		if !strings.Contains(out, want) {
@@ -677,28 +694,22 @@ func TestPrintUpgrades(t *testing.T) {
 		}
 	}
 	// A rename: the command names the ID its market lists it under, and the line says the ID changes (#2511).
-	b.Reset()
-	printUpgrades(i18n.ZhHans, &b, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{{ID: "old-name", Market: "m1", From: "1.0.0", To: "1.1.0",
+	out = print(i18n.ZhHans, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{{ID: "old-name", Market: "m1", From: "1.0.0", To: "1.1.0",
 		State: upgradeNeedsConsent, RenameFrom: "old-name", RenameTo: "new-name"}}})
-	out = b.String()
 	if !strings.Contains(out, "market:m1/new-name") || strings.Contains(out, "market:m1/old-name") ||
 		!strings.Contains(out, i18n.T(i18n.ZhHans, "extension-identity.confirmation", i18n.Args{"from": "old-name", "to": "new-name"})) {
 		t.Fatalf("rename hint:\n%s", out)
 	}
-	b.Reset()
-	printUpgrades(i18n.ZhHans, &b, upgradesView{})
-	if !strings.Contains(b.String(), "都是最新的") {
-		t.Fatal(b.String())
+	if got := print(i18n.ZhHans, upgradesView{}); !strings.Contains(got, "都是最新的") {
+		t.Fatal(got)
 	}
 	// The same list in English, the terminal's language on most hubs (#5520): no Chinese left in it.
-	b.Reset()
-	printUpgrades(i18n.En, &b, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{
+	out = print(i18n.En, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{
 		{ID: "example-a", From: "1.0.0", To: "1.1.0", State: upgradeWaitingIdle, Detail: "in use"},
 		{ID: "example-b", Market: "m1", From: "0.6.0", To: "0.7.0", State: upgradeNeedsConsent,
 			AddedPermissions: []extension.PermissionLine{{Title: "Access more network hosts", Detail: "api.example.com"}}},
 		{ID: "example-c", From: "2.0.0", To: "2.1.0", State: upgradeSkipped},
 	}})
-	out = b.String()
 	for _, want := range []string{"Extension auto-upgrade: on", "Upgradable:", "waiting until idle: in use",
 		"Waiting for your confirmation:", "Access more network hosts", "(Settings › Extensions in the app, or personad extension install market:m1/example-b)",
 		"Skipped:", "rolled back"} {
@@ -709,9 +720,7 @@ func TestPrintUpgrades(t *testing.T) {
 	if han := regexp.MustCompile(`\p{Han}`); han.MatchString(out) {
 		t.Fatalf("Chinese in the English list:\n%s", out)
 	}
-	b.Reset()
-	printUpgrades(i18n.En, &b, upgradesView{})
-	if got := b.String(); got != "Extension auto-upgrade: off\nExtensions installed from marketplaces are all up to date\n" {
+	if got := print(i18n.En, upgradesView{}); got != "Extension auto-upgrade: off\nExtensions installed from marketplaces are all up to date\n" {
 		t.Fatalf("%q", got)
 	}
 }

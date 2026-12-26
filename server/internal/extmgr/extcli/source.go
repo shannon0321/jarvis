@@ -1,4 +1,4 @@
-package extmgr
+package extcli
 
 import (
 	"context"

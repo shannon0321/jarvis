@@ -43,11 +43,6 @@ var hardcodedDirs = []string{
 	"internal/voice",
 }
 
-// hardcodedSkip are files in those packages that only write for a terminal or must keep the original, with why.
-var hardcodedSkip = map[string]string{
-	"internal/extmgr/extension_build.go": "personad extension build's terminal output",
-}
-
 // hardcodedSkipDir: conformance kits are test harnesses that happen to live outside _test.go files.
 func hardcodedSkipDir(rel string) bool {
 	return filepath.Base(rel) == "conformance" || filepath.Base(rel) == "testdata"
@@ -185,16 +180,13 @@ func TestUpdateHardcodedBaseline(t *testing.T) {
 const terminalBaseline = "hardcoded-terminal-baseline.json"
 
 // terminalSources are the command lines' code, relative to server/: a directory (with its subpackages) or one file.
-// Files hardcodedDirs already count are not listed again.
 var terminalSources = []string{
 	"cmd",
 	"internal/hubcli",
 	"internal/managercli",
 	"internal/link",
 	"internal/extmgr/extension_cli.go",
-	"internal/extmgr/extension_model_cli.go",
-	"internal/extmgr/extension_devcli.go",
-	"internal/extmgr/extension_build.go",
+	"internal/extmgr/extcli",
 	"internal/hub/admin_cli.go",
 	"internal/hub/peer_cli.go",
 	"internal/hub/doctor.go",
@@ -254,13 +246,8 @@ func hardcodedCounts(t *testing.T, sources []string, skip func(rel string) bool)
 
 func TestHardcodedChineseBaseline(t *testing.T) {
 	counts, hits := hardcodedCounts(t, hardcodedDirs, func(rel string) bool {
-		return strings.HasSuffix(rel, "cli.go") || hardcodedSkip[rel] != ""
+		return strings.HasSuffix(rel, "cli.go")
 	})
-	for rel := range hardcodedSkip {
-		if _, err := os.Stat(filepath.Join("..", "..", rel)); err != nil {
-			t.Errorf("hardcodedSkip lists %s, which is gone: drop it", rel)
-		}
-	}
 	checkHardcodedBaseline(t, hardcodedBaseline, counts, hits, "TestHardcodedChineseBaseline",
 		"move it into locales/ with i18n.T / i18n.Err (or mark text that must stay with // i18n-ignore: <why>)")
 }

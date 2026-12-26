@@ -1,4 +1,4 @@
-package extmgr
+package extcli
 
 import (
 	"context"
@@ -43,9 +43,9 @@ func TestExtensionCLIDialsTheListenAddress(t *testing.T) {
 	srv.Listener = ln
 	srv.Start()
 	defer srv.Close()
-	c := &extensionClient{cfg: &Config{Listen: ln.Addr().String(), Token: "t"}}
+	c := NewClient(ln.Addr().String(), "t", "")
 	var out map[string]any
-	if err := c.do(context.Background(), http.MethodGet, "/api/v1/extensions", nil, &out); err != nil {
+	if err := c.Do(context.Background(), http.MethodGet, "/api/v1/extensions", nil, &out); err != nil {
 		t.Fatalf("extension command: %v", err)
 	}
 	var logs strings.Builder
