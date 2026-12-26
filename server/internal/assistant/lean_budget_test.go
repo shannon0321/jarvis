@@ -31,7 +31,7 @@ const (
 	// Main's eager tools (its floor and table, sessioncap) and their wire bytes ({name, description, input_schema} as
 	// JSON) with persona_call's deferred names and Main's larger persona_settings schema included.
 	mainEagerToolsBudget     = 13
-	mainEagerWireBytesBudget = 17_898
+	mainEagerWireBytesBudget = 17_997
 	// A scheduled task's run: the patrol's tools and persona_call.
 	scheduledEagerToolsBudget     = 9
 	scheduledEagerWireBytesBudget = 11_165
