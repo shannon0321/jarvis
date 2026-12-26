@@ -96,6 +96,7 @@ func TestReceivedMatchesTheEventTheConsumersSee(t *testing.T) {
 			t.Fatal(match, err)
 		}
 		engine := eval.New(eval.Dependencies{Store: rulesSource{[]eval.Stored{{Rule: rule}}}})
+		engine.Refresh()
 		d := New(Dependencies{Rules: fixedRules{engine}, Clock: &testClock{}})
 		if plan := d.Received(arrived()); !plan.Archive || plan.GateRuleID != "r" {
 			t.Errorf("%s missed the event: %+v", match, plan)

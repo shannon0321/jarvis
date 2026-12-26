@@ -176,9 +176,11 @@ func New(d Dependencies) *Engine {
 	if d.Home != "" {
 		dir = filepath.Join(d.Home, "hooks")
 	}
-	return &Engine{evaluator: eval.New(eval.Dependencies{ConfigDir: dir, Clock: d.Clock, Commands: d.Commands,
+	e := &Engine{evaluator: eval.New(eval.Dependencies{ConfigDir: dir, Clock: d.Clock, Commands: d.Commands,
 		HTTP: d.HTTP, Extensions: d.Extensions, Logf: d.Logf, Rules: d.Rules, Emit: d.Emit, Store: d.Store,
 		Tripped: d.Tripped})}
+	e.evaluator.Refresh() // the Inbox's gate reads what is compiled, under the Inbox's lock
+	return e
 }
 
 // Preview is what in would meet with stored in place of the store's rules: matched only, nothing run.

@@ -259,16 +259,20 @@ func (e *Engine) checked(rules []hookwire.RuleConfig) []hookwire.RuleConfig {
 // InboxGate is what the InboxReceived rules decide of in: each rule that matches it, in order, sets what its
 // transform_payload names, and one that archives ends the chain. The decision transforms by what they set together
 // (hookwire.InboxFiling), with the deciding rule's title or note as its reason, and names that rule; a pass and "" when
-// none decides anything. Only the compiled rules of the hooks files and of the store are read: no handler runs and no
-// extension is asked, so a host may call it under its locks, after a Refresh outside them.
+// none decides anything. It reads only what a Refresh compiled of the hooks files and the store, and decides nothing before
+// the first one: it reads no file or store, takes no lock, runs no handler and asks no extension, so a host calls it
+// under its locks and Refreshes outside them.
 func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
 	none := hookwire.Decision{Action: hookwire.Pass}
 	if e == nil {
 		return none, ""
 	}
-	s := e.snapshot()
+	s := e.current.Load() // never snapshot(), which compiles when nothing is
+	if s == nil {
+		return none, ""
+	}
 	list := slices.DeleteFunc(slices.Concat(s.files.rules, s.store.rules), func(r *rule) bool {
-		return r.cfg.Event != hookwire.InboxReceived || r.observes() || r.tripped != ""
+		return r.cfg.Event != hookwire.InboxReceived || r.cfg.Handler.Type != hookwire.Declarative || r.observes() || r.tripped != ""
 	})
 	if len(list) == 0 {
 		return none, ""

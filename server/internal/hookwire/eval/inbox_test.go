@@ -73,7 +73,7 @@ func TestInboxRulesAreStrictlyRead(t *testing.T) {
 		}
 		dir := t.TempDir()
 		write(t, dir, `{"version":1,"hooks":[`+raw+`]}`)
-		e := New(Dependencies{ConfigDir: dir, Logf: t.Logf})
+		e := compiled(Dependencies{ConfigDir: dir, Logf: t.Logf})
 		if got := e.Snapshot(); len(got) != 0 && name != "a bad regex" { // the compiler refuses that one
 			t.Errorf("%s: the files' path took %s", name, raw)
 		}
@@ -108,7 +108,7 @@ func TestABadInboxRuleDisablesItselfAlone(t *testing.T) {
 		inboxRule("misspelled", `{"sources":["github"],"titel_regex":"x"}`, filing(`{"archive":true}`))+`,`+
 		inboxRule("good", `{"sources":["lark"]}`, filing(`{"archive":true}`))+`]}`)
 	var logged []string
-	e := New(Dependencies{ConfigDir: dir, Logf: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }})
+	e := compiled(Dependencies{ConfigDir: dir, Logf: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }})
 	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" {
 		t.Fatalf("the misspelled rule ran: %s", rule)
 	}
@@ -135,6 +135,10 @@ func TestInboxGateReadsNoFileAndNoStore(t *testing.T) {
 			t.Error("an extension was asked")
 			return nil
 		}})
+	// Before a Refresh nothing is compiled: the gate reads nothing and decides nothing.
+	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" || store.reads != 0 {
+		t.Fatalf("before a Refresh: %q after %d reads", rule, store.reads)
+	}
 	e.Refresh()
 	reads := store.reads
 	if err := os.Remove(filepath.Join(dir, "rules.json")); err != nil {
@@ -179,7 +183,7 @@ func TestInboxGateRunsInPriorityOrderUntilOneArchives(t *testing.T) {
 		{"nothing matches", []Stored{rule("a", 1, `,"enabled":false`, `{"archive":true}`)}, "", "", ""},
 	}
 	for _, tc := range cases {
-		e := New(Dependencies{Store: &memory{revision: 1, rules: tc.rules}, Logf: t.Logf})
+		e := compiled(Dependencies{Store: &memory{revision: 1, rules: tc.rules}, Logf: t.Logf})
 		decision, by := e.InboxGate(received(`{"source":"github","title":"x"}`))
 		want := hookwire.TransformPayload
 		if tc.want == "" {
@@ -212,13 +216,13 @@ func TestInboxMatchKeys(t *testing.T) {
 		{`{"sources":["lark"],"senders":["Bob"]}`, false},
 		{`{"any":[{"senders":["Bob"]},{"kinds":["group"]}]}`, true},
 	} {
-		e := New(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", tc.match, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
+		e := compiled(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", tc.match, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
 		if _, rule := e.InboxGate(received(item)); (rule != "") != tc.want {
 			t.Errorf("%s matched %v", tc.match, rule != "")
 		}
 	}
 	// A push's source is namespaced: it cannot pass for the connector, whatever it calls itself.
-	e := New(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", fromGitHub, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
+	e := compiled(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", fromGitHub, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
 	if _, rule := e.InboxGate(received(`{"source":"http:github","title":"x"}`)); rule != "" {
 		t.Errorf("a push matched the connector's source: %s", rule)
 	}
@@ -232,7 +236,7 @@ func TestTheDependabotTemplateTakesDependabotAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: rule}}}, Logf: t.Logf})
+	e := compiled(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: rule}}}, Logf: t.Logf})
 	for _, tc := range []struct {
 		source, sender string
 		want           bool
@@ -289,6 +293,13 @@ func TestExtensionRulesAreCheckedToo(t *testing.T) {
 			t.Errorf("no diagnostic of %s: %q", id, logged)
 		}
 	}
+}
+
+// compiled is an engine with its rules compiled, as a host's are before it asks the gate.
+func compiled(d Dependencies) *Engine {
+	e := New(d)
+	e.Refresh()
+	return e
 }
 
 func received(payload string) hookwire.Invocation {

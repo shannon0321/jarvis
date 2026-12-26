@@ -82,3 +82,36 @@ func TestARuleWithAnInboxKeyIsNotSentToAComputer(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+// countedRules is a rule store that counts its reads.
+type countedRules struct {
+	rules []eval.Stored
+	reads int
+}
+
+func (s *countedRules) Revision() uint64 { return 1 }
+
+func (s *countedRules) Rules() ([]eval.Stored, error) {
+	s.reads++
+	return s.rules, nil
+}
+
+// The Inbox's gate is asked under the Inbox's lock and only reads what is compiled, so an engine compiles its rules as
+// it is built: the first item is gated, and the gate itself reads nothing.
+func TestTheInboxGateIsCompiledWithTheEngine(t *testing.T) {
+	t.Parallel()
+	rule, err := eval.CheckRule(json.RawMessage(`{"id":"file","event":"InboxReceived","match":{"sources":["github"]},` +
+		`"handler":{"type":"declarative","action":"transform_payload","transform_payload":{"archive":true}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &countedRules{rules: []eval.Stored{{Rule: rule, Revision: 1}}}
+	e := New(Dependencies{Store: store, Logf: t.Logf})
+	if store.reads != 1 {
+		t.Fatalf("%d reads as it was built", store.reads)
+	}
+	_, by := e.InboxGate(hookwire.Invocation{Event: hookwire.InboxReceived, Payload: json.RawMessage(`{"source":"github"}`)})
+	if by != "file" || store.reads != 1 {
+		t.Fatalf("decided by %q, %d reads", by, store.reads)
+	}
+}
