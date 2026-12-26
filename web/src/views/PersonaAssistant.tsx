@@ -237,7 +237,7 @@ function Starter({ cleared }: { cleared?: boolean }) {
       {/* the conversation page's own header, as it will read once the conversation is there */}
       <Header title={mainTitle} machineName="" main />
       <div className={docked ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
-        <div className={docked ? "contents" : "w-full max-w-[640px]"} style={docked ? undefined : { animation: `fade-up 450ms ${EASE} both` }}>
+        <div className={docked ? "contents" : "motion-arrive w-full max-w-[640px]"}>
           {sending ? (
             // the conversation page's middle (ChatView): the message where its bubble will be, "Preparing" where the answer comes
             <div className="relative min-h-0 flex-1 overflow-y-auto" data-start-pending>
@@ -288,7 +288,6 @@ function Starter({ cleared }: { cleared?: boolean }) {
                 onClick={x.onClick}
                 title={x.hint}
                 className="flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-[12.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
-                style={{ animation: `fade-up 380ms ${EASE} ${120 + i * 60}ms both` }}
               >
                 <Icon name={hubSuggestions?.[i]?.local ? "info" : "chevronRight"} size={12} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 flex-1 truncate">{x.title}</span>

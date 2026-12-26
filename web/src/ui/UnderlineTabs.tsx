@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { cx } from "./atoms";
 import { arrowKeys } from "./radio-keys";
-import { SegmentedTrack } from "./Segmented";
+import { SegmentedTrack, useThumb } from "./Segmented";
 
 export interface UnderlineTabItem<K extends string = string> {
   key: K;
@@ -59,8 +59,11 @@ export function UnderlineTabs<K extends string = string>({
       : "gap-1.5 py-2 text-label leading-none";
 
   const { onKeyDown, radio } = radios(items, value, onChange);
+  const ref = useRef<HTMLDivElement>(null);
+  const { box, ready } = useThumb(ref);
   return (
     <div
+      ref={ref}
       role="radiogroup"
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
@@ -83,7 +86,7 @@ export function UnderlineTabs<K extends string = string>({
             key={item.key}
             {...radio(i)}
             className={cx(
-              "touch-hit relative inline-flex shrink-0 items-center whitespace-nowrap transition-colors duration-150 outline-none focus-visible:text-ink max-sm:min-h-11 max-sm:flex-wrap max-sm:content-end",
+              "touch-hit relative inline-flex shrink-0 items-center whitespace-nowrap transition-colors outline-none focus-visible:text-ink max-sm:min-h-11 max-sm:flex-wrap max-sm:content-end",
               tabSize,
               selected
                 ? "font-medium text-ink"
@@ -99,10 +102,18 @@ export function UnderlineTabs<K extends string = string>({
                 {item.count}
               </span>
             )}
-            {selected && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-accent" />}
           </button>
         );
       })}
+      {/* one line under whichever tab is chosen: it is 100 px wide and scaled to the tab, so it moves by transform alone */}
+      {box && (
+        <span
+          aria-hidden
+          data-testid="underline-bar"
+          className="pointer-events-none absolute top-0 left-0 h-[1.5px] w-[100px] origin-left rounded-full bg-accent transition-transform duration-(--dur-state) ease-out-strong motion-reduce:transition-none"
+          style={{ transform: `translate(${box.x}px, ${box.y + box.h - 1.5}px) scaleX(${box.w / 100})`, transition: ready ? undefined : "none" }}
+        />
+      )}
     </div>
   );
 }

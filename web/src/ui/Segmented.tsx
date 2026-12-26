@@ -11,12 +11,9 @@ export function selectedBox(track: HTMLElement): ThumbBox | null {
   return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
 }
 
-/** The track every segmented control draws (#3559, after Moshi): a ~7% ink bed with one thumb that slides under the
- *  chosen segment (a transform, 200 ms on the design system's ease; none under reduced motion). The segments are the
- *  children, each a button marked `data-selected` and `relative z-[1]`; roles and keyboard stay the callers'. The thumb
- *  starts where it belongs, it does not slide in on the first paint. */
-export function SegmentedTrack({ role, label, className, thumbClassName, children, ...rest }: { role: "radiogroup" | "tablist" | "group"; label: string; className?: string; thumbClassName: string; children: React.ReactNode } & Omit<React.HTMLAttributes<HTMLDivElement>, "role" | "className">) {
-  const ref = useRef<HTMLDivElement>(null);
+/** The chosen segment's box inside `ref`'s element (`selectedBox`), kept current, and `ready` one frame after it was first
+ *  found: what follows the box moves only from then on, so nothing slides in on the first paint. */
+export function useThumb(ref: React.RefObject<HTMLElement | null>) {
   const [box, setBox] = useState<ThumbBox | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -61,13 +58,23 @@ export function SegmentedTrack({ role, label, className, thumbClassName, childre
     const id = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(id);
   }, [box, ready]);
+  return { box, ready };
+}
+
+/** The track every segmented control draws (#3559, after Moshi): a ~7% ink bed with one thumb that slides under the
+ *  chosen segment (a transform, 200 ms on the design system's ease; none under reduced motion). The segments are the
+ *  children, each a button marked `data-selected` and `relative z-[1]`; roles and keyboard stay the callers'. The thumb
+ *  starts where it belongs, it does not slide in on the first paint. */
+export function SegmentedTrack({ role, label, className, thumbClassName, children, ...rest }: { role: "radiogroup" | "tablist" | "group"; label: string; className?: string; thumbClassName: string; children: React.ReactNode } & Omit<React.HTMLAttributes<HTMLDivElement>, "role" | "className">) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { box, ready } = useThumb(ref);
 
   // concentric with the callers' tracks: rounded-control (8 px) less p-0.5 (2 px)
   const thumbRadius = /\brounded(?:-|$)/.test(thumbClassName) ? undefined : "rounded-chip";
 
   return (
     <div ref={ref} role={role} aria-label={label} className={cx("relative bg-seg-track ring-1 ring-inset ring-line/60", className)} {...rest}>
-      {box && <span aria-hidden data-testid="seg-thumb" data-ready={ready} className={cx("seg-thumb will-change-[transform,width]", thumbRadius, thumbClassName)} style={{ width: box.w, height: box.h, transform: `translate(${box.x}px, ${box.y}px)` }} />}
+      {box && <span aria-hidden data-testid="seg-thumb" data-ready={ready} className={cx("seg-thumb will-change-transform", thumbRadius, thumbClassName)} style={{ width: box.w, height: box.h, transform: `translate(${box.x}px, ${box.y}px)` }} />}
       {children}
     </div>
   );

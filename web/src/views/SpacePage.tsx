@@ -14,7 +14,7 @@ import { retryAgentList, useFullAgentSessions } from "../lib/sessions";
 import { rowAlone } from "../lib/mission";
 import type { Session } from "../lib/types";
 import { shortPath } from "../lib/format";
-import { Button, cx, EASE, IconButton, Loading } from "../ui/atoms";
+import { Button, cx, IconButton, Loading } from "../ui/atoms";
 import { PageHead } from "../ui/PageHead";
 import { Icon } from "../ui/icons";
 import { MarkSeenDialog, SpaceMenu } from "./AgentMenus";
@@ -135,7 +135,7 @@ export function SpacePage({ mid, space }: { mid: string; space: string }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-[880px] flex-col gap-7 px-4 py-6 sm:px-8">
           {/* the space: where it is, how many agents, what they are doing */}
-          <section className="flex items-start gap-3 rounded-card bg-surface px-4 py-3.5 shadow-card" style={{ animation: `fade-up 420ms ${EASE} both` }}>
+          <section className="motion-arrive flex items-start gap-3 rounded-card bg-surface px-4 py-3.5 shadow-card">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-control bg-accent-tint text-accent-ink">
               <Icon name="layers" size={16} />
             </span>
@@ -166,7 +166,7 @@ export function SpacePage({ mid, space }: { mid: string; space: string }) {
             {agents.length === 0 ? (
               <p className="rounded-card bg-surface px-4 py-3 text-[12.5px] text-ink-3 shadow-card">{online ? t("space-page.no_agents") : t("space-page.machine_offline")}</p>
             ) : (
-              <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} 50ms both` }}>
+              <div className="motion-arrive divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                 {agents.map((s) => <AgentRow key={s.session_id} s={s} />)}
               </div>
             )}

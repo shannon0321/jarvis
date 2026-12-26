@@ -21,7 +21,7 @@ import { navIcon, pageRoute } from "./extensions/ExtensionNavigation";
 /** A row of the column, or the button of one: lit under the pointer, a plate while what it leads to has the middle. */
 export const rowClass = (active: boolean, { lit, tone = "text-ink-2", size = "text-meta max-sm:text-reading" }: { lit?: boolean; tone?: string; size?: string } = {}) =>
   cx("sidebar-row flex w-full items-center gap-2 rounded-control px-2.5 text-left focus-ring-inset transition-[background-color,box-shadow,color] duration-(--dur-touch)", size,
-    active ? "sidebar-row-float text-ink" : lit ? "bg-side-hover text-ink" : cx(tone, "hover:bg-side-hover hover:text-ink focus-visible:bg-side-hover"));
+    active ? "sidebar-row-float text-ink" : lit ? "bg-side-hover text-ink" : cx(tone, "hover:bg-side-hover hover:text-ink focus-visible:bg-side-hover active:bg-hover-2"));
 /** Where a row's mark or icon stands: the centres are one line from the head to the last row, and the dock's (dock.css). */
 export const MARK = "flex w-4 shrink-0 items-center justify-center";
 

@@ -6,7 +6,7 @@ import { managerOf, useRoster, type Manager } from "../../lib/managers";
 import { navigate } from "../../lib/router";
 import { dayLabel, hm, untilLabel, upcoming, type Task } from "../../lib/routines";
 import { useStore } from "../../lib/store";
-import { EASE, IconButton, useNow } from "../../ui/atoms";
+import { IconButton, useNow } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
 import { Icon, type IconName } from "../../ui/icons";
 import { Group, Pill } from "../settings/SettingsParts";
@@ -62,7 +62,7 @@ export function Profile() {
         {assistant?.main && <IconButton icon="chat" label={t("assistant-profile.main_chat")} onClick={() => navigate({ name: "persona" })} />}
       </PageHead>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[760px] px-5 py-8 sm:px-8" style={{ animation: `fade-up 320ms ${EASE} both` }}>
+        <div className="motion-arrive mx-auto max-w-[760px] px-5 py-8 sm:px-8">
           <div className="mb-8 flex flex-col items-center gap-2 text-center">
             {persona.info || persona.mochi ? <PersonaAvatar size={PORTRAIT} /> : <Portrait pose={pose} />}
             <EditableAssistantName name={displayName} manager={defaultManager} />

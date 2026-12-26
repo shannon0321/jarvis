@@ -44,6 +44,13 @@ const SEGMENT_ITEMS: readonly FloatingSegmentItem<"detailed" | "compact">[] = [
   { key: "compact", label: "紧凑", dataAttrs: { "data-mode": "compact" } },
 ];
 
+function lay(el: HTMLElement, box: { x: number; w: number }) {
+  Object.defineProperty(el, "offsetLeft", { configurable: true, get: () => box.x });
+  Object.defineProperty(el, "offsetTop", { configurable: true, value: 2 });
+  Object.defineProperty(el, "offsetWidth", { configurable: true, get: () => box.w });
+  Object.defineProperty(el, "offsetHeight", { configurable: true, value: 28 });
+}
+
 function ControlledUnderline({ onChange }: { onChange?: (k: "all" | "working" | "needs") => void }) {
   const [value, setValue] = useState<"all" | "working" | "needs">("all");
   return (
@@ -75,7 +82,7 @@ function ControlledSegment({ onChange }: { onChange?: (k: "detailed" | "compact"
 }
 
 describe("UnderlineTabs", () => {
-  it("is one radio group with one tab stop, underlines the choice, and selects on click", () => {
+  it("is one radio group with one tab stop, marks the choice, and selects on click", () => {
     const onChange = vi.fn();
     act(() => {
       root.render(<UnderlineTabs items={ITEMS} value="all" onChange={onChange} ariaLabel="Quick filters" />);
@@ -84,8 +91,8 @@ describe("UnderlineTabs", () => {
     const container = host.querySelector<HTMLElement>('[role="radiogroup"]');
     expect(container).not.toBeNull();
     expect(container?.getAttribute("aria-label")).toBe("Quick filters");
-    const underlined = () => [...host.querySelectorAll(".bg-accent")].map((line) => line.closest("button")?.dataset.usageFilter);
-    expect(underlined()).toEqual(["all"]);
+    const chosen = () => [...host.querySelectorAll<HTMLElement>('[data-selected="true"]')].map((el) => el.dataset.usageFilter);
+    expect(chosen()).toEqual(["all"]);
 
     const allBtn = host.querySelector<HTMLButtonElement>('[data-usage-filter="all"]')!;
     const workingBtn = host.querySelector<HTMLButtonElement>('[data-usage-filter="working"]')!;
@@ -109,6 +116,23 @@ describe("UnderlineTabs", () => {
     expect(onChange).not.toHaveBeenCalled(); // already the choice
     act(() => workingBtn.click());
     expect(onChange).toHaveBeenCalledWith("working");
+  });
+
+  it("draws one underline under the choice and moves it by a transform, without sliding in at first", async () => {
+    await act(async () => root.render(<ControlledUnderline />));
+    const bar = () => host.querySelector<HTMLElement>('[data-testid="underline-bar"]')!;
+    expect(bar()).toBeNull(); // nothing is laid out yet (jsdom has no layout)
+    const tab = (key: string) => host.querySelector<HTMLElement>(`[data-usage-filter="${key}"]`)!;
+    lay(tab("all"), { x: 0, w: 40 });
+    lay(tab("working"), { x: 54, w: 90 });
+    await act(async () => root.render(<ControlledUnderline />));
+    expect(bar().style.transform).toBe("translate(0px, 28.5px) scaleX(0.4)");
+    expect(bar().style.transition).toBe("none");
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    expect(bar().style.transition).toBe("");
+    await act(async () => tab("working").click());
+    expect(bar().style.transform).toBe("translate(54px, 28.5px) scaleX(0.9)");
+    expect(host.querySelectorAll('[data-testid="underline-bar"]')).toHaveLength(1);
   });
 
   it("supports keyboard roving focus with ArrowRight and ArrowLeft", () => {

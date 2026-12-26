@@ -42,11 +42,11 @@ export function Section({ icon, title, reach, gone, n, label, asks = 0, folded, 
   return <section aria-label={title} data-group-open={!folded} {...data} className={cx("first-of-type:mt-0", computer ? "mt-3.5" : "mt-1.5")}>
     <h2 className="contents">
       <button type="button" data-group-heading aria-expanded={!folded} onClick={onToggle} title={[title, reach === "away" && (gone ?? t("sidebar.offline")), label].filter(Boolean).join("\n")}
-        className={cx("group/heading sidebar-row flex w-full items-center gap-2 rounded-control px-2.5 text-left text-meta select-none max-sm:text-reading focus-ring-inset transition-[background-color,color] duration-(--dur-touch) hover:bg-side-hover hover:text-ink",
+        className={cx("group/heading sidebar-row flex w-full items-center gap-2 rounded-control px-2.5 text-left text-meta select-none max-sm:text-reading focus-ring-inset transition-[background-color,color] duration-(--dur-touch) hover:bg-side-hover hover:text-ink active:bg-hover-2",
           computer ? "font-semibold text-ink" : "font-medium text-ink-2")}>
         <span className={cx(MARK, "relative")}>
           <Icon name={icon} size={computer ? 18 : 16} open={icon === "folder" ? !folded : undefined} className={cx("shrink-0", computer && reach !== "away" ? "text-ink-2" : "text-ink-3")} />
-          {reach && <span data-reach={reach} className={cx("absolute -right-[3px] -bottom-[2px] size-[7px] rounded-full ring-2 ring-canvas transition-colors duration-(--dur-state) group-hover/heading:ring-side-hover", reach === "here" ? "bg-green" : "border-[1.5px] border-ink-3 bg-canvas group-hover/heading:bg-side-hover")} />}
+          {reach && <span data-reach={reach} className={cx("absolute -right-[3px] -bottom-[2px] size-[7px] rounded-full ring-2 ring-canvas transition-colors duration-(--dur-state) group-hover/heading:ring-side-hover group-active/heading:ring-hover-2", reach === "here" ? "bg-green" : "border-[1.5px] border-ink-3 bg-canvas group-hover/heading:bg-side-hover group-active/heading:bg-hover-2")} />}
         </span>
         <span className="min-w-0 truncate">{title}</span>
         <Chevron open={!folded} size={11} className="-ml-0.5 text-ink-3" />
