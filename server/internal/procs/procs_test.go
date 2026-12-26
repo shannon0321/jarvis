@@ -100,7 +100,8 @@ func baseEnv(extra ...string) []string {
 	return append(env, extra...)
 }
 
-var handed = []string{"GOMAXPROCS=4", EnvCap + "=4"}
+var hostLimit = defaultCap(runtime.NumCPU())
+var handed = []string{envMaxProcs + "=" + strconv.Itoa(hostLimit), EnvCap + "=" + strconv.Itoa(hostLimit)}
 
 func TestAtStart(t *testing.T) {
 	for _, c := range []struct {
@@ -109,17 +110,17 @@ func TestAtStart(t *testing.T) {
 		// want is the expected state for a process whose runtime default (before) is what it reported.
 		want func(before int) state
 	}{
-		{"nothing set caps above Max", nil, func(before int) state {
-			if before <= Max { // a host with Max CPUs or fewer: the runtime's value stays, and nothing is handed on
+		{"nothing set caps above the host limit", nil, func(before int) state {
+			if before <= hostLimit {
 				return state{Before: before, After: before}
 			}
-			return state{Before: before, After: Max, Child: handed}
+			return state{Before: before, After: hostLimit, Child: handed}
 		}},
 		{"the user's GOMAXPROCS wins and stays", []string{"GOMAXPROCS=6"}, func(int) state {
 			return state{Before: 6, After: 6, EnvBefore: []string{"GOMAXPROCS=6"}, EnvAfter: []string{"GOMAXPROCS=6"}}
 		}},
 		{"the hub's cap is kept, removed and handed on", handed, func(int) state {
-			return state{Before: 4, After: 4, EnvBefore: handed, Child: handed}
+			return state{Before: hostLimit, After: hostLimit, EnvBefore: handed, Child: handed}
 		}},
 		{"an unmatched marker leaves the user's GOMAXPROCS", []string{"GOMAXPROCS=6", EnvCap + "=4"}, func(int) state {
 			return state{Before: 6, After: 6, EnvBefore: []string{"GOMAXPROCS=6", EnvCap + "=4"},
@@ -135,6 +136,47 @@ func TestAtStart(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestAtStartReappliesTheHostLimitAfterAnOlderParent(t *testing.T) {
+	previous := hostLimit / 2
+	t.Setenv(envMaxProcs, strconv.Itoa(previous))
+	t.Setenv(EnvCap, strconv.Itoa(previous))
+	defer func(n int) { runtime.GOMAXPROCS(n) }(runtime.GOMAXPROCS(0))
+	defer func(n int) { capped = n }(capped)
+	runtime.SetDefaultGOMAXPROCS()
+	want := min(runtime.GOMAXPROCS(0), hostLimit)
+	runtime.GOMAXPROCS(previous)
+	AtStart()
+	if got := runtime.GOMAXPROCS(0); got != want || len(capVars(os.Environ())) != 0 {
+		t.Fatalf("inherited cap %d: got %d Ps and %q, want %d Ps and no cap variables", previous, got, capVars(os.Environ()), want)
+	}
+}
+
+func TestDefaultCapIncreasesAt32CPUs(t *testing.T) {
+	if defaultCap(31) != 4 || defaultCap(32) != 8 {
+		t.Fatalf("caps at 31 and 32 CPUs = %d and %d, want 4 and 8", defaultCap(31), defaultCap(32))
+	}
+}
+
+func TestAtStartCapRespectsRuntimeAndExplicitLimits(t *testing.T) {
+	defer func(previous int) { runtime.GOMAXPROCS(previous) }(runtime.GOMAXPROCS(0))
+	defer func(previous int) { capped = previous }(capped)
+	for _, c := range []struct {
+		env          string
+		before, want int
+	}{
+		{"", 8, 2},
+		{"", 1, 1},
+		{"6", 6, 6},
+	} {
+		t.Setenv(envMaxProcs, c.env)
+		runtime.GOMAXPROCS(c.before)
+		AtStartCap(2)
+		if got := runtime.GOMAXPROCS(0); got != c.want || os.Getenv(envMaxProcs) != c.env {
+			t.Errorf("AtStartCap(2) with %d Ps and GOMAXPROCS=%q: got %d Ps and GOMAXPROCS=%q, want %d Ps and unchanged environment", c.before, c.env, got, os.Getenv(envMaxProcs), c.want)
+		}
 	}
 }
 
@@ -161,7 +203,7 @@ func TestAtStartLeavesADefaultAtTheCap(t *testing.T) {
 }
 
 // A slot the edge started with the cap: what it starts as it is (the node, tools) sees neither variable; the manager it
-// hands the cap to (ChildEnv) starts with Max Ps and takes both out again, for its own children.
+// hands the cap to (ChildEnv) starts with the capped number of Ps and takes both out again, for its own children.
 func TestTheCapReachesOnlyTheHubsOwnChildren(t *testing.T) {
 	var got chain
 	if err := runInto(&got, baseEnv(handed...), "chain"); err != nil {
@@ -170,7 +212,7 @@ func TestTheCapReachesOnlyTheHubsOwnChildren(t *testing.T) {
 	if len(got.Plain.EnvBefore) != 0 {
 		t.Errorf("a child started with the slot's environment sees %q", got.Plain.EnvBefore)
 	}
-	if want := (state{Before: 4, After: 4, EnvBefore: handed, Child: handed}); !equal(got.Handed, want) {
+	if want := (state{Before: hostLimit, After: hostLimit, EnvBefore: handed, Child: handed}); !equal(got.Handed, want) {
 		t.Errorf("the manager: got %+v, want %+v", got.Handed, want)
 	}
 }

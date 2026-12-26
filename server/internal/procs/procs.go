@@ -1,19 +1,16 @@
-// Package procs caps GOMAXPROCS for Persona's own long-running processes: the hub's edge and slot, the built-in
-// manager and the node.
+// Package procs caps GOMAXPROCS for Persona's hub edge and slot, manager, node and MCP bridges.
 //
-// All of them are I/O-bound, yet on a machine with many cores Go keeps a P per core in each: per-P caches, more threads
-// (each with its own g0 and signal stacks) and the per-P structures the runtime allocates at start. On a 64-core host
-// the hub tree (edge, slot, manager and its node) holds about 10 MB more anonymous memory and 50 more threads than
-// with 4, for no measurable speed (#3533).
+// Capping each process limits per-P memory and thread overhead. The control plane gets a higher cap on large hosts
+// for concurrent work, while thin MCP bridges can use a lower cap.
 //
 // AtStart caps a process in-process with runtime.GOMAXPROCS, so the agents, extensions and tools it starts keep their
 // own default, and only when the runtime's default is above the cap: an explicit value stops the runtime from following
-// a container's CPU limit, so a host or container with Max CPUs or fewer keeps the runtime's value and its updates.
+// a container's CPU limit. A runtime default at or below the cap keeps its value and updates.
 // A GOMAXPROCS variable the user sets always wins, and passes on unchanged.
 //
 // The slot and the manager are the hub's own children (edge -> slot -> manager). ChildEnv hands them the cap in their
-// environment (GOMAXPROCS and EnvCap), so the runtime starts them with Max Ps instead of allocating one per core and
-// giving them back; their AtStart takes both variables out again, so nothing they start sees them.
+// environment (GOMAXPROCS and EnvCap), limiting Ps before the runtime starts. Their AtStart then removes both
+// variables from the environment their children inherit.
 package procs
 
 import (
@@ -24,8 +21,10 @@ import (
 )
 
 const (
-	// Max is the most Ps a capped process keeps.
+	// Max is the control-plane cap on hosts with fewer than 32 CPUs.
 	Max = 4
+	// BigMax is the control-plane cap on hosts with at least 32 CPUs.
+	BigMax = 8
 	// EnvCap marks a GOMAXPROCS that ChildEnv set, not the user: the child's AtStart removes both and passes the cap
 	// on to its own children.
 	EnvCap      = "PERSONA_GOMAXPROCS_CAP"
@@ -37,24 +36,33 @@ const (
 var capped int
 
 // AtStart is the first thing a capped process does after taking over what its parent left (osproc.ReapInherited,
-// hub claimInherited), before it starts any child. With the marker ChildEnv sets, the runtime has already read the
-// cap: both variables are removed and the cap is kept for this process's own ChildEnv. Without it, the process caps
-// itself at Max unless GOMAXPROCS is set or the runtime's default is at most Max. A marker that does not match
-// GOMAXPROCS means someone else set GOMAXPROCS: the marker goes and GOMAXPROCS is the user's.
+// hub claimInherited), before it starts any child. It removes the inherited cap variables and reapplies the current
+// policy if an older parent supplied a different cap. An unmatched marker leaves the user's GOMAXPROCS in place.
 func AtStart() {
+	limit := defaultCap(runtime.NumCPU())
 	if mark, ok := os.LookupEnv(EnvCap); ok {
 		_ = os.Unsetenv(EnvCap)
 		if n, err := strconv.Atoi(mark); err == nil && n > 0 && os.Getenv(envMaxProcs) == mark {
 			_ = os.Unsetenv(envMaxProcs)
-			capped = n
-			return
+			if n == limit {
+				capped = n
+				return
+			}
+			runtime.SetDefaultGOMAXPROCS()
 		}
 	}
-	capTo(Max)
+	AtStartCap(limit)
 }
 
-// capTo lowers GOMAXPROCS to n when the GOMAXPROCS variable is not set and the runtime's default is above n.
-func capTo(n int) {
+func defaultCap(cpus int) int {
+	if cpus >= 32 {
+		return BigMax
+	}
+	return Max
+}
+
+// AtStartCap lowers the runtime's default GOMAXPROCS to n and leaves an explicit GOMAXPROCS in place.
+func AtStartCap(n int) {
 	if os.Getenv(envMaxProcs) != "" {
 		return
 	}

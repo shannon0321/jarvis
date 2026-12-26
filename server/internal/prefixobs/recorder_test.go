@@ -25,6 +25,8 @@ func TestPrefixSamplesKeepContentLocalAcrossHarnesses(t *testing.T) {
 			r.Session(s)
 			s.LastText = "private-reply"
 			r.Session(s)
+			s.Facets.ContextTelemetry.InputTokens = proto.Int64(980)
+			r.Session(s)
 			now = now.Add(time.Minute)
 			s.Effort = "private-effort"
 			s.Facets.ContextTelemetry.CachedInputTokens = proto.Int64(0)
@@ -42,7 +44,12 @@ func TestPrefixSamplesKeepContentLocalAcrossHarnesses(t *testing.T) {
 			now = now.Add(time.Hour)
 			r.Request(s.SessionID, "private-switch", "private-request", proto.ContextTelemetry{})
 			got := buf.String()
-			for _, want := range []string{"cache_read_tokens=unknown", "model_changed=true history_changed=false gap=1m_5m input_tokens=970 cache_read_tokens=0", "model_changed=false history_changed=true gap=5m_1h input_tokens=970 cache_read_tokens=400", "rules_changed=true", "history_changed=true recovery_bytes=125 gap=lt_1m", "model_changed=true gap=ge_1h input_tokens=unknown"} {
+			for _, want := range []string{
+				"prefix snapshot initial=true model_changed=false history_changed=false gap=unknown input_tokens=970 cache_read_tokens=unknown",
+				"model_changed=true history_changed=false gap=1m_5m input_tokens=980 cache_read_tokens=0",
+				"model_changed=false history_changed=true gap=5m_1h input_tokens=980 cache_read_tokens=400",
+				"rules_changed=true", "history_changed=true recovery_bytes=125 gap=lt_1m", "model_changed=true gap=ge_1h input_tokens=unknown",
+			} {
 				if !strings.Contains(got, want) {
 					t.Errorf("missing %q in %s", want, got)
 				}
@@ -83,6 +90,7 @@ func TestPrefixUnknownCountersAreNotColdReads(t *testing.T) {
 	}}}
 	r.Session(&s)
 	s.Facets.Context.Source = proto.ContextSourceReported
+	s.SourceThreadID = "reported-history"
 	r.Session(&s)
 	if got := buf.String(); !strings.Contains(got, "input_tokens=unknown cache_read_tokens=unknown") || !strings.Contains(got, "input_tokens=250 cache_read_tokens=0") {
 		t.Fatal(got)

@@ -124,6 +124,7 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 	case "tab-start": // a command a runtime gave to resume its session in a new tab (`pi --session …`, node/pi.go)
 		return true, node.CodexStart(rest)
 	case "mcp":
+		procs.AtStartCap(2)
 		return true, mcpserver.Serve(ctx, b.Version, os.Stdin, os.Stdout)
 	case "node-launch-env":
 		return true, launchpolicy.WriteShell(os.Stdout, rest, os.Environ())
@@ -133,6 +134,7 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		}
 		return true, agyhost.Run(rest[0])
 	case "node-agy-mcp":
+		procs.AtStartCap(2)
 		if len(rest) == 0 {
 			return true, mcpserver.ServeAgy(ctx, b.Version, os.Stdin, os.Stdout, nil)
 		}
