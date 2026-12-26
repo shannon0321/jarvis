@@ -489,16 +489,18 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
 }
 
 // The same hover button as a code block, on the table's corner. The wrap is only a positioning box: the table
-// keeps its width, scroll and margin (styles.css passes the prose edge rule through). The button is out of the
-// table, so a copy does not pick it up as a cell, and it stays put while a wide table scrolls. It is the control's
-// own 24px, not the 44px touch pad: it sits on a cell, and that pad would take the tap meant for a corner link.
+// keeps its width and scroll, and its margin the prose edge rule (styles.css). The button is out of the table, so a
+// copy does not pick it up as a cell, and it stays put while a wide table scrolls.
 // It never covers header words (audit item 77): the last header cell keeps room for it (styles.css), and it sits on a
-// cap the header row's height and color, so a wide table's header words scrolled under it fade out at the edge
-// instead of running under the button. The cap shows with the button: on hover and on keyboard focus, not on any focus
-// (a button keeps the focus after a click, and the cap would stay over the header with the button taking no clicks).
+// cap the header row's height and color. Where that room is out of view (a table that scrolls sideways, marked
+// data-wide) or there is no hover to show the button, the cap is instead a line of its own under the table, as tall as
+// the header row, so the button's 44px touch pad lies on no words (styles.css). The cap shows with the button: on hover
+// and on keyboard focus, not on any focus (a button keeps the focus after a click, and the cap would stay over the
+// header with the button taking no clicks).
 // The first placement is the ResizeObserver's first report (after layout, before paint), not a read in the effect: that
 // read laid out every table's exchange when a long chat opened, the ones skipped off screen too (#2905). A table in a
-// skipped exchange is placed when the exchange is drawn; the button only shows on hover, so it is there before it is seen.
+// skipped exchange is placed when the exchange is drawn; with a pointer the button only shows on hover, so it is there
+// before it is seen.
 function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"table">) {
   const tableRef = useRef<HTMLTableElement>(null);
   const capRef = useRef<HTMLSpanElement>(null);
@@ -512,9 +514,12 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
       const gap = Math.max(0, host.clientWidth - table.offsetWidth);
       cap.style.top = `${table.offsetTop}px`;
       cap.style.right = `${gap}px`;
-      // the header row, its bottom line left showing
+      // The header row, its bottom line left showing. A cap that is a line of its own keeps its height: writing one would
+      // move the page from inside this report, a "ResizeObserver loop" error for whoever watches the rows around the
+      // table. data-wide waits for the next frame for the same reason.
       const head = table.rows[0];
-      if (head) cap.style.height = `${Math.max(0, head.offsetHeight - 1)}px`;
+      if (head && getComputedStyle(cap).position !== "relative") cap.style.height = `${Math.max(0, head.offsetHeight - 1)}px`;
+      requestAnimationFrame(() => host.toggleAttribute("data-wide", table.scrollWidth > table.clientWidth));
     };
     if (typeof ResizeObserver === "undefined") {
       place();
@@ -546,7 +551,7 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
             if (tsv === undefined) answer(false);
             else void writeTableClipboard(tsv, tableHtml(table)).then(answer);
           }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto"
+          className="flex size-6 touch-hit shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto"
         >
           <CopyMark size={13} />
         </button>

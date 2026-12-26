@@ -623,7 +623,7 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
 | --- | --- |
 | Code block | a title bar with the fence's language and Copy, then the code in the mono face on `--inset`, scrolling sideways (`ui/ReplyBlocks.tsx`, `ui/Markdown.tsx`) |
 | Inline code | no background or border; mono at 0.94 em in an ink a step quieter than the body; a click copies it (`copyInlineCode`), except inside a link, where it follows the link |
-| Quote | an accent bar on a faint accent card; longer than about four lines it folds (`ReplyQuote`); a reply still being written never folds |
+| Quote | a neutral bar (`--line-strong`) down its left, no card; longer than about four lines it folds (`ReplyQuote`); a reply still being written never folds |
 
 ### 3.8 Empty, loading and error states
 

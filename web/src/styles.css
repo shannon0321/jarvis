@@ -585,8 +585,8 @@ button:disabled { cursor: default; }
 /* A path a message names that is there on the machine (ui/PathLinks.tsx) is a link like the answer's, in a user's bubble too. */
 .prose-j a, .path-link { @apply text-link; }
 .prose-j strong { font-weight: 600; }
-/* Editorial blockquote (ui/ReplyBlocks.tsx ReplyQuote): vertical accent bar without a tinted card box. */
-.prose-j blockquote { margin: .75em 0; padding: .2em 0 .2em 1em; border-left: 2px solid color-mix(in srgb, var(--accent) 60%, var(--line-strong)); border-radius: 0; background: transparent; color: var(--ink-2); }
+/* Editorial blockquote (ui/ReplyBlocks.tsx ReplyQuote): a neutral bar down its left, no tinted card box. */
+.prose-j blockquote { margin: .75em 0; padding: .2em 0 .2em 1em; border-left: 2px solid var(--line-strong); border-radius: 0; background: transparent; color: var(--ink-2); }
 .prose-j blockquote > div > :first-child { margin-top: 0; }
 .prose-j blockquote > div > :last-child { margin-bottom: 0; }
 .prose-j hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
@@ -595,10 +595,10 @@ button:disabled { cursor: default; }
    a CJK face has proportional Latin letters. Its ink is a step quieter than --ink, a long way from --ink-2 (iOS
    Theme.Reply.codeInk; theme-contrast.test.ts keeps it readable). */
 .prose-j code { font-family: var(--font-inline-code, ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "PingFang SC", "Microsoft YaHei", monospace); font-size: .94em; color: color-mix(in srgb, var(--ink) 55%, var(--ink-2)); }
-.prose-j pre { margin: .75em 0; background: var(--inset); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
+.prose-j pre { margin: .75em 0; background: var(--inset); border-radius: var(--radius-control); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
 .prose-j pre code { font-family: var(--font-mono); font-size: inherit; }
 /* A code block with its title bar (#2984, CodeBar): the box is the wrap's, the pre sits in it. */
-.prose-j .code-block { margin: .75em 0; background: var(--inset); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; overflow: hidden; }
+.prose-j .code-block { margin: .75em 0; background: var(--inset); border-radius: var(--radius-control); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; overflow: hidden; }
 .prose-j .code-block > pre { margin: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
 /* Inline code (#2984, #9477): no background, border or padding; 0.94 em, where the monospaced letters sit as large as the
    words beside them. In a link (a path that opens, a written link) it is the link's color. A little room where it meets a
@@ -610,7 +610,7 @@ button:disabled { cursor: default; }
 .prose-j td .entity-ref { white-space: nowrap; }
 .prose-j code[data-copy-code] { cursor: pointer; }
 @media (hover: hover) { .prose-j code[data-copy-code]:hover { background: var(--hover-2); } }
-.prose-j table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0; margin: .85em 0; font-size: 13px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; }
+.prose-j table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0; margin: .85em 0; font-size: 13px; border-radius: var(--radius-card); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; }
 /* The copy button's wrap is what the edge rule above sees, so pass that rule through to the table. The wrap
    adds no margin, padding or border; the table keeps its own box, scroll and margin collapse. */
 .prose-j > .md-table:first-child > table { margin-top: 0; }
@@ -627,7 +627,16 @@ button:disabled { cursor: default; }
 .prose-j td code[data-chip] { white-space: nowrap; }
 .prose-j th { font-weight: 600; color: var(--ink-2); background: var(--inset); white-space: nowrap; }
 /* The copy button's room in the header row (Markdown.tsx TableBlock): its 24px, its inset and a gap. */
-.prose-j .md-table th:last-child { padding-right: 2.25rem; }
+@media (hover: hover) { .prose-j .md-table th:last-child { padding-right: 2.25rem; } }
+/* Where that room is out of view (a table that scrolls sideways, data-wide) or nothing hovers, the button's cap is a
+   line of its own under the table, moved in to end where the table does. A picture of the chat has no button. */
+.prose-j .md-table[data-wide] > table { margin-bottom: 0; }
+.prose-j .md-table[data-wide] > [data-table-copy] { position: relative; width: auto; background: none; }
+@media (hover: none) {
+  .prose-j .md-table > table { margin-bottom: 0; }
+  .prose-j .md-table > [data-table-copy] { position: relative; width: auto; background: none; }
+}
+[data-export-sheet] .md-table > [data-table-copy] { display: none; }
 .prose-j tr:last-child td { border-bottom: 0; }
 .prose-j input[type=checkbox] { margin-right: .4em; accent-color: var(--ink); }
 .prose-j img { max-width: 100%; border-radius: 8px; }

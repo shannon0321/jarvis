@@ -17,7 +17,7 @@ export function CodeBar({ lang, onCopy }: { lang: string; onCopy: () => void }) 
         type="button"
         aria-label={t("ui-markdown.copy_code")}
         onClick={onCopy}
-        className="ml-auto flex h-6 touch-hit items-center gap-1 rounded-chip px-1.5 whitespace-nowrap transition-[background-color,color,transform] duration-150 hover:bg-hover-2 hover:text-ink focus-visible:text-ink active:scale-[0.97]"
+        className="ml-auto flex h-6 touch-hit items-center gap-1 rounded-chip px-1.5 whitespace-nowrap transition-[background-color,color] duration-(--dur-touch) hover:bg-hover-2 hover:text-ink active:bg-hover-2 focus-visible:text-ink"
       >
         <CopyMark size={13} />
         {t("ui-markdown.copy")}
