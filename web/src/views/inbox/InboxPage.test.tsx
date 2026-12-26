@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
+import { resetState, set } from "../../lib/store-state";
 import type { InboxDeliverySummary, InboxViewItem } from "../../lib/types";
 
 const lib = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), mark: vi.fn(), task: vi.fn(), deliver: vi.fn(), retry: vi.fn(), link: vi.fn(), toast: vi.fn() }));
@@ -42,6 +43,8 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.clearAllMocks();
+  resetState();
+  history.replaceState(null, "", "/");
 });
 
 async function render() {
@@ -52,14 +55,26 @@ const click = async (el: Element | null | undefined) => act(async () => (el as H
 const byText = (scope: ParentNode, text: string) => [...scope.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-inbox-id="${id}"]`)!;
 const strip = (id: string) => row(id).querySelector<HTMLElement>("[data-inbox-strip]");
-const menuLabels = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((el) => el.textContent);
+const menuItems = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
+// a row's words, without the icon and the letter that are drawn beside them
+const labelOf = (el: Element) => [...el.children].filter((child) => !child.hasAttribute("aria-hidden")).map((child) => child.textContent).join("");
+const menuLabels = () => menuItems().map(labelOf);
+const menuItem = (label: string) => menuItems().find((el) => labelOf(el) === label);
 async function openMenu(id: string) {
   await click(row(id).querySelector("[data-row-menu]"));
 }
 async function choose(id: string, label: string) {
   await openMenu(id);
-  await click([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((el) => el.textContent === label));
+  await click(menuItem(label));
 }
+const ids = () => [...host.querySelectorAll<HTMLElement>("[data-inbox-id]")].map((el) => el.dataset.inboxId);
+const bar = () => host.querySelector<HTMLElement>("[data-inbox-bulk]");
+const box = (id: string) => row(id).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+const allBox = () => bar()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+const inBar = (text: string) => byText(bar()!, text);
+const press = async (key: string, at: Element = document.activeElement!, init: KeyboardEventInit = {}) =>
+  act(async () => { at.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init })); });
+const four = () => [1, 2, 3, 4].map((n) => item({ id: `http:${n}`, state: "open" }));
 
 describe("the Inbox page", () => {
   it("lists what channels sent, with its source, conversation and sender, and marks outside text as such", async () => {
@@ -80,7 +95,7 @@ describe("the Inbox page", () => {
     expect(byText(row("http:a"), "归档")).toBeUndefined();
     await openMenu("http:a");
     expect(menuLabels()).toEqual(["交给主对话", "标记已处理", "归档", "打开原消息"]);
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "打开原消息"));
+    await click(menuItem("打开原消息"));
     expect(lib.link).toHaveBeenLastCalledWith("https://example.com/m/1", "请看一下发布单");
     await choose("http:a", "标记已处理");
     expect(lib.mark).toHaveBeenLastCalledWith("http:a", "handled");
@@ -180,7 +195,7 @@ describe("the Inbox page", () => {
     expect(detail.textContent).toContain("已在群里回复");
     await openMenu("http:h");
     expect(menuLabels()).not.toContain("标记已处理");
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "移回待处理"));
+    await click(menuItem("移回待处理"));
     expect(lib.mark).toHaveBeenLastCalledWith("http:h", "open");
   });
 
@@ -254,7 +269,7 @@ describe("what became of a message", () => {
     expect(lib.retry).toHaveBeenLastCalledWith("inbox-run-9");
     await openMenu("http:a");
     expect(menuLabels()).not.toContain("交给主对话");
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "重试"));
+    await click(menuItem("重试"));
     expect(lib.retry).toHaveBeenCalledTimes(2);
   });
 
@@ -281,9 +296,294 @@ describe("what became of a message", () => {
   });
 });
 
+describe("marking several at once", () => {
+  it("is offered on the open tab from four rows on, and Done, Esc or another tab ends it", async () => {
+    lib.list.mockImplementation(async (filter: string) => ({ items: filter === "open" ? four() : [1, 2, 3, 4].map((n) => item({ id: `http:${n}`, state: "handled" })) }));
+    await render();
+    expect(host.querySelector('[data-inbox-bulk], input[type="checkbox"]')).toBeNull();
+    const toggle = byText(host, "多选")!;
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("完成");
+    expect(box("http:1").getAttribute("aria-label")).toBe("选择“请看一下发布单”");
+    expect(bar()!.textContent).toBe("全选 4 条全部标记已处理全部归档");
+    await click(toggle);
+    expect(bar()).toBeNull();
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+
+    await click(toggle);
+    await press("Escape", document.body);
+    expect(bar()).toBeNull();
+
+    await click(toggle);
+    await click(box("http:2"));
+    await click(host.querySelector('[data-inbox-tab="handled"]'));
+    expect(bar()).toBeNull();
+    expect(byText(host, "多选")).toBeUndefined();
+    await click(host.querySelector('[data-inbox-tab="open"]'));
+    expect(bar()).toBeNull();
+  });
+
+  it("does not come back by itself once the list has emptied", async () => {
+    vi.useFakeTimers();
+    try {
+      lib.list.mockResolvedValueOnce({ items: four() });
+      lib.list.mockResolvedValue({ items: [] });
+      await render();
+      await click(byText(host, "多选"));
+      await click(host.querySelector('button[aria-label="刷新"]'));
+      expect(ids()).toEqual([]);
+      lib.list.mockResolvedValue({ items: four() });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(ids()).toHaveLength(4);
+      expect(bar()).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is not offered for three rows", async () => {
+    lib.list.mockResolvedValue({ items: four().slice(0, 3) });
+    await render();
+    expect(byText(host, "多选")).toBeUndefined();
+  });
+
+  it("marks every shown row when none is ticked, and Undo moves them all back", async () => {
+    lib.list.mockResolvedValueOnce({ items: four() });
+    lib.list.mockResolvedValue({ items: [] });
+    lib.mark.mockImplementation(async (id: string, state: string) => ({ ...item({ id }), state, content: "" }));
+    await render();
+    await click(byText(host, "多选"));
+    await click(inBar("全部标记已处理"));
+    expect(lib.mark.mock.calls).toEqual([["http:1", "handled"], ["http:2", "handled"], ["http:3", "handled"], ["http:4", "handled"]]);
+    expect(bar()).toBeNull();
+    expect(ids()).toEqual([]);
+    const [text, tone, undo] = lib.toast.mock.calls.at(-1)!;
+    expect([text, tone, undo.label]).toEqual(["4 条已标记为已处理", "ok", "撤销"]);
+    lib.mark.mockClear();
+    lib.list.mockResolvedValue({ items: four() });
+    await act(async () => undo.run());
+    expect(lib.mark.mock.calls).toEqual([["http:1", "open"], ["http:2", "open"], ["http:3", "open"], ["http:4", "open"]]);
+    expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+  });
+
+  it("marks the ticked rows alone, with the select-all box for the rest", async () => {
+    lib.list.mockResolvedValueOnce({ items: four() });
+    lib.list.mockResolvedValue({ items: four().slice(1, 3) });
+    lib.mark.mockImplementation(async (id: string, state: string) => ({ ...item({ id }), state, content: "" }));
+    await render();
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await click(box("http:4"));
+    expect(bar()!.textContent).toBe("已选 2 条标记已处理归档");
+    expect([allBox().checked, allBox().indeterminate]).toEqual([false, true]);
+    await click(allBox());
+    expect(bar()!.textContent).toBe("已选 4 条标记已处理归档");
+    await click(allBox());
+    expect(bar()!.textContent).toBe("全选 4 条全部标记已处理全部归档");
+    await click(box("http:1"));
+    await click(box("http:4"));
+    await click(inBar("归档"));
+    expect(lib.mark.mock.calls).toEqual([["http:1", "archived"], ["http:4", "archived"]]);
+    expect(lib.toast.mock.calls.at(-1)![0]).toBe("2 条已归档");
+    expect(bar()).toBeNull();
+    expect(ids()).toEqual(["http:2", "http:3"]);
+  });
+
+  it("says what was refused, keeps only those ticked, and does not read the list again under them", async () => {
+    lib.list.mockResolvedValueOnce({ items: four() });
+    lib.list.mockResolvedValue({ items: [] });
+    lib.mark.mockImplementation(async (id: string, state: string) => {
+      if (id === "http:2" && state === "archived") throw new Error("那台电脑离线了");
+      return { ...item({ id }), state, content: "" };
+    });
+    await render();
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await click(box("http:2"));
+    await click(inBar("归档"));
+    expect(lib.toast.mock.calls.map((call) => call[0])).toEqual(["1 条没能更新：那台电脑离线了", "1 条已归档"]);
+    expect(ids()).toEqual(["http:2", "http:3", "http:4"]);
+    expect(box("http:2").checked).toBe(true);
+    expect(bar()!.textContent).toBe("已选 1 条标记已处理归档");
+    // Undo brings the row back without its tick
+    await act(async () => lib.toast.mock.calls.at(-1)![2].run());
+    expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+    expect([1, 2, 3, 4].map((n) => box(`http:${n}`).checked)).toEqual([false, true, false, false]);
+  });
+
+  it("drops a row's tick once the row is dealt with on its own", async () => {
+    lib.list.mockResolvedValue({ items: four() });
+    lib.mark.mockImplementation(async (id: string, state: string) => ({ ...item({ id }), state, content: "" }));
+    await render();
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await click(box("http:2"));
+    await choose("http:1", "归档");
+    expect(bar()!.textContent).toBe("已选 1 条标记已处理归档");
+    await act(async () => lib.toast.mock.calls.at(-1)![2].run());
+    expect([box("http:1").checked, box("http:2").checked]).toEqual([false, true]);
+  });
+
+  it("holds the list still while rows are picked", async () => {
+    vi.useFakeTimers();
+    try {
+      lib.list.mockResolvedValue({ items: four() });
+      await render();
+      await click(byText(host, "多选"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); window.dispatchEvent(new Event("focus")); });
+      expect(lib.list).toHaveBeenCalledTimes(1);
+      await click(byText(host, "完成"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(lib.list).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("where the keyboard goes when picking ends", () => {
+  const menuButton = (id: string) => row(id).querySelector<HTMLButtonElement>("[data-row-menu]")!;
+  const tab = () => host.querySelector('[data-inbox-tab][aria-selected="true"]');
+  const five = () => [1, 2, 3, 4, 5].map((n) => item({ id: `http:${n}`, state: "open" }));
+  /** A key press on a bar button or a tick box starts with the keyboard on it. */
+  const keyClick = async (el: HTMLElement) => act(async () => { el.focus(); el.click(); });
+  beforeEach(() => {
+    lib.mark.mockImplementation(async (id: string, state: string) => ({ ...item({ id }), state, content: "" }));
+  });
+
+  it("is the button after Escape from the bar, and the row's menu after Escape from its tick box", async () => {
+    lib.list.mockResolvedValue({ items: four() });
+    await render();
+    const toggle = byText(host, "多选")!;
+    await click(toggle);
+    inBar("全部归档")!.focus();
+    await press("Escape");
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    await click(toggle);
+    box("http:3").focus();
+    await press("Escape");
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(menuButton("http:3"));
+  });
+
+  it("is the first row that is left when fewer than four are, and the button leaves", async () => {
+    lib.list.mockResolvedValueOnce({ items: four() });
+    lib.list.mockResolvedValue({ items: four().slice(1) });
+    await render();
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await keyClick(inBar("归档")!);
+    expect(byText(host, "多选")).toBeUndefined();
+    expect(document.activeElement).toBe(menuButton("http:2"));
+  });
+
+  it("is the button while four rows or more are left, and the tab when none is", async () => {
+    lib.list.mockResolvedValueOnce({ items: five() });
+    lib.list.mockResolvedValue({ items: five().slice(1) });
+    await render();
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await keyClick(inBar("归档")!);
+    expect(document.activeElement).toBe(byText(host, "多选"));
+
+    lib.list.mockResolvedValue({ items: [] });
+    await click(byText(host, "多选"));
+    await keyClick(inBar("全部归档")!);
+    expect(ids()).toEqual([]);
+    expect(document.activeElement).toBe(tab());
+  });
+
+  it("is a row when Done is pressed with fewer than four left", async () => {
+    lib.list.mockResolvedValue({ items: four() });
+    await render();
+    await click(byText(host, "多选"));
+    await choose("http:1", "归档");
+    const done = byText(host, "完成")!;
+    await keyClick(done);
+    expect(byText(host, "多选")).toBeUndefined();
+    expect(document.activeElement).toBe(menuButton("http:2"));
+  });
+});
+
+describe("the e key", () => {
+  const menuButton = (id: string) => row(id).querySelector<HTMLButtonElement>("[data-row-menu]")!;
+
+  it("marks the row the keyboard is at handled and goes on to the next", async () => {
+    lib.list.mockResolvedValueOnce({ items: four() });
+    lib.list.mockResolvedValue({ items: four().slice(1) });
+    lib.mark.mockResolvedValue(item({ id: "http:1", state: "handled" }));
+    await render();
+    menuButton("http:1").focus();
+    await press("e");
+    expect(lib.mark.mock.calls).toEqual([["http:1", "handled"]]);
+    expect(lib.toast.mock.calls.at(-1)![0]).toBe("已标记为已处理");
+    expect(document.activeElement).toBe(menuButton("http:2"));
+  });
+
+  it("goes to the tab after the last open row", async () => {
+    lib.list.mockResolvedValueOnce({ items: four().slice(0, 1) });
+    lib.list.mockResolvedValue({ items: [] });
+    lib.mark.mockResolvedValue(item({ id: "http:1", state: "handled" }));
+    await render();
+    menuButton("http:1").focus();
+    await press("e");
+    expect(ids()).toEqual([]);
+    expect(document.activeElement).toBe(host.querySelector('[data-inbox-tab="open"]'));
+  });
+
+  it("is left to an input method, to another handler and to a tick box", async () => {
+    lib.list.mockResolvedValue({ items: four() });
+    await render();
+    await click(byText(host, "多选"));
+    menuButton("http:1").focus();
+    await press("e", menuButton("http:1"), { isComposing: true });
+    const used = new KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true });
+    used.preventDefault();
+    await act(async () => { menuButton("http:1").dispatchEvent(used); });
+    await press("e", box("http:1"));
+    expect(lib.mark).not.toHaveBeenCalled();
+  });
+
+  it("is left alone with a modifier, held down, or on a row that is not open", async () => {
+    lib.list.mockResolvedValue({ items: [item({ id: "http:1", state: "open" }), item({ id: "http:2", state: "handled" })] });
+    await render();
+    menuButton("http:1").focus();
+    await press("e", menuButton("http:1"), { metaKey: true });
+    await press("e", menuButton("http:1"), { ctrlKey: true });
+    await press("E", menuButton("http:1"), { shiftKey: true });
+    await press("e", menuButton("http:1"), { repeat: true });
+    await press("x", menuButton("http:1"));
+    await press("e", menuButton("http:2"));
+    expect(lib.mark).not.toHaveBeenCalled();
+  });
+
+  it("is named on the menu's row, which the same letter chooses", async () => {
+    lib.list.mockResolvedValue({ items: [item({ id: "http:1", state: "open" })] });
+    lib.mark.mockResolvedValue(item({ id: "http:1", state: "handled" }));
+    await render();
+    await openMenu("http:1");
+    expect(menuItem("标记已处理")!.getAttribute("aria-keyshortcuts")).toBe("e");
+    await press("e", menuButton("http:1"));
+    expect(lib.mark.mock.calls).toEqual([["http:1", "handled"]]);
+  });
+});
+
+describe("the rules over the Inbox", () => {
+  const link = () => host.querySelector<HTMLAnchorElement>("[data-inbox-rules]");
+
+  it("are linked from the head, only where the hub serves Capabilities", async () => {
+    lib.list.mockResolvedValue({ items: [] });
+    await render();
+    expect(link()).toBeNull();
+    await act(async () => set({ features: ["settings_wiring_v1"] }));
+    expect(link()!.textContent).toBe("流转规则 ›");
+    expect(link()!.getAttribute("href")).toBe("/settings?tab=wiring&section=inbox");
+    await click(link());
+    expect(location.pathname + location.search).toBe("/settings?tab=wiring&section=inbox");
+  });
+});
+
 describe("rows past the first page", () => {
   const page = (from: number) => ({ items: Array.from({ length: 2 }, (_, i) => item({ id: `http:${from + i}` })), next_before: "older" });
-  const ids = () => [...host.querySelectorAll<HTMLElement>("[data-inbox-id]")].map((el) => el.dataset.inboxId);
 
   it("stay while the page refreshes by itself, and a late page never lands under another tab", async () => {
     vi.useFakeTimers();
@@ -314,6 +614,25 @@ describe("rows past the first page", () => {
     expect(ids()).toEqual(["http:1", "http:2", "http:4"]);
     await act(async () => lib.toast.mock.calls.at(-1)![2].run());
     expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+  });
+
+  it("stay when several are marked at once, and are read again only when none is left", async () => {
+    const at = (n: number) => item({ id: `http:${n}`, updated_at: `2026-12-10T04:${String(60 - n).padStart(2, "0")}:00Z` });
+    lib.list.mockImplementation(async (_filter: string, _source: string | undefined, before?: string) => before ? { items: [at(3), at(4)], next_before: "older" } : { items: [at(1), at(2)], next_before: "older" });
+    lib.mark.mockImplementation(async (id: string, state: string) => ({ ...at(Number(id.split(":")[1])), state, content: "" }));
+    await render();
+    await click(byText(host, t("inbox.more")));
+    await click(byText(host, "多选"));
+    await click(box("http:1"));
+    await click(box("http:3"));
+    await click(inBar("归档"));
+    expect(ids()).toEqual(["http:2", "http:4"]);
+    await act(async () => lib.toast.mock.calls.at(-1)![2].run());
+    expect(ids()).toEqual(["http:1", "http:2", "http:3", "http:4"]);
+    await click(byText(host, "多选"));
+    await click(inBar("全部归档"));
+    // nothing of what More brought is left: the first page is read again
+    expect(ids()).toEqual(["http:1", "http:2"]);
   });
 
   it("show the tab the owner went on to when a mark is answered after it", async () => {

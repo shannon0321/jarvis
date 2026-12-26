@@ -59,5 +59,16 @@
   "delivery_failed_other": "投递失败",
   "delivery_uncertain": "不确定是否送达",
   "delivery_filed": "已按规则归档",
-  "error_detail": "错误详情：{error}"
+  "error_detail": "错误详情：{error}",
+  "flow_rules": "流转规则",
+  "select": "多选",
+  "select_done": "完成",
+  "select_item": "选择“{title}”",
+  "select_all": "全选 {count} 条",
+  "selected_count": "已选 {count} 条",
+  "handle_all": "全部标记已处理",
+  "archive_all": "全部归档",
+  "bulk_handled": "{count} 条已标记为已处理",
+  "bulk_archived": "{count} 条已归档",
+  "bulk_failed": "{count} 条没能更新：{error}"
 }

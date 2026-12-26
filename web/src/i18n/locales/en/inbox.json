@@ -59,5 +59,16 @@
   "delivery_failed_other": "Delivery failed",
   "delivery_uncertain": "May or may not have arrived",
   "delivery_filed": "Filed by a rule",
-  "error_detail": "Error details: {error}"
+  "error_detail": "Error details: {error}",
+  "flow_rules": "Inbox rules",
+  "select": "Select",
+  "select_done": "Done",
+  "select_item": "Select “{title}”",
+  "select_all": "Select all {count}",
+  "selected_count": "{count} selected",
+  "handle_all": "Mark all handled",
+  "archive_all": "Archive all",
+  "bulk_handled": "{count} marked handled",
+  "bulk_archived": "{count} archived",
+  "bulk_failed": "Couldn't update {count}: {error}"
 }

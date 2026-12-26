@@ -1,6 +1,7 @@
 // One message of the Inbox (InboxPage): who sent it and when, its title and what it says, which opens in place, and one
 // line of what became of it. Everything a row can do is in its ⋯ menu; the menu takes the time's place while the pointer
-// or the keyboard is at the row, and a finger always sees it.
+// or the keyboard is at the row, and a finger always sees it. While rows are picked a tick box stands before it, and with
+// the keyboard at a row, `e` marks it handled.
 import { useState } from "react";
 import { formatRelative, t } from "../../i18n";
 import { errorText } from "../../lib/api";
@@ -78,10 +79,13 @@ function detailOf(outcome: Outcome | null): string {
 
 const LINK = "touch-hit inline-flex shrink-0 items-center gap-0.5 rounded-chip text-accent-ink";
 
-export function InboxRow({ item, mixed, onChanged, onDelivery }: {
+export function InboxRow({ item, mixed, picked, onPick, onChanged, onDelivery }: {
   item: InboxViewItem;
   /** Among items of every state, so it says its own. */
   mixed: boolean;
+  /** Ticked, while rows are picked (`onPick` given). */
+  picked?: boolean;
+  onPick?: (id: string) => void;
   /** The row as the hub answered the change to it. */
   onChanged: (item: InboxViewItem) => void;
   /** A delivery the hub answered with, before the list is read again. */
@@ -134,13 +138,25 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
       setBusy(false);
     }
   };
-  const mark = (next: InboxViewState) => act(async () => {
+  const mark = (next: InboxViewState, after?: () => void) => act(async () => {
     const marked = await markInboxItem(item.id, next);
     const undo = next === "open" ? undefined
       : { label: t("inbox.undo"), run: () => void markInboxItem(item.id, state).then(onChanged, (e) => toast(errorText(e), "error")) };
     toast(t(`inbox.marked_${next}`), "ok", undo);
     onChanged(marked);
+    after?.();
   });
+  // as in a mail list: `e` marks the row the keyboard is at handled, and the keyboard goes on to the next one
+  const key = (e: React.KeyboardEvent<HTMLLIElement>) => {
+    if (e.key.toLowerCase() !== "e" || e.defaultPrevented || e.nativeEvent.isComposing || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    // the open menu has its own letters; a tick box is the bar's to mark, and a field would keep what is typed in it
+    if (menu.anchor || (e.target as Element).matches("input, textarea") || state !== "open" || busy) return;
+    e.preventDefault();
+    const near = e.currentTarget.nextElementSibling ?? e.currentTarget.previousElementSibling;
+    // under All the row stays where it is; after the last one the keyboard is on the tab
+    void mark("handled", mixed ? undefined : () => (near?.querySelector<HTMLElement>("[data-row-menu]")
+      ?? document.querySelector<HTMLElement>('[data-inbox-tab][aria-selected="true"]'))?.focus());
+  };
   const send = () => act(async () => {
     onDelivery(await deliverInboxItem(item.id));
     toast(t("inbox.sending_to_main"), "info");
@@ -165,7 +181,7 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
   const actions = () => grouped(
     [canSendToMain(item) && { key: "send", label: t("inbox.send_to_main"), icon: "main" as const, disabled: busy, onSelect: () => void send() },
       retryRun !== undefined && { key: "retry", label: t("inbox.try_again"), icon: "retry" as const, disabled: busy, onSelect: () => void retry(retryRun) }],
-    [state === "open" && { key: "handled", label: t("inbox.mark_handled"), icon: "check" as const, disabled: busy, onSelect: () => void mark("handled") },
+    [state === "open" && { key: "handled", label: t("inbox.mark_handled"), icon: "check" as const, accel: "e", disabled: busy, onSelect: () => void mark("handled") },
       state === "open" && { key: "archive", label: t("inbox.archive"), icon: "archive" as const, disabled: busy, onSelect: () => void mark("archived") },
       state !== "open" && { key: "reopen", label: t("inbox.reopen"), icon: "undo" as const, disabled: busy, onSelect: () => void mark("open") }],
     [Boolean(item.deep_link) && { key: "open", label: t("inbox.open_link"), icon: "external" as const, onSelect: () => openLink(item.deep_link!, item.title) }],
@@ -178,103 +194,110 @@ export function InboxRow({ item, mixed, onChanged, onDelivery }: {
   const target = outcome && outcome.kind !== "links" ? refTarget(outcome.delivery?.ref) : null;
   const titleText = <span ref={title.ref} className={cx("text-card-title font-semibold text-ink [overflow-wrap:anywhere]", open ? "block" : "line-clamp-2")}>{item.title}</span>;
   return (
-    <li className={cx("group/row flex flex-col gap-1 rounded-card bg-surface px-3 py-2.5 shadow-card pointer-coarse:py-3 max-sm:py-3", state === "archived" && "opacity-80")}
+    <li onKeyDown={key} className={cx("group/row flex gap-2 rounded-card px-3 py-2.5 shadow-card pointer-coarse:py-3 max-sm:py-3", picked ? "bg-accent-tint" : "bg-surface", state === "archived" && "opacity-80")}
       data-inbox-id={item.id} data-inbox-state={state}>
-      <div className="flex h-5 min-w-0 items-center gap-1.5 text-label" data-inbox-meta="">
-        {mixed && (
-          <span className={cx("inline-flex shrink-0 items-center gap-1 font-medium leading-none", STATE_TONE[state])} data-state={state}>
-            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-            {t(`inbox.state_${state}`)}
-          </span>
-        )}
-        <AddressBadge to={item.addressed_to} />
-        <span className="min-w-0 flex-1 truncate text-ink-3">
-          {external && <span className="text-ink-2" title={t("inbox.untrusted_hint")}>{t("inbox.untrusted")} · </span>}
-          {where}
-        </span>
-        <span className="relative flex min-w-7 shrink-0 items-center justify-end gap-1">
-          <time dateTime={item.updated_at} className={cx("whitespace-nowrap tabular-nums text-ink-3 group-hover/row:invisible group-has-[:focus-visible]/row:invisible pointer-coarse:visible! max-sm:visible!", menu.anchor && "invisible")}>
-            {ago(item.updated_at, Date.now(), "narrow")}
-          </time>
-          <button type="button" aria-label={t("inbox.row_actions", { title: item.title })} aria-haspopup="menu" aria-expanded={menu.anchor !== null} onClick={menu.open}
-            // a finger gets the same 28 px box, 8 px clear of the card's edges; touch-hit is what it presses (44 px)
-            className={cx("touch-hit absolute top-1/2 right-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-control text-ink-3 transition-[opacity,background-color,color] hover:bg-hover hover:text-ink",
-              "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100",
-              "pointer-coarse:relative pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100",
-              "max-sm:relative max-sm:-my-1 max-sm:-mr-1 max-sm:translate-y-0 max-sm:opacity-100",
-              menu.anchor && "bg-hover text-ink opacity-100")}
-            data-row-menu="">
-            <Icon name="more" size={16} />
-          </button>
-        </span>
-      </div>
-      {menu.anchor && <Menu anchor={menu.anchor} align="right" items={actions()} onClose={menu.close} />}
-      <div className={cx("min-w-0", expandable && "cursor-pointer")} onClick={expandable ? press : undefined} data-inbox-body="">
-        {expandable
-          ? <button type="button" aria-expanded={open} aria-busy={opening || undefined} className="block w-full min-w-0 rounded-chip text-left">{titleText}</button>
-          : <p className="min-w-0">{titleText}</p>}
-        {(open || rest) && (
-          <p ref={preview.ref} className={cx("mt-0.5 whitespace-pre-wrap break-words text-meta leading-relaxed text-ink-2", !open && "line-clamp-2")}>
-            {full ?? rest}
-          </p>
-        )}
-        {opening && <Spinner size={11} className="mt-1" />}
-      </div>
-      {outcome && line && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-control bg-inset px-2.5 py-1 text-label text-ink-2" data-inbox-strip={outcome.kind}>
-          {/* the words keep 14rem before the actions take a line of their own (a phone) */}
-          <span className={cx("flex min-w-0 items-center gap-1.5", line.text && "flex-[1_1_14rem]")}>
-            <span className={cx("flex shrink-0 items-center", line.tone)} aria-hidden="true">
-              {line.icon === "spinner" ? <Spinner size={11} /> : <Icon name={line.icon} size={12} />}
+      {onPick && (
+        <label className="touch-hit flex w-7 shrink-0 cursor-pointer items-start justify-center pt-0.5">
+          <input type="checkbox" checked={picked ?? false} onChange={() => onPick(item.id)} aria-label={t("inbox.select_item", { title: item.title })} className="size-4 accent-ink" />
+        </label>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex h-5 min-w-0 items-center gap-1.5 text-label" data-inbox-meta="">
+          {mixed && (
+            <span className={cx("inline-flex shrink-0 items-center gap-1 font-medium leading-none", STATE_TONE[state])} data-state={state}>
+              <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+              {t(`inbox.state_${state}`)}
             </span>
-            {line.text && (
-              <p ref={note.ref} className={cx("min-w-0 [overflow-wrap:anywhere]", !open && "line-clamp-1 max-sm:line-clamp-2")} title={line.text}
-                data-triage-note={outcome.kind === "triage" ? "" : undefined}>
-                {line.text}
-              </p>
-            )}
+          )}
+          <AddressBadge to={item.addressed_to} />
+          <span className="min-w-0 flex-1 truncate text-ink-3">
+            {external && <span className="text-ink-2" title={t("inbox.untrusted_hint")}>{t("inbox.untrusted")} · </span>}
+            {where}
           </span>
-          <span className={cx("flex shrink-0 items-center gap-1.5 empty:hidden pointer-coarse:gap-3", line.text && "ml-auto")}>
-            {(outcome.kind === "failed" || outcome.kind === "uncertain") && retryRun !== undefined && (
-              <button type="button" disabled={busy} onClick={() => void retry(retryRun)} className="touch-hit shrink-0 rounded-chip font-medium text-ink hover:underline disabled:opacity-40">
-                {t("inbox.try_again")}
-              </button>
-            )}
-            {target && "route" in target && (
-              <a href={href(target.route)} onClick={(e) => onLinkClick(e, target.route)} className={LINK} data-delivery-ref="">
-                {t("inbox.view")}<Icon name="chevronRight" size={12} />
-              </a>
-            )}
-            {target && "url" in target && (
-              <a href={target.url} target="_blank" rel="noopener noreferrer" className={LINK} data-delivery-ref="">
-                {t("inbox.view")}<Icon name="chevronRight" size={12} />
-              </a>
-            )}
-            {todo && (
-              <a href={href({ name: "todos", id: todo })} onClick={(e) => onLinkClick(e, { name: "todos", id: todo })} className={LINK} data-linked-todo={todo}>
-                {t("inbox.linked_todo")}
-              </a>
-            )}
-            {item.linked_a2a_task_id && (
-              <button type="button" onClick={() => void toggleTask()} aria-expanded={task !== null} className={LINK} data-linked-task={item.linked_a2a_task_id}>
-                {t("inbox.linked_task")}
-              </button>
-            )}
+          <span className="relative flex min-w-7 shrink-0 items-center justify-end gap-1">
+            <time dateTime={item.updated_at} className={cx("whitespace-nowrap tabular-nums text-ink-3 group-hover/row:invisible group-has-[:focus-visible]/row:invisible pointer-coarse:visible! max-sm:visible!", menu.anchor && "invisible")}>
+              {ago(item.updated_at, Date.now(), "narrow")}
+            </time>
+            <button type="button" aria-label={t("inbox.row_actions", { title: item.title })} aria-haspopup="menu" aria-expanded={menu.anchor !== null} onClick={menu.open}
+              // a finger gets the same 28 px box, 8 px clear of the card's edges; touch-hit is what it presses (44 px)
+              className={cx("touch-hit absolute top-1/2 right-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-control text-ink-3 transition-[opacity,background-color,color] hover:bg-hover hover:text-ink",
+                "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100",
+                "pointer-coarse:relative pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100",
+                "max-sm:relative max-sm:-my-1 max-sm:-mr-1 max-sm:translate-y-0 max-sm:opacity-100",
+                menu.anchor && "bg-hover text-ink opacity-100")}
+              data-row-menu="">
+              <Icon name="more" size={16} />
+            </button>
           </span>
-          {open && detail && <p className="basis-full text-ink-3 [overflow-wrap:anywhere]" data-error-detail="">{t("inbox.error_detail", { error: detail })}</p>}
         </div>
-      )}
-      {task && (
-        <div className="flex flex-col gap-1 rounded-control border border-line px-2.5 py-2 text-label" data-task-detail={task.task_id}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <A2AStateBadge state={task.state} />
-            <span className="text-ink-2">{t("inbox.task_peer", { peer: task.peer_id })}</span>
-            <a href={href({ name: "todos", view: "external", task: task.task_id })} onClick={(e) => onLinkClick(e, { name: "todos", view: "external", task: task.task_id })}
-              className="touch-hit ml-auto text-accent-ink">{t("inbox.task_open")}</a>
+        {menu.anchor && <Menu anchor={menu.anchor} align="right" items={actions()} onClose={menu.close} />}
+        <div className={cx("min-w-0", expandable && "cursor-pointer")} onClick={expandable ? press : undefined} data-inbox-body="">
+          {expandable
+            ? <button type="button" aria-expanded={open} aria-busy={opening || undefined} className="block w-full min-w-0 rounded-chip text-left">{titleText}</button>
+            : <p className="min-w-0">{titleText}</p>}
+          {(open || rest) && (
+            <p ref={preview.ref} className={cx("mt-0.5 whitespace-pre-wrap break-words text-meta leading-relaxed text-ink-2", !open && "line-clamp-2")}>
+              {full ?? rest}
+            </p>
+          )}
+          {opening && <Spinner size={11} className="mt-1" />}
+        </div>
+        {outcome && line && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-control bg-inset px-2.5 py-1 text-label text-ink-2" data-inbox-strip={outcome.kind}>
+            {/* the words keep 14rem before the actions take a line of their own (a phone) */}
+            <span className={cx("flex min-w-0 items-center gap-1.5", line.text && "flex-[1_1_14rem]")}>
+              <span className={cx("flex shrink-0 items-center", line.tone)} aria-hidden="true">
+                {line.icon === "spinner" ? <Spinner size={11} /> : <Icon name={line.icon} size={12} />}
+              </span>
+              {line.text && (
+                <p ref={note.ref} className={cx("min-w-0 [overflow-wrap:anywhere]", !open && "line-clamp-1 max-sm:line-clamp-2")} title={line.text}
+                  data-triage-note={outcome.kind === "triage" ? "" : undefined}>
+                  {line.text}
+                </p>
+              )}
+            </span>
+            <span className={cx("flex shrink-0 items-center gap-1.5 empty:hidden pointer-coarse:gap-3", line.text && "ml-auto")}>
+              {(outcome.kind === "failed" || outcome.kind === "uncertain") && retryRun !== undefined && (
+                <button type="button" disabled={busy} onClick={() => void retry(retryRun)} className="touch-hit shrink-0 rounded-chip font-medium text-ink hover:underline disabled:opacity-40">
+                  {t("inbox.try_again")}
+                </button>
+              )}
+              {target && "route" in target && (
+                <a href={href(target.route)} onClick={(e) => onLinkClick(e, target.route)} className={LINK} data-delivery-ref="">
+                  {t("inbox.view")}<Icon name="chevronRight" size={12} />
+                </a>
+              )}
+              {target && "url" in target && (
+                <a href={target.url} target="_blank" rel="noopener noreferrer" className={LINK} data-delivery-ref="">
+                  {t("inbox.view")}<Icon name="chevronRight" size={12} />
+                </a>
+              )}
+              {todo && (
+                <a href={href({ name: "todos", id: todo })} onClick={(e) => onLinkClick(e, { name: "todos", id: todo })} className={LINK} data-linked-todo={todo}>
+                  {t("inbox.linked_todo")}
+                </a>
+              )}
+              {item.linked_a2a_task_id && (
+                <button type="button" onClick={() => void toggleTask()} aria-expanded={task !== null} className={LINK} data-linked-task={item.linked_a2a_task_id}>
+                  {t("inbox.linked_task")}
+                </button>
+              )}
+            </span>
+            {open && detail && <p className="basis-full text-ink-3 [overflow-wrap:anywhere]" data-error-detail="">{t("inbox.error_detail", { error: detail })}</p>}
           </div>
-          {(task.summary || task.error) && <p className="break-words text-ink-2">{task.summary || task.error}</p>}
-        </div>
-      )}
+        )}
+        {task && (
+          <div className="flex flex-col gap-1 rounded-control border border-line px-2.5 py-2 text-label" data-task-detail={task.task_id}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <A2AStateBadge state={task.state} />
+              <span className="text-ink-2">{t("inbox.task_peer", { peer: task.peer_id })}</span>
+              <a href={href({ name: "todos", view: "external", task: task.task_id })} onClick={(e) => onLinkClick(e, { name: "todos", view: "external", task: task.task_id })}
+                className="touch-hit ml-auto text-accent-ink">{t("inbox.task_open")}</a>
+            </div>
+            {(task.summary || task.error) && <p className="break-words text-ink-2">{task.summary || task.error}</p>}
+          </div>
+        )}
+      </div>
     </li>
   );
 }
