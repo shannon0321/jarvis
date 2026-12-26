@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -422,6 +424,29 @@ func TestAgentSendSaysQueued(t *testing.T) {
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "s1abcdef", "text": "看一下 CI"})
 	if err != nil || !strings.HasPrefix(res, "Queued for") {
 		t.Fatalf("queued: %s %v", res, err)
+	}
+}
+
+func TestAgentSendClosedRuntimeNamesTheNextStep(t *testing.T) {
+	for _, tc := range []struct{ code, data, want string }{
+		{"unavailable", `{"delivered":"none"}`, "send again only once it shows idle (no task was made)"},
+		{assistantwire.CodeDeliveryUnknown, `{"delivered":"unknown"}`, "the message may have arrived or may still arrive"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			s, f := newQuietService(t)
+			cause := &rpc.Error{Code: tc.code, Message: "acp: connection closed", Data: json.RawMessage(tc.data)}
+			f.setSessions("box", proto.Session{SessionID: "s1abcdef", MachineID: "box", Agent: "agy", Status: proto.StatusIdle})
+			f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) { return nil, cause })
+			result, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "s1abcdef", "text": "Check the build",
+				"task": map[string]any{"title": "Check the build"}})
+			if !errors.Is(err, cause) {
+				t.Fatalf("lost original cause: %v", err)
+			}
+			refusal := resultText(toolreg.Result(result, err))
+			if !strings.Contains(refusal, cause.Message) || !strings.Contains(refusal, tc.want) || strings.Count(refusal, "agent_read") != 1 {
+				t.Fatalf("send refusal: %s", refusal)
+			}
+		})
 	}
 }
 

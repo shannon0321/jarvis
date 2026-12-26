@@ -639,6 +639,9 @@ func (h *handedTask) sendFailed(ctx context.Context, s *Service, err error) erro
 		}
 		return fmt.Errorf("%w (the message may have arrived or may still arrive; check with agent_read before sending again)", err)
 	}
+	if errCode(err) == "unavailable" && nodeDelivered(err) == "none" {
+		err = fmt.Errorf("%w. Check the Agent's runtime status with agent_read and send again only once it shows idle", err)
+	}
 	if h != nil && h.member { // a member whose first message did not go leaves the to-do again
 		if t, ok := s.todoNow(h.todo.ID); ok {
 			if i := slices.IndexFunc(t.Agents, func(a TodoAgent) bool {

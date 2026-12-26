@@ -54,7 +54,7 @@ func (w Window) Slice(data, id string, scope Scope, now time.Time) (Page, error)
 	sign := func(pos int) string { return scope.Sign(id, pos, expiry, tail, data) }
 	if w.Cursor != "" {
 		parts := strings.Split(w.Cursor, ".")
-		invalid := errors.New("cursor expired, changed or unavailable")
+		invalid := errors.New("cursor expired, changed or unavailable. For a read-only tool, call again without cursor")
 		if len(parts) != 4 || parts[0] != id {
 			return Page{}, invalid
 		}

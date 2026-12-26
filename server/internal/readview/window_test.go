@@ -11,6 +11,7 @@ func TestWindowPreservesRunesRejectsChangedViewsAndExpires(t *testing.T) {
 	var b Book
 	now := time.Unix(100, 0)
 	data := "ab🌱🌱🌱c"
+	const restart = "cursor expired, changed or unavailable. For a read-only tool, call again without cursor"
 	for _, view := range []string{"head", "tail"} {
 		w := Window{Max: 5, View: view}
 		scope := b.Bind(t.Context(), "reader", "one")
@@ -29,11 +30,11 @@ func TestWindowPreservesRunesRejectsChangedViewsAndExpires(t *testing.T) {
 				break
 			}
 			w.Cursor = page.Next
-			if _, err := w.Slice(data+"x", "v1", scope, now); err == nil {
-				t.Fatal("data changed")
+			if _, err := w.Slice(data+"x", "v1", scope, now); err == nil || err.Error() != restart {
+				t.Fatalf("changed view: %v", err)
 			}
-			if _, err := w.Slice(data, "v1", scope, now.Add(Lifetime)); err == nil {
-				t.Fatal("expired")
+			if _, err := w.Slice(data, "v1", scope, now.Add(Lifetime)); err == nil || err.Error() != restart {
+				t.Fatalf("expired cursor: %v", err)
 			}
 		}
 		if got != data {
