@@ -267,7 +267,7 @@ func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t 
 	if !s.isMain(ctx, sid) { // only the owner's Agents launcher and tiers, with a profile in use or without
 		own, err := s.agentLaunchers(ctx)
 		if err == nil && !own.has(name, "") {
-			err = notAnAgentsLauncher(name)
+			err = own.refusal(name)
 		}
 		if err != nil {
 			return err

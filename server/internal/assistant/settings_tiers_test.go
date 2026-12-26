@@ -123,7 +123,7 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	putTierProfiles(t, s, "economy", map[string]ModelTier{"ui": {Launcher: "agy", Model: "agy-example"}}, nil)
+	putTierProfiles(t, s, "economy", map[string]ModelTier{"ui": {Launcher: "agy", Model: "agy-example"}, "quick": {Launcher: "agy"}}, nil)
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy"})
 	setLaunchPolicy(t, s, &launchpolicy.Rules{Machines: map[string]launchpolicy.Scope{"box": {DenyLaunchers: []string{"relay", "agy"}}}})
 	for _, tc := range []struct {
@@ -132,7 +132,7 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 		byMain        bool
 		want, model   string
 	}{
-		{"an Agent names it", "server", agents.Run{Launcher: "relay", Model: "relay-large"}, false, "not the Agents' launcher or one of an active tier", ""},
+		{"an Agent names it", "server", agents.Run{Launcher: "relay", Model: "relay-large"}, false, `not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": agy, tier "ui": agy)`, ""},
 		{"Main names it", "server", agents.Run{Launcher: "relay", Model: "relay-large", Effort: "high"}, true, "", "relay-large"},
 		{"with the launcher's own model", "server", agents.Run{Launcher: "relay"}, true, "", "relay-large"},
 		{"another launcher's model", "server", agents.Run{Launcher: "relay", Model: "agy-example"}, true, `"agy-example" is not available on launcher "relay"`, ""},

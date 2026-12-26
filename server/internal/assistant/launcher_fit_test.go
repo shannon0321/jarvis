@@ -405,7 +405,7 @@ func TestATasksLauncherAndModelAreCheckedBeforeAnythingStarts(t *testing.T) {
 	for _, c := range []struct{ name, conversation, machine, model, tier, want string }{
 		{"not on that computer", "conv1", "l4", "relay/relay-large", "", "l4 上没有启动器 relay"},
 		{"a scope that denies it", "conv1", "server", "relay/relay-large", "", "server"},
-		{"another conversation", "side1", "box", "relay/relay-large", "", "not the Agents' launcher or one of an active tier"},
+		{"another conversation", "side1", "box", "relay/relay-large", "", `not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": gateway)`},
 		{"another launcher's model", "conv1", "box", "relay-large", "", `on box these do: relay. Give model as "<launcher>/relay-large"`},
 		{"another launcher's model for a tier", "conv1", "box", "relay-large", "quick", `launcher "gateway" runs this task`},
 	} {

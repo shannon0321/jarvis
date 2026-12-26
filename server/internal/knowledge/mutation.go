@@ -668,7 +668,8 @@ func askQuestions(ctx context.Context, corpus searchSnapshot, overlay []Page, c 
 		}
 		found := ask(q)
 		if asked = append(asked, found); !found.Matched {
-			return asked, nil, fmt.Errorf("question %q does not find the page; ask it in words the page has", q)
+			first := after().rank(q, SearchOptions{Top: 3}, now).Scored
+			return asked, nil, unfound(q, lex.tokenize(q), pageWords(overlay, target), first)
 		}
 	}
 	had, has := pageWords(corpus.pages, c.Paths[0]), pageWords(overlay, target)
@@ -682,6 +683,29 @@ func askQuestions(ctx context.Context, corpus searchSnapshot, overlay []Page, c 
 		}
 	}
 	return asked, lost, ctx.Err()
+}
+
+// unfound refuses a question that does not find the page and says what to change: its words the page lacks, and the
+// pages found first, by path alone.
+func unfound(q string, words []string, page map[string]bool, first []ScoredHit) error {
+	var hint []string
+	if lacking := slices.DeleteFunc(words, func(word string) bool { return page[word] }); len(lacking) > 0 {
+		hint = append(hint, "not on the page: "+strings.Join(lacking, " "))
+	}
+	var paths []string
+	for _, hit := range first {
+		if !slices.Contains(paths, hit.Path) { // two sections of a page are two hits
+			paths = append(paths, hit.Path)
+		}
+	}
+	if len(paths) > 0 {
+		hint = append(hint, "found first: "+strings.Join(paths, ", ")+" (patch one of those if it already says this)")
+	}
+	why := fmt.Sprintf("question %q does not find the page; ask it in words the page has", q)
+	if len(hint) > 0 {
+		why += " (" + strings.Join(hint, "; ") + ")"
+	}
+	return errors.New(why)
 }
 
 // pageWords is everything one of pages can be found by.

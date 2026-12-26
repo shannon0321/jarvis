@@ -10,6 +10,41 @@ import (
 	"testing"
 )
 
+// A refused question says what to change: the words the page does not have, and up to three pages found first, once
+// each, by path and never by their text.
+func TestARefusedQuestionSaysWhatToChange(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		targetPage: runbookPage("target", "Cobalt manometer", "Read the amber dial."),
+		"knowledge/entities/runbooks/landing.md": runbookPage("landing", "Parachute drill",
+			"Bend the knees as the parachute lands.\n\n## Feet\nParachute landing on both feet."),
+	}
+	for _, n := range []string{"one", "two", "three", "four"} {
+		files["knowledge/entities/runbooks/glider-"+n+".md"] = runbookPage("glider-"+n, "Glider "+n, "Tow the glider to the winch.")
+	}
+	s := newStore(t, "local", files)
+	refused := func(question string) string {
+		t.Helper()
+		_, err := s.engine.Change(t.Context(), Change{Operation: "patch", Paths: []string{targetPage}, Message: "knowledge: dial",
+			Edits: []BodyEdit{{Replace: "amber dial", With: "violet dial"}}, Verify: []string{question}, NoPublish: true})
+		if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf("question %q does not find the page", question)) ||
+			strings.Contains(err.Error(), "knees") || strings.Contains(err.Error(), "winch") {
+			t.Fatalf("%q: %v", question, err)
+		}
+		return err.Error()
+	}
+	const hint = " (patch one of those if it already says this))"
+	got := refused("parachute landing")
+	if !strings.Contains(got, "not on the page: parachute landing") ||
+		!strings.HasSuffix(got, "found first: knowledge/entities/runbooks/landing.md"+hint) {
+		t.Fatalf("a page with two sections that answer is named once: %s", got)
+	}
+	got = refused("glider tow")
+	if !strings.Contains(got, "not on the page: glider tow") || strings.Count(got, "/glider-") != 3 {
+		t.Fatalf("three of the pages found first: %s", got)
+	}
+}
+
 // recallStore is a store large enough for the ranker to tell rare words from common ones.
 func recallStore(t *testing.T, pages map[string]string) store {
 	t.Helper()

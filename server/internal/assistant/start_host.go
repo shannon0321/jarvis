@@ -88,7 +88,22 @@ func (a agentLaunchers) admit(launcher string) error {
 	if a.profile == nil || a.has(launcher, "") {
 		return nil
 	}
-	return notAnAgentsLauncher(launcher)
+	return a.refusal(launcher)
+}
+
+// refusal names what the Agent may use instead, so that the next call is right.
+func (a agentLaunchers) refusal(launcher string) error {
+	var tiers []string
+	if a.profile != nil {
+		for name, tier := range a.profile.Tiers {
+			tiers = append(tiers, fmt.Sprintf("tier %q: %s", name, tier.Launcher))
+		}
+	}
+	if len(tiers) == 0 {
+		return notAnAgentsLauncher(launcher)
+	}
+	slices.Sort(tiers)
+	return fmt.Errorf("%w (%s)", notAnAgentsLauncher(launcher), strings.Join(tiers, ", "))
 }
 
 func notAnAgentsLauncher(launcher string) error {
