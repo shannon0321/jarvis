@@ -76,6 +76,7 @@ type Reader struct {
 	loads            singleflight.Group
 	rows             map[Ref]*list.Element
 	rowOrder         list.List
+	rowBytes         int64
 	mu               sync.Mutex
 	cache            map[Ref]*list.Element
 	lru              list.List
@@ -222,6 +223,7 @@ type generation struct {
 	fork        *atomic.Bool // the parent projection's append lease also identifies its snapshot
 	effective   []agyStep
 	projection  *Projection
+	summary     *Projection
 	bytes       int64
 	used        time.Time // last read, protected by Reader.mu
 }
@@ -249,12 +251,16 @@ func (r *Reader) current(ref Ref) (*generation, *watchMark) {
 
 // commit fences both the cached generation and the watch that owns its body retention.
 func (r *Reader) commit(ref Ref, before, next *generation, mark *watchMark) bool {
-	if !next.projection.rowOnly {
-		next.bytes = next.retainedBytes()
-	}
+	next.bytes = next.retainedBytes()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.cache[ref]
+	if next.projection.rowOnly {
+		if e != nil {
+			return false
+		}
+		e = r.rows[ref]
+	}
 	if r.watched[ref] != mark || e == nil && before != nil || e != nil && e.Value != before {
 		return false
 	}
@@ -339,6 +345,13 @@ func (r *Reader) readChain(ref Ref, chain []Ref, summary bool) (readResult, erro
 		return readResult{}, os.ErrInvalid
 	}
 	for range 4 {
+		var row *generation
+		if summary {
+			row = r.summaryRow(ref)
+			if row.unchanged(nil, 0) {
+				return readResult{generation: row}, nil
+			}
+		}
 		before, mark := r.current(ref)
 		var seen uint64
 		if mark != nil {
@@ -347,7 +360,11 @@ func (r *Reader) readChain(ref Ref, chain []Ref, summary bool) (readResult, erro
 		if before.unchanged(mark, seen) { // changes.go
 			return readResult{generation: before}, nil
 		}
-		result, err := r.readOnce(ref, chain, before, mark, summary && before == nil)
+		rowOnly := summary && before == nil
+		if rowOnly {
+			before = row
+		}
+		result, err := r.readOnce(ref, chain, before, mark, rowOnly)
 		if !errors.Is(err, errChanged) {
 			if err == nil && result.generation != nil && !result.projection.rowOnly && mark != nil {
 				mark.read.Store(seen)
@@ -375,13 +392,18 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 	if err != nil {
 		return readResult{}, err
 	}
+	if rowOnly {
+		// Detached summaries report the cold history identity. Rewrite identity belongs to detail generations.
+		full.rev.rewrite, compact.rev.rewrite = "", ""
+	}
 	ovFile, _ := regularStat(brain, overlayPath)
 	inputFile, _ := regularStat(brain, inputPath)
 	next := &generation{ref: ref, full: full, compact: compact, overlayFile: ovFile, inputFile: inputFile}
-	startingWatch := mark != nil && mark.read.Load() == 0
+	startingWatch := !rowOnly && mark != nil && mark.read.Load() == 0
 	unchanged := before != nil && sameFile(full.file, before.full.file) && sameFile(compact.file, before.compact.file)
-	sameOverlay := before != nil && sameFile(ovFile, before.overlayFile)
-	sameInputs := before != nil && sameFile(inputFile, before.inputFile)
+	hasSidecars := before != nil && before.projection.appendLease != nil
+	sameOverlay := hasSidecars && sameFile(ovFile, before.overlayFile)
+	sameInputs := hasSidecars && sameFile(inputFile, before.inputFile)
 	if sameInputs {
 		next.inputs = before.inputs
 	} else if inputFile != nil {
@@ -473,32 +495,38 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 	}
 	start := 0
 	if before != nil && !startingWatch && before.projection.mapping != nil && before.projection.token == h.token && before.projection.kind == h.kind &&
-		next.fork == nil && !before.projection.fallbackTimes && canAppendSteps(before.effective, next.effective) {
+		next.fork == nil && !before.projection.fallbackTimes && (!rowOnly || sameOverlay && sameInputs) &&
+		(canAppendSteps(before.effective, next.effective) || rowOnly && slices.EqualFunc(before.effective, next.effective, sameFoldedBody)) {
 		start = len(before.effective)
 		h.continueProjection(before.projection)
-	} else if before != nil && next.fork == nil && (mark == nil || startingWatch) {
+		h.row, h.timerIDs = before.projection.row, before.projection.timerIDs
+	} else if before != nil && next.fork == nil && (rowOnly || mark == nil || startingWatch) {
 		if err := restoreExports(brain, &next.full, &next.compact); err != nil {
 			return readResult{}, err
 		}
 		steps, _, _ = reconcileExports(next.full, next.compact)
 		next.effective, _ = next.overlaySteps(steps, false)
 	}
-	for _, step := range next.full.fold.steps {
-		if step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT") {
-			h.fullInput = step
-			if step.stripped {
-				h.fullInput = before.projection.fullInput
+	if !rowOnly {
+		for _, step := range next.full.fold.steps {
+			if step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT") {
+				h.fullInput = step
+				if step.stripped {
+					h.fullInput = before.projection.fullInput
+				}
+				break
 			}
-			break
 		}
 	}
 	h.mapSteps(next.effective[start:], fallback)
-	if mark == nil && !rowOnly {
+	if rowOnly || mark == nil {
 		stripSettledSteps(next.full.fold.steps)
 		stripSettledSteps(next.compact.fold.steps)
 		stripSettledSteps(next.effective)
 	}
-	if !rowOnly {
+	if rowOnly {
+		h.compactSummary()
+	} else {
 		if sameOverlay {
 			h.workItems = before.projection.workItems
 		} else {
@@ -704,7 +732,9 @@ func readNativeExport(brain *os.Root, conversation, path string, before *generat
 		if compact {
 			previous = &before.compact
 		}
-		if sameFile(info, previous.file) {
+		if previous.appendLease == nil {
+			previous = nil // A reduced row published by a detail read has no native cursor.
+		} else if sameFile(info, previous.file) {
 			return *previous, nil
 		}
 	}

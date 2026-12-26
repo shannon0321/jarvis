@@ -177,6 +177,7 @@ type runtimeConn struct {
 	ready    bool            // runtime.hello arrived
 	listed   bool            // a runtime.sessions arrived on this connection: before that nobody knows what it runs
 	sessions []proto.Session // its last runtime.sessions
+	rowIndex map[string]int  // first position of each session id, under mu with sessions
 	watched  map[string]bool // sessions this connection was asked to watch, including an attempt still pending
 	// watchTokens identifies the current attempt for each watched session. The counter is per connection and is never
 	// reset while it can have an RPC outstanding, so a late error cannot clear a newer attempt or a later hub watch.
@@ -271,12 +272,25 @@ func splitRuntimeChild(id string) (parent, child string, ok bool) {
 func (h *runtimeConn) row(id string) (proto.Session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, s := range h.sessions {
-		if s.SessionID == id {
-			return s, true
-		}
+	if h.rowIndex == nil && len(h.sessions) != 0 {
+		h.setSessionsLocked(h.sessions) // A connection constructed with rows already set.
+	}
+	if i, ok := h.rowIndex[id]; ok {
+		return h.sessions[i], true
 	}
 	return proto.Session{}, false
+}
+
+// setSessionsLocked replaces the list and its index together. The caller holds h.mu.
+func (h *runtimeConn) setSessionsLocked(rows []proto.Session) {
+	h.sessions = rows
+	h.rowIndex = nil
+	if len(rows) != 0 {
+		h.rowIndex = make(map[string]int, len(rows))
+		for i := len(rows) - 1; i >= 0; i-- {
+			h.rowIndex[rows[i].SessionID] = i
+		}
+	}
 }
 
 // listLen is how many rows its last runtime.sessions kept.

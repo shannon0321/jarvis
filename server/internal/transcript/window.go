@@ -51,6 +51,7 @@ type window struct {
 	// background: lines mentioning a backgrounded Codex command (codexPendingAt); none in most rollouts.
 	background []int
 	codex      bool
+	splitTurn  bool            // the cold window started inside a large Claude turn
 	start      int             // the first window's first line: the File's meta parses from there
 	ids        map[string]bool // tasks whose earlier notifications the File's meta has seen
 }
@@ -211,8 +212,9 @@ func scanLines(fh io.ReaderAt, size int64) (starts []int64, notif []notifSeed, b
 	return starts, notif, bash, ultracode, background, first, lastNL, nil
 }
 
-// openWindow reads a big file cold: counts its lines, parses the window at its end. ok is false when no turn start
-// is close enough to the end to make a window worth it (the caller reads the file whole). Callers hold f.mu.
+// openWindow reads a big file cold: counts its lines and parses the window at its end. Very large Claude turns
+// can start at a complete line inside the turn. Smaller files and Codex keep their turn-aligned behavior.
+// Callers hold f.mu.
 func (f *File) openWindow(fh windowSource, size int64) (fresh []proto.Item, ok bool, err error) {
 	w, firstHash, lastNL, err := f.windowIndex(fh, size)
 	if err != nil {
@@ -224,13 +226,19 @@ func (f *File) openWindow(fh windowSource, size int64) (fresh []proto.Item, ok b
 		return nil, false, nil
 	}
 	// The window starts at the line windowBytes before the end (Codex: the turn starting there or before).
-	from := sort.Search(n, func(i int) bool { return starts[i] >= size-f.windowSize() })
+	width := f.windowSize()
+	from := sort.Search(n, func(i int) bool { return starts[i] >= size-width })
 	b := max(from, 1)
 	if w.codex || f.sources.Agent != "" {
-		b = f.findTurn(fh, w, b, lastNL, size-4*f.windowSize())
+		b = f.findTurn(fh, w, b, lastNL, size-4*width)
 	}
 	if b <= 1 {
-		return nil, false, nil
+		if w.codex || size <= 4*width {
+			return nil, false, nil
+		}
+		// Use the last complete record even when it alone exceeds the byte window.
+		b = min(n, 1+sort.Search(n, func(i int) bool { return starts[i] >= lastNL-width }))
+		w.splitTurn = true
 	}
 	data := make([]byte, lastNL-starts[b-1])
 	if _, err := fh.ReadAt(data, starts[b-1]); err != nil {
@@ -242,6 +250,7 @@ func (f *File) openWindow(fh windowSource, size int64) (fresh []proto.Item, ok b
 	// and then drop the notification that ended it as one already shown.
 	w.ids = seedTaskIDs(data)
 	meta := f.seeded(fh, w, b, lastNL, w.ids)
+	f.seedSplitTools(fh, w, b, data, &meta)
 	meta.claudeReceiptParent = newClaudeReceiptParent(fh, w, b, meta.Sidechain)
 	f.enableToolLoop(&meta)
 	var kept []proto.Item
@@ -275,7 +284,7 @@ func (f *File) seeNotifications(data []byte) {
 			fresh[id], w.ids[id] = true, true
 		}
 	}
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && (!w.splitTurn || !bytes.Contains(data, claudeToolResultMarker)) {
 		return
 	}
 	fh, err := openTranscript(f.Path)
@@ -283,6 +292,10 @@ func (f *File) seeNotifications(data []byte) {
 		return
 	}
 	defer fh.Close()
+	f.seedSplitTools(fh, w, w.start, data, &f.meta)
+	if len(fresh) == 0 {
+		return
+	}
 	scratch := Meta{Sidechain: f.meta.Sidechain, Codex: w.codex, notified: f.meta.notified, taskCalls: maps.Clone(f.meta.taskCalls),
 		handbacks: f.meta.handbacks, agentCalls: maps.Clone(f.meta.agentCalls)}
 	last := 0
@@ -332,9 +345,9 @@ func (w *window) lineStart(n int, end int64) int64 {
 // latest (the start of the line after it, or the end of the last line).
 func (f *File) findTurn(fh io.ReaderAt, w *window, at int, end, floor int64) int {
 	hi := at
-	for hi >= 1 {
+	for hi >= 1 && w.starts[hi-1] >= floor {
 		lo := hi
-		for lo > 1 && w.starts[hi-1]-w.starts[lo-2] < min(f.windowSize(), 64<<10) {
+		for lo > 1 && w.starts[lo-2] >= floor && w.starts[hi-1]-w.starts[lo-2] < min(f.windowSize(), 64<<10) {
 			lo--
 		}
 		blockEnd := end
@@ -346,9 +359,6 @@ func (f *File) findTurn(fh io.ReaderAt, w *window, at int, end, floor int64) int
 			return 0
 		}
 		for n := hi; n >= lo; n-- {
-			if w.starts[n-1] < floor {
-				return 0
-			}
 			a := w.starts[n-1] - w.starts[lo-1]
 			z := int64(len(data))
 			if n < hi {
@@ -466,11 +476,43 @@ func (f *File) seeded(fh io.ReaderAt, w *window, b int, end int64, ids map[strin
 			sawUser = probe.sawUser
 		}
 	}
+	if w.splitTurn && f.sources.Agent != "" {
+		// A tail within a turn still shares the earlier input's facet identity.
+		const previousTurn = "\x00"
+		firstImage := b
+		lastMatchingMention(fh, w.starts, w.starts[b-1], 0, [][]byte{[]byte(`"type":"user"`)}, func(n int) bool {
+			if size(n) > 64<<10 {
+				var head [1024]byte
+				got, _ := fh.ReadAt(head[:], w.starts[n-1])
+				if !bytes.Contains(head[:got], []byte(`"type":"user"`)) || bytes.Contains(head[:got], []byte(`"type":"tool_result"`)) {
+					return false
+				}
+			}
+			line := readLine(n)
+			if bytes.Contains(line, []byte(`"type":"tool_result"`)) {
+				return false
+			}
+			probe := Meta{Sidechain: f.meta.Sidechain, sawUser: n > 2, facetTurn: previousTurn}
+			for _, item := range f.parseLine(n, line, &probe) {
+				if item.Kind == proto.KindImage && !item.Queued && item.Facets.Input != nil {
+					firstImage = min(firstImage, n)
+				}
+			}
+			if probe.facetTurn != previousTurn {
+				scratch.facetTurn = probe.facetTurn
+				return true
+			}
+			return false
+		})
+		if scratch.facetTurn == "" && firstImage < b {
+			scratch.facetTurn = fmt.Sprintf("t%d", firstImage)
+		}
+	}
 	return Meta{Sidechain: f.meta.Sidechain, Codex: w.codex, notified: scratch.notified, taskCalls: scratch.taskCalls,
 		handbacks: scratch.handbacks, agentCalls: scratch.agentCalls, bashInput: bash,
 		Ultracode: ultra.Ultracode, UltracodeAt: ultra.UltracodeAt, UltracodeSince: ultra.UltracodeSince, ultracodeCommand: ultra.ultracodeCommand,
 		usage: usage, codexTotal: tokenuse.CodexTotalFrom(codexTotal), sawUser: sawUser,
-		codexPending: pending, codexPendingIDs: pendingIDs}
+		codexPending: pending, codexPendingIDs: pendingIDs, facetTurn: scratch.facetTurn}
 }
 
 // codexPendingAt is the backgrounded Codex commands a full read has pending when it reaches line b: started in the
@@ -615,10 +657,17 @@ func (f *File) loadOlder() int64 {
 	}
 	w := f.win
 	end := w.starts[f.base] // where the parsed lines start
-	from := sort.Search(f.base, func(i int) bool { return w.starts[i] >= end-f.windowSize() })
+	width := f.windowSize()
+	from := sort.Search(f.base, func(i int) bool { return w.starts[i] >= end-width })
 	b := max(min(from+1, f.base), 1)
 	if w.codex || f.sources.Agent != "" {
-		if b = f.findTurn(fh, w, b, end, 0); b == 0 {
+		floor := int64(0)
+		if w.splitTurn {
+			floor = end - 4*width
+		}
+		if turn := f.findTurn(fh, w, b, end, floor); turn != 0 {
+			b = turn
+		} else if floor <= 0 {
 			b = 1 // the first line starts everything
 		}
 	}
@@ -627,6 +676,7 @@ func (f *File) loadOlder() int64 {
 		return 0
 	}
 	meta := f.seeded(fh, w, b, end, seedTaskIDs(data))
+	f.seedSplitTools(fh, w, b, data, &meta)
 	meta.claudeReceiptParent = newClaudeReceiptParent(fh, w, b, meta.Sidechain)
 	var older []proto.Item
 	if f.tree != nil && f.tree.complete {
@@ -797,6 +847,10 @@ func lastMention(fh io.ReaderAt, starts []int64, end int64, needles [][]byte) in
 
 // lastMentionWithin is lastMention looking back only to floor.
 func lastMentionWithin(fh io.ReaderAt, starts []int64, end, floor int64, needles [][]byte) int {
+	return lastMatchingMention(fh, starts, end, floor, needles, nil)
+}
+
+func lastMatchingMention(fh io.ReaderAt, starts []int64, end, floor int64, needles [][]byte, accept func(int) bool) int {
 	const block = 4 << 20
 	keep := 0 // a needle split across two blocks
 	for _, n := range needles {
@@ -811,12 +865,24 @@ func lastMentionWithin(fh io.ReaderAt, starts []int64, end, floor int64, needles
 		}
 		at := -1
 		for _, n := range needles { // the last one, by forward searches: bytes.Index is much faster than LastIndex
+			line := 0
 			for i := 0; ; {
 				j := bytes.Index(data[i:], n)
 				if j < 0 {
 					break
 				}
-				at, i = max(at, i+j), i+j+1
+				i += j + 1
+				if accept != nil {
+					next := sort.Search(len(starts), func(k int) bool { return starts[k] > lo+int64(i-1) })
+					if next == line {
+						continue
+					}
+					line = next
+					if !accept(line) {
+						continue
+					}
+				}
+				at = max(at, i-1)
 			}
 		}
 		if at >= 0 {

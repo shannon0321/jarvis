@@ -193,7 +193,7 @@ func (n *Node) listStarted(h *runtimeConn, started proto.Session, transcript str
 		}
 	}
 	if !found {
-		h.sessions = append(h.sessions, s)
+		h.setSessionsLocked(append(h.sessions, s))
 	}
 	if known {
 		if h.transcripts == nil {

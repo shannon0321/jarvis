@@ -602,7 +602,8 @@ func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map
 	if h.draining {
 		list = harness.RetainMovingSessions(h.sessions, list, b.moving)
 	}
-	h.sessions, h.listed = list, true
+	h.setSessionsLocked(list)
+	h.listed = true
 	rt := h.hello.Runtime
 	h.mu.Unlock()
 	b.backAgain(rt) // its rows while it was away (runtimeaway.go): this list says what it has
@@ -943,13 +944,15 @@ func (b *runtimeRegistry) moved(id string, from, to *runtimeConn) {
 	defer b.mu.Unlock()
 	from.mu.Lock()
 	sessions, row, found := harness.TakeSession(from.sessions, id)
-	from.sessions = sessions
+	if found {
+		from.setSessionsLocked(sessions)
+	}
 	from.mu.Unlock()
 	if found {
 		harness.MarkOffline(&row)
 		to.mu.Lock()
 		if !slices.ContainsFunc(to.sessions, func(s proto.Session) bool { return s.SessionID == id && s.Status != proto.StatusOffline }) {
-			to.sessions = harness.UpsertSession(to.sessions, row)
+			to.setSessionsLocked(harness.UpsertSession(to.sessions, row))
 		}
 		to.mu.Unlock()
 	}
