@@ -160,4 +160,47 @@ describe("32 Agents at work", () => {
     await settle(2_000);
     expect(host.querySelector("[data-asked]")!.textContent).toBe("");
   });
+
+  it("updates a large open folder's amber mark and working tooltip on push without redrawing sibling folders", async () => {
+    // Move 14 agents on m1 into /code/weather (14 > 12) while keeping the other projects untouched.
+    const moved = Array.from({ length: 14 }, (_, idx) => {
+      const id = `big${idx}`;
+      return { id, row: { s: { machine_id: "m1", session_id: id, title: `Big ${idx}`, cwd: "/code/weather", repo_root: "/code/weather", agent: "claude", status: "working", state: "working", started_at: at(-7_200_000 - idx * 1000), updated_at: at(-idx * 100) }, f: { state: "working", project: "/code/weather" } } };
+    });
+    const weather = () => group("m1", "/code/weather");
+    await act(async () => {
+      const base = digests.get("m1")!;
+      digests.set("m1", base + 1);
+      Socket.last.push({ type: "rows", kind: "session", scope: "m1", base: `${base}`, digest: `${base + 1}`, rows: [...rowsOf("m1"), ...moved], event_seq: ++seq });
+    });
+    await settle(150);
+    const total = weather().querySelectorAll("[data-sidebar-session]").length;
+    expect(total).toBeGreaterThan(12);
+    expect(weather().querySelector("[data-group-asks]")).toBeNull();
+    expect(weather().querySelector<HTMLButtonElement>("[data-group-heading]")!.title).toContain(`${total} 个工作中`);
+
+    zero();
+    const asked = { ...moved[13]!, row: { ...moved[13]!.row, s: { ...moved[13]!.row.s, state: "needs_you", status: "blocked" }, f: { state: "needs_you", project: "/code/weather" } } };
+    await act(async () => {
+      const base = digests.get("m1")!;
+      digests.set("m1", base + 1);
+      Socket.last.push({ type: "rows", kind: "session", scope: "m1", base: `${base}`, digest: `${base + 1}`, rows: [asked], event_seq: ++seq });
+    });
+    await settle(150);
+    expect(weather().querySelector("[data-group-asks]")).not.toBeNull();
+    expect(weather().querySelector<HTMLButtonElement>("[data-group-heading]")!.title).toContain(`${total - 1} 个工作中`);
+    expect([...drawn.rows.keys()]).toEqual(["big13"]);
+    expect([...drawn.groups].filter(([key]) => !COMPUTERS.includes(key))).toEqual([[expect.stringContaining("/code/weather"), 1]]);
+
+    // Subsequent pushes on a row in the large open folder still redraw only that row (once) and its own heading.
+    zero();
+    await act(async () => {
+      const base = digests.get("m1")!;
+      digests.set("m1", base + 1);
+      Socket.last.push({ type: "rows", kind: "session", scope: "m1", base: `${base}`, digest: `${base + 1}`, rows: [{ ...asked, row: { ...asked.row, s: { ...asked.row.s, updated_at: at(5_000) } } }], event_seq: ++seq });
+    });
+    await settle(150);
+    expect(Object.fromEntries(drawn.rows)).toEqual({ big13: 1 });
+    expect([...drawn.groups].filter(([key]) => !COMPUTERS.includes(key))).toEqual([[expect.stringContaining("/code/weather"), 1]]);
+  });
 });

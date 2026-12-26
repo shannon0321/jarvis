@@ -34,7 +34,7 @@ const show = async (sessions: Session[], over: object = {}) => {
 };
 /** The list as it reads: headings (## of a computer) with how many are under them, a folded one with "…", rows by name, and lines in brackets. */
 const read = () => [...host.querySelectorAll<HTMLElement>("[data-sidebar-agents] :is([data-sidebar-session], button[aria-expanded]:not([data-row-menu]))")].filter((el) => !el.closest("[inert]")).map((el) => {
-  const name = el.querySelector(".truncate")!.textContent!, n = el.querySelector("[aria-hidden]:not(svg)")?.textContent;
+  const name = el.querySelector(".truncate")!.textContent!, n = el.querySelector(".tabular-nums > [aria-hidden]")?.textContent ?? el.querySelector("[aria-hidden]:not(svg):not(.status-mark)")?.textContent;
   return el.matches("a") ? name.replace("Agent ", "") : !el.matches("[data-group-heading]") ? `[${el.textContent}]` : `${el.closest("section")!.matches("[data-session-computer]") ? "##" : "#"} ${[name, n].filter(Boolean).join(" ")}${el.ariaExpanded === "true" ? "" : " …"}`;
 });
 const row = (id: string) => host.querySelector<HTMLAnchorElement>(`[data-sidebar-session-key$="/${id}"]`)!;
@@ -223,6 +223,45 @@ describe("a group", () => {
     expect(said()).toEqual(["app: 1 个 Agent 在等你"]);
     await press("Dev box");
     expect(said()).toEqual(["Dev box: 1 个 Agent 在等你"]);
+  });
+
+  it("keeps the quiet amber mark on a large open folder (n > 12) and reports working counts in its heading tooltip without moving rows", async () => {
+    const asks = new Set([4, 31]), works = new Set([0, 3, 6, 8, 10, 13, 16, 18, 20, 23, 26, 29, 32, 35, 38]);
+    const forty = Array.from({ length: 40 }, (_, i) => agent(String(i).padStart(2, "0"), {
+      started_at: ago(1 + i / 100),
+      ...(asks.has(i) ? { state: "needs_you" as const, status: "needs_you" as const }
+        : works.has(i) ? { state: "working" as const, status: "working" as const }
+        : { updated_at: ago(2 + i / 100) }),
+    }));
+    const small = Array.from({ length: 12 }, (_, i) => agent(`s${i}`, {
+      repo_root: "/work/notes",
+      started_at: ago(1 + i / 100),
+      ...(i === 0 ? { state: "needs_you" as const, status: "needs_you" as const }
+        : i <= 3 ? { state: "working" as const, status: "working" as const }
+        : i === 4 ? { state: "working" as const, status: "working" as const, background_waiting: true }
+        : i === 5 ? { background_working: true }
+        : {}),
+    }));
+    await show([...forty, ...small, agent("m", { machine_id: "m2" })], { machines: [DEV, LAP] });
+    const said = () => [...host.querySelectorAll("[data-group-asks]")].filter((el) => !el.closest("[inert]")).map((el) => `${el.closest("section")!.ariaLabel}: ${el.textContent}`);
+    // Only the large open folder (23 visible rows > 12) carries the open amber mark; neither the small open folder (12) nor the open computer duplicates it.
+    expect(said()).toEqual(["app: 2 个 Agent 在等你"]);
+    const headingOf = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("[data-group-heading]")].find((b) => b.closest("section")!.ariaLabel === label)!;
+    expect(headingOf("app").title.split("\n")).toEqual(["app", "23 个 Agent · 15 个工作中 · 更早 17", "2 个 Agent 在等你"]);
+    expect(headingOf("app").querySelector(".tabular-nums .sr-only")!.textContent).toBe("23 个 Agent · 15 个工作中 · 更早 17");
+    // notes: 3 working + 1 background_working (moves) = 4 working; background_waiting (clock) and needs_you are excluded.
+    expect(headingOf("notes").title.split("\n")).toEqual(["notes", "12 个 Agent · 4 个工作中", "1 个 Agent 在等你"]);
+    expect(headingOf("Dev box").title.split("\n")).toEqual(["Dev box", "35 个 Agent · 19 个工作中", "3 个 Agent 在等你"]);
+    // Row order stays stable when a waiting agent resolves back to working.
+    const beforeOrder = read();
+    await push(agent("31", { started_at: ago(1 + 31 / 100), state: "working", status: "working" }));
+    expect(read()).toEqual(beforeOrder);
+    expect(said()).toEqual(["app: 1 个 Agent 在等你"]);
+    expect(headingOf("app").title.split("\n")).toEqual(["app", "23 个 Agent · 16 个工作中 · 更早 17", "1 个 Agent 在等你"]);
+    // Disconnected hub stops claiming active work.
+    act(() => set({ conn: "connecting" }));
+    expect(headingOf("app").title.split("\n")).toEqual(["app", "23 个 Agent · 更早 17"]);
+    expect(said()).toEqual([]);
   });
 
   it("is folded and opened with all the others by one button and by the keys, those too that stand in a folded one", async () => {

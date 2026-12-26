@@ -5,6 +5,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { t } from "../../i18n";
 import { AGENT_ARCHIVES_FEATURE, useKnownArchivedIdentities } from "../../lib/agent-archives";
 import { isSupervisorRow, withoutBotmux } from "../../lib/agent-filter";
+import { agentLook } from "../../lib/agent-look";
 import { agentComputers, inSight, projectKeys, standing, type AgentComputer, type AgentProject } from "../../lib/agent-projects";
 import { agentTimes, type AgentTime, type TimeStand } from "../../lib/agent-times";
 import { useBotmuxHidden } from "../../lib/agents-display";
@@ -161,7 +162,7 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
     return <SessionRow key={key} s={s} active={isOpen(s)} go={go} onMenu={onMenu} lit={litKey === key} place={placeWords(s, several ? machineWithHub(s.machine_id, machines) : "")} away={away.has(s.machine_id)} cut={cut} later={later} />;
   }, [isOpen, go, onMenu, litKey, several, machines, away, cut]);
   /** What a group draws with, and its fold as it stands. */
-  const groupProps = (at: FoldAt) => ({ draw, isOpen, away, fold, at: at[0], shut: folded(...at) });
+  const groupProps = (at: FoldAt) => ({ draw, isOpen, away, cut, fold, at: at[0], shut: folded(...at) });
   const nameOf = ({ name, above }: AgentProject) => [name || t("sidebar.no_folder"), above].filter(Boolean).join(" · ");
   const folders = ({ id, projects, old }: AgentComputer) => <>
     {projects.map((project) => <Group key={project.key} {...groupProps(projectFold(project))} data-session-group={project.key} icon="folder" title={nameOf(project)} rows={project.rows} project={project} opened={open.has(project.key)} toggle={toggle} />)}
@@ -212,11 +213,11 @@ const earlierOf = (project: AgentProject, label: string, opened: boolean | undef
 
 /** A group, its heading and fold. A push makes every group anew, most of them holding the rows they held before: those are not drawn
  *  again, so everything a group draws comes through its props, compared by what they hold. A computer's folders come as `children`. */
-const Group = memo(function Group({ rows, at, shut, fold, draw, isOpen, away, project, opened, toggle, later, children, ...head }: {
+const Group = memo(function Group({ rows, at, shut, fold, draw, isOpen, away, cut, project, opened, toggle, later, children, ...head }: {
   rows: readonly Session[];
   /** Its fold's key, and whether it is folded. */
   at: string; shut: boolean; fold: (keys: readonly string[], shut: boolean) => void;
-  draw: (s: Session, later?: boolean) => ReactNode; isOpen: (s: Session) => boolean; away: ReadonlySet<string>;
+  draw: (s: Session, later?: boolean) => ReactNode; isOpen: (s: Session) => boolean; away: ReadonlySet<string>; cut: boolean;
   /** A project: its Agents out of sight, and whether their line is open. */
   project?: AgentProject; opened?: boolean; toggle?: (key: string) => void;
   /** Its rows are drawn as they come into view (the days long past). */
@@ -224,9 +225,11 @@ const Group = memo(function Group({ rows, at, shut, fold, draw, isOpen, away, pr
   children?: () => ReactNode;
 } & Pick<ComponentProps<typeof Section>, "icon" | "title" | "reach" | "gone">) {
   const here = rows.find(isOpen), out = project?.earlier.length;
+  const asks = cut ? 0 : rows.filter((s) => sessionListState(s) === "needs_you" && !away.has(s.machine_id)).length;
+  const working = cut ? 0 : rows.filter((s) => !away.has(s.machine_id) && agentLook(s, undefined).state === "working").length;
   return (
-    <Section {...head} n={rows.length} label={[t("sidebar.agent_count", { count: rows.length }), out && `${t("sidebar.earlier")} ${out}`].filter(Boolean).join(" · ")}
-      asks={rows.filter((s) => sessionListState(s) === "needs_you" && !away.has(s.machine_id)).length} folded={shut} onToggle={() => fold([at], !shut)} kept={here && draw(here)}>
+    <Section {...head} n={rows.length} label={t("sidebar.agent_count", { count: rows.length })}
+      asks={asks} working={working} earlier={out} folded={shut} onToggle={() => fold([at], !shut)} kept={here && draw(here)}>
       {children ?? (() => <><Rows of={rows} isOpen={isOpen} draw={(s) => draw(s, later)} />{project && earlierOf(project, t("sidebar.earlier"), opened, toggle!, isOpen, draw)}</>)}
     </Section>
   );
