@@ -69,7 +69,7 @@ func (s *Service) ownSettings() []ownSetting {
 			Value: "{revision, authorizations: [{id?, machine_id, directory, actions, conditions, quote, source, reversible}]}; get first; retain existing entries unchanged or remove them; omit id for new grants; granted_at is set by the server"},
 			get: s.getStandingAuthorizations, set: s.setStandingAuthorizations},
 		{Setting: Setting{Key: "assistant.notes", Title: "About me", Actions: getSet,
-			About: "what Persona knows about the user (Settings › Assistant › About me), Markdown in the assistant's standing instructions",
+			About: "who the user is and how they like to be answered (Settings › Assistant › About me), Markdown that every request of the assistant carries: keep it short. A lasting rule goes to knowledge_create or knowledge_patch with rule, a direction for one goal to its to-do",
 			Value: "a string (Markdown; the whole text)"},
 			get: func(ctx context.Context) (string, error) { return orNone(s.notes(ctx)), nil },
 			set: s.setNotes},

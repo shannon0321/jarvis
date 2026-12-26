@@ -190,7 +190,7 @@ func (s *Service) updateSettings(ctx context.Context, fn func(*Settings) error) 
 	})
 }
 
-func (v Settings) workGuideOn() bool { return v.WorkGuide != nil && *v.WorkGuide }
+func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
 
 // settings are the settings in effect, what the rest of the package reads (the main conversation, the machine, the time
 // zone; isMain and mainTasksQuiet for short): the machine one the hub has (else the hub's default), the launcher the

@@ -27,34 +27,34 @@ func BuiltinProviders(invoke func(ToolManifest) Handler) []ToolProvider {
 // builtins are the manager's own tools. MutatesExternal is whether a call changes something (the owner's tool policy
 // selects the others as tag:read).
 func builtins() []ToolManifest {
-	assistant := func(domain, channel, name string, guide, mutates bool, tags ...string) ToolManifest {
+	assistant := func(domain, channel, name string, mutates bool, tags ...string) ToolManifest {
 		return ToolManifest{
 			Name: name, SchemaName: name, Domain: domain, CapabilitiesTag: append([]string{"assistant", domain}, tags...),
-			TargetChannel: channel, WorkGuide: guide, MutatesExternal: mutates,
+			TargetChannel: channel, MutatesExternal: mutates,
 		}
 	}
 	out := []ToolManifest{
-		assistant("schedule", "schedule", "schedule_followup", false, true),
-		assistant("schedule", "schedule", "schedule_update", false, true),
-		assistant("schedule", "schedule", "schedule_state_set", false, true),
-		assistant("schedule", "schedule", "schedule_cancel", false, true),
-		assistant("schedule", "schedule", "list_followups", false, false),
-		assistant("machines", "", "machines_list", false, false),
-		assistant("machines", "", "machine_redeploy", false, true),
-		assistant("machines", "", "machine_exec", false, true),
-		assistant("agents", "", "agents_list", false, false),
-		assistant("agents", "", "agent_read", true, false, "agents:scoped_read"),
-		assistant("agents", "", "agent_send", true, true, "agents:scoped_send"),
-		assistant("agents", "", "agent_archive", true, true),
-		assistant("interactions", "supervision", "interaction_answer", false, true),
-		assistant("interactions", "supervision", "ask_escalate", false, true),
-		assistant("settings", "", "persona_settings", false, true),
-		assistant("tasks", "supervision", "task_plan", true, true, "orchestration:plan"),
-		assistant("tasks", "supervision", "task_review", false, true, "supervision:review"),
-		assistant("todo", "", "todo_list", true, false, "todo:read"),
-		assistant("todo", "", "todo_get", true, false, "todo:read"),
-		assistant("todo", "", "todo_create", true, true, "todo:write"),
-		assistant("todo", "", "todo_update", false, true, "todo:write"),
+		assistant("schedule", "schedule", "schedule_followup", true),
+		assistant("schedule", "schedule", "schedule_update", true),
+		assistant("schedule", "schedule", "schedule_state_set", true),
+		assistant("schedule", "schedule", "schedule_cancel", true),
+		assistant("schedule", "schedule", "list_followups", false),
+		assistant("machines", "", "machines_list", false),
+		assistant("machines", "", "machine_redeploy", true),
+		assistant("machines", "", "machine_exec", true),
+		assistant("agents", "", "agents_list", false),
+		assistant("agents", "", "agent_read", false, "agents:scoped_read"),
+		assistant("agents", "", "agent_send", true, "agents:scoped_send"),
+		assistant("agents", "", "agent_archive", true),
+		assistant("interactions", "supervision", "interaction_answer", true),
+		assistant("interactions", "supervision", "ask_escalate", true),
+		assistant("settings", "", "persona_settings", true),
+		assistant("tasks", "supervision", "task_plan", true, "orchestration:plan"),
+		assistant("tasks", "supervision", "task_review", true, "supervision:review"),
+		assistant("todo", "", "todo_list", false, "todo:read"),
+		assistant("todo", "", "todo_get", false, "todo:read"),
+		assistant("todo", "", "todo_create", true, "todo:write"),
+		assistant("todo", "", "todo_update", true, "todo:write"),
 		{Name: "report_to_supervisor", SchemaName: "report_to_supervisor", Domain: "supervision", TargetChannel: "supervision",
 			CapabilitiesTag: []string{"worker", "supervision:report"}, AllowWorkNode: true, MutatesExternal: true},
 		// secret_store is called by the approved local CLI and deliberately has no MCP declaration.

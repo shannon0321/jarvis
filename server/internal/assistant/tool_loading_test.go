@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -187,21 +188,20 @@ func TestToolLoadingRanksWhatEachKindDeclares(t *testing.T) {
 	check("load_all_tools on", mcpToolList(t, s, "o1", true, false), sessioncap.Assistant, sessioncap.KindAssistant, true)
 }
 
-// A scheduled task's run declares its patrol tools, so no run loads them one by one, and the work guide defers none.
+// A scheduled task's run declares its patrol tools, so no run loads them one by one.
 func TestAScheduledRunDeclaresItsPatrolTools(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.f.hello.Assistant.MachineID = "mac"
 	s := ft.s
 	rulesKnowledge(t, s)
 	s.originSet(t.Context(), "mac", "run1", OriginTask, "patrol", "")
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
 	patrol := []string{"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
 		"schedule_state_set", "knowledge_search", "knowledge_read"}
 	got := mcpToolList(t, s, "run1", true, false)
 	for name, tool := range got {
 		eager := slices.Index(patrol, name) + 1
-		if tool.CoreRank != eager || tool.DeferLoading != (eager == 0) || tool.WorkGuideTool {
-			t.Errorf("%s: ranked %d, deferred %v, work guide %v", name, tool.CoreRank, tool.DeferLoading, tool.WorkGuideTool)
+		if tool.CoreRank != eager || tool.DeferLoading != (eager == 0) {
+			t.Errorf("%s: ranked %d, deferred %v", name, tool.CoreRank, tool.DeferLoading)
 		}
 	}
 	for _, name := range patrol {
@@ -315,47 +315,19 @@ func TestToolLoadingCopies(t *testing.T) {
 	}
 }
 
-func TestWorkGuideLoadingScope(t *testing.T) {
+func TestWorkGuideDoesNotChangeToolLoading(t *testing.T) {
 	s := newFleetTest(t).s
-	set := func(on, all bool) { setSettings(t, s, func(v *Settings) { v.WorkGuide = &on; v.LoadAllTools = &all }) }
-	ctx := t.Context()
-	tools := []proto.Tool{{Name: "todo_get"}, {Name: "task_plan"}, {Name: "todo_extension"}, {Name: "persona_settings"}}
-	list := func(role sessioncap.Role, kind sessioncap.Kind) []proto.Tool {
-		return loadingOf(s, ctx, tools, role, kind)
-	}
-	set(false, false)
-	baseline := list(sessioncap.Assistant, sessioncap.KindAssistant)
-	set(true, false)
-	for _, tc := range []struct {
-		name  string
-		role  sessioncap.Role
-		kind  sessioncap.Kind
-		guide bool
-	}{
-		{"main", sessioncap.Main, sessioncap.KindMain, true},
-		{"assistant", sessioncap.Assistant, sessioncap.KindAssistant, true},
-		{"a scheduled run", sessioncap.Assistant, sessioncap.KindScheduled, false},
-		{"agent", sessioncap.Worker, sessioncap.KindWorker, false},
-		{"guest", sessioncap.Guest, sessioncap.KindGuest, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := list(tc.role, tc.kind)
-			if got[0].WorkGuideTool != tc.guide || got[1].WorkGuideTool != tc.guide || got[2].WorkGuideTool || got[3].WorkGuideTool {
-				t.Fatal(got)
-			}
-		})
-	}
-	set(true, true)
-	for _, tool := range list(sessioncap.Assistant, sessioncap.KindAssistant) {
-		if tool.WorkGuideTool || tool.DeferLoading {
-			t.Fatalf("load_all_tools left a tool behind discovery: %+v", tool)
+	tools := []proto.Tool{{Name: "agent_read"}, {Name: "agent_send"}, {Name: "agent_archive"}, {Name: "task_plan"},
+		{Name: "todo_get"}, {Name: "todo_list"}, {Name: "todo_create"}}
+	main := loadingOf(s, t.Context(), tools, sessioncap.Main, sessioncap.KindMain)
+	for _, tool := range main {
+		if tool.WorkGuideTool {
+			t.Errorf("%s still carries the work guide deferral flag", tool.Name)
 		}
 	}
-	set(false, false)
-	b, _ := json.Marshal(baseline)
-	off, _ := json.Marshal(list(sessioncap.Assistant, sessioncap.KindAssistant))
-	if string(b) != string(off) || tools[0].WorkGuideTool {
-		t.Fatal("rollback or copy", string(off), string(b))
+	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
+	if off := loadingOf(s, t.Context(), tools, sessioncap.Main, sessioncap.KindMain); !reflect.DeepEqual(off, main) {
+		t.Fatalf("turning off the guide changed tool loading: %+v, want %+v", off, main)
 	}
 }
 

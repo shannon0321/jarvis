@@ -18,8 +18,8 @@ Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of.
         "additionalProperties": false,
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
-          "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
-          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, facts."},
+          "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label, no model or machine."},
+          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, facts. Repo/owner rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
           "repo": {"type": "string", "description": "Repo (rules)."},
           "cwd": {"type": "string", "description": "Outside Assistant dir."},
@@ -38,12 +38,12 @@ Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of.
           "tier": {"type": "string", "description": "machines_list tier."},
           "model": {
             "type": "string", "maxLength": 256, "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-            "description": "Override."
+            "description": "Owner override."
           },
-          "effort": {"type": "string", "description": "Override."},
+          "effort": {"type": "string", "description": "Owner override."},
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Idle to-do."
+            "description": "Rerun this to-do (no live Agent)."
           },
           "related_to": {
             "type": "array",
@@ -53,7 +53,7 @@ Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of.
           },
           "supersedes": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Replaced to-do."
+            "description": "To-do this replaces and closes."
           },
           "after": {
             "type": "array",

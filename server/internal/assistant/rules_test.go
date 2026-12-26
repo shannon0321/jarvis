@@ -141,7 +141,10 @@ func TestPrepareSharesStandingRulesAcrossLaunchers(t *testing.T) {
 	if payload["rules_md"] != rules || strings.Contains(rules, "## Connected computers") {
 		t.Fatalf("shared standing rules: %v", payload)
 	}
-	for _, field := range []string{"agents_md", "agents_work_guide_md", "agents_md_split", "work_guide_md"} {
+	if _, ok := payload["work_guide_md"].(string); !ok {
+		t.Fatal("prepare did not send the default work guide variant")
+	}
+	for _, field := range []string{"agents_md", "agents_work_guide_md", "agents_md_split"} {
 		if _, ok := payload[field]; ok {
 			t.Errorf("unexpected prepare field %s", field)
 		}

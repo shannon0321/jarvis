@@ -1,7 +1,7 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_59df2226da4e14ee1e367a63e9fa0052","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_77999bf2ef6b8d0ca7522eb2a61f92c4","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
 Persona · supervision: 9 of your to-do's tasks need you. This message is not from the user.
 
 1. Task “Example task” (todo_worker_stopped, signal=worker_stopped): the worker ended its turn; on box session_id=s1
@@ -27,7 +27,7 @@ Persona · supervision: 9 of your to-do's tasks need you. This message is not fr
    Review criteria: not written down: judge by what the task asked for
 
 How to handle these signals:
-- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review: open the delivered page if people will look at it, find the root cause behind a fix, and send back a feature dropped unasked. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
 - `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
 - `worker_input`: Choose now within scope. Use interaction_answer for options or agent_send for reports. Escalate owner-only cards via ask_escalate, other decisions via report_to_supervisor. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
 - `check_due`: follow up on the reason you set this check. For ongoing work only, schedule the next check with `task_review(wait: {in, summary})` or `agent_send` with `next_check_in`. The owner reads the summary as your conclusion: one sentence in their language, what you found and what comes next.

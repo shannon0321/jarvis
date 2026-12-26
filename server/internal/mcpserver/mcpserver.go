@@ -18,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -570,20 +569,14 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		assistant = *res.Assistant
 	}
 	guest := isGuest()
-	assistant = assistant && !guest
-	guide := false
-	if assistant && slices.ContainsFunc(res.Tools, func(t proto.Tool) bool { return t.WorkGuideTool }) {
-		cwd, err := os.Getwd()
-		guide = err == nil && assistantskills.WorkGuideReady(cwd)
-	}
-	return snapshotOf(res, assistant, guest, guide), nil
+	return snapshotOf(res, assistant && !guest, guest), nil
 }
 
 // Declared names the tools a conversation's `personad mcp` declares of the Manager's list, in order: to Claude Code, or
 // with agy to Antigravity, which takes only so many bytes. The manager says what would not fit before a change of the
 // owner's tool policy.
 func Declared(res proto.MCPToolsSnapshot, agy bool) []string {
-	snapshot := snapshotOf(res, res.Assistant != nil && *res.Assistant, false, false)
+	snapshot := snapshotOf(res, res.Assistant != nil && *res.Assistant, false)
 	declared, _ := (&progressiveCatalog{}).declarations(snapshot, agy)
 	names := make([]string, len(declared))
 	for i, tool := range declared {
@@ -592,9 +585,8 @@ func Declared(res proto.MCPToolsSnapshot, agy bool) []string {
 	return names
 }
 
-// snapshotOf is what this server makes of the Manager's list for a conversation: assistant or guest as verified, guide
-// when the work guide is ready to load.
-func snapshotOf(res proto.MCPToolsSnapshot, assistant, guest, guide bool) toolSnapshot {
+// snapshotOf applies the Manager's disclosure policy to the verified conversation role.
+func snapshotOf(res proto.MCPToolsSnapshot, assistant, guest bool) toolSnapshot {
 	ordered := slices.ContainsFunc(res.Tools, func(t proto.Tool) bool { return t.CoreRank > 0 || t.Exposure != "" })
 	snapshot := toolSnapshot{Tools: make([]declaration, 0, len(res.Tools)), Progressive: assistant, Ordered: ordered,
 		Revision: res.Revision, Session: res.Session, Disabled: res.Disabled}
@@ -603,7 +595,7 @@ func snapshotOf(res proto.MCPToolsSnapshot, assistant, guest, guide bool) toolSn
 			continue
 		}
 		tool := declaration{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema,
-			deferred: !guest && (t.DeferLoading || guide && t.WorkGuideTool)}
+			deferred: !guest && t.DeferLoading}
 		if len(t.InputSchema) == 0 {
 			tool.InputSchema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}

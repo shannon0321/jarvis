@@ -94,7 +94,6 @@ func TestRegistryPreservesWorkReceiptOnError(t *testing.T) {
 
 func TestMarkLoadingDeclaresTheRankedAndDefersTheRest(t *testing.T) {
 	t.Parallel()
-	r := New(BuiltinProviders(nil)...)
 	in := []proto.Tool{{Name: "watch_register", CoreRank: 7, Fill: true}, {Name: "agent_read"}, {Name: "machines_list"},
 		{Name: "report_to_supervisor", DeferLoading: true}}
 	ranks := map[string]int{"report_to_supervisor": 1, "agent_read": 2}
@@ -112,9 +111,9 @@ func TestMarkLoadingDeclaresTheRankedAndDefersTheRest(t *testing.T) {
 			}
 		}
 	}
-	check("ranked", MarkLoading(r, in, Loading{Ranks: ranks, WorkGuide: true}),
-		[]proto.Tool{{}, {CoreRank: 2, WorkGuideTool: true}, {}, {CoreRank: 1}})
-	check("all", MarkLoading(r, in, Loading{Ranks: ranks, All: true}),
+	check("ranked", MarkLoading(in, Loading{Ranks: ranks}),
+		[]proto.Tool{{}, {CoreRank: 2}, {}, {CoreRank: 1}})
+	check("all", MarkLoading(in, Loading{Ranks: ranks, All: true}),
 		[]proto.Tool{{CoreRank: 3, Fill: true}, {CoreRank: 2}, {CoreRank: 4, Fill: true}, {CoreRank: 1}})
 	if in[0].CoreRank != 7 || !in[3].DeferLoading {
 		t.Fatalf("the given list changed: %+v", in)

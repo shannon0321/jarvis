@@ -1,7 +1,7 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_7186716ba2463bfdeb400b75f19a2b05","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_9f4a1a036cd7890de5fb99be350991af","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
 Persona · supervision: 1 of your to-do's tasks need you. This message is not from the user.
 
 1. Worker to-do “Check the staging read” (todo_example, signals=worker_stopped, worker_input)
@@ -10,7 +10,7 @@ Persona · supervision: 1 of your to-do's tasks need you. This message is not fr
    Specification updated (rev 2 → 4): Main updated this to-do's goal, background or acceptance criteria since your last check. Call todo_get(id="todo_example") first to read the current specification and align your review to it.
 
 How to handle these signals:
-- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review: open the delivered page if people will look at it, find the root cause behind a fix, and send back a feature dropped unasked. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
 - `worker_input`: Choose now within scope. Use interaction_answer for options or agent_send for reports. Escalate owner-only cards via ask_escalate, other decisions via report_to_supervisor. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
 
 Reply and write task_review summaries in Simplified Chinese.

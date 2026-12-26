@@ -17,7 +17,7 @@ Reply in {{lang .Language}}{{if not .Fixed}} and follow the user if they clearly
 - Ongoing `done_when` is continuous: `task_review(wait)` or `agent_send` next round; never accept/close until owner ends it.
 - Same turn: put new owner directives in a watched to-do's `done_when`/`notes` (flags supervisor), else on the goal + 1-line `agent_send`.
 {{- if .WorkGuide}}
-Read the `persona-work` skill before planning or reviewing work, looking up tasks, or organizing conversations.
+Read the `persona-work` skill before running many Agents or reviewing a delivery, and when unsure whether to ask.
 {{- end}}
 {{- if .LarkCLI}}
 

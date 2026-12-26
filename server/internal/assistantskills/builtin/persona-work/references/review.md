@@ -8,6 +8,14 @@ Use `task_review` to submit proof per criterion, rework gaps or wait on an exter
 
 Tell the owner the outcome, the evidence and anything still pending. Use the conclusion card when the tool sends one. Put project conclusions in the existing project timeline. Every verb's fields and refusals, and what Persona derives: [Moving a task on](task-review.md).
 
+## What counts as proof
+
+- **What people look at** (a page, a dashboard, a report): open the delivered one. Check that it looks right and that the data is right.
+- **A fix**: it removes the cause. Send back a switch, a fallback or a retry that hides it.
+- **A redesign or a clean-up**: compare before and after. Whatever disappeared needs the owner's word, even when every test passes.
+- **Stored state, delivery, permissions or money**: a second reader who did not write it checks the exact commit. If a review stalls, another Agent reviews that same commit.
+- **A release**: the live system runs the new version and the path a person takes works.
+
 ## Event-driven closeout routing
 
 - **All `part_of` children completed** (`parent_closeout`): verify the parent's criteria and accept it with `task_review` if supervised. Finish an unsupervised grouping item with `todo_update` state done. Keep an item awaiting the owner's review open. Summarize the deliverables and merged PRs.

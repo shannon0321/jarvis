@@ -1,4 +1,4 @@
-<persona-envelope>{"v":1,"id":"env_de2c2e689ba057027de4c977dc2dcfd5","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1"],"args":{"count":"1"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_47799d65d7ba4963ac97c1069b7fbf45","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1"],"args":{"count":"1"}}</persona-envelope>
 📋 Supervision: 1 of the tasks you handed out need you
 (This is a supervision message from Persona, not a message from the user.)
 <persona-supervision level="triage" />
@@ -6,4 +6,4 @@
 1. Task “Run the login regression tests” (todo_1, signal=worker_fault): the worker could not continue (turn_error) (The model request failed during the test run.); on box session_id=b2c3d4e5
 
 How to handle this signal:
-- `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
+- `worker_fault`: inspect the failure. Resume the existing session when it can continue. Otherwise rerun the same to-do with `task_plan` and its `todo_id`, handing on the work already done; when a new to-do takes over, name the old one in `supersedes` and Persona closes it. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.

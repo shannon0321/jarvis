@@ -1,7 +1,7 @@
 {{- if eq .Kind "worker_stopped"}}
-- `worker_stopped`: Answer routine questions now via agent_send. Ask the owner for approvals, risky actions or major decisions. Verify work via task_review.
+- `worker_stopped`: Answer routine questions now via agent_send. Ask the owner for approvals, risky actions or major decisions. Verify work via task_review: open the delivered page if people will look at it, find the root cause behind a fix, and get a second reader for stored state, delivery or permissions.
 {{- else if eq .Kind "worker_fault"}}
-- `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
+- `worker_fault`: inspect the failure. Resume the existing session when it can continue. Otherwise rerun the same to-do with `task_plan` and its `todo_id`, handing on the work already done; when a new to-do takes over, name the old one in `supersedes` and Persona closes it. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
 {{- else if eq .Kind "worker_input"}}
 - `worker_input`: Answer now within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.
 {{- else if eq .Kind "check_due"}}

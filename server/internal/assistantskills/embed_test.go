@@ -362,6 +362,8 @@ func TestWorkGuideRoutesToNativeReferences(t *testing.T) {
 	for _, area := range []struct{ cue, reference, operation string }{
 		{"to-do", "record", "todo_create"},
 		{"delegation", "delegate", "task_plan"},
+		{"ask the owner", "asking", "decision_request"},
+		{"many Agents", "many-agents", "task_plan"},
 		{"review", "review", "task_review"},
 		{"Agent", "agents-and-machines", "agents_list"},
 		{"machine", "agents-and-machines", "machines_list"},

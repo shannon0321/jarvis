@@ -104,7 +104,7 @@ func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
 	t.Chdir(t.TempDir())
 	ctx := t.Context()
 	tools := []proto.Tool{
-		{Name: "todo_get", Description: "Read a to-do.", WorkGuideTool: true, CoreRank: 1},
+		{Name: "todo_get", Description: "Read a to-do.", WorkGuideTool: true, CoreRank: 1}, // From an older Manager.
 		{Name: "todo_list", Description: "List to-dos.", DeferLoading: true},
 		{Name: "another", Description: "Another operation."},
 	}
@@ -121,7 +121,7 @@ func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
 		}
 	}
 	initial := progressiveList(t, &c, ctx)
-	if got := toolNames(initial); !reflect.DeepEqual(got, []string{"another", "persona_call"}) {
+	if got := toolNames(initial); !reflect.DeepEqual(got, []string{"todo_get", "another", "persona_call"}) {
 		t.Fatalf("with the guide installed: %v", got)
 	}
 	out, failed := progressiveText(t, &c, ctx, `{"load":["todo_get","todo_list","not_a_tool","todo_list"]}`)

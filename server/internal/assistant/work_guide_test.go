@@ -30,14 +30,14 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 		}
 	}
 	var original string
-	for i, enabled := range []bool{false, true, false} {
+	for i, enabled := range []bool{true, false, true} {
 		switch i {
 		case 1:
-			put("another", `{"work_guide":true}`, http.StatusForbidden)
-			put(s.managerIdentity(), `{"work_guide":true,"expected_work_guide":false}`, http.StatusOK)
-			put(s.managerIdentity(), `{"work_guide":false,"expected_work_guide":false}`, http.StatusConflict)
-		case 2:
+			put("another", `{"work_guide":false}`, http.StatusForbidden)
 			put(s.managerIdentity(), `{"work_guide":false,"expected_work_guide":true}`, http.StatusOK)
+			put(s.managerIdentity(), `{"work_guide":true,"expected_work_guide":true}`, http.StatusConflict)
+		case 2:
+			put(s.managerIdentity(), `{"work_guide":true,"expected_work_guide":false}`, http.StatusOK)
 		}
 		w, state := permissionSettingsRequest(t, s, "GET", "/api/v1/assistant", s.managerIdentity(), "full", "")
 		if w.Code != http.StatusOK || state.WorkGuide != enabled {
@@ -59,7 +59,7 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 			t.Fatalf("unexpected native guide selection %t", present)
 		}
 		if enabled {
-			const hint = "Read the `persona-work` skill before planning or reviewing work, looking up tasks, or organizing conversations.\n"
+			const hint = "Read the `persona-work` skill before running many Agents or reviewing a delivery, and when unsure whether to ask.\n"
 			if trimmed := strings.Replace(withGuide, hint, "", 1); trimmed == withGuide || trimmed != shared {
 				t.Fatal("the work guide variant should add only its pointer")
 			}
@@ -73,7 +73,6 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 
 func TestWorkGuideLinkedDispatch(t *testing.T) {
 	s, f, _ := briefService(t, "Have someone prepare my release checklist")
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
 	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Prepare the release checklist"}); bad {
 		t.Fatal(out)
 	}
@@ -106,14 +105,14 @@ func TestWorkGuidePersistsForSelectedManager(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newServiceOn(t, f, st)
 	s.id = "example-manager"
-	w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.id, "full", `{"work_guide":true,"expected_work_guide":false}`)
+	w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.id, "full", `{"work_guide":false,"expected_work_guide":true}`)
 	if w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
 	reloaded := newServiceOn(t, f, st)
 	reloaded.id = s.id
 	w, view := permissionSettingsRequest(t, reloaded, "GET", "/api/v1/assistant", s.id, "full", "")
-	if w.Code != http.StatusOK || view.Manager != s.id || !view.WorkGuide {
+	if w.Code != http.StatusOK || view.Manager != s.id || view.WorkGuide {
 		t.Fatal("lost manager preference on reload")
 	}
 }
@@ -121,7 +120,6 @@ func TestWorkGuidePersistsForSelectedManager(t *testing.T) {
 // Two native chats in one workspace share the same instruction and skill files.
 func TestWorkGuideConcurrentPrepareAfterRollback(t *testing.T) {
 	s, f, _ := briefService(t, "release checklist")
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
 	first, release := make(chan struct{}), make(chan struct{})
 	var count atomic.Int32
 	f.answerAppBlocking(AppPlugins, PluginsAssistant, func(json.RawMessage) (any, error) {

@@ -1,5 +1,5 @@
 {{- if eq .Kind "worker_stopped"}}
-- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review: open the delivered page if people will look at it, find the root cause behind a fix, and send back a feature dropped unasked. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
 {{- else if eq .Kind "worker_fault"}}
 - `worker_fault`: inspect the failure. Resume the existing session when it can continue, or arrange a replacement with the work already done. Then set the next check with `task_review(wait: {in, summary})`: the owner reads that summary, so say in one sentence in their language what was wrong and what you did.
 {{- else if eq .Kind "worker_input"}}

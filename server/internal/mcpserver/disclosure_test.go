@@ -37,7 +37,7 @@ func managerList(role sessioncap.Role, kind sessioncap.Kind, all bool, extra ...
 	for i, tool := range tools {
 		names[i] = tool.Name
 	}
-	return toolreg.MarkLoading(registry, tools, toolreg.Loading{Ranks: sessioncap.CoreRanks(role, kind, names), All: all})
+	return toolreg.MarkLoading(tools, toolreg.Loading{Ranks: sessioncap.CoreRanks(role, kind, names), All: all})
 }
 
 // clientList is what personad mcp lists of the node's tools.

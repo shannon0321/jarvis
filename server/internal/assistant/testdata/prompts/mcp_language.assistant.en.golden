@@ -896,12 +896,12 @@
                 "minLength": 1,
                 "maxLength": 4096,
                 "pattern": "\\S",
-                "description": "Short label."
+                "description": "Short label, no model or machine."
               },
               "prompt": {
                 "type": "string",
                 "pattern": "\\S",
-                "description": "Goal, limits, facts."
+                "description": "Goal, limits, facts. Repo/owner rules are added."
               },
               "machine": {
                 "type": "string",
@@ -941,16 +941,16 @@
                 "type": "string",
                 "maxLength": 256,
                 "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-                "description": "Override."
+                "description": "Owner override."
               },
               "effort": {
                 "type": "string",
-                "description": "Override."
+                "description": "Owner override."
               },
               "todo_id": {
                 "type": "string",
                 "pattern": "^\\s*(todo_\\S+)?\\s*$",
-                "description": "Idle to-do."
+                "description": "Rerun this to-do (no live Agent)."
               },
               "related_to": {
                 "type": "array",
@@ -964,7 +964,7 @@
               "supersedes": {
                 "type": "string",
                 "pattern": "^\\s*(todo_\\S+)?\\s*$",
-                "description": "Replaced to-do."
+                "description": "To-do this replaces and closes."
               },
               "after": {
                 "type": "array",

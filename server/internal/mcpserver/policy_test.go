@@ -29,7 +29,7 @@ func TestPersonaCallSaysTheOwnerDisabledATool(t *testing.T) {
 		names[i] = tool.Name
 	}
 	ranks, chosen := policy.Ranks(sessioncap.KindMain, names, registry.Tags)
-	tools = toolreg.MarkLoading(registry, tools, toolreg.Loading{Ranks: ranks, Chosen: chosen})
+	tools = toolreg.MarkLoading(tools, toolreg.Loading{Ranks: ranks, Chosen: chosen})
 	manager := proto.MCPToolsSnapshot{Tools: tools, Assistant: new(true), Disabled: registry.DisabledNames(session)}
 	if !slices.Equal(manager.Disabled, []string{"agent_archive"}) {
 		t.Fatalf("disabled %v", manager.Disabled)
@@ -92,7 +92,7 @@ func TestAgyFloorFitsUnderAnEagerPolicy(t *testing.T) {
 			names = append(names, tool.Name)
 		}
 		ranks, chosen := policy.Ranks(kind, names, tags)
-		tools = toolreg.MarkLoading(registry, tools, toolreg.Loading{Ranks: ranks, Chosen: chosen})
+		tools = toolreg.MarkLoading(tools, toolreg.Loading{Ranks: ranks, Chosen: chosen})
 		declared := Declared(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(kind == sessioncap.KindMain)}, true)
 		floor := map[sessioncap.Kind][]string{sessioncap.KindMain: {"persona_settings"},
 			sessioncap.KindSupervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer"},

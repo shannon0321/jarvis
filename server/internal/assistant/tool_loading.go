@@ -41,13 +41,7 @@ func (s *Service) withToolLoading(ctx context.Context, registry toolreg.Registry
 		names[i] = t.Name
 	}
 	ranks, chosen := policy.Ranks(kind, names, registry.Tags)
-	return toolreg.MarkLoading(registry, tools, toolreg.Loading{
-		Ranks:  ranks,
-		Chosen: chosen,
-		All:    all,
-		// The work guide is the assistant's: a scheduled run's patrol tools never wait for it.
-		WorkGuide: !all && settings.workGuideOn() && (kind == sessioncap.KindMain || kind == sessioncap.KindAssistant),
-	})
+	return toolreg.MarkLoading(tools, toolreg.Loading{Ranks: ranks, Chosen: chosen, All: all})
 }
 
 // ownerPolicy is the owner's tool policy in force and its revision (0: none). A stored one that cannot be applied
