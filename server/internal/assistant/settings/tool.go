@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,27 @@ type toolArgs struct {
 	DryRun bool            `json:"dry_run"`
 }
 
+const (
+	settingsPagingFields = "cursor max_bytes prefix view"
+	settingsFields       = "action dry_run id key value " + settingsPagingFields
+)
+
 func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args json.RawMessage) proto.ToolResult {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return proto.TextResult(fmt.Sprintf("invalid arguments: %v", err), true)
+	}
+	valid := strings.Fields(settingsFields)
+	var unknown []string
+	for name := range fields {
+		if !slices.Contains(valid, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return proto.TextResult(fmt.Sprintf("unknown persona_settings arguments %q. Use only %s.", unknown, strings.Join(valid, ", ")), true)
+	}
 	var a toolArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return proto.TextResult(fmt.Sprintf("invalid arguments: %v", err), true)
@@ -108,6 +129,16 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 	}
 	for _, o := range d.deps.Owners {
 		if a.Key == o.Key() || a.Key == "" && a.Action == "revert" && o.Owns(a.Value) {
+			// Strict owners accept their own arguments without empty directory paging fields.
+			if !a.Active() {
+				n := len(fields)
+				for _, name := range strings.Fields(settingsPagingFields) {
+					delete(fields, name)
+				}
+				if len(fields) != n {
+					args, _ = json.Marshal(fields)
+				}
+			}
 			return o.Tool(ctx, call, args)
 		}
 	}
