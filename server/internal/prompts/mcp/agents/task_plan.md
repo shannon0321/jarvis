@@ -1,4 +1,4 @@
-Dispatch tasks in the owner's language. Follow-ups on the same computer and directory go to that Agent (agent_send). A receipt means queued, not started: check the to-do.
+Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of. 2+ parallel/staged Agents for one goal (own lanes/done_when): set part_of from batch 1, never scatter top-level tasks (supervisor:true for 3+ or ongoing). Same-dir follow-up or 2nd Agent sharing one done_when: agent_send(task.todo_id).
 
 ```json
 {
@@ -6,44 +6,44 @@ Dispatch tasks in the owner's language. Follow-ups on the same computer and dire
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "Open parent todo_ ID (even for one task), or a title for several; follow-up: the earlier task."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under an open root part_of."},
+    "part_of": {"type": "string", "description": "Required for 2+ tasks of one goal (parent todo_ ID or new title); follow-up: earlier task."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under root part_of."},
     "tasks": {
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
-      "description": "Slots #1–#8.",
+      "description": "Slots #1-#8.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
-          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, needed facts."},
+          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, facts."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
-          "repo": {"type": "string", "description": "Repo, for the owner's rules."},
-          "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
-          "create_dir": {"type": "boolean", "description": "Create cwd (1 level)."},
+          "repo": {"type": "string", "description": "Repo (rules)."},
+          "cwd": {"type": "string", "description": "Outside Assistant dir."},
+          "create_dir": {"type": "boolean", "description": "Mkdir cwd (1 lvl)."},
           "supervisor": {
             "type": "boolean",
-            "description": "Supervisor Agent for big requests."
+            "description": "true: 3+ subtasks or ongoing."
           },
           "done_when": {
             "type": "array",
             "minItems": 1,
             "maxItems": 6,
             "items": {"type": "string"},
-            "description": "Checkable results (delivery too), ≤300 characters each; ongoing role: \"until the owner closes it\"."
+            "description": "Checkable results (<=300c); ongoing: until owner closes it."
           },
-          "tier": {"type": "string", "description": "machines_list preset."},
+          "tier": {"type": "string", "description": "machines_list tier."},
           "model": {
             "type": "string", "maxLength": 256, "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-            "description": "Owner override."
+            "description": "Override."
           },
-          "effort": {"type": "string", "description": "Owner override."},
+          "effort": {"type": "string", "description": "Override."},
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "To-do with no live Agent."
+            "description": "Idle to-do."
           },
           "related_to": {
             "type": "array",
@@ -53,15 +53,15 @@ Dispatch tasks in the owner's language. Follow-ups on the same computer and dire
           },
           "supersedes": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Open to-do this task replaces."
+            "description": "Replaced to-do."
           },
           "after": {
             "type": "array",
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
-            "description": "Wait for todo_ IDs or #1–#8 to succeed."
+            "description": "Wait on todo_/#1-#8."
           },
-          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify only checks; effect (merge, deploy) is a later task after it."},
-          "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions the owner asked for."},
+          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify checks; effect follows."},
+          "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions asked."},
           "resources": {
             "type": "array",
             "maxItems": 8,
@@ -77,13 +77,13 @@ Dispatch tasks in the owner's language. Follow-ups on the same computer and dire
             }
           },
           "on_done": {
-            "type": "string", "enum": ["wake"], "description": "wake you when it ends."
+            "type": "string", "enum": ["wake"], "description": "wake caller on end."
           },
           "attachments": {
             "type": "array",
             "maxItems": 8,
             "items": {"type": "integer", "minimum": 1},
-            "description": "Owner file numbers from this turn."
+            "description": "Turn files (1-based)."
           }
         }
       }

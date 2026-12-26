@@ -14,6 +14,12 @@ The tool's description holds what every call needs. This page holds the rest: wh
 - The receipt confirms a queued dispatch, not a started Agent. Check the to-do's outcome before you report, and reach its Agent with `agent_send`.
 - The conversation that plans a task owns its signals, cards, review and cancellation. The receipt names who supervises the task and any running work that looks like the same task. Check that work before letting both go on.
 
+## Choose the dispatch shape
+
+- **Standalone task (omit `part_of`)**: one Agent delivers one self-contained goal with no open parent.
+- **Parent goal + subtasks (`task_plan` with `part_of` from batch 1; add `group` for multi-wave topics)**: two or more parallel or staged Agents for one goal with separate worktrees, file scopes, or `done_when`/rework cycles. Always pass `part_of` (a new goal title or an open parent `todo_` ID) on the first call—never scatter top-level tasks and regroup later. Set `supervisor: true` on 3+ subtasks, multi-repo/iterative work, or standing roles; use `after` for staged dependencies.
+- **Multiple Agents on one task (`agent_send` with `task.todo_id`)**: only when Agents share the exact same `done_when` to deliver one to-do together (e.g., cross-machine collaborator or independent reviewer), never to mix independent parallel lanes into one flat task.
+
 ## The brief and its fields
 
 A started task keeps a brief that the hub records and never rewrites: the owner's request that led to it, or the reason Persona started it on its own (after a supervision message, a notice or a routine).
@@ -27,13 +33,10 @@ A started task keeps a brief that the hub records and never rewrites: the owner'
 - When a request ends in a delivery (merged, deployed, paid, sent), make that delivery a criterion of the request's own to-do: accepting its pieces does not end it, and it waits on the delivery with `task_review` `wait`.
 - Work that serves an open parent's goal, even one task: put that parent's `todo_` ID in top-level `part_of`. On the board, a line with `subtasks=` is a parent.
 - To organize an open root goal into topics, pass its `todo_` ID in `part_of` and the topic title in top-level `group`. Persona creates or reuses the group even for one task. A group ID attaches directly, and follow-ups to a group's tasks stay in that group. The hierarchy is goal → group → task.
-- One step that no open parent covers: plan one task and omit `part_of`. When the receipt names a possible parent and the task serves its goal, attach the task with `todo_update` and `part_of`.
-- Several known steps: make one call with a top-level `part_of` title. Put `after` on subtasks that must wait. It takes task IDs across parents or plan slots such as `"#1"`; a parent finishes when its subtasks finish.
 - Fix, release or verify earlier work: put its task ID in top-level `part_of`. Persona uses its parent and reopens that parent when needed.
 - `on_done` is optional. `wake` tells the conversation above when the task ends without it: use it when you want to go on with something after a subtask that a Supervisor Agent closes.
 - `supervisor`: `true` shares a Supervisor Agent already covering the task, or gives its parent (or standalone task) one. `false` or omitted follows the nearest explicit supervisor choice. See "Who supervises".
 - `todo_id`: an existing to-do this task is for: this chat's open or failed-start to-do with no live Agent (a split piece or a failed start), or the to-do a Feishu topic hand-off carries. No new to-do is made, and stopped Agents are released at Start.
-- Work several Agents do together (several repositories, computers or roles) is one request with a subtask for each: give the first of them `supervisor: true` and one Supervisor Agent sees all of it. To put a second Agent on the same subtask, use `agent_send` with `task.todo_id`: a message about that to-do then names the member it is for, and `task_review` reworks one member with `rework.member`.
 
 ## Who supervises
 
