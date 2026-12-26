@@ -7,6 +7,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 )
 
 // compactRecoveryHookOutput is consumed only after its socket reply is written. A hook that cannot reach the
@@ -14,6 +15,22 @@ import (
 type compactRecoveryHookOutput struct {
 	HookSpecificOutput  map[string]any `json:"hookSpecificOutput"`
 	session, checkpoint string
+	release             func() // managed hook's delivery lease, held until the socket write finishes
+}
+
+// compactHookSession resolves a rewind's native session ID through the runner's session ticket.
+func (n *Node) compactHookSession(req sockRequest, in hookInput) string {
+	if req.SessionToolTicket == "" || req.SessionID == in.SessionID {
+		return in.SessionID
+	}
+	h := n.runtimes.ownerOf(req.SessionID)
+	if h == nil || !h.compactionHook() {
+		return in.SessionID
+	}
+	if expected, err := signRuntimeTools(h, req.SessionID); err == nil && sessiontools.Match(expected, req.SessionToolTicket) {
+		return req.SessionID
+	}
+	return in.SessionID
 }
 
 func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in hookInput) *compactRecoveryHookOutput {
@@ -26,6 +43,17 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 	}
 	if !n.isAssistantSession(in.SessionID) {
 		checkpoint := cmp.Or(st.RecoveryPending, identity.NewUUID())
+		if h := n.runtimes.ownerOf(in.SessionID); h != nil && h.compactionHook() {
+			// The runtime's completion consumes this claim instead of opening a second checkpoint.
+			h.compactionRows.Lock()
+			n.state.Update(in.SessionID, func(v *sessions.Record) bool {
+				checkpoint = cmp.Or(v.RecoveryPending, checkpoint)
+				v.RecoveryPending = checkpoint
+				v.RecoveryHookPending = h.compactionRunning(in.SessionID)
+				return true
+			})
+			h.compactionRows.Unlock()
+		}
 		text, settledID := n.supervisorRecovery(parent, in.SessionID, checkpoint)
 		if text == "" {
 			return nil

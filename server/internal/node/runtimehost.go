@@ -551,7 +551,23 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			list = append(make([]proto.Session, 0, len(list)), list...)
 		}
 		compacted := rh.reg.compactionsFinished(h, list)
+		if n == nil {
+			compacted = nil
+		} else {
+			compacted = slices.DeleteFunc(compacted, func(id string) bool {
+				st, ok := n.state.Get(id)
+				return !ok || st.Guest != nil || st.GuestKind != "" || n.isAssistantSession(id)
+			})
+		}
+		h.compactionRows.Lock()
 		rewatch, driven := rh.reg.setSessions(h, list)
+		for _, id := range compacted {
+			n.recordCompactionCheckpoint(id)
+		}
+		h.compactionRows.Unlock()
+		for _, id := range compacted {
+			n.clearCompactionModelState(id)
+		}
 		rh.sessionsWork(h, list)
 		for _, id := range driven { // started for the hub by another runtime: its cards go to the phone first here too
 			if h.peer != nil {
@@ -560,13 +576,6 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		}
 		if n == nil {
 			return
-		}
-		for _, id := range compacted {
-			if !n.isAssistantSession(id) {
-				if st, ok := n.state.Get(id); ok && st.Guest == nil && st.GuestKind == "" {
-					n.contextCompacted(id)
-				}
-			}
 		}
 		n.deltaMu.Lock()
 		if len(n.deltaWindows) > 0 {

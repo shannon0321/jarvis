@@ -185,6 +185,9 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		if combined, ok := out.(lifecycleRecoveryOutput); ok {
 			recoveryDelivered, out = combined.checkpoint, combined.output
 		}
+		if recoveryDelivered != nil && recoveryDelivered.release != nil {
+			defer recoveryDelivered.release()
+		}
 		if errors.Is(err, errNodeGone) {
 			// This node is going away under a pending question: the hook asks the next one (runHook).
 			resp = map[string]any{"retry": true}
@@ -348,8 +351,13 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		return
 	}
 	b, _ := json.Marshal(resp)
-	if written, err := c.Write(append(b, '\n')); err == nil && written == len(b)+1 && recoveryDelivered != nil {
-		n.compactRecoveryHookDelivered(recoveryDelivered)
+	written, err := c.Write(append(b, '\n'))
+	if recoveryDelivered != nil {
+		if err == nil && written == len(b)+1 {
+			n.compactRecoveryHookDelivered(recoveryDelivered)
+		} else {
+			n.logf("compaction recovery reply for %s was not written: %v", recoveryDelivered.session, err)
+		}
 	}
 }
 
@@ -420,6 +428,10 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (out any, err er
 	if hookCallOf(ctx) == nil { // not from node.sock (serveSock): as it is
 		ctx = withHookCall(ctx, req)
 	}
+	compacted := in.HookEventName == "SessionStart" && in.Source == "compact" && in.AgentID == "" && !req.ReportOnly
+	if compacted {
+		in.SessionID = n.compactHookSession(req, in)
+	}
 	defer n.hookFlights.enter(in.SessionID)() // its process waits on this call: not idle (model_restore.go)
 	if n.sessionBlocked(in.SessionID, in.Cwd) {
 		return nil, nil // a blocked Agent folder (agentdirs.go): nothing reported, no card; Claude Code asks itself
@@ -434,6 +446,24 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (out any, err er
 			n.observeCompaction(in.SessionID, "claude", in.Cwd, in.Trigger)
 		}
 		return nil, nil
+	}
+	if compacted {
+		if h := n.runtimes.ownerOf(in.SessionID); h != nil && h.compactionHook() {
+			// The companion publishes lifecycle and transcript events over its own connection.
+			n.lifecycleHooks.Notify(hookwire.SessionStart, func() hookwire.SessionContext {
+				return n.hookSession(in.SessionID, h.id(), in.Cwd)
+			}, in.lifecyclePayload())
+			release, ok := n.recoveryDelivery.TryLock(in.SessionID)
+			if !ok {
+				return nil, nil
+			}
+			if recovery := n.compactRecoveryStart(ctx, req, in); recovery != nil {
+				recovery.release = release
+				return recovery, nil
+			}
+			release()
+			return nil, nil
+		}
 	}
 	n.ultracodeHook(req, in)
 	var nativeOut any
@@ -1112,6 +1142,11 @@ func (n *Node) hookInput(ctx context.Context, id, kind, cwd, text string) (strin
 	return updated, nil
 }
 
+func (in hookInput) lifecyclePayload() map[string]any {
+	return map[string]any{"prompt": in.Prompt, "source": in.Source, "stop_hook_active": in.StopHookActive,
+		"last_assistant_message": in.LastAssistantMessage, "message": in.Message}
+}
+
 func (n *Node) runNativeLifecycle(ctx context.Context, req sockRequest, in hookInput, event hookwire.Event) (any, bool, error) {
 	state := &nativeHookState{request: req, input: in}
 	ctx = context.WithValue(ctx, nativeHookKey{}, state)
@@ -1120,8 +1155,7 @@ func (n *Node) runNativeLifecycle(ctx context.Context, req sockRequest, in hookI
 	if tool.ToolName != "" {
 		run.Payload, _ = json.Marshal(tool)
 	} else {
-		run.Payload, _ = json.Marshal(map[string]any{"prompt": in.Prompt, "source": in.Source, "stop_hook_active": in.StopHookActive,
-			"last_assistant_message": in.LastAssistantMessage, "message": in.Message})
+		run.Payload, _ = json.Marshal(in.lifecyclePayload())
 	}
 	var result eval.Result
 	var err error

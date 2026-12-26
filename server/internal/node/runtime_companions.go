@@ -302,6 +302,12 @@ func (rh *RuntimeHost) launchersOf(kind, named string) []claude.LauncherSpec {
 	n := rh.current()
 	shell := loginShellProgram()
 	env, own := rh.companionEnvironment(nil), []string{"--append-system-prompt", prompts.RenderInteractiveTTY()}
+	if engine, _ := harnesspolicy.EngineOf(kind); engine.CompactionHook && n != nil {
+		plugin := n.hooksPlugin("runtime")
+		if _, err := os.Stat(filepath.Join(plugin, "hooks", "hooks.json")); err == nil && n.claudeLoadsPlugins(context.Background()) {
+			own = append(own, "--plugin-dir", plugin)
+		}
+	}
 	byName := make(map[string]claude.LauncherSpec)
 	inShell := func(name, title, model string) claude.LauncherSpec {
 		return claude.LauncherSpec{Name: name, DisplayName: title, Model: model, Env: env, Binary: shell,

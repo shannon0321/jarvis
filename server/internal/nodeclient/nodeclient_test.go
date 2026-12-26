@@ -106,6 +106,8 @@ func TestRunHookHomeFlag(t *testing.T) {
 	other := t.TempDir()
 	t.Setenv("HOME", other)
 	t.Setenv("PERSONA_HOME", filepath.Join(other, "elsewhere")) // restored after RunHook sets it
+	t.Setenv("PERSONA_SESSION_ID", "managed-session")
+	t.Setenv("PERSONA_SESSION_TOOL_TICKET", "fixture-ticket")
 	ln, err := net.Listen("unix", filepath.Join(dir, "node.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -124,12 +126,12 @@ func TestRunHookHomeFlag(t *testing.T) {
 		got <- req
 		_, _ = c.Write([]byte(`{"ok":true}` + "\n"))
 	}()
-	input := `{"session_id":"eb3c877f-aa6d-498b-9024-e15027f3897e","hook_event_name":"SessionStart"}`
+	input := `{"session_id":"eb3c877f-aa6d-498b-9024-e15027f3897e","hook_event_name":"SessionStart","source":"compact"}`
 	var out bytes.Buffer
 	RunHook(context.Background(), []string{HomeFlag, dir}, strings.NewReader(input), &out)
 	select {
 	case req := <-got:
-		if req.Kind != "hook" || out.Len() != 0 {
+		if req.Kind != "hook" || req.SessionID != "managed-session" || req.SessionToolTicket != "fixture-ticket" || out.Len() != 0 {
 			t.Fatalf("sent %+v, printed %q", req, out.String())
 		}
 	case <-time.After(5 * time.Second):

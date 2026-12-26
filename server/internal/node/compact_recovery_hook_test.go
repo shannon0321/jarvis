@@ -3,12 +3,22 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -196,5 +206,247 @@ func TestCompactRecoveryRuntimeCompactionTransitionArmsAndSettlesSupervisorRecov
 	n.recoverySettled(sid, id)
 	if st, _ = n.state.Get(sid); st.RecoveryPending != "" {
 		t.Fatalf("RecoveryPending not settled: %+v", st)
+	}
+}
+
+func TestCompactRecoveryManagedHookDeliversOnce(t *testing.T) {
+	const sid = "44444444-5555-6666-7777-888888888888"
+	for _, tc := range []struct {
+		name                     string
+		boundaryFirst, lostReply bool
+		managerUnavailable       bool
+		rewound                  bool
+	}{
+		{name: "hook before boundary"},
+		{name: "boundary before hook", boundaryFirst: true},
+		{name: "lost hook reply", lostReply: true},
+		{name: "manager unavailable", managerUnavailable: true},
+		{name: "rewound native identity", rewound: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.rewound {
+				launchKeyHome(t)
+			}
+			recoveryRead := make(chan string, 4)
+			var unavailable atomic.Bool
+			unavailable.Store(tc.managerUnavailable)
+			n, asked := compactRecoveryTestNode(t, func(method string, raw json.RawMessage) (any, error) {
+				var p struct {
+					SessionID    string `json:"session_id"`
+					RecoveryID   string `json:"recovery_id"`
+					RecoveryOnly bool   `json:"recovery_only"`
+				}
+				if err := json.Unmarshal(raw, &p); err != nil || method != "assistant.context" || p.SessionID != sid || p.RecoveryID == "" || !p.RecoveryOnly {
+					return nil, errors.New("unexpected context request")
+				}
+				recoveryRead <- p.RecoveryID
+				if unavailable.Load() {
+					return nil, errors.New("manager unavailable")
+				}
+				return contextAnswer{RecoveryID: p.RecoveryID, Recovery: "supervision records"}, nil
+			})
+			n.state.Put(sid, sessions.Record{Launcher: "claude", Cwd: n.home})
+			watch := watchRules(t, n, hookwire.SessionStart)
+
+			node, driver := net.Pipe()
+			t.Cleanup(func() { node.Close(); driver.Close() })
+			client, server := rpc.New("node", node), rpc.New("driver", driver)
+			n.runtimes = newRuntimeRegistry()
+			host := &RuntimeHost{node: n, reg: n.runtimes}
+			h := n.runtimes.add(client)
+			h.ready, h.builtin = true, "claude"
+			h.hello.Runtime, h.hello.Agent, h.hello.Caps.Send = "claude", "claude", true
+			inputs := make(chan string, 4)
+			server.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+				var p struct {
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal(raw, &p); err != nil || method != "session.send" {
+					return nil, errors.New("unexpected runtime request")
+				}
+				inputs <- p.Text
+				return nil, nil
+			}
+			go client.Serve(t.Context(), node)
+			go server.Serve(t.Context(), driver)
+
+			row := proto.Session{SessionID: sid, Agent: "claude", Status: proto.StatusWorking, Cwd: n.home}
+			rows := func(compaction *proto.Compaction) {
+				t.Helper()
+				row.Compaction = compaction
+				raw, err := json.Marshal(map[string]any{"sessions": []proto.Session{row}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				host.event(h, "runtime.sessions", raw)
+			}
+			send := func(text, want string) {
+				t.Helper()
+				raw, err := json.Marshal(map[string]string{"session_id": sid, "text": text})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err, ok := n.runtimeHandle(t.Context(), h, "session.send", raw); err != nil || !ok {
+					t.Fatalf("runtime send handled=%t, err=%v", ok, err)
+				}
+				if got := <-inputs; got != want {
+					t.Fatalf("runtime sent %q, want %q", got, want)
+				}
+			}
+
+			rows(&proto.Compaction{State: proto.CompactionRunning})
+			if tc.boundaryFirst {
+				rows(nil)
+				send("before hook", "before hook")
+			}
+			hook, sock := net.Pipe()
+			t.Cleanup(func() { hook.Close(); sock.Close() })
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				n.serveSock(t.Context(), sock)
+			}()
+			req := sockRequest{Kind: "hook"}
+			native := sid
+			if tc.rewound {
+				native = "55555555-6666-7777-8888-999999999999"
+				if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+					t.Fatal(err)
+				}
+				ticket, err := signRuntimeTools(h, sid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.SessionID, req.SessionToolTicket = sid, ticket
+			}
+			in, err := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": "compact", "session_id": native, "cwd": n.home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Input = in
+			if err := json.NewEncoder(hook).Encode(req); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			var checkpoint string
+			select {
+			case checkpoint = <-recoveryRead:
+			case <-ctx.Done():
+				t.Fatal("hook did not request recovery")
+			}
+			if !tc.boundaryFirst {
+				rows(nil)
+			}
+			if !tc.managerUnavailable {
+				// The socket reply is still unread, including when the completion row has already arrived.
+				send("while replying", "while replying")
+			}
+			if tc.lostReply {
+				hook.Close()
+			} else {
+				var reply struct {
+					Output *compactRecoveryHookOutput `json:"output"`
+				}
+				if err := json.NewDecoder(hook).Decode(&reply); err != nil {
+					t.Fatal(err)
+				}
+				if tc.managerUnavailable {
+					if reply.Output != nil {
+						t.Fatalf("unavailable manager returned recovery: %+v", reply.Output)
+					}
+				} else if reply.Output == nil || reply.Output.HookSpecificOutput["additionalContext"] != "supervision records" {
+					t.Fatalf("hook output = %+v", reply.Output)
+				}
+			}
+			<-finished
+			observed := watch.next(t)
+			var event struct{ Source string }
+			if err := json.Unmarshal(observed.Payload, &event); err != nil || observed.Event != hookwire.SessionStart ||
+				observed.Session.SessionID != sid || event.Source != "compact" {
+				t.Fatalf("SessionStart observer saw %+v, payload %s, error %v", observed, observed.Payload, err)
+			}
+			row.Status = proto.StatusIdle
+			rows(nil)
+			if tc.lostReply || tc.managerUnavailable {
+				unavailable.Store(false)
+				send("next", "supervision records\n\nnext")
+				if got := <-recoveryRead; got != checkpoint {
+					t.Fatalf("missed hook changed checkpoint from %q to %q", checkpoint, got)
+				}
+				send("again", "again")
+				if got := asked.Load(); got != 2 {
+					t.Fatalf("manager calls = %d, want 2", got)
+				}
+			} else {
+				send("next", "next")
+				if got := asked.Load(); got != 1 {
+					t.Fatalf("manager calls = %d, want 1", got)
+				}
+			}
+		})
+	}
+}
+
+// The stream-json Claude runtime's starts load only the hook for a compaction's end, and only where Claude Code takes
+// plugins and the plugin is written.
+func TestRuntimeClaudeStartsLoadTheCompactionHook(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir, n.bin = t.TempDir(), "/persona/bin/personad"
+	host := &RuntimeHost{node: n, path: n.runtimePath()}
+	plugin := func(kind string) string {
+		t.Helper()
+		for _, spec := range host.launchersOf(kind, "") {
+			if i := slices.Index(spec.Args, "--plugin-dir"); spec.Name == kind && i >= 0 {
+				return spec.Args[i+1]
+			}
+		}
+		return ""
+	}
+	n.claudeV.set("2.1.330")
+	if got := plugin("claude"); got != "" {
+		t.Fatalf("plugin before it is written: %q", got)
+	}
+	if err := writeGeneratedConfig(n.dir, n.bin); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(n.dir, "runtime-hooks")
+	if got := plugin("claude"); got != dir {
+		t.Fatalf("claude plugin = %q, want %q", got, dir)
+	}
+	if got := plugin("agy"); got != "" {
+		t.Fatalf("agy took a Claude plugin: %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "hooks", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooks struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		t.Fatal(err)
+	}
+	start := hooks.Hooks["SessionStart"]
+	if len(hooks.Hooks) != 1 || len(start) != 1 || start[0].Matcher != "compact" || len(start[0].Hooks) != 1 {
+		t.Fatalf("runtime hooks = %s", raw)
+	}
+	command := start[0].Hooks[0]
+	if runtime.GOOS == "windows" {
+		if command.Command != n.bin || !slices.Equal(command.Args, []string{"hook", nodeclient.HomeFlag, n.dir}) {
+			t.Fatalf("runtime hook argv = %+v", command)
+		}
+	} else if !strings.HasSuffix(command.Command, " hook") {
+		t.Fatalf("runtime hook command = %q", command.Command)
+	}
+	n.claudeV.set("2.0.0")
+	if got := plugin("claude"); got != "" {
+		t.Fatalf("a claude without plugins got %q", got)
 	}
 }

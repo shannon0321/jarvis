@@ -375,12 +375,20 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					return rpc.NotSent(err)
 				}
 				sendText, recoveryID := text, ""
-				if !n.isAssistantSession(destinationID) {
-					if st, ok := n.state.Get(destinationID); ok && st.RecoveryPending != "" && st.Guest == nil && st.GuestKind == "" {
-						var recovery string
-						recovery, recoveryID = n.supervisorRecovery(ctx, destinationID, st.RecoveryPending)
-						if recovery != "" {
-							sendText = recovery + "\n\n" + sendText
+				// An active native turn can still be about to call the hook after its boundary row arrives.
+				row, _ := destination.row(destinationID)
+				if !n.isAssistantSession(destinationID) && (!destination.compactionHook() || row.Status != proto.StatusWorking) {
+					if st, ok := n.state.Get(destinationID); ok && st.RecoveryPending != "" &&
+						st.Guest == nil && st.GuestKind == "" {
+						if release, ok := n.recoveryDelivery.TryLock(destinationID); ok {
+							defer release()
+							if current, _ := n.state.Get(destinationID); current.RecoveryPending == st.RecoveryPending {
+								var recovery string
+								recovery, recoveryID = n.supervisorRecovery(ctx, destinationID, st.RecoveryPending)
+								if recovery != "" {
+									sendText = recovery + "\n\n" + sendText
+								}
+							}
 						}
 					}
 				}

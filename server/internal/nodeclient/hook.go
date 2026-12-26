@@ -92,6 +92,15 @@ func runsCua(input json.RawMessage) bool {
 func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessage {
 	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt()}
 	req.AgentPID, req.AgentStart = AgentOf(input)
+	if ticket := os.Getenv("PERSONA_SESSION_TOOL_TICKET"); ticket != "" {
+		var event struct {
+			Name   string `json:"hook_event_name"`
+			Source string `json:"source"`
+		}
+		if json.Unmarshal(input, &event) == nil && event.Name == "SessionStart" && event.Source == "compact" {
+			req.SessionID, req.SessionToolTicket = os.Getenv("PERSONA_SESSION_ID"), ticket
+		}
+	}
 	// A live node answers by the interaction's expiry; a socket that is there but never answers must not hold Claude.
 	ctx, cancel := context.WithTimeout(ctx, HookTimeout+ResumeWait)
 	defer cancel()

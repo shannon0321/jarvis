@@ -46,6 +46,11 @@ func (n *Node) turnContext(id string, c contextAnswer) (block string, commit fun
 
 // contextCompacted records the next recovery checkpoint and clears temporary model switches.
 func (n *Node) contextCompacted(id string) {
+	n.recordCompactionCheckpoint(id)
+	n.clearCompactionModelState(id)
+}
+
+func (n *Node) recordCompactionCheckpoint(id string) {
 	n.state.Update(id, func(v *sessions.Record) bool {
 		if v.RecoveryHookPending {
 			v.RecoveryHookPending = false
@@ -54,6 +59,9 @@ func (n *Node) contextCompacted(id string) {
 		v.RecoveryPending = identity.NewUUID()
 		return true
 	})
+}
+
+func (n *Node) clearCompactionModelState(id string) {
 	n.forgetFallback(id)     // the refused turns are summarized away: its own model again (#3788)
 	n.clearModelRecovery(id) // the temporary switch ended with the refused turns (#7824)
 }

@@ -30,6 +30,10 @@ On a Claude Code launch for a worker bound to a to-do, the configured bypass mod
 `EnterPlanMode` tool through the CLI's deny list. Explicit plan-mode launches retain their configured mode.
 The managed runtime retains the worker's launch policy when it resumes the conversation.
 
+A managed Claude Code launch that supports plugins loads the compact-only Persona hook. Its response restores
+the supervisor's context before the native turn continues. If the hook cannot deliver it, the runtime retains
+the checkpoint for the next message that starts a turn.
+
 After a node restart, a message to a resumable managed conversation reopens its saved native session or thread using the saved launcher's configuration. The message goes to that same conversation. An archived conversation must be restored first, and an agent cannot wake a conversation the owner explicitly stopped.
 
 A runtime that ends normally stops its Claude Code processes. One that crashes cannot, and `claude -p` keeps running while its background agents work, so each process is recorded with the runtime that started it. A starting runtime stops the recorded processes whose runtime is gone before a resumed conversation gets a new one.

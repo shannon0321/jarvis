@@ -239,6 +239,8 @@ type Node struct {
 	cfiles    claudeFiles                // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
 	ttft      turnTTFTTracker
 
+	recoveryDelivery keylock.Map[string] // a runtime hook reply or a message can carry the checkpoint
+
 	profileSeeder   assistantrt.ProfileSeeder
 	hooks           *hookTurns // per-session turn counters from Persona's hooks (hookturn.go)
 	codices         *codexRegistry

@@ -45,6 +45,8 @@ type Engine struct {
 	// SleepsThroughCommands: a background command that ends after the turn is told to nobody, so it brings no session back
 	// (Codex); every other engine starts a turn with its result.
 	SleepsThroughCommands bool
+	// CompactionHook delivers Persona's recovery inside the native conversation after compaction.
+	CompactionHook bool
 	// LauncherSwitch is how its sessions move to another launcher (proto.LauncherSwitchPolicy*), and HandoffTarget the
 	// engine a handoff continues them on; "" for none.
 	LauncherSwitch, HandoffTarget string
@@ -94,7 +96,7 @@ type Harness struct {
 
 var engines = []Engine{
 	{ID: "claude", Family: FamilyStreamJSON, ModelSwitch: proto.ModelSwitchPolicyLive,
-		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Claude,
+		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Claude, CompactionHook: true,
 		LauncherSwitch: proto.LauncherSwitchPolicyResume, HandoffTarget: "codex",
 		Harness: Harness{Unnamed: true, ResumableSources: []string{""}, AssistantBackend: true, PromptOptional: true,
 			PersonaMCP: true, TerminalModes: true, UnreportedModel: true}},

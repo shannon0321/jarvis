@@ -24,23 +24,7 @@ func hookSettings(bin, dir string) map[string]any {
 }
 
 func hookSettingsForOS(goos, bin, dir string) map[string]any {
-	cmd := shellQuote(bin) + " hook"
-	if dir != "" {
-		cmd = rootAssign(dir, shellQuote) + cmd
-	}
-	hook := func(timeout int) map[string]any {
-		h := map[string]any{"type": "command", "command": cmd, "timeout": timeout}
-		if goos == "windows" {
-			// Native hook argv avoids Git Bash consuming the quotes around Windows paths.
-			// Keep the same node and gates, with its data directory passed explicitly.
-			args := []string{"hook"}
-			if dir != "" {
-				args = append(args, nodeclient.HomeFlag, dir)
-			}
-			h["command"], h["args"] = bin, args
-		}
-		return h
-	}
+	hook := func(timeout int) map[string]any { return nativeHookCommand(goos, bin, dir, timeout) }
 	blocking := func(matcher string) map[string]any {
 		return map[string]any{"matcher": matcher, "hooks": []any{hook(86400)}}
 	}
@@ -63,6 +47,23 @@ func hookSettingsForOS(goos, bin, dir string) map[string]any {
 	}}
 }
 
+func nativeHookCommand(goos, bin, dir string, timeout int) map[string]any {
+	cmd := shellQuote(bin) + " hook"
+	if dir != "" {
+		cmd = rootAssign(dir, shellQuote) + cmd
+	}
+	h := map[string]any{"type": "command", "command": cmd, "timeout": timeout}
+	if goos == "windows" {
+		// Native hook argv avoids Git Bash consuming the quotes around Windows paths.
+		args := []string{"hook"}
+		if dir != "" {
+			args = append(args, nodeclient.HomeFlag, dir)
+		}
+		h["command"], h["args"] = bin, args
+	}
+	return h
+}
+
 // generatedFiles is every file writeGeneratedConfig writes under the node's directory dir (but the skills plugin),
 // computed without writing. Each set of hooks is there twice: as a plugin for a claude that loads plugins, in a
 // settings file for one that does not (hooksplugin.go). The hooks and the MCP server are told dir, as PERSONA_HOME.
@@ -76,7 +77,17 @@ func generatedFiles(bin, dir string) ([]generatedFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The stream-json driver reports the other events itself. Only this hook can put recovery into the native turn.
+	compact, err := pluginFiles("persona-compact-recovery", "Restores Persona context after compaction", map[string]any{
+		"SessionStart": []any{map[string]any{"matcher": "compact", "hooks": []any{nativeHookCommand(runtime.GOOS, bin, dir, 10)}}},
+	})
+	if err != nil {
+		return nil, err
+	}
 	var out []generatedFile
+	for _, rel := range slices.Sorted(maps.Keys(compact)) {
+		out = append(out, generatedFile{Group: "runtime-hooks", Rel: filepath.Join("runtime-hooks", rel), Content: compact[rel]})
+	}
 	for _, kind := range []string{"claude", "assistant"} {
 		out = append(out, generatedFile{Group: kind + "-settings.json", Rel: kind + "-settings.json", Content: b})
 		for _, rel := range slices.Sorted(maps.Keys(files)) {

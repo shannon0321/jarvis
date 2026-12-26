@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
@@ -171,6 +172,8 @@ type runtimeConn struct {
 	out outbox
 
 	mu sync.Mutex
+	// A compaction boundary publishes its row and updates its checkpoint before a hook can read the new phase.
+	compactionRows sync.Mutex
 	// drop ends the connection (RuntimeHost.serve's); nil in tests that make connections by hand.
 	drop     func()
 	hello    runtimeHello
@@ -232,6 +235,16 @@ func (h *runtimeConn) id() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hello.Runtime
+}
+
+func (h *runtimeConn) compactionHook() bool {
+	engine, _ := harnesspolicy.EngineOf(h.id())
+	return engine.CompactionHook
+}
+
+func (h *runtimeConn) compactionRunning(id string) bool {
+	row, ok := h.row(id)
+	return ok && row.Compaction != nil && row.Compaction.State == proto.CompactionRunning
 }
 
 // agent is the agent its sessions run.
