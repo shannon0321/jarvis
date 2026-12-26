@@ -249,21 +249,33 @@ type CausalLineage struct {
 	Trust       string
 }
 
+// CausalOpening records the prior lineage until the new turn can be bound or refused.
+type CausalOpening struct {
+	InputID       string
+	Previous      CausalLineage
+	PreviousEvent string
+}
+
 // CausalState is the Manager's durable lineage for one live conversation.
 type CausalState struct {
 	CausalLineage
 	TurnID, SourceEvent string
 	Active              bool
+	Opening             *CausalOpening
 }
 
-const selectCausalState = `SELECT turn_id, root_id, dispatch_gen, trust, source_event, active
+const selectCausalState = `SELECT turn_id, root_id, dispatch_gen, trust, source_event, active, opening
 	FROM session_causal_state WHERE machine_id=$1 AND session_id=$2`
 
 func scanCausalState(row Row) (CausalState, error) {
 	var s CausalState
-	err := row.Scan(&s.TurnID, &s.RootID, &s.DispatchGen, &s.Trust, &s.SourceEvent, &s.Active)
+	var opening []byte
+	err := row.Scan(&s.TurnID, &s.RootID, &s.DispatchGen, &s.Trust, &s.SourceEvent, &s.Active, &opening)
 	if errors.Is(err, ErrNoRows) {
-		err = nil
+		return s, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(opening, &s.Opening)
 	}
 	return s, err
 }
@@ -284,13 +296,21 @@ func (d *DB) UpdateCausalState(ctx context.Context, machine, session string, at 
 		if s == cur {
 			return nil
 		}
+		if s == (CausalState{}) {
+			_, err = tx.Exec(ctx, `DELETE FROM session_causal_state WHERE machine_id=$1 AND session_id=$2`, machine, session)
+			return err
+		}
+		opening, err := json.Marshal(s.Opening)
+		if err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO session_causal_state
-			(machine_id, session_id, turn_id, root_id, dispatch_gen, trust, source_event, active, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			(machine_id, session_id, turn_id, root_id, dispatch_gen, trust, source_event, active, updated_at, opening)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 			ON CONFLICT(machine_id,session_id) DO UPDATE SET turn_id=excluded.turn_id, root_id=excluded.root_id,
 			dispatch_gen=excluded.dispatch_gen, trust=excluded.trust, source_event=excluded.source_event,
-			active=excluded.active, updated_at=excluded.updated_at`,
-			machine, session, s.TurnID, s.RootID, s.DispatchGen, s.Trust, s.SourceEvent, s.Active, at)
+			active=excluded.active, updated_at=excluded.updated_at, opening=excluded.opening`,
+			machine, session, s.TurnID, s.RootID, s.DispatchGen, s.Trust, s.SourceEvent, s.Active, at, string(opening))
 		return err
 	})
 }

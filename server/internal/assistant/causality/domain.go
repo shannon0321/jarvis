@@ -92,12 +92,38 @@ func (d *Domain) Admit(ctx context.Context, machine, session, input string, caus
 	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
 		if cur.Active {
 			cur.CausalLineage = toLineage(Join(FromLineage(cur.CausalLineage), cause))
-			return cur
+			return keepOpening(cur)
 		}
 		if cur.SourceEvent == input && cur.Trust != "" {
 			return cur // retry of the input that already opened this turn
 		}
-		return db.CausalState{CausalLineage: toLineage(cause), SourceEvent: input, Active: true}
+		return db.CausalState{CausalLineage: toLineage(cause), TurnID: cur.TurnID, SourceEvent: input, Active: true,
+			Opening: &db.CausalOpening{InputID: input, Previous: cur.CausalLineage, PreviousEvent: cur.SourceEvent}}
+	})
+}
+
+// keepOpening retains the predecessor turn ID and releases rollback authority
+// once execution may have started or another admission has joined.
+func keepOpening(cur db.CausalState) db.CausalState {
+	if cur.Opening != nil && cur.Opening.InputID != "" {
+		cur.Opening = &db.CausalOpening{}
+	}
+	return cur
+}
+
+// SettleInput can undo only the solitary, unstarted admission for this input.
+func (d *Domain) SettleInput(ctx context.Context, machine, session, input string, mayHaveDelivered bool) error {
+	if input == "" {
+		return nil
+	}
+	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
+		if cur.Opening == nil || cur.Opening.InputID != input {
+			return cur
+		}
+		if mayHaveDelivered {
+			return keepOpening(cur)
+		}
+		return db.CausalState{CausalLineage: cur.Opening.Previous, TurnID: cur.TurnID, SourceEvent: cur.Opening.PreviousEvent}
 	})
 }
 
@@ -108,15 +134,19 @@ func (d *Domain) Start(ctx context.Context, machine, session, turn string) error
 		if cur.Trust == "" {
 			cur.CausalLineage = toLineage(unknown())
 		}
-		if turn != "" && cur.TurnID == turn && !cur.Active {
+		if turn != "" && cur.TurnID == turn && (!cur.Active || cur.Opening != nil) {
 			return cur
+		}
+		if turn == "" && cur.Opening != nil {
+			return keepOpening(cur)
 		}
 		if turn != "" {
 			cur.TurnID = turn
-		} else if cur.TurnID == "" {
+		} else if !cur.Active || cur.TurnID == "" {
 			cur.TurnID = "working"
 		}
 		cur.Active = true
+		cur.Opening = nil
 		return cur
 	})
 }
@@ -125,9 +155,18 @@ func (d *Domain) Start(ctx context.Context, machine, session, turn string) error
 // edge. It keeps the lineage for late tools and continuations.
 func (d *Domain) End(ctx context.Context, machine, session, turn string) error {
 	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
-		if cur.TurnID != "" && (turn == "" || cur.TurnID == "working" || cur.TurnID == turn) {
-			cur.Active = false
+		if !cur.Active {
+			return cur
 		}
+		if turn != "" {
+			if cur.Opening != nil && cur.TurnID == turn ||
+				cur.Opening == nil && cur.TurnID != "" && cur.TurnID != "working" && cur.TurnID != turn {
+				return cur
+			}
+			cur.TurnID = turn
+		}
+		cur.Active = false
+		cur.Opening = nil
 		return cur
 	})
 }

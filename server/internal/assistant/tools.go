@@ -178,10 +178,7 @@ func (s *Service) toolResult(ctx context.Context, call ToolCall) proto.ToolResul
 	if !ok || !s.isOwnTool(ctx, call.Name) {
 		return proto.TextResult(registry.Refusal(meta.Session, call.Name).Error(), true)
 	}
-	if err := s.policyGate(ctx, registry, meta, call.Name, call.Arguments); err != nil {
-		return proto.TextResult(err.Error(), true)
-	}
-	ctx, err = s.authorizeCausalTool(ctx, call, call.Name, entry.MutatesExternal)
+	ctx, err = s.authorizeTool(ctx, registry, meta, call, call.Name, entry.MutatesExternal, true)
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}

@@ -760,7 +760,8 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		cancel()
 		return rpc.NotSent(err)
 	}
-	if session != "" && cause.Trust != "" {
+	admitted := session != "" && cause.Trust != ""
+	if admitted {
 		if err := s.causal.Admit(ctx, s.canonical(device), session, input, cause); err != nil {
 			cancel()
 			if finishSpawn != nil {
@@ -779,8 +780,12 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if sessionSend || method == DeviceAssistantSend {
 		preempt.TraceSend(s.logf, params, err == nil)
 	}
+	mayHaveDelivered := err == nil || sendUnknown(err)
+	if admitted {
+		s.settleCausalInput(context.WithoutCancel(ctx), device, session, input, mayHaveDelivered)
+	}
 	if finishSpawn != nil {
-		finishSpawn(err == nil || sendUnknown(err))
+		finishSpawn(mayHaveDelivered)
 	}
 	if runDelivered != nil {
 		if u := runDelivered(err == nil); len(u.Targets) > 0 {
@@ -1123,6 +1128,12 @@ func (s *Service) causalSend(ctx context.Context, machine, method string, params
 func (s *Service) noteCausalInput(ctx context.Context, machine, session string, in turnctx.Input) {
 	if err := s.causal.Admit(ctx, s.canonical(machine), session, in.ID, in.CausalInput()); err != nil {
 		s.logf("causality: record input: %v", err)
+	}
+}
+
+func (s *Service) settleCausalInput(ctx context.Context, machine, session, input string, mayHaveDelivered bool) {
+	if err := s.causal.SettleInput(ctx, s.canonical(machine), session, input, mayHaveDelivered); err != nil {
+		s.logf("causality: settle input: %v", err)
 	}
 }
 

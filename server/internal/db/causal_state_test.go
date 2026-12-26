@@ -27,18 +27,25 @@ func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
 	}
 	insert("archived")
 	insert("deleted")
+	insert("deleted-insert")
 	insert("archive-update")
 	insert("live")
 	if err := d.PutSessionArchives(ctx, []SessionArchive{{Session: ArchiveSummary{MachineID: "box", SessionID: "archived"}, Archived: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.PutSessionArchives(ctx, []SessionArchive{{Session: ArchiveSummary{MachineID: "box", SessionID: "archive-update"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.PutSessionArchives(ctx, []SessionArchive{{Session: ArchiveSummary{MachineID: "box", SessionID: "archive-update"}, Archived: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutSetting(ctx, ConversationDeletionsKey, map[string]json.RawMessage{conversationDeletionKey("box", "deleted-insert"): json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.PutConversationDeletion(ctx, "box", "deleted", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	for session, want := range map[string]CausalLineage{"archived": {}, "archive-update": {}, "deleted": {}, "live": cause} {
+	for session, want := range map[string]CausalLineage{"archived": {}, "archive-update": {}, "deleted": {}, "deleted-insert": {}, "live": cause} {
 		got, err := d.CausalState(ctx, "box", session)
 		if err != nil || got.CausalLineage != want {
 			t.Fatalf("%s => %+v, %v; want %+v", session, got, err, want)

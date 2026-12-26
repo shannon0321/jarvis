@@ -17,7 +17,7 @@ func TestSessionArchivesBackfillAndRollback(t *testing.T) {
 	ctx := t.Context()
 	previous := fstest.MapFS{}
 	if err := fs.WalkDir(migrations, "migrations/manager", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || strings.HasSuffix(path, "_session_archives.sql") {
+		if err != nil || entry.IsDir() || entry.Name() >= "20261225192016_session_archives.sql" {
 			return err
 		}
 		body, err := fs.ReadFile(migrations, path)

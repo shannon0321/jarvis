@@ -195,6 +195,7 @@ func (s *Service) recordManagerSend(machine string, p map[string]any, res []byte
 // ownerNotSent: message id (its client_msg_id) of the owner's to session was refused before anything of it went in: no
 // turn has it, and there is no reply to wait for (availability.go).
 func (s *Service) ownerNotSent(machine, session, id string) {
+	s.settleCausalInput(context.Background(), machine, session, id, false)
 	s.availOwnerFailed(machine, session)
 	s.turnMoved(session, func() { s.turnCtx.Refused(session, id) })
 }
@@ -232,6 +233,8 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 	}
 	if outcome == outcomeFailed {
 		s.ownerNotSent(r.MachineID, r.SessionID, r.ClientMsgID)
+	} else {
+		s.settleCausalInput(context.WithoutCancel(ctx), r.MachineID, r.SessionID, r.ClientMsgID, true)
 	}
 	s.recordSend(r.MachineID, r.SessionID, "resume", originApp, false, outcome, r.Code, r.Error)
 }

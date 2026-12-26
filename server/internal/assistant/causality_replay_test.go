@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 type causalReplayHub struct {
@@ -121,6 +123,83 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 	}
 }
 
+func TestCausalReplayRefusedOpeningAndMissingStart(t *testing.T) {
+	ctx, st := t.Context(), todoTestDB(t)
+	f := newFakeHub().withMachine()
+	devices := newFleetDevs()
+	devices.add("server", "Server")
+	f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct {
+			ClientMsgID string `json:"client_msg_id"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.ClientMsgID == "refused-inbox" {
+			return nil, rpc.NotSent(errors.New("node refused the demo input"))
+		}
+		return nil, context.DeadlineExceeded
+	})
+	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: devices})
+	t.Cleanup(s.fleet.q.Close)
+	s.causal = replayDomain(st)
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	ref := SessionRef{MachineID: "server", SessionID: "conv1"}
+	owner := func(id string) {
+		s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: ref, ClientMsgID: id, Text: "Review the demo"})
+	}
+	boundary := func(event string, turn uint32) {
+		t.Helper()
+		if !s.nodeEvent(ref.MachineID, event, mustJSON(proto.TurnBoundary{SessionID: ref.SessionID, Turn: turn})) {
+			t.Fatalf("Manager did not receive %s", event)
+		}
+		done := make(chan struct{})
+		s.inOrder(func() { close(done) })
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("native event queue did not drain")
+		}
+	}
+	state := func(root string, trust hookwire.Trust, turn string, active bool) {
+		t.Helper()
+		got, err := st.CausalState(ctx, ref.MachineID, ref.SessionID)
+		if err != nil || got.RootID != root || got.Trust != string(trust) || got.TurnID != turn || got.Active != active {
+			t.Fatalf("causal state = %+v, %v; want root %q trust %s turn %q active %t", got, err, root, trust, turn, active)
+		}
+	}
+	inbox := func(id string) error {
+		return s.call(ctx, ref.MachineID, DeviceAssistantSend, map[string]any{
+			"session_id": ref.SessionID, "client_msg_id": id, "text": "Synthetic Inbox input",
+			"message_source": &proto.MessageSource{Kind: proto.SourceInbox, TurnID: id},
+		}, nil)
+	}
+	owner("first")
+	boundary(proto.EventTurnStarted, 1)
+	boundary(proto.EventTurnEnded, 1)
+	if err := inbox("refused-inbox"); !errors.Is(err, rpc.ErrNotSent) {
+		t.Fatalf("node refusal = %v", err)
+	}
+	state("own:first", hookwire.TrustOwner, "1", false)
+	owner("refused-owner")
+	s.ConversationSent(ctx, ConversationSent{MachineID: ref.MachineID, SessionID: ref.SessionID,
+		ClientMsgID: "refused-owner", Outcome: assistantwire.ConversationFailed})
+	state("own:first", hookwire.TrustOwner, "1", false)
+	if err := inbox("uncertain-inbox"); !sendUnknown(err) {
+		t.Fatalf("ambiguous delivery = %v", err)
+	}
+	boundary(proto.EventTurnEnded, 1) // the previous turn's duplicate end
+	state("uncertain-inbox", hookwire.TrustExternalUntrusted, "1", true)
+	boundary(proto.EventTurnEnded, 2) // the new turn ended before a start was observed
+	state("uncertain-inbox", hookwire.TrustExternalUntrusted, "2", false)
+	owner("new")
+	state("own:new", hookwire.TrustOwner, "2", true)
+	if err := s.causal.End(ctx, ref.MachineID, ref.SessionID, ""); err != nil {
+		t.Fatal(err)
+	}
+	state("own:new", hookwire.TrustOwner, "2", false)
+}
+
 func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 	ctx, st := t.Context(), todoTestDB(t)
 	f := newFakeHub()
@@ -128,13 +207,19 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 	h := &causalReplayHub{fakeHub: f, cards: make(chan proto.Interaction, 32)}
 	devices := newFleetDevs()
 	devices.add("server", "Server")
+	var commands atomic.Int32
+	f.answerNode(proto.MethodMachineExec, func(_ string, _ json.RawMessage) (any, error) {
+		commands.Add(1)
+		return proto.MachineExecResult{Stdout: "demo"}, nil
+	})
 	s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t), Devices: devices})
 	s.causal = replayDomain(st)
 	t.Cleanup(s.mcpSources.Close)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-	f.setSessions("server", main)
-	devices.setSessions("server", []proto.Session{main})
+	worker := proto.Session{SessionID: "worker", MachineID: "server", Status: proto.StatusIdle}
+	f.setSessions("server", main, worker)
+	devices.setSessions("server", []proto.Session{main, worker})
 	s.SetExtensions(&connectorTool{})
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +236,7 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 		case "initialize":
 			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1"}}`
 		case "tools/list":
-			result = `{"tools":[{"name":"read-item","inputSchema":{"type":"object"}},{"name":"apply-item","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}}]}`
+			result = `{"tools":[{"name":"read-item","inputSchema":{"type":"object"}},{"name":"apply-item","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}},{"name":"change-item","inputSchema":{"type":"object"}}]}`
 		case "tools/call":
 			calls.Add(1)
 			result = `{"content":[{"type":"text","text":"demo item"}]}`
@@ -164,14 +249,15 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 	}))
 	defer upstream.Close()
 	source := db.SourceChange{ID: "demo", Body: fmt.Sprintf(`{"id":"demo","transport":"streamable-http","url":%q,"read_only_tools":["read-item"],"timeout_sec":5,"idle_timeout_sec":300}`, upstream.URL),
-		Catalog: `[{"name":"demo_read_item","raw":"read-item","input_schema":{"type":"object"}},{"name":"demo_apply_item","raw":"apply-item","input_schema":{"type":"object"}}]`}
+		Catalog: `[{"name":"demo_read_item","raw":"read-item","input_schema":{"type":"object"}},{"name":"demo_apply_item","raw":"apply-item","input_schema":{"type":"object"}},{"name":"demo_change_item","raw":"change-item","input_schema":{"type":"object"}}]`}
 	if err := st.StageExtensionSources(ctx, []db.SourceChange{source}, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveExtensionSources(ctx, []db.SourceChange{source}, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"allow_exec":["source:demo"]}}}`, 0); err != nil {
+	policy, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"allow_exec":["source:demo"]}}}`, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.AllowAlways(ctx, "conv1", "demo_apply_item", []string{"mcp:demo:apply-item"}); err != nil {
@@ -220,15 +306,39 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 	s.fleet.mu.Lock()
 	s.fleet.clients.Elicitation = true
 	s.fleet.mu.Unlock()
+	if _, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"ask":["machine_exec"],"deny":["machine_redeploy"]}}}`, policy.Revision); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"machine_redeploy": "disabled by the owner's tool policy", "demo_typo": "unknown tool demo_typo"} {
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out := invoke(callCtx, name, object)
+		cancel()
+		if !out.IsError || !strings.Contains(resultText(out), want) || len(h.cards) != 0 {
+			t.Fatalf("refused %s with %s and %d approval cards", name, resultText(out), len(h.cards))
+		}
+	}
+	if err := s.causal.Admit(ctx, "server", "worker", "demo", cause); err != nil {
+		t.Fatal(err)
+	}
+	workerCtx, cancelWorker := context.WithTimeout(ctx, 5*time.Second)
+	refused := s.mcpCall(workerCtx, "server", "worker", "machine_exec", object, false)
+	cancelWorker()
+	if !refused.IsError || !strings.Contains(resultText(refused), "unknown tool machine_exec") || len(h.cards) != 0 {
+		t.Fatalf("worker refusal: %s, %d approval cards", resultText(refused), len(h.cards))
+	}
 	// Both direct calls and a persona_call gateway's forwarded concrete request
 	// enter the Manager through mcp.call with the same name and arguments.
-	for i := range 2 {
+	for i, tc := range []struct{ name, args string }{
+		{"demo_apply_item", `{}`},                                      // an existing Always grant
+		{"demo_change_item", `{}`},                                     // the broker's default ask
+		{"machine_exec", `{"machine":"server","command":"echo demo"}`}, // the role's explicit ask
+	} {
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		result := make(chan proto.ToolResult, 1)
-		go func() { result <- invoke(callCtx, "demo_apply_item", object) }()
+		go func() { result <- invoke(callCtx, tc.name, json.RawMessage(tc.args)) }()
 		select {
 		case card := <-h.cards:
-			if card.ToolName != "demo_apply_item" || !card.Private || len(card.AlwaysKeys) != 0 || calls.Load() != int32(i+1) {
+			if card.ToolName != tc.name || !card.Private || card.HookRoute != "ask_owner" || len(card.AlwaysKeys) != 0 || calls.Load() != int32(i+1) {
 				t.Errorf("fence card = %+v; downstream calls = %d", card, calls.Load())
 			}
 			if err := st.UpdateCausalState(callCtx, "server", "conv1", time.Now(), func(cur db.CausalState) db.CausalState {
@@ -244,11 +354,23 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 		case <-callCtx.Done():
 			t.Error("live fence card was not announced")
 		}
-		out := <-result
-		cancel()
-		if out.IsError || calls.Load() != int32(i+2) {
-			t.Fatalf("approved call %d: %s; downstream calls = %d", i, resultText(out), calls.Load())
+		select {
+		case out := <-result:
+			if out.IsError {
+				t.Errorf("approved %s: %s", tc.name, resultText(out))
+			}
+		case second := <-h.cards:
+			t.Errorf("%s asked twice: second card for %s", tc.name, second.ToolName)
+			cancel()
+			<-result
+		case <-callCtx.Done():
+			t.Errorf("approved %s did not complete", tc.name)
+			<-result
 		}
+		cancel()
+	}
+	if calls.Load() != 3 || commands.Load() != 1 {
+		t.Fatalf("approved broker/command calls = %d/%d, want 3/1", calls.Load(), commands.Load())
 	}
 }
 
