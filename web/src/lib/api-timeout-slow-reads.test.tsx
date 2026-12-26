@@ -123,7 +123,7 @@ describe("pages that read what the hub gives 45 s", () => {
   it("a Mac's browser section takes the hub's answer to its read after 45 s", async () => {
     act(() => root.render(<BrowserSection mid="m1" browser={{ enabled: true, installed: true, set_up: true, ready: true }} online />));
     await waitFor(READ_TIMEOUT_MS + 1_000);
-    pending.find((p) => p.path.endsWith("/machines/m1/browser"))!.answer(200, { enabled: true, installed: false });
+    pending.find((p) => p.path.endsWith("/machines/m1/browser"))!.answer(200, { enabled: true, installed: false, can_install: true });
     await waitFor(0);
     expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "安装 ego lite")).toBe(true);
   });
