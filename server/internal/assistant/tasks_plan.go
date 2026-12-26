@@ -22,7 +22,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -87,7 +86,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		return proto.ToolResult{}, fmt.Errorf("todos are unavailable: %v", err)
 	}
 	slots := make([]string, len(tasks))
-	cause := db.CausalFrom(ctx)
+	cause := causality.FromContext(ctx)
 	for i := range tasks {
 		t := &tasks[i]
 		t.Causal = cause

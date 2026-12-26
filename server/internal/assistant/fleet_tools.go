@@ -335,7 +335,7 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	if err != nil {
 		return proto.TextResult(i18n.T(i18n.En, "assistant-causality.state_unavailable"), true)
 	}
-	ctx = db.WithCausal(ctx, cause)
+	ctx = causality.WithContext(ctx, cause)
 	// Service.Tool and granted run the assistant's tools: they weigh the assistant's ceilings and then the owner's tool
 	// policy, so that the owner is never asked about a call that is refused anyway.
 	weighed := own != nil && slices.Contains(entry.CapabilitiesTag, "assistant")
@@ -394,8 +394,8 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, class 
 	if err != nil {
 		return ctx, i18n.Err("assistant-causality.state_unavailable")
 	}
-	cause := causality.Join(db.CausalFrom(ctx), latest)
-	ctx = db.WithCausal(ctx, cause)
+	cause := causality.Join(causality.FromContext(ctx), latest)
+	ctx = causality.WithContext(ctx, cause)
 	if approved, _ := ctx.Value(causalToolCheckKey{}).(causalToolCheck); approved == checked {
 		return ctx, nil
 	}

@@ -58,7 +58,7 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 	if err != nil || !allowed || auto.RootID != initial.RootID || auto.Trust != initial.Trust || auto.DispatchGen != 1 {
 		t.Fatalf("first rule admission = %+v, %t, %v", auto, allowed, err)
 	}
-	if err := s.call(db.WithCausal(ctx, auto), "server", DeviceAssistantSend, map[string]any{
+	if err := s.call(causality.WithContext(ctx, auto), "server", DeviceAssistantSend, map[string]any{
 		"session_id": "conv1", "client_msg_id": "rule-send", "text": "Synthetic Inbox input",
 		"message_source": &proto.MessageSource{Kind: proto.SourceInbox},
 	}, nil); err != nil {
@@ -90,6 +90,19 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 	}
 	if got, err := restarted.causal.ForToolCall(ctx, "server", "unknown"); err != nil || got.Trust != hookwire.TrustInternal {
 		t.Fatalf("legacy tools = %+v, %v", got, err)
+	}
+	if _, err := st.A2ACreate(ctx, db.A2ARow{ID: "legacy-open", Owner: "demo", Request: "open",
+		TargetMachine: "server", TargetSession: "legacy-child", State: "sending", Body: json.RawMessage(`{"start":{}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restarted.causal.ForA2AOpening(ctx, "legacy-open", "server", "legacy-child"); err != nil ||
+		got != (hookwire.CausalContext{DispatchGen: 1, Trust: hookwire.TrustInternal}) {
+		t.Fatalf("legacy opening = %+v, %v", got, err)
+	}
+	if got, err := restarted.causal.ForA2AOpening(ctx, "legacy-open", "server", "other-child"); err != nil ||
+		got != (hookwire.CausalContext{}) {
+		t.Fatalf("opening for a different child = %+v, %v", got, err)
 	}
 	restarted.nodeEvent("server", proto.EventTurnEnded, mustJSON(proto.TurnBoundary{SessionID: "conv1", Turn: 1}))
 	drain(restarted)
@@ -271,7 +284,7 @@ func TestCausalReplayDirectTaskAndA2ASpawnInheritLineage(t *testing.T) {
 		}
 		f.sessions["box"] = append(f.sessions["box"], *row)
 		state, err := st.CausalState(ctx, "box", id)
-		started <- opening{id: id, cause: state.CausalContext, err: err}
+		started <- opening{id: id, cause: causality.FromLineage(state.CausalLineage), err: err}
 	}
 	f.mu.Unlock()
 	nextOpening := func() opening {

@@ -202,7 +202,7 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 		if err != nil {
 			return nil, err
 		}
-		m.Causal = state.CausalContext
+		m.Causal = state.CausalLineage
 		if m.Causal.Trust == "" {
 			m.Causal.DispatchGen = 1
 		}
@@ -210,8 +210,8 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	if m.Causal.RootID == "" {
 		m.Causal.RootID = "sys:" + m.ID
 	}
-	if m.Causal.Trust == "" || m.Causal.Trust == hookwire.TrustOwner {
-		m.Causal.Trust = hookwire.TrustInternal
+	if m.Causal.Trust == "" || m.Causal.Trust == string(hookwire.TrustOwner) {
+		m.Causal.Trust = string(hookwire.TrustInternal)
 	}
 	if start == nil {
 		m.Permission = devicewire.SourcePermissionFrom(ctx)

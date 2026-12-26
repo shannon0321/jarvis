@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -20,7 +19,7 @@ type A2ARow struct {
 	Revision                     int64
 	Body                         json.RawMessage
 	Created                      time.Time
-	Causal                       hookwire.CausalContext
+	Causal                       CausalLineage
 }
 
 const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at, causal_root_id, causal_gen, causal_trust`
@@ -143,7 +142,7 @@ type A2ASpawn struct {
 	ID, ParentTask string
 	Label, Words   string // the title its creator gave it; its scope, else its first message
 	MaxTurns       int
-	Causal         hookwire.CausalContext
+	Causal         CausalLineage
 }
 
 // A2ASpawn finds the contract of a launch whose opening input was already handed off or reserved.
@@ -243,9 +242,16 @@ func (d *DB) A2ALaunchOrigins(ctx context.Context, machine string, sessions []st
 	return out, rows.Err()
 }
 
+// CausalLineage holds the persisted values shared by session and A2A records.
+type CausalLineage struct {
+	RootID      string
+	DispatchGen int
+	Trust       string
+}
+
 // CausalState is the Manager's durable lineage for one live conversation.
 type CausalState struct {
-	hookwire.CausalContext
+	CausalLineage
 	TurnID, SourceEvent string
 	Active              bool
 }
@@ -293,27 +299,24 @@ type causalKey struct{}
 
 // WithCausal is the Manager's internal carrier for a lineage snapshot across
 // the tool, queued delivery and node-call adapters.
-func WithCausal(ctx context.Context, causal hookwire.CausalContext) context.Context {
+func WithCausal(ctx context.Context, causal CausalLineage) context.Context {
 	return context.WithValue(ctx, causalKey{}, causal)
 }
 
-func CausalFrom(ctx context.Context) hookwire.CausalContext {
-	causal, _ := ctx.Value(causalKey{}).(hookwire.CausalContext)
+func CausalFrom(ctx context.Context) CausalLineage {
+	causal, _ := ctx.Value(causalKey{}).(CausalLineage)
 	return causal
 }
 
 // A2AOpeningCausal resolves the reserved launch by its durable message ID and
 // actual target before the opening prompt can reach the node.
-func (d *DB) A2AOpeningCausal(ctx context.Context, id, machine, session string) (hookwire.CausalContext, error) {
-	var c hookwire.CausalContext
+func (d *DB) A2AOpeningCausal(ctx context.Context, id, machine, session string) (*CausalLineage, error) {
+	var c CausalLineage
 	err := d.pool.QueryRow(ctx, `SELECT causal_root_id, causal_gen, causal_trust FROM a2a_messages
 		WHERE id=$1 AND target_machine=$2 AND target_session=$3 AND state='sending' AND json_type(body,'$.start')='object'`,
 		id, machine, session).Scan(&c.RootID, &c.DispatchGen, &c.Trust)
 	if errors.Is(err, ErrNoRows) {
-		return c, nil
+		return nil, nil
 	}
-	if err == nil && c.Trust == "" {
-		c.DispatchGen, c.Trust = 1, hookwire.TrustInternal
-	}
-	return c, err
+	return &c, err
 }

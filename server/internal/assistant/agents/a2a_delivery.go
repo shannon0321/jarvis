@@ -33,9 +33,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
-func deliveryCausal(ctx context.Context, c hookwire.CausalContext) context.Context {
+func deliveryCausal(ctx context.Context, c db.CausalLineage) context.Context {
 	if c.Trust == "" {
-		c.DispatchGen, c.Trust = 1, hookwire.TrustInternal
+		c.DispatchGen, c.Trust = 1, string(hookwire.TrustInternal)
 	}
 	return db.WithCausal(ctx, c)
 }

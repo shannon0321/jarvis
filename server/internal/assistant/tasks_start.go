@@ -17,6 +17,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machinedeploy"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -740,7 +741,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		err = s.linkPlanAgent(linkCtx, t, mid, sid, false)
 		if err == nil {
 			s.recordPlanAgent(linkCtx, planID, i, t.TodoID, mid, sid)
-			s.deliverTaskFirstInput(db.WithCausal(linkCtx, t.Causal), t.TodoID, mid, sid, t.preparedSession)
+			s.deliverTaskFirstInput(causality.WithContext(linkCtx, t.Causal), t.TodoID, mid, sid, t.preparedSession)
 		}
 		linkCancel()
 		if errors.Is(err, db.ErrTodoCompleted) {
@@ -936,7 +937,7 @@ func (s *Service) startPlanWorker(planID, conversation string, index int, t Plan
 				s.logf("task %s: worker %q: %v", d.TodoID, w.Title, err)
 			}
 			s.recordPlanAgent(lctx, planID, index, d.TodoID, mid, sid)
-			s.deliverTaskFirstInput(db.WithCausal(lctx, d.Causal), d.TodoID, mid, sid, d.preparedSession)
+			s.deliverTaskFirstInput(causality.WithContext(lctx, d.Causal), d.TodoID, mid, sid, d.preparedSession)
 			return
 		}
 	}
@@ -1401,7 +1402,7 @@ func (s *Service) retryTaskFirstInputs(ctx context.Context) {
 				if plan != nil {
 					for _, task := range plan.Tasks {
 						if task.TodoID == root.ID {
-							first = db.WithCausal(ctx, task.Causal)
+							first = causality.WithContext(ctx, task.Causal)
 							break
 						}
 					}

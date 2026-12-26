@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
-	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
 func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
@@ -17,11 +16,11 @@ func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
 	}
 	t.Cleanup(d.Close)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cause := hookwire.CausalContext{RootID: "demo", DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted}
+	cause := CausalLineage{RootID: "demo", DispatchGen: 1, Trust: "external_untrusted"}
 	insert := func(session string) {
 		t.Helper()
 		if err := d.UpdateCausalState(ctx, "box", session, now, func(CausalState) CausalState {
-			return CausalState{CausalContext: cause, Active: true}
+			return CausalState{CausalLineage: cause, Active: true}
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -39,9 +38,9 @@ func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
 	if err := d.PutConversationDeletion(ctx, "box", "deleted", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	for session, want := range map[string]hookwire.CausalContext{"archived": {}, "archive-update": {}, "deleted": {}, "live": cause} {
+	for session, want := range map[string]CausalLineage{"archived": {}, "archive-update": {}, "deleted": {}, "live": cause} {
 		got, err := d.CausalState(ctx, "box", session)
-		if err != nil || got.CausalContext != want {
+		if err != nil || got.CausalLineage != want {
 			t.Fatalf("%s => %+v, %v; want %+v", session, got, err, want)
 		}
 	}
@@ -51,13 +50,13 @@ func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
 	if got, err := d.A2ACreate(ctx, row); err != nil || got.Causal != cause {
 		t.Fatalf("create = %+v, %v", got, err)
 	}
-	if got, err := d.A2AOpeningCausal(ctx, row.ID, row.TargetMachine, row.TargetSession); err != nil || got != cause {
+	if got, err := d.A2AOpeningCausal(ctx, row.ID, row.TargetMachine, row.TargetSession); err != nil || got == nil || *got != cause {
 		t.Fatalf("opening = %+v, %v", got, err)
 	}
 	if ok, pending, err := d.A2AReserveSpawnTurn(WithCausal(ctx, cause), row.ID, "follow-up", 1); err != nil || !ok || !pending {
 		t.Fatalf("reserve = %t %t %v", ok, pending, err)
 	}
-	var spawned hookwire.CausalContext
+	var spawned CausalLineage
 	err = d.pool.QueryRow(ctx, `SELECT causal_root_id, causal_gen, causal_trust FROM a2a_spawn_turns WHERE launch_id=$1`, row.ID).
 		Scan(&spawned.RootID, &spawned.DispatchGen, &spawned.Trust)
 	if err != nil || spawned != cause {

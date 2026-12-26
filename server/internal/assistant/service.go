@@ -66,7 +66,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -756,7 +755,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		cancel()
 		return rpc.NotSent(err)
 	}
-	finishSpawn, err := s.agents.AdmitSpawnInput(db.WithCausal(ctx, cause), s.canonical(device), method, params)
+	finishSpawn, err := s.agents.AdmitSpawnInput(causality.WithContext(ctx, cause), s.canonical(device), method, params)
 	if err != nil {
 		cancel()
 		return rpc.NotSent(err)
@@ -1080,17 +1079,13 @@ func (s *Service) causalSend(ctx context.Context, machine, method string, params
 	p, _ := params.(map[string]any)
 	session, _ = p["session_id"].(string)
 	input, _ = p["client_msg_id"].(string)
-	inherited := db.CausalFrom(ctx)
+	inherited := causality.FromContext(ctx)
 	switch method {
 	case DeviceSessionStart:
 		if resume, _ := p["resume_session_id"].(string); resume != "" {
 			session = resume
 		} else if id, ok := strings.CutPrefix(input, proto.A2ADeliveryPrefix); ok {
-			if st, ok := s.store().(interface {
-				A2AOpeningCausal(context.Context, string, string, string) (hookwire.CausalContext, error)
-			}); ok {
-				inherited, err = st.A2AOpeningCausal(ctx, id, s.canonical(machine), session)
-			}
+			inherited, err = s.causal.ForA2AOpening(ctx, id, s.canonical(machine), session)
 		}
 	case DeviceSessionSend, DeviceSessionSendOnce, DeviceAssistantSend, proto.MethodSessionSendUnseen:
 	default:

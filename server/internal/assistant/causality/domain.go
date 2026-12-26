@@ -11,6 +11,7 @@ import (
 type Store interface {
 	CausalState(context.Context, string, string) (db.CausalState, error)
 	UpdateCausalState(context.Context, string, string, time.Time, func(db.CausalState) db.CausalState) error
+	A2AOpeningCausal(context.Context, string, string, string) (*db.CausalLineage, error)
 }
 
 var _ Store = (*db.DB)(nil)
@@ -24,6 +25,22 @@ type Domain struct{ deps Dependencies }
 
 func New(deps Dependencies) *Domain { return &Domain{deps: deps} }
 
+func FromLineage(c db.CausalLineage) hookwire.CausalContext {
+	return hookwire.CausalContext{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: hookwire.Trust(c.Trust)}
+}
+
+func toLineage(c hookwire.CausalContext) db.CausalLineage {
+	return db.CausalLineage{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: string(c.Trust)}
+}
+
+func FromContext(ctx context.Context) hookwire.CausalContext {
+	return FromLineage(db.CausalFrom(ctx))
+}
+
+func WithContext(ctx context.Context, c hookwire.CausalContext) context.Context {
+	return db.WithCausal(ctx, toLineage(c))
+}
+
 func (d *Domain) ForToolCall(ctx context.Context, machine, session string) (hookwire.CausalContext, error) {
 	return d.ForRuleDispatch(ctx, machine, session)
 }
@@ -34,10 +51,27 @@ func (d *Domain) ForRuleDispatch(ctx context.Context, machine, session string) (
 	if st := d.deps.Store(); st != nil && machine != "" && session != "" {
 		s, err := st.CausalState(ctx, machine, session)
 		if err != nil || s.Trust != "" {
-			return s.CausalContext, err
+			return FromLineage(s.CausalLineage), err
 		}
 	}
 	return unknown(), nil
+}
+
+// ForA2AOpening gives reserved legacy launches observation-only lineage.
+func (d *Domain) ForA2AOpening(ctx context.Context, id, machine, session string) (hookwire.CausalContext, error) {
+	if st := d.deps.Store(); st != nil {
+		c, err := st.A2AOpeningCausal(ctx, id, machine, session)
+		if err != nil || c == nil {
+			return hookwire.CausalContext{}, err
+		}
+		if c.Trust == "" {
+			legacy := unknown()
+			legacy.RootID = c.RootID
+			return legacy, nil
+		}
+		return FromLineage(*c), nil
+	}
+	return hookwire.CausalContext{}, nil
 }
 
 // AdmitRuleWork reads the triggering session and stamps an admitted effect.
@@ -57,13 +91,13 @@ func unknown() hookwire.CausalContext {
 func (d *Domain) Admit(ctx context.Context, machine, session, input string, cause hookwire.CausalContext) error {
 	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
 		if cur.Active {
-			cur.CausalContext = Join(cur.CausalContext, cause)
+			cur.CausalLineage = toLineage(Join(FromLineage(cur.CausalLineage), cause))
 			return cur
 		}
 		if cur.SourceEvent == input && cur.Trust != "" {
 			return cur // retry of the input that already opened this turn
 		}
-		return db.CausalState{CausalContext: cause, SourceEvent: input, Active: true}
+		return db.CausalState{CausalLineage: toLineage(cause), SourceEvent: input, Active: true}
 	})
 }
 
@@ -72,7 +106,7 @@ func (d *Domain) Admit(ctx context.Context, machine, session, input string, caus
 func (d *Domain) Start(ctx context.Context, machine, session, turn string) error {
 	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
 		if cur.Trust == "" {
-			cur.CausalContext = unknown()
+			cur.CausalLineage = toLineage(unknown())
 		}
 		if turn != "" && cur.TurnID == turn && !cur.Active {
 			return cur
