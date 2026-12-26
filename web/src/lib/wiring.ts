@@ -2,10 +2,16 @@
 // itself; a channel's switch and the Inbox's retry name it.
 import { api } from "./api";
 import { chosenManager, itemHeaders, otherManager } from "./manager-choice";
-import type { Wiring, WiringBrick, WiringDryRun, WiringDryRunRequest, WiringPauseRequest, WiringPauseResult, WiringPreflightRequest, WiringSourceReloadResult, WiringToggle, WiringTrace } from "./types";
+import type { Wiring, WiringAndroidStatus, WiringBrick, WiringDryRun, WiringDryRunRequest, WiringPauseRequest, WiringPauseResult, WiringPreflightRequest, WiringSourceReloadResult, WiringToggle, WiringTrace } from "./types";
 
 /** Matches server/internal/assistant/wiring/http.go bodyMax (8 << 10). */
 export const WIRING_DRY_RUN_MAX_BYTES = 8 * 1024;
+/** Hello feature gating per-computer source switches (POST /assistant/wiring/pause target="source_machine"). */
+export const WIRING_SOURCE_MACHINES_FEATURE = "wiring_source_machines_v1";
+/** Hello feature gating read-only Android phone status checks (GET /assistant/wiring/android). */
+export const WIRING_ANDROID_STATUS_FEATURE = "wiring_android_status_v1";
+/** Stable wiring row ID for the built-in Android phone source ("s_" + base64url("android")). */
+export const ANDROID_SOURCE_ID = "s_YW5kcm9pZA";
 
 const enc = encodeURIComponent;
 const query = (params: Record<string, string | number | undefined>) => {
@@ -25,6 +31,12 @@ export const readWiringTrace = (params: Record<string, string | undefined>, sign
   api<WiringTrace>(`/assistant/wiring/trace${query(params)}`, { signal });
 
 export const pauseWiring = (req: WiringPauseRequest) => api<WiringPauseResult>("/assistant/wiring/pause", { method: "POST", json: req });
+
+export const setWiringSourceMachine = (id: string, machine_id: string, enabled: boolean) =>
+  pauseWiring({ target: "source_machine", id, machine_id, enabled });
+
+export const readWiringAndroidStatus = (machine_id?: string, signal?: AbortSignal) =>
+  api<WiringAndroidStatus>(`/assistant/wiring/android${query({ machine_id })}`, { signal });
 
 export const reloadWiringSource = (id: string) =>
   api<WiringSourceReloadResult>("/assistant/wiring/pause", { method: "POST", json: { target: "reload", id } });

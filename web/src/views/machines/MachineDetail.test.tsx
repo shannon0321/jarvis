@@ -15,11 +15,11 @@ vi.hoisted(() => {
   const kept = new Map<string, string>();
   g.localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
 });
-const fake = vi.hoisted(() => ({ machines: [] as Machine[], sessions: [] as Session[] }));
+const fake = vi.hoisted(() => ({ machines: [] as Machine[], sessions: [] as Session[], features: [] as string[] }));
 const { MachineDetail: MachineDetailLaunchers } = await import("./MachineDetail");
 vi.mock("../../lib/store", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/store")>();
-  return { ...real, useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select({ ...real.getState(), loaded: true, machines: fake.machines }) };
+  return { ...real, useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select({ ...real.getState(), loaded: true, machines: fake.machines, features: fake.features }) };
 });
 vi.mock("../../lib/sessions", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/sessions")>();
@@ -282,6 +282,7 @@ describe("a computer with many Agents", () => {
     act(() => root.unmount());
     host.remove();
     fake.sessions = [];
+    fake.features = [];
     vi.unstubAllGlobals();
   });
 
@@ -330,5 +331,34 @@ describe("a computer with many Agents", () => {
     } finally {
       Element.prototype.scrollIntoView = had;
     }
+  });
+
+  it("mounts #android AndroidSection only on personal computers when wiring_source_machines_v1 is announced", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/assistant/wiring/android")
+        ? Response.json({ source_id: "s_YW5kcm9pZA", machines: [], statuses: {} })
+        : Response.json({ error: "not found" }, { status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Without feature flag: absent
+    fake.features = [];
+    await open();
+    expect(host.querySelector("#android")).toBeNull();
+
+    // With feature flag on personal computer: mounted and reachable via #android
+    await import("./AndroidSection");
+    act(() => root.unmount());
+    root = createRoot(host);
+    fake.features = ["wiring_source_machines_v1", "wiring_android_status_v1"];
+    await open();
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.querySelector('#android [data-testid="android-section"]')).not.toBeNull();
+
+    // On work computer: hidden even with feature flag
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open({ trust: "work" });
+    expect(host.querySelector("#android")).toBeNull();
   });
 });

@@ -77,8 +77,8 @@ export interface Machine {
   };
   /** ego lite (the hub's extension ego): only while the extension is on and it is a Mac. */
   browser?: import("./browser").MachineBrowser;
-  /** feature machine_trust (AGENTS/protocol/protocol.md "Computer trust"): "pending" while the user has not said it is theirs; omitted = confirmed. */
-  trust?: "pending";
+  /** feature machine_trust (AGENTS/protocol/protocol.md "Computer trust"): "pending" while unconfirmed, "work" for work computers, "personal" or omitted = confirmed personal. */
+  trust?: "pending" | "work" | "personal";
   /** What `error` is about, for words of our own: node_service_down / link_offline / never_connected / node_outdated. */
   error_code?: string;
   /** Switching this ssh computer to Persona Link (#10662): set by a manager that can, for its ssh computers and for an

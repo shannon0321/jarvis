@@ -14,8 +14,53 @@ const EVENT_ALIAS: Record<string, string> = {
   AfterToolCall: "PostToolCall",
 };
 
+const TOOL_ACRONYMS = new Set([
+  "adb", "api", "cpu", "csv", "dns", "dom", "gpu", "html", "http", "https",
+  "id", "ids", "ip", "json", "mcp", "mr", "os", "pdf", "pr", "qr", "ram",
+  "rpc", "sdk", "sql", "ssh", "ssl", "tls", "ui", "uri", "url", "urls",
+  "usb", "uuid", "vpn", "wifi", "xml",
+]);
+
+function stripToolPrefix(raw: string, prefix: string): string {
+  if (!prefix) return raw;
+  const lower = raw.toLowerCase();
+  const p = prefix.toLowerCase();
+  for (const sep of ["_", "-", ":", "."]) {
+    if (lower.startsWith(p + sep) && raw.length > p.length + 1) {
+      return raw.slice(p.length + 1);
+    }
+  }
+  return raw;
+}
+
+/** Human-readable name for a tool: catalog translation first, else a natural phrase stripped of redundant source prefixes. */
+export function toolDisplayName(name: string, sourceId?: string): string {
+  const translated = known(`wiring.tool_${name}`, "");
+  if (translated) return translated;
+  let s = name.trim();
+  if (!s) return name;
+  if (sourceId) s = stripToolPrefix(s, sourceId);
+  if (!sourceId || sourceId === "android") {
+    s = stripToolPrefix(s, "android");
+    s = stripToolPrefix(s, "mobile");
+  }
+  const words = s
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[\s_.:/-]+/)
+    .filter(Boolean);
+  if (words.length === 0) return name;
+  return words
+    .map((w, i) => {
+      const lower = w.toLowerCase();
+      if (TOOL_ACRONYMS.has(lower)) return lower === "wifi" ? "Wi-Fi" : lower.toUpperCase();
+      return i === 0 ? lower[0].toUpperCase() + lower.slice(1) : lower;
+    })
+    .join(" ");
+}
+
 export const kindName = (kind: string) => known(`wiring.kind_${kind}`, kind);
-export const toolName = (name: string) => known(`wiring.tool_${name}`, name);
+export const toolName = (name: string) => toolDisplayName(name);
 export const eventName = (event: string) => known(`wiring.event_${EVENT_ALIAS[event] ?? event}`, t("wiring.event_other"));
 export const effectName = (action?: string, handler?: string) => known(`wiring.effect_${action || handler}`, t("wiring.effect_declarative"));
 export const outcomeName = (outcome: string) => known(`wiring.outcome_${outcome}`, outcome);
@@ -48,6 +93,7 @@ export function sourceTitle(row: WiringRow): string {
     case "persona": return t("wiring.source_persona");
     case "cua": return t("wiring.source_computer");
     case "ego": return t("wiring.source_browser");
+    case "android": return t("wiring.source_android");
   }
   return row.title;
 }

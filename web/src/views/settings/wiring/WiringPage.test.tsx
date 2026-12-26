@@ -14,7 +14,12 @@ import { WiringPage } from "./WiringPage";
 
 vi.mock("../../../lib/wiring", () => ({
   WIRING_DRY_RUN_MAX_BYTES: 8 * 1024,
+  WIRING_SOURCE_MACHINES_FEATURE: "wiring_source_machines_v1",
+  WIRING_ANDROID_STATUS_FEATURE: "wiring_android_status_v1",
+  ANDROID_SOURCE_ID: "s_YW5kcm9pZA",
   readWiring: vi.fn(), readWiringBrick: vi.fn(), readWiringTrace: vi.fn(), pauseWiring: vi.fn(async () => ({})),
+  setWiringSourceMachine: vi.fn(async () => ({ target: "source_machine", paused: false, all_hooks_paused: false, machines: [] })),
+  readWiringAndroidStatus: vi.fn(async () => ({ source_id: "s_YW5kcm9pZA", machines: [], statuses: {} })),
   reloadWiringSource: vi.fn(async () => ({ id: "demo", tools: [] })),
   dryRunWiring: vi.fn(), preflightWiringImport: vi.fn(), setContribution: vi.fn(async () => ({})), retryInboxRun: vi.fn(async () => ({})),
 }));

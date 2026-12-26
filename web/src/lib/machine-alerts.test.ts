@@ -125,6 +125,35 @@ describe("a Mac the assistant cannot drive", () => {
     const label = (peripheralReason: MachineAlert["peripheralReason"]) => alertLabel({ kind: "peripheral", severity: "warning", peripheralReason });
     expect([label("screen_locked"), label("permissions"), label("browser_setup"), label("not_ready"), label(undefined)]).toEqual(["桌面已锁屏", "桌面控制待授权", "浏览器待设置", "外设未就绪", "操控电脑和浏览器"]);
   });
+
+  it("classifies enabled unready Android phones into peripheral alerts without breaking ready, off or offline computers", () => {
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: false, state: "locked" } }))
+      .toEqual([{ kind: "peripheral", severity: "warning", peripheralReason: "android_locked" }]);
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: false, state: "unauthorized" } })[0]?.peripheralReason)
+      .toBe("android_unauthorized");
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: false, state: "unplugged" } })[0]?.peripheralReason)
+      .toBe("android_unplugged");
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: false, state: "missing_adb" } })[0]?.peripheralReason)
+      .toBe("android_not_ready");
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: false, state: "missing_runtime" } })[0]?.peripheralReason)
+      .toBe("android_not_ready");
+
+    // Ready, disabled, or absent Android status emits zero alerts; offline computer keeps only offline alert
+    expect(machineAlerts({ machine: machine(), android: { enabled: true, ready: true, state: "ready" } })).toEqual([]);
+    expect(machineAlerts({ machine: machine(), android: { enabled: false, ready: false, state: "unplugged" } })).toEqual([]);
+    expect(kinds(machineAlerts({ machine: machine({ online: false, error: "timed out" }), android: { enabled: true, ready: false, state: "locked" } }))).toEqual(["offline:critical"]);
+
+    // Combines with Mac desktop/browser blocks in peripheralBlocks
+    expect(peripheralBlocks(machine({ computer: locked }), { enabled: true, ready: false, state: "locked" })).toEqual([
+      { part: "computer", reason: "screen_locked" },
+      { part: "computer", reason: "permissions" },
+      { part: "android", reason: "android_locked" },
+    ]);
+
+    const label = (peripheralReason: MachineAlert["peripheralReason"]) => alertLabel({ kind: "peripheral", severity: "warning", peripheralReason });
+    expect([label("android_locked"), label("android_unauthorized"), label("android_unplugged"), label("android_not_ready")])
+      .toEqual(["手机已锁屏", "手机待允许调试", "未连接手机", "安卓未就绪"]);
+  });
 });
 
 describe("the cards' order", () => {

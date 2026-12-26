@@ -1,12 +1,12 @@
-// The alert sheet's section for a Mac the assistant cannot drive now: what stops its desktop and its browser, in the words
-// the computer's page uses, then the live screen (to unlock it or click Allow from here) and that page, at the section
-// that puts it right.
+// The alert sheet's section for a computer whose peripherals (desktop, browser, or Android phone) the assistant
+// cannot drive right now: what stops each part, in the words the computer's page uses, then the live screen (when
+// Mac desktop/browser needs it) and the computer's page at the section that puts it right.
 import { t } from "../../i18n";
 import { browserView } from "../../lib/browser";
 import { computerView, GRANT_HINT, screenPath, showsScreen, type MachineComputer } from "../../lib/computer";
-import { peripheralBlocks, type PeripheralBlock } from "../../lib/machine-alerts";
+import { androidPresentation, peripheralBlocks, type PeripheralBlock } from "../../lib/machine-alerts";
 import { href, navigate } from "../../lib/router";
-import type { Machine } from "../../lib/types";
+import type { Machine, MachineAndroid } from "../../lib/types";
 import { Button } from "../../ui/atoms";
 import { SheetPart } from "./AlertParts";
 
@@ -17,16 +17,30 @@ function computerText(c: MachineComputer, reason: PeripheralBlock["reason"]): st
   return v.kind === "granted" ? GRANT_HINT : "text" in v ? v.text : "";
 }
 
-function blockText(m: Machine, { part, reason }: PeripheralBlock): string {
-  if (part === "computer") return computerText(m.computer!, reason);
-  const v = browserView(m.browser!, true);
-  return "text" in v ? v.text : "";
+function blockText(m: Machine, android: MachineAndroid | undefined, { part, reason }: PeripheralBlock): { text: string; command?: string } {
+  if (part === "computer") return { text: computerText(m.computer!, reason) };
+  if (part === "browser") {
+    const v = browserView(m.browser!, true);
+    return { text: "text" in v ? v.text : "" };
+  }
+  const v = android ? androidPresentation(android, m.os || m.system?.name) : null;
+  if (!v) return { text: "" };
+  const text = v.detail && v.detail !== v.summary ? `${v.summary} — ${v.detail}` : v.summary;
+  return { text, command: v.command };
 }
 
-export function PeripheralSection({ machine: m }: { machine: Machine }) {
-  const blocks = peripheralBlocks(m);
+function partTitle(part: PeripheralBlock["part"]): string {
+  switch (part) {
+    case "computer": return t("machines-computersection.title");
+    case "browser": return t("machines-browsersection.title");
+    case "android": return t("machines-androidsection.title");
+  }
+}
+
+export function PeripheralSection({ machine: m, android }: { machine: Machine; android?: MachineAndroid }) {
+  const blocks = peripheralBlocks(m, android);
   const parts = [...new Set(blocks.map((b) => b.part))];
-  const screen = showsScreen(m);
+  const screen = showsScreen(m) && parts.some((p) => p !== "android");
   return (
     <>
       <SheetPart part="what">
@@ -34,10 +48,20 @@ export function PeripheralSection({ machine: m }: { machine: Machine }) {
         <ul className="space-y-2">
           {parts.map((part) => (
             <li key={part} data-blocked={part} className="rounded-control bg-field px-3 py-2">
-              <p className="text-meta font-medium text-ink">{part === "computer" ? t("machines-computersection.title") : t("machines-browsersection.title")}</p>
-              {blocks.filter((b) => b.part === part).map((b) => (
-                <p key={b.reason} className="mt-0.5 break-words text-meta text-ink-2">{blockText(m, b)}</p>
-              ))}
+              <p className="text-meta font-medium text-ink">{partTitle(part)}</p>
+              {blocks.filter((b) => b.part === part).map((b) => {
+                const detail = blockText(m, android, b);
+                return (
+                  <div key={b.reason} className="mt-0.5 flex flex-col gap-1.5">
+                    <p className="break-words text-meta text-ink-2">{detail.text}</p>
+                    {detail.command && (
+                      <code className="block max-w-full overflow-x-auto rounded-control bg-inset px-2.5 py-1.5 font-mono text-label text-ink shadow-hairline select-text">
+                        {detail.command}
+                      </code>
+                    )}
+                  </div>
+                );
+              })}
             </li>
           ))}
         </ul>

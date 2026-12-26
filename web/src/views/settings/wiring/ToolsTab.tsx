@@ -1,19 +1,32 @@
 // Tools & MCP: what a new conversation of the chosen kind declares up front, against the tightest cap, and one row for
-// each place its tools come from. Opening a row shows its tools, read only.
-import { useLayoutEffect, useState } from "react";
+// each place its tools come from. Opening a row shows its per-computer controls (when supported) and its tools.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
+import { computerIcon } from "../../../lib/computer-icon";
 import { ago } from "../../../lib/format";
+import { androidPresentation } from "../../../lib/machine-alerts";
 import { prefillPersona } from "../../../lib/outbox";
-import type { Wiring, WiringRow, WiringTool } from "../../../lib/types";
-import { pauseWiring, readWiring, readWiringBrick, reloadWiringSource } from "../../../lib/wiring";
+import { href, navigate } from "../../../lib/router";
+import { useStore } from "../../../lib/store";
+import type { Machine, MachineAndroid, Wiring, WiringRow, WiringTool } from "../../../lib/types";
+import {
+  pauseWiring,
+  readWiring,
+  readWiringAndroidStatus,
+  readWiringBrick,
+  reloadWiringSource,
+  setWiringSourceMachine,
+  WIRING_ANDROID_STATUS_FEATURE,
+  WIRING_SOURCE_MACHINES_FEATURE,
+} from "../../../lib/wiring";
 import { Button, Collapse, cx, Menu, Switch, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { Chevron } from "../../../ui/icons/IconTurn";
 import { Away, Here, StatusMark } from "../../../ui/StatusMark";
 import { Group, SettingsHint } from "../SettingsParts";
-import { Chip, chipClass, Chips, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useDelayed, useRead } from "./parts";
-import { kb, kindName, originName, sourceTitle, stateWords, toolName, transportName } from "./words";
+import { Chip, chipClass, Chips, dotted, Fact, Folded, LateBody, OpenRow, Pager, Rows, STALE_DIM_MS, Unread, useClearCache, useDelayed, useRead } from "./parts";
+import { kb, kindName, originName, sourceTitle, stateWords, toolDisplayName, toolName, transportName } from "./words";
 
 /** The kinds with a chip of their own; a menu holds the rest. */
 const PICKS = ["main", "supervisor", "worker", "scheduled"];
@@ -23,7 +36,14 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState("");
   const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const read = useRead(`tools:${kind}:${page}`, (signal) => readWiring({ section: "tools", kind, page }, signal), turn);
+  const [localTurn, setLocalTurn] = useState(0);
+  const clearCache = useClearCache();
+  const syncTurn = turn + localTurn;
+  const read = useRead(`tools:${kind}:${page}`, (signal) => readWiring({ section: "tools", kind, page }, signal), syncTurn);
+  const reloadAll = useCallback(() => {
+    clearCache();
+    setLocalTurn((n) => n + 1);
+  }, [clearCache]);
   const data = read.data;
   useLayoutEffect(() => { if (data) onHeader(data); }, [data, onHeader]);
   const pick = (k: string) => {
@@ -36,7 +56,7 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
   const dim = useDelayed(waiting, STALE_DIM_MS);
   const rest = (data?.tools?.role_options ?? []).map((o) => o.kind).filter((k) => !PICKS.includes(k));
   const away = rest.includes(kind);
-  if (!role) return <Unread error={read.error} onRetry={read.reload} />;
+  if (!role) return <Unread error={read.error} onRetry={reloadAll} />;
   return (
     <div data-wiring-tools="" className={arrive ? "motion-arrive motion-reduce:animate-none!" : undefined}>
       <div className="mb-3">
@@ -52,7 +72,7 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
           items={rest.map((k) => ({ key: k, label: kindName(k), radio: true, checked: k === kind, onSelect: () => pick(k) }))} />}
       </div>
 
-      {read.error && <Unread error={read.error} onRetry={read.reload} />}
+      {read.error && <Unread error={read.error} onRetry={reloadAll} />}
       <div aria-busy={waiting || undefined} className={cx("transition-opacity duration-(--dur-state) motion-reduce:transition-none", dim && "opacity-70")}>
         <Budget role={role} kind={shown} />
         {data?.policy?.pending_revision !== undefined && (
@@ -71,9 +91,9 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
             {t("wiring.connect_source")} ›
           </button>
         </div>
-        <Sources rows={role.server_summaries} kind={shown} budgetApplies={role.budget_applies} open={open} onOpen={setOpen} onChanged={read.reload} />
+        <Sources rows={role.server_summaries} kind={shown} budgetApplies={role.budget_applies} open={open} onOpen={setOpen} onChanged={reloadAll} />
         <Pager list={data!.list} onPage={(p) => { setPage(p); setOpen(""); }} />
-        <Folded count={data!.list.counts.inactive}><InactiveRows kind={shown} turn={turn} open={open} onOpen={setOpen} /></Folded>
+        <Folded count={data!.list.counts.inactive}><InactiveRows kind={shown} turn={syncTurn} open={open} onOpen={setOpen} onChanged={reloadAll} /></Folded>
         <div className="mt-3"><Clients /></div>
       </div>
     </div>
@@ -150,9 +170,25 @@ function Budget({ role, kind }: { role: NonNullable<Wiring["tools"]>["roles"][nu
   );
 }
 
-function counts(row: WiringRow) {
+function whereText(row: WiringRow, byId: ReadonlyMap<string, Machine>): string {
+  if (row.run_on === "computers") {
+    const ids = row.machines ?? [];
+    if (ids.length > 0) {
+      if (ids.length <= 2) {
+        const names = formatList(ids.map((id) => byId.get(id)?.name || id), { type: "conjunction", style: "narrow" });
+        return t("wiring.runs_on_machines", { machines: names });
+      }
+      return t("wiring.runs_on_machine_count", { count: ids.length });
+    }
+    if (row.configurable_by_machine) return t("wiring.no_machines_enabled");
+    return t("wiring.runs_computers");
+  }
+  return t("wiring.runs_manager");
+}
+
+function counts(row: WiringRow, byId: ReadonlyMap<string, Machine>) {
   return dotted([
-    t(row.run_on === "computers" ? "wiring.runs_computers" : "wiring.runs_manager"),
+    whereText(row, byId),
     row.eager ? t("wiring.count_eager", { count: row.eager }) : "",
     row.lazy ? t("wiring.count_lazy", { count: row.lazy }) : "",
     row.ask ? t("wiring.count_ask", { count: row.ask }) : "",
@@ -168,9 +204,17 @@ function mark(row: WiringRow) {
   return <Away />;
 }
 
+function openMachineSection(e: MouseEvent<HTMLAnchorElement>, mid: string, hash: string) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  navigate(`${href({ name: "machine", mid }, "")}#${hash}`);
+}
+
 function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
   rows: WiringRow[]; kind: string; budgetApplies: boolean; open: string; onOpen: (id: string) => void; onChanged: () => void;
 }) {
+  const machines = useStore((s) => s.machines);
+  const byId = useMemo(() => new Map(machines.map((m) => [m.id, m])), [machines]);
   const [busy, setBusy] = useState("");
   const pause = async (row: WiringRow, paused: boolean) => {
     setBusy(row.id);
@@ -193,7 +237,7 @@ function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
         const words = row.state === "disabled" ? "" : stateWords(row.state, row.health); // off is said by the fold
         return (
           <OpenRow key={row.id} id={row.id} open={open === row.id} onToggle={() => onOpen(open === row.id ? "" : row.id)}
-            lead={mark(row)} title={title} muted={!row.enabled} sub={counts(row)}
+            lead={mark(row)} title={title} muted={!row.enabled} sub={counts(row, byId)}
             chips={<>
               {words && <Chip tone={row.partition === "exception" ? (row.health === "error" ? "red" : "attention") : undefined}>{words}</Chip>}
               {row.secret_isolated && <Chip>{t("wiring.secret_isolated")}</Chip>}
@@ -201,7 +245,7 @@ function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
             </>}
             inset={switches}
             trailing={row.pausable && row.enabled && <Switch on={!row.paused} disabled={busy === row.id} label={t("wiring.pause_label", { name: title })} onChange={(on) => void pause(row, !on)} />}>
-            <SourceDetail row={row} kind={kind} budgetApplies={budgetApplies} onChanged={onChanged} />
+            <SourceDetail row={row} kind={kind} budgetApplies={budgetApplies} machines={machines} byId={byId} onChanged={onChanged} />
           </OpenRow>
         );
       })}
@@ -209,7 +253,11 @@ function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
   );
 }
 
-function SourceDetail({ row, kind, budgetApplies, onChanged }: { row: WiringRow; kind: string; budgetApplies: boolean; onChanged: () => void }) {
+function SourceDetail({ row, kind, budgetApplies, machines, byId, onChanged }: {
+  row: WiringRow; kind: string; budgetApplies: boolean; machines: readonly Machine[]; byId: ReadonlyMap<string, Machine>; onChanged: () => void;
+}) {
+  const canSourceMachines = useStore((s) => s.features.includes(WIRING_SOURCE_MACHINES_FEATURE));
+  const canAndroidStatus = useStore((s) => s.features.includes(WIRING_ANDROID_STATUS_FEATURE));
   const [lazy, setLazy] = useState(false);
   const [page, setPage] = useState(1);
   const [reloading, setReloading] = useState(false);
@@ -233,20 +281,62 @@ function SourceDetail({ row, kind, budgetApplies, onChanged }: { row: WiringRow;
       setReloading(false);
     }
   };
+
+  const extHash = row.server_id === "cua" ? "computer" : row.server_id === "ego" ? "browser" : "";
+  const showMachineSwitches = Boolean(row.configurable_by_machine && !extHash && canSourceMachines);
+  const showExtLinks = Boolean(extHash && row.run_on === "computers" && (row.machines?.length ?? 0) > 0);
+
   return (
     <>
       <dl className="flex flex-col gap-1">
         <Fact name={t("wiring.detail_how")}>{transportName(row.transport, row.run_on)}</Fact>
-        <Fact name={t("wiring.detail_where")}>{t(row.run_on === "computers" ? "wiring.runs_computers" : "wiring.runs_manager")}</Fact>
+        <Fact name={t("wiring.detail_where")}>{whereText(row, byId)}</Fact>
         <Fact name={t("wiring.detail_from")}>{originName(row.origin)}</Fact>
       </dl>
       {row.pending_revision !== undefined && (
         <p className="text-attention">{t("wiring.version_waiting", { active: row.active_revision ?? "—" })}</p>
       )}
+      {showMachineSwitches && (
+        <SourceMachineControls
+          row={row}
+          machines={machines}
+          byId={byId}
+          canAndroidStatus={canAndroidStatus}
+          onChanged={onChanged}
+        />
+      )}
+      {showExtLinks && (
+        <div className="flex flex-col gap-1.5" data-wiring-ext-machines="">
+          <span className="text-label font-medium text-ink-2">{t("wiring.enabled_computers")}</span>
+          <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+            {(row.machines ?? []).map((id) => {
+              const m = byId.get(id);
+              const name = m?.name || id;
+              return (
+                <li key={id} data-wiring-machine={id} className="flex min-h-10 items-center gap-2.5 px-3 py-2">
+                  <Icon name={m ? computerIcon(m) : "machine"} size={14} className={cx("shrink-0", m?.online ? "text-ink-2" : "text-ink-3")} />
+                  <span className="min-w-0 flex-1 truncate text-meta text-ink">{name}</span>
+                  <a
+                    href={`${href({ name: "machine", mid: id })}#${extHash}`}
+                    onClick={(e) => openMachineSection(e, id, extHash)}
+                    className="touch-hit shrink-0 whitespace-nowrap text-label text-accent-ink hover:underline"
+                  >
+                    {t("wiring.machine_settings")} ›
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       <LateBody ready={Boolean(tools)} error={read.error} onRetry={read.reload}>
-        {tools && (
+        {tools && (tools.items.length > 0 || tools.folded_lazy_count > 0 || tools.total_pages > 1) && (
           <div className="flex flex-col gap-3">
-            {tools.items.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">{tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} budgetApplies={budgetApplies} />)}</ul>}
+            {tools.items.length > 0 && (
+              <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+                {tools.items.map((tool) => <ToolLine key={tool.name} tool={tool} sourceId={row.server_id} budgetApplies={budgetApplies} />)}
+              </ul>
+            )}
             {tools.folded_lazy_count > 0 && (
               <div><Button size="sm" tone="quiet" onClick={() => { setLazy(true); setPage(1); }}>{t("wiring.more_lazy", { count: tools.folded_lazy_count })}</Button></div>
             )}
@@ -266,14 +356,166 @@ function SourceDetail({ row, kind, budgetApplies, onChanged }: { row: WiringRow;
   );
 }
 
-function ToolLine({ tool, budgetApplies }: { tool: WiringTool; budgetApplies: boolean }) {
+/** Per-computer switches for sources that can be enabled per computer (e.g. built-in Android phone), with lazy phone status. */
+function SourceMachineControls({ row, machines, byId, canAndroidStatus, onChanged }: {
+  row: WiringRow;
+  machines: readonly Machine[];
+  byId: ReadonlyMap<string, Machine>;
+  canAndroidStatus: boolean;
+  onChanged: () => void;
+}) {
+  const isAndroid = row.server_id === "android";
+  const enabledList = row.machines ?? [];
+  const enabledSet = useMemo(() => new Set(enabledList), [enabledList]);
+  const enabledKey = enabledList.join(",");
+  const shouldProbeAndroid = isAndroid && enabledList.length > 0 && canAndroidStatus;
+
+  const [busyMachine, setBusyMachine] = useState("");
+  const [androidStatuses, setAndroidStatuses] = useState<Record<string, MachineAndroid> | null>(null);
+  const [checkingAndroid, setCheckingAndroid] = useState(false);
+  const [androidError, setAndroidError] = useState("");
+  const [checkTurn, setCheckTurn] = useState(0);
+
+  useEffect(() => {
+    if (!shouldProbeAndroid) {
+      setAndroidStatuses(null);
+      setCheckingAndroid(false);
+      setAndroidError("");
+      return;
+    }
+    const ctrl = new AbortController();
+    setCheckingAndroid(true);
+    readWiringAndroidStatus(undefined, ctrl.signal).then(
+      (res) => {
+        if (ctrl.signal.aborted) return;
+        setAndroidStatuses(res.statuses ?? {});
+        setAndroidError("");
+        setCheckingAndroid(false);
+      },
+      (e: unknown) => {
+        if (ctrl.signal.aborted) return;
+        setAndroidError(errorText(e));
+        setCheckingAndroid(false);
+      },
+    );
+    return () => ctrl.abort();
+  }, [shouldProbeAndroid, enabledKey, checkTurn]);
+
+  const rows = useMemo(() => {
+    const list: Machine[] = machines.filter((m) => m.trust !== "pending");
+    for (const id of enabledList) {
+      if (!byId.has(id)) list.push({ id, name: id, online: false });
+    }
+    return list;
+  }, [machines, enabledList, byId]);
+
+  const toggle = async (m: Machine, on: boolean) => {
+    setBusyMachine(m.id);
+    try {
+      await setWiringSourceMachine(row.id, m.id, on);
+      onChanged();
+      toast(t(on ? "wiring.machine_enabled_toast" : "wiring.machine_disabled_toast", { source: sourceTitle(row), machine: m.name }), "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusyMachine("");
+    }
+  };
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5" data-wiring-machines="">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-label font-medium text-ink-2">{t("wiring.computers_heading")}</span>
+        {shouldProbeAndroid && (
+          <Button size="sm" tone="secondary" icon="retry" busy={checkingAndroid} onClick={() => setCheckTurn((n) => n + 1)}>
+            {t("machines-androidsection.recheck")}
+          </Button>
+        )}
+      </div>
+      <ul className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+        {rows.map((m) => {
+          const enabled = enabledSet.has(m.id);
+          const isWork = m.trust === "work";
+          const offlineOff = !m.online && !enabled;
+          const disabled = isWork || offlineOff || busyMachine !== "";
+          const status = shouldProbeAndroid && enabled && m.online ? androidStatuses?.[m.id] : undefined;
+          const view = status ? androidPresentation(status, m.os || m.system?.name) : null;
+
+          return (
+            <li key={m.id} data-wiring-machine={m.id} className="flex min-h-11 items-center gap-2.5 px-3 py-2">
+              <Icon name={computerIcon(m)} size={14} className={cx("shrink-0", m.online ? "text-ink-2" : "text-ink-3")} />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={cx("min-w-0 truncate text-meta font-medium", isWork || offlineOff ? "text-ink-3" : "text-ink")}>{m.name}</span>
+                  {isAndroid && enabled && !isWork && (
+                    <a
+                      href={`${href({ name: "machine", mid: m.id })}#android`}
+                      onClick={(e) => openMachineSection(e, m.id, "android")}
+                      className="shrink-0 whitespace-nowrap text-label text-accent-ink hover:underline"
+                    >
+                      {t("wiring.machine_settings")} ›
+                    </a>
+                  )}
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-start gap-1.5 text-label">
+                  {isWork ? (
+                    <span className="min-w-0 break-words text-ink-3">{t("wiring.machine_work_blocked")}</span>
+                  ) : !m.online ? (
+                    <span className="min-w-0 break-words text-ink-3">{t(enabled ? "wiring.machine_offline_enabled" : "wiring.machine_offline")}</span>
+                  ) : !enabled ? (
+                    <span className="min-w-0 break-words text-ink-3">{t("wiring.machine_off")}</span>
+                  ) : view ? (
+                    <>
+                      <span className="mt-0.5 flex shrink-0 items-center">
+                        {view.tone === "ready" ? <Here /> : view.tone === "attention" ? <StatusMark state="needs_you" size="sm" label={false} /> : <Away />}
+                      </span>
+                      <span className={cx("min-w-0 break-words", view.tone === "attention" ? "text-attention" : "text-ink-2")}>{view.summary}</span>
+                    </>
+                  ) : shouldProbeAndroid && checkingAndroid ? (
+                    <span className="min-w-0 break-words text-ink-3">{t("wiring.android_checking")}</span>
+                  ) : shouldProbeAndroid && androidError ? (
+                    <span className="min-w-0 break-words text-attention">{t("wiring.android_check_failed")}</span>
+                  ) : (
+                    <span className="min-w-0 break-words text-ink-2">{t("wiring.machine_enabled")}</span>
+                  )}
+                </div>
+              </div>
+              <Switch
+                on={enabled}
+                disabled={disabled}
+                label={t("wiring.machine_switch_label", { source: sourceTitle(row), machine: m.name })}
+                onChange={(on) => void toggle(m, on)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {row.machine_scope === "source_machine" && (
+        <p className="text-label text-ink-3">{t("wiring.scope_source_machine")}</p>
+      )}
+    </div>
+  );
+}
+
+function ToolLine({ tool, sourceId, budgetApplies }: { tool: WiringTool; sourceId?: string; budgetApplies: boolean }) {
   const pinnedOverflow = Boolean(tool.overflow && tool.override && tool.exposure === "eager");
+  const label = toolDisplayName(tool.name, sourceId);
+  const single = label.toLowerCase() === tool.name.toLowerCase();
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
-      <span className="min-w-0 max-w-full flex-1 basis-48">
-        <span className="block truncate text-meta text-ink">{toolName(tool.name)}</span>
-        <span className="block truncate font-mono text-label text-ink-3">{tool.name}{tool.bytes ? ` · ${kb(tool.bytes)}` : ""}</span>
-      </span>
+      {single ? (
+        <span className="flex min-w-0 max-w-full flex-1 basis-48 items-baseline gap-2">
+          <span className="min-w-0 truncate text-meta text-ink">{tool.name}</span>
+          {tool.bytes ? <span className="shrink-0 font-mono text-label text-ink-3 tabular-nums">{kb(tool.bytes)}</span> : null}
+        </span>
+      ) : (
+        <span className="min-w-0 max-w-full flex-1 basis-48">
+          <span className="block truncate text-meta text-ink">{label}</span>
+          <span className="block truncate font-mono text-label text-ink-3">{tool.name}{tool.bytes ? ` · ${kb(tool.bytes)}` : ""}</span>
+        </span>
+      )}
       {/* the chips go to the next line together when the name leaves no room, and wrap there when one line is too short */}
       <span className="flex max-w-full flex-wrap gap-1.5">
         {tool.floor && <Chip>{t("wiring.floor")}</Chip>}
@@ -289,7 +531,9 @@ function ToolLine({ tool, budgetApplies }: { tool: WiringTool; budgetApplies: bo
 }
 
 /** The sources switched off. */
-function InactiveRows({ kind, turn, open, onOpen }: { kind: string; turn: number; open: string; onOpen: (id: string) => void }) {
+function InactiveRows({ kind, turn, open, onOpen, onChanged }: {
+  kind: string; turn: number; open: string; onOpen: (id: string) => void; onChanged: () => void;
+}) {
   const [page, setPage] = useState(1);
   const [of, setOf] = useState(kind);
   if (of !== kind) { setOf(kind); setPage(1); }
@@ -300,7 +544,7 @@ function InactiveRows({ kind, turn, open, onOpen }: { kind: string; turn: number
     <LateBody ready={Boolean(rows)} error={read.error} onRetry={read.reload} unreadClassName="px-4 py-3">
       {rows && (
         <>
-          <Sources rows={rows} kind={kind} budgetApplies={Boolean(role?.budget_applies)} open={open} onOpen={onOpen} onChanged={read.reload} />
+          <Sources rows={rows} kind={kind} budgetApplies={Boolean(role?.budget_applies)} open={open} onOpen={onOpen} onChanged={onChanged} />
           <Pager list={read.data!.list} folded onPage={(p) => { setPage(p); onOpen(""); }} />
         </>
       )}

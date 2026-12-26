@@ -12,7 +12,7 @@ import { missingPermissions, type MachineComputer } from "./computer";
 import { disconnectExpected } from "./machine-deploy";
 import { level, memPercent, percent, type Level } from "./machine-detail";
 import { classifyConnection } from "./node-health";
-import type { Machine, MachineMetrics } from "./types";
+import type { Machine, MachineAndroid, MachineMetrics } from "./types";
 
 export type AlertKind = "offline" | "deploy_failed" | "memory" | "disk" | "cpu" | "load" | "launcher" | "peripheral" | "mismatch";
 export type Severity = "critical" | "warning" | "info";
@@ -20,11 +20,117 @@ export type Severity = "critical" | "warning" | "info";
 /** Why a computer is offline, in the words the sheet has a checklist for. */
 export type OfflineReason = "auth" | "unreachable" | "timeout" | "version" | "node_service_down" | "link_offline" | "node_outdated" | "never_connected" | "unknown";
 
-/** Why the assistant cannot drive a Mac (its desktop, or its browser), in the chip's words. */
-export type PeripheralReason = "screen_locked" | "permissions" | "browser_setup" | "not_ready";
+/** Why the assistant cannot drive a peripheral (desktop, browser, or connected Android phone), in the chip's words. */
+export type PeripheralReason =
+  | "screen_locked"
+  | "permissions"
+  | "browser_setup"
+  | "not_ready"
+  | "android_locked"
+  | "android_unauthorized"
+  | "android_unplugged"
+  | "android_not_ready";
+
+export type AndroidTone = "ready" | "attention" | "muted";
+
+export interface AndroidPresentation {
+  tone: AndroidTone;
+  summary: string;
+  detail?: string;
+  command?: string;
+}
+
+export function androidConnectionLabel(connection?: string): string {
+  switch (connection) {
+    case "usb": return t("machines-androidsection.conn_usb");
+    case "wifi": return t("machines-androidsection.conn_wifi");
+    default: return "";
+  }
+}
+
+export function androidInstallCommand(state: "missing_adb" | "missing_runtime", os?: string): string {
+  const family = (os ?? "").toLowerCase();
+  const isMac = family.includes("darwin") || family.includes("mac");
+  const isLinux = family.includes("linux") || family.includes("ubuntu") || family.includes("debian");
+  if (state === "missing_adb") {
+    if (isMac) return "brew install android-platform-tools";
+    if (isLinux) return "sudo apt install adb";
+    return "brew install android-platform-tools / sudo apt install adb";
+  }
+  if (isMac) return "brew install node";
+  if (isLinux) return "sudo apt install nodejs npm";
+  return "brew install node / sudo apt install nodejs npm";
+}
+
+function androidDeviceLabel(model?: string, connection?: string): string {
+  const m = model?.trim() ?? "";
+  const c = androidConnectionLabel(connection);
+  if (m && c) return t("machines-androidsection.device_conn", { model: m, connection: c });
+  return m || c;
+}
+
+/** Classifies a live MachineAndroid observation once for status lines, inline machine rows and alert sheets. */
+export function androidPresentation(status: MachineAndroid, os?: string): AndroidPresentation {
+  const state = status.state;
+  const note = status.note?.trim() || undefined;
+  if (state === "ready" || status.ready) {
+    const device = androidDeviceLabel(status.model, status.connection);
+    return {
+      tone: "ready",
+      summary: device ? t("machines-androidsection.ready_device", { device }) : t("machines-androidsection.ready"),
+      detail: note,
+    };
+  }
+  switch (state) {
+    case "locked": {
+      const model = status.model?.trim();
+      return {
+        tone: "attention",
+        summary: model ? t("machines-androidsection.locked_device", { model }) : t("machines-androidsection.locked"),
+        detail: note || t("machines-androidsection.locked_hint"),
+      };
+    }
+    case "unauthorized": {
+      const conn = androidConnectionLabel(status.connection);
+      return {
+        tone: "attention",
+        summary: conn
+          ? t("machines-androidsection.unauthorized_conn", { connection: conn })
+          : t("machines-androidsection.unauthorized"),
+        detail: note || t("machines-androidsection.unauthorized_hint"),
+      };
+    }
+    case "unplugged":
+      return {
+        tone: "muted",
+        summary: t("machines-androidsection.unplugged"),
+        detail: note || t("machines-androidsection.unplugged_hint"),
+      };
+    case "missing_adb":
+      return {
+        tone: "attention",
+        summary: t("machines-androidsection.missing_adb"),
+        detail: note || t("machines-androidsection.missing_adb_hint"),
+        command: androidInstallCommand("missing_adb", os),
+      };
+    case "missing_runtime":
+      return {
+        tone: "attention",
+        summary: t("machines-androidsection.missing_runtime"),
+        detail: note || t("machines-androidsection.missing_runtime_hint"),
+        command: androidInstallCommand("missing_runtime", os),
+      };
+    default:
+      return {
+        tone: "attention",
+        summary: note || t("machines-androidsection.not_ready"),
+        detail: note ? undefined : t("machines-androidsection.not_ready_hint"),
+      };
+  }
+}
 
 export interface PeripheralBlock {
-  part: "computer" | "browser";
+  part: "computer" | "browser" | "android";
   reason: PeripheralReason;
 }
 
@@ -75,6 +181,8 @@ export interface AlertInput {
   launchers?: number;
   /** Its assistant is offline (several assistants): the card says that instead. */
   managerOffline?: boolean;
+  /** Live Android phone observation for this computer, when Android control is enabled. */
+  android?: MachineAndroid;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
@@ -105,9 +213,9 @@ export function readings(machine: Machine, metrics: MachineMetrics | undefined):
 /** The hub's zero `checked`: its node has not been asked yet, so nothing is known to be wrong. */
 const unasked = (status: { checked?: string }) => status.checked?.startsWith("0001-") === true;
 
-/** Everything that stops the assistant driving a Mac, the chip's first. Not Cua Driver's daemon being idle, which a call
- *  starts itself (node computer.call), nor permissions that could not be read. */
-export function peripheralBlocks(m: Machine): PeripheralBlock[] {
+/** Everything that stops the assistant driving a computer's peripherals, the chip's first. Not Cua Driver's daemon
+ *  being idle, which a call starts itself (node computer.call), nor permissions that could not be read. */
+export function peripheralBlocks(m: Machine, android?: MachineAndroid): PeripheralBlock[] {
   const out: PeripheralBlock[] = [];
   const computer = (reason: PeripheralReason) => out.push({ part: "computer", reason });
   const c: MachineComputer | undefined = m.computer;
@@ -119,12 +227,20 @@ export function peripheralBlocks(m: Machine): PeripheralBlock[] {
   }
   const b: (MachineBrowser & { checked?: string }) | undefined = m.browser;
   if (b?.enabled && !b.ready && !unasked(b)) out.push({ part: "browser", reason: b.installed && !b.set_up ? "browser_setup" : "not_ready" });
+  if (android?.enabled && !android.ready) {
+    const reason: PeripheralReason =
+      android.state === "locked" ? "android_locked"
+      : android.state === "unauthorized" ? "android_unauthorized"
+      : android.state === "unplugged" ? "android_unplugged"
+      : "android_not_ready";
+    out.push({ part: "android", reason });
+  }
   return out;
 }
 
 /** Everything wrong with the computer, worst first (critical, warning, info; then offline, a failed deploy, memory,
  *  disk, CPU, load, launchers, the version). */
-export function machineAlerts({ machine: m, metrics, launchers = 0, managerOffline }: AlertInput): MachineAlert[] {
+export function machineAlerts({ machine: m, metrics, launchers = 0, managerOffline, android }: AlertInput): MachineAlert[] {
   if (isPending(m) || neverConnected(m) || managerOffline) return [];
   // lib/machine-deploy.ts's busy and expectedDisconnect, read here without machineDeployment: the page orders its cards by
   // these alerts on every push, and a card counts its deployment reads (MachinesCardMemo.test.tsx)
@@ -144,7 +260,7 @@ export function machineAlerts({ machine: m, metrics, launchers = 0, managerOffli
     push("disk", r.disk, 80, 90);
     push("cpu", r.cpu, 75, 90);
     push("load", r.load, 1, 2);
-    const blocked = peripheralBlocks(m)[0];
+    const blocked = peripheralBlocks(m, android)[0];
     if (blocked) out.push({ kind: "peripheral", severity: "warning", peripheralReason: blocked.reason });
   }
   if (launchers > 0) out.push({ kind: "launcher", severity: "warning", count: launchers });
@@ -198,6 +314,14 @@ function peripheralTitle(reason: PeripheralReason | undefined): string {
       return t("lib-machine-alerts.browser_setup");
     case "not_ready":
       return t("lib-machine-alerts.not_ready");
+    case "android_locked":
+      return t("lib-machine-alerts.android_locked");
+    case "android_unauthorized":
+      return t("lib-machine-alerts.android_unauthorized");
+    case "android_unplugged":
+      return t("lib-machine-alerts.android_unplugged");
+    case "android_not_ready":
+      return t("lib-machine-alerts.android_not_ready");
     default:
       return t("lib-machine-alerts.peripheral");
   }

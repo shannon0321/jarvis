@@ -13,12 +13,12 @@ vi.hoisted(() => {
 });
 
 const fake = vi.hoisted(() => ({
-  machines: [] as Machine[], sessions: [] as Session[],
+  machines: [] as Machine[], sessions: [] as Session[], features: [] as string[],
   receiveHealth: undefined as ((event: Record<string, unknown>) => void) | undefined,
 }));
 vi.mock("../lib/store", async (load) => {
   const real = await load<typeof import("../lib/store")>();
-  const state = () => ({ ...real.getState(), loaded: true, machines: fake.machines, version: "v1-202611141020", assistant: { machine_id: "hub", main: "main-chat", conversations: [] } });
+  const state = () => ({ ...real.getState(), loaded: true, machines: fake.machines, features: fake.features, version: "v1-202611141020", assistant: { machine_id: "hub", main: "main-chat", conversations: [] } });
   return {
     ...real, getState: state, refresh: () => Promise.resolve(), useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select(state()),
     onHubEvent: (type: string, listener: (event: Record<string, unknown>) => void) => {
@@ -49,6 +49,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 const metric = (mid: string, mem: number, disk = 0.3): MachineMetrics => ({ machine_id: mid, online: true, points: [], system: { cores: 8, memory: 32 * GB }, latest: { t: 1, cpu: 20, load: 2, mem_used: mem * 32 * GB, mem_total: 32 * GB, disk_used: disk * 1000, disk_total: 1000 } });
 let metricsList: MachineMetrics[] = [];
 let health: unknown[] = [];
+let androidStatusPayload: unknown = { source_id: "s_YW5kcm9pZA", machines: [], statuses: {} };
 const requests: string[] = [];
 
 function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -56,6 +57,7 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
   if (url.pathname === "/api/v1/metrics") return Promise.resolve(json({ machines: metricsList }));
   if (url.pathname === "/api/v1/launchers/health") return Promise.resolve(json({ records: health }));
+  if (url.pathname === "/api/v1/assistant/wiring/android") return Promise.resolve(json(androidStatusPayload));
   const m = /^\/api\/v1\/machines\/([^/]+)\/(diagnosis|launchers)$/.exec(url.pathname);
   if (m?.[2] === "diagnosis") return Promise.resolve(json({ machine_id: m[1], at: 1, tools: [{ id: "git", version: "2.47" }], processes: { mem_total: 32 * GB, count: 10, groups: [] } }));
   if (m?.[2] === "launchers") return Promise.resolve(json({ launchers: [{ name: "claude" }, { name: "codex", agent: "codex" }] }));
@@ -83,6 +85,8 @@ beforeEach(() => {
   sent.length = 0;
   requests.length = 0;
   health = [];
+  fake.features = [];
+  androidStatusPayload = { source_id: "s_YW5kcm9pZA", machines: [], statuses: {} };
   fake.machines = [
     { id: "ok", name: "Office Mini", online: true, os: "darwin", system: { cores: 8, memory: 32 * GB } },
     { id: "box", name: "Build Box", online: true, os: "linux", system: { cores: 8, memory: 32 * GB } },
@@ -251,6 +255,34 @@ describe("a Mac the assistant cannot drive", () => {
     expect($("[data-testid=view-screen]")).toBeNull();
     await click($("[data-testid=computer-settings]"));
     expect([location.pathname, location.hash]).toEqual(["/machines/quiet", "#browser"]);
+  });
+
+  it("lazily surfaces an enabled unready Android phone alert chip and jumps to /machines/<id>#android", async () => {
+    fake.features = ["wiring_android_status_v1"];
+    fake.machines = [
+      { id: "studio", name: "Studio Mac", online: true, os: "darwin" },
+      { id: "mini", name: "Spare Mini", online: true, os: "darwin" },
+    ];
+    androidStatusPayload = {
+      source_id: "s_YW5kcm9pZA",
+      machines: ["studio"],
+      statuses: {
+        studio: { enabled: true, ready: false, state: "locked", model: "Pixel 9", connection: "usb", locked: true, authorized: true },
+      },
+    };
+    act(() => root.render(<Machines />));
+    await flush();
+
+    expect(requests.filter((r) => r === "GET /api/v1/assistant/wiring/android")).toHaveLength(1);
+    const chip = card("Studio Mac")!.querySelector("[data-alert=peripheral]")!;
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute("aria-label")).toBe("注意：手机已锁屏");
+    expect(card("Spare Mini")!.querySelector("[data-alert=peripheral]")).toBeNull();
+
+    await click(chip);
+    expect($("[data-blocked=android]")?.textContent).toContain("Pixel 9");
+    await click($("[data-testid=computer-settings]"));
+    expect([location.pathname, location.hash]).toEqual(["/machines/studio", "#android"]);
   });
 });
 

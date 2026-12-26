@@ -10,7 +10,7 @@ import { alertTitle, machineAlerts, readings, worst, type MachineAlert, type Sev
 import { toolName, type DiagnosisTool, type ToolsState } from "./machine-diagnosis";
 import { routeText } from "./mesh";
 import { providerTitle } from "./provider-names";
-import type { Launcher, Machine, MachineMetrics } from "./types";
+import type { Launcher, Machine, MachineAndroid, MachineMetrics } from "./types";
 
 type MachinePresence = "online" | "offline" | "pending" | "not_connected";
 
@@ -82,13 +82,14 @@ export interface RowInput {
   /** GET /machines/{id}/launchers: undefined while loading, null when it could not be read. */
   launchers?: Launcher[] | null;
   tools?: ToolsState;
+  android?: MachineAndroid;
 }
 
 /** One row of the capability index. */
-export function capabilityRow({ machine: m, machines, metrics, launcherIssues = 0, launchers, tools }: RowInput): CapabilityRow {
+export function capabilityRow({ machine: m, machines, metrics, launcherIssues = 0, launchers, tools, android }: RowInput): CapabilityRow {
   const d = m as DetailMachine;
   const sys = { ...(d.system ?? {}), ...(metrics?.system ?? {}) } as NonNullable<DetailMachine["system"]>;
-  const alerts = machineAlerts({ machine: m, metrics, launchers: launcherIssues });
+  const alerts = machineAlerts({ machine: m, metrics, launchers: launcherIssues, android });
   const latest = metrics?.latest;
   const diskFree = latest?.disk_total && latest.disk_used !== undefined ? Math.max(0, latest.disk_total - latest.disk_used) : undefined;
   const presence = presenceOf(m);

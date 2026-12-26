@@ -22,7 +22,7 @@ import { useStore } from "../lib/store";
 import { useFullAgentSessions } from "../lib/sessions";
 import { useLauncherHealth } from "../lib/use-launcher-health";
 import { documentPage, visiblePoll } from "../lib/visible-poll";
-import type { Machine, MachineMetrics, Session } from "../lib/types";
+import type { Machine, MachineAndroid, MachineMetrics, Session } from "../lib/types";
 import { Button, cx, Loading, toast } from "../ui/atoms";
 import { PageHead } from "../ui/PageHead";
 import { Notice } from "../ui/ErrorNotice";
@@ -55,12 +55,15 @@ const NetworkPanel = lazyPage(() => import("./machines/NetworkPanel").then((m) =
 const StoragePanel = lazyPage(() => import("./machines/StoragePanel").then((m) => m.StoragePanel));
 
 const ResourcesPanel = lazyPage(() => import("./machines/ResourcesPanel").then((m) => m.ResourcesPanel));
+const WIRING_ANDROID_STATUS_FEATURE = "wiring_android_status_v1";
 
 export function Machines() {
   // with several assistants, the current one's computers; one: as before
   const machines = useScopedMachines();
   const roster = useRoster();
   const loaded = useStore((s) => s.loaded);
+  const hasAndroidStatus = useStore((s) => s.features.includes(WIRING_ANDROID_STATUS_FEATURE));
+  const [androidStatuses, setAndroidStatuses] = useState<Record<string, MachineAndroid>>({});
   const [adding, setAdding] = useState<{ again: PendingComputer | null } | null>(null);
   // Hubs without machines_add get the plain how-to instead of the in-app flow.
   const [answering, setAnswering] = useState("");
@@ -96,8 +99,22 @@ export function Machines() {
   // the cards with something wrong first, as the apps order them (MachineConcern)
   const ordered = useMemo(() => orderMachines(machines, (m) => {
     const mm = metrics?.find((x) => x.machine_id === m.id);
-    return concernOf(m, machineAlerts({ machine: m, metrics: mm, launchers: issues.get(m.id) ?? 0, managerOffline: !!offlineManagerOf(roster, m) }), agents.get(m.id)?.[2] ?? 0);
-  }), [machines, metrics, issues, roster, agents]);
+    return concernOf(m, machineAlerts({ machine: m, metrics: mm, launchers: issues.get(m.id) ?? 0, managerOffline: !!offlineManagerOf(roster, m), android: androidStatuses[m.id] }), agents.get(m.id)?.[2] ?? 0);
+  }), [machines, metrics, issues, roster, agents, androidStatuses]);
+
+  // Lazy Android phone status observation for computers with Android control enabled (0 node RPCs when all off).
+  useEffect(() => {
+    if (!hasAndroidStatus) {
+      setAndroidStatuses({});
+      return;
+    }
+    const ctrl = new AbortController();
+    import("../lib/wiring")
+      .then(({ readWiringAndroidStatus }) => (ctrl.signal.aborted ? null : readWiringAndroidStatus(undefined, ctrl.signal)))
+      .then((res) => { if (res && !ctrl.signal.aborted) setAndroidStatuses(res.statuses ?? {}); })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [hasAndroidStatus]);
 
   useEffect(() => {
     let dead = false;
@@ -208,7 +225,7 @@ export function Machines() {
           )}
           {view === "capabilities" && machines.length > 0 && (
             <div className="col-span-full">
-              <MachineCapabilities machines={machines} metrics={metrics} launcherIssues={launcherIssues} onAlert={openAlert} />
+              <MachineCapabilities machines={machines} metrics={metrics} launcherIssues={launcherIssues} androidStatuses={androidStatuses} onAlert={openAlert} />
             </div>
           )}
           {view === "procs" && machines.length > 0 && (
@@ -269,12 +286,13 @@ export function Machines() {
                 working={agents.get(m.id)?.[1] ?? 0}
                 known={known}
                 launcherIssues={issues.get(m.id) ?? 0}
+                android={androidStatuses[m.id]}
                 onAlert={openAlert}
               />
           ))}
         </div>
       </div>
-      <AlertSheetHost sheet={sheet} machines={machines} metrics={metrics} sessions={full.sessions} known={known} records={records} launcherIssues={launcherIssues} roster={roster} onKind={openAlert} onClose={() => setSheet(null)} onReconnect={reconnect} />
+      <AlertSheetHost sheet={sheet} machines={machines} metrics={metrics} sessions={full.sessions} known={known} records={records} launcherIssues={launcherIssues} androidStatuses={androidStatuses} roster={roster} onKind={openAlert} onClose={() => setSheet(null)} onReconnect={reconnect} />
       <AddComputer open={!!adding} again={adding?.again} onClose={() => setAdding(null)} />
     </div>
   );
@@ -297,6 +315,8 @@ type CardProps = {
   known: AgentsKnown;
   /** Launchers failing or blocked on it. */
   launcherIssues: number;
+  /** Live Android phone observation when enabled on this computer. */
+  android?: MachineAndroid;
   /** Opens the alert sheet on one of its alerts. */
   onAlert: (mid: string, kind: AlertKind) => void;
 };
@@ -306,7 +326,7 @@ type AgentsKnown = "yes" | "loading" | "failed";
 // One computer's card. It is memoized and gets its own computer's agents as numbers: a change to another computer's
 // agents leaves its props as they were, so it (and its Stat, Spark, MachineDeploy) does not render again. Nor does a
 // machines push that only moved last_seen on (sameCard).
-const MachineCard = memo(function MachineCard({ m, metrics: mm, hub, route, answering, onReconnect, onAnswer, onAddAgain, managerOffline, agents, working, known, launcherIssues, onAlert }: CardProps) {
+const MachineCard = memo(function MachineCard({ m, metrics: mm, hub, route, answering, onReconnect, onAnswer, onAddAgain, managerOffline, agents, working, known, launcherIssues, android, onAlert }: CardProps) {
   const detail = { name: "machine" as const, mid: m.id };
   const { expectedDisconnect } = machineDeployment(m);
   const pending = isPending(m);
@@ -314,7 +334,7 @@ const MachineCard = memo(function MachineCard({ m, metrics: mm, hub, route, answ
   const coded = pending ? "" : machineErrorText(m.error_code);
   const connFailure = expectedDisconnect || pending || coded || managerOffline ? null : classifyConnection(m);
   // what is wrong, as chips (#8037); the deployment strip below says the version's and a failed update's itself
-  const alerts = machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues, managerOffline: !!managerOffline }).filter((a) => a.kind !== "mismatch" && a.kind !== "deploy_failed");
+  const alerts = machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues, managerOffline: !!managerOffline, android }).filter((a) => a.kind !== "mismatch" && a.kind !== "deploy_failed");
   const versions = [m.claude_version && `claude ${m.claude_version}`, m.herdr_version && `herdr ${m.herdr_version}`].filter(Boolean).join(" · ");
   // relative: the card must hold its screen-reader words (absolute), or they stretch the whole page past the window
   return (
@@ -453,7 +473,7 @@ type MachinesView = "resources" | "cards" | "capabilities" | "procs" | "services
 const VIEW_KEY = "persona.machines.view";
 
 /** The alert sheet for the computer and alert asked for; closed (with its exit) when none is. */
-function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, launcherIssues, roster, onKind, onClose, onReconnect }: {
+function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, launcherIssues, androidStatuses, roster, onKind, onClose, onReconnect }: {
   sheet: { mid: string; kind: AlertKind } | null;
   machines: Machine[];
   metrics: MachineMetrics[] | null;
@@ -461,6 +481,7 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
   known: AgentsKnown;
   records: { list: LauncherHealthRecord[]; merge: (records: LauncherHealthRecord[]) => void };
   launcherIssues: (mid: string) => number;
+  androidStatuses: Record<string, MachineAndroid>;
   roster: ReturnType<typeof useRoster>;
   onKind: (mid: string, kind: AlertKind) => void;
   onClose: () => void;
@@ -468,8 +489,9 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
 }) {
   const m = sheet ? machines.find((x) => x.id === sheet.mid) : undefined;
   const mm = m ? metrics?.find((x) => x.machine_id === m.id) : undefined;
+  const android = m ? androidStatuses[m.id] : undefined;
   const agents = useMemo(() => (m ? sessions.filter((s) => s.machine_id === m.id && !s.assistant && stateOf(s) !== "offline") : []), [m, sessions]);
-  const alerts = m ? machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues(m.id), managerOffline: !!offlineManagerOf(roster, m) }) : [];
+  const alerts = m ? machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues(m.id), managerOffline: !!offlineManagerOf(roster, m), android }) : [];
   return (
     <MachineAlertSheet
       machine={m}
@@ -482,6 +504,7 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
       allMetrics={metrics}
       records={records.list}
       launcherIssues={launcherIssues}
+      android={android}
       onKind={(kind) => m && onKind(m.id, kind)}
       onClose={onClose}
       onReconnect={onReconnect}

@@ -6,7 +6,7 @@
 // while the page scrolls, and does not wait for Cua Driver, which the screen does not use.
 import { MoveToManager } from "../ManagerParts";
 import { offlineManagerOf, useRoster } from "../../lib/managers";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { ago, stateOf } from "../../lib/format";
 import { agentName } from "../../lib/agent-kind";
@@ -113,6 +113,9 @@ function RenameMachine({ m, onDone }: { m: DetailMachine; onDone: () => void }) 
 
 type MachineLauncher = Pick<Launcher, "name" | "display_name" | "model" | "agent" | "agent_type">;
 
+const AndroidSection = lazy(() => import("./AndroidSection").then((m) => ({ default: m.AndroidSection })));
+const WIRING_SOURCE_MACHINES_FEATURE = "wiring_source_machines_v1";
+
 function initialRange(): MetricRange {
   const r = new URLSearchParams(location.search).get("range");
   return RANGE_KEYS.includes(r as MetricRange) ? (r as MetricRange) : "1h";
@@ -121,6 +124,7 @@ function initialRange(): MetricRange {
 export function MachineDetail({ mid }: { mid: string }) {
   const machines = useStore((s) => s.machines) as DetailMachine[];
   const loaded = useStore((s) => s.loaded);
+  const canSourceMachines = useStore((s) => s.features.includes(WIRING_SOURCE_MACHINES_FEATURE));
   // Its agents, read as the Agents list reads them: a hub that pages that list pushes no sessions, so the store has none
   // of this computer's. A child session folds into its parent (#5120): never an agent of the computer of its own.
   const full = useFullAgentSessions();
@@ -465,6 +469,13 @@ export function MachineDetail({ mid }: { mid: string }) {
       {m.browser && (
         <div id="browser" ref={intoViewIfNamed} className="flex scroll-mt-4 flex-col gap-7">
           <BrowserSection mid={mid} browser={m.browser} online={online} />
+        </div>
+      )}
+      {m.trust !== "work" && m.trust !== "pending" && canSourceMachines && (
+        <div id="android" ref={intoViewIfNamed} className="scroll-mt-4">
+          <Suspense fallback={null}>
+            <AndroidSection mid={mid} online={online} work={false} os={m.os || m.system?.name} />
+          </Suspense>
         </div>
       )}
 

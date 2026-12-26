@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { alertTitle, offlineReason, type AlertKind, type LauncherHealthRecord, type MachineAlert } from "../../lib/machine-alerts";
 import { machineDeployment } from "../../lib/machine-deploy";
-import type { Machine, MachineMetrics, Session } from "../../lib/types";
+import type { Machine, MachineAndroid, MachineMetrics, Session } from "../../lib/types";
 import { Button, Dialog } from "../../ui/atoms";
 import { AlertChip } from "./MachineAlertChips";
 import { DeploySection } from "./AlertDeploy";
@@ -30,6 +30,7 @@ export interface AlertSheetProps {
   allMetrics: readonly MachineMetrics[] | null;
   records: readonly LauncherHealthRecord[];
   launcherIssues: (mid: string) => number;
+  android?: MachineAndroid;
   onKind: (kind: AlertKind) => void;
   onClose: () => void;
   onReconnect: (id: string) => Promise<void> | void;
@@ -72,7 +73,7 @@ export function MachineAlertSheet(p: AlertSheetProps) {
         ) : kind === "offline" ? (
           <OfflineSection machine={m} reason={offlineReason(m)} onReconnect={p.onReconnect} onRedeploy={() => p.onKind("mismatch")} />
         ) : kind === "peripheral" ? (
-          <PeripheralSection machine={m} />
+          <PeripheralSection machine={m} android={p.android} />
         ) : (
           <LauncherSection machine={m} records={p.records} onRecords={p.onRecords} />
         )}

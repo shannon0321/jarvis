@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertKind, LauncherHealthRecord, MachineAlert } from "../../lib/machine-alerts";
-import type { Machine, MachineMetrics, Session } from "../../lib/types";
+import type { Machine, MachineAndroid, MachineMetrics, Session } from "../../lib/types";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -68,7 +68,7 @@ const agents = [
   agent("u1", "Release notes", "unread"),
 ];
 
-function render(over: { machine?: Machine; kind?: AlertKind; alerts?: MachineAlert[]; records?: LauncherHealthRecord[]; onReconnect?: (id: string) => void; onRecords?: (r: LauncherHealthRecord[]) => void; onKind?: (k: AlertKind) => void; agents?: Session[] } = {}) {
+function render(over: { machine?: Machine; kind?: AlertKind; alerts?: MachineAlert[]; records?: LauncherHealthRecord[]; android?: MachineAndroid; onReconnect?: (id: string) => void; onRecords?: (r: LauncherHealthRecord[]) => void; onKind?: (k: AlertKind) => void; agents?: Session[] } = {}) {
   act(() => root.render(
     <MachineAlertSheet
       machine={over.machine ?? laptop}
@@ -81,6 +81,7 @@ function render(over: { machine?: Machine; kind?: AlertKind; alerts?: MachineAle
       allMetrics={[metrics]}
       records={over.records ?? []}
       launcherIssues={() => 0}
+      android={over.android}
       onKind={over.onKind ?? (() => {})}
       onClose={() => {}}
       onReconnect={over.onReconnect ?? (() => {})}
@@ -355,5 +356,23 @@ describe("the launcher sheet", () => {
     expect(posts("/launchers/health/check").map((c) => c.path)).toEqual(["/api/v1/launchers/health/check?machine=laptop&launcher=team"]);
     expect(got).toEqual([[expect.objectContaining({ launcher: "team", state: "ok" })]]);
     expect($("[data-launcher=team]")?.textContent).toContain("现在可以用了");
+  });
+});
+
+describe("the Android peripheral sheet", () => {
+  it("explains a blocked Android phone with install guidance and links straight to /machines/<id>#android", async () => {
+    const mac: Machine = { id: "laptop", name: "Travel Laptop", online: true, os: "darwin", kind: "ssh" };
+    render({
+      machine: mac,
+      kind: "peripheral",
+      alerts: [{ kind: "peripheral", severity: "warning", peripheralReason: "android_not_ready" }],
+      android: { enabled: true, ready: false, state: "missing_adb" },
+    });
+    await flush();
+    expect($("[data-blocked=android]")?.textContent).toContain("安卓手机");
+    expect($("[data-blocked=android]")?.textContent).toContain("brew install android-platform-tools");
+    expect($("[data-testid=view-screen]")).toBeNull();
+    await click($("[data-testid=computer-settings]"));
+    expect([location.pathname, location.hash]).toEqual(["/machines/laptop", "#android"]);
   });
 });

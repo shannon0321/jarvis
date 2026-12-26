@@ -12,7 +12,7 @@ import { capabilityRow, toolsText, type CapabilityRow, type HerdrCell, type List
 import { onToolsChange, requestTools, toolsOf } from "../../lib/machine-diagnosis";
 import type { AlertKind } from "../../lib/machine-alerts";
 import { href, onLinkClick } from "../../lib/router";
-import type { Launcher, Machine, MachineMetrics } from "../../lib/types";
+import type { Launcher, Machine, MachineAndroid, MachineMetrics } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Away, Here } from "../../ui/StatusMark";
@@ -79,10 +79,11 @@ function useCacheTick(): number {
 // seven columns from 66rem (their least widths, gaps and padding fit in 60rem); below that one card per computer
 const COLS = "@min-[66rem]:grid-cols-[minmax(10rem,1.3fr)_minmax(7rem,1fr)_minmax(7rem,0.8fr)_minmax(6rem,0.8fr)_minmax(8rem,1.3fr)_minmax(9rem,1.4fr)_minmax(6rem,0.8fr)]";
 
-export function MachineCapabilities({ machines, metrics, launcherIssues, onAlert }: {
+export function MachineCapabilities({ machines, metrics, launcherIssues, androidStatuses, onAlert }: {
   machines: Machine[];
   metrics: MachineMetrics[] | null;
   launcherIssues: (mid: string) => number;
+  androidStatuses?: Record<string, MachineAndroid>;
   onAlert: (mid: string, kind: AlertKind) => void;
 }) {
   const tick = useCacheTick();
@@ -90,9 +91,9 @@ export function MachineCapabilities({ machines, metrics, launcherIssues, onAlert
     for (const m of machines) if (m.online) requestTools(m.id);
   }, [machines]);
   const rows = useMemo(
-    () => machines.map((m) => capabilityRow({ machine: m, machines, metrics: metrics?.find((x) => x.machine_id === m.id), launcherIssues: launcherIssues(m.id), launchers: m.online ? launchersOf(m.id) : undefined, tools: m.online ? toolsOf(m.id) : undefined })),
+    () => machines.map((m) => capabilityRow({ machine: m, machines, metrics: metrics?.find((x) => x.machine_id === m.id), launcherIssues: launcherIssues(m.id), launchers: m.online ? launchersOf(m.id) : undefined, tools: m.online ? toolsOf(m.id) : undefined, android: androidStatuses?.[m.id] })),
     // tick: a computer's launchers or tools came in
-    [machines, metrics, launcherIssues, tick],
+    [machines, metrics, launcherIssues, androidStatuses, tick],
   );
   const heads = [t("machines-capabilities.col_computer"), t("machines-capabilities.col_system"), t("machines-capabilities.col_resources"), t("machines-capabilities.col_engines"), t("machines-capabilities.col_runtimes"), t("machines-capabilities.col_tools"), t("machines-capabilities.col_reach")];
   return (
