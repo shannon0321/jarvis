@@ -48,8 +48,6 @@
   "alert_definition_changed_one": "{count} definition changed without approval",
   "alert_definition_changed_other": "{count} definitions changed without approval",
   "alert_config_error": "The tool policy couldn't be applied",
-  "alert_source_error_one": "{count} tool source is down",
-  "alert_source_error_other": "{count} tool sources are down",
   "always_on": "Always on",
   "invariant_floor_tools": "Core control tools can't be removed",
   "invariant_external_untrusted": "Outside messages aren't trusted",

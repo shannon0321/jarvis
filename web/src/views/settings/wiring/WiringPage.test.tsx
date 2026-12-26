@@ -111,7 +111,7 @@ describe("Settings › Capabilities", () => {
     expect($("[data-wiring-budget]")!.textContent).toContain("7.6 KB");
     expect(all("[data-wiring-tools] [data-wiring-row]")).toHaveLength(3);
     const alerts = all("[data-wiring-alerts] button").map((b) => b.textContent);
-    expect(alerts).toEqual(["awaiting_approval", "offline_nodes", "uncertain_inbox", "source_error"].map((k) => t(`wiring.alert_${k}`, { count: 1 })));
+    expect(alerts).toEqual(["awaiting_approval", "offline_nodes", "uncertain_inbox"].map((k) => t(`wiring.alert_${k}`, { count: 1 })));
     expect($("[data-wiring-invariants]")!.textContent).toContain(t("wiring.invariant_floor_tools"));
     // an alert goes where it can be seen, and the address says so
     await click(button(t("wiring.alert_uncertain_inbox", { count: 1 })));
@@ -748,5 +748,36 @@ describe("Settings › Capabilities", () => {
     await click($(`button[aria-label="${t("wiring.menu")}"]`));
     const disabledItem = [...document.querySelectorAll<HTMLButtonElement>("[role=menu] [role^=menuitem]")].find((m) => m.textContent?.includes(t("wiring.import_menu")))!;
     expect(disabledItem.disabled).toBe(true);
+  });
+
+  it("ignores legacy source_error exceptions while keeping row health and other global alerts", async () => {
+    // Mixed-version compatibility: an older manager may still emit source_error alongside real alerts.
+    vi.mocked(readWiring).mockImplementation(async () => {
+      const data = toolsSample();
+      data.exceptions = [
+        { kind: "awaiting_approval", count: 1, links: [] },
+        { kind: "offline_nodes", count: 1, links: [{ type: "node", id: "m_laptop" }] },
+        { kind: "uncertain_inbox", count: 1, links: [{ type: "section", id: "inbox" }] },
+        { kind: "source_error", count: 2, links: [{ type: "section", id: "tools" }] },
+      ];
+      return data;
+    });
+    await mount();
+    const alerts = all("[data-wiring-alerts] button").map((b) => b.textContent);
+    expect(alerts).toEqual(["awaiting_approval", "offline_nodes", "uncertain_inbox"].map((k) => t(`wiring.alert_${k}`, { count: 1 })));
+    expect($("[data-wiring-alerts]")!.textContent).not.toContain("source_error");
+    expect($('[data-wiring-row="s_Z2l0aHVi"]')!.textContent).toContain(t("wiring.health_unauthenticated"));
+
+    // When an older manager sends only source_error, the entire top alert banner stays hidden while row status stays visible.
+    vi.mocked(readWiring).mockImplementation(async () => {
+      const data = toolsSample();
+      data.exceptions = [{ kind: "source_error", count: 2, links: [{ type: "section", id: "tools" }] }];
+      return data;
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount();
+    expect($("[data-wiring-alerts]")).toBeNull();
+    expect($('[data-wiring-row="s_Z2l0aHVi"]')!.textContent).toContain(t("wiring.health_unauthenticated"));
   });
 });

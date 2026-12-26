@@ -323,13 +323,6 @@ func (d *Domain) alerts(out *assistantwire.Wiring, s snapshot) {
 	if out.ConfigError != "" {
 		add(assistantwire.WiringAlertConfig, 1, section(assistantwire.WiringTools))
 	}
-	down := 0
-	for _, src := range s.kinds["main"].Sources {
-		if sourceDown(src.Health) {
-			down++
-		}
-	}
-	add(assistantwire.WiringAlertSourceDown, down, section(assistantwire.WiringTools))
 }
 
 func policyBricks(b *db.ExtensionBrick) []db.ExtensionBrick {

@@ -66,16 +66,6 @@
               "id": "inbox"
             }
           ]
-        },
-        {
-          "kind": "source_error",
-          "count": 1,
-          "links": [
-            {
-              "type": "section",
-              "id": "tools"
-            }
-          ]
         }
       ],
       "launchers": [
@@ -326,16 +316,6 @@
               "id": "inbox"
             }
           ]
-        },
-        {
-          "kind": "source_error",
-          "count": 1,
-          "links": [
-            {
-              "type": "section",
-              "id": "tools"
-            }
-          ]
         }
       ],
       "launchers": [
@@ -495,16 +475,6 @@
             {
               "type": "section",
               "id": "inbox"
-            }
-          ]
-        },
-        {
-          "kind": "source_error",
-          "count": 1,
-          "links": [
-            {
-              "type": "section",
-              "id": "tools"
             }
           ]
         }

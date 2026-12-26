@@ -985,3 +985,43 @@ func TestOverflowDistinguishesAutoFoldingFromPinnedTools(t *testing.T) {
 		t.Fatalf("capped pinned overflow: %d / %d", len(out.Tools.Roles[0].Overflow), out.Tools.Roles[0].OverflowCount)
 	}
 }
+
+// Down tool sources keep their row-level exception partition and health without emitting a redundant top-level
+// source_error summary alert, while cross-section alerts (such as offline computers) still appear.
+func TestSourceDownStaysOnRowWithoutTopLevelAlert(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.catalog.sources = []Source{
+		{ID: "github", Name: "GitHub", Transport: "connector", RunOn: "manager", Origin: "builtin", Health: "unauthenticated", Coverage: "observed"},
+		{ID: "broken", Name: "Broken MCP", Transport: "streamable-http", RunOn: "manager", Origin: "store", Health: "error", Coverage: "observed"},
+		{ID: "demo", Name: "Demo", Transport: "connector", RunOn: "manager", Origin: "builtin", Health: "ready", Coverage: "observed"},
+	}
+	r.catalog.tools = []Tool{{Name: "demo_read", Source: "demo", Eager: true, Bytes: 100}}
+	r.computers = []Computer{{ID: "m1", Name: "devbox", Online: true}, {ID: "m2", Name: "laptop", Online: false, LastSeen: r.clock.t.Add(-time.Hour)}}
+
+	out := r.read(t, "section=tools&kind=main")
+	if slices.ContainsFunc(out.Exceptions, func(e assistantwire.WiringAlertGroup) bool { return e.Kind == assistantwire.WiringAlertSourceDown }) {
+		t.Fatalf("down sources emitted redundant top-level exception: %+v", out.Exceptions)
+	}
+	if !slices.ContainsFunc(out.Exceptions, func(e assistantwire.WiringAlertGroup) bool {
+		return e.Kind == assistantwire.WiringAlertOffline && e.Count == 1
+	}) {
+		t.Fatalf("expected offline_nodes alert to remain: %+v", out.Exceptions)
+	}
+	byServer := map[string]assistantwire.WiringRow{}
+	for _, row := range out.Tools.Roles[0].ServerSummaries {
+		byServer[row.ServerID] = row
+	}
+	for _, c := range []struct{ id, health string }{{"github", "unauthenticated"}, {"broken", "error"}} {
+		row, ok := byServer[c.id]
+		if !ok || row.Partition != assistantwire.WiringException || row.ExceptionReason != assistantwire.WiringAlertSourceDown || row.Health != c.health || row.State != c.health {
+			t.Fatalf("down source row %s: ok=%v %+v %+v", c.id, ok, row, row.WiringSourceFacts)
+		}
+	}
+	if demo, ok := byServer["demo"]; !ok || demo.Partition != assistantwire.WiringRegular || demo.ExceptionReason != "" || demo.Health != "ready" {
+		t.Fatalf("healthy source row demo: ok=%v %+v %+v", ok, demo, demo.WiringSourceFacts)
+	}
+	if out.List.Counts.Exceptions != 2 {
+		t.Fatalf("expected 2 down source exception rows, got %+v", out.List.Counts)
+	}
+}

@@ -48,8 +48,6 @@
   "alert_definition_changed_one": "{count} 项定义改过、还没批准",
   "alert_definition_changed_other": "{count} 项定义改过、还没批准",
   "alert_config_error": "工具策略没能生效",
-  "alert_source_error_one": "{count} 个工具来源不可用",
-  "alert_source_error_other": "{count} 个工具来源不可用",
   "always_on": "安全底板生效中",
   "invariant_floor_tools": "核心控制工具删不掉",
   "invariant_external_untrusted": "外部消息默认不可信",

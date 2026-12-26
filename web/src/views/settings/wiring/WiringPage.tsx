@@ -90,7 +90,7 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
   if (!supported) {
     return connected ? <Group anchor="wiring-unsupported"><SettingsHint>{t("wiring.unsupported")}</SettingsHint></Group> : null;
   }
-  const alerts = (header?.exceptions ?? []).filter((a) => a.kind !== "all_hooks_paused");
+  const alerts = (header?.exceptions ?? []).filter((a) => a.kind !== "all_hooks_paused" && a.kind !== "source_error");
   const brake = header?.capabilities.global_hook_pause !== false;
   const dryRun = header?.capabilities.dry_run !== false;
   const arrive = switchCount > 0;
@@ -185,7 +185,7 @@ function Record({ turn, known, arrive, onHeader }: { turn: number; known: boolea
 
 const ALERT_SECTION: Record<string, Section> = {
   tripped_hooks: "hooks", uncertain_inbox: "inbox", offline_nodes: "trace", overflow_roles: "tools",
-  awaiting_approval: "tools", definition_changed: "tools", config_error: "tools", source_error: "tools",
+  awaiting_approval: "tools", definition_changed: "tools", config_error: "tools",
 };
 
 /** What wants a look, each a press that goes to it. The record names an offline computer by a link, so from the record a
