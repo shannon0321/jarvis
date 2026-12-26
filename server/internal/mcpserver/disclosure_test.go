@@ -83,15 +83,21 @@ func TestAgyFloorAlwaysFits(t *testing.T) {
 			if gateway.Name != prompts.PersonaCall {
 				t.Fatalf("no persona_call: %v", names)
 			}
-			_, list, _ := strings.Cut(gateway.Description, "call them here by name: ")
-			overflow := strings.Split(strings.TrimSuffix(list, "."), ", ")
+			var overflow []string
+			demo := 0
 			for _, tool := range tools {
-				if slices.Contains(names, tool.Name) == slices.Contains(overflow, tool.Name) {
-					t.Errorf("%s: neither declared nor named, or both", tool.Name)
+				if !slices.Contains(names, tool.Name) {
+					overflow = append(overflow, tool.Name)
+					if strings.HasPrefix(tool.Name, "demo_tool_") {
+						demo++
+					}
 				}
 			}
-			if len(overflow) < 40 {
-				t.Fatalf("the budget was not under pressure: %d overflowed", len(overflow))
+			if demo < 40 || !strings.Contains(gateway.Description, fmt.Sprintf("demo_* (%d)", demo)) {
+				t.Fatalf("the gateway does not index the %d overflowing demo tools: %q", demo, gateway.Description)
+			}
+			if want := strings.Join(formatDeferredEntries(nil, overflow), ", ") + "."; !strings.HasSuffix(gateway.Description, want) {
+				t.Fatalf("incorrect overflow index: %q, want %q", gateway.Description, want)
 			}
 			for _, name := range floor[tc.kind] {
 				i := slices.Index(names, name)
@@ -221,8 +227,7 @@ func TestOlderPersonadMcpFollowsTheManagersDisclosure(t *testing.T) {
 	}
 }
 
-// persona_call lists a role's tools in one page by bytes; a longer catalog is named by source, and a query pages its
-// matches by bytes.
+// Query matches are paged by bytes, and a long catalog with no matches is named by source.
 func TestPersonaCallListsByBytes(t *testing.T) {
 	page := func(s toolSnapshot, query, cursor string) catalogPage {
 		t.Helper()
@@ -237,21 +242,12 @@ func TestPersonaCallListsByBytes(t *testing.T) {
 		}
 		return p
 	}
-	builtins := toolSnapshot{Tools: declarationsOf(managerList(sessioncap.Main, sessioncap.KindMain, false))[:40]}
-	if p := page(builtins, "", ""); len(p.Tools) != 40 || p.NextCursor != "" || p.Sources != nil {
-		t.Fatalf("40 built-ins: %d entries, next %q, sources %v", len(p.Tools), p.NextCursor, p.Sources)
-	}
 	var many toolSnapshot
 	for _, source := range []string{"demo", "ci", "wiki", "crm"} {
 		for i := range 30 {
 			many.Tools = append(many.Tools, declaration{Name: fmt.Sprintf("%s_item_%02d", source, i),
 				Description: "Read one item of the tracker."})
 		}
-	}
-	summary := page(many, "", "")
-	if want := []catalogSource{{"ci", 30}, {"crm", 30}, {"demo", 30}, {"wiki", 30}}; len(summary.Tools) != 0 ||
-		!slices.Equal(summary.Sources, want) || summary.Hint != prompts.RenderCatalogSources() {
-		t.Fatalf("120 tools of four sources: %+v", summary)
 	}
 	if p := page(many, "crm", ""); len(p.Tools) != 30 || p.NextCursor != "" {
 		t.Fatalf("one source: %d entries, next %q", len(p.Tools), p.NextCursor)
@@ -279,35 +275,50 @@ func TestPersonaCallListsByBytes(t *testing.T) {
 	}
 }
 
-// persona_call's description on Antigravity names what did not fit when it was first declared and stays so: a later
-// change behind it changes nothing declared, so no list_changed breaks what the conversation has cached.
-func TestAgyPersonaCallDescriptionStaysAsFirstDeclared(t *testing.T) {
+func TestAgyPersonaCallDescriptionTracksHiddenTools(t *testing.T) {
 	tools := []proto.Tool{bigTool("demo_a", 1, 6000), bigTool("demo_b", 2, 6000), bigTool("demo_c", 3, 6000),
-		bigTool("demo_d", 4, 6000)}
+		bigTool("demo_d", 4, 6000), {Name: "hidden_tool", DeferLoading: true}}
 	fakeNode(t, func(int) ([]byte, error) {
 		return json.Marshal(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(true)})
 	})
 	ctx := context.WithValue(t.Context(), agyGatewayKey{}, func() (string, error) { return "test-ticket", nil })
 	var c progressiveCatalog
-	before, err := listToolsOnce(ctx, toolSnapshot{})
-	if err != nil {
-		t.Fatal(err)
+	snapshot := func() toolSnapshot {
+		t.Helper()
+		s, err := listToolsOnce(ctx, toolSnapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
 	}
-	first, _ := c.declarations(before, true)
-	gateway := first[len(first)-1].Description
-	if !strings.Contains(gateway, "by name: demo_c, demo_d.") {
+	description := func(s toolSnapshot) string {
+		declared, _ := c.declarations(s, true)
+		return declared[len(declared)-1].Description
+	}
+	before := snapshot()
+	gateway := description(before)
+	if !strings.HasSuffix(gateway, "More: demo_{c,d}, hidden_tool.") {
 		t.Fatalf("the gateway does not name what did not fit: %q", gateway)
 	}
-	tools = append(tools, bigTool("demo_e", 5, 6000))
-	after, err := listToolsOnce(ctx, toolSnapshot{})
-	if err != nil {
-		t.Fatal(err)
+	if c.changed(before, snapshot(), true) {
+		t.Fatal("the same catalog refreshed the client")
 	}
-	second, _ := c.declarations(after, true)
-	if got := second[len(second)-1].Description; got != gateway || c.changed(before, after, true) {
-		t.Fatalf("a tool behind persona_call changed the declared list: %q", got)
+	tools[2].CoreRank, tools[3].CoreRank = tools[3].CoreRank, tools[2].CoreRank
+	slices.Reverse(tools)
+	if out, failed := progressiveText(t, &c, ctx, `{"load":["hidden_tool"]}`); failed || !strings.Contains(out, `"name":"hidden_tool"`) {
+		t.Fatalf("load: %s", out)
 	}
-	if out, _ := progressiveText(t, &c, ctx, `{}`); !strings.Contains(out, `"name":"demo_e","summary":"A demo tool.","loaded":false`) {
-		t.Fatalf("persona_call does not list it: %s", out)
+	same := snapshot()
+	if got := description(same); got != gateway || c.changed(before, same, true) {
+		t.Fatalf("reordering or loading hidden tools changed the wire list: %q", got)
+	}
+	tools = append(tools, bigTool("demo_e", 5, 6000), proto.Tool{Name: "task_plan", DeferLoading: true})
+	after := snapshot()
+	if got := description(after); !strings.HasSuffix(got, "More: demo_{c,d,e}, hidden_tool, task_plan.") || !c.changed(same, after, true) {
+		t.Fatalf("the gateway did not refresh after hidden tools were added: %q", got)
+	}
+	tools = tools[:len(tools)-2]
+	if restored := snapshot(); description(restored) != gateway || !c.changed(after, restored, true) {
+		t.Fatal("the gateway did not refresh after hidden tools were revoked")
 	}
 }

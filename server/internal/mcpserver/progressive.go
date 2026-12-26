@@ -24,12 +24,12 @@ type progressiveCatalog struct {
 	mu       sync.Mutex
 	selected map[string]bool
 	notify   func()
-	gateway  *declaration // Antigravity's persona_call as first declared (agyDeclarations)
 }
 
 const (
-	claudeAlwaysLoad = "anthropic/alwaysLoad"
-	agyAlwaysLoad    = "antigravity/alwaysLoad"
+	claudeAlwaysLoad     = "anthropic/alwaysLoad"
+	agyAlwaysLoad        = "antigravity/alwaysLoad"
+	maxDeferredHintBytes = 460
 )
 
 // declaration is one tool as tools/list sends it, its fields in the order of their wire names. rank places it, 1
@@ -55,10 +55,106 @@ func (d declaration) order() int {
 	return d.rank
 }
 
-func progressiveDeclaration() declaration {
+// PersonaCallDeclaration describes the gateway and indexes the session's deferred tools.
+func PersonaCallDeclaration(deferredNames []string) proto.Tool {
 	tool := prompts.Tool(prompts.PersonaCall)
+	return proto.Tool{Name: tool.Name, InputSchema: tool.InputSchema,
+		Description: personaCallDescription(tool.Description, formatDeferredEntries(deferredNames, nil))}
+}
+
+func personaCallDescription(base string, entries []string) string {
+	if len(entries) == 0 {
+		return base
+	}
+	return prompts.RenderAgyDeferred(prompts.AgyDeferred{Description: base, Names: entries})
+}
+
+func progressiveDeclaration(tool proto.Tool) declaration {
 	return declaration{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
 		Meta: map[string]bool{claudeAlwaysLoad: true}}
+}
+
+func formatDeferredEntries(deferred, overflow []string) []string {
+	const sep = ", "
+	names := make(map[string]bool, len(deferred)+len(overflow))
+	for _, name := range deferred {
+		names[name] = false
+	}
+	for _, name := range overflow {
+		names[name] = true
+	}
+	type entry struct {
+		text, folded string
+		hasOverflow  bool
+	}
+	var entries []entry
+	size := -len(sep)
+	for sorted := slices.Sorted(maps.Keys(names)); len(sorted) > 0; {
+		name := sorted[0]
+		prefix, _, group := strings.Cut(name, "_")
+		prefix += "_"
+		n := 1
+		for group && n < len(sorted) && strings.HasPrefix(sorted[n], prefix) {
+			n++
+		}
+		e := entry{text: name, hasOverflow: slices.ContainsFunc(sorted[:n], func(name string) bool { return names[name] })}
+		if n > 1 {
+			e.folded = prefix + "* (" + strconv.Itoa(n) + ")"
+			e.text = e.folded
+			if n <= 6 {
+				suffixes := make([]string, n)
+				for i, name := range sorted[:n] {
+					suffixes[i] = strings.TrimPrefix(name, prefix)
+				}
+				e.text = prefix + "{" + strings.Join(suffixes, ",") + "}"
+			}
+		}
+		entries = append(entries, e)
+		size += len(e.text) + len(sep)
+		sorted = sorted[n:]
+	}
+	if size > maxDeferredHintBytes {
+		var fold []int
+		for i, e := range entries {
+			if !e.hasOverflow && e.folded != "" && len(e.folded) < len(e.text) {
+				fold = append(fold, i)
+			}
+		}
+		saving := func(i int) int { return len(entries[i].text) - len(entries[i].folded) }
+		slices.SortStableFunc(fold, func(a, b int) int { return cmp.Compare(saving(b), saving(a)) })
+		for _, i := range fold {
+			size -= saving(i)
+			entries[i].text = entries[i].folded
+			if size <= maxDeferredHintBytes {
+				break
+			}
+		}
+	}
+	if size > maxDeferredHintBytes {
+		slices.SortStableFunc(entries, func(a, b entry) int {
+			if a.hasOverflow == b.hasOverflow {
+				return 0
+			}
+			if a.hasOverflow {
+				return -1
+			}
+			return 1
+		})
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.text)
+	}
+	if size <= maxDeferredHintBytes {
+		return out
+	}
+	for keep := len(out) - 1; ; keep-- {
+		size -= len(out[keep]) + len(sep)
+		more := "+" + strconv.Itoa(len(out)-keep) + " more"
+		if size+len(sep)+len(more) <= maxDeferredHintBytes {
+			return append(out[:keep], more)
+		}
+	}
 }
 
 func (c *progressiveCatalog) declarations(s toolSnapshot, agy bool) ([]declaration, bool) {
@@ -69,10 +165,10 @@ func (c *progressiveCatalog) declarations(s toolSnapshot, agy bool) ([]declarati
 
 func (c *progressiveCatalog) project(s toolSnapshot, agy bool) ([]declaration, bool) {
 	tools := make([]declaration, 0, len(s.Tools)+1)
-	lazy := false
+	var deferred []string
 	for _, tool := range s.Tools {
 		if tool.deferred {
-			lazy = true
+			deferred = append(deferred, tool.Name)
 			if agy || !c.selected[tool.Name] {
 				continue
 			}
@@ -84,15 +180,10 @@ func (c *progressiveCatalog) project(s toolSnapshot, agy bool) ([]declaration, b
 	// In the Manager's order; ties keep the order they came in.
 	slices.SortStableFunc(tools, func(a, b declaration) int { return cmp.Compare(a.order(), b.order()) })
 	if agy {
-		declared, exposed := agyDeclarations(tools, s.Progressive || lazy, s.Ordered, c.gateway)
-		if exposed && c.gateway == nil {
-			gateway := declared[len(declared)-1]
-			c.gateway = &gateway
-		}
-		return declared, exposed
+		return agyDeclarations(tools, s.Progressive || len(deferred) > 0, s.Ordered, deferred)
 	}
-	if lazy {
-		return append(tools, progressiveDeclaration()), true
+	if len(deferred) > 0 {
+		return append(tools, progressiveDeclaration(PersonaCallDeclaration(deferred))), true
 	}
 	return tools, false
 }
@@ -245,16 +336,23 @@ type catalogPage struct {
 	// Sources stands for a listing of everything, or the names of everything, too long for one page.
 	Sources []catalogSource `json:"sources,omitempty"`
 	Hint    string          `json:"hint,omitempty"`
-	// Available names every tool of the caller's role when a search matches none, so it can still load one.
+	// Available names every tool of the caller's role for an unfiltered listing or a search with no matches.
 	Available []string `json:"available,omitempty"`
 }
 
 func progressivePage(s toolSnapshot, declared []declaration, query, cursor string) map[string]any {
+	const invalidCursor = "Invalid tool catalog cursor. Start from the first page."
+	keywords := strings.Fields(strings.ToLower(query))
+	if len(keywords) == 0 {
+		if cursor != "" {
+			return toolResult(proto.TextResult(invalidCursor, true))
+		}
+		return catalogNames(s.Tools)
+	}
 	loaded := make(map[string]bool, len(declared))
 	for _, tool := range declared {
 		loaded[tool.Name] = true
 	}
-	keywords := strings.Fields(strings.ToLower(query))
 	type match struct {
 		catalogEntry
 		found, inName int // how many keywords the tool has, and how many of them in its name
@@ -270,7 +368,7 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 				hit.found++
 			}
 		}
-		if hit.found > 0 || len(keywords) == 0 {
+		if hit.found > 0 {
 			hits = append(hits, hit)
 		}
 	}
@@ -289,14 +387,12 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 	if cursor != "" {
 		offset, err := strconv.Atoi(cursor)
 		if err != nil || offset < 0 || offset > len(matches) {
-			return toolResult(proto.TextResult("Invalid tool catalog cursor. Start from the first page.", true))
+			return toolResult(proto.TextResult(invalidCursor, true))
 		}
 		start = offset
 	}
-	page := catalogPage{Tools: []catalogEntry{}}
-	if len(keywords) == 0 && cursor == "" && jsonBytes(catalogPage{Tools: matches}) > catalogPageBytes {
-		page.Sources, page.Hint = catalogSources(s.Tools), prompts.RenderCatalogSources()
-		return catalogResult(page, false)
+	if len(matches) == 0 {
+		return catalogNames(s.Tools)
 	}
 	end, size := start, jsonBytes(catalogPage{Tools: []catalogEntry{}, NextCursor: strconv.Itoa(len(matches))})
 	for ; end < len(matches); end++ {
@@ -305,19 +401,27 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 			break
 		}
 	}
-	page.Tools = matches[start:end]
+	page := catalogPage{Tools: matches[start:end]}
 	if end < len(matches) {
 		page.NextCursor = strconv.Itoa(end)
 	}
-	if len(keywords) != 0 && len(matches) == 0 {
-		for _, tool := range s.Tools {
-			page.Available = append(page.Available, tool.Name)
-		}
-		if jsonBytes(page.Available) > catalogPageBytes {
-			page.Available, page.Sources, page.Hint = nil, catalogSources(s.Tools), prompts.RenderCatalogSources()
-		}
+	return catalogResult(page, false)
+}
+
+func catalogNames(tools []declaration) map[string]any {
+	page := catalogPage{Tools: []catalogEntry{}, Available: toolNames(tools)}
+	if jsonBytes(page) > catalogPageBytes {
+		page.Available, page.Sources, page.Hint = nil, catalogSources(tools), prompts.RenderCatalogSources()
 	}
 	return catalogResult(page, false)
+}
+
+func toolNames(tools []declaration) []string {
+	names := make([]string, len(tools))
+	for i, tool := range tools {
+		names[i] = tool.Name
+	}
+	return names
 }
 
 func catalogSources(tools []declaration) []catalogSource {

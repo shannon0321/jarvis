@@ -5,12 +5,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 	"io"
 	"slices"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
 type agyGatewayKey struct{}
@@ -24,10 +24,8 @@ func ServeAgy(ctx context.Context, version string, in io.Reader, out io.Writer, 
 // agyDeclarations are what Antigravity gets of tools within toolpriority.AgyDeclareBytes, and whether persona_call is
 // among them. The tools come in the Manager's order, the floor and the most important first; a list from a Manager that
 // ordered nothing is put in agyPriority's. A tool is declared when it fits beside persona_call, cut to its first
-// paragraph where only that fits; what does not fit waits behind persona_call, whose description names it. gateway is
-// persona_call as this process first declared it, nil before: its description stays as it was, so what a conversation
-// has cached of it does not change.
-func agyDeclarations(tools []declaration, requireGateway, ordered bool, gateway *declaration) ([]declaration, bool) {
+// paragraph where only that fits; persona_call indexes both the deferred tools and those that do not fit.
+func agyDeclarations(tools []declaration, requireGateway, ordered bool, deferred []string) ([]declaration, bool) {
 	waiting := make([]declaration, len(tools))
 	used := 1 // the opening bracket; agyWeight has the comma or bracket after each tool
 	for i, tool := range tools {
@@ -37,11 +35,11 @@ func agyDeclarations(tools []declaration, requireGateway, ordered bool, gateway 
 	if !requireGateway && used <= toolpriority.AgyDeclareBytes {
 		return waiting, false
 	}
-	persona := func(deferred []declaration) declaration {
-		if gateway != nil {
-			return *gateway
-		}
-		return agyGateway(deferred)
+	base := agyDeclaration(progressiveDeclaration(PersonaCallDeclaration(nil)))
+	persona := func(overflow []declaration) declaration {
+		gateway := base
+		gateway.Description = personaCallDescription(base.Description, formatDeferredEntries(deferred, toolNames(overflow)))
+		return gateway
 	}
 	if all := persona(nil); used+agyWeight(all) <= toolpriority.AgyDeclareBytes {
 		return append(waiting, all), true
@@ -67,7 +65,15 @@ func agyDeclarations(tools []declaration, requireGateway, ordered bool, gateway 
 			out = append(out, tool)
 		}
 		if len(left) == len(waiting) {
-			return append(out, persona(left)), true
+			gateway := persona(left)
+			// Adding a seventh name can shrink a group, so the final gateway can exceed a provisional weight.
+			for len(out) > 0 && used+agyWeight(gateway) > toolpriority.AgyDeclareBytes {
+				last := out[len(out)-1]
+				out, used = out[:len(out)-1], used-agyWeight(last)
+				left = append(left, last)
+				gateway = persona(left)
+			}
+			return append(out, gateway), true
 		}
 		waiting = left
 	}
@@ -85,19 +91,6 @@ func agyPriority(name string) int {
 		return 2
 	}
 	return 3
-}
-
-// agyGateway is Antigravity's declaration of persona_call, naming the tools deferred behind it for lack of room.
-func agyGateway(deferred []declaration) declaration {
-	gateway := agyDeclaration(progressiveDeclaration())
-	if len(deferred) > 0 {
-		names := make([]string, len(deferred))
-		for i, tool := range deferred {
-			names[i] = tool.Name
-		}
-		gateway.Description = prompts.RenderAgyDeferred(prompts.AgyDeferred{Description: gateway.Description, Names: names})
-	}
-	return gateway
 }
 
 // agyWeight is what a declaration takes in the list: its JSON and the comma or bracket after it.

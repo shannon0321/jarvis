@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -33,6 +34,29 @@ func TestToolsListLeavesDeferredAssistantToolsBehindPersonaCall(t *testing.T) {
 	}
 	if tools[1].Name != "persona_call" {
 		t.Fatalf("expected only the core tool and the gateway: %+v", tools)
+	}
+}
+
+func TestAllHarnessesExposeDeferredNamesOnTurn1(t *testing.T) {
+	tools := []proto.Tool{{Name: "core_tool"}, {Name: "task_plan", DeferLoading: true},
+		{Name: "a2a_send", DeferLoading: true}, {Name: "a2a_read", DeferLoading: true}}
+	for i := range 36 {
+		tools = append(tools, proto.Tool{Name: fmt.Sprintf("android_action_%02d", i), DeferLoading: true})
+	}
+	for _, harness := range []string{"agy", "codex", "claude"} {
+		t.Run(harness, func(t *testing.T) {
+			listed := clientList(t, tools, true, harness == "agy")
+			if names := toolNames(listed); !slices.Equal(names, []string{"core_tool", prompts.PersonaCall}) {
+				t.Fatalf("first tools/list = %v", names)
+			}
+			gateway := listed[1]
+			if !strings.HasSuffix(gateway.Description, "More: a2a_{read,send}, android_* (36), task_plan.") {
+				t.Fatalf("the gateway does not index the deferred tools: %q", gateway.Description)
+			}
+			if harness == "agy" && !gateway.Meta[agyAlwaysLoad] || harness == "claude" && !gateway.Meta[claudeAlwaysLoad] {
+				t.Fatalf("the gateway is deferred on %s: %v", harness, gateway.Meta)
+			}
+		})
 	}
 }
 
@@ -172,7 +196,7 @@ func TestAgyDefersWorkerA2AAndConditionsBehindPersonaCall(t *testing.T) {
 	if !exposed || !reflect.DeepEqual(toolNames(listed), want) {
 		t.Fatalf("AGY worker declarations under budget pressure = %v (exposed=%v), want %v", toolNames(listed), exposed, want)
 	}
-	if gateway := listed[len(listed)-1].Description; !strings.Contains(gateway, "by name: oversized.") {
+	if gateway := listed[len(listed)-1].Description; !strings.Contains(gateway, ", oversized, ") {
 		t.Fatalf("the gateway does not name the deferred tool: %q", gateway)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,12 +47,55 @@ func progressiveList(t *testing.T, c *progressiveCatalog, ctx context.Context) [
 	return res.(map[string]any)["tools"].([]declaration)
 }
 
-func toolNames(tools []declaration) []string {
-	names := make([]string, 0, len(tools))
-	for _, tool := range tools {
-		names = append(names, tool.Name)
+func TestFormatDeferredEntriesGroupingAndCap(t *testing.T) {
+	t.Parallel()
+	deferred := []string{"task_plan", "a2a_send", "a2a_read", "inspect", "a2a_read"}
+	for i := range 36 {
+		deferred = append(deferred, fmt.Sprintf("android_action_%02d", i))
 	}
-	return names
+	overflow := []string{"a2a_send", "a2a_create"}
+	want := []string{"a2a_{create,read,send}", "android_* (36)", "inspect", "task_plan"}
+	if got := formatDeferredEntries(deferred, overflow); !slices.Equal(got, want) {
+		t.Fatalf("grouped: %v, want %v", got, want)
+	}
+	slices.Reverse(deferred)
+	slices.Reverse(overflow)
+	if got := formatDeferredEntries(deferred, overflow); !slices.Equal(got, want) {
+		t.Fatalf("reordered: %v, want %v", got, want)
+	}
+
+	// One fold suffices. Fold by net savings and keep the exact names in the overflow group.
+	pad := strings.Repeat("p", 335)
+	deferred = []string{"a_first_action", "a_second_action", "b_first_operation_name", "b_second_operation_name",
+		"z_second_overflowing_action", pad}
+	overflow = []string{"z_first_overflowing_action"}
+	want = []string{"a_{first_action,second_action}", "b_* (2)", pad, "z_{first_overflowing_action,second_overflowing_action}"}
+	if got := formatDeferredEntries(deferred, overflow); !slices.Equal(got, want) || len(strings.Join(got, ", ")) > maxDeferredHintBytes {
+		t.Fatalf("folded: %v, want %v", got, want)
+	}
+
+	for _, sources := range []int{15, 40} {
+		var names []string
+		for i := range sources {
+			for j := range 7 {
+				names = append(names, fmt.Sprintf("plugin%02d_action_%02d", i, j))
+			}
+		}
+		got := formatDeferredEntries(names, []string{"zzz_overflow"})
+		if n := len(strings.Join(got, ", ")); n > maxDeferredHintBytes {
+			t.Fatalf("%d sources: %d hint bytes", sources, n)
+		}
+		if sources == 15 && (len(got) != 16 || got[len(got)-1] != "zzz_overflow") {
+			t.Fatalf("15 sources should fit in order: %v", got)
+		}
+		if sources == 40 && (got[0] != "zzz_overflow" || got[len(got)-1] != fmt.Sprintf("+%d more", sources+2-len(got))) {
+			t.Fatalf("40 sources should keep overflow first and count omitted entries: %v", got)
+		}
+	}
+	want = []string{"+2 more"}
+	if got := formatDeferredEntries([]string{strings.Repeat("a", 455), "zzzz"}, nil); !slices.Equal(got, want) {
+		t.Fatalf("truncation must leave room for the omission count: %v", got)
+	}
 }
 
 func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
@@ -90,6 +134,9 @@ func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
 	}
 	if !selected[1].Meta["anthropic/alwaysLoad"] || !reflect.DeepEqual(progressiveList(t, &other, ctx), initial) {
 		t.Fatal("loading did not reveal the schema on just the selecting connection")
+	}
+	if !reflect.DeepEqual(selected[len(selected)-1], initial[len(initial)-1]) {
+		t.Fatal("loading changed the gateway declaration")
 	}
 	out, failed = progressiveText(t, &c, ctx, `{"query":"todo_"}`)
 	if failed || strings.Count(out, `"loaded":true`) != 2 {
@@ -187,10 +234,6 @@ func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T
 	})
 	ctx := t.Context()
 	var c progressiveCatalog
-	whole, failed := progressiveText(t, &c, ctx, `{}`)
-	if failed || !strings.HasPrefix(whole, `{"tools":[],"sources":[{"source":"record","tools":200}]`) || strings.Contains(whole, "persona_call") {
-		t.Fatalf("the whole catalog: %q", whole)
-	}
 	first, failed := progressiveText(t, &c, ctx, `{"query":"READ record_"}`)
 	var page struct {
 		NextCursor string `json:"next_cursor"`
@@ -217,6 +260,40 @@ func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T
 		if _, err := c.handle(ctx, "test", progressiveRequestOf(args)); err == nil || err.Code != -32602 {
 			t.Fatalf("accepted invalid request %s: %v", args, err)
 		}
+	}
+}
+
+func TestPersonaCallEmptyArgsListsPureNamesUpTo8KB(t *testing.T) {
+	for _, count := range []int{48, 84, 250, 700} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			tools := []proto.Tool{{Name: "persona_call", Description: "An older manager's duplicate."}}
+			var want []string
+			for i := range count {
+				name := fmt.Sprintf("record_extension_action_%03d", i)
+				want = append(want, name)
+				tools = append(tools, proto.Tool{Name: name, Description: "Read one record from the catalog.", DeferLoading: i > 0})
+			}
+			fakeNode(t, func(int) ([]byte, error) {
+				return json.Marshal(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(true)})
+			})
+			var c progressiveCatalog
+			out, failed := progressiveText(t, &c, t.Context(), `{}`)
+			var page catalogPage
+			if err := json.Unmarshal([]byte(out), &page); err != nil || failed || len(out) > catalogPageBytes ||
+				page.Tools == nil || len(page.Tools) != 0 || page.NextCursor != "" {
+				t.Fatalf("listing: %d bytes (failed %v, error %v), tools %d, cursor %q", len(out), failed, err, len(page.Tools), page.NextCursor)
+			}
+			if count == 700 {
+				if page.Available != nil || !slices.Equal(page.Sources, []catalogSource{{"record", count}}) || page.Hint == "" {
+					t.Fatalf("oversized listing did not fall back to sources: %v", page.Sources)
+				}
+			} else if !slices.Equal(page.Available, want) || page.Sources != nil || page.Hint != "" {
+				t.Fatalf("listing returned %d names and sources %v, want all %d names", len(page.Available), page.Sources, count)
+			}
+			if out, failed := progressiveText(t, &c, t.Context(), `{"cursor":"0"}`); !failed || !strings.Contains(out, "Invalid tool catalog cursor.") {
+				t.Fatalf("empty query accepted a cursor: %q", out)
+			}
+		})
 	}
 }
 
@@ -462,9 +539,6 @@ func TestPersonaCallNamesTheRolesToolsWhenNothingMatches(t *testing.T) {
 	}
 	if out, failed = progressiveText(t, &c, t.Context(), `{"query":"todo"}`); failed || strings.Contains(out, "available") {
 		t.Fatalf("a matching search named the whole role: %q", out)
-	}
-	if out, failed = progressiveText(t, &c, t.Context(), `{}`); failed || strings.Contains(out, "available") {
-		t.Fatalf("listing named the whole role twice: %q", out)
 	}
 }
 

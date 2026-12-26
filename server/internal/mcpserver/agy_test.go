@@ -23,7 +23,7 @@ func TestAgyDeclarationsProjectNestedEnumsAndReservePersonaCall(t *testing.T) {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"ready":{"type":"boolean","enum":[true,false]},"mode":{"type":"string","enum":["plan","edit"]}},"required":["mode"]}`),
 	}
 	got, exposed := agyDeclarations([]declaration{core}, true, true, nil)
-	if len(got) != 2 || !exposed || !reflect.DeepEqual(got[1], agyDeclaration(progressiveDeclaration())) {
+	if len(got) != 2 || !exposed || !reflect.DeepEqual(got[1], agyDeclaration(progressiveDeclaration(PersonaCallDeclaration(nil)))) {
 		t.Fatalf("canonical gateway missing from %d declarations", len(got))
 	}
 	schema, err := json.Marshal(got[0].InputSchema)
@@ -55,6 +55,42 @@ func TestAgyEnforcesTheBudgetEvenWithoutRanks(t *testing.T) {
 		if !tool.Meta["antigravity/alwaysLoad"] {
 			t.Errorf("%s would be offered through the lazy caller", tool.Name)
 		}
+	}
+}
+
+func TestAgyFoldBoundaryNeverExceedsBudget(t *testing.T) {
+	t.Parallel()
+	var deferred []string
+	for i := range 7 {
+		deferred = append(deferred, fmt.Sprintf("demo_extension_action_%d", i))
+	}
+	tool := declaration{Name: "core", Description: "Core tool."}
+	size := func(count int) int {
+		gateway := agyDeclaration(progressiveDeclaration(PersonaCallDeclaration(deferred[:count])))
+		return jsonBytes([]declaration{agyDeclaration(tool), gateway})
+	}
+	// Leave exactly enough room for the core tool beside the shorter, seven-name index.
+	tool.InputSchema = map[string]any{"description": ""}
+	tool.InputSchema = map[string]any{"description": strings.Repeat("x", toolpriority.AgyDeclareBytes-size(7))}
+	if size(6) <= toolpriority.AgyDeclareBytes || size(7) != toolpriority.AgyDeclareBytes {
+		t.Fatal("fixture does not straddle the Agy budget")
+	}
+	for _, tc := range []struct {
+		count int
+		want  []string
+	}{{6, []string{prompts.PersonaCall}}, {7, []string{"core", prompts.PersonaCall}}} {
+		got, exposed := agyDeclarations([]declaration{tool}, true, true, deferred[:tc.count])
+		if n := jsonBytes(got); !exposed || n > toolpriority.AgyDeclareBytes || !reflect.DeepEqual(toolNames(got), tc.want) {
+			t.Fatalf("%d deferred: %v in %d bytes (gateway %v)", tc.count, toolNames(got), n, exposed)
+		}
+	}
+	// The seventh name can also come from an eager declaration that does not fit.
+	seventh := declaration{Name: deferred[6], InputSchema: tool.InputSchema}
+	got, exposed := agyDeclarations([]declaration{tool, seventh}, true, true, deferred[:6])
+	if n := jsonBytes(got); !exposed || n != toolpriority.AgyDeclareBytes ||
+		!reflect.DeepEqual(toolNames(got), []string{"core", prompts.PersonaCall}) ||
+		!strings.HasSuffix(got[1].Description, "More: demo_* (7).") {
+		t.Fatalf("overflow at the fold: %v in %d bytes (gateway %v)", toolNames(got), n, exposed)
 	}
 }
 
@@ -97,7 +133,7 @@ func TestAgyKeepsExplicitlyLoadedWorkflowToolsTyped(t *testing.T) {
 	if !exposed || !reflect.DeepEqual(toolNames(got), want) {
 		t.Fatalf("expected the priority tools (without schedule_followup), an unranked tool and the gateway, got %v", toolNames(got))
 	}
-	if gateway := got[len(got)-1].Description; !strings.HasSuffix(gateway, "call them here by name: oversized_core.") {
+	if gateway := got[len(got)-1].Description; !strings.HasSuffix(gateway, "More: deferred_tool, oversized_core, schedule_followup.") {
 		t.Fatalf("the gateway does not name the deferred tool: %q", gateway)
 	}
 	wire, err := json.Marshal(got)
@@ -189,7 +225,7 @@ func TestAgyAgentsListIsEagerWithItsFiltersUnderBudgetPressure(t *testing.T) {
 	tools := []declaration{
 		{
 			Name: "busy_core", Description: "A large declaration.", rank: 1,
-			InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("x", toolpriority.AgyDeclareBytes-1000))),
+			InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("x", toolpriority.AgyDeclareBytes))),
 		},
 		{Name: agents.Name, Description: agents.Description, InputSchema: agents.InputSchema, rank: 2},
 	}
