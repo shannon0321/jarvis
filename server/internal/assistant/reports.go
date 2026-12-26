@@ -98,7 +98,6 @@ type reportItem struct {
 	text    string
 	ix      *proto.Interaction
 	at      time.Time
-	tries   int  // sends already attempted for this change (0: the first send is pending)
 	cuts    int  // interrupted turns in a row so far, this one included (interrupted only)
 	cutOff  bool // these cuts make the task stuck: the one reaching reportStuckAfter, or a later one replacing it unsent
 }
@@ -111,7 +110,6 @@ type reportBook struct {
 	timer        *time.Timer
 	stages       map[string]todoStage // only when the service has no store
 	delay        time.Duration        // 0: reportDelay (the tests' is shorter)
-	retry        time.Duration        // 0: reportRetryDelay (the tests' is shorter)
 	cuts         map[string]int       // by todo id: interrupted turns in a row (a finished or closed one resets it)
 }
 

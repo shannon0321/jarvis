@@ -236,11 +236,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		s.work.mu.Unlock()
 		return
 	}
-	tried := triedTurn{turn: c.UpdatedAt, at: time.Now()}
-	if was, ok := s.work.tried[k]; ok && sameTurn(c, was.turn) {
-		tried.read = was.read // the turn as an attempt before read it: not read again (triageRead)
-	}
-	s.work.tried[k] = tried
+	s.work.tried[k] = triedTurn{turn: c.UpdatedAt, at: time.Now()}
 	if had && sameTurn(c, prev.TurnAt) && (prev.Work.Phase != "" || prev.Work.By != "") {
 		retired, recovered := retiredRetry(c, *prev)
 		s.work.mu.Unlock()
@@ -260,12 +256,6 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		s.work.mu.Lock()
 		delete(s.work.triaging, k)
 		delete(s.work.generation, k)
-		// A turn with its work state is not tried again: what was read of it goes (kept for the retries, triageRead).
-		if e, ok := s.work.entries[k]; ok && sameTurn(c, e.TurnAt) && s.work.tried[k].read != nil {
-			t := s.work.tried[k]
-			t.read = nil
-			s.work.tried[k] = t
-		}
 		s.work.mu.Unlock()
 	}()
 

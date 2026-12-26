@@ -156,8 +156,7 @@ type superviseBook struct {
 	wakesOnce sync.Once
 	wakes     map[string]*supervision.WakeBook
 
-	asks     map[string]string // todo → what its agent last asked (InteractionRaised)
-	toldSaid map[string]string // todo → the done report a supervision message carried (not repeated by its review)
+	asks map[string]string // todo → what its agent last asked (InteractionRaised)
 
 	// autoOnce makes auto (Service.autoGate), the supervisors the hub attaches by itself (supervise_leader.go); autoNow is its clock in tests.
 	autoOnce sync.Once
@@ -167,8 +166,6 @@ type superviseBook struct {
 	// failSeen: tasks whose failed start a supervision message carried, when, and for which conversation
 	// (start_remedy.go remedyTurnEnded)
 	failSeen map[string]failSeen
-	// lines are the reports being paraphrased for the Progress row (report_line.go; the tests wait on them).
-	lines sync.WaitGroup
 }
 
 func (b *superviseBook) init() {

@@ -14,15 +14,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-type (
-	machineFacts    = fleettext.MachineFacts
-	machineControls = fleettext.MachineControls
-)
+type machineFacts = fleettext.MachineFacts
 
-var (
-	known   = fleettext.Known
-	unknown = fleettext.Unknown
-)
+var known = fleettext.Known
 
 type machineModelProfile struct {
 	Status    string             `json:"status"`

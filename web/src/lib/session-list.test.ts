@@ -1313,7 +1313,7 @@ describe("counts read with the page (sessions_page_counts, #4858)", () => {
 
   it("shows a page's counts with its rows, never before them, and not at all when the rest of its read fails", async () => {
     // a list's rows and the counts read with them go on screen together: the page counts an agent seen there by those
-    // rows (lib/seen-outbox.ts heldCounts), and a newer count beside older rows counted it twice (one too few Unread)
+    // rows, and a newer count beside older rows counted it twice (one too few Unread)
     const list = make(undefined, { pageCounts: () => true });
     pages.mockResolvedValueOnce(withCounts(rows(10)));
     await list.load();

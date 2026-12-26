@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { PartProps } from "@ui-sdk/react/primitive";
 import {
   Tooltip as TooltipRoot,
@@ -49,14 +49,5 @@ export function UiTooltipContent<Payload = unknown>({
     >
       {children}
     </TooltipContent>
-  );
-}
-
-export function UiTooltip({ label, align = "center", children }: { label: ReactNode; align?: TooltipContentProps["align"]; children: ReactElement }) {
-  return (
-    <TooltipRoot delay={350}>
-      <TooltipTrigger render={children} />
-      <UiTooltipContent align={align}>{label}</UiTooltipContent>
-    </TooltipRoot>
   );
 }

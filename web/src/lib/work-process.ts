@@ -3,7 +3,7 @@ import { stepPosition, type ChatLine, type Step } from "./timeline-types";
 import { feedTaskPlan, workReceipt } from "./work-actions";
 import { confirmedDelivery } from "./work-receipt";
 
-export { dispatchedTodoId, feedTaskPlan, processCardAction, sendAction, workToolFailed } from "./work-actions";
+export { feedTaskPlan } from "./work-actions";
 
 type ToolStep = Extract<Step, { kind: "tool" }>;
 type ReceiptIndex = Map<string, Set<ToolStep>>;

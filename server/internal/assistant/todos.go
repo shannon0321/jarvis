@@ -110,13 +110,6 @@ type todoRuntime struct {
 	tokens   map[string]*tokenSync // by machine (todo_sessions.go)
 	linked   map[[2]string]string  // the links the marks were last synced for: todo id and title, by agent
 
-	// reporting are the todos whose report back to their source is waiting for the outcome (todo_source.go).
-	reportMu  sync.Mutex
-	reporting map[string]time.Time
-	// reportWaits are the longest answer waits found for todos still waiting (todo_source_answer.go).
-	reportWaits map[string]time.Duration
-	runMu       sync.Mutex // one report step at a time (sourceReportNow)
-
 	closeoutNow func() time.Time // the closeout rules' clock in tests (todo_parent_closeout.go)
 }
 

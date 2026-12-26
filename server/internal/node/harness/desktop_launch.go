@@ -40,9 +40,3 @@ func DesktopLaunchEnvironment(env, omitted []string) []string {
 		return drop[key]
 	})
 }
-
-// DesktopStartDirectory resolves an explicit start directory (~ expanded), creating it if its parent exists and it is
-// not a managed or reserved directory.
-func DesktopStartDirectory(home, dir string) (string, error) {
-	return ResolveStartDirectory(dir, StartDirectoryOptions{Home: home, CreateDir: true})
-}

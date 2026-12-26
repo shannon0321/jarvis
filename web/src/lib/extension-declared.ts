@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { extRoot } from "./extension-api";
-import { EXTENSIONS_CHANGED, type QuickPrompt } from "./extension-prompts";
+import type { QuickPrompt } from "./extension-prompts";
 import { latestRequest, visiblePoll } from "./visible-poll";
 import { onHubEvent, useStore } from "./store";
 
 const EMPTY: never[] = [];
 
-// Declarative lists refresh on reconnect, visibility and local extension changes, never while the page is hidden.
+// Declarative lists refresh on reconnect and visibility, never while the page is hidden.
 function useDeclaredResult<T>(path: string, key: string, refreshMs = 0): { items: T[]; loaded: boolean } {
   const enabled = useStore((s) => s.features.includes("extensions") || s.features.includes("plugins"));
   const known = useStore((s) => s.conn === "online");
@@ -25,8 +25,7 @@ function useDeclaredResult<T>(path: string, key: string, refreshMs = 0): { items
       subscribe: (fn) => { document.addEventListener("visibilitychange", fn); return () => document.removeEventListener("visibilitychange", fn); },
     });
     const off = onHubEvent("hello", load);
-    window.addEventListener(EXTENSIONS_CHANGED, load);
-    return () => { request.dispose(); off(); stopPoll(); window.removeEventListener(EXTENSIONS_CHANGED, load); };
+    return () => { request.dispose(); off(); stopPoll(); };
   }, [enabled, path, key, refreshMs]);
   return { items: enabled ? items : EMPTY, loaded: enabled ? loaded : known };
 }

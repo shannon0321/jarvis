@@ -36,7 +36,7 @@ import { useComposerSubmit } from "./use-composer-submit";
 import { useSendHistory } from "./useSendHistory";
 import type { VoiceOffer } from "./voice/VoiceParts";
 
-export type { Attachment, EditingLast, Outgoing } from "./composer-types";
+export type { EditingLast, Outgoing } from "./composer-types";
 
 // Drawn only while an attached image is edited: its own chunk, fetched by the idle preload or the first edit (lib/lazy-page.ts).
 const ImageEditor = lazyPage(() => import("../../ui/ImageEditor").then((m) => m.ImageEditor), { idle: true });

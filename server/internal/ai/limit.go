@@ -48,9 +48,6 @@ var (
 	logf          = log.Printf
 )
 
-// backgroundSlotWait is how long a background request (Background) waits for a slot under the cap before it is put off.
-const backgroundSlotWait = 30 * time.Second
-
 // slotWaitKey carries how long a request may wait for a slot under the cap (Background); none: until its deadline.
 type slotWaitKey struct{}
 

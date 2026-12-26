@@ -1,7 +1,7 @@
 // The extensions' places outside their settings: entries on the sidebar (nav_page), cards on
 // "Extension cards" (overview_card), sections on a machine's page (machine_section), inbox items' pages (inbox_item: the list is
 // cached here, so opening an item asks nothing). One list for the whole web, asked for once
-// (GET /api/v1/extensions/-/ui without a placement) and again on reconnect, when an extension changes here, and when the tab
+// (GET /api/v1/extensions/-/ui without a placement) and again on reconnect and when the tab
 // comes back after a while; a nav_page's badge changes in place on the extension_ui event (plugin_ui from an older
 // hub). Only on a hub with UI slots (extension_ui_slots, or plugin_ui_slots): an older one is never asked (it would answer an empty list anyway).
 // The list this browser was last given is kept: drawn from the first paint,

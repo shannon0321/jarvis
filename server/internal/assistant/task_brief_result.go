@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
@@ -130,7 +129,3 @@ func (s *Service) briefCriteriaNow(t Todo) []BriefCriterion {
 	}
 	return list
 }
-
-var inlineMarkdownEscaper = strings.NewReplacer(
-	`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `~`, `\~`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `<`, `&lt;`, `>`, `&gt;`,
-)

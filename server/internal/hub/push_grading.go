@@ -34,8 +34,6 @@ type pushPolicy struct {
 	level      string
 	relatedKey string
 	todoID     string
-	machineID  string
-	sessionID  string
 	title      string
 	body       string
 	manager    string

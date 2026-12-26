@@ -477,8 +477,7 @@ export class SessionList<T> {
   }
 
   /** The counts that came with a page (`with_counts`), to be published with the page's rows: rows and counts read
-   *  together are shown together, so nothing on screen counts one read's rows by another's (lib/seen-outbox.ts
-   *  heldCounts compares them). The separate read when they did not come, published when it answers. */
+   *  together are shown together, so nothing on screen counts one read's rows by another's. The separate read when they did not come, published when it answers. */
   private async pageCountsOrRead(generation: number, page: ListPage<T>): Promise<ListCounts | undefined> {
     if (validCounts(page.counts)) return page.counts;
     await this.readCounts(generation);

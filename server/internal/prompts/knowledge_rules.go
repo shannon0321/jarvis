@@ -32,12 +32,6 @@ func RenderCatalog(pages []CatalogPage) string {
 	return RenderWorkingKnowledge(WorkingKnowledge{Catalog: pages})
 }
 
-// RenderStandingRules is the conversation-role block of the owner's rules a piece of work is first told, with how many
-// did not fit (agents/working_knowledge, assistant/knowledge).
-func RenderStandingRules(rules []StandingRule, left int) string {
-	return RenderWorkingKnowledge(WorkingKnowledge{Rules: rules, Left: left})
-}
-
 // StandingRuleChanges are the rules added, changed and ended since a conversation or Agent was last told them, and how
 // many of those in force for its work do not fit.
 type StandingRuleChanges struct {

@@ -103,12 +103,6 @@ func TranscriptWithOptions(head string, items []proto.Item, opts Options, link f
 	return Preview(head, "", blocks, cut)
 }
 
-// Blocks are the transcript blocks of mode, each message whole when full, else cut to textfmt.PreviewMessageRunes;
-// cut is how many messages were.
-func Blocks(items []proto.Item, mode string, full bool, link func(id string) string) (blocks []string, cut int) {
-	return BlocksWithOptions(items, Options{Mode: mode, Full: full}, link)
-}
-
 // BlocksWithOptions renders transcript blocks using opts (mode, full message length, optional bounded tool outputs).
 func BlocksWithOptions(items []proto.Item, opts Options, link func(id string) string) (blocks []string, cut int) {
 	limit := textfmt.PreviewMessageRunes

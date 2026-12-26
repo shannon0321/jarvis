@@ -5,7 +5,7 @@ import { cx } from "./atoms";
 import { CARD_SURFACE } from "./CardFrame";
 import { Icon } from "./icons";
 
-export { CARD_SURFACE, CardFrame, StreamSettledBar, type CardFrameProps, type CardKind, type SettledBadge, type StreamSettledBarProps } from "./CardFrame";
+export { CardFrame, StreamSettledBar, type SettledBadge } from "./CardFrame";
 
 export function StreamCardGroup({ children, data }: { children: ReactNode; data?: Record<string, string | number | undefined> }) {
   return (
@@ -96,9 +96,4 @@ export function AgentLinkCard({
       {headContent}
     </button>
   );
-}
-
-/** Connected stream rows share a single surface and use inset focus rings. */
-export function StreamCardPanel({ children }: { children: ReactNode }) {
-  return <div className="mt-2 min-w-0 divide-y divide-line overflow-clip rounded-card bg-surface shadow-card">{children}</div>;
 }

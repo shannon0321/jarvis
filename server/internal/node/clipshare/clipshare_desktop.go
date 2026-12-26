@@ -25,7 +25,6 @@ var (
 
 // linuxClip is the tools found for the session: paste reads, copy writes; wayland says which kind they are.
 type linuxClip struct {
-	reason      string
 	wayland     bool
 	paste, copy string
 }

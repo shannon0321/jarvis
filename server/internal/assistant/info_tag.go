@@ -29,8 +29,6 @@ const (
 	infoTaggedByAgent = "agent"
 	infoTaggedByRule  = "rule"
 	infoTaggedByUser  = db.InfoCategoryByUser
-	// infoNoneTagged marks a capture that was sorted without sensitive categories.
-	infoNoneTagged = "none"
 )
 
 // normalCategories are cats as the manager keeps them: known ones only, each once, in order. ok is false when one was

@@ -1,10 +1,7 @@
-import { t } from "../i18n";
 import { stateOf } from "./format";
 import { isSupervisorSession, unopened } from "./seen-outbox";
 import type { Session } from "./types";
 import { usageLimitLabel } from "./usage-limit";
-
-export { endedUnexpectedly } from "./session-list-state";
 
 // the host kinds a pane ref may be prefixed with (keep in step with Kinds in server/internal/host/host.go); herdr's ids go bare and may hold a colon
 const HOST_KINDS = ["botmux"];
@@ -19,16 +16,6 @@ export function paneHost(pane: string | undefined): string {
 /** The host tool a session lives in, from its pane ref; "" for none. */
 export function sessionHost(s: Session): string {
   return paneHost(s.pane_id);
-}
-
-/** Where an agent was opened (#2526): "feishu" for a botmux session (a Feishu group's topic), "terminal" for a pane of a
- *  terminal host, "desktop" for a desktop app's own chat (a Codex App thread); undefined for the rest (other runtimes,
- *  history no host lists), which carry no mark. */
-export type SessionSource = "feishu" | "terminal" | "desktop";
-
-/** A source's name: its mark's tooltip and what a screen reader says for it. */
-export function sourceName(source: SessionSource): string {
-  return t(`lib-agent-groups.source_${source}`);
 }
 
 export interface AgentMutes {

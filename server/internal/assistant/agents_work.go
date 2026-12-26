@@ -218,16 +218,8 @@ func (a approval) covers(w *proto.WorkState) bool {
 }
 
 // triedTurn is a turn a triage was attempted on: a failed one is tried again after workRetryTriage, not every tick.
-// read is what an attempt read of the turn (triageRead), which the attempts after it on the same turn use again.
 type triedTurn struct {
 	turn, at time.Time
-	read     *turnRead
-}
-
-// turnRead is a session's latest turn as triage read it: what the user asked, its last reply and the exact items.
-type turnRead struct {
-	ask, reply string
-	items      []proto.Item
 }
 
 // triageCfg is manager.json's agents.triage, as the hello has it.

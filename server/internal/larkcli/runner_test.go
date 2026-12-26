@@ -147,31 +147,6 @@ func TestRunnerWritesUseBotIdentity(t *testing.T) {
 	}
 }
 
-func TestManagedProfileConfigAndSecretStdin(t *testing.T) {
-	logPath := filepath.Join(t.TempDir(), "init.log")
-	t.Setenv("LARKCLI_FAKE_INIT_LOG", logPath)
-	r := New(fakeConfig(t, "config_missing"))
-	got, err := r.ConfigShow(context.Background())
-	if err != nil || got.AppID != "" {
-		t.Fatalf("missing config = %+v, err = %v", got, err)
-	}
-	if err := r.InitProfile(context.Background(), "persona", "cli_bot", "secret-value", "feishu"); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(b)
-	if !strings.Contains(text, "--app-id cli_bot") || !strings.Contains(text, "stdin=secret-value") {
-		t.Fatalf("init record = %q", text)
-	}
-	argv := strings.SplitN(text, "|", 2)[0]
-	if strings.Contains(argv, "secret-value") {
-		t.Fatalf("secret entered argv: %q", text)
-	}
-}
-
 func TestBlockingLoginPrintsLinkAndPollsProcess(t *testing.T) {
 	release := filepath.Join(t.TempDir(), "release")
 	t.Setenv("LARKCLI_FAKE_LOGIN_RELEASE", release)
@@ -361,24 +336,3 @@ func TestRecordedFixtures(t *testing.T) {
 // Kept as a tiny indirection so the fixture contract test cannot accidentally
 // accept a non-JSON sample through a helper with a different decoder.
 func jsonUnmarshal(raw []byte, out any) error { return json.Unmarshal(raw, out) }
-
-// ConfigShow reads the selected profile's app binding. It never returns the
-// app secret or any other credential material.
-func (r *Runner) ConfigShow(ctx context.Context) (ConfigInfo, error) {
-	out, err := r.execute(ctx, []string{"config", "show"}, outputRaw)
-	if err != nil {
-		return ConfigInfo{}, err
-	}
-	return parseConfigInfo(out), nil
-}
-
-// InitProfile creates or updates a named profile. The secret is written only
-// to stdin; it is never put in argv, an error, or a log.
-func (r *Runner) InitProfile(ctx context.Context, name, appID, secret, brand string) error {
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(appID) == "" || secret == "" {
-		return errors.New("lark-cli profile initialization needs a name, app id and secret")
-	}
-	args := []string{"config", "init", "--name", name, "--app-id", appID, "--app-secret-stdin", "--brand", brand}
-	_, err := r.executeInput(ctx, args, outputRaw, "", []byte(secret))
-	return err
-}

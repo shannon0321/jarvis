@@ -74,27 +74,6 @@ JSON
       exit 0
     fi
     ;;
-  config)
-    case "${2:-}" in
-      show)
-        case "$scenario" in
-          config_missing) printf '%s\n' '{}';;
-          config_different) printf '%s\n' '{"appId":"cli_old","brand":"feishu"}';;
-          config_same) printf '%s\n' '{"appId":"cli_bot","brand":"feishu"}';;
-          *) printf '%s\n' '{"appId":"cli_example","brand":"feishu"}';;
-        esac
-        exit 0
-        ;;
-      init)
-        secret=''
-        IFS= read -r secret || true
-        if [ -n "${LARKCLI_FAKE_INIT_LOG:-}" ]; then
-          printf '%s|stdin=%s\n' "$*" "$secret" >> "$LARKCLI_FAKE_INIT_LOG"
-        fi
-        exit 0
-        ;;
-    esac
-    ;;
   im)
     case "$scenario" in
       timeout) sleep 5; exit 0 ;;

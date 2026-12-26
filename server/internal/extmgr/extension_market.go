@@ -37,17 +37,14 @@ type markets struct {
 	byID   map[string]*marketState
 	// reading: the markets being read in the background, each with a channel closed when its read ends.
 	reading map[string]chan struct{}
-	// Client and GitHubAPI: tests point them at a fake. now is nil in production, and a clock in deterministic tests.
+	// Client and GitHubAPI: tests point them at a fake.
 	client    *http.Client
 	githubAPI string
-	now       func() time.Time
 }
 
 type marketState struct {
 	rec   extension.MarketRecord
 	index *extension.MarketIndex
-	// selfRefreshAt is when the last extension-initiated refresh was accepted, not when its network read finished.
-	selfRefreshAt time.Time
 }
 
 // errMarketSignature: a market's index was read but its signature refuses it (the last good one is kept but not

@@ -249,12 +249,8 @@ func RenderWorkerSuperviseIn(entries []SuperviseEntry, language string) string {
 	return RenderWorkerSuperviseBlocksIn(SuperviseBlocks(entries, SuperviseForLeader), language)
 }
 
-// RenderWorkerSuperviseBlocks is that message from blocks (assistant/digestfmt).
-func RenderWorkerSuperviseBlocks(blocks []SuperviseBlock) string {
-	return RenderWorkerSuperviseBlocksIn(blocks, "")
-}
-
-// RenderWorkerSuperviseBlocksIn renders RenderWorkerSuperviseBlocks with the owner's reply language anchor.
+// RenderWorkerSuperviseBlocksIn is that message from blocks (assistant/digestfmt), with the owner's reply language
+// anchor.
 func RenderWorkerSuperviseBlocksIn(blocks []SuperviseBlock, language string) string {
 	var rules []string
 	for _, b := range blocks {

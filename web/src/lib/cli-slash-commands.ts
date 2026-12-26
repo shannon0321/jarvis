@@ -3,7 +3,6 @@ import { api, credentialOwner, enc, sessionPath } from "./api";
 import type { ComposerCommand } from "./extension-prompts";
 import type { SlashCommand, SlashCommandCatalog } from "./types";
 
-export const CLI_SLASH_COMMANDS = "cli_slash_commands_v1";
 
 export type SlashTarget = { machine: string; session: string; cwd?: string; launcher?: string } | { machine: string; launcher: string; cwd: string };
 

@@ -13,13 +13,13 @@ export type {
   ChartPoint, ChartSeries, UIAction, UIActionResult, UIFilter, UIItem, UIMore, UIPush,
   UISearch, UISection, UISectionLink, UITabs, UITone, UIView,
 } from "./extension-ui-model";
-export { imageURL, initials, NEW_ICONS_6, percent, rowIcon, toneOf, uiIcon, type RowIcon, type UIIcon } from "./extension-ui-appearance";
+export { imageURL, initials, NEW_ICONS_6, percent, rowIcon, toneOf, uiIcon } from "./extension-ui-appearance";
 export { fieldValues, numberProblem, submitValues } from "./extension-ui-forms";
-export { blocks, inboxSourceItem, MAX_STACK, outcome, pushPage, refreshDelay, tableRows, type UIBlock, type UIPage } from "./extension-ui-presentation";
-export { applyBadge, placeOf, placesOf, uiPlaces, type BadgeEvent, type SlotName, type UIPlace } from "./extension-ui-places";
+export { blocks, inboxSourceItem, MAX_STACK, outcome, pushPage, refreshDelay, tableRows, type UIPage } from "./extension-ui-presentation";
+export { applyBadge, placesOf, uiPlaces, type UIPlace } from "./extension-ui-places";
 export {
   barSpans, chartExtent, compactNumber, edgeLabels, labelWidth, linear, niceTicks, pointText,
-  seriesColors, sliceColors, stackedShare, thinLabels, type BarSpan, type SharePart,
+  seriesColors, sliceColors, stackedShare, thinLabels, type SharePart,
 } from "./extension-ui-charts";
 
 /**

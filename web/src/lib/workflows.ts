@@ -33,13 +33,6 @@ export function workflowName(w: Workflow): string {
   return w.name?.trim() || w.summary?.trim() || t("lib-workflows.untitled");
 }
 
-/** "Verify 2/2", "Verify", "" */
-export function workflowPhase(w: Workflow): string {
-  if (!w.phase) return "";
-  const n = w.phases?.length || w.phase_count || 0; // a summary row's run has no phases, only how many (#5888)
-  return w.phase_index && n ? `${w.phase} ${w.phase_index}/${n}` : w.phase;
-}
-
 /** How long it has run (or ran): "14 min". */
 export function workflowElapsed(w: Workflow, now: number): string {
   const start = Date.parse(w.started_at ?? "");

@@ -30,4 +30,3 @@ export function promptCommands(prompts: QuickPrompt[]): ComposerCommand[] {
     source: p.extension_name,
   }));
 }
-export const EXTENSIONS_CHANGED = "persona:extensions-changed";

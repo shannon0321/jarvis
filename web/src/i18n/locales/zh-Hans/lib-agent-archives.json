@@ -11,7 +11,5 @@
   "archived_still_open": "已归档「{title}」，但它在电脑上还开着：{reason}",
   "archived_close_unknown": "已归档「{title}」。hub 没说是否已关闭",
   "restored": "已恢复「{title}」",
-  "restore_failed": "恢复失败：{error}",
-  "restored_batch_other": "已恢复 {count} 个会话",
-  "restored_batch_partial": "已恢复 {restored} 个，{failed} 个失败"
+  "restore_failed": "恢复失败：{error}"
 }

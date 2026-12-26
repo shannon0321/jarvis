@@ -2,7 +2,7 @@ export { exitsPlay } from "../lib/busy-motion";
 export { copyText } from "../lib/clipboard";
 export { toast, type ToastAction } from "../lib/toast";
 export { Button } from "./atoms/Button";
-export { Collapse, sidebarFoldMotion } from "./atoms/Collapse";
+export { Collapse } from "./atoms/Collapse";
 export { cx } from "./atoms/cx";
 export { Dialog } from "./atoms/Dialog";
 export { EASE } from "./atoms/easing";

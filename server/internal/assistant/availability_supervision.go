@@ -127,38 +127,3 @@ func (s *Service) roundRan(machine, session string, detail map[string]any) map[s
 	}
 	return detail
 }
-
-type supervisorModel struct {
-	// Model and Effort: what the reviewer ran on when it accepted; "" when not known (the launcher's own default).
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
-	// Accepted: the acceptances in the window: a task_review that accepted a task and closed it. A task accepted,
-	// reopened and accepted again is two.
-	Accepted int `json:"accepted"`
-	// Settled: those of them made at least supervisionReopenWithin before the read, whose day to be reopened in is
-	// over. Reopened: the settled ones whose task was reopened within supervisionReopenWithin of the acceptance,
-	// whichever way. Reopened over Settled is the same rule for every row, however long ago its model was in use.
-	Settled  int `json:"settled"`
-	Reopened int `json:"reopened"`
-	// ReworkRounds: the times the accepted tasks were sent back between their previous acceptance (or their start)
-	// and this one, whoever sent them back; ReworkRoundsPerTask is that over Accepted.
-	ReworkRounds        int     `json:"rework_rounds"`
-	ReworkRoundsPerTask float64 `json:"rework_rounds_per_task"`
-}
-
-type supervisorDay struct {
-	Day          string `json:"day"`
-	Conversation string `json:"conversation"`
-	// Role: main, background, leader or conversation (a side conversation reviewing what it handed out). A task
-	// leader's agent has no day: its rounds are not an assistant conversation's, so there is no output to put here.
-	Role string `json:"role"`
-	// Model and Effort: what the conversation ran on at the day's last round, else at its last review; "" when not
-	// known.
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
-	// Accepted: the tasks the conversation accepted that day.
-	Accepted int `json:"accepted"`
-	// OutputTokens: the output tokens the conversation generated in the rounds that ended that day, all of them: its
-	// talk with the owner too, and no input or cached tokens. Not a cost of the day's accepted tasks alone.
-	OutputTokens int `json:"output_tokens"`
-}

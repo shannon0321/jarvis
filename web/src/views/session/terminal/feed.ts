@@ -9,7 +9,7 @@ import { FeedPointer } from "./feed-pointer";
 import { FeedScreen } from "./feed-screen";
 import { FeedState } from "./feed-view";
 
-export { FONT_SIZES, type FeedView, type ScreenRows } from "./feed-view";
+export { FONT_SIZES, type FeedView } from "./feed-view";
 
 export class TerminalFeed {
   private readonly state: FeedState;

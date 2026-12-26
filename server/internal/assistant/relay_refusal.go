@@ -50,9 +50,8 @@ const (
 )
 
 var (
-	relayBusyCodes         = agentguard.RelayBusyCodes
-	relaySetupCodes        = agentguard.RelaySetupCodes
-	relayAdapterSetupCodes = agentguard.RelayAdapterSetupCodes
+	relayBusyCodes  = agentguard.RelayBusyCodes
+	relaySetupCodes = agentguard.RelaySetupCodes
 )
 
 // relayFailureOf classifies err, the failure of a relay send (not nil).

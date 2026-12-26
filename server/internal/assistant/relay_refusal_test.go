@@ -109,7 +109,7 @@ func TestEveryExternalAdapterRefusalWaits(t *testing.T) {
 			continue
 		}
 		if f := relayFailureOf(&rpc.Error{Code: m[1]}); f != relayFailedBusy && f != relayFailedSetup {
-			t.Errorf("%s ends a message (%d): list it in relayBusyCodes or relayAdapterSetupCodes", m[1], f)
+			t.Errorf("%s ends a message (%d): list it in agentguard.RelayBusyCodes or RelayAdapterSetupCodes", m[1], f)
 		}
 	}
 }

@@ -33,13 +33,6 @@ interface UIBadge {
   tone?: string;
 }
 
-/** Extension details can still use the legacy place names. */
-export function placeOf(u: UIPlace & { plugin?: string; plugin_name?: string }): UIPlace {
-  const { plugin, plugin_name, ...rest } = u;
-  const name = u.extension_name ?? plugin_name;
-  return { ...rest, extension: u.extension ?? plugin ?? "", ...(name ? { extension_name: name } : {}) };
-}
-
 export function readPlaces(raw: unknown, cached = false): UIPlace[] {
   if (!array(raw)) return [];
   const places: UIPlace[] = [];

@@ -130,13 +130,6 @@ onCredentialChange(() => {
   knownChanged();
 });
 
-/** Clear locally cached archived session state (for tests). */
-export function resetKnownArchived() {
-  if (!known.size) return;
-  known.clear();
-  knownChanged();
-}
-
 /** Reactive set of runtimeIdentity keys (and revision) for sessions archived in this browser. */
 export function useKnownArchivedIdentities(): ReadonlySet<string> {
   const rev = useSyncExternalStore(subscribeKnownArchived, knownArchivedRev, knownArchivedRev);
@@ -252,46 +245,6 @@ export async function restoreAgent(s: Session, deps: Pick<ArchiveDeps, "unarchiv
   } finally {
     await deps.refresh().catch(() => {});
   }
-}
-
-const BATCH_ARCHIVE_CONCURRENCY = 6;
-
-/** Undo a batch archive: unarchive every session and put each restored row back immediately. */
-export async function restoreAgentsBatch(
-  sessions: readonly Session[],
-  deps: Pick<ArchiveDeps, "unarchive" | "restore" | "refresh" | "notify"> = appArchiveDeps,
-): Promise<{ restored: Session[]; failed: Session[] }> {
-  if (!sessions.length) return { restored: [], failed: [] };
-  const restored: Session[] = [];
-  const failed: Session[] = [];
-  let firstError: unknown;
-
-  for (let i = 0; i < sessions.length; i += BATCH_ARCHIVE_CONCURRENCY) {
-    const chunk = sessions.slice(i, i + BATCH_ARCHIVE_CONCURRENCY);
-    const settled = await Promise.allSettled(chunk.map((s) => deps.unarchive(s)));
-    settled.forEach((res, idx) => {
-      const s = chunk[idx]!;
-      if (res.status === "fulfilled") {
-        noteArchived(s, false);
-        deps.restore(s);
-        restored.push(s);
-      } else {
-        if (firstError === undefined) firstError = res.reason;
-        failed.push(s);
-      }
-    });
-  }
-
-  if (restored.length > 0 && failed.length === 0) {
-    deps.notify(t("lib-agent-archives.restored_batch", { count: restored.length }), "ok");
-  } else if (restored.length > 0) {
-    deps.notify(t("lib-agent-archives.restored_batch_partial", { restored: restored.length, failed: failed.length }), "info");
-  } else if (failed.length > 0) {
-    deps.notify(t("lib-agent-archives.restore_failed", { error: errorText(firstError) }), "error");
-  }
-
-  await deps.refresh().catch(() => {});
-  return { restored, failed };
 }
 
 /** The hub, the store and the toasts, for the app. An archived agent whose chat is open stays open: the chat says it is

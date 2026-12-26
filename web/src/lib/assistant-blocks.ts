@@ -171,4 +171,4 @@ export function openTarget(target: string): OpenTarget | undefined {
   return undefined;
 }
 
-export { cardReply, type CardReply } from "./card-reply";
+export { cardReply } from "./card-reply";

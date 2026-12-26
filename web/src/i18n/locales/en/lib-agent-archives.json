@@ -11,8 +11,5 @@
   "archived_still_open": "Archived “{title}”, but it's still open on its computer: {reason}",
   "archived_close_unknown": "Archived “{title}”. The hub didn't say whether it closed",
   "restored": "Restored “{title}”",
-  "restore_failed": "Couldn't restore: {error}",
-  "restored_batch_one": "Restored {count} session",
-  "restored_batch_other": "Restored {count} sessions",
-  "restored_batch_partial": "Restored {restored}, {failed} failed"
+  "restore_failed": "Couldn't restore: {error}"
 }

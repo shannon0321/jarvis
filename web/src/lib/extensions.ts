@@ -1,7 +1,5 @@
 // An extension as the hub lists it, and the line for one whose work happens on computers. Lifecycle management is
 // host-owned; market installation and consent flows live in extension-market.ts.
-import { refreshExtensionPlaces } from "./extension-slots";
-import { EXTENSIONS_CHANGED } from "./extension-prompts";
 import type { AuthState } from "./extension-wire";
 import { t } from "../i18n";
 
@@ -184,10 +182,3 @@ export interface ExtensionPermission {
   title: string;
   detail?: string;
 }
-
-/** After a change that can start, stop or reconfigure an extension: its entries, cards and sections are asked for again. */
-export const changed = <T>(r: T): T => {
-  refreshExtensionPlaces();
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(EXTENSIONS_CHANGED));
-  return r;
-};

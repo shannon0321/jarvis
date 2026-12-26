@@ -87,11 +87,6 @@ export function terminalPermissionRestart(session: Session): boolean {
     (session.capabilities?.harness?.live_permission_switch ?? legacyHarness(session.agent).standardModes));
 }
 
-/** An unresolved start can use the built-in launcher's own mark. */
-export function defaultLaunchMark(name: string): string | undefined {
-  return ["claude", "codex", "agy"].find((id) => id === name);
-}
-
 type SessionIdentity = Partial<Pick<Session, "agent" | "agent_label" | "agent_surface" | "source_kind" | "space_kind" | "launcher">>;
 export function defaultSessionLauncher(s: SessionIdentity): string {
   if (s.launcher) return s.launcher;

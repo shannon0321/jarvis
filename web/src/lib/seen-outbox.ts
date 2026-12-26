@@ -7,14 +7,12 @@
 //
 // Once one of the hub's lists shows it recorded, the mark still holds the rows of the lists that have not read since
 // (SEEN_SETTLE_MS): each list reads on its own hints, at most once in two seconds, so the sidebar's list could still
-// have the row Unread when the chat's own read already had it seen, and the row went green again until it read. The
-// hub's counts read with such rows still count the agent Unread too (heldCounts).
+// have the row Unread when the chat's own read already had it seen, and the row went green again until it read.
 //
 // Only the hub's own times are compared with each other (its `seen_at`, the machine's `updated_at`): the page's clock
 // only says when to try again and when to give up.
 import { stateOf } from "./format";
 import { runtimeIdentity } from "./runtime-list";
-import type { ListCounts } from "./session-list";
 import { timeMs } from "./times";
 import type { Session } from "./types";
 
@@ -157,27 +155,6 @@ export function settleMarks(rows: Iterable<Session>, marks: SeenMarks, now: numb
     else delete out[id];
   }
   return out ?? marks;
-}
-
-/** `counts` as the page shows them, read with `rows` (as the list read them): an agent those rows still have Unread
- *  (or Just finished) that a mark holds seen is no longer counted so; the same object when none is. */
-export function heldCounts(counts: ListCounts, rows: readonly Session[], marks: SeenMarks, now: number): ListCounts {
-  let unread = 0, finished = 0;
-  for (const s of rows) {
-    const m = marks[runtimeIdentity(s)];
-    if (!m || heldSeen(s, m, now) === s) continue;
-    if (s.state === "unread") unread++;
-    else if (s.work?.just_finished) finished++;
-  }
-  if (!unread && !finished) return counts;
-  const state = { ...counts.state };
-  if (unread) {
-    const was = state.unread ?? 0;
-    const held = Math.min(unread, was);
-    state.unread = was - held;
-    state.idle = (state.idle ?? 0) + held;
-  }
-  return { ...counts, state, ...(finished && counts.just_finished !== undefined ? { just_finished: Math.max(0, counts.just_finished - finished) } : {}) };
 }
 
 /** `rows` as the page shows them; the same array when no mark holds any of them. */

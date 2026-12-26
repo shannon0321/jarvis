@@ -39,7 +39,6 @@ type turn struct {
 	input   int64       // native step index of its user input; -1 until exported
 	inputAt time.Time
 	started bool
-	saved   bool
 	rev     uint32
 
 	segment  strings.Builder // reply text since the last tool call or thought

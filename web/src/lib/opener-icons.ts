@@ -1,14 +1,12 @@
 // The installed extensions' icons, for the mark of a conversation an extension opened (#10358, ui/OpenerTile.tsx): the
 // hub's GET /api/v1/extensions (every manager's, each item with its `manager`), read when the first such mark is drawn,
-// again on every hello (a reconnect, another hub version), after this page installs, upgrades or removes one
-// (EXTENSIONS_CHANGED) and when the page comes back into view a minute after the last read. The last list stays while
-// the next one is read. Off the first screen: only OpenerTile's lazy chunk imports it.
+// again on every hello (a reconnect, another hub version) and when the page comes back into view a minute after the
+// last read. The last list stays while the next one is read. Off the first screen: only OpenerTile's lazy chunk imports it.
 import { useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
 import { connectorBrand, type BrandId } from "./brands";
 import { extRoot, listOf } from "./extension-api";
 import { extensionLogoSource } from "./extension-logo";
-import { EXTENSIONS_CHANGED } from "./extension-prompts";
 import type { HubExtension } from "./extensions";
 import { defaultManager, onDefaultManager, shownManager, useChosenManager } from "./manager-choice";
 import { getState, onHubEvent } from "./store";
@@ -86,7 +84,6 @@ function start() {
   if (started) return;
   started = true;
   onHubEvent("hello", changed);
-  window.addEventListener(EXTENSIONS_CHANGED, changed);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && listeners.size && Date.now() - askedAt > 60_000) void read(false);
   });

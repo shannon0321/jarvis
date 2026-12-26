@@ -13,7 +13,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
-	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
@@ -238,5 +237,3 @@ func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) 
 	}
 	return "claude" // a probe that failed: as claude, like every other start
 }
-
-type tailBuffer = osproc.TailBuffer

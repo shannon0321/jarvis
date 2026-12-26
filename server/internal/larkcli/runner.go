@@ -133,14 +133,6 @@ func (r *Runner) AuthStatus(ctx context.Context) (AuthStatus, error) {
 	return raw.result(r.now()), nil
 }
 
-// ConfigInfo is the public, non-secret part of one lark-cli profile. The CLI
-// has emitted both JSON and key/value output across its releases, so callers
-// should use AppID and ignore the original presentation.
-type ConfigInfo struct {
-	AppID string
-	Brand string
-}
-
 // AuthLogout signs the selected profile out. lark-cli owns the credential
 // store; this method only asks it to remove the login.
 func (r *Runner) AuthLogout(ctx context.Context) error {
@@ -944,18 +936,14 @@ func (r *Runner) execute(ctx context.Context, args []string, mode outputMode) ([
 }
 
 func (r *Runner) executeAs(ctx context.Context, args []string, mode outputMode, identity string) ([]byte, error) {
-	return r.executeInputProfile(ctx, args, mode, identity, nil, true)
+	return r.executeProfile(ctx, args, mode, identity, true)
 }
 
 func (r *Runner) executeNoProfile(ctx context.Context, args []string, mode outputMode) ([]byte, error) {
-	return r.executeInputProfile(ctx, args, mode, "", nil, false)
+	return r.executeProfile(ctx, args, mode, "", false)
 }
 
-func (r *Runner) executeInput(ctx context.Context, args []string, mode outputMode, identity string, input []byte) ([]byte, error) {
-	return r.executeInputProfile(ctx, args, mode, identity, input, true)
-}
-
-func (r *Runner) executeInputProfile(ctx context.Context, args []string, mode outputMode, identity string, input []byte, includeProfile bool) ([]byte, error) {
+func (r *Runner) executeProfile(ctx context.Context, args []string, mode outputMode, identity string, includeProfile bool) ([]byte, error) {
 	profile, err := r.resolveProfile(ctx)
 	if err != nil {
 		return nil, err
@@ -989,9 +977,6 @@ func (r *Runner) executeInputProfile(ctx context.Context, args []string, mode ou
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
-	}
 	err = cmd.Run()
 	result := commandResult{stdout: stdout.Bytes(), stderr: stderr.Bytes()}
 	if cctx.Err() != nil {
@@ -1006,54 +991,9 @@ func (r *Runner) executeInputProfile(ctx context.Context, args []string, mode ou
 	return result.stdout, nil
 }
 
-func parseConfigInfo(raw []byte) ConfigInfo {
-	var value any
-	if json.Unmarshal(raw, &value) == nil {
-		var out ConfigInfo
-		findConfigFields(value, &out)
-		if out.AppID != "" {
-			return out
-		}
-	}
-	return ConfigInfo{AppID: firstRegex(raw, configAppIDPattern), Brand: firstRegex(raw, configBrandPattern)}
-}
-
-func findConfigFields(value any, out *ConfigInfo) {
-	switch v := value.(type) {
-	case map[string]any:
-		for key, value := range v {
-			switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
-			case "appid":
-				if s, ok := value.(string); ok && out.AppID == "" {
-					out.AppID = strings.TrimSpace(s)
-				}
-			case "brand":
-				if s, ok := value.(string); ok && out.Brand == "" {
-					out.Brand = strings.TrimSpace(s)
-				}
-			}
-			findConfigFields(value, out)
-		}
-	case []any:
-		for _, item := range v {
-			findConfigFields(item, out)
-		}
-	}
-}
-
 var (
-	configAppIDPattern = lazyre.New(`(?i)["']?app[_-]?id["']?\s*[:=]\s*["']?([A-Za-z0-9_.-]+)`)
-	configBrandPattern = lazyre.New(`(?i)["']?brand["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)`)
-	loginURLPattern    = lazyre.New(`https://[^\s"'<>]+`)
+	loginURLPattern = lazyre.New(`https://[^\s"'<>]+`)
 )
-
-func firstRegex(raw []byte, re *lazyre.Regexp) string {
-	match := re.FindSubmatch(raw)
-	if len(match) == 2 {
-		return strings.TrimRight(string(match[1]), ".,;)")
-	}
-	return ""
-}
 
 func parseLoginInfo(line string) (LoginInfo, bool) {
 	for _, candidate := range loginURLPattern.FindAllString(line, -1) {
