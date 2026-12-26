@@ -1,6 +1,6 @@
 // Settings › Devices' two lists, as on iOS (DeviceCredentials.swift): GET /auth/tokens returns the revoked credentials too,
-// with revoked_at. The ones in use come first (this browser, then by last use); the revoked ones go under "Revoked", the
-// latest first, and are not counted as devices or offered "Revoke" again (#1764).
+// with revoked_at. The ones in use come first (this browser, then by last use); the revoked ones are folded under "Signed
+// out", the latest first, and are not counted as devices or offered a sign-out again (#1764).
 import { byTime } from "./times";
 import { api, enc } from "./api";
 import { t } from "../i18n";

@@ -42,7 +42,7 @@ export function A2APairingRequests({ onAdded }: { onAdded: () => void }) {
 
   if (requests.length === 0) return null;
   return (
-    <section className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card" data-a2a-pairing-requests="" aria-labelledby="a2a-pairing-title">
+    <section className="mb-5 flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card" data-a2a-pairing-requests="" aria-labelledby="a2a-pairing-title">
       <div className="flex flex-col gap-1">
         <h3 id="a2a-pairing-title" className="text-meta font-semibold text-ink">{t("outbox.a2a_pairing_title", { count: requests.length })}</h3>
         <p className="text-label text-ink-2">{t("outbox.a2a_pairing_hint")}</p>

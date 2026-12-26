@@ -78,7 +78,8 @@ async function run(browser, size, theme) {
   const review = page.locator('[data-a2a-peer="translator"] [data-a2a-review="pending_review"]');
   await review.waitFor({ timeout: 15000 }).catch(() => fail(`${tag}: no changed-card warning on the paused peer`));
   for (const id of ["research-desk", "translator", "lab-runner", "team-helper"]) {
-    if (!(await page.locator(`[data-a2a-peer="${id}"] [data-a2a-binding]`).count())) fail(`${tag}: peer ${id} has no binding badge`);
+    await page.locator(`[data-a2a-peer="${id}"] > button[aria-expanded]`).click();
+    await page.locator(`[data-a2a-peer="${id}"] [data-a2a-binding]`).waitFor({ timeout: 5000 }).catch(() => fail(`${tag}: peer ${id} has no binding badge`));
   }
   if ((await review.locator("button").count()) !== 2) fail(`${tag}: the warning card should offer Approve and Disable`);
   ok(`${tag}: four peers with their bindings, the paused one warned with two actions`);
@@ -86,9 +87,14 @@ async function run(browser, size, theme) {
   await shot(page, "connections", tag);
 
   if (calls.some((path) => !path.endsWith("/peers"))) fail("unexpected request in connections");
-  await page.locator('[data-testid="connection-manual"]').click();
+  // manual setup is behind the header's menu
+  const zh = locale.startsWith("zh");
+  const add = async (name) => {
+    await page.locator("[data-connections]").getByRole("button", { name: zh ? "更多" : "More", exact: true }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
   // Add A2A Agent: a card that changes right after its review is read again before it is saved
-  await page.locator('[data-testid="a2a-add-standard"]').click();
+  await add(zh ? "我有服务地址" : "I have a service address");
   const dialog = page.getByRole("dialog");
   await dialog.locator('input[type="url"]').fill(`https://changing-${runID}.example.com`);
   await dialog.locator('[data-testid="a2a-read-card"]').click();
@@ -118,7 +124,7 @@ async function run(browser, size, theme) {
   await dialog.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
   // Add pull-lease Agent: the token is shown once in a password field, then hidden for good
-  await page.locator('[data-testid="a2a-add-lease"]').click();
+  await add(zh ? "由对方主动连接" : "Let the assistant connect");
   const lease = page.getByRole("dialog");
   const inputs = lease.locator("form input");
   await inputs.nth(0).fill(`night-${runID}`);

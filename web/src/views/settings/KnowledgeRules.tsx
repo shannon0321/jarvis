@@ -9,13 +9,8 @@ import { Chevron } from "../../ui/icons/IconTurn";
 import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { edgeMask, useEdgeFade } from "../chat/edge-fade";
-import { Group, Row, SettingsHint } from "./SettingsParts";
+import { FoldGroup, Group, MANY, NoMatch, PagedList, Row, SettingsHint } from "./SettingsParts";
 
-/** A list of up to this many rules stands on one page; a longer one goes in pages of PAGE. */
-const ONE_PAGE = 12;
-const PAGE = 10;
-/** From this many rules in force they can be searched and, with several scopes, filtered. */
-const MANY = 8;
 /** The scopes that have a pill of their own after "All"; a menu holds the rest. */
 const PILLS = 4;
 
@@ -81,26 +76,6 @@ function RuleRow({ rule, ended, marked, scope, open, busy, onToggle, onAct }: {
         </div>
       </Collapse>
     </li>
-  );
-}
-
-/** Rules on one card: past ONE_PAGE of them, in pages of PAGE with a bar that turns them. */
-function RuleList({ rules, children }: { rules: KnowledgeRule[]; children: (rule: KnowledgeRule) => React.ReactNode }) {
-  const [page, setPage] = useState(1);
-  const paged = rules.length > ONE_PAGE;
-  const pages = paged ? Math.ceil(rules.length / PAGE) : 1;
-  const at = Math.min(page, pages); // the last rule of the last page may be gone
-  return (
-    <div>
-      <ul className="divide-y divide-line">{(paged ? rules.slice((at - 1) * PAGE, at * PAGE) : rules).map(children)}</ul>
-      {paged && (
-        <div data-rule-pages className="flex items-center gap-2 border-t border-line px-4 py-2">
-          <span className="min-w-0 flex-1 text-label text-ink-3 tabular-nums">{t("knowledge-settings.page_status", { page: at, pages, count: rules.length })}</span>
-          <Button size="sm" disabled={at === 1} onClick={() => setPage(at - 1)}>{t("knowledge-settings.previous")}</Button>
-          <Button size="sm" disabled={at === pages} onClick={() => setPage(at + 1)}>{t("knowledge-settings.next")}</Button>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -209,6 +184,7 @@ export function KnowledgeRules() {
   const tagged = !scope && scopes.length >= 2;
   const endedTagged = new Set([...rules, ...ended].map((rule) => rule.applies_to)).size >= 2;
   const view = `${scope}\n${needle}`; // another pick or search starts the lists at their first page
+  const paging = (count: number) => (page: number, pages: number) => t("knowledge-settings.page_status", { page, pages, count });
 
   const row = (rule: KnowledgeRule, { tag, ...kind }: { tag: boolean; ended?: boolean; marked?: boolean }) => (
     <RuleRow key={rule.page} {...kind} rule={rule} scope={tag ? scopeName(rule.applies_to) : undefined}
@@ -246,31 +222,16 @@ export function KnowledgeRules() {
         </Row>
       </Group>}
       {data && rules.length === 0 && <Group anchor="rules-empty"><SettingsHint>{t("knowledge-settings.rules_empty")}</SettingsHint></Group>}
-      {needle && shown.length === 0 && <Group anchor="rules-no-match">
-        <Row label={<span className="font-normal text-ink-3">{t("knowledge-settings.no_match")}</span>}>
-          <Button size="sm" onClick={() => setQuery("")}>{t("knowledge-settings.clear_search")}</Button>
-        </Row>
-      </Group>}
+      {needle && shown.length === 0 && <NoMatch anchor="rules-no-match" text={t("knowledge-settings.no_match")} onClear={() => setQuery("")} />}
       {disputed.length > 0 && <Group anchor="rules-disputed" title={<span className="text-attention">{t("knowledge-settings.review", { count: disputed.length })}</span>}>
-        <RuleList key={view} rules={disputed}>{(rule) => row(rule, { tag: tagged, marked: true })}</RuleList>
+        <PagedList key={view} items={disputed} status={paging(disputed.length)}>{(rule) => row(rule, { tag: tagged, marked: true })}</PagedList>
       </Group>}
       {others.length > 0 && <Group anchor="rules" title={disputed.length > 0 ? t("knowledge-settings.others") : undefined}>
-        <RuleList key={view} rules={others}>{(rule) => row(rule, { tag: tagged })}</RuleList>
+        <PagedList key={view} items={others} status={paging(others.length)}>{(rule) => row(rule, { tag: tagged })}</PagedList>
       </Group>}
-      {ended.length > 0 && <Group anchor="rules-ended">
-        <div>
-          <button type="button" aria-expanded={showEnded} onClick={() => setShowEnded((x) => !x)}
-            className="flex min-h-10 w-full items-center gap-2.5 px-4 py-2 text-left text-meta text-ink-3 transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset pointer-coarse:min-h-11">
-            <span className="flex-1">{t("knowledge-settings.ended", { count: ended.length })}</span>
-            <Chevron open={showEnded} from="down" size={12} className="shrink-0" />
-          </button>
-          <Collapse open={showEnded} lazy>
-            <div className="border-t border-line">
-              <RuleList rules={ended}>{(rule) => row(rule, { tag: endedTagged, ended: true })}</RuleList>
-            </div>
-          </Collapse>
-        </div>
-      </Group>}
+      {ended.length > 0 && <FoldGroup anchor="rules-ended" label={t("knowledge-settings.ended", { count: ended.length })} open={showEnded} onToggle={() => setShowEnded((x) => !x)}>
+        <PagedList items={ended} status={paging(ended.length)}>{(rule) => row(rule, { tag: endedTagged, ended: true })}</PagedList>
+      </FoldGroup>}
     </>
   );
 }

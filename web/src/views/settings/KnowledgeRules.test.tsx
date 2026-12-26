@@ -59,7 +59,7 @@ const type = async (value: string) => {
     search()!.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-const pages = () => [...host.querySelectorAll("[data-rule-pages] > span")].map((s) => s.textContent);
+const pages = () => [...host.querySelectorAll("[data-pages] > span")].map((s) => s.textContent);
 const status = (page: number, of: number, count: number) => t("knowledge-settings.page_status", { page, pages: of, count });
 const summary = () => host.querySelector("[data-rule-summary]")?.textContent;
 
@@ -111,7 +111,7 @@ describe("the owner's rules in Settings", () => {
     await type("odc_1234"); // the card's id is not searched
     expect(lines("rules")).toHaveLength(0);
     expect(host.textContent).toContain(t("knowledge-settings.no_match"));
-    await act(async () => button(t("knowledge-settings.clear_search")).click());
+    await act(async () => button(t("settings.clear_search")).click());
     expect(search()!.value).toBe("");
     expect(lines("rules")).toHaveLength(12);
   });
@@ -120,11 +120,11 @@ describe("the owner's rules in Settings", () => {
     await mount({ rules: many(20, "global", "all"), ended: [] });
     expect(lines("rules")).toHaveLength(10);
     expect(pages()).toEqual([status(1, 2, 20)]);
-    expect(button(t("knowledge-settings.previous")).disabled).toBe(true);
-    await act(async () => button(t("knowledge-settings.next")).click());
+    expect(button(t("settings.previous")).disabled).toBe(true);
+    await act(async () => button(t("settings.next")).click());
     expect(pages()).toEqual([status(2, 2, 20)]);
     expect(line("all rule 11.")).toBeTruthy();
-    expect(button(t("knowledge-settings.next")).disabled).toBe(true);
+    expect(button(t("settings.next")).disabled).toBe(true);
     await type("all rule");
     expect(pages()).toEqual([status(1, 2, 20)]);
   });
@@ -132,8 +132,8 @@ describe("the owner's rules in Settings", () => {
   it("goes back a page when the last rule of the last page ends", async () => {
     const all = many(21, "global", "all");
     await mount({ rules: all, ended: [] });
-    await act(async () => button(t("knowledge-settings.next")).click());
-    await act(async () => button(t("knowledge-settings.next")).click());
+    await act(async () => button(t("settings.next")).click());
+    await act(async () => button(t("settings.next")).click());
     expect(lines("rules")).toHaveLength(1);
     vi.mocked(changeKnowledgeRule).mockResolvedValue({ rules: all.slice(0, 20), ended: [all[20]] });
     await act(async () => line("all rule 21.").click());

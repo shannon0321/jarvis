@@ -10,7 +10,7 @@
   "link_placeholder": "粘贴配对链接",
   "sign_in": "登录",
   "connect": "用总钥匙连接",
-  "credential_note": "这个浏览器会拿到自己的凭据，可以在「设置 › 设备」里随时撤销。",
+  "credential_note": "这个浏览器会拿到自己的凭据，可以在「设置 › 设备」里随时让它退出。",
   "no_hub": "还没有 hub？",
   "no_hub_what": "hub 是常开电脑、NAS 或服务器上的 Persona 服务。此页面由 hub 提供。",
   "no_hub_yours": "如果是你搭建的，在 hub 所在电脑上运行 personad hub pair，生成登录链接。",

@@ -10,7 +10,7 @@
   "link_placeholder": "Paste pairing link",
   "sign_in": "Sign in",
   "connect": "Connect with master key",
-  "credential_note": "This browser gets its own credentials. You can revoke them anytime in Settings › Devices.",
+  "credential_note": "This browser gets its own credentials. You can sign it out anytime in Settings › Devices.",
   "no_hub": "Don't have a hub yet?",
   "no_hub_what": "The hub is the Persona service on an always-on computer, NAS or server. This page is served by a hub.",
   "no_hub_yours": "If you set it up, run personad hub pair on the hub computer to create a sign-in link.",

@@ -1,9 +1,8 @@
 // Add a reverse pull-lease Agent (a lazy dialog): an Agent Persona can't reach (behind a firewall, on a
 // laptop) pulls its tasks from this hub instead. The owner names it and picks its trust zone (POST /a2a/peers), then
-// issues it a lease token with one click: a scoped device token holding only a2a.lease:<id>, minted through the same
-// route as Settings › Devices' scoped tokens. The token is shown once, to copy or hide; it is kept nowhere and never
-// shown again (a lost one is revoked in Settings › Devices and another issued). Beside it, the three routes the Agent
-// calls and how. Opened from a pull-lease peer's card, the dialog only issues a token for it.
+// issues it a lease token with one click: a scoped device token holding only a2a.lease:<id>, minted through the hub's
+// device token route. The token is shown once, to copy or hide; it is kept nowhere and never shown again (a lost one
+// is signed out in Settings › Devices and another issued). Beside it, the three routes the Agent calls and how. Opened from a pull-lease peer's card, the dialog only issues a token for it.
 import { useEffect, useState, type FormEvent } from "react";
 import { t } from "../../i18n";
 import { mintScopedDeviceToken } from "../../lib/devices";

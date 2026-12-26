@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { Button, cx, EASE } from "../../ui/atoms";
+import { Button, Collapse, cx, EASE } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { Chevron } from "../../ui/icons/IconTurn";
 
 export const settingsInputClass =
   "h-8 w-full rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
@@ -21,6 +22,69 @@ export function Group({ title, footer, children, right, anchor, id }: { title?: 
   );
 }
 
+
+/** A list of up to ONE_PAGE entries stands on one page; a longer one goes in pages of PAGE. */
+const ONE_PAGE = 12;
+const PAGE = 10;
+/** From this many entries a list can be searched. */
+export const MANY = 8;
+
+/** Entries on one card, in pages of PAGE past ONE_PAGE of them, with a bar that turns them. `start`: the entry the first
+ *  page must hold (a link names one). A caller that filters gives a key of the filter, so the pages start over. */
+export function PagedList<T>({ items, start = -1, status, children }: {
+  items: T[]; start?: number; status: (page: number, pages: number) => string;
+  /** One entry's row; `onPage`: the entries that stand with it. */
+  children: (item: T, onPage: T[]) => React.ReactNode;
+}) {
+  const [page, setPage] = useState(() => start < 0 ? 1 : Math.floor(start / PAGE) + 1);
+  const paged = items.length > ONE_PAGE;
+  const pages = paged ? Math.ceil(items.length / PAGE) : 1;
+  const at = Math.min(page, pages); // the last entry of the last page may be gone
+  const onPage = paged ? items.slice((at - 1) * PAGE, at * PAGE) : items;
+  return (
+    <div>
+      <ul className="divide-y divide-line">{onPage.map((item) => children(item, onPage))}</ul>
+      {paged && (
+        <div data-pages className="flex items-center gap-2 border-t border-line px-4 py-2">
+          <span className="min-w-0 flex-1 text-label text-ink-3 tabular-nums">{status(at, pages)}</span>
+          <Button size="sm" disabled={at === 1} onClick={() => setPage(at - 1)}>{t("settings.previous")}</Button>
+          <Button size="sm" disabled={at === pages} onClick={() => setPage(at + 1)}>{t("settings.next")}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What a list no longer has in force, folded at its foot: one line that says how many and opens. */
+export function FoldGroup({ anchor, label, open, onToggle, children }: {
+  anchor: string; label: string; open: boolean; onToggle: () => void; children: React.ReactNode;
+}) {
+  return (
+    <Group anchor={anchor}>
+      <div>
+        <button type="button" aria-expanded={open} onClick={onToggle}
+          className="flex min-h-10 w-full items-center gap-2.5 px-4 py-2 text-left text-meta text-ink-3 transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset pointer-coarse:min-h-11">
+          <span className="flex-1">{label}</span>
+          <Chevron open={open} from="down" size={12} className="shrink-0" />
+        </button>
+        <Collapse open={open} lazy>
+          <div className="border-t border-line">{children}</div>
+        </Collapse>
+      </div>
+    </Group>
+  );
+}
+
+/** A search that finds nothing says so, and takes itself back. */
+export function NoMatch({ anchor, text, onClear }: { anchor: string; text: string; onClear: () => void }) {
+  return (
+    <Group anchor={anchor}>
+      <Row label={<span className="font-normal text-ink-3">{text}</span>}>
+        <Button size="sm" onClick={onClear}>{t("settings.clear_search")}</Button>
+      </Row>
+    </Group>
+  );
+}
 
 export function SettingsHint({ children, id, caution, alert }: { children: React.ReactNode; id?: string; caution?: boolean; alert?: boolean }) {
   return <p id={id} role={alert ? "alert" : undefined} className={cx("px-4 py-2.5 text-[11.5px] leading-relaxed", alert ? "text-red" : caution ? "text-orange" : "text-ink-3")}>{children}</p>;

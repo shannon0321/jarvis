@@ -1,93 +1,117 @@
-// One external Agent in Settings: how Persona reaches it (its binding), whose it is (trust
-// zone), and per binding what the owner needs to judge it. A Standard A2A peer shows its interface, skills, card
-// signature, the addresses it may reach and its sign-in methods with what is stored for each (set or not, an 8-character
-// fingerprint, an expiry; never a secret). A peer whose card changed in a security-critical part since the owner
-// approved it is paused, and a warning card names what changed with Approve new card and Disable. A pull-lease peer shows
-// its activity and can have a lease token issued; a push peer shows what it said it can do.
+// One external Agent in Settings, a row: its name, how it stands and what is under way. A press opens how Persona
+// reaches it (its binding), whose it is (trust zone), and per binding what the owner needs to judge it: a Standard A2A
+// peer's interface, skills, card signature, the addresses it may reach and its sign-in methods with what is stored for
+// each (set or not, an 8-character fingerprint, an expiry; never a secret); a pull-lease peer's activity, where a lease
+// token can be issued; what a push peer said it can do. A peer whose card changed in a security-critical part since the
+// owner approved it is paused: under its row stand what changed, Approve new card and Disable.
 import { formatDate, formatList, t } from "../../i18n";
 import { ago } from "../../lib/format";
 import {
   a2aChangedKey, a2aSchemeKey, a2aStrongWarning, a2aWarningText, credentialFor, pendingReview, peerBinding, safeHref,
 } from "../../lib/peer-a2a";
 import type { A2APeer, A2ASecurityScheme } from "../../lib/types";
-import { Button, cx } from "../../ui/atoms";
+import { Button, Collapse, cx } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { A2ABindingBadge, A2AChip } from "../../ui/A2ABadges";
+import { Chevron } from "../../ui/icons/IconTurn";
 
-export function A2APeerCard({ peer: p, focused, busy, onApprove, onDisable, onIssueLease }: {
+export function A2APeerCard({ peer: p, open, focused, busy, onToggle, onApprove, onDisable, onIssueLease }: {
   peer: A2APeer;
+  open: boolean;
   focused: boolean;
   /** "<action>:<peer id>" of the request under way, "" for none */
   busy: string;
+  onToggle: () => void;
   onApprove: (peer: A2APeer) => void;
   onDisable: (peer: A2APeer) => void;
   onIssueLease: (peer: A2APeer) => void;
 }) {
   const binding = peerBinding(p);
   const review = pendingReview(p);
+  // what is under way says more than the description, which the opened row gives in full
+  const under = binding === "reverse-pull-lease" ? p.lease?.active_leases ?? 0 : 0;
+  const hint = under > 0 ? t("outbox.a2a_lease_active", { count: under }) : open ? "" : p.description;
+  // under the row it is the facts and the answers: the pinned group says once why they are paused
+  const warning = review && <ReviewWarning peer={p} brief={p.enabled} busy={busy} onApprove={onApprove} onDisable={onDisable} />;
   return (
-    <li className={cx("flex flex-col gap-2 rounded-card bg-surface p-4 [overflow-wrap:anywhere]", focused ? "shadow-[0_0_0_1px_var(--accent)]" : "shadow-card")} data-a2a-peer={p.id}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="break-all text-card-title font-semibold leading-5 text-ink">{p.name || p.id}</span>
-        <span className="break-all font-mono text-label text-ink-3">{p.id}</span>
-        <span className={cx("inline-flex h-5.5 items-center rounded-chip px-2 text-label leading-tight font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
+    <li className={cx(focused && "shadow-[inset_0_0_0_1px_var(--accent)]")} data-a2a-peer={p.id}>
+      <button type="button" aria-expanded={open} onClick={onToggle}
+        className="flex min-h-11 w-full min-w-0 items-center gap-2.5 px-4 py-2 text-left transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset">
+        <span className="min-w-0 truncate text-card-title font-medium text-ink">{p.name || p.id}</span>
+        <span className={cx("inline-flex h-5.5 shrink-0 items-center rounded-chip px-2 text-label leading-tight font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
           {t(!p.enabled ? "outbox.a2a_peer_disabled" : review ? "outbox.a2a_review_needed" : "outbox.a2a_peer_enabled")}
         </span>
-        <A2ABindingBadge binding={p.binding} />
-        {(p.trust_zone === "paired" || p.trust_zone === "external") && (
-          <A2AChip data-a2a-zone={p.trust_zone}>{t(`outbox.a2a_zone_${p.trust_zone}`)}</A2AChip>
-        )}
-        {p.has_auth_token && <A2AChip>{t("outbox.a2a_peer_token")}</A2AChip>}
-      </div>
-      {p.managed && <p className="text-meta text-ink-2">{t("connections.managed")}</p>}
-      {p.description && <p className="text-meta text-ink-2">{p.description}</p>}
-      {review && <ReviewWarning peer={p} busy={busy} onApprove={onApprove} onDisable={onDisable} />}
-      {binding === "standard-a2a-v1" && <StandardDetails peer={p} />}
-      {binding === "reverse-pull-lease" && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-2" data-a2a-lease={p.id}>
-          <span>{t("outbox.a2a_lease_active", { count: p.lease?.active_leases ?? 0 })}</span>
-          <span className="text-ink-3">
-            {p.lease?.last_pull_at ? t("outbox.a2a_lease_last_pull", { time: ago(p.lease.last_pull_at) }) : t("outbox.a2a_lease_never_pulled")}
-          </span>
-          {!p.managed && <Button size="sm" tone="quiet" icon="key" className="ml-auto" onClick={() => onIssueLease(p)}>{t("outbox.a2a_lease_issue")}</Button>}
+        <span className="min-w-0 flex-1 truncate text-label text-ink-3">{hint}</span>
+        <Chevron open={open} from="down" size={12} className="shrink-0 text-ink-3" />
+      </button>
+      {warning && p.enabled && <div className="px-4 pb-3 [overflow-wrap:anywhere]">{warning}</div>}
+      <Collapse open={open} lazy>
+        <div className="flex flex-col gap-2 border-t border-line px-4 py-3 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="break-all font-mono text-label text-ink-3">{p.id}</span>
+            <A2ABindingBadge binding={p.binding} />
+            {(p.trust_zone === "paired" || p.trust_zone === "external") && (
+              <A2AChip data-a2a-zone={p.trust_zone}>{t(`outbox.a2a_zone_${p.trust_zone}`)}</A2AChip>
+            )}
+            {p.has_auth_token && <A2AChip>{t("outbox.a2a_peer_token")}</A2AChip>}
+          </div>
+          {p.managed && <p className="text-meta text-ink-2">{t("connections.managed")}</p>}
+          {p.description && <p className="text-meta text-ink-2">{p.description}</p>}
+          {!p.enabled && warning}
+          {binding === "standard-a2a-v1" && <StandardDetails peer={p} />}
+          {binding === "reverse-pull-lease" && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-2" data-a2a-lease={p.id}>
+              <span className="text-ink-3">
+                {p.lease?.last_pull_at ? t("outbox.a2a_lease_last_pull", { time: ago(p.lease.last_pull_at) }) : t("outbox.a2a_lease_never_pulled")}
+              </span>
+              {!p.managed && <Button size="sm" tone="quiet" icon="key" className="ml-auto" onClick={() => onIssueLease(p)}>{t("outbox.a2a_lease_issue")}</Button>}
+            </div>
+          )}
+          {p.card_error && <p className="text-meta text-red">{t("outbox.a2a_card_error", { error: p.card_error })}</p>}
+          {p.enabled && !review && !p.managed && (
+            <div className="flex justify-end">
+              <Button size="sm" busy={busy === `disable:${p.id}`} disabled={busy !== ""} onClick={() => onDisable(p)}>{t("outbox.a2a_review_disable")}</Button>
+            </div>
+          )}
         </div>
-      )}
-      {p.card_error && <p className="text-meta text-red">{t("outbox.a2a_card_error", { error: p.card_error })}</p>}
+      </Collapse>
     </li>
   );
 }
 
-function ReviewWarning({ peer: p, busy, onApprove, onDisable }: {
-  peer: A2APeer; busy: string; onApprove: (peer: A2APeer) => void; onDisable: (peer: A2APeer) => void;
+function ReviewWarning({ peer: p, brief, busy, onApprove, onDisable }: {
+  peer: A2APeer; brief: boolean; busy: string; onApprove: (peer: A2APeer) => void; onDisable: (peer: A2APeer) => void;
 }) {
   const changed = (p.review?.changed ?? []).map((part) => {
     const key = a2aChangedKey(part);
     return key ? t(`outbox.a2a_changed_${key}`) : part;
   });
   const cardHref = safeHref(p.card_url);
+  const parts = changed.length > 0 && (
+    <span data-a2a-changed={(p.review?.changed ?? []).join(",")}>{t("outbox.a2a_review_changed", { parts: formatList(changed) })}</span>
+  );
+  const seen = (
+    <p className="flex flex-wrap gap-x-2 text-ink-3">
+      {p.review?.detected_at && <span>{t("outbox.a2a_review_detected", { time: ago(p.review.detected_at) })}</span>}
+      {p.card_sha256 && <span className="font-mono">{t("outbox.a2a_review_card_hash", { hash: p.card_sha256.slice(0, 12) })}</span>}
+      {cardHref && (
+        <a href={cardHref} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">{t("outbox.a2a_review_open_card")}</a>
+      )}
+    </p>
+  );
   return (
-    <Notice tone="attention" role="note" aria-label={t("outbox.a2a_review_title")} data-a2a-review="pending_review"
-      message={<span className="font-semibold">{t("outbox.a2a_review_title")}</span>}
-      description={<div className="flex flex-col gap-1">
+    <Notice tone="attention" role="note" compact={brief} aria-label={t("outbox.a2a_review_title")} data-a2a-review="pending_review"
+      message={brief ? parts || t("outbox.a2a_review_title") : <span className="font-semibold">{t("outbox.a2a_review_title")}</span>}
+      description={brief ? seen : <div className="flex flex-col gap-1">
         <p>{t("outbox.a2a_review_body")}</p>
-        {changed.length > 0 && (
-          <p className="text-ink" data-a2a-changed={(p.review?.changed ?? []).join(",")}>
-            {t("outbox.a2a_review_changed", { parts: formatList(changed) })}
-          </p>
-        )}
-        <p className="flex flex-wrap gap-x-2 text-ink-3">
-          {p.review?.detected_at && <span>{t("outbox.a2a_review_detected", { time: ago(p.review.detected_at) })}</span>}
-          {p.card_sha256 && <span className="font-mono">{t("outbox.a2a_review_card_hash", { hash: p.card_sha256.slice(0, 12) })}</span>}
-          {cardHref && (
-            <a href={cardHref} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">{t("outbox.a2a_review_open_card")}</a>
-          )}
-        </p>
+        {parts && <p className="text-ink">{parts}</p>}
+        {seen}
       </div>}
       actions={p.managed ? undefined : <>
         {p.enabled && (
-          <Button busy={busy === `disable:${p.id}`} disabled={busy !== ""} onClick={() => onDisable(p)}>{t("outbox.a2a_review_disable")}</Button>
+          <Button size={brief ? "sm" : undefined} busy={busy === `disable:${p.id}`} disabled={busy !== ""} onClick={() => onDisable(p)}>{t("outbox.a2a_review_disable")}</Button>
         )}
-        <Button tone="primary" busy={busy === `approve:${p.id}`} disabled={busy !== "" || !p.card_sha256} onClick={() => onApprove(p)}>
+        <Button size={brief ? "sm" : undefined} tone="primary" busy={busy === `approve:${p.id}`} disabled={busy !== "" || !p.card_sha256} onClick={() => onApprove(p)}>
           {t("outbox.a2a_review_approve")}
         </Button>
       </>}

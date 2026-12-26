@@ -36,9 +36,6 @@ returns `403 permission_denied`.
 
 ### Issuing an `inbox.ingest` token
 
-- **Web UI**: Open **Settings › Devices › Scoped device token**, enter a name,
-  select **Push messages to the inbox**, and copy the one-time token. Revoke the
-  token from the device list.
 - **Hub CLI**: On the Hub host, run:
 
   ```sh
@@ -47,7 +44,8 @@ returns `403 permission_denied`.
   ```
 
   Repeat `--scope` to combine grants. The command writes the token to a new
-  private JSON file and prints the credential ID and scopes.
+  private JSON file and prints the credential ID and scopes. Sign the credential
+  out in **Settings › Devices** to revoke it.
 
 - **HTTP API** (using the Hub master token or any full paired device token):
 

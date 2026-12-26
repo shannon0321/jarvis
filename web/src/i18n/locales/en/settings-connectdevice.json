@@ -15,7 +15,7 @@
   "new_code": "Make a new code",
   "retry": "Retry",
   "paired": "Connected: {name}",
-  "paired_hint": "It has its own credential now; you can revoke it on its own in the device list.",
+  "paired_hint": "It has its own credential now; you can sign it out on its own in the device list.",
   "another": "Connect another",
   "done": "Done",
   "add": "Connect a new device"

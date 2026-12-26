@@ -183,7 +183,7 @@ function NavRow({ k, selected, contentId, onPick }: { k: Tab; selected: boolean;
       aria-current={selected ? "page" : undefined}
       aria-controls={contentId}
       className={cx(
-        "relative flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left text-[13px] transition-colors",
+        "relative flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left text-[13px] transition-colors focus-visible:z-10",
         selected ? "sidebar-row-float font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
       )}
     >

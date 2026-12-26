@@ -29,10 +29,6 @@ vi.mock("../../lib/outbox", () => ({ prefillPersona: vi.fn(async () => {}) }));
 describe("candidates", () => {
   isolateBlock({ swapped, language: true });
 
-  beforeAll(async () => {
-    swapped.current.set("./ConfigurationManager", await (() => ({ ConfigurationManager: ({ children }: { children: (id: string) => unknown }) => children("manager-b") }))());
-  });
-
   beforeAll(() => {
     mediaStub.use = candidatesStubs.matchMedia as typeof mediaStub.use;
     return () => { mediaStub.use = mediaStub.none; };
@@ -220,10 +216,6 @@ describe("candidates", () => {
 // recovery card's way out, opened by its link) and an extension's own use (no persona_settings key, opened from its row).
 describe("child purposes", () => {
   isolateBlock({ swapped, language: true });
-
-  beforeAll(async () => {
-    swapped.current.set("./ConfigurationManager", await (() => ({ ConfigurationManager: ({ children }: { children: (id: string) => unknown }) => children("assistant") }))());
-  });
 
   beforeAll(() => {
     mediaStub.use = childPurposesStubs.matchMedia as typeof mediaStub.use;

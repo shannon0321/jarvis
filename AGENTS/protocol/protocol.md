@@ -89,7 +89,9 @@ The web client may send `"replaces":"<this browser's previous device id>"`: once
   - `decisions.write` raises, refreshes and withdraws source decisions. The hub's master credential and a signed-in
     full Web device may mint it, alone or with channel grants. Pairing codes, extensions and scoped devices cannot mint
     it. The grant does not open the owner's decision list or resolution routes. The hub advertises
-    `scoped_device_mint_v1` in hello for the issuer in **Settings › Devices**.
+    `scoped_device_mint_v1` in hello. The web app mints only pull-lease credentials (`a2a.lease:<peer_id>`, from
+    **Settings › External assistants** or a connection approval card); mint any other grant with
+    `personad hub token create` or this route.
   - `outbox.dispatch:<adapter_id>` names one channel adapter: granted alongside `inbox.ingest`, it permits that
     adapter identity on inbox ingestion. The adapter ID is required. `agents.*` still requires the hub's master
     credential.
