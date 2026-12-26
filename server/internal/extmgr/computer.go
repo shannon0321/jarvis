@@ -1,8 +1,9 @@
 package extmgr
 
 // Operating the user's Macs for the assistant through Cua Driver: the built-in plugin cua, off until the user turns
-// it on, then machine by machine. While it is off no node is asked about cua-driver, the
-// assistant has no computer_* tools and the machines carry no Computer.
+// it on, then machine by machine; the first Mac's switch turns it on with that Mac (switchMachine). While it is off no
+// node is asked about cua-driver, the assistant has no computer_* tools and each Mac's Computer says only that it is
+// off.
 
 import (
 	"context"
@@ -52,9 +53,11 @@ func cuaManifest(h *Manager) *extension.Manifest {
 		Configuration: json.RawMessage(cuaConfig), Node: builtinNode("machines")}
 }
 
-// cuaSettings is the plugin's state: On when it is on, then the machines it is on for and whether to ask first.
+// cuaSettings is the plugin's state: On when it is on, then the machines it is on for and whether to ask first; Off
+// when it is there but switched off (neither: this hub has no such plugin).
 type cuaSettings struct {
 	On       bool     `json:"-"`
+	Off      bool     `json:"-"`
 	Machines []string `json:"machines"`
 	Confirm  bool     `json:"confirm"`
 	// KeepAwake: "Keep awake while operating or while VNC is open", on unless turned off (nil); the node holds
@@ -99,32 +102,30 @@ func (h *Manager) machineExtension(id string) cuaSettings {
 	// A snapshot, not the registry's shared *Extension: SetEnabled and SetConfig write its record under the
 	// registry lock while tells and refreshes read it here.
 	p := h.extensions.reg.Snapshot(id)
-	if p == nil || !p.Record.Enabled {
+	switch {
+	case p == nil:
 		return cuaSettings{}
+	case !p.Record.Enabled:
+		return cuaSettings{Off: true}
 	}
 	s := cuaSettings{On: true}
 	_ = json.Unmarshal(h.extensions.reg.Config(p), &s)
 	return s
 }
 
-// operable: the plugin is on and m is a Mac (the only kind Cua Driver runs on here).
-func (h *Manager) operable(m *Machine) bool {
-	m.mu.Lock()
-	goos := m.info.OS
-	m.mu.Unlock()
-	return h.cua().On && goos == "darwin"
-}
-
-// computerOf is m's proto.Machine.Computer: nil unless the plugin is on and m is a Mac; else the last status the node
-// gave (for every Mac while the plugin is on, so a list of switches can say how Cua Driver is on each before it is
-// turned on), with Enabled when the plugin is on for m.
+// computerOf is m's proto.Machine.Computer: nil unless m is a Mac and the hub has the plugin. While the plugin is off
+// it says only that (PluginOff: m's switch turns it on); else the last status the node gave, with Enabled when the
+// plugin is on for m.
 func (h *Manager) computerOf(m *Machine) *proto.Computer {
 	s := h.cua()
 	m.mu.Lock()
 	darwin, last := m.info.OS == "darwin", m.computer
 	m.mu.Unlock()
-	if !s.On || !darwin {
+	switch {
+	case !darwin || !s.On && !s.Off:
 		return nil
+	case s.Off:
+		return &proto.Computer{PluginOff: true}
 	}
 	c := proto.Computer{}
 	if last != nil {
@@ -138,7 +139,7 @@ func (h *Manager) computerOf(m *Machine) *proto.Computer {
 // refreshComputer asks m's node what it has of Cua Driver now, when the plugin is on for m; the machine list goes out
 // again when that changed.
 func (h *Manager) refreshComputer(ctx context.Context, m *Machine) *proto.Computer {
-	if c := h.computerOf(m); c == nil || !m.isOnline() {
+	if c := h.computerOf(m); c == nil || !c.Enabled || !m.isOnline() {
 		return c
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -181,11 +182,10 @@ func sameComputer(a, b proto.Computer) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// computerChanged: the plugin was turned on or off, or its machines changed: ask the Macs again (every one while it is
-// on: the settings' list says how Cua Driver is on each).
+// computerChanged: the plugin was turned on or off, or its machines changed: ask the Macs it is on for again.
 func (h *Manager) computerChanged(ctx context.Context) {
 	for _, m := range h.machinesNow() {
-		if c := h.computerOf(m); c != nil && m.isOnline() {
+		if c := h.computerOf(m); c != nil && c.Enabled && m.isOnline() {
 			go h.refreshComputer(ctx, m)
 		}
 		go h.tellNoLock(ctx, m) // on, or off again (also once the plugin is off)
@@ -195,7 +195,7 @@ func (h *Manager) computerChanged(ctx context.Context) {
 }
 
 // getComputer: GET /api/v1/machines/{mid}/computer, what the machine has of Cua Driver now (the machine page asks
-// when it opens). 404 while the plugin is off or it is not a Mac.
+// when it opens). 404 when it is not a Mac or the hub has no such plugin.
 func (h *Manager) getComputer(w http.ResponseWriter, r *http.Request, m *Machine) {
 	c := h.refreshComputer(r.Context(), m)
 	if c == nil {
@@ -217,12 +217,12 @@ func (h *Manager) putComputer(w http.ResponseWriter, r *http.Request, m *Machine
 		h.writeComputerBodyErr(w, r, err)
 		return
 	}
-	if !h.operable(m) {
+	if h.computerOf(m) == nil {
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-computer.err_off"))
 		return
 	}
 	if in.Enabled != nil {
-		if err := h.setExtensionMachine(r.Context(), cuaExtensionID, m.cfg.ID, *in.Enabled); err != nil {
+		if err := h.switchMachine(r.Context(), cuaExtensionID, m.cfg.ID, *in.Enabled, actor(r)); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -237,6 +237,22 @@ func (h *Manager) putComputer(w http.ResponseWriter, r *http.Request, m *Machine
 	writeJSON(w, i18n.ComputerStatus(h.requestLang(r), h.refreshComputer(r.Context(), m)))
 }
 
+// switchMachine is a machine page's switch for a built-in per-Mac plugin (cua, ego). Turning it on while the plugin is
+// off turns the plugin on too, for that Mac alone: every Mac showed off, so one the plugin kept from before is not
+// turned on unasked. Under switchMu, so a second Mac's switch finds the plugin on and adds itself.
+func (h *Manager) switchMachine(ctx context.Context, id, machine string, on bool, actor string) error {
+	h.extensions.switchMu.Lock()
+	defer h.extensions.switchMu.Unlock()
+	if !on || !h.machineExtension(id).Off {
+		return h.setExtensionMachine(ctx, id, machine, on)
+	}
+	// The list is written first, while nothing acts on it.
+	if err := h.editExtensionList(ctx, id, "machines", func([]string) []string { return []string{machine} }); err != nil {
+		return err
+	}
+	return h.setByUser(ctx, id, true, actor)
+}
+
 // setExtensionMachine turns a per-Mac plugin on or off for a machine: its config's machines (the machine page's switch,
 // the same as the plugin page's).
 func (h *Manager) setExtensionMachine(ctx context.Context, extension, machine string, on bool) error {
@@ -245,6 +261,17 @@ func (h *Manager) setExtensionMachine(ctx context.Context, extension, machine st
 
 // setExtensionList puts machine in, or takes it out of, the plugin's machine list key.
 func (h *Manager) setExtensionList(ctx context.Context, extension, key, machine string, on bool) error {
+	return h.editExtensionList(ctx, extension, key, func(list []string) []string {
+		list = slices.DeleteFunc(list, func(id string) bool { return id == machine })
+		if on {
+			list = append(list, machine)
+		}
+		return list
+	})
+}
+
+// editExtensionList saves the plugin's machine list key as edit makes it of the saved one.
+func (h *Manager) editExtensionList(ctx context.Context, extension, key string, edit func([]string) []string) error {
 	p := h.extensions.reg.Get(extension)
 	if p == nil {
 		return i18n.ErrEnglish("hub-computer.err_no_extension", i18n.Args{"extension": extension})
@@ -255,11 +282,7 @@ func (h *Manager) setExtensionList(ctx context.Context, extension, key, machine 
 	if raw, err := json.Marshal(cfg[key]); err == nil {
 		_ = json.Unmarshal(raw, &list)
 	}
-	list = slices.DeleteFunc(list, func(id string) bool { return id == machine })
-	if on {
-		list = append(list, machine)
-	}
-	cfg[key] = list
+	cfg[key] = edit(list)
 	raw, _ := json.Marshal(cfg)
 	return h.extensions.reg.SetConfig(ctx, extension, raw, "app")
 }
@@ -521,13 +544,23 @@ func (h *Manager) computerMachine(name string) (*Machine, error) {
 	if m == nil {
 		return nil, fmt.Errorf("no machine %q (machines: %s)", name, h.computerMachineIDs())
 	}
-	if c := h.computerOf(m); c == nil || !c.Enabled {
-		return nil, fmt.Errorf("operating %s is not turned on (on for: %s); the user turns it on on the machine's page in the app", m.cfg.ID, h.computerMachineIDs())
+	switch c := h.computerOf(m); {
+	case c == nil:
+		return nil, fmt.Errorf("%s cannot be operated: computer use is for the user's Macs (on for: %s)", m.cfg.ID, h.computerMachineIDs())
+	case !c.Enabled:
+		return nil, fmt.Errorf("operating %s is not turned on (on for: %s). %s", m.cfg.ID, h.computerMachineIDs(), h.turnOnHint(cuaExtensionID, m))
 	}
 	if !m.isOnline() {
 		return nil, fmt.Errorf("%s is offline", m.cfg.ID)
 	}
 	return m, nil
+}
+
+// turnOnHint says how m gets its switch for the built-in plugin id: on its page, or by persona_settings when the user
+// asks. A set replaces the plugin's list, so the call names the Macs already on beside m.
+func (h *Manager) turnOnHint(id string, m *Machine) string {
+	list, _ := json.Marshal(append(slices.Clone(h.machineExtension(id).Machines), m.cfg.ID))
+	return fmt.Sprintf(`The user turns it on with the switch on that computer's page in the app; if they ask you to, use persona_settings {"action":"set","key":"extension.%s","value":{"enabled":true,"machines":%s}}.`, id, list)
 }
 
 func (h *Manager) computerMachineIDs() string {

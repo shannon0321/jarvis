@@ -6,6 +6,10 @@ import type { ComputerJob } from "./computer";
 
 export interface MachineBrowser {
   enabled: boolean;
+  /** Browser use is off for the whole hub: this Mac's switch turns it on too, so the page asks first. */
+  plugin_off?: boolean;
+  /** The Mac has a download link for ego lite, so "Install ego lite" can work; not said by an older node. */
+  can_install?: boolean;
   installed?: boolean;
   version?: string;
   /** Its first-run setup is done; `imported`, that setup took another browser's data. */
@@ -33,9 +37,21 @@ export type BrowserView =
   | { kind: "offline" }
   | { kind: "installing"; text: string }
   | { kind: "install"; text: string; retry: boolean }
+  | { kind: "download"; text: string; steps: BrowserStep[] }
   | { kind: "setup"; text: string; running: boolean; steps: BrowserStep[] }
   | { kind: "unready"; text: string }
   | { kind: "ready"; text: string; steps: BrowserStep[]; recheck: boolean };
+
+/** Where ego lite comes from, for a Mac with no download link of its own. */
+export const EGO_SITE = "https://lite.ego.app";
+
+/** Getting ego lite by hand: what the Mac's own download link would have done. */
+function downloadSteps(): BrowserStep[] {
+  return [
+    { id: "download", done: false, text: t("lib-browser.step_download") },
+    { id: "first_run", done: false, text: t("lib-browser.step_first_run") },
+  ];
+}
 
 /** ego lite's first-run setup, done on the Mac (checked on 0.6.2, 2026-11-04). */
 function setUpSteps(): BrowserStep[] {
@@ -64,6 +80,8 @@ export function browserView(b: MachineBrowser, online: boolean): BrowserView {
   const job = b.job;
   if (job?.state === "running" && job.kind === "install") return { kind: "installing", text: job.step || t("lib-browser.installing") };
   if (!b.installed) {
+    // without a download link "Install ego lite" can only fail: say where to get it instead
+    if (!b.can_install) return { kind: "download", text: t("lib-browser.not_installed"), steps: downloadSteps() };
     const failed = job?.kind === "install" && job.state === "failed";
     return { kind: "install", text: failed ? t("lib-browser.install_failed", { error: job.error || t("lib-browser.installer_error") }) : t("lib-browser.not_installed"), retry: job?.state === "failed" };
   }

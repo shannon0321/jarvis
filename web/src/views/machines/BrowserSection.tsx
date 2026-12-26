@@ -1,14 +1,15 @@
-// "Browser (ego lite)" on a Mac's page while the hub's extension ego is on (iOS BrowserSection;
-// G107): the switch that lets the assistant drive its ego lite, and how far that is: "Install ego lite" when it is not there;
-// its first-run setup as steps (open it on the Mac or over the page's View screen, import a browser's data, finish, check again); "Ready" with
+// "Browser (ego lite)" on a Mac's page (iOS BrowserSection; G107): the switch that lets the assistant drive its ego
+// lite, asking first when that turns browser use on for the hub, and how far that is: "Install ego lite" when it is not
+// there and the Mac can download it, else where to get it; its first-run setup as steps (open it on the Mac or over the
+// page's View screen, import a browser's data, finish, check again); "Ready" with
 // what is left (its usage statistics) ticked or not. Once its setup is done, its sign-ins (BrowserLogins) follow. The
 // hub is asked again when the page opens, and every 2 s while a job runs or the setup is under way and the tab is shown.
 // Only the latest answer for the Mac shown now lands: one for a Mac opened before, or an older one, is dropped.
 import { useEffect, useRef, useState } from "react";
 import { api, enc, errorText, pastHub } from "../../lib/api";
-import { browserView, browserWatching, type BrowserAction, type BrowserStep, type MachineBrowser } from "../../lib/browser";
+import { browserView, browserWatching, EGO_SITE, type BrowserAction, type BrowserStep, type MachineBrowser } from "../../lib/browser";
 import { documentPage, latestRequest, visiblePoll } from "../../lib/visible-poll";
-import { Button, cx, EASE, Spinner, toast } from "../../ui/atoms";
+import { Button, cx, Dialog, EASE, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Switch } from "../settings/SettingsParts";
 import { BrowserLogins } from "./BrowserLogins";
@@ -22,6 +23,7 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [confirmOn, setConfirmOn] = useState(false);
   const shown = fresh ?? browser;
   const enabled = shown.enabled;
   const watching = browserWatching(shown, online);
@@ -31,6 +33,7 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
   const reads = useRef<Reads | null>(null);
   useEffect(() => {
     setFresh(null);
+    setConfirmOn(false); // the question was about the Mac left behind
     // a failed read leaves the machine list's copy (or the last answer) on screen
     const line = latestRequest<MachineBrowser>(setFresh, () => {});
     reads.current = line;
@@ -126,7 +129,7 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
               <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{t("machines-browsersection.allow_detail")}</div>
             </div>
             {saving && <Spinner />}
-            <Switch on={enabled} onChange={(on) => void set(on)} disabled={saving || !online} label={t("machines-browsersection.allow")} />
+            <Switch on={enabled} onChange={(on) => (on && shown.plugin_off ? setConfirmOn(true) : void set(on))} disabled={saving || !online} label={t("machines-browsersection.allow")} />
           </div>
           {v.kind !== "off" && (
             <div className="flex flex-col items-start gap-2.5 border-t border-line px-4 py-3">
@@ -145,6 +148,18 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
                   <Line text={v.text} />
                   <p className="text-[11.5px] leading-relaxed text-ink-3">{t("machines-browsersection.install_detail")}</p>
                   {action(v.retry ? t("machines-browsersection.reinstall") : t("machines-browsersection.install"), "install", true)}
+                </>
+              )}
+              {v.kind === "download" && (
+                <>
+                  <Line text={v.text} />
+                  <Steps steps={v.steps} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button tone="primary" href={EGO_SITE}>
+                      {t("machines-browsersection.download")}
+                    </Button>
+                    {recheckButton}
+                  </div>
                 </>
               )}
               {v.kind === "setup" && (
@@ -182,6 +197,29 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
         </div>
       </section>
       {shown.set_up && <BrowserLogins mid={mid} online={online} />}
+      <Dialog
+        open={confirmOn}
+        onClose={() => setConfirmOn(false)}
+        title={t("machines-browsersection.enable_title")}
+        footer={
+          <>
+            <Button tone="quiet" onClick={() => setConfirmOn(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              tone="primary"
+              onClick={() => {
+                setConfirmOn(false);
+                void set(true);
+              }}
+            >
+              {t("machines-browsersection.enable")}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-meta leading-relaxed text-ink-2">{t("machines-browsersection.enable_body")}</p>
+      </Dialog>
     </>
   );
 }

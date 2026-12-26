@@ -16,5 +16,8 @@
   "install_detail_lcu": "从 GitHub 下载 LCU 的发行包并校验。不注册 Claude / Codex 的审批界面，也不安装 ChatGPT；ChatGPT 桌面版要自己先装好。",
   "install_title_lcu": "安装 LCU",
   "install_confirm_lcu": "在这台 Mac 上从 GitHub 下载 LCU 的发行包，校验后安装。不会注册 Claude 或 Codex，确认仍在手机和网页上。需要已经安装官方 ChatGPT 桌面版；Persona 不会下载或登录它。第一次使用时在那台 Mac 上允许 ChatGPT 的辅助功能和屏幕录制。",
-  "allow_from_here": "要在这里点「允许」，可以点本页顶部的「查看屏幕」。"
+  "allow_from_here": "要在这里点「允许」，可以点本页顶部的「查看屏幕」。",
+  "enable_title": "允许助手操控这台电脑？",
+  "enable_body": "助手能看到这台 Mac 的屏幕、点按、输入和截图。随时可以在这里关掉。",
+  "enable": "允许"
 }

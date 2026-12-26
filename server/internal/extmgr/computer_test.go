@@ -183,7 +183,7 @@ func toolNames(tools []proto.Tool) string {
 }
 
 // The plugin is off until the user turns it on, then machine by machine: until then no node is asked, the assistant
-// has no tools for it and the machines say nothing of it.
+// has no tools for it and each Mac says only that it is off.
 func TestComputerExtensionIsOffUntilTurnedOnForAMachine(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	ctx := context.Background()
@@ -196,12 +196,12 @@ func TestComputerExtensionIsOffUntilTurnedOnForAMachine(t *testing.T) {
 	if p := h.extensions.reg.Get(cuaExtensionID); p == nil || p.Record.Enabled {
 		t.Fatalf("the built-in plugin is there and off: %+v", p)
 	}
-	if shownComputer(t, h, mac) != nil || strings.Contains(toolNames(toolsForAgents(t, h, true)), "computer_") {
-		t.Fatal("off: no Computer, no tools")
+	if c := shownComputer(t, h, mac); c == nil || !c.PluginOff || c.Enabled || strings.Contains(toolNames(toolsForAgents(t, h, true)), "computer_") {
+		t.Fatalf("off: only that it is off, no tools: %+v", c)
 	}
 	h.refreshComputer(ctx, mac)
-	if code, _ := call(t, mux, "GET", "/api/v1/machines/mac/computer", h.cfg.Token, ""); code != 404 {
-		t.Fatalf("off: %d", code)
+	if code, out := call(t, mux, "GET", "/api/v1/machines/mac/computer", h.cfg.Token, ""); code != 200 || out["plugin_off"] != true || out["enabled"] != false {
+		t.Fatalf("off: %d %v", code, out)
 	}
 	if n, _ := seen(); n != 0 {
 		t.Fatal("the node is not asked while the plugin is off")
@@ -210,8 +210,12 @@ func TestComputerExtensionIsOffUntilTurnedOnForAMachine(t *testing.T) {
 	if err := h.extensions.reg.SetEnabled(ctx, cuaExtensionID, true, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if c := shownComputer(t, h, mac); c == nil || c.Enabled {
+	if c := shownComputer(t, h, mac); c == nil || c.Enabled || c.PluginOff {
 		t.Fatalf("on, not yet for this Mac: %+v", c)
+	}
+	h.refreshComputer(ctx, mac)
+	if n, _ := seen(); n != 0 {
+		t.Fatal("the node is not asked about a Mac whose switch is off")
 	}
 	if shownComputer(t, h, box) != nil {
 		t.Fatal("not a Mac")
@@ -248,8 +252,8 @@ func TestComputerExtensionIsOffUntilTurnedOnForAMachine(t *testing.T) {
 	if err := h.extensions.reg.SetEnabled(ctx, cuaExtensionID, false, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if shownComputer(t, h, mac) != nil {
-		t.Fatal("the plugin off: nothing of it")
+	if c := shownComputer(t, h, mac); c == nil || !c.PluginOff || c.Installed {
+		t.Fatalf("the plugin off: only that it is off: %+v", c)
 	}
 	if h.portAllowed(mac, screenPort) {
 		t.Fatal("the plugin off: no live screen")

@@ -11,5 +11,9 @@
   "turn_on_failed": "打开失败：{error}",
   "turn_off_failed": "关掉失败：{error}",
   "step_done": "已完成",
-  "step_todo": "待做"
+  "step_todo": "待做",
+  "download": "下载 ego lite",
+  "enable_title": "允许助手用这台的浏览器？",
+  "enable_body": "助手能用这台 Mac 的 ego lite 打开网页、点按、填表，使用你在里面登录过的网站。随时可以在这里关掉。",
+  "enable": "允许"
 }

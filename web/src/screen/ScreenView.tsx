@@ -527,7 +527,8 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
 }
 
 /** The status of the extension that lets this Mac's screen through, as the hub has it now: cua's computer, else ego's
- *  browser (#1507), each asked fresh and null while off (404). Throws what to tell the user when there is no screen. */
+ *  browser (#1507), each asked fresh and null when the hub has no such thing for it (404). Throws what to tell the user
+ *  when there is no screen. */
 async function sharing(target: ScreenTarget): Promise<Computer> {
   const fresh = async (what: "computer" | "browser") => {
     try {

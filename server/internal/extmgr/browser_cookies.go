@@ -31,7 +31,7 @@ func (h *Manager) browserCookies(w http.ResponseWriter, r *http.Request, m *Mach
 		writeErr(w, http.StatusForbidden, i18n.Err("hub-browser_cookies.err_forbidden"))
 		return
 	}
-	if h.browserOf(m) == nil {
+	if b := h.browserOf(m); b == nil || b.PluginOff {
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-browser_cookies.err_off"))
 		return
 	}

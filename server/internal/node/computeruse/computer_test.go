@@ -217,3 +217,24 @@ func TestComputerCallSessionEnded(t *testing.T) {
 		t.Fatal("start_session with no label of the call's own")
 	}
 }
+
+// cua-driver waiting for macOS's permissions says nothing of where to allow them, so the node does.
+func TestComputerCallSaysWhereToAllowAWaitingPermission(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "cua-driver")
+	script := `#!/bin/sh
+case "$1" in
+status) echo "Cua Driver daemon is running" ;;
+call) cat >/dev/null; printf 'permissions_pending: waiting\nmore\n' >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc := testService(t)
+	svc.cuaBin = func() string { return bin }
+	_, err := svc.computerCall(context.Background(), json.RawMessage(`{"tool": "list_apps"}`))
+	if err == nil || !strings.Contains(err.Error(), "cua-driver list_apps: permissions_pending: waiting") ||
+		!strings.Contains(err.Error(), "System Settings › Privacy & Security › Accessibility and Screen Recording") {
+		t.Fatalf("%v", err)
+	}
+}

@@ -3,6 +3,8 @@
   "step_import": "In its first-run setup, import data from Chrome (or another browser): your sign-ins to websites come along. macOS asks for the keychain password several times; enter that Mac's login password each time. You can skip importing",
   "step_finish": "Finish the first-run setup; it installs the ego-browser command",
   "step_recheck": "Come back here and click Check again",
+  "step_download": "On that Mac, download ego lite from ego's website and install it",
+  "step_first_run": "Open it, finish its first-run setup, then come back here and click Check again",
   "ready_setup": "First-run setup is done",
   "ready_imported": "Another browser's data was imported; the assistant can use those sign-ins",
   "ready_not_imported": "No other browser's data was imported: sign in to the sites you need once in ego lite",

@@ -103,8 +103,8 @@ func TestEgoExtension(t *testing.T) {
 	if p := h.extensions.reg.Get(egoExtensionID); p == nil || p.Record.Enabled {
 		t.Fatalf("built in and off: %+v", p)
 	}
-	if shownBrowser(t, h, mac) != nil || strings.Contains(toolNames(toolsForAgents(t, h, true)), "browser_") {
-		t.Fatal("off: nothing of it")
+	if b := shownBrowser(t, h, mac); b == nil || !b.PluginOff || b.Enabled || strings.Contains(toolNames(toolsForAgents(t, h, true)), "browser_") {
+		t.Fatalf("off: only that it is off, no tools: %+v", b)
 	}
 	h.refreshBrowser(ctx, mac)
 	if len(seen()) != 0 {
@@ -116,6 +116,10 @@ func TestEgoExtension(t *testing.T) {
 	}
 	if h.browserTools() != nil {
 		t.Fatal("no tools before a Mac is on")
+	}
+	h.refreshBrowser(ctx, mac)
+	if len(seen()) != 0 {
+		t.Fatal("the node is not asked about a Mac whose switch is off")
 	}
 	if h.portAllowed(mac, screenPort) {
 		t.Fatal("not on for this Mac: no live screen")
@@ -184,7 +188,7 @@ func TestEgoExtension(t *testing.T) {
 	if err := h.extensions.reg.SetEnabled(ctx, egoExtensionID, false, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if shownBrowser(t, h, mac) != nil || h.browserTools() != nil || h.portAllowed(mac, screenPort) {
-		t.Fatal("off again: nothing of it")
+	if b := shownBrowser(t, h, mac); b == nil || !b.PluginOff || b.Installed || h.browserTools() != nil || h.portAllowed(mac, screenPort) {
+		t.Fatalf("off again: only that it is off: %+v", b)
 	}
 }

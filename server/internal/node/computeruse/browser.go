@@ -66,7 +66,7 @@ func (d *Service) egoData() string {
 }
 
 func (d *Service) BrowserStatus(ctx context.Context) proto.Browser {
-	b := proto.Browser{}
+	b := proto.Browser{CanInstall: d.egoDMG() != ""}
 	if app := d.egoApp(); app != "" {
 		b.Installed = true
 		b.Version = d.plistString(ctx, filepath.Join(app, "Contents", "Info.plist"), "CFBundleShortVersionString")
@@ -282,7 +282,10 @@ func (d *Service) BrowserCall(ctx context.Context, params json.RawMessage) (*pro
 	}
 	bin := d.egoBin()
 	if bin == "" {
-		return nil, errors.New("ego-browser is not there: install ego lite and finish its first-time setup")
+		if d.egoApp() == "" {
+			return nil, errors.New("ego lite is not installed on this Mac: the user downloads it from https://lite.ego.app, finishes its first-time setup, then checks again on this computer's page in the app")
+		}
+		return nil, errors.New("ego lite is installed but its first-time setup is not finished (no ~/.local/bin/ego-browser): the user opens ego lite, finishes it, then checks again on this computer's page in the app")
 	}
 	if p.Session == "" || (!p.Look && strings.TrimSpace(p.Script) == "") {
 		return nil, errors.New("browser.call: need a session and a script")

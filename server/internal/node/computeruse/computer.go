@@ -177,7 +177,7 @@ func (d *Service) computerCall(ctx context.Context, params json.RawMessage) (*pr
 	}
 	bin := d.cuaBin()
 	if bin == "" {
-		return nil, &rpc.Error{Code: "not_installed", Message: "Cua Driver is not installed on this Mac"}
+		return nil, &rpc.Error{Code: "not_installed", Message: "Cua Driver is not installed on this Mac: the user installs it with \"Install Cua Driver\" on this computer's page in the app, then allows Accessibility and Screen Recording on the Mac"}
 	}
 	args := map[string]any{}
 	if len(p.Args) > 0 {
@@ -253,12 +253,22 @@ func (d *Service) cuaInvoke(ctx context.Context, bin, tool string, input []byte)
 		if cctx.Err() != nil {
 			msg = "timed out (" + computerCallTimeout.String() + ")"
 		}
-		return nil, fmt.Errorf("cua-driver %s: %s", tool, textfmt.CompactFirstLine(msg))
+		return nil, fmt.Errorf("cua-driver %s: %s", tool, cuaFailure(msg))
 	default:
 		res.Text = string(out)
 	}
 	res.Image = d.screenshot(shot)
 	return res, nil
+}
+
+// cuaFailure is what cua-driver said on failure, its first line; a wait for macOS's permissions also says where the
+// user allows them, which cua-driver does not.
+func cuaFailure(msg string) string {
+	line := textfmt.CompactFirstLine(msg)
+	if strings.Contains(msg, "permissions_pending") {
+		line += " — CuaDriver.app is waiting for macOS permission: the user allows it under System Settings › Privacy & Security › Accessibility and Screen Recording on that Mac, or presses \"Grant access\" on this computer's page in the app"
+	}
+	return line
 }
 
 // startCua opens CuaDriver.app in the background (its daemon, under its own permissions) and waits for it a little;

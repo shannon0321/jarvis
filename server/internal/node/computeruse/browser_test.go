@@ -112,6 +112,28 @@ printf '@@persona-browser@@{"value":"done","url":"https://example.com/","title":
 	}
 }
 
+// "Install ego lite" is offered only where it can work, and a missing ego-browser says which half is missing.
+func TestEgoSaysWhetherItCanInstallAndWhatIsMissing(t *testing.T) {
+	svc := fakeEgoHome(t, false, false, false, "")
+	svc.egoApp = func() string { return "" }
+	svc.egoDMG = func() string { return "" }
+	if svc.BrowserStatus(t.Context()).CanInstall {
+		t.Fatal("no download link: it cannot install")
+	}
+	look := json.RawMessage(`{"session": "persona-1", "look": true}`)
+	if _, err := svc.BrowserCall(t.Context(), look); err == nil || !strings.Contains(err.Error(), "not installed") || !strings.Contains(err.Error(), "https://lite.ego.app") {
+		t.Fatalf("not installed: %v", err)
+	}
+	svc.egoApp = func() string { return "/Applications/ego lite.app" }
+	svc.egoDMG = func() string { return "https://example.com/ego.dmg" }
+	if !svc.BrowserStatus(t.Context()).CanInstall {
+		t.Fatal("a download link: it can install")
+	}
+	if _, err := svc.BrowserCall(t.Context(), look); err == nil || !strings.Contains(err.Error(), "setup is not finished") {
+		t.Fatalf("installed, not set up: %v", err)
+	}
+}
+
 // The real ego lite on this Mac (PERSONA_EGO_E2E=1, its first-run setup done): the installed app passes the install's
 // checks, status says ready, a look at example.com in a task space of its own brings back its snapshot and a
 // screenshot, and the space is closed after.

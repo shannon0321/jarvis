@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // cua, ego and imessage are built-in programs on computers (node.command "builtin"): the hub never sends them a
 // package nor counts states for them, the apps' settings see no node_machines nor added confirm (nothing shown
-// changes), and a machine that connects still gets what it always got from cua and ego.
+// changes), and a Mac cua is on for still gets what it always got from it when it connects.
 func TestBuiltinExtensionsAreBuiltinNodePrograms(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	for _, id := range []string{cuaExtensionID, egoExtensionID, imessageExtensionID} {
@@ -36,6 +37,9 @@ func TestBuiltinExtensionsAreBuiltinNodePrograms(t *testing.T) {
 				t.Fatalf("%s: permission line %s", id, l.Key)
 			}
 		}
+	}
+	if err := h.extensions.reg.SetConfig(context.Background(), cuaExtensionID, json.RawMessage(`{"machines": ["mac"]}`), "test"); err != nil {
+		t.Fatal(err)
 	}
 	if err := h.extensions.reg.SetEnabled(context.Background(), cuaExtensionID, true, "test"); err != nil {
 		t.Fatal(err)

@@ -6,10 +6,12 @@ import (
 )
 
 // Computer is a Mac the assistant may operate through Cua Driver (the built-in plugin cua). In
-// proto.Machine only while the plugin is on, and only for a Mac. Enabled: the user turned it on for this machine; the
-// rest is what the node found when last asked (computer.status), and only for an enabled one.
+// proto.Machine only for a Mac, while the hub has the plugin. Enabled: the user turned it on for this machine; the
+// rest is what the node found when last asked (computer.status), which it is only while it is enabled.
 type Computer struct {
-	Enabled   bool   `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// PluginOff: the plugin is off for the whole hub, so this Mac's switch turns it on too: the app asks first.
+	PluginOff bool   `json:"plugin_off,omitempty"`
 	Installed bool   `json:"installed"`
 	Version   string `json:"version,omitempty"`
 	// Daemon: Cua Driver's daemon (CuaDriver.app) runs; nothing works without it.
@@ -72,10 +74,16 @@ type ScreenVideo struct {
 const MethodScreenPermission = "screen.permission"
 
 // Browser is a Mac's ego lite, the agent browser the assistant may drive (the built-in plugin ego,
-// docs/extensions/computer-use.md). In proto.Machine only while the plugin is on, and only for a Mac; Enabled: the user turned
-// it on for this machine. The rest is what the node found when last asked (browser.status).
+// docs/extensions/computer-use.md). In proto.Machine only for a Mac, while the hub has the plugin; Enabled: the user turned
+// it on for this machine. The rest is what the node found when last asked (browser.status), which it is only while it is
+// enabled.
 type Browser struct {
 	Enabled bool `json:"enabled"`
+	// PluginOff: as in Computer, for the plugin ego.
+	PluginOff bool `json:"plugin_off,omitempty"`
+	// CanInstall: the node has a download link for ego lite (PERSONA_EGO_DMG_URL), so browser.install can work; false
+	// (also from an older node), the app says where to download it instead.
+	CanInstall bool `json:"can_install,omitempty"`
 	// Installed: /Applications/ego lite.app is there; Version, its version.
 	Installed bool   `json:"installed"`
 	Version   string `json:"version,omitempty"`

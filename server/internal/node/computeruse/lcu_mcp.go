@@ -183,7 +183,7 @@ func (s *Connection) ensure(ctx context.Context) error {
 	bin, args := s.command()
 	if bin == "" {
 		s.mu.Unlock()
-		return errors.New("LCU is not installed on this Mac")
+		return errors.New("LCU is not installed on this Mac: it needs the official ChatGPT desktop app there, then the user installs it with \"Install LCU\" on this computer's page in the app; or, if they ask, switch back to Cua Driver with persona_settings {\"action\":\"set\",\"key\":\"extension.cua\",\"value\":{\"backend\":\"cua\"}}")
 	}
 	// The process outlives the call that started it. A cancelled confirmation must not kill the runtime.
 	cmd := exec.Command(bin, args...)

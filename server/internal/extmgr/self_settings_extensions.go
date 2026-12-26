@@ -18,7 +18,7 @@ import (
 )
 
 // An extension's settings in persona_settings (#2385): extension.<id> for every extension the user can configure, read
-// and changed in a conversation the way Settings › Extensions does it. get lists the extension's own switch (enabled)
+// and changed in a conversation the way the admin page does it. get lists the extension's own switch (enabled)
 // and each field of its form (its title, kind, choices and value); set takes only the fields to change, and enabled, is
 // held to the schema before the card, shows each before → after on the phone, and once approved saves through the
 // registry's SetConfig (the extension restarts with it) and switches it as the Settings page does (setByUser). One
@@ -40,16 +40,20 @@ func (h *Manager) extensionSettings() []selfsettings.Setting {
 		}
 		id, name := p.Record.ID, extensionDisplayName(p)
 		title := i18n.T(h.userLang(), "hub-self_settings_extensions.title", i18n.Args{"name": name})
-		about := fmt.Sprintf("the extension %s (%s), as in Settings › Extensions › %s: its own switch (enabled) and its settings; "+
-			"get lists every field with its title, kind, choices and current value", name, id, name)
+		where := "the admin page's Extensions › " + name
+		if id == cuaExtensionID || id == egoExtensionID {
+			where = "each Mac's page under Computers, and the admin page's Extensions"
+		}
+		about := fmt.Sprintf("the extension %s (%s), as on %s: its own switch (enabled) and its settings; "+
+			"get lists every field with its title, kind, choices and current value", name, id, where)
 		value := `an object of only the fields to change, {"<field>": <value>, …} (an object field takes an object of its own ` +
 			`fields to change; "enabled": true or false switches the extension itself on or off); null puts a field back to ` +
 			`its default. Secrets are not set here`
 		var schema json.RawMessage
 		if !form {
 			schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["enabled"],"properties":{"enabled":{"type":"boolean"}}}`)
-			about = fmt.Sprintf("the extension %s (%s), as in Settings › Extensions › %s: it has no settings form, only its own "+
-				"switch (enabled); switching it on or off says which tools came or went", name, id, name)
+			about = fmt.Sprintf("the extension %s (%s), as on %s: it has no settings form, only its own "+
+				"switch (enabled); switching it on or off says which tools came or went", name, id, where)
 			value = `{"enabled": true or false}: switches the extension itself on or off`
 		}
 		out = append(out, selfsettings.Setting{Key: extensionSettingPrefix + id, Title: title, About: about, Value: value, Schema: schema,
@@ -280,7 +284,7 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 		return nil, fmt.Errorf("no extension %s", id)
 	}
 	if _, ok := patch[volcMeetingsField]; ok && id == volc.ExtensionID {
-		return nil, errors.New(volcMeetingsField + " is the owner's choice of meeting transcription: only Settings › Extensions or Recording settings on a device change it")
+		return nil, errors.New(volcMeetingsField + " is the owner's choice of meeting transcription: only the admin page's Extensions or Recording settings on a device change it")
 	}
 	if p.ReadOnly() {
 		return nil, fmt.Errorf("%s is set in manager.json: change it there (or in the admin page)", id)
@@ -297,7 +301,7 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	}
 	switches, word := on != wasOn, map[bool]string{true: "on", false: "off"}[on]
 	if switches && p.Full != nil && p.Full.IsPack() {
-		return nil, fmt.Errorf("%s is an extension pack: switch it in Settings › Extensions, which switches its members with it", name)
+		return nil, fmt.Errorf("%s is an extension pack: switch it on the admin page's Extensions, which switches its members with it", name)
 	}
 	if switches && !on { // what the Settings page asks about before it switches one off
 		if deps := h.extensions.dependentsOf([]string{id}); len(deps) > 0 {

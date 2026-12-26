@@ -1,5 +1,6 @@
-// "Computer control" on a Mac's page while the hub's extension cua is on (iOS ComputerSection): the switch that
-// lets the assistant operate it through Cua Driver, and whether it can now. What is missing comes with what to do:
+// "Computer control" on a Mac's page (iOS ComputerSection): the switch that lets the assistant operate it through Cua
+// Driver, asking first when that turns computer use on for the hub, and whether it can now. What is missing comes with
+// what to do:
 // "Install Cua Driver" (after a confirmation) when it is not there, "Grant access" when a permission is missing (macOS asks on the
 // Mac's own screen), the node's progress while it works, and how to turn on Screen Sharing while it is off. The live screen
 // itself (/screen/<mid>) is the page's "View screen" button (MachineDetail), whatever Cua Driver's state; while macOS asks
@@ -21,6 +22,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
   const [confirmInstall, setConfirmInstall] = useState(false);
+  const [confirmOn, setConfirmOn] = useState(false);
   const shown = fresh ?? computer;
   const enabled = shown.enabled;
   const watching = computerWatching(shown, online);
@@ -30,6 +32,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
   const reads = useRef<ReturnType<typeof latestRequest<MachineComputer>> | null>(null);
   useEffect(() => {
     setFresh(null);
+    setConfirmOn(false); // the question was about the Mac left behind
     // a failed read leaves the machine list's copy (or the last answer) on screen
     const line = latestRequest<MachineComputer>(setFresh, () => {});
     reads.current = line;
@@ -116,7 +119,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
             </div>
           </div>
           {saving && <Spinner />}
-          <Switch on={enabled} onChange={(on) => void set(on)} disabled={saving || !online} label={t("machines-computersection.allow")} />
+          <Switch on={enabled} onChange={(on) => (on && shown.plugin_off ? setConfirmOn(true) : void set(on))} disabled={saving || !online} label={t("machines-computersection.allow")} />
         </div>
         {v.kind !== "off" && (
           <div className="flex flex-col items-start gap-2.5 border-t border-line px-4 py-3">
@@ -163,7 +166,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
             {allowing && sharing && <p className="text-[11.5px] leading-relaxed text-ink-3">{t("machines-computersection.allow_from_here")}</p>}
           </div>
         )}
-        <AllowedComputerApps mid={mid} manager={manager} />
+        {!shown.plugin_off && <AllowedComputerApps mid={mid} manager={manager} />}
       </div>
       <Dialog
         open={confirmInstall}
@@ -189,6 +192,29 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
         <p className="text-[12.5px] leading-relaxed text-ink-2">
           {t(shown.backend === "lcu" ? "machines-computersection.install_confirm_lcu" : "machines-computersection.install_confirm")}
         </p>
+      </Dialog>
+      <Dialog
+        open={confirmOn}
+        onClose={() => setConfirmOn(false)}
+        title={t("machines-computersection.enable_title")}
+        footer={
+          <>
+            <Button tone="quiet" onClick={() => setConfirmOn(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              tone="primary"
+              onClick={() => {
+                setConfirmOn(false);
+                void set(true);
+              }}
+            >
+              {t("machines-computersection.enable")}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-meta leading-relaxed text-ink-2">{t("machines-computersection.enable_body")}</p>
       </Dialog>
     </section>
   );

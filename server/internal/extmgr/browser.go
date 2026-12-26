@@ -2,8 +2,8 @@ package extmgr
 
 // The assistant driving a browser on the user's Macs through ego lite: the built-in plugin ego, off until the user
 // turns it on, then Mac by Mac. While it is off no node is asked about ego, the assistant
-// has no browser_* tools and the machines carry no Browser. Like the plugin cua (computer.go), whose settings, switch
-// and tool results it shares.
+// has no browser_* tools and each Mac's Browser says only that it is off. Like the plugin cua (computer.go), whose
+// settings, switch and tool results it shares.
 
 import (
 	"context"
@@ -38,15 +38,19 @@ func egoManifest(h *Manager) *extension.Manifest {
 		Configuration: json.RawMessage(egoConfig), Node: builtinNode("machines")}
 }
 
-// browserOf is m's proto.Machine.Browser: nil unless the plugin is on and m is a Mac; else the last status its node
-// gave (every Mac's while the plugin is on), with Enabled when the plugin is on for m.
+// browserOf is m's proto.Machine.Browser: nil unless m is a Mac and the hub has the plugin. While the plugin is off it
+// says only that (PluginOff: m's switch turns it on); else the last status its node gave, with Enabled when the plugin
+// is on for m.
 func (h *Manager) browserOf(m *Machine) *proto.Browser {
 	s := h.machineExtension(egoExtensionID)
 	m.mu.Lock()
 	darwin, last := m.info.OS == "darwin", m.browser
 	m.mu.Unlock()
-	if !s.On || !darwin {
+	switch {
+	case !darwin || !s.On && !s.Off:
 		return nil
+	case s.Off:
+		return &proto.Browser{PluginOff: true}
 	}
 	b := proto.Browser{}
 	if last != nil {
@@ -56,10 +60,10 @@ func (h *Manager) browserOf(m *Machine) *proto.Browser {
 	return &b
 }
 
-// refreshBrowser asks m's node what it has of ego lite now, while the plugin is on and m is online; the machine list
-// goes out again when that changed.
+// refreshBrowser asks m's node what it has of ego lite now, while the plugin is on for m and m is online; the machine
+// list goes out again when that changed.
 func (h *Manager) refreshBrowser(ctx context.Context, m *Machine) *proto.Browser {
-	if b := h.browserOf(m); b == nil || !m.isOnline() {
+	if b := h.browserOf(m); b == nil || !b.Enabled || !m.isOnline() {
 		return b
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -101,10 +105,10 @@ func sameBrowser(a, b proto.Browser) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// browserChanged: the plugin was turned on or off, or its machines changed: ask the Macs again.
+// browserChanged: the plugin was turned on or off, or its machines changed: ask the Macs it is on for again.
 func (h *Manager) browserChanged(ctx context.Context) {
 	for _, m := range h.machinesNow() {
-		if b := h.browserOf(m); b != nil && m.isOnline() {
+		if b := h.browserOf(m); b != nil && b.Enabled && m.isOnline() {
 			go h.refreshBrowser(ctx, m)
 		}
 	}
@@ -112,7 +116,7 @@ func (h *Manager) browserChanged(ctx context.Context) {
 }
 
 // getBrowser: GET /api/v1/machines/{mid}/browser, what the Mac has of ego lite now (the machine page asks when it
-// opens, and again while its setup goes on). 404 while the plugin is off or it is not a Mac.
+// opens, and again while its setup goes on). 404 when it is not a Mac or the hub has no such plugin.
 func (h *Manager) getBrowser(w http.ResponseWriter, r *http.Request, m *Machine) {
 	b := h.refreshBrowser(r.Context(), m)
 	if b == nil {
@@ -135,7 +139,7 @@ func (h *Manager) putBrowser(w http.ResponseWriter, r *http.Request, m *Machine)
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-browser.err_off"))
 		return
 	}
-	if err := h.setExtensionMachine(r.Context(), egoExtensionID, m.cfg.ID, in.Enabled); err != nil {
+	if err := h.switchMachine(r.Context(), egoExtensionID, m.cfg.ID, in.Enabled, actor(r)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -252,8 +256,11 @@ func (h *Manager) browserMachine(name string) (*Machine, error) {
 	if m == nil {
 		return nil, fmt.Errorf("no machine %q (the browser is on for: %s)", name, ids)
 	}
-	if b := h.browserOf(m); b == nil || !b.Enabled {
-		return nil, fmt.Errorf("the browser on %s is not turned on (on for: %s); the user turns it on on the machine's page in the app", m.cfg.ID, ids)
+	switch b := h.browserOf(m); {
+	case b == nil:
+		return nil, fmt.Errorf("%s has no browser to drive: browser use is for the user's Macs (on for: %s)", m.cfg.ID, ids)
+	case !b.Enabled:
+		return nil, fmt.Errorf("the browser on %s is not turned on (on for: %s). %s", m.cfg.ID, ids, h.turnOnHint(egoExtensionID, m))
 	}
 	if !m.isOnline() {
 		return nil, fmt.Errorf("%s is offline", m.cfg.ID)

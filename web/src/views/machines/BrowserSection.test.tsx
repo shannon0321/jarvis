@@ -36,7 +36,7 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   });
 }
 
-const notInstalled: MachineBrowser = { enabled: true, installed: false };
+const notInstalled: MachineBrowser = { enabled: true, installed: false, can_install: true };
 const ready: MachineBrowser = { enabled: true, installed: true, set_up: true, ready: true, version: "1.0" };
 // the first-run setup was opened on the Mac: the page asks again every 2 s
 const settingUp: MachineBrowser = { enabled: true, installed: true, set_up: false, job: { kind: "open", state: "running" } };
@@ -185,5 +185,59 @@ describe("BrowserSection actions", () => {
     expect(logins()).not.toBeNull();
     tick(6000);
     expect(pending).toHaveLength(4);
+  });
+});
+
+describe("BrowserSection first enable and download", () => {
+  const dialog = () => document.body.querySelector('[role="dialog"]');
+  const dialogButton = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === label)!;
+  const firstTime: MachineBrowser = { enabled: false, plugin_off: true };
+
+  it("asks before turning browser use on for the hub, and sends nothing until allowed", async () => {
+    render("mac", firstTime);
+    expect(pending).toHaveLength(0); // off: nothing is asked of the Mac
+    act(() => sw()!.click());
+    expect(dialog()?.textContent).toContain("允许助手用这台的浏览器？");
+    expect(pending).toHaveLength(0);
+    act(() => dialogButton("取消").click());
+    expect(dialog()).toBeNull();
+    expect(pending).toHaveLength(0);
+    expect(sw()?.getAttribute("aria-checked")).toBe("false");
+
+    act(() => sw()!.click());
+    act(() => dialogButton("允许").click());
+    expect(dialog()).toBeNull();
+    expect(pending[0]).toMatchObject({ method: "PUT", path, body: { enabled: true } });
+    await answer(pending[0], notInstalled);
+    expect(sw()?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("turns on at once when browser use is on already", () => {
+    render("mac", { enabled: false });
+    act(() => sw()!.click());
+    expect(dialog()).toBeNull();
+    expect(pending[0]).toMatchObject({ method: "PUT", path, body: { enabled: true } });
+  });
+
+  it("drops the question when another Mac is shown", () => {
+    render("a", firstTime);
+    act(() => sw()!.click());
+    expect(dialog()).not.toBeNull();
+    render("b", firstTime);
+    expect(dialog()).toBeNull();
+    expect(pending).toHaveLength(0);
+  });
+
+  it("links to the download and checks again, with no install button, when the Mac cannot download it", async () => {
+    const byHand: MachineBrowser = { enabled: true, installed: false };
+    render("mac", byHand);
+    await answer(pending[0]!, byHand);
+    const link = host.querySelector<HTMLAnchorElement>('a[href="https://lite.ego.app"]')!;
+    expect(link.textContent).toBe("下载 ego lite");
+    expect(link.target).toBe("_blank");
+    expect(host.querySelectorAll("[data-step]")).toHaveLength(2);
+    expect(button("安装 ego lite")).toBeUndefined();
+    act(() => button("再检查一次")!.click());
+    expect(pending[1]).toMatchObject({ method: "GET", path });
   });
 });

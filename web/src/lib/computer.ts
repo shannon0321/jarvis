@@ -15,6 +15,8 @@ export interface ComputerJob {
 
 export interface MachineComputer {
   enabled: boolean;
+  /** Computer use is off for the whole hub: this Mac's switch turns it on too, so the page asks first. */
+  plugin_off?: boolean;
   installed?: boolean;
   version?: string;
   daemon?: boolean;

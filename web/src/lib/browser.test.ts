@@ -10,10 +10,20 @@ describe("浏览器（ego lite）区块", () => {
   });
 
   it("没装时给安装，装失败时说原因并给重新安装", () => {
-    expect(browserView(on(), true)).toMatchObject({ kind: "install", retry: false });
-    const failed = browserView(on({ job: { kind: "install", state: "failed", error: "签名不对" } }), true);
+    expect(browserView(on({ can_install: true }), true)).toMatchObject({ kind: "install", retry: false });
+    const failed = browserView(on({ can_install: true, job: { kind: "install", state: "failed", error: "签名不对" } }), true);
     expect(failed).toMatchObject({ kind: "install", retry: true });
     expect(failed.kind === "install" && failed.text).toContain("签名不对");
+  });
+
+  it("says where to get it, not to install, when the Mac has no download link", () => {
+    const v = browserView(on(), true);
+    expect(v.kind).toBe("download");
+    if (v.kind === "download") expect(v.steps.map((s) => [s.id, s.done])).toEqual([["download", false], ["first_run", false]]);
+    // an older node says nothing of can_install, and an install it failed for want of a link shows the same, not its words
+    const failed = browserView(on({ job: { kind: "install", state: "failed", error: "no ego lite download link is set" } }), true);
+    expect(failed.kind).toBe("download");
+    expect(failed.kind === "download" && failed.text).not.toContain("download link");
   });
 
   it("安装中显示进度", () => {

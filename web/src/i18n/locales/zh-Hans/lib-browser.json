@@ -3,6 +3,8 @@
   "step_import": "首次设置里选从 Chrome（或别的浏览器）导入数据：网站的登录状态会一起带过来。macOS 会多次要钥匙串密码，每次都输那台 Mac 的登录密码。不想导入可以跳过",
   "step_finish": "做完首次设置，它会装上 ego-browser 命令",
   "step_recheck": "回到这里点「再检查一次」",
+  "step_download": "在那台 Mac 上从 ego 官网下载并安装 ego lite",
+  "step_first_run": "打开它做完首次设置，回到这里点「再检查一次」",
   "ready_setup": "首次设置做完了",
   "ready_imported": "已导入另一个浏览器的数据，助手能用那些网站的登录",
   "ready_not_imported": "没有导入别的浏览器的数据：要用的网站先在 ego lite 里登录一次",
