@@ -1,4 +1,5 @@
 mcp_sources accepts {version:1,sources:[...]} or, for add/set, one source definition.
+Use a driver or backend ID such as playwright, chrome, or desktop. The computer and browser prefixes are reserved.
 
 Source fields: id, transport (stdio, script, or streamable-http), command (absolute argv for stdio), script (absolute path), args (optional script arguments), env, secret_env, allowed_hosts,
 url (HTTP(S)), headers, secret_headers, read_only_tools (exact upstream names), approval (ask), work_computers,

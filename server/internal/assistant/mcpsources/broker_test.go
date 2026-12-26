@@ -409,9 +409,15 @@ func TestStdioSourceApprovalShowsChangesAndRequiresFreshSecretsForNewDestination
 func TestSourceNamesAreBoundedAndCannotCollide(t *testing.T) {
 	t.Parallel()
 	r := newBroker(t)
-	for _, id := range append(slices.Clone(reserved), "installed", "demo_one", "Demo", strings.Repeat("x", 17)) {
+	ids := slices.Concat(reserved, []string{"computer", "browser", "installed", "demo_one", "Demo", strings.Repeat("x", 17)})
+	for _, id := range ids {
 		if out := r.settings("add", definition{ID: id, Transport: stdio, Command: []string{"/bin/demo"}}, map[string]any{"dry_run": true}); !out.IsError {
 			t.Errorf("accepted %q", id)
+		}
+	}
+	for _, id := range []string{"playwright", "chrome", "desktop"} {
+		if out := r.settings("add", definition{ID: id, Transport: stdio, Command: []string{"/bin/demo"}}, map[string]any{"dry_run": true}); out.IsError {
+			t.Errorf("rejected driver ID %q: %+v", id, out)
 		}
 	}
 	long := strings.Repeat("Demo-_", 20)

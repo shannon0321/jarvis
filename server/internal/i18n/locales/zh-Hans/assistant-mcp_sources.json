@@ -37,7 +37,7 @@
   "secret_args": "MCP 来源参数包含密钥。请只声明字段名，并在审批卡的掩码字段中输入密钥或引用。",
   "secret_missing": "必填的 MCP 来源密钥为空或无效。",
   "secret_resolve": "管理器无法打开或解析 MCP 来源密钥。",
-  "source_id": "请选择唯一的来源 ID。它必须以小写字母开头，最多 16 个小写字母或数字。内置和已安装连接器的前缀为保留项。",
+  "source_id": "请选择唯一的来源 ID，最多使用 16 个小写字母或数字，并以小写字母开头。computer、browser 等内置前缀及连接器前缀均为保留项。请按驱动或后端命名，例如 playwright、chrome 或 desktop。",
   "stale_schema": "参数与当前工具定义不符。请使用 persona_call 的 describe=true 查看当前定义后再调用。",
   "stdio": "stdio 来源需要绝对可执行文件路径，并通过环境字段传递凭证。",
   "store": "MCP 来源设置存储不可用。",

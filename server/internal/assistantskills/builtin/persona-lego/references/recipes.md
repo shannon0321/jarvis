@@ -73,3 +73,74 @@ until you choose Always there.
  "hooks":{"id":"ask-before-the-phone-acts","event":"PreToolCall","handler":{"type":"declarative","action":"ask_owner","reason":"Acting on the phone needs your yes"},
   "match":{"tool_names":["android_mobile_click_on_screen_at_coordinates","android_mobile_double_tap_on_screen","android_mobile_long_press_on_screen_at_coordinates","android_mobile_drag_on_screen","android_mobile_swipe_on_screen","android_mobile_press_button","android_mobile_type_keys","android_mobile_fill_text","android_mobile_open_url","android_mobile_launch_app","android_mobile_terminate_app","android_mobile_install_app","android_mobile_get_foreground_app","android_mobile_set_orientation","android_mobile_get_orientation","android_mobile_fold_device","android_mobile_set_location","android_mobile_clipboard","android_mobile_get_device_logs","android_mobile_save_screenshot","android_mobile_start_screen_recording","android_mobile_stop_screen_recording","android_mobile_list_crashes","android_mobile_get_crash","android_get_more_tools"]}}}
 ```
+
+## 7. An external browser with separate read and action calls
+
+Run a pinned [Playwright MCP](https://github.com/microsoft/playwright-mcp) release on the selected node with
+`--headless --isolated --host 127.0.0.1 --port 8931`. Use a fresh profile and restrict browser egress where the server runs.
+Replace `example-node` with the node's machine ID. Give the `weboperator` role only to Agents that need this source.
+
+```json
+{"mcp_sources":{"id":"playwright","transport":"streamable-http","machine_id":"example-node","url":"http://127.0.0.1:8931/mcp",
+  "read_only_tools":["browser_console_messages"]},
+ "tool_policy":{"version":1,"roles":{"weboperator":{"extends":"worker","allow":["source:playwright"]}}}}
+```
+
+For [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp), use `chrome` as the ID and in the
+grant, and `list_console_messages` as the read. For a sandbox-compatible `stdio` installation, use `machine_id` and
+an absolute `command` array with `--headless`, `--isolated`, and `--no-usage-statistics` in place of `url`. You can
+also connect a trusted loopback service that speaks Streamable HTTP. For
+`stdio`, give `allowed_hosts` only the needed outbound hosts (for example, `["example.com"]`). This field controls
+sandbox proxy egress. HTTP sources reject it and rely on the service's own egress limits. The loopback URL identifies
+the MCP endpoint only.
+
+Use exact upstream names in `read_only_tools`. Keep snapshot and screenshot calls gated when their schema allows writing
+a file. Add them as reads only when the server exposes inspection-only calls that return results inline. Leave click,
+fill, and navigation out of `read_only_tools` so Persona treats them as actions.
+
+On a turn marked as influenced by untrusted input, the S5.1 taint fence lets permitted reads follow normal policy.
+Actions require fresh owner approval even if previously allowed with Always. Persona refuses the call if it cannot
+reach the owner for approval.
+
+## 8. A local script bridge on a personal node
+
+Save this executable on the selected Linux or macOS node. This example exposes one fixed headless operation. For a
+bridge with more tools, declare each operation explicitly and handle its JSON stdin without evaluating it as shell code.
+
+```sh
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+  --describe)
+    cat <<'JSON'
+{"tools":[{"name":"read_platform","description":"Read the sandbox platform","inputSchema":{"type":"object","additionalProperties":false}}]}
+JSON
+    ;;
+  read_platform)
+    cat >/dev/null
+    uname -s
+    ;;
+  *)
+    printf '%s\n' 'Unknown tool' >&2
+    exit 2
+    ;;
+esac
+```
+
+After reviewing the script, use `chmod +x /usr/local/bin/desktop-bridge`. Compute its SHA-256 with `sha256sum` or
+`shasum -a 256`, then pass the hex digest to `personad mcp-script --check --expect-sha256 "$digest" -- /usr/local/bin/desktop-bridge`.
+The check executes `--describe` to validate the catalog.
+
+```json
+{"mcp_sources":{"id":"desktop","transport":"script","machine_id":"example-node","script":"/usr/local/bin/desktop-bridge",
+  "read_only_tools":["read_platform"]},
+ "tool_policy":{"version":1,"roles":{"desktopreader":{"extends":"worker","allow":["source:desktop"]}}}}
+```
+
+Use the real machine ID and absolute path. Persona inspects the script on that node and pins its SHA-256 on approval.
+Set the source again to review and approve changed bytes. The S6a-1 default-deny sandbox gives the script temporary
+scratch space and restricts host files and networking. Keep the bridge headless. For a separate headless service on
+host loopback use the HTTP recipe above. Host GUI sessions, protected system dialogs, and existing browser profiles
+are outside this script's sandbox boundary. Keep that boundary in place and use the authorized desktop integration
+for live GUI work.

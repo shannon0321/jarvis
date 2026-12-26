@@ -72,7 +72,8 @@ var (
 	headerName     = lazyre.New(`^[A-Za-z0-9!#$%&'*+.^_|` + "\x60" + `~-]+$`)
 	hostName       = lazyre.New(`^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 	normalizedTool = lazyre.New(`[^a-z0-9]+`)
-	reserved       = []string{"persona", "ext", "mcp", "task", "tasks", "todo", "todos", "agent", "agents", "a2a",
+	// Source IDs become tool prefixes. Reserve the built-in computer and browser namespaces.
+	reserved = []string{"persona", "ext", "mcp", "task", "tasks", "todo", "todos", "agent", "agents", "a2a",
 		"knowledge", "machine", "machines", "schedule", "decision", "decisions", "condition", "conditions", "report",
 		"session", "secret", "secrets", "inbox", "ask", "interaction", "list", "computer", "browser", compat.MCPServer}
 )

@@ -16,7 +16,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/secretkey"
 )
@@ -657,6 +659,12 @@ func TestDerivedRolesBoundEveryAgentTheyAreGivenTo(t *testing.T) {
 	}
 }
 
+type legoRecipeDevices struct{ *fleetDevs }
+
+func (d legoRecipeDevices) NodeAnnounced(machine, capability string) bool {
+	return machine == "example-node" && (capability == nodeproto.MCPSourceBroker || capability == nodeproto.MCPSourceLoopbackHTTP)
+}
+
 // Every recipe of the persona-lego skill is ready to use: its dry run finds no fault, and setting it asks the owner only
 // where the recipe says so.
 func TestLegoRecipesAreReadyToUse(t *testing.T) {
@@ -669,13 +677,24 @@ func TestLegoRecipesAreReadyToUse(t *testing.T) {
 		value, _, _ := strings.Cut(part, "\n```")
 		values = append(values, value)
 	}
-	asks := []bool{true, false, true, false, true, true}
+	asks := []bool{true, false, true, false, true, true, true, true}
 	if len(values) != len(asks) {
 		t.Fatalf("%d recipes, want %d", len(values), len(asks))
 	}
 	for i, value := range values {
 		s, _, tool := policyMain(t)
 		t.Cleanup(s.mcpSources.Close)
+		devices := legoRecipeDevices{newFleetDevs()}
+		devices.add("server", "server")
+		devices.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
+		devices.add("example-node", "example-node").call = func(method string, raw json.RawMessage) (any, error) {
+			var req proto.MCPSourceDiscoverRequest
+			if method != nodeproto.MCPSourceDiscover || json.Unmarshal(raw, &req) != nil || req.Inspect != "/usr/local/bin/desktop-bridge" {
+				return nil, fmt.Errorf("unexpected recipe node call %s with %s", method, raw)
+			}
+			return mcpscript.Inspection{Path: req.Inspect, SHA256: strings.Repeat("a", 64)}, nil
+		}
+		s.devs = devices
 		call := func(dryRun bool) proto.ToolResult {
 			args, err := json.Marshal(map[string]any{"action": "set", "key": "lego_bundle", "dry_run": dryRun, "value": json.RawMessage(value)})
 			if err != nil {
