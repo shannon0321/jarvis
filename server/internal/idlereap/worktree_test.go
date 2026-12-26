@@ -98,7 +98,7 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 		{TodoID: "todo_main", Machine: "box", Dir: "/src/app"},
 		{TodoID: "todo_act", Machine: "box", Dir: "/wt/act"},
 		{TodoID: "todo_err", Machine: "box", Dir: "/wt/err"},
-		{TodoID: "todo_missing", Machine: "box", Dir: "/wt/missing"},
+		{TodoID: "todo_missing", Machine: "other-box", Dir: "/wt/missing"},
 	}
 	activeDirs := map[[2]string]bool{{"box", "/wt/act"}: true}
 
@@ -110,8 +110,8 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 		t.Fatalf("active directory was probed: %d", statusCalls["/wt/act"])
 	}
 
-	// Within retry window, skipped worktrees are not re-probed.
-	r.Reclaim(ctx, now.Add(time.Minute), 10*time.Minute, candidates[1:], activeDirs, statusFn, removeFn, logf)
+	// Within the retry window, the other machine is absent and present skips stay backed off.
+	r.Reclaim(ctx, now.Add(time.Minute), 10*time.Minute, candidates[1:len(candidates)-1], activeDirs, statusFn, removeFn, logf)
 	if statusCalls["/wt/dirty"] != 1 || statusCalls["/wt/unm"] != 1 || statusCalls["/src/app"] != 1 {
 		t.Fatalf("backoff did not hold: %v", statusCalls)
 	}
@@ -126,7 +126,7 @@ func TestWorktreeReclaimerSafelyRemovesCleanMergedAndSkipsUnsafe(t *testing.T) {
 		t.Fatalf("non-worktree main repo was re-probed after permanent skip: %d", statusCalls["/src/app"])
 	}
 	if statusCalls["/wt/missing"] != 1 || statusCalls["/wt/err"] != 2 {
-		t.Fatalf("want one missing directory probe and two transient probes: %v", statusCalls)
+		t.Fatalf("want zero additional probes for the returning machine and one transient retry: %v", statusCalls)
 	}
 	if len(removed) != 2 || removed[1] != "/wt/dirty" {
 		t.Fatalf("cleaned worktree was not reclaimed after backoff: %v", removed)

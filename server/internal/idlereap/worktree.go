@@ -204,8 +204,9 @@ func (r *WorktreeReclaimer) forget(key [2]string) {
 
 func (r *WorktreeReclaimer) prune(present map[[2]string]bool) {
 	r.mu.Lock()
-	for k := range r.tried {
-		if !present[k] {
+	// A machine's candidates can be absent while the machine is unreachable.
+	for k, a := range r.tried {
+		if !present[k] && !a.permanent {
 			delete(r.tried, k)
 		}
 	}
