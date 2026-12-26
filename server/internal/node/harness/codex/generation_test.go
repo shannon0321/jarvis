@@ -47,6 +47,12 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 	}
 	app.app.onThread("turn/completed", map[string]any{"turn": map[string]string{"id": "turn-1", "status": "completed"}})
 	old.listed(func(r listedRow) bool { return r.SessionID == id && r.Status != proto.StatusWorking })
+	var offline []harness.OfflineTransfer
+	batch := harness.OfflineBatch{Entries: []harness.OfflineTransfer{{SessionID: id, Epoch: 3}}}
+	if err := old.node.Call(old.ctx, "runtime.release_batch", batch, &offline); err != nil ||
+		len(offline) != 1 || offline[0].Error == nil || offline[0].Error.Code != harness.ErrBusy.Code {
+		t.Fatalf("offline release took a warm app-server: %+v, %v", offline, err)
+	}
 	var released struct {
 		Epoch  int64           `json:"epoch"`
 		Record json.RawMessage `json:"record"`
@@ -79,6 +85,52 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 	_ = json.Unmarshal(resumed.app.receive("thread/resume").Params, &params)
 	if params["threadId"] != mainThread {
 		t.Fatalf("thread/resume = %v", params)
+	}
+}
+
+func TestOfflineCommitLeavesARecordChangedAfterPreparation(t *testing.T) {
+	r := NewRuntime(Config{})
+	entries := []harness.OfflineTransfer{{SessionID: "offline", Record: json.RawMessage(`{"session_id":"offline","thread":"thread"}`)}}
+	if err := r.AdoptOffline(entries); err != nil || entries[0].Error != nil {
+		t.Fatalf("seed: %v %+v", err, entries[0].Error)
+	}
+	r.Drain(true)
+	entries[0].Record = nil
+	if err := r.ReleaseOffline(entries, false); err != nil || entries[0].Error != nil || len(entries[0].Record) == 0 {
+		t.Fatalf("prepare: %v %+v", err, entries[0])
+	}
+	r.mu.Lock()
+	r.sessions["offline"].row.Title = "Updated"
+	r.mu.Unlock()
+	if err := r.ReleaseOffline(entries, true); err != nil || entries[0].Error == nil || entries[0].Error.Code != harness.ErrBusy.Code {
+		t.Fatalf("commit accepted a stale record: %v %+v", err, entries[0])
+	}
+	if held, _ := r.Held(); held != 1 {
+		t.Fatalf("commit dropped the record edited while offline: held=%d", held)
+	}
+}
+
+func TestOfflineAdoptionReplayKeepsASuccessorEdit(t *testing.T) {
+	r := NewRuntime(Config{})
+	entry := harness.OfflineTransfer{SessionID: "offline", Record: json.RawMessage(`{"session_id":"offline","thread":"thread"}`)}
+	if err := r.AdoptOffline([]harness.OfflineTransfer{entry}); err != nil {
+		t.Fatal(err)
+	}
+	baseline := []harness.OfflineTransfer{{SessionID: "offline"}}
+	if err := r.ReleaseOffline(baseline, false); err != nil || baseline[0].Error != nil || len(baseline[0].Record) == 0 {
+		t.Fatalf("snapshot: %v %+v", err, baseline[0])
+	}
+	digest := harness.OfflineRecordFingerprint(baseline[0].Record)
+	entry.Before = &digest
+	entry.Record = json.RawMessage(`{"session_id":"offline","thread":"thread","title":"From predecessor"}`)
+	first := []harness.OfflineTransfer{entry}
+	if err := r.AdoptOffline(first); err != nil || first[0].Error != nil || r.sessions["offline"].row.Title != "From predecessor" {
+		t.Fatalf("adopt: %v %+v", err, first[0])
+	}
+	r.sessions["offline"].row.Title = "Edited on successor"
+	replay := []harness.OfflineTransfer{entry}
+	if err := r.AdoptOffline(replay); err != nil || replay[0].Error != nil || r.sessions["offline"].row.Title != "Edited on successor" {
+		t.Fatalf("replay replaced the newer title: %v %+v", err, replay[0])
 	}
 }
 

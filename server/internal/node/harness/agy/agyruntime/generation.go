@@ -1,6 +1,7 @@
 package agyruntime
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -106,13 +107,54 @@ func (r *Runtime) elderGone() {
 
 // Release stops the session's server once nothing of it runs or waits, and gives its row.
 func (r *Runtime) Release(id string) (json.RawMessage, error) {
-	unlock := r.lockAttach(id) // no input takes the server between the check and its removal (as the idle reaper)
+	return r.release(id, false, nil)
+}
+
+func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool) error {
+	ids := harness.ReleaseOffline(entries, commit, r.release)
+	if len(ids) != 0 {
+		r.mu.Lock()
+		r.finishReleaseLocked(ids)
+		r.mu.Unlock()
+		r.publish()
+	}
+	return nil
+}
+
+// OfflineSessions identifies processless sessions whose published status can still be idle.
+func (r *Runtime) OfflineSessions() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for id, s := range r.sessions {
+		if r.publishedLocked(s) && !s.IsSubagent && r.natives[id] == nil && !running(s) && r.quietLocked(id, s) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (json.RawMessage, error) {
+	var unlock func()
+	if offline {
+		var ok bool
+		unlock, ok = r.attaching.TryLock(id)
+		if !ok {
+			return nil, harness.ErrBusy
+		}
+	} else {
+		unlock = r.lockAttach(id)
+	}
 	defer unlock()
 	r.mu.Lock()
 	s, ok := r.sessions[id]
 	if !ok {
 		r.mu.Unlock()
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
+	}
+	if offline && (s.IsSubagent || r.natives[id] != nil || running(s)) {
+		r.mu.Unlock()
+		return nil, harness.ErrBusy
 	}
 	if blocker := r.quietBlockerLocked(id, s, nil); blocker != "" {
 		r.mu.Unlock()
@@ -121,37 +163,57 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 		}
 		return nil, harness.ErrBusy
 	}
-	if s.hasInput() {
-		s.clearForeground()
-	}
 	n := r.natives[id]
-	if seen, ok := r.watermarks[id]; ok {
-		s.Watermark = &seen
+	record, err := r.releaseRecordLocked(id, s)
+	if err != nil || offline && expected == nil {
+		r.mu.Unlock()
+		return record, err
+	}
+	if offline && !bytes.Equal(record, expected) {
+		r.mu.Unlock()
+		return nil, harness.ErrBusy
 	}
 	if n != nil {
 		n.reaped = true // its exit leaves the session's work alone (watchNative)
 		delete(r.natives, id)
 	}
 	delete(r.sessions, id)
-	for key, child := range r.sessions { // a conversation's subagents are listed with it, and end with its server
-		if child.IsSubagent && (child.ParentSessionID == id || child.RootSessionID == id) {
-			delete(r.sessions, key)
-		}
-	}
 	delete(r.live, id)
 	delete(r.turns, id)
 	delete(r.watermarks, id)
 	delete(r.stopped, id)
-	err := r.saveInventoryLocked()
+	if !offline {
+		r.finishReleaseLocked(map[string]bool{id: true})
+	}
 	r.mu.Unlock()
 	if n != nil {
 		_ = n.conn.Close() // stops the server: its input ends, then its process group (agyhost)
 	}
-	if err != nil && r.cfg.Logf != nil {
+	if !offline {
+		r.publish()
+	}
+	return record, nil
+}
+
+func (r *Runtime) releaseRecordLocked(id string, s row) (json.RawMessage, error) {
+	if s.hasInput() {
+		s.clearForeground()
+	}
+	if seen, ok := r.watermarks[id]; ok {
+		s.Watermark = &seen
+	}
+	return json.Marshal(s)
+}
+
+func (r *Runtime) finishReleaseLocked(ids map[string]bool) {
+	for key, child := range r.sessions {
+		if child.IsSubagent && (ids[child.ParentSessionID] || ids[child.RootSessionID]) {
+			delete(r.sessions, key)
+		}
+	}
+	if err := r.saveInventoryLocked(); err != nil && r.cfg.Logf != nil {
 		r.cfg.Logf("agy: write %s: %v", r.cfg.State, err)
 	}
-	r.publish()
-	return json.Marshal(s)
 }
 
 // Adopt lists a released session, not running: its next input starts a server on its conversation here. A record from
@@ -159,42 +221,113 @@ func (r *Runtime) Release(id string) (json.RawMessage, error) {
 // runner is rid of it, and nothing changes here. Taken for the session, it brought back the model, the mode and the
 // errors of its day, and called the session this runner's while the one that serves it still had a turn.
 func (r *Runtime) Adopt(id string, record json.RawMessage) error {
-	var s row
-	if err := json.Unmarshal(record, &s); err != nil {
+	entries := []harness.OfflineTransfer{{SessionID: id, Record: record}}
+	if err := r.adopt(entries, false); err != nil {
 		return err
 	}
-	if s.SessionID != id {
-		return fmt.Errorf("agy: adopt %s: the row is %s's", id, s.SessionID)
+	if entries[0].Error != nil {
+		return entries[0].Error
+	}
+	return nil
+}
+
+func (r *Runtime) AdoptOffline(entries []harness.OfflineTransfer) error {
+	return r.adopt(entries, true)
+}
+
+func (r *Runtime) adopt(entries []harness.OfflineTransfer, offline bool) error {
+	r.state.mu.Lock()
+	err := r.adoptAndSave(entries, offline)
+	r.state.mu.Unlock()
+	if err == nil {
+		r.publish()
+	}
+	return err
+}
+
+func (r *Runtime) adoptAndSave(entries []harness.OfflineTransfer, offline bool) error {
+	adopted := make(map[string]bool, len(entries))
+	var accepted bool
+	r.mu.Lock()
+	if offline && r.draining {
+		r.mu.Unlock()
+		return &rpc.Error{Code: "generation_state"}
+	}
+	for i := range entries {
+		e := &entries[i]
+		ok, err := r.adoptLocked(e.SessionID, e.Record, offline, e.Before)
+		if err != nil {
+			e.Refuse(err)
+		} else {
+			accepted = true
+			if ok {
+				adopted[e.SessionID] = true
+			}
+		}
+	}
+	if len(adopted) != 0 {
+		for key, child := range r.sessions {
+			if child.IsSubagent && (adopted[child.ParentSessionID] || adopted[child.RootSessionID]) {
+				delete(r.elders, key)
+			}
+		}
+	}
+	if len(adopted) != 0 || offline && accepted {
+		if err := r.saveInventoryLocked(); err != nil {
+			r.mu.Unlock()
+			return err
+		}
+	}
+	// A replay must also sync a pending snapshot left by a failed write, even when every row is already in memory.
+	raw, seq := r.state.pending, r.state.seq
+	r.mu.Unlock()
+	if err := r.writeStateLocked(raw); err != nil {
+		return err
 	}
 	r.mu.Lock()
+	if r.state.seq == seq {
+		r.state.pending = nil
+	}
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, before *string) (bool, error) {
+	var s row
+	if err := json.Unmarshal(record, &s); err != nil {
+		return false, err
+	}
+	if s.SessionID != id || s.IsSubagent {
+		return false, fmt.Errorf("agy: adopt %s: the row is %s's", id, s.SessionID)
+	}
 	if s.UpdatedAt.Before(r.left[id]) {
-		r.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	if r.natives[id] != nil || !r.quietLocked(id, s) {
-		r.mu.Unlock()
-		return harness.ErrBusy // never two servers for one conversation
+		return false, harness.ErrBusy // never two servers for one conversation
+	}
+	if old, ok := r.sessions[id]; offline && ok && !old.discovered {
+		if _, elder := r.elders[id]; !elder {
+			if s.UpdatedAt.Before(old.UpdatedAt) {
+				return false, nil
+			}
+			if before != nil {
+				current, err := r.releaseRecordLocked(id, old)
+				if err != nil {
+					return false, err
+				}
+				if harness.OfflineRecordFingerprint(current) != *before {
+					return false, nil
+				}
+			}
+		}
 	}
 	if s.hasInput() {
 		s.clearForeground()
 	}
 	r.restoreLocked(id, s)
 	delete(r.elders, id)
-	for key, child := range r.sessions { // its subagents came with it
-		if child.IsSubagent && (child.ParentSessionID == id || child.RootSessionID == id) {
-			delete(r.elders, key)
-		}
-	}
-	err := r.saveInventoryLocked()
-	r.mu.Unlock()
-	if err == nil {
-		err = r.syncState() // the adopted row is this generation's once State holds it
-	}
-	if err != nil {
-		return err
-	}
-	r.publish()
-	return nil
+	return true, nil
 }
 
 // Held is how many sessions the host can still ask it to release, and whether it drains. A subagent goes with its

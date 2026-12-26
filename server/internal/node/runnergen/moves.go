@@ -1,6 +1,7 @@
 package runnergen
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 // message reaches the generation it moved to.
 type Moves struct {
 	path   string
+	write  func(string, []byte, os.FileMode) error
 	mu     sync.Mutex
 	epochs map[string]epoch
 	moving map[string]chan struct{}
@@ -34,11 +36,13 @@ type epoch struct {
 	Wait    *adoptionWait `json:"adoption_wait,omitempty"`
 }
 
-// Pending is a released session's record no runner has adopted yet.
+// Pending keeps the source record until the handover is confirmed.
 type Pending struct {
-	From   int64           `json:"from,omitempty"`
-	Kind   string          `json:"kind"`
-	Record json.RawMessage `json:"record"`
+	From    int64           `json:"from,omitempty"`
+	Kind    string          `json:"kind"`
+	Record  json.RawMessage `json:"record"`
+	Offline bool            `json:"offline,omitempty"`
+	Before  *string         `json:"before,omitempty"`
 }
 
 // An adoption refusal belongs to the released epoch. Keep it across host
@@ -61,7 +65,7 @@ func (m *Moves) setAdoptionWait(id string, expected, next *adoptionWait) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e := m.epochs[id]
-	if e.Wait != expected || expected == next || expected != nil && next != nil && *expected == *next {
+	if e.Wait != expected || sameWait(expected, next) {
 		return nil
 	}
 	e.Wait = next
@@ -69,12 +73,14 @@ func (m *Moves) setAdoptionWait(id string, expected, next *adoptionWait) error {
 	return m.saveLocked()
 }
 
+func sameWait(a, b *adoptionWait) bool { return a == b || a != nil && b != nil && *a == *b }
+
 // KeepEpochs bounds how many sessions' epochs are kept: the least recently moved go first.
 const KeepEpochs = 4096
 
 // Open is the moves kept at path ("": not kept).
 func Open(path string) *Moves {
-	m := &Moves{path: path, epochs: map[string]epoch{}, moving: map[string]chan struct{}{}}
+	m := &Moves{path: path, write: managerconf.WriteFileAtomic, epochs: map[string]epoch{}, moving: map[string]chan struct{}{}}
 	if raw, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(raw, &m.epochs)
 	}
@@ -111,11 +117,36 @@ func (m *Moves) begin(id string, pending *Pending) (int64, bool) {
 func (m *Moves) Released(id, kind string, record json.RawMessage, from int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.releasedLocked(id, &Pending{Kind: kind, Record: record, From: from})
+	return m.saveLocked()
+}
+
+func (m *Moves) releasedLocked(id string, p *Pending) {
 	e := m.epochs[id]
-	e.Pending = &Pending{Kind: kind, Record: record, From: from}
+	e.Pending = p
 	e.Handoff = nil
 	m.epochs[id] = e
-	return m.saveLocked()
+}
+
+func (m *Moves) releaseBatch(entries []OfflineMove, source Conn) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	before := make(map[string]epoch, len(entries))
+	for _, e := range entries {
+		before[e.ID] = m.epochs[e.ID]
+		m.releasedLocked(e.ID, &Pending{Kind: source.Kind, Record: e.Record, From: registration(source), Offline: true, Before: e.Before})
+	}
+	if err := m.saveLocked(); err != nil {
+		for id, e := range before {
+			if e == (epoch{}) {
+				delete(m.epochs, id)
+			} else {
+				m.epochs[id] = e
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // Back forgets id's pending record: the runner it left took it back.
@@ -150,19 +181,65 @@ func (m *Moves) End(id string, moved bool) error { return m.end(id, moved, 0) }
 func (m *Moves) end(id string, moved bool, to int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closeLocked(id)
+	if !moved {
+		return nil
+	}
+	m.advanceLocked(id, to, time.Now().UTC())
+	m.pruneLocked()
+	return m.saveLocked()
+}
+
+// ApplyBatch advances the confirmed epochs and releases every reservation.
+// A changed source can start a fresh handover from its current record.
+func (m *Moves) ApplyBatch(entries []OfflineMove, moved, renewed []string, waits map[string]*adoptionWait, to int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range entries {
+		m.closeLocked(e.ID)
+	}
+	changed := false
+	for id, wait := range waits {
+		e := m.epochs[id]
+		if !sameWait(e.Wait, wait) {
+			e.Wait = wait
+			m.epochs[id] = e
+			changed = true
+		}
+	}
+	for _, id := range renewed {
+		e := m.epochs[id]
+		e.Pending, e.Wait = nil, nil
+		m.epochs[id] = e
+	}
+	if len(moved) == 0 && len(renewed) == 0 && !changed {
+		return nil
+	}
+	now := time.Now().UTC()
+	for _, id := range moved {
+		m.advanceLocked(id, to, now)
+	}
+	m.pruneLocked()
+	return m.saveLocked()
+}
+
+func (m *Moves) closeLocked(id string) {
 	if done := m.moving[id]; done != nil {
 		close(done)
 		delete(m.moving, id)
 	}
-	if !moved {
-		return nil
-	}
+}
+
+func (m *Moves) advanceLocked(id string, to int64, at time.Time) {
 	old := m.epochs[id]
-	next := epoch{N: old.N + 1, At: time.Now().UTC()}
+	next := epoch{N: old.N + 1, At: at}
 	if p := old.Pending; p != nil && p.From != 0 && to != 0 && p.From != to {
 		next.Handoff = &handoff{Kind: p.Kind, From: p.From, To: to}
 	}
 	m.epochs[id] = next
+}
+
+func (m *Moves) pruneLocked() {
 	if len(m.epochs) > KeepEpochs {
 		ids := make([]string, 0, len(m.epochs))
 		for k, e := range m.epochs {
@@ -170,12 +247,11 @@ func (m *Moves) end(id string, moved bool, to int64) error {
 				ids = append(ids, k)
 			}
 		}
-		slices.SortFunc(ids, func(a, b string) int { return m.epochs[a].At.Compare(m.epochs[b].At) })
+		slices.SortFunc(ids, func(a, b string) int { return cmp.Or(m.epochs[a].At.Compare(m.epochs[b].At), cmp.Compare(a, b)) })
 		for _, k := range ids[:max(0, len(ids)-KeepEpochs*3/4)] {
 			delete(m.epochs, k)
 		}
 	}
-	return m.saveLocked()
 }
 
 func (m *Moves) saveLocked() error {
@@ -187,7 +263,7 @@ func (m *Moves) saveLocked() error {
 		err = os.MkdirAll(filepath.Dir(m.path), 0o700)
 	}
 	if err == nil {
-		err = managerconf.WriteFileAtomic(m.path, raw, 0o600)
+		err = m.write(m.path, raw, 0o600)
 	}
 	return err
 }

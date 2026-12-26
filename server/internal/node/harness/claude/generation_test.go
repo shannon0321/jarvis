@@ -57,6 +57,11 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 	p.emit(t, `{"type":"assistant","uuid":"a0000000-0000-4000-8000-000000000001","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`,
 		`{"type":"result","subtype":"success","result":"Done"}`)
 	old.next(t, "runtime.sessions", has(`"status":"idle"`, `"last_text":"Done"`)) // this turn's end, not an idle row before it
+	var offline []harness.OfflineTransfer
+	old.call(t, "runtime.release_batch", harness.OfflineBatch{Entries: []harness.OfflineTransfer{{SessionID: sid, Epoch: 1}}}, &offline)
+	if len(offline) != 1 || offline[0].Error == nil || offline[0].Error.Code != harness.ErrBusy.Code {
+		t.Fatalf("offline release took a warm Claude worker: %+v", offline)
+	}
 	var released struct {
 		Epoch  int64           `json:"epoch"`
 		Record json.RawMessage `json:"record"`

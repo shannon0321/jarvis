@@ -18,6 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/acceptloop"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	sessionlifecycle "github.com/shannon0321/jarvis/server/internal/node/lifecycle"
@@ -712,10 +713,20 @@ func (rh *RuntimeHost) runnerBuilds() *proto.RunnerBuilds {
 
 func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 	rh.gensOnce.Do(func() {
-		moves := runnergen.Open(filepath.Join(noderunner.Dir(filepath.Dir(rh.path)), "session-epochs.json"))
+		dir := noderunner.Dir(filepath.Dir(rh.path))
+		moves := runnergen.Open(filepath.Join(dir, "session-epochs.json"))
 		rh.gens = &runnergen.Coordinator{Logf: rh.logger.Printf, Moves: moves,
 			Leaving: rh.leaving.Load,
+			SourceGone: func(kind string, born int64) bool {
+				records, err := noderunner.List(dir)
+				return err == nil && !slices.ContainsFunc(records, func(entry noderunner.Entry) bool {
+					return entry.Kind == kind && entry.At.UnixNano() == born && entry.Alive
+				})
+			},
 			OnMoved: func(id string, from, to runnergen.Runner) { rh.reg.moved(id, from.(genRunner).h, to.(genRunner).h) },
+			OnBatchMoved: func(ids []string, from, to runnergen.Runner) {
+				rh.reg.movedOffline(ids, from.(genRunner).h, to.(genRunner).h)
+			},
 			RetireEmpty: func(r runnergen.Runner) {
 				h := r.(genRunner).h
 				rec := h.runnerRecord()
@@ -749,7 +760,7 @@ func (rh *RuntimeHost) moveNow(ctx context.Context, h *runtimeConn, id string) b
 		}
 	}
 	cur, ok := runnergen.Current(conns)
-	if from.h == nil || !ok || cur.Serial == h.serial || !from.Conn().Draining || !slices.Contains(from.Quiet(), id) {
+	if from.h == nil || !ok || cur.Serial == h.serial || !from.Conn().Draining || !slices.Contains(rh.reg.quiet(h), id) {
 		return false
 	}
 	for _, c := range rh.reg.runners() {
@@ -799,6 +810,49 @@ func (g genRunner) Call(ctx context.Context, method string, params, out any) err
 	return g.h.peer.Call(ctx, method, params, out)
 }
 
-func (g genRunner) Owns(id string) bool { return g.b.ownerOf(id) == g.h }
-func (g genRunner) Quiet() []string     { return g.b.quiet(g.h) }
-func (g genRunner) AllOffline() bool    { return g.b.allOffline(g.h) }
+func (g genRunner) Owns(id string) bool             { return g.b.ownerOf(id) == g.h }
+func (g genRunner) Quiet() (live, offline []string) { return g.b.quietByLiveness(g.h) }
+func (g genRunner) AllOffline() bool                { return g.b.allOffline(g.h) }
+
+func (g genRunner) OfflineSessions(ctx context.Context) []string {
+	var ids []string
+	if err := g.Call(ctx, "runtime.offline_sessions", struct{}{}, &ids); err != nil {
+		return nil
+	}
+	return ids
+}
+
+func (g genRunner) SupportsOfflineBatch(ctx context.Context) bool {
+	var caps struct {
+		OfflineBatch bool `json:"offline_batch"`
+	}
+	return g.Call(ctx, "runtime.generation_capabilities", struct{}{}, &caps) == nil && caps.OfflineBatch
+}
+
+func (g genRunner) ReleaseOffline(ctx context.Context, batch []runnergen.OfflineMove, commit bool) ([]runnergen.OfflineMove, error) {
+	return g.offlineBatch(ctx, "runtime.release_batch", batch, commit)
+}
+
+func (g genRunner) AdoptOffline(ctx context.Context, batch []runnergen.OfflineMove) ([]runnergen.OfflineMove, error) {
+	return g.offlineBatch(ctx, "runtime.adopt_batch", batch, false)
+}
+
+func (g genRunner) SnapshotOffline(ctx context.Context, batch []runnergen.OfflineMove) ([]runnergen.OfflineMove, error) {
+	return g.offlineBatch(ctx, "runtime.offline_records", batch, false)
+}
+
+func (g genRunner) offlineBatch(ctx context.Context, method string, batch []runnergen.OfflineMove, commit bool) ([]runnergen.OfflineMove, error) {
+	in := make([]harness.OfflineTransfer, len(batch))
+	for i, e := range batch {
+		in[i] = harness.OfflineTransfer{SessionID: e.ID, Epoch: e.Epoch, Record: e.Record, Before: e.Before}
+	}
+	var out []harness.OfflineTransfer
+	if err := g.Call(ctx, method, harness.OfflineBatch{Entries: in, Commit: commit}, &out); err != nil {
+		return nil, err
+	}
+	reply := make([]runnergen.OfflineMove, len(out))
+	for i, e := range out {
+		reply[i] = runnergen.OfflineMove{ID: e.SessionID, Epoch: e.Epoch, Record: e.Record, Err: e.Error, Before: e.Before}
+	}
+	return reply, nil
+}

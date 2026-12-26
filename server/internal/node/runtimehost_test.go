@@ -4,19 +4,141 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
+
+func TestRuntimeHostReplaysAnOfflineBatchThroughTheDriverRPC(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir()
+	rh := NewRuntimeHost("fixture", filepath.Join(path, "runtime.sock"))
+	rh.logger = log.New(io.Discard, "", 0)
+	connect := func(driver *codex.Runtime, stamp int64, stale bool) (*runtimeConn, <-chan struct{}) {
+		left, right := net.Pipe()
+		t.Cleanup(func() { _ = left.Close(); _ = right.Close() })
+		host := rpc.New("host", left)
+		h := rh.reg.add(host)
+		h.runner = &noderunner.Record{Kind: "codex", At: time.Unix(stamp, 0)}
+		h.runnerStale = stale
+		listed := make(chan struct{})
+		host.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			if method != "runtime.hello" {
+				return nil, fmt.Errorf("unexpected driver call %q", method)
+			}
+			var hello runtimeHello
+			if err := json.Unmarshal(raw, &hello); err != nil {
+				return nil, err
+			}
+			_, err := rh.reg.hello(h, hello, nil)
+			return nil, err
+		}
+		host.OnEvent = func(event string, raw json.RawMessage) {
+			if event != "runtime.sessions" {
+				return
+			}
+			rh.event(h, event, raw)
+			select {
+			case <-listed:
+			default:
+				close(listed)
+			}
+		}
+		go func() { _ = host.Serve(t.Context(), left) }()
+		go func() { _ = driver.Serve(t.Context(), right) }()
+		return h, listed
+	}
+	state := filepath.Join(path, "successor.json")
+	old, next := codex.NewRuntime(codex.Config{}), codex.NewRuntime(codex.Config{State: state})
+	var entries []harness.OfflineTransfer
+	for i := range 1000 {
+		id := fmt.Sprintf("history-%04d", i)
+		record, _ := json.Marshal(map[string]string{"session_id": id, "thread": "thread-" + id})
+		entries = append(entries, harness.OfflineTransfer{SessionID: id, Record: record})
+	}
+	if err := old.AdoptOffline(entries); err != nil {
+		t.Fatal(err)
+	}
+	from, sourceReady := connect(old, 1, true)
+	to, targetReady := connect(next, 2, false)
+	for _, ready := range []<-chan struct{}{sourceReady, targetReady} {
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("driver did not publish its initial inventory")
+		}
+	}
+	start := time.Now()
+	rh.coordinator().Pass(t.Context(), []runnergen.Runner{genRunner{from, rh.reg}, genRunner{to, rh.reg}})
+	elapsed := time.Since(start)
+	for _, entry := range entries {
+		if rh.reg.ownerOf(entry.SessionID) != to || rh.coordinator().Moves.Epoch(entry.SessionID) != 1 {
+			t.Fatalf("owner or epoch missing for %s", entry.SessionID)
+		}
+	}
+	if held, draining := old.Held(); held != 0 || !draining {
+		t.Fatalf("source held=%d draining=%v", held, draining)
+	}
+	raw, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []struct {
+		Session string `json:"session_id"`
+		Thread  string `json:"thread"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != len(entries) {
+		t.Fatalf("successor saved %d/%d records: %v", len(saved), len(entries), err)
+	}
+	for i, s := range saved {
+		if s.Session != entries[i].SessionID || s.Thread != "thread-"+s.Session {
+			t.Fatalf("native thread lost for %s", entries[i].SessionID)
+		}
+	}
+	t.Logf("1,000 offline sessions crossed host, RPC and Codex storage in %s", elapsed)
+}
+
+func TestOfflineBatchUpdatesBothSessionLookups(t *testing.T) {
+	reg := newRuntimeRegistry()
+	from, to := reg.add(nil), reg.add(nil)
+	reg.setSessions(from, []proto.Session{
+		{SessionID: "history", Status: proto.StatusIdle},
+		{SessionID: "active", Status: proto.StatusIdle},
+		{SessionID: "already", Status: proto.StatusOffline},
+	})
+	reg.setSessions(to, []proto.Session{{SessionID: "already", Status: proto.StatusWorking, Title: "Current"}})
+
+	reg.movedOffline([]string{"history", "already"}, from, to)
+
+	if _, ok := from.row("history"); ok {
+		t.Fatal("the predecessor still claims the transferred session")
+	}
+	if row, ok := from.row("active"); !ok || row.SessionID != "active" {
+		t.Fatal("the predecessor lost its remaining live session")
+	}
+	if row, owner, ok := reg.rowOf("history"); !ok || owner != to || row.SessionID != "history" {
+		t.Fatal("the successor cannot answer for the transferred session")
+	}
+	if row, ok := to.row("already"); !ok || row.Status != proto.StatusWorking || row.Title != "Current" {
+		t.Fatal("the transfer replaced a live row already published by the successor")
+	}
+}
 
 func TestClaudeCompanionUsesConfiguredLaunchers(t *testing.T) {
 	n, _ := testNode(t)

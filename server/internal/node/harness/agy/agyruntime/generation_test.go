@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,12 +28,20 @@ func TestIdleSendAfterHandoverReopensAClosedPipeOnce(t *testing.T) {
 		old.stored(t)
 		next := old.beside(t)
 		defer next.close()
+		entries := []harness.OfflineTransfer{{SessionID: id}}
+		if err := old.r.ReleaseOffline(entries, false); err != nil || entries[0].Error == nil || entries[0].Error.Code != harness.ErrBusy.Code ||
+			stopped(first) || slices.Contains(old.r.OfflineSessions(), id) {
+			t.Fatalf("offline release took a warm Antigravity server: %+v (%v)", entries, err)
+		}
 		record, err := old.r.Release(id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := next.r.Adopt(id, record); err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Contains(next.r.OfflineSessions(), id) {
+			t.Fatal("the adopted idle session has no native process yet")
 		}
 		if !stopped(first) {
 			t.Fatal("old generation kept the host")

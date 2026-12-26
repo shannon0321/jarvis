@@ -21,7 +21,8 @@ type fakeRunner struct {
 	mu       sync.Mutex
 	conn     Conn
 	sessions map[string]bool // id -> busy
-	refuse   bool            // adopt fails
+	offline  map[string]bool
+	refuse   bool // adopt fails
 	adoptErr error
 	calls    []string
 }
@@ -38,16 +39,21 @@ func (f *fakeRunner) SetDraining(on bool) {
 	f.mu.Unlock()
 }
 
-func (f *fakeRunner) Quiet() (ids []string) {
+func (f *fakeRunner) Quiet() (ids, offline []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for id, busy := range f.sessions {
 		if !busy {
-			ids = append(ids, id)
+			if f.offline[id] {
+				offline = append(offline, id)
+			} else {
+				ids = append(ids, id)
+			}
 		}
 	}
 	slices.Sort(ids)
-	return ids
+	slices.Sort(offline)
+	return ids, offline
 }
 
 func (f *fakeRunner) Call(_ context.Context, method string, params, out any) error {

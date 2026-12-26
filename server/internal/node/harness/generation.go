@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -29,6 +31,67 @@ type Generation interface {
 	Adopt(id string, record json.RawMessage) error
 	// Held is how many sessions it keeps, and whether it drains: a draining runner that keeps none steps aside.
 	Held() (sessions int, draining bool)
+}
+
+// OfflineTransfer carries the host's epoch with an individual handover result.
+type OfflineTransfer struct {
+	SessionID string          `json:"session_id"`
+	Epoch     int64           `json:"epoch"`
+	Record    json.RawMessage `json:"record,omitempty"`
+	Error     *rpc.Error      `json:"error,omitempty"`
+	Before    *string         `json:"before,omitempty"`
+}
+
+// OfflineBatch prepares a release or removes records already kept in the host journal.
+type OfflineBatch struct {
+	Entries []OfflineTransfer `json:"entries"`
+	Commit  bool              `json:"commit,omitempty"`
+}
+
+type offlineGeneration interface {
+	ReleaseOffline([]OfflineTransfer, bool) error
+	AdoptOffline([]OfflineTransfer) error
+}
+
+type offlineInventory interface{ OfflineSessions() []string }
+
+// OfflineRecordFingerprint identifies the target record before adoption.
+func OfflineRecordFingerprint(record []byte) string {
+	sum := sha256.Sum256(record)
+	return hex.EncodeToString(sum[:])
+}
+
+func (e *OfflineTransfer) Refuse(err error) {
+	if !errors.As(err, &e.Error) {
+		e.Error = &rpc.Error{Message: err.Error()}
+	}
+}
+
+// ReleaseOffline collects the prepared records or the IDs the driver removed after adoption.
+func ReleaseOffline(entries []OfflineTransfer, commit bool, release func(string, bool, json.RawMessage) (json.RawMessage, error)) map[string]bool {
+	var ids map[string]bool
+	if commit {
+		ids = make(map[string]bool, len(entries))
+	}
+	for i := range entries {
+		e := &entries[i]
+		var expected json.RawMessage
+		if commit {
+			expected = e.Record
+		}
+		record, err := release(e.SessionID, true, expected)
+		e.Record = nil
+		if err != nil {
+			e.Refuse(err)
+			continue
+		}
+		if commit {
+			ids[e.SessionID] = true
+		} else {
+			e.Record = record
+		}
+	}
+	return ids
 }
 
 // ErrBusy refuses a release while the session works: the host asks again at its turn's end.
@@ -63,11 +126,70 @@ func SessionWorkBlocker(s *proto.Session) string {
 
 // GenerationMethod reports whether method is a handover call (GenerationCall answers it).
 func GenerationMethod(method string) bool {
-	return method == "runtime.drain" || method == "runtime.release" || method == "runtime.adopt"
+	switch method {
+	case "runtime.drain", "runtime.release", "runtime.adopt", "runtime.generation_capabilities", "runtime.offline_sessions", "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
+		return true
+	}
+	return false
 }
 
 // GenerationCall answers a handover call with g.
 func GenerationCall(g Generation, method string, raw json.RawMessage) (any, error) {
+	switch method {
+	case "runtime.generation_capabilities":
+		_, ok := g.(offlineGeneration)
+		return map[string]bool{"offline_batch": ok}, nil
+	case "runtime.offline_sessions":
+		if r, ok := g.(offlineInventory); ok {
+			return r.OfflineSessions(), nil
+		}
+		return nil, &rpc.Error{Code: "unsupported"}
+	case "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
+		batch, ok := g.(offlineGeneration)
+		if !ok {
+			return nil, &rpc.Error{Code: "unsupported"}
+		}
+		if _, draining := g.Held(); draining != (method == "runtime.release_batch") {
+			return nil, &rpc.Error{Code: "generation_state"}
+		}
+		var request OfflineBatch
+		if err := json.Unmarshal(raw, &request); err != nil {
+			return nil, err
+		}
+		if request.Commit && method != "runtime.release_batch" {
+			return nil, &rpc.Error{Code: "invalid_request"}
+		}
+		entries := request.Entries
+		seen := make(map[string]bool, len(entries))
+		wantsRecord := method == "runtime.adopt_batch" || request.Commit
+		for _, e := range entries {
+			if !proto.ValidLifecycleSession(e.SessionID) || seen[e.SessionID] || e.Epoch < 0 || e.Error != nil ||
+				e.Before != nil && method != "runtime.adopt_batch" ||
+				wantsRecord != (len(e.Record) > 0 && string(e.Record) != "null") {
+				return nil, &rpc.Error{Code: "invalid_request"}
+			}
+			seen[e.SessionID] = true
+		}
+		if method == "runtime.adopt_batch" {
+			if err := batch.AdoptOffline(entries); err != nil {
+				return nil, err
+			}
+			for i := range entries {
+				entries[i].Record = nil
+			}
+		} else if err := batch.ReleaseOffline(entries, request.Commit); err != nil {
+			return nil, err
+		}
+		if method == "runtime.offline_records" {
+			for i := range entries {
+				if e := &entries[i]; e.Error == nil {
+					digest := OfflineRecordFingerprint(e.Record)
+					e.Before, e.Record = &digest, nil
+				}
+			}
+		}
+		return entries, nil
+	}
 	var p struct {
 		Draining  bool            `json:"draining"`
 		SessionID string          `json:"session_id"`

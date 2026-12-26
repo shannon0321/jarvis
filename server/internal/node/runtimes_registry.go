@@ -599,8 +599,21 @@ func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
-	if h.draining {
-		list = harness.RetainMovingSessions(h.sessions, list, b.moving)
+	if h.draining && b.moving != nil {
+		// Keep the predecessor's row visible until the handover changes routing. Index
+		// the published IDs once even when every row in the old list is in flight.
+		published := make(map[string]bool, len(list))
+		for i := range list {
+			published[list[i].SessionID] = true
+		}
+		list = slices.Clip(list)
+		for i := range h.sessions {
+			row := &h.sessions[i]
+			if !published[row.SessionID] && b.moving(row.SessionID) {
+				list = append(list, *row)
+				published[row.SessionID] = true
+			}
+		}
 	}
 	h.setSessionsLocked(list)
 	h.listed = true
@@ -909,16 +922,67 @@ func (b *runtimeRegistry) heard(instance string) bool {
 
 // quiet are the sessions h lists that run no turn and hold no question: those a draining runner lets go, each with
 // its record, whichever runner answers for it now (a session neither runs is listed by both, from their state).
-func (b *runtimeRegistry) quiet(h *runtimeConn) (ids []string) {
+func (b *runtimeRegistry) quiet(h *runtimeConn) []string {
+	live, offline := b.quietByLiveness(h)
+	return append(live, offline...)
+}
+
+func (b *runtimeRegistry) quietByLiveness(h *runtimeConn) (live, offline []string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for i := range h.sessions {
 		s := &h.sessions[i]
 		if !s.IsSubagent && !runtimeSessionAtWork(s) {
-			ids = append(ids, s.SessionID)
+			if s.Status == proto.StatusOffline {
+				offline = append(offline, s.SessionID)
+			} else {
+				live = append(live, s.SessionID)
+			}
 		}
 	}
-	return ids
+	h.mu.Unlock()
+	slices.Sort(live)
+	slices.Sort(offline)
+	return live, offline
+}
+
+// movedOffline switches the batch's routing in one registry transaction. Preserve any rows the successor has
+// already published, and carry over the old offline rows until the successor lists the rest.
+func (b *runtimeRegistry) movedOffline(ids []string, from, to *runtimeConn) {
+	moved := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		moved[id] = true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	released := make([]proto.Session, 0, min(len(ids), from.listLen()))
+	from.mu.Lock()
+	kept := make([]proto.Session, 0, len(from.sessions))
+	for i := range from.sessions {
+		s := &from.sessions[i]
+		if moved[s.SessionID] && !runtimeSessionAtWork(s) {
+			released = append(released, *s)
+		} else {
+			kept = append(kept, *s)
+		}
+	}
+	if len(released) != 0 {
+		from.setSessionsLocked(kept)
+	}
+	from.mu.Unlock()
+	to.mu.Lock()
+	rows := slices.Clip(to.sessions)
+	for i := range released {
+		row := &released[i]
+		if _, exists := to.rowIndex[row.SessionID]; !exists {
+			harness.MarkOffline(row)
+			rows = append(rows, *row)
+		}
+	}
+	if len(rows) != len(to.sessions) {
+		to.setSessionsLocked(rows)
+	}
+	to.mu.Unlock()
+	b.recomputeOwners()
 }
 
 // allOffline reports whether h has published its session list and every listed session is offline (zero live

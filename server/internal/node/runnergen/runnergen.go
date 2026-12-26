@@ -1,5 +1,5 @@
 // Package runnergen decides a node's runner generations (noderunner): which runner of each kind is current, which
-// drain, and which sessions move between them, one at a time, under an epoch the host keeps
+// drain, and which sessions move between them under an epoch the host keeps
 // (AGENTS/operations/node-runners.md "Generations").
 //
 // The newest runner of the installed build is a kind's current one; with none of it running, the newest there is: a
