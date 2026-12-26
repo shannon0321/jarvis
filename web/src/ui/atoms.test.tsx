@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { useState } from "react";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { stateColor } from "../lib/format";
 import type { AgentState } from "../lib/types";
@@ -18,6 +20,9 @@ vi.mock("react-dom", async (importOriginal) => ({
 }));
 
 afterEach(() => vi.unstubAllGlobals());
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const realState = (await vi.importActual<typeof import("react")>("react")).useState;
 
 function renderMenu(state?: AgentState) {
   vi.stubGlobal("document", { body: {} });
@@ -227,6 +232,70 @@ describe("menu with the new row kinds", () => {
 
   it("opens at a pointer with no anchor", () => {
     expect(render([{ key: "a", label: "复制", onSelect: () => {} }], { point: { x: 10, y: 20 } })).toContain("复制");
+  });
+});
+
+describe("a long menu", () => {
+  const ROW = 32, VIEW = 200;
+  let host: HTMLDivElement, root: Root;
+  beforeEach(() => {
+    vi.mocked(useState).mockImplementation(realState);
+    window.matchMedia = ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.mocked(useState).mockReset();
+  });
+  const rows = (chosen: number, radio = true) => Array.from({ length: 20 }, (_, i) => ({ key: `r${i}`, label: `Row ${i}`, radio, checked: i === chosen, onSelect: () => {} }));
+  const panel = () => document.querySelector<HTMLElement>("[data-menu]")!;
+  /** jsdom lays nothing out: the menu shows 200 px of 32 px rows, and is measured while it pops in, drawn at 0.975. */
+  function layOut() {
+    const menu = (el: HTMLElement) => el.dataset.menu !== undefined;
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return menu(this) ? 12 + 20 * ROW : 0; });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return menu(this) ? VIEW : 0; });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return menu(this) ? VIEW : 0; });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const scale = 0.975;
+      if (menu(this)) return DOMRect.fromRect({ x: 0, y: 100, width: 208, height: VIEW * scale });
+      const i = [...document.querySelectorAll("[data-menu] button")].indexOf(this);
+      return DOMRect.fromRect({ x: 0, y: 100 + (6 + i * ROW - panel().scrollTop) * scale, width: 200, height: ROW * scale });
+    });
+  }
+  const open = (items: React.ComponentProps<typeof Menu>["items"]) => act(() => root.render(<Menu anchor={null} point={{ x: 10, y: 10 }} onClose={() => {}} items={items} />));
+
+  it("opens with the chosen one of a set in sight, clear of the fade, and the highlight on no row", () => {
+    layOut();
+    open(rows(14));
+    expect(panel().scrollTop).toBeCloseTo(6 + 15 * ROW - (VIEW - 24));
+    expect(panel().querySelector<HTMLElement>(".bg-hover")!.style.opacity).toBe("0");
+  });
+
+  it("stays at its top for a chosen one already in sight, for a toggle's check, and with nothing chosen", () => {
+    layOut();
+    for (const items of [rows(1), rows(14, false), rows(-1)]) {
+      open(items);
+      expect(panel().scrollTop).toBe(0);
+      act(() => root.render(null));
+    }
+  });
+
+  it("keeps to maxHeight beside its button, and to the window where that is lower", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.dataset.menu === undefined ? 0 : 862; });
+    const placed = (window_: number, y: number, maxHeight?: number) => {
+      vi.stubGlobal("innerHeight", window_);
+      const button = document.createElement("button");
+      vi.spyOn(button, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y, width: 60, height: 28 }));
+      act(() => root.render(<Menu key={`${window_}-${maxHeight}`} anchor={button} onClose={() => {}} items={rows(0)} maxHeight={maxHeight} />));
+      return [panel().style.top, panel().style.maxHeight];
+    };
+    expect(placed(900, 800)).toEqual(["8px", ""]); // as tall as it is, over its button
+    expect(placed(900, 800, 480)).toEqual(["314px", "480px"]); // above it, 6 px clear
+    expect(placed(400, 300, 480)).toEqual(["8px", "286px"]); // the room above its button is less than the cap
+    expect(placed(320, 150, 480)).toEqual(["8px", "304px"]); // no side has room: the window's height holds
   });
 });
 

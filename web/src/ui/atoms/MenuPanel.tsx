@@ -14,8 +14,11 @@ function reveal(box: HTMLElement, row: HTMLElement) {
   if (box.scrollHeight <= box.clientHeight) return;
   const b = box.getBoundingClientRect();
   const r = row.getBoundingClientRect();
-  if (r.top < b.top + MENU_FADE) box.scrollTop = Math.max(0, box.scrollTop - (b.top + MENU_FADE - r.top));
-  else if (r.bottom > b.bottom - MENU_FADE) box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + r.bottom - (b.bottom - MENU_FADE));
+  // a menu still popping in is drawn scaled: its rects are scaled with it, its scroll offsets are not
+  const scale = box.offsetHeight ? b.height / box.offsetHeight : 1;
+  const top = (r.top - b.top) / scale, bottom = (r.bottom - b.top) / scale, end = b.height / scale - MENU_FADE;
+  if (top < MENU_FADE) box.scrollTop = Math.max(0, box.scrollTop - (MENU_FADE - top));
+  else if (bottom > end) box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + bottom - end);
 }
 
 export type MenuPlacement =
@@ -24,7 +27,7 @@ export type MenuPlacement =
 
 /** Positions and scrolls one menu level and draws the highlight beneath its active row. */
 export function MenuPanel({
-  id, rowCount, active, renaming, failure, rows, keyed, place, header, headerAsWritten, readingLabel, loading, loadError,
+  id, rowCount, active, renaming, failure, rows, keyed, place, maxHeight, header, headerAsWritten, readingLabel, loading, loadError,
   onMouseEnter, onMouseLeave, children,
 }: {
   id: string;
@@ -36,6 +39,8 @@ export function MenuPanel({
   /** Scroll the active row into view after keyboard navigation. */
   keyed: { readonly current: boolean };
   place: MenuPlacement;
+  /** The panel's own cap, under the window's. */
+  maxHeight?: number;
   header?: string;
   headerAsWritten?: boolean;
   readingLabel?: string;
@@ -72,7 +77,8 @@ export function MenuPanel({
       // ...at the width it will have: rows whose text wraps (`detail`, `wrap`) are taller in a narrower panel, and the
       // first placement has no width yet, so a menu above its anchor came out too short and covered it (#5584)
       el.style.width = `${Math.min(place.width, innerWidth - 16)}px`;
-      const h = el.offsetHeight;
+      // a capped menu is placed for the height it will have, so it stays beside its anchor
+      const h = Math.min(el.offsetHeight, maxHeight ?? Infinity);
       el.style.maxHeight = capped;
       el.scrollTop = scrollTop;
       let at: MenuPlace;
@@ -84,9 +90,10 @@ export function MenuPanel({
       } else if (place.anchor) {
         at = placeMenu(place.anchor.getBoundingClientRect(), h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
       } else return;
-      const { maxHeight, ...rest } = at;
+      const { maxHeight: room, ...rest } = at;
       // as tall as the window (or what the keyboard leaves) allows, 8px inside it, as placeMenu keeps it (the class's cap)
-      setPos(maxHeight === undefined ? rest : { ...rest, maxHeight: `${maxHeight}px` });
+      const tall = maxHeight === undefined ? room : Math.min(room ?? innerHeight - 16, maxHeight);
+      setPos(tall === undefined ? rest : { ...rest, maxHeight: `${tall}px` });
     };
     reposition();
     // An open menu keeps to where it belongs when the window or the visual viewport (a phone keyboard) resizes.
@@ -98,7 +105,7 @@ export function MenuPanel({
       vv?.removeEventListener("resize", reposition);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- placed again when what decides its place or height changes
-  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, rowCount, narrow, loading, loadError]);
+  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, maxHeight, rowCount, narrow, loading, loadError]);
 
   useLayoutEffect(() => {
     const el = rows[active];
@@ -115,6 +122,12 @@ export function MenuPanel({
     const down = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
     setMore((m) => (m.up === up && m.down === down ? m : { up, down }));
   };
+  // Once, as the menu is first placed: the chosen one of a long set comes into sight, the highlight staying off it
+  const placed = !pos.visibility;
+  useLayoutEffect(() => {
+    const chosen = root && placed && ref.current?.querySelector<HTMLElement>("[aria-checked=true]");
+    if (chosen) reveal(ref.current!, chosen);
+  }, [placed, root]);
   // measured again once placed, and when its rows change height
   useLayoutEffect(measureMore, [pos, rowCount, renaming, failure, loading, loadError]);
 

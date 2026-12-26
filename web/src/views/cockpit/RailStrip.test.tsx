@@ -73,9 +73,9 @@ describe("the line under Main's header", () => {
 
   it("follows the question the tray shows: the other that waits is said", async () => {
     await draw([task("a"), task("c")], [question("a", 9), question("c", 1)]);
-    expect(line()).toBe(needs("c"));
+    expect(line()).toBe(`${needs("c")}+1`);
     await tray(() => setOpenNeed("interaction:q-c@now"));
-    expect(line()).toBe(needs("a"));
+    expect(line()).toBe(`${needs("a")}+1`);
   });
 
   it("leaves out a goal that waits for nothing but the open question, and keeps one that waits for more", async () => {
@@ -98,5 +98,48 @@ describe("the line under Main's header", () => {
   it("is as it was beside an Agent's page, which has no tray", async () => {
     await draw([task("a")], [question("a", 1)], { mid: "mac", sid: "main" });
     expect(line()).toBe(needs("a"));
+  });
+
+  /** The count after the line's words, or null without one; and what it says failed, in red. */
+  const more = () => host.querySelector("[data-strip-more]");
+  const failure = () => host.querySelector("[data-strip-lost].text-red")?.textContent ?? null;
+  const failedStart = (section: "working" | "waiting") => ({ start_error: "Branch conflict", view: todoView("failed_start", { section, next_actor: "system" }) });
+
+  it("says how many more are under way beside the one it names, and nothing when it is the only one", async () => {
+    await draw([task("a"), task("b"), task("c")], []);
+    expect(more()!.textContent).toBe("+2");
+    expect(more()!.getAttribute("aria-label")).toBe(t("cockpit.more_running", { count: 2 }));
+    expect(failure()).toBeNull();
+    await draw([task("a")], []);
+    expect(line()).toContain("Task a");
+    expect(more()).toBeNull();
+  });
+
+  it("reports in red what failed behind the line's own task, never a second time when that says it", async () => {
+    // the line names the task that moved last
+    const at = (id: string, minutes: number, patch: Partial<Todo> = {}) => task(id, { agents: [], supervision: { progress: { at: ago(minutes) } } as Todo["supervision"], ...patch });
+    await draw([at("a", 1), at("b", 9, failedStart("working"))], []);
+    expect(line()).toContain("Task a");
+    expect(failure()).toBe(t("cockpit.parts_failed", { count: 1 }));
+    expect(more()!.getAttribute("aria-label")).toBe(t("cockpit.more_running", { count: 1 }));
+    // the broken one is on the line now and says so itself
+    await draw([at("a", 9), at("b", 1, failedStart("working"))], []);
+    expect(line()).toContain("Task b");
+    expect(more()!.textContent).toBe("+1");
+    expect(failure()).toBeNull();
+  });
+
+  it("counts a goal's failed parts, as its page does, while the goal goes on", async () => {
+    const goal = task("p", { agents: [] }), parts = [task("s1", { part_of: "p", ...failedStart("waiting") }), task("s2", { part_of: "p" })];
+    await draw([goal, ...parts, task("b", { agents: [] })], []);
+    expect(line()).toContain("Task p");
+    expect(more()!.textContent).toBe("+1");
+    expect(failure()).toBe(t("cockpit.parts_failed", { count: 1 }));
+  });
+
+  it("counts nothing beside an Agent's page: the number is Main's line", async () => {
+    await draw([task("a"), task("b")], [], { mid: "mac", sid: "main" });
+    expect(line()).not.toBeNull();
+    expect(more()).toBeNull();
   });
 });

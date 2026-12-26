@@ -5,6 +5,7 @@ import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { getCockpit } from "../../lib/cockpit";
 import { goBack, overlayDepth } from "../../lib/back-close";
+import { isChosen, stagedAction } from "../../lib/decision-batch";
 import { useAway } from "../../lib/decision-echo";
 import { address, type Column } from "../../lib/entry";
 import { lazyPage } from "../../lib/lazy-page";
@@ -12,6 +13,7 @@ import type { MissionNeed } from "../../lib/mission";
 import { panelLabel } from "../../lib/page-name";
 import { backTo, leaveColumn } from "../../lib/panel";
 import { registerShortcut } from "../../lib/shortcuts";
+import { getSession, getState, withTaskRows } from "../../lib/store";
 import { cx, Loading } from "../../ui/atoms";
 import { returnFocus, useEscapeClose } from "../../ui/overlay";
 import { CLEAR_OF_EDGE, EmptyHead, PageBar, PHONE_PAGE, type Bar } from "../../ui/PageHead";
@@ -32,18 +34,29 @@ const nears = {
   onFocus: () => { void TaskPage.preload().catch(() => {}); void AgentInspector.preload().catch(() => {}); },
 };
 
-/** The key that goes to the open question, and from there to the next one, round and round; it does nothing while none
- *  waits. It reads the mission here, so that a count that moves draws nothing else. */
+/** The key that goes to the open question, and from there on to the next one with no answer chosen, round and round (all
+ *  chosen: to the next one); it does nothing while none waits. It reads the mission here, so that a count that moves draws
+ *  nothing else. */
 export function NeedShortcut() {
   const waiting = useRef<readonly MissionNeed[]>([]), away = useAway();
   waiting.current = useMissionPart((mission) => mission.needs).filter(({ action }) => !away(action));
   useEffect(() => registerShortcut("next-need", () => {
-    const keys = waiting.current.map((need) => need.key);
+    const needs = waiting.current;
     // the floating column gives way to the question; a dialog and the palette are answered or left first
-    if (!keys.length || document.querySelector("[role=dialog][aria-modal=true]:not([data-rail]), [data-shortcut-layer]")) return false;
-    const open = Math.max(0, keys.indexOf(getCockpit().openNeed ?? ""));
-    const onIt = document.activeElement?.closest("[data-decision-dock]");
-    revealNeed(keys[onIt ? (open + 1) % keys.length : open]);
+    if (!needs.length || document.querySelector("[role=dialog][aria-modal=true]:not([data-rail]), [data-shortcut-layer]")) return false;
+    const open = Math.max(0, needs.findIndex((need) => need.key === getCockpit().openNeed));
+    const onIt = Boolean(document.activeElement?.closest("[data-decision-dock]"));
+    const sessionOf = withTaskRows(getSession, getState().taskRows);
+    const chosen = ({ action }: MissionNeed) => {
+      const card = stagedAction(action, (ix) => sessionOf(ix.machine_id, ix.session_id));
+      return Boolean(card && isChosen(card));
+    };
+    let to = open;
+    if (onIt || chosen(needs[open])) {
+      const after = needs.map((_, i) => (open + 1 + i) % needs.length);
+      to = after.find((i) => !chosen(needs[i])) ?? after[0];
+    }
+    revealNeed(needs[to].key);
   }), []);
   return null;
 }

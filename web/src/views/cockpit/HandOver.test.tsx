@@ -16,11 +16,13 @@ import { t } from "../../i18n";
 import { foldTray, setOpenNeed } from "../../lib/cockpit";
 import { clearEchoes } from "../../lib/decision-echo";
 import { resetCachedDecisions } from "../../lib/decisions";
+import { clearInteractionDrafts } from "../../lib/interaction-drafts";
 import { useNeedsYou } from "../../lib/needs-you";
 import { outboxKey } from "../../lib/outbox";
 import { runShortcut } from "../../lib/shortcuts";
-import { getState, refresh, refreshTodos, reset } from "../../lib/store";
+import { applyCompleteSessions, getState, refresh, refreshTodos, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
+import type { Interaction, Session } from "../../lib/types";
 import { Toasts } from "../../ui/atoms";
 import { ChatDockCards } from "../chat/ChatDock";
 import { MissionProvider } from "./mission-context";
@@ -206,4 +208,59 @@ it("is not asked for again, and the next question that comes takes no keyboard f
   await settle();
   expect(found).toBe(true);
   expect(tray()!.contains(document.activeElement)).toBe(true);
+});
+
+/** Three questions of one Agent, the oldest first in the tray. */
+const three = ["a", "b", "c"].map((id, i) => ({ id: `q-${id}`, kind: "question", machine_id: "mac", session_id: "s1", created_at: `2026-11-10T08:0${i}:00Z`,
+  questions: [{ question: `Which port for ${id}?`, options: [{ label: "8080" }, { label: "9090" }] }] }) as Interaction);
+const worker: Session = { machine_id: "mac", session_id: "s1", title: "Worker", cwd: "/w", status: "needs_you", state: "needs_you", updated_at: "2026-11-10T08:00:00Z" };
+const asked = () => tray()!.querySelector("[data-open-need] [data-card-frame-title]")?.textContent?.match(/Which port for (\w)/)?.[1];
+const click = async (el: HTMLElement) => { await act(async () => { el.focus(); el.click(); }); await settle(); };
+/** Opens the `n`th question of the run by its piece of the line in the head. */
+const piece = (n: number) => click(tray()!.querySelectorAll<HTMLButtonElement>("[data-seg]")[n]);
+/** Chooses an answer on the open card, which then goes on to the next question with none. */
+const choose = async () => {
+  await click([...tray()!.querySelectorAll<HTMLButtonElement>("[data-open-need] [data-card-frame] button[aria-pressed]")].find((b) => b.textContent!.includes("8080"))!);
+  await later(120);
+};
+const next = async () => { await act(async () => void runShortcut("next-need")); await settle(); };
+const deck = async () => {
+  clearInteractionDrafts();
+  await show();
+  await act(async () => { Object.assign(getState(), { interactions: three }); applyCompleteSessions([worker]); });
+  await settle();
+};
+
+it("goes on from the open question to the next with no answer chosen, over those that have one", async () => {
+  await deck();
+  expect(asked()).toBe("a");
+  await piece(1);
+  await choose();
+  expect(asked()).toBe("c");
+  await piece(0);
+  await next();
+  expect(asked()).toBe("c");
+  await next(); // round again, past b
+  expect(asked()).toBe("a");
+  expect(tray()!.contains(document.activeElement)).toBe(true);
+});
+
+it("goes past the open question from outside once that has its answer, and round as before once all have one", async () => {
+  await deck();
+  await piece(1);
+  await choose(); // c is open now, b has its answer
+  await piece(1);
+  const box = document.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+  act(() => box.focus());
+  await next();
+  expect(asked()).toBe("c"); // not b again
+  act(() => box.focus());
+  await next();
+  expect(asked()).toBe("c"); // an open question with no answer is come back to as before
+  await choose(); // then a, the one with none
+  expect(asked()).toBe("a");
+  await choose();
+  expect(document.activeElement).toBe(tray()!.querySelector("[data-testid=tray-send]"));
+  await next();
+  expect(asked()).toBe("b"); // every one has its answer: round as before
 });

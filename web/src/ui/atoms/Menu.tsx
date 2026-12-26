@@ -34,6 +34,7 @@ export function Menu({
   align = "left",
   side = "bottom",
   width = 208,
+  maxHeight,
   header,
   headerAsWritten = false,
   focusScoped = false,
@@ -47,6 +48,9 @@ export function Menu({
   align?: "left" | "right";
   side?: "top" | "bottom";
   width?: number;
+  /** A cap under the window's own height: a long list (a queue of 20) stays beside its button instead of covering
+   *  the page. Its submenus keep the window's. */
+  maxHeight?: number;
   header?: string;
   /** The header is or holds a name (a space's, a tab's, a worktree's): drawn as written. A label header is drawn in
    *  capitals, which would rewrite the name ("weather" as "WEATHER"). */
@@ -281,6 +285,7 @@ export function Menu({
         rows={levelRows}
         keyed={keyed}
         place={place}
+        maxHeight={sub ? undefined : maxHeight}
         header={heading}
         headerAsWritten={headerAsWritten}
         readingLabel={readingLabel}

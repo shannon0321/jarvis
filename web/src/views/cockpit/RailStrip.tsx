@@ -78,6 +78,11 @@ function Strip() {
   // a goal that failed by its parts says how many did, as its page does, never the word of its own state
   const broken = state === "failed" && row.group ? partsOf(row, tasks, online).failed : 0;
   const says = broken ? t("cockpit.parts_failed", { count: broken }) : word;
+  // Main's line names one of the tasks under way: how many others there are and, where the line says no failure, how many
+  // failed, a goal's by its parts
+  const more = agent || active.length < 2 ? 0 : active.filter(({ id }) => id !== row.id).length;
+  const lost = !more || state === "failed" ? 0
+    : active.reduce((sum, one) => sum + ((one.group ? partsOf(one, tasks, online).failed : 0) || Number(lookOf(one).state === "failed")), 0);
 
   return (
     <div data-strip className={cx("flex h-8 shrink-0 border-b border-line/70 text-label text-ink-3 [@media(pointer:coarse)]:h-11", floating && "invisible")}>
@@ -87,6 +92,8 @@ function Strip() {
         <span className="min-w-0 truncate font-medium text-ink">{row.title}</span>
         {/* that it is under way its mark says, so only a screen reader hears it in words too */}
         {says && <span data-strip-state className={state === "live" ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{says}</span>}
+        {more > 0 && <span data-strip-more role="img" aria-label={t("cockpit.more_running", { count: more })} className="shrink-0 tabular-nums">+{more}</span>}
+        {lost > 0 && <span data-strip-lost className="shrink-0 text-red">{t("cockpit.parts_failed", { count: lost })}</span>}
       </button>
     </div>
   );
