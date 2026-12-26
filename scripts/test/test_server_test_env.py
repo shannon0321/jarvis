@@ -51,8 +51,11 @@ class ServerTestEnvironmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             profile = root / "live-profile"
+            scratch = root / "scratch"
+            scratch.mkdir()
             environment = {
                 "HOME": str(root / "real-home"), "PATH": str(profile / "bin") + os.pathsep + "/usr/bin",
+                "PERSONA_TEST_TMPDIR": str(scratch),
                 "PERSONA_HOME": str(profile),
                 "PERSONA_CONFIG": str(profile / "config.json"),
                 "PERSONA_TOKEN": "synthetic-live-token", "PERSONA_DATABASE_URL": "postgres://example.invalid/production",
@@ -70,9 +73,15 @@ class ServerTestEnvironmentTests(unittest.TestCase):
             }
             caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
             homes = []
+            temp_dirs = []
 
             def run(command, **kwargs):
                 child = kwargs["env"]
+                temp = Path(child["TMPDIR"])
+                self.assertTrue(temp.is_dir())
+                self.assertEqual(temp.parent.parent, scratch.resolve())
+                self.assertEqual(child["GOTMPDIR"], str(temp))
+                temp_dirs.append(temp)
                 if command[:2] == ["go", "env"]:
                     self.assertFalse(any(key.startswith(("PERSONA_", "PG")) for key in child))
                     self.assertEqual(child["HTTPS_PROXY"], environment["HTTPS_PROXY"])
@@ -93,9 +102,10 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     self.assertEqual(child[key], value)
                 return subprocess.CompletedProcess(command, 23)
 
-            with self.mock_commands(run):
+            with self.mock_commands(run), mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)):
                 self.assertEqual(ISOLATION.run_tests(["go", "test", "./..."], environment), 23)
             self.assertEqual(len(homes), 1)
+            self.assertEqual(temp_dirs, [homes[0] / "tmp"] * 2)
             self.assertFalse(homes[0].exists())
 
     def test_signals_stop_the_test_command_and_clean_up_its_sandbox(self):
@@ -185,9 +195,61 @@ sys.exit(subprocess.call(sys.argv[1:]))
                 return SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=1001)
             return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
 
-        with mock.patch.object(Path, "resolve", lambda path, **_: path), \
+        with mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)), \
+             mock.patch.object(Path, "resolve", lambda path, **_: path), \
              mock.patch.object(Path, "stat", info), mock.patch.object(os, "geteuid", return_value=1000):
-            self.assertEqual(ISOLATION.trusted_test_temp_root(), Path("/var/tmp"))
+            self.assertEqual(ISOLATION.trusted_test_temp_root({}), Path("/var/tmp"))
+
+    def test_explicit_scratch_precedence_and_untrusted_paths(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)), \
+             mock.patch.object(sys, "platform", "linux"):
+            root = Path(directory).resolve()
+            first, second = root / "first", root / "second"
+            first.mkdir()
+            second.mkdir()
+            environment = {"PERSONA_TEST_TMPDIR": str(first), "TMPDIR": str(second)}
+            self.assertEqual(ISOLATION.trusted_test_temp_root(environment), first)
+            del environment["PERSONA_TEST_TMPDIR"]
+            self.assertEqual(ISOLATION.trusted_test_temp_root(environment), second)
+            first.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, "PERSONA_TEST_TMPDIR"):
+                ISOLATION.trusted_test_temp_root(dict(environment, PERSONA_TEST_TMPDIR=str(first)))
+
+    def test_workspace_mount_finds_the_mount_above_the_checkout(self):
+        disk = Path("/mnt/data")
+        worktree = disk / "worktree" / "server"
+        with mock.patch.object(Path, "cwd", return_value=worktree), \
+             mock.patch.object(Path, "resolve", lambda path, **_: path), \
+             mock.patch.object(Path, "stat", lambda path: SimpleNamespace(st_dev=1 if path == Path("/") else 2)), \
+             mock.patch.object(Path, "is_mount", lambda path: path == disk):
+            self.assertEqual(ISOLATION.workspace_mount(), (disk, 1))
+
+    def test_separate_workspace_mount_stays_off_root_and_checks_free_space(self):
+        disk, shm = Path("/mnt/data"), Path("/dev/shm")
+        filesystem = SimpleNamespace(f_blocks=64, f_bavail=16, f_frsize=1 << 30)
+        trusted = {disk / "tmp": disk / "tmp", shm: shm}
+        with mock.patch.object(ISOLATION, "workspace_mount", return_value=(disk, 1)), \
+             mock.patch.object(sys, "platform", "linux"), \
+             mock.patch.object(ISOLATION, "trusted_scratch", lambda candidate, _: trusted.get(candidate)), \
+             mock.patch.object(os, "statvfs", return_value=filesystem):
+            self.assertEqual(ISOLATION.trusted_test_temp_root({}), disk / "tmp")
+            del trusted[disk / "tmp"]
+            # Inherited TMPDIR is a preference. Root-disk scratch stays excluded.
+            self.assertEqual(ISOLATION.trusted_test_temp_root({"TMPDIR": "/tmp"}), shm)
+            with self.assertRaisesRegex(ValueError, "PERSONA_TEST_TMPDIR"):
+                ISOLATION.trusted_test_temp_root({"PERSONA_TEST_TMPDIR": "/tmp"})
+            filesystem.f_bavail = 8
+            with self.assertRaisesRegex(ValueError, "off the root filesystem"):
+                ISOLATION.trusted_test_temp_root({})
+
+    def test_mac_uses_short_scratch_root_with_inherited_tmpdir(self):
+        with mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)), \
+             mock.patch.object(sys, "platform", "darwin"), \
+             mock.patch.object(ISOLATION, "trusted_scratch", return_value=Path("/private/tmp")) as scratch:
+            self.assertEqual(ISOLATION.trusted_test_temp_root({"TMPDIR": "/private/var/folders/example/T"}),
+                             Path("/private/tmp"))
+            scratch.assert_called_once_with(Path("/tmp"), None)
 
     def test_user_namespace_root_shown_as_the_overflow_uid_is_trusted_only_where_unmapped(self):
         # A rootless container: / belongs to the host's root, which its user namespace does not map, so it shows as
@@ -203,12 +265,13 @@ sys.exit(subprocess.call(sys.argv[1:]))
                                      ("0 1000 1\n1 100000 65536\n", False), ("", False)):
                 uid_map.write_text(listing)
                 with self.subTest(uid_map=listing), mock.patch.object(ISOLATION, "UID_MAP", uid_map), \
+                     mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)), \
                      mock.patch.object(Path, "resolve", lambda path, **_: path), \
                      mock.patch.object(Path, "stat", info), mock.patch.object(os, "geteuid", return_value=0):
                     if trusted:
-                        self.assertEqual(ISOLATION.trusted_test_temp_root(), Path("/tmp"))
+                        self.assertEqual(ISOLATION.trusted_test_temp_root({}), Path("/tmp"))
                     else:
-                        self.assertRaises(ValueError, ISOLATION.trusted_test_temp_root)
+                        self.assertRaises(ValueError, ISOLATION.trusted_test_temp_root, {})
             with mock.patch.object(ISOLATION, "UID_MAP", Path(directory) / "missing"):
                 self.assertFalse(ISOLATION.root_owner(65534))
 

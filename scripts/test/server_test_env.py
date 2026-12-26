@@ -4,6 +4,8 @@
 GOMAXPROCS defaults to 2, which also sets Go's default -p. GO_TEST_P overrides
 the package limit, and an explicit -p on the command takes precedence.
 GO_TEST_JOBS defaults to one process per split package.
+PERSONA_TEST_TMPDIR, then TMPDIR on Linux, can select a trusted scratch directory.
+When the checkout or home is on a separate mount, sandboxes stay off the root filesystem.
 """
 import argparse
 from contextlib import suppress
@@ -97,27 +99,68 @@ def root_owner(uid):
     return bool(ranges) and not any(inside <= uid < inside + count for inside, _, count in ranges)
 
 
-def trusted_test_temp_root():
+def trusted_scratch(candidate, root_device):
     # External adapters verify each ancestor of both the fixture and the test
-    # binary. Prefer short paths for Unix sockets and avoid sandbox-owned /tmp.
-    for candidate in (Path("/tmp"), Path("/var/tmp"), Path.home()):
-        try:
-            root = candidate.resolve(strict=True)
-            info = [path.stat() for path in (root, *root.parents)]
-        except OSError:
-            continue
-        if all(stat.S_ISDIR(p.st_mode) and (p.st_uid == os.geteuid() or root_owner(p.st_uid)) and
-               (not p.st_mode & 0o022 or root_owner(p.st_uid) and p.st_mode & stat.S_ISVTX)
-               for p in info):
+    # binary. The mount also has to allow executing the test binary.
+    try:
+        root = candidate.resolve(strict=True)
+        info = [path.stat() for path in (root, *root.parents)]
+        filesystem = os.statvfs(root)
+    except OSError:
+        return None
+    if root_device is not None and info[0].st_dev == root_device:
+        return None
+    if filesystem.f_flag & getattr(os, "ST_NOEXEC", 0) or not os.access(root, os.W_OK | os.X_OK):
+        return None
+    if all(stat.S_ISDIR(p.st_mode) and (p.st_uid == os.geteuid() or root_owner(p.st_uid)) and
+           (not p.st_mode & 0o022 or root_owner(p.st_uid) and p.st_mode & stat.S_ISVTX)
+           for p in info):
+        return root
+
+
+def workspace_mount():
+    root_device = Path("/").stat().st_dev
+    for directory in (Path.cwd(), Path.home()):
+        with suppress(OSError):
+            path = directory.resolve(strict=True)
+            if path.stat().st_dev != root_device:
+                for parent in (path, *path.parents):
+                    if parent.is_mount():
+                        return parent, root_device
+    return None, None
+
+
+def trusted_test_temp_root(environment):
+    mount, root_device = workspace_mount()
+    if requested := environment.get("PERSONA_TEST_TMPDIR"):
+        if root := trusted_scratch(Path(requested), root_device):
             return root
+        location = " off the root filesystem" if mount is not None else ""
+        raise ValueError(f"PERSONA_TEST_TMPDIR must name a trusted writable directory that permits execution{location}")
+    # Keep Apple's long per-user TMPDIR out of Unix socket paths. Use the short
+    # platform default or an explicit PERSONA_TEST_TMPDIR on macOS.
+    if sys.platform.startswith("linux") and (requested := environment.get("TMPDIR")):
+        if root := trusted_scratch(Path(requested), root_device):
+            return root
+        if mount is None:
+            raise ValueError("TMPDIR must name a trusted writable directory that permits execution")
+    candidates = (Path("/tmp"), Path("/var/tmp"), Path.home())
+    if mount is not None:
+        candidates = (mount / "tmp", *candidates)
+    for candidate in candidates:
+        if root := trusted_scratch(candidate, root_device):
+            return root
+    if mount is not None:
+        if root := trusted_scratch(Path("/dev/shm"), root_device):
+            filesystem = os.statvfs(root)
+            # Allow three concurrent scratch allocations of about 5 GiB each.
+            if filesystem.f_bavail * filesystem.f_frsize >= 16 << 30:
+                return root
+        raise ValueError("set PERSONA_TEST_TMPDIR to a trusted scratch directory off the root filesystem")
     raise ValueError("no trusted temporary directory for server tests")
 
 
-def run_tests(command, environment=None):
-    parent = os.environ if environment is None else environment
-    environment = clean_environment(parent)
-    environment["GOMAXPROCS"] = environment.get("GOMAXPROCS") or "2"
-    environment["GO_TEST_JOBS"] = environment.get("GO_TEST_JOBS") or "1"
+def set_go_build_environment(parent, environment):
     # Resolve only build/toolchain cache locations before replacing HOME. Never carry the service profile into Go.
     # Toolchain resolution may need the parent's network route; only test children
     # must not inherit it. Keep runtime/profile isolation in both environments.
@@ -146,7 +189,14 @@ def run_tests(command, environment=None):
             raise ValueError("GO_TEST_P must be a positive integer")
         goflags += f" -p={packages}"
     environment["GOFLAGS"] = goflags
-    temp_dir = trusted_test_temp_root()
+
+
+def run_tests(command, environment=None):
+    parent = os.environ if environment is None else environment
+    environment = clean_environment(parent)
+    environment["GOMAXPROCS"] = environment.get("GOMAXPROCS") or "2"
+    environment["GO_TEST_JOBS"] = environment.get("GO_TEST_JOBS") or "1"
+    temp_dir = trusted_test_temp_root(parent)
     child = interrupted = None
 
     def interrupt(signum, _frame):
@@ -168,8 +218,9 @@ def run_tests(command, environment=None):
             home = Path(directory).resolve()
             temporary = home / "tmp"
             temporary.mkdir()
-            environment.update(HOME=str(home), TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
-                               GOTMPDIR=str(temporary),
+            environment.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary), GOTMPDIR=str(temporary))
+            set_go_build_environment(parent, environment)
+            environment.update(HOME=str(home),
                                PATH=without_programs(environment.get("PATH", ""), home / "path"))
             try:
                 if interrupted is not None:
@@ -205,7 +256,10 @@ def main():
         parser.error("a test command is required")
     try:
         return run_tests(command)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except ValueError as error:
+        print(f"server test environment preparation failed: {error}", file=sys.stderr)
+        return 1
+    except (OSError, subprocess.TimeoutExpired):
         print("server test environment preparation failed; tests were not started", file=sys.stderr)
         return 1
 

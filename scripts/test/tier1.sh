@@ -4,6 +4,8 @@
 # web files (the whole suite when a file every test reads changed), and `go test` of the changed Go packages, with -race
 # only on the concurrent ones (scripts/test/race_packages.py) outside the packages go_partitions splits.
 # Usage: sh scripts/test/tier1.sh [base]; the base defaults to origin/main, else the local main, as in check-fast.sh.
+# On a shared host, acquire a Go test slot before running focused tests with GOMAXPROCS=4 and go test -p 4.
+# Run focused Vitest files with --maxWorkers=2. Coordinate one full-suite partitioned or sharded run at a time.
 # Vitest workers are sized for the machine. The server runner defaults to two Go packages and one process per split
 # package. WEB_TEST_WORKERS, GO_TEST_P and GO_TEST_JOBS override. On a 16 GB Mac mini more than 100 web test files, or the whole suite, are not
 # run here: run this on the build machine, or set TIER1_WEB_LIMIT=0. It then exits 3 after the other tests.
