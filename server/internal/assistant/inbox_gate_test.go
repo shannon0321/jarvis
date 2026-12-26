@@ -113,6 +113,14 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	settings := func(value string) proto.ToolResult {
 		return svc.mcpCall(ctx, "server", "main-sess", "persona_settings", json.RawMessage(`{"action":"set","key":"hooks","value":`+value+`}`), true)
 	}
+	// ownerTurn ends the main conversation's turn, which a push delivered to it made untrusted (a turn keeps the lowest
+	// trust that joined it, so the owner's word would not lift it), and opens one with the owner's own words.
+	ownerTurn := func(id string) {
+		t.Helper()
+		ref := SessionRef{MachineID: "server", SessionID: "main-sess"}
+		svc.TurnEnded(ctx, ref)
+		svc.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: ref, ClientMsgID: id, Text: "File the CI pushes"})
+	}
 	approve := func(value string) {
 		t.Helper()
 		if res := onCard(t, svc, "persona_settings", true, func() proto.ToolResult { return settings(value) }); res.IsError {
@@ -198,6 +206,7 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	}
 
 	// A rule that files a push beats its deliver_to_main, in the push's own transaction, and a failed one writes nothing.
+	ownerTurn("asks-for-the-ci-rule")
 	approve(`{"id":"fold-ci","event":"InboxReceived","match":{"sources":["http:ci-alerts"]},"handler":{"type":"declarative",` +
 		`"action":"transform_payload","transform_payload":{"archive":true,"note":"CI noise"}}}`)
 	sent := len(assistantSends(f))
@@ -222,6 +231,7 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	}
 
 	// Turned off, at once and without a card, the built-in files nothing more.
+	ownerTurn("asks-to-turn-it-off")
 	if res := settings(`{"id":"builtin/fold-dependabot","enabled":false}`); res.IsError || len(svc.pendingInteractions()) != 0 {
 		t.Fatalf("off: %+v", res)
 	}
