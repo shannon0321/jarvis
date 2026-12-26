@@ -34,6 +34,8 @@ type Row struct {
 	Machine assistantwire.Device
 	Session proto.Session
 	Group   Group
+	// TodoID and TodoTitle are the to-do the Agent works on, else the latest it worked on; "" for none.
+	TodoID, TodoTitle string
 }
 
 type readHistory func(context.Context, string, string, any, any) error
@@ -64,7 +66,7 @@ func (s Search) Filter(ctx context.Context, rows []Row) (matches []Row, partial 
 	hits := make([]bool, len(rows))
 	probes := make(chan probe, maxHistories)
 	for i, row := range rows {
-		missing := s.metadata(row.Session)
+		missing := s.metadata(row)
 		switch {
 		case missing == 0:
 			hits[i] = true
@@ -105,13 +107,14 @@ func (s Search) Filter(ctx context.Context, rows []Row) (matches []Row, partial 
 	return matches, partial || len(unread) != 0
 }
 
-func (s Search) metadata(row proto.Session) uint16 {
+func (s Search) metadata(row Row) uint16 {
 	missing := uint16(1<<len(s.terms) - 1)
-	for _, field := range []string{row.Title, row.Cwd, row.WorkspaceCwd, row.RepoRoot, row.SpaceName, row.SlotName, row.LastText} {
+	c := row.Session
+	for _, field := range []string{row.TodoID, row.TodoTitle, c.Title, c.Cwd, c.WorkspaceCwd, c.RepoRoot, c.SpaceName, c.SlotName, c.LastText} {
 		missing = s.match(field, missing)
 	}
-	if row.Work != nil && row.Work.Phase != proto.WorkWorking {
-		missing = s.match(row.Work.Line, missing)
+	if c.Work != nil && c.Work.Phase != proto.WorkWorking {
+		missing = s.match(c.Work.Line, missing)
 	}
 	return missing
 }

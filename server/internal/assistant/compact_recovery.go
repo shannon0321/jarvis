@@ -110,8 +110,17 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 	return state
 }
 
-// recoveryRules returns launch policy and standing authorizations for Main, or the owner's standing knowledge rules
-// for a worker session so a compacted worker keeps its non-negotiable constraints.
+// knowledgeRules are the owner's standing rules for work at p, as recovery entries.
+func (s *Service) knowledgeRules(ctx context.Context, p knowledge.Place) (out []prompts.RecoveryEntry) {
+	for _, rule := range s.knowledge.RulesOnly(ctx, p).Rules {
+		out = append(out, prompts.RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Text})
+	}
+	return out
+}
+
+// recoveryRules returns the owner's standing knowledge rules, so that a compacted conversation keeps its
+// non-negotiable constraints: a worker session's by its repositories, and for Main the global ones ahead of its launch
+// policy and standing authorizations.
 func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos []Todo, isWorker bool) []prompts.RecoveryEntry {
 	if isWorker {
 		if s.knowledge == nil || !s.knowledge.Mounted() {
@@ -123,15 +132,7 @@ func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos 
 		} else if len(todos) > 0 {
 			place = s.todoPlace(ctx, todos[0])
 		}
-		h := s.knowledge.RulesOnly(ctx, place)
-		if h.Unread || len(h.Rules) == 0 {
-			return nil
-		}
-		out := make([]prompts.RecoveryEntry, 0, len(h.Rules))
-		for _, rule := range h.Rules {
-			out = append(out, prompts.RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Text})
-		}
-		return out
+		return s.knowledgeRules(ctx, place)
 	}
 	homes := map[string]string{}
 	for _, d := range s.devices(ctx) {
@@ -143,7 +144,7 @@ func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos 
 			grants = append(grants, todoread.RecoveryGrant{ID: g.ID, MachineID: g.MachineID, Directory: g.Directory, Actions: g.Actions, Conditions: g.Conditions})
 		}
 	}
-	return todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes, grants)
+	return append(s.knowledgeRules(ctx, knowledge.Place{}), todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes, grants)...)
 }
 
 // recoveryKnowledge returns the knowledge pages to carry across context loss: for Main, its top 5 most-opened pages

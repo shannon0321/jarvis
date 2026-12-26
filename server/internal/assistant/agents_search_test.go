@@ -83,3 +83,28 @@ func TestAgentsListSearchesOlderUnarchivedHistoryAndHonorsState(t *testing.T) {
 		}
 	}
 }
+
+// agents_list finds an Agent by the id or the title of the to-do it works on, though its own row says neither.
+func TestAgentsListSearchFindsAnAgentByItsToDo(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	worker, other := boxAgent("todo-worker"), boxAgent("todo-bystander")
+	worker.Title, other.Title = "Session alpha", "Session beta"
+	worker.State, worker.Status, other.State, other.Status = proto.StateWorking, proto.StatusWorking, proto.StateWorking, proto.StatusWorking
+	f.setSessions("box", worker, other)
+	todo, err := s.createTaskTodo(t.Context(), "修复登录崩溃", "notes", "conv1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(t.Context(), todo.ID, "box", worker.SessionID, worker.Title, "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{todo.ID, "登录崩溃"} {
+		out, err := runJSON(t, s, "conv1", "agents_list", map[string]any{"query": query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, worker.SessionID) || strings.Contains(out, other.SessionID) {
+			t.Fatalf("%q: %s", query, out)
+		}
+	}
+}

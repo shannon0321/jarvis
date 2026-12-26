@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
@@ -280,6 +281,27 @@ func TestCompactRecoveryIncludesNonNegotiableRulesWith16KiBBudget(t *testing.T) 
 	for _, unwanted := range []string{"/home/alice", notes, "assistant/about", "out_of_bounds", "Never push directly to main"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("recovery leaked %q:\n%s", unwanted, got)
+		}
+	}
+}
+
+// The main conversation is given the owner's standing rules back after a compaction and with a rollover, as a worker is:
+// the global ones, since it works in no repository.
+func TestMainRecoveryCarriesTheOwnersStandingRules(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := newSupervisedServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
+
+	compacted := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv1", RecoveryID: "r1", RecoveryOnly: true}).Recovery
+	rolled, err := s.continuity.Handoff(ctx, continuity.Reader{Machine: "server", Session: "conv1"}, continuity.Handoff{ID: "rov_rules"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, got := range map[string]string{"compaction": compacted, "rollover": rolled.Text} {
+		if !strings.Contains(got, "[rule | knowledge/simplicity-first] Delete before you add.") || strings.Contains(got, "Group the sidebar") {
+			t.Errorf("%s:\n%s", what, got)
 		}
 	}
 }

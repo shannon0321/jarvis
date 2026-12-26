@@ -3,10 +3,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -327,5 +329,75 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 	nonRecovery := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1"})
 	if nonRecovery.Recovery != "" || nonRecovery.CompactInstructions != "" {
 		t.Fatalf("non-recovery call leaked assistant context: %+v", nonRecovery)
+	}
+}
+
+// A supervisor Agent re-briefed after a compaction gets what the owner decided on the to-dos it supervises, newest
+// first and within a worker's recovery budget: not on others, and not the buttons of a turn-recovery card.
+func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
+	ctx := t.Context()
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
+	f.setSessions("box",
+		proto.Session{SessionID: "lead-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking},
+		proto.Session{SessionID: "worker-1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle},
+	)
+	seat, err := s.createTodo(ctx, "Parent goal", "Track parts.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := s.createTodo(ctx, "Child fix", "Fix the bug.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.createTodo(ctx, "Someone else's", "Not watched.", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, part.ID, "box/lead-1", []string{"tests green"}, 15); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgentWithSource(ctx, seat.ID, "box", "lead-1", seat.Title, "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	decide := func(id, todo, choice, source string, age time.Duration) {
+		t.Helper()
+		row := db.TodoDecisionRow{ID: id, TodoID: todo, Question: "Which way?", Choice: choice, Source: source, SourceMessage: id, CreatedAt: now.Add(-age)}
+		if ok, err := database.InsertTodoDecision(ctx, row); err != nil || !ok {
+			t.Fatalf("decide %s: %v %v", id, ok, err)
+		}
+	}
+	decide("new", part.ID, "Keep this seat open after every round.", db.DecisionManual, time.Hour)
+	decide("old", part.ID, "Use the second route.", db.DecisionThread, 30*24*time.Hour)
+	decide("button", part.ID, answerSkip, db.DecisionCard, 2*time.Hour)
+	decide("elsewhere", other.ID, "A choice on another to-do.", db.DecisionManual, time.Minute)
+
+	recovered := func(id string) string {
+		t.Helper()
+		got := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": id, "recovery_only": true})
+		if got.RecoveryID != id {
+			t.Fatalf("recovery = %+v", got)
+		}
+		return got.Recovery
+	}
+	got := recovered("rec-1")
+	for _, want := range []string{part.ID, "tests green", "[owner decision | todo/" + part.ID + "/decision/new", "Keep this seat open after every round.", "Use the second route."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("re-briefing lacks %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"A choice on another to-do.", "/decision/button"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("re-briefing has %q:\n%s", unwanted, got)
+		}
+	}
+
+	for i := range 40 {
+		decide(fmt.Sprintf("many-%02d", i), part.ID, fmt.Sprintf("Decision %02d %s", i, strings.Repeat("x", 300)), db.DecisionManual, time.Duration(40-i)*time.Second)
+	}
+	_, block, ok := strings.Cut(recovered("rec-2"), "\n<persona-context")
+	if !ok || len("<persona-context"+block) > continuity.WorkerBytes || !strings.Contains(block, "Decision 39") || strings.Contains(block, "Decision 00 ") {
+		t.Fatalf("decisions are not the newest within %d bytes (%d):\n%s", continuity.WorkerBytes, len(block), block)
 	}
 }

@@ -1017,7 +1017,7 @@ func reuseHint(c proto.Session, forOwner bool) string {
 
 // agentTodoRef is the to-do an Agent works for, or else the latest one it worked for (closed), for agents_list.
 type agentTodoRef struct {
-	id                string
+	id, title         string
 	closed, retryable bool
 	at                time.Time
 }
@@ -1032,7 +1032,7 @@ func (s *Service) agentTodos(ctx context.Context) map[[2]string]agentTodoRef {
 	out := map[[2]string]agentTodoRef{}
 	for k, id := range todoRead.ActiveOwners() {
 		if t := todoRead.Item(id); t != nil && t.DoneAt == nil && !t.Cancelled() {
-			out[k] = agentTodoRef{id: id}
+			out[k] = agentTodoRef{id: id, title: t.Title}
 		}
 	}
 	for _, t := range todoRead.Entries() {
@@ -1045,7 +1045,7 @@ func (s *Service) agentTodos(ctx context.Context) map[[2]string]agentTodoRef {
 			if cur, ok := out[k]; ok && (!cur.closed || !closedAt.After(cur.at)) {
 				continue
 			}
-			out[k] = agentTodoRef{id: t.ID, closed: true, retryable: t.FailedStart(), at: *closedAt}
+			out[k] = agentTodoRef{id: t.ID, title: t.Title, closed: true, retryable: t.FailedStart(), at: *closedAt}
 		}
 	}
 	return out
@@ -1198,7 +1198,8 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 				hidden++
 				continue
 			}
-			rows = append(rows, agentrows.Row{Machine: m, Session: c, Group: group})
+			todo := todos[[2]string{m.ID, c.SessionID}]
+			rows = append(rows, agentrows.Row{Machine: m, Session: c, Group: group, TodoID: todo.id, TodoTitle: todo.title})
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

@@ -464,6 +464,51 @@ func TestCloseDoneTaskAgentsReclaimsOnlyCleanMergedManagedWorktrees(t *testing.T
 	}
 }
 
+// A machine whose session list cannot be read says nothing of what runs there, so a closed task's worktree stays until
+// the list can be read.
+func TestCloseDoneTaskAgentsKeepsAWorktreeWhileTheSessionListIsUnread(t *testing.T) {
+	ctx := context.Background()
+	s, f := newTaskService(t)
+	old := taskCloseIdle
+	taskCloseIdle = 0
+	t.Cleanup(func() { taskCloseIdle = old })
+	const cwd = "/wt/app/persona-clean"
+	td, err := s.createTaskTodo(ctx, "Clean merged", "notes", "conv1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(ctx, td.ID, "box", "s-clean", "Clean merged", cwd, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.autoDoneTodo(ctx, td.ID, "done", time.Now().Add(-time.Hour)); err != nil || !ok {
+		t.Fatalf("auto done: %v %v", ok, err)
+	}
+	f.setSessions("box") // once read, the list says the Agent is gone
+	removed := 0
+	f.answerNode("worktree.status", func(string, json.RawMessage) (any, error) {
+		return proto.WorktreeStatus{Worktree: true, Ours: true, Path: cwd, Root: "/code/app", Branch: "persona/clean", MainBranch: "main"}, nil
+	})
+	f.answerNode("worktree.remove", func(string, json.RawMessage) (any, error) {
+		removed++
+		return proto.WorktreeRemoved{Removed: true}, nil
+	})
+
+	f.mu.Lock()
+	f.sessionsFail["box"] = 100 // every try of every pass below
+	f.mu.Unlock()
+	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
+	if removed != 0 {
+		t.Fatalf("removed %d worktrees while the session list was unread", removed)
+	}
+	f.mu.Lock()
+	f.sessionsFail["box"] = 0
+	f.mu.Unlock()
+	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
+	if removed != 1 {
+		t.Fatalf("removed %d worktrees once the list was read and had no such Agent, want 1", removed)
+	}
+}
+
 // doneTaskAgents returns agents of closed to-dos covered by p, excluding any active on an open to-do.
 func (s *Service) doneTaskAgents(p idlereap.ClosedTodo) []doneTaskAgent {
 	agents, _ := s.doneTaskSnapshot(p)

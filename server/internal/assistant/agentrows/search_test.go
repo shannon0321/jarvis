@@ -46,3 +46,29 @@ func TestSearchBoundsHistoryAndKeepsMetadataMatches(t *testing.T) {
 		t.Fatal("accepted a history page over the byte limit")
 	}
 }
+
+// An Agent's to-do is part of its metadata: its id or its title's words find it, and no history is read, even on a
+// computer that is off line.
+func TestSearchMatchesTheToDoOfARow(t *testing.T) {
+	off := assistantwire.Device{ID: "offline"}
+	rows := []Row{
+		{Machine: off, Session: proto.Session{SessionID: "worker"}, TodoID: "todo_abc123", TodoTitle: "修复登录崩溃"},
+		{Machine: off, Session: proto.Session{SessionID: "other"}, TodoID: "todo_def456", TodoTitle: "Export job"},
+		{Machine: off, Session: proto.Session{SessionID: "none"}},
+	}
+	search := func(query string) (ids []string, partial bool) {
+		got, partial := NewSearch(query, func(context.Context, string, string, any, any) error {
+			t.Fatal("a metadata match read a history")
+			return nil
+		}).Filter(t.Context(), rows)
+		for _, r := range got {
+			ids = append(ids, r.Session.SessionID)
+		}
+		return ids, partial
+	}
+	for query, want := range map[string]string{"todo_abc123": "worker", "登录崩溃": "worker", "EXPORT job": "other"} {
+		if ids, _ := search(query); len(ids) != 1 || ids[0] != want {
+			t.Errorf("%q found %v, want %s", query, ids, want)
+		}
+	}
+}

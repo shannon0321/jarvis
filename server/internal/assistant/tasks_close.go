@@ -131,6 +131,9 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 		}
 		c, ok := s.doneTaskAgentRow(ctx, lists, a)
 		if !ok {
+			if list, read := lists[a.machine]; read && list == nil {
+				continue // its list could not be read: what runs there is unknown, so the worktree stays
+			}
 			if a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
 				wtCandidates = append(wtCandidates, idlereap.WorktreeCandidate{TodoID: a.todo, Machine: a.machine, Dir: a.cwd, DoneAt: a.doneAt})
 			}
@@ -168,7 +171,7 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 // doneTaskAgentRow is a's session as the apps get it (the state and the cards waiting count). With the fleet in this
 // process it is the row a's node lists, decorated alone (listedSession): one only the archive keeps is offline, never
 // retirable, so a task done long ago whose agent's session is gone costs a lookup each pass, not its machine's whole
-// list (#3197). Otherwise each machine is listed once a pass, into lists.
+// list (#3197). Otherwise each machine is listed once a pass, into lists: nil there says it could not be read.
 func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[string]proto.Session, a doneTaskAgent) (proto.Session, bool) {
 	if s.fleetOn() && a.machine != DeviceAll {
 		m, ok := s.fleetMachine(a.machine)
@@ -179,10 +182,11 @@ func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[str
 	}
 	list, ok := lists[a.machine]
 	if !ok {
-		list = map[string]proto.Session{}
-		got, _ := s.sessions(ctx, a.machine)
-		for _, c := range got {
-			list[c.SessionID] = c
+		if got, err := s.sessions(ctx, a.machine); err == nil {
+			list = map[string]proto.Session{}
+			for _, c := range got {
+				list[c.SessionID] = c
+			}
 		}
 		lists[a.machine] = list
 	}

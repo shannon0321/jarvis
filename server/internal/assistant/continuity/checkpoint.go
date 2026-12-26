@@ -13,7 +13,7 @@ import (
 // The most the records of a checkpoint take.
 const (
 	MainBytes   = 16 * 1024
-	workerBytes = 3 * 1024
+	WorkerBytes = 3 * 1024
 )
 
 const (
@@ -110,7 +110,7 @@ func (d *Domain) Recover(ctx context.Context, r Reader, id string, taken int) (t
 	}
 	budget := MainBytes
 	if role == Worker {
-		budget = workerBytes
+		budget = WorkerBytes
 	}
 	t, err := d.transcript(ctx, r, recoveryTurns, recoveryWait)
 	unquoted := err != nil || t.Partial

@@ -59,7 +59,8 @@ func (s *Service) hookRecovery(ctx context.Context, p ContextParams) ContextResu
 }
 
 // supervisorCompactRecovery returns the current ledger standings for a task supervisor Agent after natural CLI
-// compaction, reusing RenderTaskSupervisorAttached. Non-supervisor sessions receive an empty settled answer.
+// compaction, reusing RenderTaskSupervisorAttached, and the owner's recorded decisions on those to-dos. Non-supervisor
+// sessions receive an empty settled answer.
 func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, session, recoveryID string) ContextResult {
 	if recoveryID != "" {
 		s.told.Lost(ctx, continuity.Reader{Machine: machine, Session: session})
@@ -75,10 +76,12 @@ func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, sessio
 	if len(list) == 0 {
 		return ContextResult{RecoveryID: recoveryID}
 	}
-	return ContextResult{
-		RecoveryID: recoveryID,
-		Recovery:   prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)}),
+	recovery := prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{Todos: s.standings(ctx, list, true)})
+	// All that was decided on them, as for a worker, the newest first within a worker's recovery budget.
+	if decisions, _ := s.recoveryDecisions(ctx, list, true); len(decisions) > 0 {
+		recovery += "\n" + prompts.RenderBoundedCompactRecovery(prompts.CompactRecovery{ID: recoveryID, Decisions: decisions}, continuity.WorkerBytes)
 	}
+	return ContextResult{RecoveryID: recoveryID, Recovery: recovery}
 }
 
 // recovered is what conversation p.SessionID is given back after compaction p.RecoveryID beside taken bytes. Its id

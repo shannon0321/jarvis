@@ -208,7 +208,7 @@ func TestWhoIsOwedWhat(t *testing.T) {
 		t.Errorf("a role that cannot be told now: %q settled=%v", text, settled)
 	}
 	text, settled := domain(worker).Recover(t.Context(), reader, "checkpoint", 0)
-	if !settled || len(text) > workerBytes || !strings.Contains(text, "todo_get id=todo_000") || strings.Contains(text, "followup/") {
+	if !settled || len(text) > WorkerBytes || !strings.Contains(text, "todo_get id=todo_000") || strings.Contains(text, "followup/") {
 		t.Errorf("a worker: settled=%v\n%s", settled, text)
 	}
 	for _, s := range []*records{side, unknown, worker} {
