@@ -57,7 +57,36 @@ const (
 	OwnerEscalated       Event = wire.LifecycleHookEventOwnerEscalated
 	// InboxReceived is a new version of an item on its way into the Inbox, its payload the item as a rule sees it.
 	InboxReceived Event = wire.LifecycleHookEventInboxReceived
+	// ChannelReceived is the owner's message from a chat app on its way into a conversation, ChannelSend a message to a
+	// chat app on its way out. Their payload is ChannelPayload.
+	ChannelReceived Event = wire.LifecycleHookEventChannelReceived
+	ChannelSend     Event = wire.LifecycleHookEventChannelSend
 )
+
+// Channel says whether the event is a chat channel's.
+func (e Event) Channel() bool { return e == ChannelReceived || e == ChannelSend }
+
+// ChannelPayload is the payload of ChannelReceived and ChannelSend, with secrets left out of its text and chat.
+type ChannelPayload struct {
+	ChannelID   string `json:"channel_id"`
+	ChannelKind string `json:"channel_kind"`          // im or mention
+	Kind        string `json:"kind,omitempty"`        // ChannelSend's: answer, note, ask or push
+	Chat        string `json:"chat,omitempty"`        // ChannelReceived's: the chat a mention channel was asked in
+	Text        string `json:"text"`                  // the message, all of it before it is split into parts
+	Attachments int    `json:"attachments,omitempty"` // ChannelReceived's: the pictures and files that came with it
+}
+
+// ChannelTransform is the one rule for a rewritten channel message, and returns its text: the whole payload again with
+// nothing but another text. A message with words keeps some: deny refuses one.
+func ChannelTransform(p ChannelPayload, raw json.RawMessage) (string, bool) {
+	var next ChannelPayload
+	if json.Unmarshal(raw, &next) != nil || strings.TrimSpace(next.Text) == "" && p.Text != "" {
+		return "", false
+	}
+	text := next.Text
+	next.Text = p.Text
+	return text, next == p
+}
 
 // InboxFiling is the transform_payload of an InboxReceived rule: file the item, set its tier (action, fyi or noise),
 // say why. A key left out leaves that as it is.

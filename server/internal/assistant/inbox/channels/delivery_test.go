@@ -43,7 +43,7 @@ func TestChannelMultipartRetryKeepsDeliveryReferences(t *testing.T) {
 	out := &multipartDelivery{failAfter: 2, interruption: errors.New("send interrupted"), image: channel.Blob{
 		Name: "picture", MIME: "image/png", Data: []byte("image data"),
 	}}
-	d := New(Dependencies{Outbound: out})
+	d := New(Dependencies{Outbound: out, Hooks: noHooks{}})
 	message := channel.SendParams{Ref: "delivery", Text: "First part of the answer\nSecond part of the answer\nThird part of the answer\npicture", Kind: channel.OutAnswer, ReplyTo: "request"}
 	if err := d.Send(context.Background(), "example", message); !errors.Is(err, out.interruption) {
 		t.Fatalf("interrupted send returned %v", err)

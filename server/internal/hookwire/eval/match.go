@@ -28,6 +28,7 @@ type InboxPayload struct {
 
 type matchPayload struct {
 	InboxPayload
+	ChannelID  string   `json:"channel_id"`
 	ToolName   string   `json:"tool_name"`
 	RawName    string   `json:"raw_tool_name"`
 	ToolKind   string   `json:"tool_kind"`
@@ -111,6 +112,7 @@ func compilePredicate(m hookwire.Matcher) (predicate, error) {
 		if !listed(m.Sources, p.Source) || !listed(m.AdapterIds, p.AdapterID) || !listed(m.ChannelKinds, p.ChannelKind) ||
 			!(listed(m.Conversations, p.Conversation.ID) || listed(m.Conversations, p.Conversation.Name)) ||
 			!listed(m.Senders, p.Sender) || !listed(m.AddressedTo, p.AddressedTo) || !listed(m.Kinds, p.Kind) ||
+			!listed(m.ChannelIds, p.ChannelID) ||
 			title != nil && !title.MatchString(p.Title) || text != nil && !text.MatchString(p.Text) {
 			return false
 		}

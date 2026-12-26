@@ -370,7 +370,7 @@
     },
     "LifecycleHookEvent": {
       "type": "string",
-      "enum": ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived"]
+      "enum": ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend"]
     },
     "LifecycleHookPlane": {"type": "string", "enum": ["node", "manager"]},
     "LifecycleHookFailure": {"type": "string", "enum": ["fail_open", "fail_closed", "ask_owner"]},
@@ -385,7 +385,7 @@
         "command_regex": {"type": "string"},
         "path_globs": {"type": "array", "items": {"type": "string"}},
         "signal_kinds": {"type": "array", "items": {"type": "string"}},
-        "sources": {"description": "InboxReceived only, as the keys that follow: a connector's id, or http:<source> for a push.", "type": "array", "items": {"type": "string"}},
+        "sources": {"description": "InboxReceived only, as the keys up to text_regex: a connector's id, or http:<source> for a push. ChannelReceived and ChannelSend take channel_ids, channel_kinds and text_regex.", "type": "array", "items": {"type": "string"}},
         "adapter_ids": {"type": "array", "items": {"type": "string"}},
         "channel_kinds": {"type": "array", "items": {"type": "string"}},
         "conversations": {"type": "array", "items": {"type": "string"}},
@@ -394,6 +394,7 @@
         "kinds": {"type": "array", "items": {"type": "string"}},
         "title_regex": {"type": "string"},
         "text_regex": {"type": "string"},
+        "channel_ids": {"type": "array", "items": {"type": "string"}},
         "any": {"type": "array", "items": {"$ref": "#/$defs/LifecycleHookMatcher"}}
       }
     },

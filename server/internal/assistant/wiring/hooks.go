@@ -61,7 +61,8 @@ func mode(c hookwire.RuleConfig) string {
 	}
 	switch c.Event {
 	case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned,
-		hookwire.TaskReviewed, hookwire.TaskSignalRaised, hookwire.TurnEnd:
+		hookwire.TaskReviewed, hookwire.TaskSignalRaised, hookwire.TurnEnd,
+		hookwire.ChannelReceived, hookwire.ChannelSend:
 		return "gate"
 	}
 	return "observe"

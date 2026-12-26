@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/channel"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -66,6 +67,15 @@ func (d *Domain) ForwardMessage(ctx context.Context, id string, m channel.Messag
 	caps := v.Capabilities.Normalized()
 	rt, thread, err := d.conversations.RouteMessage(ctx, id, m)
 	if err != nil {
+		return err
+	}
+	// The owner's hooks judge the message before any of it reaches a computer.
+	session := hookwire.SessionContext{MachineID: rt.MachineID}
+	if !rt.New {
+		session.SessionID = rt.SessionID
+	}
+	if m.Text, err = d.judge(ctx, hookwire.ChannelReceived, session, receivedCause(id, m), hookwire.ChannelPayload{ChannelID: id,
+		ChannelKind: string(v.Kind), Chat: m.Chat, Text: m.Text, Attachments: len(m.Images) + len(m.Files)}); err != nil {
 		return err
 	}
 	profile := d.conversations.MessageProfile(ctx)

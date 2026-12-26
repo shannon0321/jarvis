@@ -349,8 +349,8 @@ export interface Contributes {
   [key: string]: unknown;
 }
 
-export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | (string & {});
-export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived"] as const;
+export type LifecycleHookEvent = "SessionStart" | "UserInputSubmit" | "TurnStart" | "PreToolCall" | "PostToolCall" | "InteractionRequested" | "TurnEnd" | "SessionIdle" | "TaskPlanned" | "TaskSignalRaised" | "TaskReviewed" | "OwnerEscalated" | "InboxReceived" | "ChannelReceived" | "ChannelSend" | (string & {});
+export const LIFECYCLE_HOOK_EVENTS = ["SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend"] as const;
 
 export type LifecycleHookPlane = "node" | "manager" | (string & {});
 export const LIFECYCLE_HOOK_PLANES = ["node", "manager"] as const;
@@ -367,7 +367,10 @@ export interface LifecycleHookMatcher {
   command_regex?: string;
   path_globs?: string[];
   signal_kinds?: string[];
-  /** InboxReceived only, as the keys that follow: a connector's id, or http:<source> for a push. */
+  /**
+   * InboxReceived only, as the keys up to text_regex: a connector's id, or http:<source> for a push. ChannelReceived
+   * and ChannelSend take channel_ids, channel_kinds and text_regex.
+   */
   sources?: string[];
   adapter_ids?: string[];
   channel_kinds?: string[];
@@ -377,6 +380,7 @@ export interface LifecycleHookMatcher {
   kinds?: string[];
   title_regex?: string;
   text_regex?: string;
+  channel_ids?: string[];
   any?: LifecycleHookMatcher[];
 }
 

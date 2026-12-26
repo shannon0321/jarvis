@@ -114,7 +114,8 @@ func grants(r hookwire.RuleConfig) []string {
 		switch r.Event {
 		case hookwire.TurnEnd: // a refused stop keeps the turn going
 			out = append(out, whyContinues)
-		case hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.OwnerEscalated:
+		case hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.OwnerEscalated,
+			hookwire.ChannelReceived, hookwire.ChannelSend:
 			out = append(out, whyCutsOff)
 		}
 	}

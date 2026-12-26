@@ -46,6 +46,14 @@ func (e extensionSink) answer(ctx context.Context, r *channel.Run, answer, note 
 	}
 	text := strings.TrimSpace(strings.TrimSpace(answer) + "\n\n" + note)
 	err := e.s.channelSend(ctx, e.id, r.ID+":"+fmt.Sprint(r.Base), text, channel.OutAnswer, r.ReplyTo)
+	if errors.Is(err, channels.ErrRefused) {
+		// A rule of the owner's refused it: the run is over, the answer stays in the app, and the chat is told once. A
+		// rule that refuses that line too ends it there.
+		e.s.logf("channels: %s: a hook refused an answer: %v", e.id, err)
+		_ = e.s.channelTell(ctx, e.id, r.ReplyTo, i18n.T(e.s.botLang(ctx), "assistant-channels_plugin.answer_refused",
+			i18n.Args{"error": i18n.Verbatim(err.Error())}), channel.OutNote)
+		return nil
+	}
 	if errors.Is(err, channels.ErrCannotSend) || errors.Is(err, channels.ErrNoChannel) {
 		e.s.logf("channels: %s: an answer could not be sent: %v", e.id, err)
 		return nil

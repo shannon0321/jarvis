@@ -2,10 +2,12 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox/channels"
 	"github.com/shannon0321/jarvis/server/internal/channel"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -23,7 +25,7 @@ type channelDomainHost struct{ s *Service }
 
 func (s *Service) newChannelDomain() *channels.Domain {
 	host := channelDomainHost{s}
-	return channels.New(channels.Dependencies{Receipts: host, Incoming: host, Outbound: host, Conversations: host, Runs: host, Asks: host, Now: time.Now})
+	return channels.New(channels.Dependencies{Receipts: host, Incoming: host, Outbound: host, Conversations: host, Runs: host, Asks: host, Hooks: host, Now: time.Now})
 }
 
 func (a channelDomainHost) LockReceipts()   { a.s.chans.mu.Lock() }
@@ -69,3 +71,9 @@ func (a channelDomainHost) Tell(ctx context.Context, id, replyTo, text, kind str
 }
 
 func (a channelDomainHost) Logf(format string, args ...any) { a.s.logf(format, args...) }
+
+// Judge puts a channel message to the manager's lifecycle hooks, none while the owner's brake holds them all.
+func (a channelDomainHost) Judge(ctx context.Context, in hookwire.Invocation, valid func(json.RawMessage) bool) (hookwire.Decision, string, error) {
+	r, err := a.s.hooks(ctx).Run(ctx, in, valid)
+	return r.Decision, r.RuleID, err
+}

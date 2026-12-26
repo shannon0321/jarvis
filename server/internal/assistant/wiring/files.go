@@ -15,7 +15,8 @@ import (
 // HookEvents are the events a hook can be declared on.
 var HookEvents = []hookwire.Event{hookwire.SessionStart, hookwire.UserInputSubmit, hookwire.TurnStart,
 	hookwire.PreToolCall, hookwire.PostToolCall, hookwire.InteractionRequested, hookwire.TurnEnd, hookwire.SessionIdle,
-	hookwire.TaskPlanned, hookwire.TaskSignalRaised, hookwire.TaskReviewed, hookwire.OwnerEscalated}
+	hookwire.TaskPlanned, hookwire.TaskSignalRaised, hookwire.TaskReviewed, hookwire.OwnerEscalated,
+	hookwire.ChannelReceived, hookwire.ChannelSend}
 
 // maxHookFile is the most the hooks read of one of their files.
 const maxHookFile = 256 << 10

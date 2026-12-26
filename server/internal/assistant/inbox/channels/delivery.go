@@ -34,6 +34,14 @@ func (d *Domain) Send(ctx context.Context, id string, message channel.SendParams
 		return fmt.Errorf("%w %s", ErrNoChannel, id)
 	}
 	text := strings.TrimSpace(message.Text)
+	out := outgoing{channel: id, ref: message.Ref, text: text}
+	if text != "" {
+		judged, err := d.judgeSend(ctx, view, message.Kind, out)
+		if err != nil {
+			return err
+		}
+		text = strings.TrimSpace(judged)
+	}
 	var pictures []channel.Blob
 	if view.Capabilities.ImagesOut && (message.Kind == channel.OutAnswer || message.Kind == channel.OutPush) {
 		text, pictures = d.outbound.Images(ctx, id, text)
@@ -61,6 +69,7 @@ func (d *Domain) Send(ctx context.Context, id string, message channel.SendParams
 			return err
 		}
 	}
+	d.wentOut(out)
 	return nil
 }
 

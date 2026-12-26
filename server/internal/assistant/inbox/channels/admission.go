@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -26,6 +27,7 @@ type Dependencies struct {
 	Conversations Conversations
 	Runs          Runs
 	Asks          Asks
+	Hooks         Hooks
 	Now           func() time.Time
 }
 
@@ -38,10 +40,13 @@ type Domain struct {
 	asks          Asks
 	now           func() time.Time
 	receiving     map[admissionKey]chan struct{} // protected by Receipts
+	hooks         Hooks
+	passedMu      sync.Mutex
+	passed        map[outgoing]string // protected by passedMu
 }
 
 func New(deps Dependencies) *Domain {
-	return &Domain{receipts: deps.Receipts, incoming: deps.Incoming, outbound: deps.Outbound, conversations: deps.Conversations, runs: deps.Runs, asks: deps.Asks, now: deps.Now}
+	return &Domain{receipts: deps.Receipts, incoming: deps.Incoming, outbound: deps.Outbound, conversations: deps.Conversations, runs: deps.Runs, asks: deps.Asks, hooks: deps.Hooks, now: deps.Now}
 }
 
 // Receipts serializes the generation, durable receipt and thread queue together.

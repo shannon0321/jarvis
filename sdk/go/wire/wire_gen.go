@@ -361,10 +361,12 @@ const (
 	LifecycleHookEventTaskReviewed         = "TaskReviewed"
 	LifecycleHookEventOwnerEscalated       = "OwnerEscalated"
 	LifecycleHookEventInboxReceived        = "InboxReceived"
+	LifecycleHookEventChannelReceived      = "ChannelReceived"
+	LifecycleHookEventChannelSend          = "ChannelSend"
 )
 
 // LifecycleHookEvents are the values of LifecycleHookEvent, in order.
-var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived"}
+var LifecycleHookEvents = []string{"SessionStart", "UserInputSubmit", "TurnStart", "PreToolCall", "PostToolCall", "InteractionRequested", "TurnEnd", "SessionIdle", "TaskPlanned", "TaskSignalRaised", "TaskReviewed", "OwnerEscalated", "InboxReceived", "ChannelReceived", "ChannelSend"}
 
 // Values of LifecycleHookPlane.
 const (
@@ -394,7 +396,8 @@ type LifecycleHookMatcher struct {
 	CommandRegex string   `json:"command_regex,omitempty"`
 	PathGlobs    []string `json:"path_globs,omitempty"`
 	SignalKinds  []string `json:"signal_kinds,omitempty"`
-	// InboxReceived only, as the keys that follow: a connector's id, or http:<source> for a push.
+	// InboxReceived only, as the keys up to text_regex: a connector's id, or http:<source> for a push. ChannelReceived
+	// and ChannelSend take channel_ids, channel_kinds and text_regex.
 	Sources       []string               `json:"sources,omitempty"`
 	AdapterIds    []string               `json:"adapter_ids,omitempty"`
 	ChannelKinds  []string               `json:"channel_kinds,omitempty"`
@@ -404,6 +407,7 @@ type LifecycleHookMatcher struct {
 	Kinds         []string               `json:"kinds,omitempty"`
 	TitleRegex    string                 `json:"title_regex,omitempty"`
 	TextRegex     string                 `json:"text_regex,omitempty"`
+	ChannelIds    []string               `json:"channel_ids,omitempty"`
 	Any           []LifecycleHookMatcher `json:"any,omitempty"`
 }
 

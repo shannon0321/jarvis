@@ -453,7 +453,8 @@ func failurePolicy(event hookwire.Event, policy hookwire.FailurePolicy) hookwire
 		return policy
 	}
 	switch event {
-	case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned, hookwire.TaskReviewed:
+	case hookwire.PreToolCall, hookwire.UserInputSubmit, hookwire.InteractionRequested, hookwire.TaskPlanned, hookwire.TaskReviewed,
+		hookwire.ChannelReceived, hookwire.ChannelSend:
 		return hookwire.FailClosed
 	}
 	return hookwire.FailOpen
@@ -820,6 +821,10 @@ func decode(raw []byte) (hookwire.Decision, error) {
 }
 
 func validateDecision(event hookwire.Event, d hookwire.Decision) error {
+	// A channel message passes, is refused or is rewritten: it has no card to wait on and no turn to add to.
+	if event.Channel() && !slices.Contains([]hookwire.Action{hookwire.Pass, hookwire.Deny, hookwire.TransformPayload}, d.Action) {
+		return fmt.Errorf("invalid hook action for %s", event)
+	}
 	switch d.Action {
 	case hookwire.Pass, hookwire.Deny, hookwire.AskOwner, hookwire.AskSupervisor, hookwire.InjectContext, hookwire.EmitMessages:
 		return nil

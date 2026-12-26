@@ -416,6 +416,9 @@ func TestHookEffects(t *testing.T) {
 		"TurnEnd deny":                   {whyContinues},
 		"TurnEnd ask_owner":              nil,
 		"TaskReviewed deny":              nil,
+		"ChannelReceived deny":           {whyCutsOff},
+		"ChannelSend deny":               {whyCutsOff},
+		"ChannelSend pass":               nil,
 	} {
 		event, action, _ := strings.Cut(added, " ")
 		r, err := eval.CheckRule(json.RawMessage(`{"id":"a","event":"` + event + `","handler":{"type":"declarative","action":"` + action + `"}}`))

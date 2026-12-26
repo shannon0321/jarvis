@@ -2,6 +2,7 @@ package eval
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,9 +123,10 @@ func shipped(rule hookwire.RuleConfig) bool {
 	return slices.ContainsFunc(Templates(), func(t hookwire.RuleConfig) bool { return written(t) == written(rule) })
 }
 
-// CheckEvent refuses a rule that says what its event cannot mean. An Inbox match key belongs to InboxReceived alone: an
-// older computer drops a key it does not know, and would then run the rule on every call of another event. An
-// InboxReceived gates are declarative and run on the item's way in. Observe rules plan work for the Inbox runner.
+// CheckEvent refuses a rule that says what its event cannot mean. An Inbox or a channel match key belongs to those
+// events alone: an older computer drops a key it does not know, and would then run the rule on every call of another
+// event. A channel rule is held to checkChannel. InboxReceived gates are declarative and run on the item's way in;
+// observe rules plan work for the Inbox runner.
 func CheckEvent(rule hookwire.RuleConfig) error {
 	h := rule.Handler
 	if rule.Event != hookwire.InboxReceived || !rule.Observes() {
@@ -132,9 +134,12 @@ func CheckEvent(rule hookwire.RuleConfig) error {
 			return errors.New("coalesce, limits and agent delivery require InboxReceived observe mode")
 		}
 	}
+	if rule.Event.Channel() {
+		return checkChannel(rule)
+	}
 	if rule.Event != hookwire.InboxReceived {
 		if key := inboxKey(rule.Match); key != "" {
-			return fmt.Errorf("match.%s is a key of %s alone", key, hookwire.InboxReceived)
+			return fmt.Errorf("match.%s is not a key of %s", key, rule.Event)
 		}
 		return nil
 	}
@@ -223,6 +228,36 @@ func checkCoalesceKeys(raw json.RawMessage) error {
 	return nil
 }
 
+// checkChannel: a rule of ChannelReceived or ChannelSend takes messages by channel_ids, channel_kinds, text_regex and
+// any. A declarative one passes or denies them: a rewrite is a handler's, which is shown the message, and a channel
+// message cannot wait for a card.
+func checkChannel(rule hookwire.RuleConfig) error {
+	other := bare(rule.Match)
+	if key := cmp.Or(inboxKey(other), toolKey(other)); key != "" {
+		return fmt.Errorf("match.%s is not a key of %s, whose keys are channel_ids, channel_kinds, text_regex and any", key, rule.Event)
+	}
+	h := rule.Handler
+	switch {
+	case h.Type != hookwire.Declarative:
+		return nil
+	case h.Action != hookwire.Pass && h.Action != hookwire.Deny:
+		return fmt.Errorf("a declarative %s rule's action is pass or deny, not %q", rule.Event, h.Action)
+	case h.TransformPayload != nil || len(h.InjectContext) > 0 || len(h.EmitMessages) > 0:
+		return fmt.Errorf("a declarative %s rule changes and adds nothing: a command, http or extension handler rewrites", rule.Event)
+	}
+	return nil
+}
+
+// bare is m without the keys a channel message is taken by, in every branch: what is left it has nothing for.
+func bare(m hookwire.Matcher) hookwire.Matcher {
+	m.ChannelIds, m.ChannelKinds, m.TextRegex = nil, nil, ""
+	m.Any = slices.Clone(m.Any)
+	for i := range m.Any {
+		m.Any[i] = bare(m.Any[i])
+	}
+	return m
+}
+
 // checkFiling: the transform_payload of an InboxReceived rule names archive, tier and note alone, each of its kind.
 func checkFiling(raw json.RawMessage) error {
 	var keys map[string]json.RawMessage
@@ -244,9 +279,11 @@ func checkFiling(raw json.RawMessage) error {
 	return nil
 }
 
-// inboxKey names an InboxReceived match key m has, in any branch, "" for none.
+// inboxKey names a match key m has, in any branch, that only InboxReceived or the channel events take, "" for none.
 func inboxKey(m hookwire.Matcher) string {
 	switch {
+	case m.ChannelIds != nil:
+		return "channel_ids"
 	case m.Sources != nil:
 		return "sources"
 	case m.AdapterIds != nil:
@@ -277,6 +314,8 @@ func inboxKey(m hookwire.Matcher) string {
 // toolKey names a match key m has, in any branch, that an InboxReceived item has nothing for, "" for none.
 func toolKey(m hookwire.Matcher) string {
 	switch {
+	case m.ChannelIds != nil:
+		return "channel_ids"
 	case m.Roles != nil:
 		return "roles"
 	case m.Harnesses != nil:
@@ -478,7 +517,7 @@ func checkHandler(rule hookwire.RuleConfig) error {
 // emptyList: a list of m or of a branch is there but empty.
 func emptyList(m hookwire.Matcher) bool {
 	for _, list := range [][]string{m.Roles, m.Harnesses, m.ToolKinds, m.ToolNames, m.SignalKinds, m.CwdGlobs, m.PathGlobs,
-		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds} {
+		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds, m.ChannelIds} {
 		if list != nil && len(list) == 0 {
 			return true
 		}
