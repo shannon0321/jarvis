@@ -78,7 +78,7 @@ export function GutterNumber({ n, at = n, pick, marked, enabled, className, styl
       title={t("chat-comments.gutter_add", { line: n })}
       onPointerDown={(e) => pick.down(at, e)}
       onPointerEnter={() => pick.enter(at)}
-      className={`${className ?? ""} relative flex cursor-pointer items-center justify-end`}
+      className={`${className ?? ""} relative flex cursor-pointer items-center justify-end focus-ring-inset focus-visible:z-10`}
       style={style}
       data-gutter={n}
     >

@@ -14,10 +14,10 @@ const mediaStub = await vi.hoisted(async () => (await import("../../test-support
 const basicsStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
 const media = vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
-  const pointer = { coarse: false };
+  const pointer = { coarse: false, narrow: false };
   g.IS_REACT_ACT_ENVIRONMENT = true;
   basicsStubs.matchMedia = (q: string) => ({
-    get matches() { return q.includes("min-width") || q === "(pointer: coarse)" && pointer.coarse; },
+    get matches() { return q.includes("min-width") && !pointer.narrow || q === "(pointer: coarse)" && pointer.coarse; },
     addEventListener() {},
     removeEventListener() {},
   });
@@ -52,6 +52,7 @@ describe("basics", () => {
   beforeEach(() => {
     localStorage.clear();
     media.coarse = false;
+    media.narrow = false;
   });
 
   afterEach(() => {
@@ -348,6 +349,55 @@ describe("basics", () => {
       pressKey("w");
       expect(num(root, path, "new", 7)).toBeNull();
       expect(file.textContent).toContain(t("extensions-review.whitespace_only"));
+    });
+
+    // A phone's finger gets 44 px on every control of a diff, and the keyboard's ring is drawn inside the
+    // line numbers, which stand flush with the edge that scrolls them.
+    it("gives a diff's small controls a touch target and rings its line numbers inward", () => {
+      const root = mount([]);
+      const d = diff(root, "src/upload/client.go");
+      for (const control of [d.querySelector("[aria-expanded]")!, d.querySelector('[role="checkbox"]')!, root.querySelector('[role="switch"]')!, button(root, /未解决|unresolved/)!])
+        expect(control.classList).toContain("touch-hit");
+      // the header is as high as that area, or the card clips it and it spills onto the lines below
+      expect(d.querySelector("[aria-expanded]")!.parentElement!.classList).toContain("pointer-coarse:h-11");
+      const line = num(root, "src/upload/client.go", "new", 23)!;
+      expect(line.classList).toContain("focus-ring-inset");
+      expect(line.classList).toContain("focus-visible:z-10");
+      // the gap's buttons stand 4 px apart: on touch each is a box of its own, not a square over the next one
+      const gap = d.querySelector(`[aria-label="${t("extensions-review.expand_all")}"]`)!;
+      expect(gap.classList).toContain("pointer-coarse:size-11");
+      expect(gap.classList).toContain("pointer-coarse:focus-ring-inset");
+      expect(gap.closest(".h-8")!.classList).toContain("pointer-coarse:h-11");
+    });
+
+    it("draws the review bar flat and opaque, its file arrows reachable by touch", () => {
+      media.narrow = true;
+      const root = mount([]);
+      const prev = root.querySelector(`[aria-label="${t("extensions-review.prev_file")}"]`)!;
+      const next = root.querySelector(`[aria-label="${t("extensions-review.next_file")}"]`)!;
+      expect(prev.classList).toContain("touch-hit");
+      expect(next.classList).toContain("touch-hit");
+      const card = prev.closest(".rounded-card")!;
+      expect(card.classList).toContain("bg-surface");
+      expect(card.classList).toContain("shadow-overlay");
+      expect(card.className).not.toMatch(/backdrop-blur|shadow-raised|bg-surface\//);
+    });
+
+    it("makes a folded diff's button 44 px high on touch", () => {
+      const root = mount([], undefined, review({ type: "diff", path: "go.sum", generated: true, hunks: [{ old_start: 1, new_start: 1, lines: ["+a"] }] }));
+      const show = button(diff(root, "go.sum"), new RegExp(t("extensions-review.show_diff")))!;
+      expect(show.classList).toContain("pointer-coarse:min-h-11");
+    });
+
+    it("gives the old expand buttons a box of their own on touch", () => {
+      const root = mount([], undefined, review({
+        type: "diff", path: "legacy.txt", expand: { id: "expand" },
+        hunks: [{ old_start: 30, new_start: 30, lines: [" unchanged"] }],
+      }));
+      const up = diff(root, "legacy.txt").querySelector(`[aria-label="${t("extensions-codeviews.expand_up")}"]`)!;
+      expect(up.classList).toContain("pointer-coarse:size-11");
+      expect(up.classList).toContain("pointer-coarse:focus-ring-inset");
+      expect(up.closest(".h-8")!.classList).toContain("pointer-coarse:h-11");
     });
   });
 });

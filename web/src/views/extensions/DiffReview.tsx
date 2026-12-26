@@ -116,8 +116,8 @@ export function DiffView({ item, act, busy, local, fetch, canFetch, note, room, 
   const folded = !open && raw.length > 0 && reason && reason !== "collapsed" ? FOLD_NOTE[reason] : undefined;
   return (
     <div ref={root} className={cx(card, "code-lazy scroll-mt-3")} data-diff-path={path}>
-      <div className={cx("sticky top-0 z-[2] flex h-10 items-center gap-2 bg-surface px-2.5", open && "border-b border-line")}>
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? t("extensions-codeviews.collapse") : t("extensions-codeviews.expand")} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+      <div className={cx("sticky top-0 z-[2] flex h-10 items-center gap-2 bg-surface px-2.5 pointer-coarse:h-11", open && "border-b border-line")}>
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? t("extensions-codeviews.collapse") : t("extensions-codeviews.expand")} className="touch-hit flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <Chevron open={open} />
         </button>
         {mark && (
@@ -149,7 +149,7 @@ export function DiffView({ item, act, busy, local, fetch, canFetch, note, room, 
           aria-checked={viewed}
           onClick={() => setViewed(!viewed)}
           title={`${t("extensions-review.viewed")} (v)`}
-          className={cx("flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[11.5px] whitespace-nowrap transition-colors hover:bg-hover", viewed ? "text-green" : "text-ink-3")}
+          className={cx("touch-hit flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[11.5px] whitespace-nowrap transition-colors hover:bg-hover", viewed ? "text-green" : "text-ink-3")}
         >
           <span className={cx("flex size-3.5 items-center justify-center rounded-[4px]", viewed ? "bg-green-tint text-green" : "border border-line-strong")}>{viewed && <Icon name="check" size={10} />}</span>
           <span className="hidden sm:inline">{t("extensions-review.viewed")}</span>
@@ -172,7 +172,7 @@ export function DiffView({ item, act, busy, local, fetch, canFetch, note, room, 
         )}
       </div>
       {folded && (
-        <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-1.5 border-t border-line px-4 py-2.5 text-[12.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink-2">
+        <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-1.5 border-t border-line px-4 py-2.5 text-[12.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink-2 pointer-coarse:min-h-11">
           {t(folded)}
           <span className="text-accent-ink">{t("extensions-review.show_diff")}</span>
         </button>

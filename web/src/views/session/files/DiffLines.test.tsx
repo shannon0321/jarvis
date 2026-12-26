@@ -2,6 +2,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { DiffLines } from "./DiffLines";
+import { GutterNumber } from "./LineComment";
+
+// the number stands flush with the edge that scrolls it and under the next row's sticky gutter
+it("rings a line number inward, above the rows around it", () => {
+  const pick = { range: null, sweeping: null, down: () => {}, enter: () => {}, clear: () => {} };
+  expect(renderToStaticMarkup(<GutterNumber n={3} pick={pick} enabled />)).toContain("focus-ring-inset focus-visible:z-10");
+});
 
 it("draws removed lines on the red wash and added ones on the green", () => {
   const html = renderToStaticMarkup(<DiffLines diff={"@@ -1 +1 @@\n-before\n+after\n"} />);

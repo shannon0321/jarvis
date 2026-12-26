@@ -69,7 +69,7 @@ function LineNo({ n, side, kind, width, picker, selectable = true, picked }: { n
         picker.up();
       }}
       aria-label={t("extensions-codeviews.comment_on", { n })}
-      className={cx(cls, "relative cursor-pointer hover:text-accent-ink")}
+      className={cx(cls, "relative cursor-pointer hover:text-accent-ink focus-ring-inset focus-visible:z-10")}
       style={{ width }}
     >
       <span className="absolute top-1/2 left-1 flex size-4 -translate-y-1/2 items-center justify-center rounded-[4px] bg-accent text-white opacity-0 transition-opacity group-hover/ln:opacity-100">

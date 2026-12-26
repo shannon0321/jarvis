@@ -6,6 +6,7 @@ import type { FileContent } from "../../lib/file-reader";
 import { ReviewPanel } from "./ReviewPanel";
 import { type GitReview, type GitReviewFile, pendingReview, setPendingReview } from "../../lib/session-review";
 import { t } from "../../i18n";
+import { PageBar } from "../../ui/PageHead";
 import { isolateBlock } from "../../test-support/shared-suite";
 
 const swapped = await vi.hoisted(async () => (await import("../../test-support/shared-suite")).swappedModules());
@@ -469,5 +470,78 @@ describe("stale load", () => {
     await act(async () => loads.summaries[0].resolve(summary("branch", mergeBase, branchRevision)));
     expect(host.textContent).not.toContain("OLD-EARLY-HUNK");
     expect(loadDiff()).toBeTruthy();
+  });
+});
+
+// Opened from Git on a phone, the way back names Git and not the review itself; a review cut short says so in
+// a notice; the floating review bar leaves the last lines and a focused line clear of it.
+describe("the header, the notice and the room under the review bar", () => {
+  isolateBlock({ swapped });
+
+  beforeAll(async () => {
+    swapped.current.set("../../lib/session-review", await (async (importOriginal) => {
+      const real = await importOriginal<typeof import("../../lib/session-review")>();
+      return {
+        ...real,
+        loadReview: (): Promise<GitReview> => Promise.resolve({
+          root: "/w",
+          scope: "uncommitted",
+          base: { hash: "a1b2c3d4", short: "a1b2c3d" },
+          truncated: true,
+          files: [{ path: "src/a.ts", status: "modified", added: 1, deleted: 1, hunks: [{ old_start: 1, new_start: 1, lines: ["-a", "+b"] }] }],
+        }),
+      };
+    })(<T,>() => vi.importActual<T>("../../lib/session-review")));
+  });
+
+  let host: HTMLDivElement;
+
+  let root: Root;
+
+  beforeEach(() => {
+    localStorage.clear();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const draw = (node: React.ReactNode) => act(async () => {
+    root.render(node);
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  });
+
+  it("names Git on the way back there, not the review's own page name", async () => {
+    const bar = { name: t("sidepanel.review"), under: "x", phone: {} };
+    await draw(<PageBar.Provider value={bar}><ReviewPanel mid="m" sid="s" cwd="/w" onBack={() => {}} /></PageBar.Provider>);
+    const back = host.querySelector("[data-page-back]")!;
+    expect(back.textContent).toBe("Git");
+    expect(back.getAttribute("aria-label")).toBe(t("cockpit.back_to_task", { title: "Git" }));
+  });
+
+  it("says it was cut short in a compact attention notice", async () => {
+    await draw(<ReviewPanel mid="m" sid="s" cwd="/w" />);
+    const notice = host.querySelector("[data-notice]")!;
+    expect(notice.getAttribute("data-notice-tone")).toBe("attention");
+    expect(notice.textContent).toContain(t("review.truncated", { count: 1 }));
+    expect(notice.className).not.toMatch(/bg-orange-tint/);
+  });
+
+  it("gives the scope tabs a touch target", async () => {
+    await draw(<ReviewPanel mid="m" sid="s" cwd="/w" />);
+    const bar = host.querySelector('[role="tablist"]')!.parentElement!;
+    expect(bar.classList).toContain("[&_[role=tab]]:touch-hit");
+    expect(bar.classList).toContain("pointer-coarse:[&_[role=tab]]:min-w-11");
+  });
+
+  it("keeps the foot clear under the floating review bar", async () => {
+    await draw(<ReviewPanel mid="m" sid="s" cwd="/w" />);
+    const files = host.querySelector("[data-review-files]")!;
+    expect(files.classList).toContain("pb-20");
+    expect(files.parentElement!.classList).toContain("scroll-pb-20");
   });
 });

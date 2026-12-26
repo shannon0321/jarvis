@@ -3,7 +3,7 @@
 // viewed marks, folded generated and big files, keys, ranges, suggestions). A comment on lines waits in the review
 // (kept per session in this browser) or goes to the message box at once; Send review sends the summary and every
 // comment as one message through the session's composer, as typing it would. Logic in lib/session-review.ts.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { changeId, LineCache } from "../../lib/code-review";
 import { addCodeComment, commentKey } from "../../lib/comment-target";
@@ -22,10 +22,12 @@ import {
 } from "../../lib/session-review";
 import { useFsLive } from "../../lib/use-fs-live";
 import { Button, cx, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
 import { t } from "../../i18n";
 import { DiffView, KeysHelp, ReviewBar, ReviewKeys, ReviewProvider, ReviewToolbar } from "../extensions/DiffReview";
+import { PageBar } from "../../ui/PageHead";
 import { PanelHeader } from "../../ui/PanelHeader";
 import { BackHeader, Empty, Segmented } from "./files/parts";
 import { fileURL } from "./files/FileView";
@@ -53,6 +55,7 @@ type LoadRequest = { owner: GitReview; generation: number };
  *  Review or file) brings its `scope` and `at` with it. */
 export function ReviewPanel({ mid, sid, cwd, scope, at, opened, onBack }: { mid: string; sid: string; cwd: string; scope?: ReviewScope; at?: ReviewSpot; opened?: object; onBack?: () => void }) {
   const session = `${mid}/${sid}`;
+  const bar = useContext(PageBar);
   const [target, setTargetState] = useState<ReviewTarget>(() => storedTarget(session, scope));
   const lastOpened = useRef(opened);
   useEffect(() => {
@@ -359,7 +362,7 @@ export function ReviewPanel({ mid, sid, cwd, scope, at, opened, onBack }: { mid:
     <>
       {res && res.files.length > 1 && (
         <>
-          <IconButton icon="list" label={t("review.jump")} onClick={filesMenu.open} />
+          <IconButton icon="list" label={t("review.jump")} onClick={filesMenu.open} className="pointer-coarse:mr-2" />
           {filesMenu.anchor && <Menu items={fileItems} anchor={filesMenu.anchor} onClose={filesMenu.close} align="right" width={320} header={t("review.files", { count: res.files.length })} />}
         </>
       )}
@@ -379,19 +382,24 @@ export function ReviewPanel({ mid, sid, cwd, scope, at, opened, onBack }: { mid:
         if (e.target === e.currentTarget || !(e.target as HTMLElement).closest("input,textarea,button,a,[tabindex]")) e.currentTarget.focus({ preventScroll: true });
       }}
     >
-      {onBack ? <BackHeader title={t("review.title")} subtitle={subtitle} actions={actions} onBack={onBack} />
-        : <PanelHeader title={t("review.title")} subtitle={subtitle} actions={actions} />}
+      {onBack ? (
+        // the way back leads to Git, which it was opened from; the bar's own name here is this panel's
+        <PageBar.Provider value={bar && { ...bar, name: "Git" }}>
+          <BackHeader title={t("review.title")} subtitle={subtitle} actions={actions} onBack={onBack} />
+        </PageBar.Provider>
+      ) : <PanelHeader title={t("review.title")} subtitle={subtitle} actions={actions} />}
       <ScopeBar mid={mid} cwd={cwd} target={target} res={res} onChange={setTarget} />
       {stale && res && (
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-tint/50 px-3 py-1.5 text-[12px] text-accent-ink" data-review-stale="">
           <Icon name="info" size={13} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("review.stale")}</span>
-          <button type="button" onClick={reload} className="h-6 shrink-0 rounded-[6px] px-2 font-medium whitespace-nowrap transition-colors hover:bg-hover">
+          <button type="button" onClick={reload} className="touch-hit h-6 shrink-0 rounded-[6px] px-2 font-medium whitespace-nowrap transition-colors hover:bg-hover">
             {t("review.reload")}
           </button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* the review bar floats over the foot: a line focused from the keyboard is scrolled clear of it */}
+      <div className="flex min-h-0 flex-1 scroll-pb-20 flex-col overflow-y-auto">
         {target.scope === "commit" && !target.base ? (
           <Empty icon="commit" title={t("review.pick_commit")} detail={t("review.pick_commit_detail")} />
         ) : !res && loading ? (
@@ -404,10 +412,10 @@ export function ReviewPanel({ mid, sid, cwd, scope, at, opened, onBack }: { mid:
           <Clean res={res} onScope={(s) => setTarget({ scope: s })} />
         ) : res ? (
           <ReviewProvider view={view} page={`${session}:${target.scope}:${res.base.hash ?? ""}:${reloads}`} fetch={fetch} nativeCaches={caches.current}>
-            <div className={cx("@container flex flex-col gap-3 px-3 pt-3 pb-4 transition-opacity", loading && "opacity-60")} data-review-files="">
+            <div className={cx("@container flex flex-col gap-3 px-3 pt-3 pb-20 transition-opacity", loading && "opacity-60")} data-review-files="">
               <ReviewToolbar view={view} onHelp={() => setHelp(true)} />
               {!key && <p className="rounded-control bg-field px-3 py-2 text-[12px] text-ink-3">{t("review.read_only")}</p>}
-              {res.truncated && <p className="rounded-control bg-orange-tint px-3 py-2 text-[12px] text-orange">{t("review.truncated", { count: res.files.length })}</p>}
+              {res.truncated && <Notice tone="attention" compact message={t("review.truncated", { count: res.files.length })} />}
               {items.map((it) => (
                 // a comment box as wide as the panel's column (its cards are 1.5rem in from it), not the page's
                 <DiffView key={it.key} item={it} act={act} busy={busy} fetch={fetch} note={noteOf(fileOf(it.path ?? ""))} room="calc(100cqw - 1.5rem)" askToLoad />
@@ -475,7 +483,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
       }))
     : [{ key: "loading", label: t("review.reading"), disabled: true, onSelect: () => {} }];
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2 [&_[role=tab]]:touch-hit pointer-coarse:[&_[role=tab]]:min-w-11">
       <Segmented<ReviewScope>
         label={t("review.scope")}
         value={target.scope}
@@ -496,7 +504,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           }}
           type="button"
           onClick={(e) => void openCommits(e.currentTarget)}
-          className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 text-left text-[12px] text-ink-2 transition-colors hover:bg-hover"
+          className="touch-hit flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 text-left text-[12px] text-ink-2 transition-colors hover:bg-hover"
           data-review-commit=""
         >
           <Icon name="commit" size={13} className="shrink-0 text-ink-3" />

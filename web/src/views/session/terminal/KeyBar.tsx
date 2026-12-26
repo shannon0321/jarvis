@@ -36,15 +36,20 @@ const DOUBLE_TAP_MS = 350;
 
 /** Keeps the focus where it is (the terminal's input): a key on the bar must not take it. */
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+/** A key focused from the keyboard comes whole into the sideways track: the browser leaves one that is partly in sight
+ *  where it is, cut off with its ring. */
+const reveal = (e: React.FocusEvent) => e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
 
 function capClass(state: ModifierState = "off") {
   return cx(
-    "relative flex h-8 min-w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-chip px-2 font-mono text-[12.5px] transition-[background-color,color,box-shadow,transform] duration-150 enabled:active:scale-[0.94] disabled:opacity-40",
+    "relative flex h-8 min-w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-chip px-2 font-mono text-[12.5px] focus-ring-inset transition-[background-color,color,box-shadow,transform] duration-150 enabled:active:scale-[0.94] disabled:opacity-40 pointer-coarse:h-11",
     state === "locked"
       ? "bg-accent text-white"
       : state === "off"
         ? "text-ink enabled:hover:bg-hover"
         : "bg-accent-tint text-accent-ink shadow-[inset_0_0_0_1.5px_var(--accent)]",
+    // an armed key is drawn in the accent: its ring, now inside it, takes the ink to be seen
+    state !== "off" && "[--focus-ring-color:var(--ink)]",
     state === "held" && "scale-[0.94]",
   );
 }
@@ -72,6 +77,7 @@ function Key({
       aria-pressed={active}
       disabled={disabled}
       onMouseDown={keepFocus}
+      onFocus={reveal}
       onClick={onPress}
       className={capClass(active ? "once" : "off")}
     >
@@ -122,6 +128,7 @@ function ModifierKeyCap({ k, label, name, feed, state, disabled }: { k: Modifier
       aria-pressed={state !== "off"}
       disabled={disabled}
       onMouseDown={keepFocus}
+      onFocus={reveal}
       onPointerDown={press}
       onPointerUp={lift}
       onPointerCancel={cancel}

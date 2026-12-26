@@ -230,7 +230,7 @@ function Row({
         type="button"
         onClick={rowClick(ops, x, open)}
         style={indent(r.depth)}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 text-left focus-ring-inset"
         title={e.ignored ? t("files-tree.gitIgnored", { path: r.path }) : r.path}
       >
         {e.dir ? <Chevron open={r.expanded} className="text-ink-3" /> : <span aria-hidden className="size-3 shrink-0" />}

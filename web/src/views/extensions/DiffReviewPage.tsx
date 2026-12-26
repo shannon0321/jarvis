@@ -132,7 +132,7 @@ export function ReviewToolbar({ view, onHelp }: { view: UIView; onHelp: () => vo
           // the next one, past the last the first: picked, then scrolled to once (scrollIntoView answers undefined, so
           // `a?.scrollIntoView() ?? b?.scrollIntoView()` would run both and always end on the first)
           onClick={() => (step("[data-unresolved]", true) ?? document.querySelector("[data-unresolved]"))?.scrollIntoView({ behavior: scrollBehavior(), block: "center" })}
-          className="flex h-7 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap text-orange transition-colors hover:bg-hover"
+          className="touch-hit flex h-7 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap text-orange transition-colors hover:bg-hover"
           title={t("extensions-review.next_open")}
         >
           <Icon name="chat" size={13} />
@@ -146,7 +146,7 @@ export function ReviewToolbar({ view, onHelp }: { view: UIView; onHelp: () => vo
         role="switch"
         aria-checked={review.whitespace}
         onClick={() => review.setWhitespace(!review.whitespace)}
-        className={cx("flex h-7 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap transition-colors hover:bg-hover", review.whitespace ? "text-accent-ink" : "text-ink-3")}
+        className={cx("touch-hit flex h-7 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap transition-colors hover:bg-hover", review.whitespace ? "text-accent-ink" : "text-ink-3")}
       >
         <span className={cx("flex size-3.5 items-center justify-center rounded-[4px]", review.whitespace ? "bg-accent text-white" : "border border-line-strong")}>
           {review.whitespace && <Icon name="check" size={10} />}
@@ -205,20 +205,20 @@ export function ReviewBar({ view, act, busy }: { view: UIView } & Pick<CodeHandl
   if (!(r && (drafts > 0 || open)) && (wide || files < 2)) return null;
   const nav = !wide && files > 1 && (
     <div className="flex items-center gap-0.5">
-      <button type="button" aria-label={t("extensions-review.prev_file")} onClick={() => goTo(step("[data-diff-path]", false))} className="flex size-8 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover">
+      <button type="button" aria-label={t("extensions-review.prev_file")} onClick={() => goTo(step("[data-diff-path]", false))} className="touch-hit flex size-8 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover">
         <Icon name="chevronLeft" size={14} />
       </button>
       <span className="min-w-[4.5ch] text-center text-[12.5px] text-ink-2 tabular-nums">
         {at + 1} / {files}
       </span>
-      <button type="button" aria-label={t("extensions-review.next_file")} onClick={() => goTo(step("[data-diff-path]", true))} className="flex size-8 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover">
+      <button type="button" aria-label={t("extensions-review.next_file")} onClick={() => goTo(step("[data-diff-path]", true))} className="touch-hit flex size-8 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover">
         <Icon name="chevronRight" size={14} />
       </button>
     </div>
   );
   return (
     <div className="sticky bottom-3 z-[3] mx-auto w-full max-w-[920px]">
-      <div className="rounded-card bg-surface/95 px-3 py-2 shadow-raised backdrop-blur" style={{ animation: "fade-up 220ms both" }}>
+      <div className="rounded-card bg-surface px-3 py-2 shadow-overlay" style={{ animation: "fade-up 220ms both" }}>
         <div className="flex min-h-9 items-center gap-2">
           {nav}
           {r && (
