@@ -85,7 +85,13 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
 
   useLayoutEffect(() => {
     const p = panel.current, row = active.current, g = glide.current;
-    if (g) Object.assign(g.style, { top: `${row?.offsetTop ?? 0}px`, height: `${row?.offsetHeight ?? 0}px`, opacity: row ? 1 : 0 });
+    // The highlight is placed at once where it comes into sight and then glides by `transform` alone, which lays nothing
+    // out on the way. Its height (a session's two lines) changes in one step. `opacity` says whether it is in sight.
+    if (g) {
+      const shown = g.style.opacity === "1";
+      if (row) Object.assign(g.style, { transition: shown ? `transform var(--dur-touch) ${EASE}` : "none", transform: `translateY(${row.offsetTop}px)`, height: `${row.offsetHeight}px`, opacity: "1" });
+      else g.style.opacity = "0";
+    }
     if (!p || !detail) return;
     const { side, top, height } = placePickerCard(p, list.current, row, card.current, { width, cardWidth: CARD_WIDTH, edge: EDGE });
     const label = row?.querySelector<HTMLElement>("[data-picker-title]");
@@ -103,7 +109,7 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
         {header}
         {items.length > 0 && (
           <div ref={list} role="listbox" aria-label={label} onScroll={detail ? measure : undefined} className="relative min-h-0 overflow-y-auto overscroll-contain">
-            <span ref={glide} aria-hidden className="pointer-events-none absolute inset-x-0 rounded-control bg-hover" style={{ transition: `top 160ms ${EASE}, height 160ms ${EASE}` }} />
+            <span ref={glide} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 rounded-control bg-hover" />
             {items.map((item, i) => {
               const heading = group?.(item);
               const hover = () => onHover(i);

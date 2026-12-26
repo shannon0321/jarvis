@@ -11,7 +11,7 @@ import { agentName } from "../../lib/agent-kind";
 import { contextSize, flyoutPlace, priceAmount, priceTier, shownEffort, type EngineChoice, type PanelConfig, type PanelRow } from "../../lib/model-panel";
 import { effortTitle } from "../../lib/session-actions";
 import { AgentMark } from "../AgentMark";
-import { cx } from "../atoms";
+import { cx, EASE } from "../atoms";
 import { Icon } from "../icons";
 import { EffortSlider } from "./EffortSlider";
 
@@ -50,7 +50,8 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  // placed at once the first time, then it glides to where its row went
+  const [at, setAt] = useState<{ left: number; top: number; glide: boolean } | null>(null);
   const { model, provider } = row;
 
   useLayoutEffect(() => {
@@ -59,7 +60,9 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
       if (!rowEl.isConnected || !ref.current) return;
       const panel = panelEl.getBoundingClientRect(), height = ref.current.offsetHeight;
       const p = instead ? { left: panel.left, top: panel.bottom - height } : flyoutPlace({ row: rowEl.getBoundingClientRect(), panel, width: FLYOUT_WIDTH, height, screenW: innerWidth, screenH: innerHeight });
-      setAt((was) => (was && was.left === p.left && was.top === p.top ? was : { left: p.left, top: p.top }));
+      // whole pixels, as `top` was painted: a translate is not snapped, and at a fraction of one it blurs the words
+      const top = Math.round(p.top);
+      setAt((was) => (was && was.left === p.left && was.top === top ? was : { left: p.left, top, glide: was !== null }));
     };
     const soon = (e?: Event) => {
       if (e && ref.current?.contains(e.target as Node)) return;
@@ -115,8 +118,8 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
       role="dialog"
       aria-label={t("ui-modelpanel.setup_of", { model: name })}
       data-model-flyout
-      className="fixed z-50 flex flex-col rounded-[12px] bg-surface p-3.5 pb-3 shadow-overlay transition-[top] duration-150 ease-out"
-      style={{ width: instead ? panelEl.offsetWidth : FLYOUT_WIDTH, maxWidth: "calc(100vw - 16px)", left: at?.left, top: at?.top, visibility: at ? undefined : "hidden" }}
+      className="fixed top-0 z-50 flex flex-col rounded-[12px] bg-surface p-3.5 pb-3 shadow-overlay"
+      style={{ width: instead ? panelEl.offsetWidth : FLYOUT_WIDTH, maxWidth: "calc(100vw - 16px)", left: at?.left, transform: at ? `translateY(${at.top}px)` : undefined, transition: at?.glide ? `transform var(--dur-touch) ${EASE}` : "none", visibility: at ? undefined : "hidden" }}
     >
       <div className="flex items-start gap-2">
         {instead && <button type="button" aria-label={t("cockpit.back_to_task", { title: t("ui-modelpanel.list") })} onClick={onClose} className="touch-hit -ml-1.5 flex size-5 shrink-0 items-center justify-center text-ink-3"><Icon name="chevronLeft" size={16} /></button>}

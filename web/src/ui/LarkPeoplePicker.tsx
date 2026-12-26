@@ -44,8 +44,9 @@ export function useLarkPeoplePicker({ text, caret, open, find, apply, onPicked }
   findRef.current = find;
 
   useEffect(() => {
-    if (query === undefined) return;
+    // before the return: a menu that closed reopens on its first row, not on the row left behind and then moved
     setActive(0);
+    if (query === undefined) return;
     const have = cache.current.get(query);
     if (have) {
       setShown({ query, rows: have });
@@ -125,18 +126,19 @@ export function useLarkPeoplePicker({ text, caret, open, find, apply, onPicked }
 /** The menu over the box (place it in a `relative` wrapper around the box). Nothing while no `@` is being typed. */
 export function LarkPeopleMenu({ picker, manager }: { picker: PeoplePicker; manager?: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  // the highlight under the chosen row: placed at once where it comes into sight, then it glides
+  const [mark, setMark] = useState<{ top: number; height: number; glide: boolean } | null>(null);
   const { token, rows, active, loading } = picker;
   useLayoutEffect(() => {
     const el = refs.current[active];
-    setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    setMark((was) => el ? { top: el.offsetTop, height: el.offsetHeight, glide: was !== null } : null);
     el?.scrollIntoView({ block: "nearest" });
   }, [active, rows.length]);
   if (!token) return null;
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-[10px] bg-surface p-1 shadow-raised" style={{ animation: `pop-in 180ms ${EASE} both`, transformOrigin: "bottom center" }} role="listbox" aria-label={t("ui-larkpeoplepicker.label")}>
       <div className="relative max-h-[min(40vh,240px)] overflow-y-auto focus-ring-inset">
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 rounded-[6px] bg-hover" style={{ top: box?.top ?? 0, height: box?.height ?? 0, opacity: box && rows.length ? 1 : 0, transition: `top 200ms ${EASE}, height 200ms ${EASE}` }} />
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 rounded-[6px] bg-hover" style={{ transform: `translateY(${mark?.top ?? 0}px)`, height: mark?.height ?? 0, opacity: mark && rows.length ? 1 : 0, transition: mark?.glide ? `transform var(--dur-touch) ${EASE}` : "none" }} />
         {rows.map((p, i) => (
           <button
             key={p.user_id}
