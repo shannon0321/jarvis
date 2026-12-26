@@ -18,6 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyhost"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
 	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
@@ -39,6 +40,8 @@ type agyMachine struct {
 	door                   string // the method that brings the conversation its messages
 	rh                     *RuntimeHost
 	n                      *Node
+	refreshBinding         func(context.Context, string, string) error
+	bindingDir             string
 	mu                     sync.Mutex
 	servers                []*agyServer
 	steps                  int
@@ -55,7 +58,6 @@ type agyServer struct {
 	done    chan struct{}
 	stop    sync.Once
 	mu      sync.Mutex
-	ticket  string // what its MCP server shows the node
 	tools   string // the list that one got when the conversation opened
 	model   string
 	prompts []json.RawMessage
@@ -92,7 +94,11 @@ func (s *agyServer) serve(in io.Reader) {
 		}
 		switch f.Method {
 		case "session/new", "session/resume":
-			tools, _ := json.Marshal(s.m.n.scopedRuntimeMCP(s.m.t.Context(), sockRequest{Kind: "mcp.tools", SessionID: agyMain, SessionToolTicket: s.ticket}, nil))
+			binding, _, err := agyhost.MCP(s.m.bindingDir)
+			if err != nil {
+				s.m.t.Error(err)
+			}
+			tools, _ := json.Marshal(s.m.n.scopedRuntimeMCP(s.m.t.Context(), sockRequest{Kind: "mcp.tools", SessionID: agyMain, SessionToolTicket: binding.Ticket}, nil))
 			s.mu.Lock()
 			s.model, s.tools = "example-high", string(tools)
 			s.mu.Unlock()
@@ -148,8 +154,11 @@ func newAgyMachine(t *testing.T) *agyMachine {
 	m := &agyMachine{home: shortHome(t)}
 	t.Setenv(noderunner.Env, "agy")
 	m.dir, m.state, m.data = noderunner.Dir(filepath.Dir(RuntimeSocketPath())), filepath.Join(m.home, "sessions.json"), filepath.Join(m.home, "agy")
+	hosts := filepath.Join(m.home, "hosts")
+	m.refreshBinding = agyhost.New(agyhost.Config{Root: hosts}).RefreshBinding
+	m.bindingDir = filepath.Join(hosts, agyMain)
 	for _, d := range []string{filepath.Dir(RuntimeSocketPath()), filepath.Dir(nodeclient.LaunchKeyPath()), filepath.Join(m.home, "work"), identity.AssistantDir(m.home),
-		filepath.Join(m.data, "conversations"), filepath.Join(m.data, "cache"), filepath.Join(m.data, "brain", agyMainConv, ".system_generated", "logs")} {
+		filepath.Join(m.data, "conversations"), filepath.Join(m.data, "cache"), filepath.Join(m.data, "brain", agyMainConv, ".system_generated", "logs"), m.bindingDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +174,7 @@ func newAgyMachine(t *testing.T) *agyMachine {
 	return m
 }
 
-// host is the host that starts: it knows nothing of what the one before told the runners. Its manager has one tool.
+// host is the host that starts: it knows nothing of what the one before told the runners.
 func (m *agyMachine) host() {
 	m.rh = NewRuntimeHost("fixture", RuntimeSocketPath())
 	m.rh.EnableAutoCompanions()
@@ -175,8 +184,13 @@ func (m *agyMachine) host() {
 	m.n.peer = rpc.New("node", node)
 	peer := rpc.New("manager", manager)
 	peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
-		if method == "mcp.tools" {
-			return proto.MCPToolsSnapshot{Tools: []proto.Tool{{Name: "todo_create"}}, Revision: "1"}, nil
+		switch method {
+		case "mcp.tools":
+			return proto.MCPToolsSnapshot{Tools: []proto.Tool{
+				{Name: "todo_create"}, {Name: "todo_get"}, {Name: "agent_read"}, {Name: "report_to_supervisor"}, {Name: "task_review"},
+			}, Revision: "1"}, nil
+		case "mcp.call":
+			return proto.TextResult("manager reached", false), nil
 		}
 		return map[string]any{}, nil
 	}
@@ -206,10 +220,21 @@ func (m *agyMachine) generation(gen, exe string) *agyGeneration {
 	g := &agyGeneration{m: m}
 	g.drv = agyruntime.NewRuntime(agyruntime.RuntimeConfig{Instance: rec.Instance, Generation: gen, State: m.state, Home: m.home, Data: m.data,
 		Logf: func(string, ...any) {}, Elder: func() bool { return noderunner.Elder(m.dir, rec) },
-		Start: func(_ context.Context, _, _, _, ticket string, p agyruntime.ServerProfile) (agyruntime.Server, error) {
+		RefreshBinding: m.refreshBinding,
+		Start: func(_ context.Context, id, _, _, ticket string, p agyruntime.ServerProfile) (agyruntime.Server, error) {
+			binding, err := json.Marshal(agyhost.Binding{SessionID: id, Ticket: ticket})
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(m.bindingDir, "launch.json"), []byte("{}"), 0o600); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(m.bindingDir, "binding.json"), binding, 0o600); err != nil {
+				return nil, err
+			}
 			in, inW := io.Pipe()
 			out, outW := io.Pipe()
-			s := &agyServer{m: m, gen: gen, ticket: ticket, bypass: p.Bypass, in: inW, out: out, reply: outW, done: make(chan struct{})}
+			s := &agyServer{m: m, gen: gen, bypass: p.Bypass, in: inW, out: out, reply: outW, done: make(chan struct{})}
 			m.mu.Lock()
 			m.servers = append(m.servers, s)
 			m.mu.Unlock()
@@ -312,6 +337,137 @@ func (m *agyMachine) message(text string) {
 	if err := m.send(text, ""); err != nil {
 		m.t.Fatalf("%s: %v", text, err)
 	}
+}
+
+func TestAgyHandoverRefreshesTheWarmSupervisorToolTicket(t *testing.T) {
+	m := newAgyMachine(t)
+	synctest.Test(t, func(t *testing.T) {
+		m.t, m.door = t, "session.send"
+		type pause struct{ entered, resume chan struct{} }
+		pauses := make(chan pause, 1)
+		refresh := m.refreshBinding
+		m.refreshBinding = func(ctx context.Context, id, ticket string) error {
+			select {
+			case p := <-pauses:
+				close(p.entered)
+				<-p.resume
+			default:
+			}
+			return refresh(ctx, id, ticket)
+		}
+		m.host()
+		first := m.generation("v1", "build-1")
+		first.dial()
+		first.call("session.start", map[string]any{"cwd": filepath.Join(m.home, "work"), "first_input_deferred": true})
+		call := func(ticket string) proto.ToolResult {
+			var out proto.ToolResult
+			runtimeMCPRequest(t, m.n, sockRequest{Kind: "mcp.call", SessionID: agyMain, SessionToolTicket: ticket, Name: "todo_get", Args: json.RawMessage(`{}`)}, &out)
+			return out
+		}
+		check := func(phase string) string {
+			t.Helper()
+			binding, _, err := agyhost.MCP(m.bindingDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := call(binding.Ticket); out.IsError || len(out.Content) != 1 || out.Content[0].Text != "manager reached" {
+				t.Errorf("%s: MCP call returned %+v", phase, out)
+			}
+			return binding.Ticket
+		}
+		firstTicket := check("before handover")
+		next := m.generation("v2", noderunner.Installed())
+		next.dial()
+		first.drv.Drain(true)
+		record, err := first.drv.Release(agyMain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := next.drv.Adopt(agyMain, record); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		m.message("resume on successor")
+		warm := m.open()[0]
+		if warm.gen != "v2" || m.rh.reg.ownerOf(agyMain) != next.h {
+			t.Fatal("the successor did not resume the session")
+		}
+		last := check("resumed turn")
+		if out := call(firstTicket); !out.IsError {
+			t.Error("the predecessor's ticket still worked")
+		}
+		checkWarm := func(phase string) {
+			t.Helper()
+			if got := m.open(); len(got) != 1 || got[0] != warm {
+				t.Fatalf("%s: tool preparation replaced the surviving server", phase)
+			}
+			if out := call(last); !out.IsError {
+				t.Errorf("%s: the prior epoch's ticket still worked", phase)
+			}
+			last = check(phase)
+		}
+		wake := func(epoch int) error { return m.n.syncSupervisorWake(t.Context(), next.h, agyMain, &epoch) }
+		if err := wake(1); err != nil {
+			t.Fatal(err)
+		}
+		checkWarm("busy server")
+		warm.finish()
+
+		pauseReconnect := func() func() {
+			t.Helper()
+			p := pause{entered: make(chan struct{}), resume: make(chan struct{})}
+			resume := sync.OnceFunc(func() { close(p.resume) })
+			t.Cleanup(resume)
+			pauses <- p
+			if err := next.h.peer.Notify("runtime.hub", map[string]bool{"connected": true}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-p.entered:
+			case <-time.After(500 * time.Millisecond):
+				t.Fatal("the reconnect did not try to refresh the surviving host")
+			}
+			return resume
+		}
+		// The reconnect refresh already holds the previous ticket when the idle
+		// supervisor wake changes the epoch on the same runner.
+		resumeRefresh := pauseReconnect()
+		prepared := make(chan error, 1)
+		go func() { prepared <- wake(2) }()
+		synctest.Wait()
+		if len(prepared) != 0 {
+			t.Error("the supervisor reported readiness ahead of the older binding write")
+		}
+		resumeRefresh()
+		if err := <-prepared; err != nil {
+			t.Fatal(err)
+		}
+		checkWarm("idle server with the same catalog")
+
+		// An owner mode change queues a replacement during an older reconnect
+		// refresh. The replacement must install the ticket for the new epoch last.
+		resumeRefresh = pauseReconnect()
+		if err := next.h.catalogEpoch.Activate(assistantwire.PrepareToolsRequest{SessionID: agyMain, Epoch: 3}); err != nil {
+			t.Fatal(err)
+		}
+		next.call("session.modes", map[string]any{"permission_mode": proto.ModePlan})
+		sent := make(chan error, 1)
+		go func() {
+			sent <- next.h.peer.Call(t.Context(), "session.send", map[string]any{"session_id": agyMain, "text": "plan on replacement"}, nil)
+		}()
+		synctest.Wait()
+		if got := m.open(); len(got) != 1 || got[0] != warm {
+			t.Error("a replacement started ahead of the old binding write")
+		}
+		resumeRefresh()
+		if err := <-sent; err != nil {
+			t.Fatal(err)
+		}
+		if got := m.open(); len(got) != 1 || got[0] == warm {
+			t.Fatal("the owner mode change did not replace the idle server")
+		}
+		check("replacement after the old refresh completes")
+	})
 }
 
 // A computer that was updated while its main conversation worked can have three runners around it: one from before that

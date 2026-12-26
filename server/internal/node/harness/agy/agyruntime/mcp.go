@@ -15,6 +15,11 @@ func (r *Runtime) prepareSupervisorTools(ctx context.Context, req assistantwire.
 	if err != nil {
 		return out, err
 	}
+	release, err := r.reserveSetup(ctx, s.SessionID, nil)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	r.mu.Lock()
 	busy := running(s) || r.pending[s.SessionID] != nil || hasRuntimeWork(s)
 	n := r.natives[s.SessionID]
@@ -29,11 +34,16 @@ func (r *Runtime) prepareSupervisorTools(ctx context.Context, req assistantwire.
 			policy = anyServer
 		}
 	}
-	n, err = r.attach(ctx, s, r.profileFor(s), policy)
+	n, err = r.attachReserved(ctx, s, r.profileFor(s), policy)
 	if err != nil {
 		return out, err
 	}
-	if n != nil && n.conversation != "" {
+	// The catalog can be unchanged even though the Node rotated its ticket.
+	// Rebind the gateway before acknowledging either a warm or a new server.
+	if err := r.bindReserved(ctx, n.id); err != nil {
+		return out, err
+	}
+	if n.conversation != "" {
 		r.mu.Lock()
 		changed := false
 		if cur, ok := r.sessions[s.SessionID]; ok && cur.setConversation(n.conversation) {
@@ -49,4 +59,24 @@ func (r *Runtime) prepareSupervisorTools(ctx context.Context, req assistantwire.
 		}
 	}
 	return assistantwire.PrepareToolsResult{Reachable: "mcp", Model: s.Model, Effort: s.Effort}, nil
+}
+
+func (r *Runtime) refreshBinding(ctx context.Context, n *native) error {
+	release, err := r.reserveSetup(ctx, n.id, n)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return r.bindReserved(ctx, n.id)
+}
+
+func (r *Runtime) bindReserved(ctx context.Context, id string) error {
+	if r.cfg.RefreshBinding == nil {
+		return nil
+	}
+	ticket, err := r.sessionTicket(ctx, id)
+	if err != nil {
+		return err
+	}
+	return r.cfg.RefreshBinding(ctx, id, ticket)
 }

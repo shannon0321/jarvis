@@ -84,10 +84,9 @@ func (r *Runtime) quietLocked(id string, s row) bool {
 }
 
 func (r *Runtime) quietBlockerLocked(id string, s row, own *turnRPC) string {
-	_, starting := r.starts.Load(id)
 	switch {
-	case starting || s.Starting:
-		return "start"
+	case r.setup[id] != nil || s.Starting:
+		return "session setup"
 	case running(s) && !s.hasInput(), len(r.turns[id]) != 0, r.wakes[id] != nil:
 		return "turn"
 	case r.pending[id] != own:

@@ -89,13 +89,14 @@ type Runtime struct {
 	cards          map[string]*pendingInteraction
 	elicitations   int
 	live           map[string]*liveWork
-	starts         sync.Map             // session ID -> completion channel
 	attaching      keylock.Map[string]  // by session ID
 	catalogs       sync.Map             // launcher name -> catalogSample
 	inventoryEpoch uint64               // invalidates reads spanning a change of generation ownership
 	draining       bool                 // under mu: a runner's older generation, which writes no State (generation.go)
 	elders         map[string]row       // under mu: sessions an older generation still serves, as State had them (leaveToElder)
 	left           map[string]time.Time // under mu: of a session left to an older generation, how new State's row was (Adopt)
+
+	setup map[string]chan struct{} // creation or tool binding in progress, under mu
 }
 
 type parameters struct {
@@ -139,7 +140,7 @@ func NewRuntime(cfg RuntimeConfig) *Runtime {
 		cfg: cfg, inventoryReady: cfg.Data == "", sessions: make(map[string]row), natives: make(map[string]*native),
 		turns: make(map[string][]*turn), wakes: make(map[string]*turn), stopped: make(map[string]bool), pending: make(map[string]*turnRPC),
 		cards: make(map[string]*pendingInteraction), live: make(map[string]*liveWork), watermarks: make(map[string]int64),
-		elders: make(map[string]row), left: make(map[string]time.Time),
+		elders: make(map[string]row), left: make(map[string]time.Time), setup: make(map[string]chan struct{}),
 	}
 	r.bridge = harness.NewBridge(harness.BridgeHooks{PriorityInput: true, Managed: harness.ManagedRoleHooks{
 		IDPrefix: "agy-", Ready: r.prepareSupervisorTools,
@@ -456,6 +457,39 @@ func (r *Runtime) sessionTicket(ctx context.Context, id string) (string, error) 
 	return signed.Token, err
 }
 
+// reserveSetup orders ticket issuance with the binding write and keeps the
+// session in this generation until setup finishes. I/O runs outside mu.
+func (r *Runtime) reserveSetup(ctx context.Context, id string, n *native) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		if n != nil && r.natives[id] != n {
+			r.mu.Unlock()
+			return nil, harness.ErrBusy
+		}
+		prior := r.setup[id]
+		if prior == nil {
+			done := make(chan struct{})
+			r.setup[id] = done
+			r.mu.Unlock()
+			return func() {
+				r.mu.Lock()
+				delete(r.setup, id)
+				close(done)
+				r.mu.Unlock()
+			}, nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-prior:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // profileFor is the server policy a session's next turn needs. Models with
 // at least a million context tokens keep a 900,000-token checkpoint window
 // and leave room for output. The main conversation's own window
@@ -535,26 +569,12 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	if _, valid := nativeID(p.ID); !valid {
 		return row{}, errors.New("Antigravity requires an agy UUID session ID")
 	}
-	// Serialize creation through inventory publication.
-	done := make(chan struct{})
-	for {
-		prior, busy := r.starts.LoadOrStore(p.ID, done)
-		if !busy {
-			break
-		}
-		select {
-		case <-prior.(chan struct{}):
-		case <-ctx.Done():
-			return row{}, ctx.Err()
-		}
-	}
-	defer func() {
-		r.starts.Delete(p.ID)
-		close(done)
-	}()
-	if err := ctx.Err(); err != nil {
+	release, err := r.reserveSetup(ctx, p.ID, nil)
+	if err != nil {
 		return row{}, err
 	}
+	finishSetup := sync.OnceFunc(release)
+	defer finishSetup()
 	if s, err := r.lookup(ctx, p.ID); err == nil {
 		if filepath.Clean(s.Cwd) != filepath.Clean(p.Cwd) || s.Archived {
 			return row{}, errors.New("Antigravity session already exists in another workspace or is archived")
@@ -573,7 +593,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	s.SetStartedAt(now)
 	s.SetStartPhase(proto.StartSigningIn)
 	r.startPhase(s.SessionID, s.StartPhase())
-	n, err := r.attach(ctx, s, r.profileFor(s), matchProfile)
+	n, err := r.attachReserved(ctx, s, r.profileFor(s), matchProfile)
 	if err != nil {
 		return row{}, err
 	}
@@ -599,6 +619,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		return row{}, err
 	}
 	if inline {
+		finishSetup()
 		p.Text = p.Prompt
 		if err := r.send(ctx, s.SessionID, p); err != nil {
 			return s, err

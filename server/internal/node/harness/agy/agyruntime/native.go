@@ -140,6 +140,17 @@ const (
 // attach returns the session's connection, starting a server that opens or
 // resumes its conversation when policy does not reuse the running one.
 func (r *Runtime) attach(ctx context.Context, s row, profile ServerProfile, policy attachPolicy) (*native, error) {
+	release, err := r.reserveSetup(ctx, s.SessionID, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return r.attachReserved(ctx, s, profile, policy)
+}
+
+// attachReserved runs under a setup reservation, so the ticket installed by a
+// new server is ordered after any refresh of the server it replaces.
+func (r *Runtime) attachReserved(ctx context.Context, s row, profile ServerProfile, policy attachPolicy) (*native, error) {
 	defer r.lockAttach(s.SessionID)()
 	r.mu.Lock()
 	n := r.natives[s.SessionID]

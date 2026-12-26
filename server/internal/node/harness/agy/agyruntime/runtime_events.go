@@ -784,19 +784,16 @@ func (r *Runtime) settleOrphanedTurns() {
 func (r *Runtime) refreshBindingsAndPublish(ctx context.Context) {
 	if r.cfg.RefreshBinding != nil {
 		r.mu.Lock()
-		var ids []string
+		var natives []*native
 		for id, session := range r.sessions {
-			if session.StartedByPersona && !session.IsSubagent && r.natives[id] != nil {
-				ids = append(ids, id)
+			if n := r.natives[id]; session.StartedByPersona && !session.IsSubagent && n != nil {
+				natives = append(natives, n)
 			}
 		}
 		r.mu.Unlock()
-		for _, id := range ids {
+		for _, n := range natives {
 			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-			ticket, err := r.sessionTicket(probe, id)
-			if err == nil {
-				err = r.cfg.RefreshBinding(probe, id, ticket)
-			}
+			err := r.refreshBinding(probe, n)
 			cancel()
 			if err != nil {
 				r.cfg.Logf("agy: surviving host binding refresh pending")
