@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import type { DraftImage } from "../../lib/drafts";
 import { clearMemoryPages, feedCacheScope, writeMemoryPage } from "../../lib/feed-cache";
+import { loadPages } from "../../lib/lazy-page";
 import { getState, reset } from "../../lib/store";
 import type { Interaction, Item, Machine, Session } from "../../lib/types";
 import type { ViewerAction, ViewerImage } from "../../ui/ImageViewer";
@@ -168,6 +169,8 @@ async function withCard(ix: Interaction, use: (ctx: {
     host.remove();
   }
 }
+
+beforeAll(async () => { await loadPages(); });
 
 beforeEach(() => {
   reset();
@@ -407,11 +410,9 @@ describe("PermissionCard visual target approval and redirect flow", () => {
       expect(resolve).not.toHaveBeenCalled();
 
       // Clicking "圈画改点" in ImageViewer opens ImageEditor with "拒绝并改点此处".
-      await act(async () => {
-        host.querySelector<HTMLButtonElement>('[data-mock-viewer-action="retarget"]')!.click();
-        await new Promise((r) => setTimeout(r, 0));
-      });
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-mock-viewer-action="retarget"]')!.click());
       const done = host.querySelector<HTMLButtonElement>("[data-mock-editor-done]")!;
+      expect(done).not.toBeNull();
       expect(done.textContent).toBe("拒绝并改点此处");
 
       // Confirming explicitly denies the original call and sends marked image to the same session.
@@ -435,11 +436,10 @@ describe("PermissionCard visual target approval and redirect flow", () => {
     resolve.mockResolvedValueOnce(false);
 
     await withCard(phoneCard(), async ({ host, retarget }) => {
-      await act(async () => {
-        retarget()!.click();
-        await new Promise((r) => setTimeout(r, 0));
-      });
-      await act(async () => host.querySelector<HTMLButtonElement>("[data-mock-editor-done]")!.click());
+      await act(async () => retarget()!.click());
+      const done = host.querySelector<HTMLButtonElement>("[data-mock-editor-done]")!;
+      expect(done).not.toBeNull();
+      await act(async () => done.click());
       expect(resolve).toHaveBeenCalledTimes(1);
       expect(sendToSession).not.toHaveBeenCalled();
     });
