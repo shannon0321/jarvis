@@ -1104,7 +1104,7 @@ describe("recents", () => {
       await open();
       const bypass = preset("完全访问");
       expect(bypass.dataset.bypass).toBe("true");
-      const mark = [...bypass.querySelectorAll("span")].find((s) => s.textContent?.includes("完全访问") && s.className.includes("text-orange"))!;
+      const mark = [...bypass.querySelectorAll("span")].find((s) => s.textContent?.includes("完全访问") && s.className.includes("text-red"))!;
       expect(mark.querySelector("svg")).not.toBeNull();
       expect(preset("计划模式").dataset.bypass).toBeUndefined();
     });

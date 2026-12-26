@@ -46,12 +46,12 @@ export function NewAgentPresets({ presets, names, picked, onPick }: {
               onClick={() => onPick(s)}
               className={cx(
                 "flex h-7 max-w-64 shrink-0 items-center gap-1 rounded-full px-2.5 text-label whitespace-nowrap transition-[background-color,box-shadow] duration-150 pointer-coarse:h-9",
-                on ? "bg-accent-tint text-ink shadow-[0_0_0_1.5px_var(--accent)]" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink",
+                on ? "bg-accent-tint font-medium text-ink shadow-btn" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink",
               )}
             >
               <span className="min-w-0 truncate">
                 {parts.map((p, i) => (
-                  <span key={i} className={cx(p.bypass && "font-medium text-orange")}>
+                  <span key={i} className={cx(p.bypass && "font-medium text-red")}>
                     {i > 0 && " · "}
                     {p.bypass && <Icon name="warning" size={11} className="mr-0.5 inline-block align-[-1px]" />}
                     {p.text}

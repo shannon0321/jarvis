@@ -118,7 +118,7 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
           {showEffort && <><div role="group" aria-label={t("settings-providerwizard.efforts_supported", { id: m.id })} className="flex flex-wrap gap-1">
             {EFFORT_LEVELS.map((e) => (
               <button key={e} type="button" aria-pressed={m.efforts.includes(e)} onClick={() => toggleEffort(e)}
-                className={cx("touch-hit h-6 whitespace-nowrap rounded-chip px-2 text-[11px] transition-colors duration-150", m.efforts.includes(e) ? "bg-accent-tint font-medium text-accent-ink" : "bg-inset text-ink-3 shadow-hairline hover:text-ink-2")}>
+                className={cx("touch-hit h-6 whitespace-nowrap rounded-chip px-2 text-[11px] transition-colors duration-150", m.efforts.includes(e) ? "bg-accent-tint font-medium text-ink" : "bg-inset text-ink-3 shadow-hairline hover:text-ink-2")}>
                 {effortLabel(e)}
               </button>
             ))}

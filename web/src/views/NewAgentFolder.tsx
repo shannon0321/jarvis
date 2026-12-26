@@ -342,13 +342,13 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
                   chosen ? "bg-accent-tint" : i === active ? "bg-hover" : "hover:bg-hover",
                 )}
               >
-                <Icon name={row.git ? "git" : "folder"} size={14} className={cx("shrink-0", chosen ? "text-accent-ink" : "text-ink-3")} />
-                <span className={cx("max-w-[60%] shrink-0 truncate text-meta", chosen ? "font-medium text-accent-ink" : "text-ink")}>{row.name}</span>
+                <Icon name={row.git ? "git" : "folder"} size={14} className={cx("shrink-0", chosen ? "text-ink-2" : "text-ink-3")} />
+                <span className={cx("max-w-[60%] shrink-0 truncate text-meta text-ink", chosen && "font-medium")}>{row.name}</span>
                 {shown === "recent" ? (
                   <span className="min-w-0 flex-1 truncate font-mono text-submeta text-ink-3">{shortPath(row.path)}</span>
                 ) : <span className="flex-1" />}
                 {chosen ? (
-                  <Icon name="check" size={13} className="shrink-0 text-accent-ink" />
+                  <Icon name="check" size={13} className="shrink-0 text-ink" />
                 ) : shown === "recent" ? (
                   row.at && <span className="shrink-0 text-submeta text-ink-3">{ago(row.at, Date.now(), "narrow")}</span>
                 ) : (

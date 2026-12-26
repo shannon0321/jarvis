@@ -457,8 +457,8 @@ function TestResult({ result }: { result: A2APeerTestResult }) {
       description={<div className="flex flex-col gap-1">{found}</div>} />;
   }
   return (
-    <div className="flex flex-col gap-1 rounded-control bg-green-tint px-2.5 py-2 text-meta text-ink" data-a2a-test="ok">
-      <p className="font-medium">{t("outbox.a2a_test_ok")}</p>
+    <div className="flex flex-col gap-1 rounded-control bg-inset px-3 py-2 text-meta text-ink shadow-hairline" data-a2a-test="ok">
+      <p className="flex items-center gap-1.5 font-medium"><Icon name="check" size={13} className="shrink-0 text-green" />{t("outbox.a2a_test_ok")}</p>
       {found}
     </div>
   );

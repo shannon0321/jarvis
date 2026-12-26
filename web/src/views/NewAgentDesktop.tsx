@@ -13,8 +13,8 @@ import { t } from "../i18n";
 export function DesktopTemporaryRow() {
   return (
     <div data-testid="new-agent-temporary" className="mb-1.5 flex min-w-0 items-center gap-2 rounded-control bg-accent-tint px-3 py-2">
-      <Icon name="folder" size={13} className="shrink-0 text-accent-ink" />
-      <span className="min-w-0 truncate text-meta font-medium text-accent-ink">{t("newagent.temporary_session")}</span>
+      <Icon name="folder" size={13} className="shrink-0 text-ink-2" />
+      <span className="min-w-0 truncate text-meta font-medium text-ink">{t("newagent.temporary_session")}</span>
       <span className="min-w-0 truncate text-label text-ink-3">{t("newagent-desktop.temporary_codex")}</span>
     </div>
   );
