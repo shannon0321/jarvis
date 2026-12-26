@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { briefCriteria } from "../../lib/brief";
 import { isMainSession } from "../../lib/conversation-role";
@@ -8,7 +8,6 @@ import { defaultManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { checkStanding, reviewState } from "../../lib/supervision";
 import { proofPaths } from "../../lib/proof";
-import { personalTodoActions } from "../../lib/todo-actions";
 import { criterionRows } from "../../lib/todo-acceptance";
 import { cancellationReason } from "../../lib/todo-details";
 import { ownerAgent } from "../../lib/todo-members";
@@ -31,7 +30,6 @@ import { TodoDecisions, useTodoDecisions } from "./TodoDecisions";
 import { DeliveryFact } from "./DeliveryFact";
 import { PartBoundary } from "../PartBoundary";
 import { DetailFold, DetailSection, handedOut, hasNotes, TodoNotes } from "./TodoDetailSections";
-import { TodoQuickActions, type TodoDraft } from "./TodoQuickActions";
 import { SupervisionLog } from "./SupervisionLog";
 
 const TaskExecutionPause = lazy(() => import("../assistant/ExecutionPause").then((m) => ({ default: m.TaskExecutionPause })));
@@ -42,7 +40,7 @@ const TaskExecutionPause = lazy(() => import("../assistant/ExecutionPause").then
  *  meet is a line. Behind a line each follow the record of its supervision and the rest that was written down, at the end of which stands
  *  the order as it was given.
  *  Its lazy parts keep a failure to themselves (PartBoundary), as every section does. */
-export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, todos, related, completeAbove, grouped, named, children }: {
+export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, todos, related, grouped, named, children }: {
   todo: Todo;
   /** Its question stands above, with the way to answer it. */
   answered?: boolean;
@@ -52,7 +50,7 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
   onOpenTodo: (id: string) => void;
   todos: readonly Todo[];
   related?: readonly Todo[];
-  /** The flow completes it above the details (TodoQuickActions). */
+  /** Optional legacy prop kept for caller compatibility. */
   completeAbove?: boolean;
   /** Its subtasks are listed above. */
   grouped?: boolean;
@@ -81,25 +79,18 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
   // what Main gave out has its place there, which the line at the foot leads to
   const fromMain = useStore((s) => Boolean(todo.origin && isMainSession(s.assistant, todo.origin))), given = fromMain ? ownerAgent(todo) : undefined;
   const created = t("todos.created_at", { time: clock(todo.created_at) });
-  const [draft, setDraft] = useState<TodoDraft>();
   // the record waits behind one line while there is work to look at
   const folds = judged || (todo.agents ?? []).some((agent) => !agent.dismissed_at);
   const decisions = useTodoDecisions(todo), order = handedOut(todo);
-  const takesNote = !hasNotes(todo) && personalTodoActions(todo).includes("edit");
   const record = <div key={todo.id} className="flex flex-col gap-5">
     {subtasks.length > 0 && <DetailSection title={t("todos.subtasks_heading")} testId="todo-subtasks"
       aside={<span className="text-label text-ink-3 tabular-nums">{t("todos.related_progress", { done: subtasks.filter(isClosed).length, total: subtasks.length })}</span>}>
       <RelatedTodoCards peers={subtasks} onSelect={onOpenTodo} />
     </DetailSection>}
-    {hasNotes(todo) && !order ? (
+    {hasNotes(todo) && !order && (
       <DetailSection title={t("todos.detail_notes")} testId="todo-section-notes">
         <TodoNotes todo={todo} owner={owner} />
       </DetailSection>
-    ) : takesNote && (
-      <Button tone="quiet" icon="plus" className="self-start px-2 text-label" testId="todo-add-note"
-        onClick={() => setDraft({ id: todo.id, title: todo.title, notes: "", note: true })}>
-        {t("todos.notes_add")}
-      </Button>
     )}
     <TodoDecisions {...decisions} />
     {related && (
@@ -179,7 +170,6 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
 
       {todo.done_at || awaits ? [delivery, judgedBy] : [judgedBy, delivery]}
 
-      <TodoQuickActions todo={todo} owner={owner} completeAbove={completeAbove} draft={draft?.id === todo.id ? draft : undefined} setDraft={setDraft} />
       {Boolean(log?.log.length) && <DetailFold of={todo.id} title={t("todos.detail_log")} testId="todo-supervision-log"><SupervisionLog todo={todo} log={log!} named={named} /></DetailFold>}
       {folds ? <DetailFold of={todo.id} title={t("todos.detail_record")} testId="todo-record">{record}</DetailFold> : record}
     </div>

@@ -140,8 +140,9 @@ describe("a todo's sections", () => {
     seed({ todos: [todo()], todosLoaded: true, sessions: {} });
     await render(<TaskDetails selectedId="t1" />);
     const heads = [...document.querySelectorAll("[data-todo-section] h3")].filter((h) => h.parentElement?.parentElement?.hasAttribute("data-todo-section")).map((h) => h.textContent);
-    // nothing written yet: no empty notes, criteria or decisions
-    expect(heads).toEqual(["交付", "快捷操作"]);
+    // nothing written yet: no empty notes, criteria, decisions, or quick actions
+    expect(heads).toEqual(["交付"]);
+    expect(document.querySelector("[data-testid=todo-section-actions]")).toBeNull();
     expect(document.body.textContent).not.toContain("AGENTS");
   });
 });

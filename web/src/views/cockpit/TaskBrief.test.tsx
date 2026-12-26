@@ -460,25 +460,26 @@ describe("a goal", () => {
 describe("a reminder", () => {
   const memo = (patch: Partial<Todo> = {}): Todo => ({ id: "memo", title: "Collect the parcel", created_at: at, updated_at: at, remind_at: new Date(Date.now() + 86_400_000).toISOString(),
     view: todoView("rest", { next_actor: "owner", action_policy_version: 1, attention: { state: "actionable", reason: "unassigned", revision: at, primary_action_id: "complete" }, actions: [{ id: "complete", kind: "complete_plain_todo", requires_confirm: true }] }), ...patch });
-  const completes = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === t("todos.action_complete") || b.textContent === t("assistant-tasks.personal_complete"));
+  const completes = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === t("assistant-tasks.personal_complete"));
 
-  it.each<[string, Partial<Todo>]>([["not due", {}], ["due", { remind_at: ago(1) }]])("%s offers Complete once, at the top, and keeps what else its details can do", async (_, patch) => {
+  it.each<[string, Partial<Todo>]>([["not due", {}], ["due", { remind_at: ago(1) }]])("%s offers Complete once, at the top, without quick actions", async (_, patch) => {
     await open([memo(patch)]);
     expect(completes()).toHaveLength(1);
     expect(completes()[0].closest("[data-task-evidence]")).not.toBeNull();
     expect(host.textContent).toContain(t("cockpit.reminder_defer"));
-    expect(q("[data-testid=todo-section-actions] [data-testid=todo-action-edit]")).not.toBeNull();
-    expect(q("[data-testid=todo-add-note]")).not.toBeNull();
+    expect(q("[data-testid=todo-section-actions]")).toBeNull();
+    expect(q("[data-testid=todo-add-note]")).toBeNull();
   });
 
-  it("with parts is a task: only its details complete it, once", async () => {
+  it("with parts is a task: has no reminder actions or quick actions", async () => {
     await open([memo(), task("part", { part_of: "memo" })]);
     expect(parts()).toEqual(["part"]);
-    expect(completes().map((b) => b.closest("[data-testid=todo-section-actions]") !== null)).toEqual([true]);
+    expect(completes()).toEqual([]);
+    expect(q("[data-testid=todo-section-actions]")).toBeNull();
     expect(host.textContent).not.toContain(t("cockpit.reminder_defer"));
   });
 
-  it("is completed against the version shown, and can be opened again", async () => {
+  it("is completed against the version shown", async () => {
     const sent: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method !== "PATCH") return Response.json({});
@@ -487,7 +488,7 @@ describe("a reminder", () => {
     }));
     await open([memo()]);
     await click(completes()[0]);
-    expect([sent, completes(), q("[data-testid=todo-action-reopen]") !== null]).toEqual([[{ done: true, expected_updated_at: at }], [], true]);
+    expect([sent, completes(), q("[data-testid=todo-section-actions]")]).toEqual([[{ done: true, expected_updated_at: at }], [], null]);
   });
 });
 

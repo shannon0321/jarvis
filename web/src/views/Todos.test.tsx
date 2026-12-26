@@ -693,7 +693,8 @@ describe("detail column", () => {
       expect([...section("todo-section-criteria")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["Table booked", "Guests told"]);
       expect(section("todo-section-criteria")!.querySelectorAll("[role=img]")).toHaveLength(2);
       await open("errand");
-      expect(order()).toEqual(["todo-section-actions", "todo-section-notes", "todo-decisions"]);
+      expect(order()).toEqual(["todo-section-notes", "todo-decisions"]);
+      expect(section("todo-section-actions")).toBeNull();
       const written = section("todo-notes")!;
       expect(written.querySelector("strong")?.textContent).toBe("fresh basil");
       expect(written.textContent).toContain("The last line stays.");
@@ -703,38 +704,14 @@ describe("detail column", () => {
       expect(writes()).toEqual([]);
     });
 
-    it("completes and reopens it through its own PATCH", async () => {
+    it("completes it through its own PATCH without a quick actions section", async () => {
       await open("errand");
       const complete = () => [...document.querySelectorAll<HTMLButtonElement>("[data-task-evidence] button")].find((b) => b.textContent === tDetailColumn("assistant-tasks.personal_complete")) ?? null;
       await click(complete());
       expect(writes().map(([path, init]) => [path, init?.json])).toEqual([["/todos/errand", { done: true }]]);
       expect(getState().todos.find((row) => row.id === "errand")?.done_at).toBeTruthy();
       expect(complete()).toBeNull();
-      await click(q("[data-testid=todo-action-reopen]"));
-      expect(writes().at(-1)?.[1]?.json).toEqual({ done: false });
-      expect(getState().todos.find((row) => row.id === "errand")?.done_at).toBeNull();
-      expect(complete()).not.toBeNull();
-    });
-
-    it("edits its title and notes in place", async () => {
-      await open("errand");
-      await click(q("[data-testid=todo-action-edit]"));
-      const form = q<HTMLFormElement>("[data-testid=todo-edit]")!;
-      const [title, text] = [form.querySelector("input")!, form.querySelector("textarea")!];
-      expect(title.value).toBe("Plan the dinner");
-      expect(text.value).toBe(notes);
-      const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!;
-        setter.call(el, value);
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-      };
-      await act(async () => { type(title, "Plan the Friday dinner"); type(text, "Basil and lemons"); });
-      await act(async () => form.requestSubmit());
-      await flush();
-      expect(writes().map(([path, init]) => [path, init?.json])).toEqual([["/todos/errand", { title: "Plan the Friday dinner", notes: "Basil and lemons" }]]);
-      expect(q("[data-task-heading] h2")?.textContent).toBe("Plan the Friday dinner");
-      expect(section("todo-notes")?.textContent).toContain("Basil and lemons");
-      expect(q("[data-testid=todo-edit]")).toBeNull();
+      expect(section("todo-section-actions")).toBeNull();
     });
   });
 
@@ -1176,15 +1153,12 @@ describe("read only", () => {
 
   describe("a to-do's page", () => {
 
-    it("draws no empty boxes on a new task, only a link that opens the notes editor", async () => {
+    it("draws no empty boxes or quick actions on a new task", async () => {
       await open("plain");
-      const order = ["todos.detail_actions"];
       const heads = [...detail().querySelectorAll<HTMLElement>("section[data-todo-section]")].map((region) => document.getElementById(region.getAttribute("aria-labelledby")!)?.textContent);
-      expect(heads).toEqual(order.map((key) => t(key)));
-      const add = detail().querySelector<HTMLButtonElement>("[data-testid=todo-add-note]")!;
-      expect(add.textContent).toBe("添加备注");
-      await act(async () => add.click());
-      expect(document.activeElement).toBe(detail().querySelector("[data-testid=todo-edit] textarea"));
+      expect(heads).toEqual([]);
+      expect(detail().querySelector("[data-testid=todo-section-actions]")).toBeNull();
+      expect(detail().querySelector("[data-testid=todo-add-note]")).toBeNull();
     });
 
     it("ends with when it was created and offers no pin, whatever pin date the manager still sends", async () => {

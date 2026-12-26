@@ -92,12 +92,6 @@ export async function setPersonalTodoDone(todo: Todo, done: boolean): Promise<To
   return { ...result.todo, manager: todo.manager, view: undefined };
 }
 
-/** Saves a personal to-do's title and notes through its PATCH, keeping the view the page has until its next row. */
-export async function editPersonalTodo(todo: Todo, edit: { title: string; notes: string }): Promise<Todo> {
-  const result = await api<{ todo: Todo }>(`/todos/${enc(todo.id)}`, { method: "PATCH", headers: itemHeaders(todo.manager), json: edit });
-  return { ...result.todo, manager: todo.manager, view: todo.view };
-}
-
 export function deletePersonalTodo(todo: Todo) {
   return api<{ ok: true }>(`/todos/${enc(todo.id)}`, { method: "DELETE", headers: stampedHeaders(todo.manager) });
 }
