@@ -766,7 +766,7 @@ describe("under words that are being read", () => {
       disconnect() { watched = watched.filter(({ by }) => by !== this); }
     });
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100);
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return new DOMRect(0, 0, 700, this.matches(".ck-tray") ? this.localName === "button" ? 36 : 240 + 44 * this.querySelectorAll(".ck-write").length + 40 * this.querySelectorAll("[data-card-frame-actions]").length : 0); });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return new DOMRect(0, 0, 700, this.matches(".ck-tray") ? this.localName === "button" ? 36 : 240 + 44 * this.querySelectorAll(".ck-write").length + 40 * this.querySelectorAll("[data-card-frame-actions]").length + 52 * this.querySelectorAll("[data-proof-waits], [data-proof] [data-turn-images]").length : 0); });
   });
   afterEach(() => { delete (Element.prototype as Partial<Element>).animate; });
   /** The heights the tray goes through. */
@@ -841,6 +841,74 @@ describe("under words that are being read", () => {
     await type(ownWords(), "Next week, or the one after");
     await type(ownWords(), "");
     expect([byId("decision-submit"), heights()]).toEqual([null, [["240px", "284px"], ["284px", "324px"], ["324px", "284px"]]]);
+  });
+
+  it("glides when a light task card resolves its proof strip, both mid-growth and after settling, without jumping on tile swap", async () => {
+    onTestFinished(() => resetPathPresence());
+    const proofOf = (id: string, light = false) => work(id, `Task ${id}`, {
+      light,
+      agents: [{ machine_id: "mac", session_id: "s1", linked_at: at, cwd: "/w" }],
+      supervision: { supervisor: "main", done_when: ["It ships"], ...(!light && { criteria: [{ criterion: "It ships", state: "met", by: "agent:mac/s1", evidence: "shots /w/home.png /w/dark.png" }] }) },
+    });
+    let resolveDetail!: (response: Response) => void;
+    let resolveStat!: (response: Response) => void;
+    const hub = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const u = new URL(url, location.href);
+      if (/\/todos\/p_cold_\w+$/.test(u.pathname)) return new Promise<Response>((resolve) => { resolveDetail = resolve; });
+      if (u.pathname.endsWith("/stat")) return new Promise<Response>((resolve) => { resolveStat = resolve; });
+      return hub(url, init);
+    });
+
+    // 1. Settled tray: detail resolves later and mounts [data-proof-waits], then stat swaps it for [data-proof] [data-turn-images]
+    todos = [proofOf("p_cold_settled", true)];
+    decisions = [question("cold1", {}, { todo_id: "p_cold_settled" })];
+    await show();
+    expect(heights()).toEqual([["0px", "240px"]]);
+    await landed();
+    moves = [];
+    await act(async () => { resolveDetail(Response.json({ todo: proofOf("p_cold_settled") })); });
+    await settle();
+    expect(card()!.querySelector("[data-proof-waits]")).not.toBeNull();
+    resized(dock());
+    expect(heights()).toEqual([["240px", "292px"]]);
+    await landed();
+    moves = [];
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    await act(async () => { resolveStat(Response.json({ stats: ["/w/home.png", "/w/dark.png"].map((path) => ({ path, kind: "file", size: 9 })) })); });
+    await settle();
+    expect(card()!.querySelector("[data-proof] [data-turn-images]")).not.toBeNull();
+    resized(dock());
+    // waits -> tiles keeps the same shape and height: zero extra growth animation
+    expect(heights()).toEqual([]);
+
+    // 2. Mid-flight arrival with stat already cached: [data-proof] [data-turn-images] mounts directly during initial 0 -> 240px glide
+    decisions = [];
+    await changed();
+    await frame();
+    await landed();
+    moves = [];
+    let midHeight: number | undefined;
+    const baseRect = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (midHeight !== undefined && this.matches(".ck-tray")) return new DOMRect(0, 0, 700, midHeight);
+      return baseRect.call(this);
+    });
+    todos = [proofOf("p_cold_mid", true)];
+    decisions = [question("cold2", {}, { todo_id: "p_cold_mid" })];
+    await act(() => refresh());
+    await changed();
+    expect(heights()).toEqual([["0px", "240px"]]);
+    // frame painted mid-way through initial growth
+    midHeight = 140;
+    resized(dock());
+    midHeight = undefined;
+    // detail arrives while initial growth is still running; cached stat renders [data-proof] [data-turn-images] directly
+    await act(async () => { resolveDetail(Response.json({ todo: proofOf("p_cold_mid") })); });
+    await settle();
+    expect(card()!.querySelector("[data-proof] [data-turn-images]")).not.toBeNull();
+    resized(dock());
+    expect(heights()).toEqual([["0px", "240px"], ["140px", "292px"]]);
   });
 
   it("keeps the words being written in sight as they grow, and as a phone's keyboard takes the room", async () => {

@@ -48,6 +48,8 @@ const SLIDE_MS = 220;
 const SLIDE_PX = 24;
 /** Controls that use Enter themselves. */
 const PRESSED = "button, a[href], summary, [role=button]";
+/** Parts of the open card whose arrival or departure changes the tray's height. */
+const PARTS = ".ck-write, [data-card-frame-actions], [data-proof-waits], [data-proof] [data-turn-images]";
 /** Whoever has the keyboard there has a use of its own for a digit. */
 const ELSEWHERE = `${EDITABLE}, .xterm, [role=menu], [role=listbox], [role=dialog]`;
 
@@ -68,11 +70,19 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   const items = useTrayItems(needs);
   /** The open tray. */
   const root = useRef<HTMLElement>(null);
+  /** The tray's height shape as last reported, and how to measure it again when a child (ProofStrip) loads asynchronously. */
+  const shaped = useRef<{ shape: string; of: () => string }>({ shape: "", of: () => "" });
   const drawn = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     box.current = el;
     root.current = el.localName === "section" ? el : null;
-    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => stands(el));
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+      const next = shaped.current.of();
+      if (next === shaped.current.shape) return stands(el);
+      if (el.classList.contains("ck-grows") && el.getAnimations?.().some((a) => a.playState === "running")) stands(el);
+      shaped.current.shape = next;
+      move(el, next);
+    });
     sizes?.observe(el);
     return () => { sizes?.disconnect(); box.current = root.current = null; };
   }, []);
@@ -160,9 +170,13 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     gone.current = { back: false };
     dock.current = box.current?.closest<HTMLElement>("[data-chat-dock]") ?? dock.current;
     // what gives the tray its height: the question asked in it, one of several an Agent asks too, the field and the button that come with its
-    // answer, and the tray's own foot
-    const card = root.current?.querySelector("[data-open-need]"), parts = card?.querySelectorAll(".ck-write, [data-card-frame-actions]").length;
-    move(box.current, folded ? "folded" : [opened, card?.querySelector("[data-card-frame-title]")?.textContent, parts, foot].join(" "));
+    // answer, a task's proof tiles as they arrive, and the tray's own foot
+    const shapeOf = () => {
+      const card = root.current?.querySelector("[data-open-need]"), parts = card?.querySelectorAll(PARTS).length;
+      return folded ? "folded" : [opened, card?.querySelector("[data-card-frame-title]")?.textContent, parts, foot].join(" ");
+    };
+    shaped.current = { shape: shapeOf(), of: shapeOf };
+    move(box.current, shaped.current.shape);
   });
   const at = needs.findIndex((need) => need.key === opened);
   const go = (key: string, back: boolean) => {
