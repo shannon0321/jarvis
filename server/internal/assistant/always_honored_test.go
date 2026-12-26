@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -49,6 +50,25 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 			t.Fatalf("a node's card without keys (it said %v): always_honored %s", said, honored(got))
 		}
 		_ = s.resolve(id, proto.Resolution{Allow: &no})
+		ft.waitPending(0)
+	}
+
+	// A card a hook rule routes has had its keys taken by the node, so nobody keeps its Always, a worker's included: it
+	// says false, and an Always answered anyway allows once. Unrouted, the same card stays unset, as above.
+	for i, route := range []hookwire.Action{hookwire.AskOwner, hookwire.AskSupervisor} {
+		routed := alwaysIx(fmt.Sprintf("ix_r%d", i), "agent")
+		routed.HookRoute = string(route)
+		heard := make(chan proto.Resolution, 1)
+		go func() { r, _ := s.nodeInteraction(context.Background(), routed); heard <- r }()
+		if got := ft.waitPending(1)[0]; honored(got) != "false" {
+			t.Fatalf("a worker's %s card without keys: always_honored %s", route, honored(got))
+		}
+		if err := s.resolve(routed.ID, proto.Resolution{Allow: &yes, Always: true}); err != nil {
+			t.Fatal(err)
+		}
+		if r := <-heard; r.Allow == nil || !*r.Allow || r.Always {
+			t.Fatalf("an Always on a worker's %s card: %+v", route, r)
+		}
 		ft.waitPending(0)
 	}
 

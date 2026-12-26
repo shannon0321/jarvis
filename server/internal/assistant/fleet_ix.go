@@ -1352,12 +1352,13 @@ const maxAlwaysKeys = 32
 // Always (its agent is given no session rule): honored when the manager will remember the keys the card names
 // (remembering is a conversation's store), not when it names keys it will not (too many, a card with fields, no store),
 // names none (a gated command confirmed whole: nothing narrower to keep, #9075) or is a card of a space that confirms
-// (confirms: confirmed each time). Any other node card keeps the apps' own rule (an Agents session's agent keeps it itself). A
-// node names no tool for people, and has no say in either: only the manager does, on its own cards and on a node's
+// (confirms: confirmed each time). A card a hook rule routes (HookRoute) keeps none on any conversation: the node takes its
+// keys, so nobody holds an Always. Any other node card keeps the apps' own rule (an Agents session's agent keeps it itself).
+// A node names no tool for people, and has no say in either: only the manager does, on its own cards and on a node's
 // card for one of Persona's own MCP tools (personaToolTitle).
 func nodeCard(ix proto.Interaction, remembers, confirms, assistant bool) proto.Interaction {
 	ix.AlwaysHonored, ix.ToolTitle, ix.ToolNameTitle = nil, "", ""
-	if ix.Kind != proto.IxPermission || ix.SessionID == "" || (len(ix.AlwaysKeys) == 0 && !confirms && !assistant) {
+	if ix.Kind != proto.IxPermission || ix.SessionID == "" || (len(ix.AlwaysKeys) == 0 && !confirms && !assistant && ix.HookRoute == "") {
 		return ix
 	}
 	kept := remembers && !confirms && alwaysCard(ix)
