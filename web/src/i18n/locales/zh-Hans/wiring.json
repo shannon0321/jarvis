@@ -418,7 +418,8 @@
   "import_hooks_removed_other": "移除 {count} 条钩子",
   "import_needs_approval": "发到主对话后需你确认审批卡才会生效。",
   "import_direct_apply": "可在主对话直接生效，并支持撤销。",
-  "import_handoff_mcp": "请按这份已预检的 MCP 配置帮我接入：\n```json\n{json}\n```",
-  "import_handoff_bundle": "请按这份已预检的积木组合帮我配置：\n```json\n{json}\n```",
-  "import_handoff_plain": "请帮我接入刚才预检通过的 MCP 配置。"
+  "import_handoff_mcp": "请使用 persona_settings（key: \"mcp_sources\"，action: \"import\"，不要用 \"set\" 以免删除已有来源）导入这份已预检的 MCP 来源：\n```json\n{json}\n```",
+  "import_handoff_bundle": "请使用 persona_settings（key: \"lego_bundle\"，action: \"set\"）应用这份已预检的积木组合：\n```json\n{json}\n```",
+  "import_handoff_bundle_split": "请分两步应用这份已预检的配置，以免删除已有工具来源：\n1. 调用 persona_settings（key: \"mcp_sources\"，action: \"import\"）：\n```json\n{sources}\n```\n2. 调用 persona_settings（key: \"lego_bundle\"，action: \"set\"）：\n```json\n{bundle}\n```",
+  "import_handoff_plain": "请使用 persona_settings（key: \"mcp_sources\"，action: \"import\"）帮我导入刚才预检通过的 MCP 来源。"
 }

@@ -70,6 +70,7 @@ interface PreviewSummary {
   unchanged: boolean;
   sources: SourcePreviewItem[];
   sanitizedSources: Record<string, unknown>[];
+  sanitizedById: Map<string, Record<string, unknown>>;
   notices: WiringValidationIssue[];
   warnings: WiringValidationIssue[];
   policyChanged: boolean;
@@ -89,19 +90,25 @@ function buildPreflightRequest(kind: ImportKind, doc: Record<string, unknown>): 
 function parseSourcesBlock(raw: unknown): {
   sources: SourcePreviewItem[];
   sanitizedSources: Record<string, unknown>[];
+  sanitizedById: Map<string, Record<string, unknown>>;
   notices: WiringValidationIssue[];
   requiresApproval?: boolean;
 } {
-  if (!isRecord(raw)) return { sources: [], sanitizedSources: [], notices: [] };
+  if (!isRecord(raw)) return { sources: [], sanitizedSources: [], sanitizedById: new Map(), notices: [] };
   const rolesMap = isRecord(raw.roles_on_discovery) ? raw.roles_on_discovery : {};
   const notices = readIssues(raw.notices);
   const sources: SourcePreviewItem[] = [];
   const sanitizedSources: Record<string, unknown>[] = [];
+  const sanitizedById = new Map<string, Record<string, unknown>>();
   if (Array.isArray(raw.changes)) {
     for (const item of raw.changes) {
       if (!isRecord(item) || typeof item.id !== "string") continue;
       const after = isRecord(item.after) ? item.after : null;
-      if (after) sanitizedSources.push(after);
+      if (after) {
+        sanitizedSources.push(after);
+        sanitizedById.set(item.id, after);
+        if (typeof after.id === "string" && after.id) sanitizedById.set(after.id, after);
+      }
       const transport = after && typeof after.transport === "string" ? after.transport : "";
       const runOn: "manager" | "computers" =
         after && ((typeof after.machine_id === "string" && after.machine_id !== "") || after.work_computers === true)
@@ -136,6 +143,7 @@ function parseSourcesBlock(raw: unknown): {
   return {
     sources,
     sanitizedSources,
+    sanitizedById,
     notices,
     requiresApproval: typeof raw.requires_approval === "boolean" ? raw.requires_approval : undefined,
   };
@@ -167,6 +175,7 @@ function summarizePreview(kind: ImportKind, preview: unknown): PreviewSummary {
     unchanged,
     sources: sourceBlock.sources,
     sanitizedSources: sourceBlock.sanitizedSources,
+    sanitizedById: sourceBlock.sanitizedById,
     notices: sourceBlock.notices,
     warnings,
     policyChanged,
@@ -175,7 +184,53 @@ function summarizePreview(kind: ImportKind, preview: unknown): PreviewSummary {
   };
 }
 
-/** Builds a Main-chat prefill using only backend-stripped source definitions so plaintext secrets never leave the modal. */
+function noticedKeysFor(notices: WiringValidationIssue[], prefix: string, bag: "env" | "headers"): string[] {
+  const head = `${prefix}.${bag}[`;
+  const keys: string[] = [];
+  for (const n of notices) {
+    if (!n.path.startsWith(head) || !n.path.endsWith("]")) continue;
+    try {
+      const key: unknown = JSON.parse(n.path.slice(head.length, -1));
+      if (typeof key === "string" && key) keys.push(key);
+    } catch {
+      // Ignore non-JSON path indices.
+    }
+  }
+  return keys;
+}
+
+/** Strips any secret keys reported in notices from an unchanged entry if the backend omitted an `after` block for it. */
+function stripNoticedFromEntry(entry: Record<string, unknown>, prefix: string, notices: WiringValidationIssue[]): Record<string, unknown> {
+  const envKeys = noticedKeysFor(notices, prefix, "env");
+  const headerKeys = noticedKeysFor(notices, prefix, "headers");
+  if (envKeys.length === 0 && headerKeys.length === 0) return entry;
+  const next: Record<string, unknown> = { ...entry };
+  const stripBag = (bag: "env" | "headers", secretField: "secret_env" | "secret_headers", keys: string[]) => {
+    if (keys.length === 0) return;
+    if (isRecord(next[bag])) {
+      const kept = { ...next[bag] };
+      for (const k of keys) delete kept[k];
+      if (Object.keys(kept).length > 0) next[bag] = kept;
+      else delete next[bag];
+    }
+    const existing = stringList(next[secretField]);
+    next[secretField] = [...new Set([...existing, ...keys])];
+  };
+  stripBag("env", "secret_env", envKeys);
+  stripBag("headers", "secret_headers", headerKeys);
+  return next;
+}
+
+/**
+ * Builds a Main-chat prefill using backend-sanitized source definitions while preserving exact update semantics:
+ * - `mcp_import` always instructs Main to run `action: "import"` (additive, never deletes unlisted existing sources).
+ * - `lego_bundle` preserves the caller's `mcp_sources` shape:
+ *   - single-source object stays a single-source object (never wrapped into whole-table `{ version: 1, sources }`);
+ *   - whole-table `{ version: 1, sources: [...] }` merges sanitized `after` entries by id while keeping unchanged sources
+ *     and explicit omissions intact;
+ *   - standard `{ mcpServers }` keeps additive semantics (single changed source becomes a single-source object; multiple
+ *     changed sources with stripped secrets split into additive `mcp_sources` `import` + `lego_bundle` for policy/hooks).
+ */
 function buildMainHandoff(kind: ImportKind, parsed: Record<string, unknown>, summary: PreviewSummary): string {
   if (kind === "mcp_import") {
     if (summary.sanitizedSources.length > 0) {
@@ -184,16 +239,54 @@ function buildMainHandoff(kind: ImportKind, parsed: Record<string, unknown>, sum
     }
     return t("wiring.import_handoff_plain");
   }
+
   const bundle: Record<string, unknown> = {};
-  if ("mcp_sources" in parsed) {
-    if (summary.sanitizedSources.length > 0) {
-      bundle.mcp_sources = { version: 1, sources: summary.sanitizedSources };
-    } else if (summary.notices.length === 0) {
-      bundle.mcp_sources = parsed.mcp_sources;
-    }
-  }
   if ("tool_policy" in parsed) bundle.tool_policy = parsed.tool_policy;
   if ("hooks" in parsed) bundle.hooks = parsed.hooks;
+
+  let splitImportSources: Record<string, unknown>[] | null = null;
+  if ("mcp_sources" in parsed && parsed.mcp_sources !== null) {
+    const raw = parsed.mcp_sources;
+    if (isRecord(raw) && "mcpServers" in raw && raw.mcpServers !== null) {
+      if (summary.sanitizedSources.length === 1) {
+        // Single-source object inside lego_bundle updates only that source and never deletes others.
+        bundle.mcp_sources = summary.sanitizedSources[0];
+      } else if (summary.notices.length === 0) {
+        bundle.mcp_sources = raw;
+      } else if (summary.sanitizedSources.length > 1) {
+        // Multi-server mcpServers with stripped secrets must not become a whole-table `set` document.
+        splitImportSources = summary.sanitizedSources;
+      }
+    } else if (isRecord(raw) && raw.version === 1 && Array.isArray(raw.sources)) {
+      const merged = raw.sources.map((entry, idx) => {
+        if (!isRecord(entry)) return entry;
+        const id = typeof entry.id === "string" ? entry.id : "";
+        const sanitized = id ? summary.sanitizedById.get(id) : undefined;
+        return sanitized ?? stripNoticedFromEntry(entry, `$.sources[${idx}]`, summary.notices);
+      });
+      bundle.mcp_sources = { ...raw, version: 1, sources: merged };
+    } else if (isRecord(raw)) {
+      const id = typeof raw.id === "string" ? raw.id : "";
+      const sanitized = (id ? summary.sanitizedById.get(id) : undefined)
+        ?? (summary.sanitizedSources.length === 1 ? summary.sanitizedSources[0] : undefined);
+      if (sanitized) {
+        bundle.mcp_sources = sanitized;
+      } else if (summary.notices.length === 0) {
+        bundle.mcp_sources = raw;
+      }
+    }
+  }
+
+  if (splitImportSources) {
+    const sourcesJson = JSON.stringify({ version: 1, sources: splitImportSources }, null, 2);
+    if (Object.keys(bundle).length === 0) {
+      return t("wiring.import_handoff_mcp", { json: sourcesJson });
+    }
+    return t("wiring.import_handoff_bundle_split", {
+      sources: sourcesJson,
+      bundle: JSON.stringify(bundle, null, 2),
+    });
+  }
   if (Object.keys(bundle).length === 0) return t("wiring.import_handoff_plain");
   return t("wiring.import_handoff_bundle", { json: JSON.stringify(bundle, null, 2) });
 }

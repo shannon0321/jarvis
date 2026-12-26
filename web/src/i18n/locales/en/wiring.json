@@ -418,7 +418,8 @@
   "import_hooks_removed_other": "{count} hooks removed",
   "import_needs_approval": "Requires your approval card in Main chat before taking effect.",
   "import_direct_apply": "Can apply directly in Main chat with undo.",
-  "import_handoff_mcp": "Please import this validated MCP configuration:\n```json\n{json}\n```",
-  "import_handoff_bundle": "Please apply this validated Lego bundle:\n```json\n{json}\n```",
-  "import_handoff_plain": "Please help me apply the MCP configuration I just checked."
+  "import_handoff_mcp": "Please import these validated MCP sources using persona_settings with key \"mcp_sources\" and action \"import\" (do not use action \"set\", so existing sources stay intact):\n```json\n{json}\n```",
+  "import_handoff_bundle": "Please apply this validated Lego bundle using persona_settings with key \"lego_bundle\" and action \"set\":\n```json\n{json}\n```",
+  "import_handoff_bundle_split": "Please apply this validated configuration in two steps so existing sources stay intact:\n1. Call persona_settings with key \"mcp_sources\" and action \"import\":\n```json\n{sources}\n```\n2. Call persona_settings with key \"lego_bundle\" and action \"set\":\n```json\n{bundle}\n```",
+  "import_handoff_plain": "Please help me import the MCP sources I just checked using persona_settings with key \"mcp_sources\" and action \"import\"."
 }
