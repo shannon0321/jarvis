@@ -13,7 +13,31 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func TestSessionArchivesBackfillAndRollback(t *testing.T) {
+const (
+	sessionArchivesSetting = "sessions.archived"
+	nativeArchivesSetting  = "sessions.archived.native"
+)
+
+type legacySessionArchive struct {
+	SessionArchive
+	Session proto.Session `json:"session"`
+}
+
+func archiveSettingID(machine, session string) string {
+	key, _ := json.Marshal([2]string{machine, session})
+	return string(key)
+}
+
+func storedSettingValue(t *testing.T, d *DB, key string) string {
+	t.Helper()
+	var value string
+	if err := d.QueryRow(t.Context(), `SELECT value FROM settings WHERE key = $1`, key).Scan(&value); err != nil {
+		t.Fatalf("read setting %s: %v", key, err)
+	}
+	return value
+}
+
+func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
 	ctx := t.Context()
 	previous := fstest.MapFS{}
 	if err := fs.WalkDir(migrations, "migrations/manager", func(path string, entry fs.DirEntry, err error) error {
@@ -106,7 +130,6 @@ func TestSessionArchivesBackfillAndRollback(t *testing.T) {
 		work[0].SessionID != nativeOnly.SessionID || work[0].Blocked == nil || *work[0].Blocked != owner || work[0].Tries != 8 {
 		t.Fatalf("restart work must exclude the permanent refusal and retain the owner fence: %+v, %v", work, err)
 	}
-	visibility.Archived, visibility.ClosedAt, visibility.ForcedWaitStatus = false, time.Time{}, ""
 	visibility.ChangedAt = closed.Add(time.Nanosecond)
 	if err := d.PutSetting(ctx, sessionArchivesSetting, map[string]legacySessionArchive{
 		key: {SessionArchive: visibility, Session: row},
@@ -126,9 +149,18 @@ func TestSessionArchivesBackfillAndRollback(t *testing.T) {
 	if err != nil || !ok || !got.Archived || got.ChangedAt != at {
 		t.Fatalf("migration replay replaced primary visibility: ok=%v err=%v row=%+v", ok, err, got)
 	}
+	legacyVisibility := storedSettingValue(t, d, sessionArchivesSetting)
+	legacyNative := storedSettingValue(t, d, nativeArchivesSetting)
+	visibility.Archived, visibility.ClosedAt, visibility.ForcedWaitStatus = false, time.Time{}, ""
 	native.Archived, native.State, native.Error, native.Via = false, "done", "", "demo"
 	if err := d.PutSessionArchives(ctx, []SessionArchive{visibility}, &native); err != nil {
 		t.Fatal(err)
+	}
+	if count, err := d.NorthStarWeeklyArchiveCount(ctx, closed); err != nil || count != 0 {
+		t.Fatalf("archive count after restoring visibility: %d %v", count, err)
+	}
+	if got, ok, err := d.NativeSessionArchive(ctx, native.MachineID, native.SessionID); err != nil || !ok || got != native {
+		t.Fatalf("normalized native update: ok=%v err=%v row=%+v", ok, err, got)
 	}
 	d.Close()
 	old, err = openFile(ctx, path, ManagerSet, "rw")
@@ -139,16 +171,11 @@ func TestSessionArchivesBackfillAndRollback(t *testing.T) {
 	if err := old.migrateFrom(ctx, previous); err != nil {
 		t.Fatal(err)
 	}
-	var archived map[string]legacySessionArchive
-	if ok, err := old.Setting(ctx, sessionArchivesSetting, &archived); err != nil || !ok ||
-		archived[key].Archived || !archived[key].ExplicitRestore || !archived[key].ClosedAt.IsZero() || archived[key].ForcedWaitStatus != "" ||
-		archived[key].ChangedAt != visibility.ChangedAt {
-		t.Fatalf("rollback archived lookup: ok=%v err=%v entries=%+v", ok, err, archived)
+	if storedSettingValue(t, old, sessionArchivesSetting) != legacyVisibility {
+		t.Fatal("archive write changed the legacy visibility setting")
 	}
-	var nativeMirror map[string]NativeSessionArchive
-	if ok, err := old.Setting(ctx, nativeArchivesSetting, &nativeMirror); err != nil || !ok || len(nativeMirror) != 2 ||
-		nativeMirror[key].State != "done" || nativeMirror[key].Archived || nativeMirror[key].Error != "" {
-		t.Fatalf("rollback native lookup: ok=%v err=%v entries=%+v", ok, err, nativeMirror)
+	if storedSettingValue(t, old, nativeArchivesSetting) != legacyNative {
+		t.Fatal("archive write changed the legacy native setting")
 	}
 }
 
@@ -170,15 +197,13 @@ func TestSessionArchivesIgnoreNonObjectSettings(t *testing.T) {
 		if _, err := d.Exec(ctx, string(ddl)); err != nil {
 			t.Fatalf("backfill from %T: %v", value, err)
 		}
-	}
-	wish := NativeSessionArchive{MachineID: "demo", SessionID: "demo-session", State: "pending"}
-	if err := d.PutNativeSessionArchive(ctx, wish); err != nil {
-		t.Fatal(err)
-	}
-	var mirror map[string]NativeSessionArchive
-	key := archiveSettingID(wish.MachineID, wish.SessionID)
-	if ok, err := d.Setting(ctx, nativeArchivesSetting, &mirror); err != nil || !ok || mirror[key] != wish {
-		t.Fatalf("mirror after a non-object setting: ok=%v err=%v entries=%+v", ok, err, mirror)
+		legacy := storedSettingValue(t, d, nativeArchivesSetting)
+		if err := d.PutNativeSessionArchive(ctx, NativeSessionArchive{MachineID: "demo", SessionID: "demo-session", State: "pending"}); err != nil {
+			t.Fatal(err)
+		}
+		if storedSettingValue(t, d, nativeArchivesSetting) != legacy {
+			t.Fatalf("native write changed the %T legacy setting", value)
+		}
 	}
 }
 
@@ -228,13 +253,13 @@ func TestSessionArchivesConcurrentVisibilityAndNativeWrites(t *testing.T) {
 	if err != nil || !ok || gotNative != native {
 		t.Fatalf("native state was lost: ok=%v err=%v row=%+v", ok, err, gotNative)
 	}
-	if _, err := d.Exec(ctx, `CREATE TRIGGER fail_archive_mirror BEFORE UPDATE ON settings
-		WHEN new.key = 'sessions.archived.native' BEGIN SELECT RAISE(ABORT, 'demo mirror error'); END`); err != nil {
+	if _, err := d.Exec(ctx, `CREATE TRIGGER reject_native_archive BEFORE UPDATE OF native_state ON session_archives
+		BEGIN SELECT RAISE(ABORT, 'demo native archive rejected'); END`); err != nil {
 		t.Fatal(err)
 	}
 	vis.Archived, native.Archived = true, true
-	if err := d.PutSessionArchives(ctx, []SessionArchive{vis}, &native); err == nil {
-		t.Fatal("native compatibility mirror failure committed the archive")
+	if err := d.PutSessionArchives(ctx, []SessionArchive{vis}, &native); err == nil || !strings.Contains(err.Error(), "demo native archive rejected") {
+		t.Fatalf("native archive failure: %v", err)
 	}
 	got, _, err = d.SessionArchive(ctx, "demo", "demo-session")
 	if err != nil || got.Archived {

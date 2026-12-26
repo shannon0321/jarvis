@@ -10,11 +10,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-const (
-	sessionArchivesSetting = "sessions.archived"
-	nativeArchivesSetting  = "sessions.archived.native"
-)
-
 // SessionArchive is the visibility generation and its last display summary.
 type SessionArchive struct {
 	Session          ArchiveSummary `json:"session"`
@@ -140,7 +135,6 @@ func (d *DB) SessionArchive(ctx context.Context, machine, session string) (Sessi
 
 func (d *DB) PutSessionArchives(ctx context.Context, entries []SessionArchive, wish *NativeSessionArchive) error {
 	return d.Transaction(ctx, func(tx *Tx) error {
-		legacy := make(map[string]legacySessionArchive, len(entries))
 		for _, a := range entries {
 			s := a.Session
 			if preview := []rune(s.LastText); len(preview) > 180 {
@@ -175,21 +169,12 @@ func (d *DB) PutSessionArchives(ctx context.Context, entries []SessionArchive, w
 				aliases, archiveTimestamp(s.UpdatedAt)); err != nil {
 				return err
 			}
-			legacy[archiveSettingID(s.MachineID, s.SessionID)] = legacySessionArchive{SessionArchive: a, Session: s.OfflineSession()}
-		}
-		if err := mirrorArchiveSetting(ctx, tx, sessionArchivesSetting, legacy); err != nil {
-			return err
 		}
 		if wish != nil {
 			return putNativeSessionArchive(ctx, tx, *wish)
 		}
 		return nil
 	})
-}
-
-type legacySessionArchive struct {
-	SessionArchive
-	Session proto.Session `json:"session"`
 }
 
 type NativeArchiveOwner struct {
@@ -279,12 +264,10 @@ func (d *DB) NativeSessionArchiveWork(ctx context.Context, machine string) ([]Na
 }
 
 func (d *DB) PutNativeSessionArchive(ctx context.Context, a NativeSessionArchive) error {
-	return d.Transaction(ctx, func(tx *Tx) error {
-		return putNativeSessionArchive(ctx, tx, a)
-	})
+	return putNativeSessionArchive(ctx, d, a)
 }
 
-func putNativeSessionArchive(ctx context.Context, tx *Tx, a NativeSessionArchive) error {
+func putNativeSessionArchive(ctx context.Context, q execer, a NativeSessionArchive) error {
 	var owner json.RawMessage
 	if a.Blocked != nil {
 		raw, err := json.Marshal(a.Blocked)
@@ -293,40 +276,11 @@ func putNativeSessionArchive(ctx context.Context, tx *Tx, a NativeSessionArchive
 		}
 		owner = raw
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO session_archives (`+nativeArchiveColumns+`)
+	_, err := q.Exec(ctx, `INSERT INTO session_archives (`+nativeArchiveColumns+`)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (machine_id, session_id) DO UPDATE SET
 			native_archived=excluded.native_archived, native_state=excluded.native_state, native_error=excluded.native_error,
 			native_via=excluded.native_via, native_updated_at=excluded.native_updated_at, native_tries=excluded.native_tries,
 			native_blocked_owner=excluded.native_blocked_owner, native_legacy=excluded.native_legacy`,
-		a.MachineID, a.SessionID, a.Archived, a.State, a.Error, a.Via, archiveTimestamp(a.At), a.Tries, owner, a.Legacy); err != nil {
-		return err
-	}
-	return mirrorArchiveSetting(ctx, tx, nativeArchivesSetting, map[string]NativeSessionArchive{archiveSettingID(a.MachineID, a.SessionID): a})
-}
-
-func archiveSettingID(machine, session string) string {
-	key, _ := json.Marshal([2]string{machine, session})
-	return string(key)
-}
-
-// Remove legacy settings mirrors after the rollback release window.
-func mirrorArchiveSetting[T any](ctx context.Context, tx *Tx, key string, entries map[string]T) error {
-	remove := make(map[string]any, len(entries))
-	for id := range entries {
-		remove[id] = nil
-	}
-	raw, err := marshalSetting(key, entries)
-	if err != nil {
-		return err
-	}
-	cleared, err := marshalSetting(key, remove)
-	if err != nil {
-		return err
-	}
-	// Clear replaced records first so optional fields removed by a new generation also disappear on rollback.
-	_, err = tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1,$2)
-		ON CONFLICT (key) DO UPDATE SET value=json(jsonb_patch(jsonb_patch(COALESCE(CASE WHEN json_type(settings.value) = 'object'
-			THEN settings.value END, '{}'), $3), excluded.value)),
-			updated_at=persona_now()`, key, raw, cleared)
+		a.MachineID, a.SessionID, a.Archived, a.State, a.Error, a.Via, archiveTimestamp(a.At), a.Tries, owner, a.Legacy)
 	return err
 }

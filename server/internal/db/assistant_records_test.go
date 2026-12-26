@@ -10,7 +10,7 @@ import (
 	"testing/fstest"
 )
 
-func TestNormalizedAssistantTablesBackfillAndRollback(t *testing.T) {
+func TestNormalizedAssistantTablesBackfillAndLegacySettings(t *testing.T) {
 	ctx := t.Context()
 	previous := fstest.MapFS{}
 	var migration []byte
@@ -48,19 +48,19 @@ func TestNormalizedAssistantTablesBackfillAndRollback(t *testing.T) {
 		put                  func(*DB, json.RawMessage) error
 	}
 	tests := []ledger{
-		{"agent_names", agentNamesSetting, archiveSettingID("demo", "demo-session"),
+		{"agent_names", "agent.naming.v1", archiveSettingID("demo", "demo-session"),
 			json.RawMessage(`{"machine":"demo","session":"demo-session","title":"Demo","manual":true}`),
 			json.RawMessage(`{"machine":"demo","session":"demo-session","title":"Example"}`),
 			func(d *DB) (json.RawMessage, error) { return d.AgentName(ctx, "demo", "demo-session") },
 			func(d *DB, r json.RawMessage) error {
 				return d.PutAgentName(ctx, "demo", "demo-session", archiveSettingID("demo", "demo-session"), r)
 			}},
-		{"todo_acceptance", todoAcceptanceSetting, "demo-open",
+		{"todo_acceptance", "assistant.acceptance", "demo-open",
 			json.RawMessage(`{"asked_at":"2026-01-01T12:00:00Z","no_card":true}`),
 			json.RawMessage(`{"asked_at":"2026-01-01T12:00:00Z","accepted_at":"2026-01-01T13:00:00Z"}`),
 			func(d *DB) (json.RawMessage, error) { return d.TodoAcceptance(ctx, "demo-open") },
 			func(d *DB, r json.RawMessage) error { return d.PutTodoAcceptance(ctx, "demo-open", r, nil) }},
-		{"todo_stages", todoStagesSetting, "demo-closed",
+		{"todo_stages", "assistant.todo_stages", "demo-closed",
 			json.RawMessage(`{"stage":"review","pr":"https://example.com/demo/pull/1"}`),
 			json.RawMessage(`{"stage":"merge"}`),
 			func(d *DB) (json.RawMessage, error) { return d.TodoStage(ctx, "demo-closed") },
@@ -117,30 +117,15 @@ func TestNormalizedAssistantTablesBackfillAndRollback(t *testing.T) {
 				}
 			}
 			check(tc.initial)
-			// Force the mirror to fail after the row's upsert.
-			if _, err := d.Exec(ctx, `CREATE TRIGGER fail_assistant_mirror BEFORE UPDATE ON settings
-				BEGIN SELECT RAISE(ABORT, 'demo mirror rejected'); END`); err != nil {
-				t.Fatal(err)
-			}
-			if err := tc.put(d, tc.replacement); err == nil {
-				t.Fatal("mirror failure was hidden")
-			}
-			check(tc.initial)
-			if _, err := d.Exec(ctx, `DROP TRIGGER fail_assistant_mirror`); err != nil {
-				t.Fatal(err)
-			}
+			before := storedSettingValue(t, old, tc.key)
 			if err := tc.put(d, tc.replacement); err != nil {
 				t.Fatal(err)
 			}
-			var mirror map[string]json.RawMessage
-			if _, err := old.Setting(ctx, tc.key, &mirror); err != nil || string(mirror[tc.id]) != string(tc.replacement) {
-				t.Fatalf("rollback reads %s, want %s: %v", mirror[tc.id], tc.replacement, err)
+			check(tc.replacement)
+			if storedSettingValue(t, old, tc.key) != before {
+				t.Fatalf("update changed legacy setting %s", tc.key)
 			}
-			// The one-release mirror guarantees rollback reads. Even after reapplying
-			// the backfill, an older binary's subsequent write stays in settings.
-			if err := old.PutSetting(ctx, tc.key, map[string]json.RawMessage{tc.id: tc.initial}); err != nil {
-				t.Fatal(err)
-			}
+			// Migration replay preserves newer rows even when the legacy value differs.
 			if _, err := d.Exec(ctx, string(migration)); err != nil {
 				t.Fatal(err)
 			}
@@ -151,15 +136,50 @@ func TestNormalizedAssistantTablesBackfillAndRollback(t *testing.T) {
 		t.Fatalf("settled acceptance is active: %d, %v", len(active), err)
 	}
 	for _, tc := range tests[1:] {
+		before := storedSettingValue(t, old, tc.key)
 		if err := tc.put(d, nil); err != nil {
 			t.Fatal(err)
 		}
-		var mirror map[string]json.RawMessage
-		row, rowErr := tc.read(d)
-		_, settingsErr := old.Setting(ctx, tc.key, &mirror)
-		if row != nil || rowErr != nil || settingsErr != nil || mirror[tc.id] != nil {
-			t.Fatalf("deletion did not reach both stores: %s", tc.table)
+		if row, err := tc.read(d); err != nil || row != nil {
+			t.Fatalf("normalized deletion from %s: %s, %v", tc.table, row, err)
 		}
+		if storedSettingValue(t, old, tc.key) != before {
+			t.Fatalf("deletion changed legacy setting %s", tc.key)
+		}
+	}
+}
+
+func TestTodoAcceptanceAndOutsideDecisionsAreAtomic(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(ctx, `CREATE TRIGGER reject_outside_decisions BEFORE INSERT ON settings
+		WHEN NEW.key = 'assistant.outside_decisions' BEGIN SELECT RAISE(ABORT, 'demo decision rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	const id = "demo-todo"
+	acceptance := json.RawMessage(`{"asked_at":"2026-01-01T12:00:00Z"}`)
+	outside := json.RawMessage(`{"demo":{}}`)
+	if err := d.PutTodoAcceptance(ctx, id, acceptance, outside); err == nil || !strings.Contains(err.Error(), "demo decision rejected") {
+		t.Fatalf("outside decision failure: %v", err)
+	}
+	if row, err := d.TodoAcceptance(ctx, id); err != nil || row != nil {
+		t.Fatalf("failed outside decision committed acceptance: %s, %v", row, err)
+	}
+	if _, err := d.Exec(ctx, `DROP TRIGGER reject_outside_decisions`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutTodoAcceptance(ctx, id, acceptance, outside); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := d.TodoAcceptance(ctx, id); err != nil || string(row) != string(acceptance) {
+		t.Fatalf("acceptance: %s, %v", row, err)
+	}
+	if got := storedSettingValue(t, d, "assistant.outside_decisions"); got != string(outside) {
+		t.Fatalf("outside decision: %s", got)
 	}
 }
 
