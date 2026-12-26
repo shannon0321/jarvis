@@ -334,11 +334,6 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 		own = s.granted(registry, meta) // an assistant tool the owner's tool policy gave an Agent
 	}
 	entry, offered := registry.Resolve(meta.Session, name)
-	if !offered {
-		if _, err := s.unlistedToolTags(registry, meta.Session, name); err != nil {
-			return proto.TextResult(err.Error(), true)
-		}
-	}
 	cause, err := s.causal.ForToolCall(ctx, s.canonical(meta.Call.MachineID), meta.Call.SessionID)
 	if err != nil {
 		return proto.TextResult(i18n.T(i18n.En, "assistant-causality.state_unavailable"), true)
@@ -366,12 +361,20 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 		}
 	}
 	call := ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID, Arguments: args}
-	class := compat.Tool(name)
+	fence := causalToolFence{class: compat.Tool(name), mutates: !offered || entry.MutatesExternal}
 	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" {
-		class = ""
+		fence.class = ""
+	}
+	if !offered {
+		_, callable, disabled := s.unlistedToolTags(registry, meta.Session, name)
+		if disabled {
+			fence.unavailable = toolreg.Disabled(name)
+		} else if !callable {
+			fence.unavailable = registry.Refusal(meta.Session, name)
+		}
 	}
 	// The assistant handlers and the broker apply their own ordinary policy.
-	ctx, err = s.authorizeTool(ctx, registry, meta, call, class, !offered || entry.MutatesExternal, !weighed && entry.Domain != "mcp")
+	ctx, err = s.authorizeTool(ctx, registry, meta, call, fence, !weighed && entry.Domain != "mcp")
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}
@@ -385,13 +388,19 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 type causalToolCheck struct{ Machine, Session, Name, Arguments string }
 type causalToolCheckKey struct{}
 
+type causalToolFence struct {
+	class       string
+	mutates     bool
+	unavailable error
+}
+
 func (s *Service) hasCausalApproval(ctx context.Context, machine, session, name string, args json.RawMessage) bool {
 	approved, ok := ctx.Value(causalToolCheckKey{}).(causalToolCheck)
 	return ok && approved == (causalToolCheck{s.canonical(machine), session, compat.Tool(name), string(args)})
 }
 
-func (s *Service) authorizeTool(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, call ToolCall, class string, mutates, applyPolicy bool) (context.Context, error) {
-	ctx, err := s.authorizeCausalTool(ctx, call, class, mutates)
+func (s *Service) authorizeTool(ctx context.Context, registry toolreg.Registry, meta toolreg.ModelSession, call ToolCall, fence causalToolFence, applyPolicy bool) (context.Context, error) {
+	ctx, err := s.authorizeCausalTool(ctx, call, fence)
 	if err != nil || !applyPolicy {
 		return ctx, err
 	}
@@ -399,10 +408,10 @@ func (s *Service) authorizeTool(ctx context.Context, registry toolreg.Registry, 
 	if err != nil || !asked {
 		return ctx, err
 	}
-	return s.authorizeCausalTool(ctx, call, class, mutates)
+	return s.authorizeCausalTool(ctx, call, fence)
 }
 
-func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, class string, mutates bool) (context.Context, error) {
+func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence causalToolFence) (context.Context, error) {
 	checked := causalToolCheck{s.canonical(call.MachineID), call.SessionID, compat.Tool(call.Name), string(call.Arguments)}
 	latest, err := s.causal.ForToolCall(ctx, checked.Machine, checked.Session)
 	if err != nil {
@@ -410,18 +419,21 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, class 
 	}
 	cause := causality.Join(causality.FromContext(ctx), latest)
 	ctx = causality.WithContext(ctx, cause)
+	if cause.Trust == hookwire.TrustExternalUntrusted && fence.unavailable != nil {
+		return ctx, fence.unavailable
+	}
 	if approved, _ := ctx.Value(causalToolCheckKey{}).(causalToolCheck); approved == checked {
 		return ctx, nil
 	}
-	if class == "a2a_send" {
+	if fence.class == "a2a_send" {
 		var target agents.Ref
 		if json.Unmarshal(call.Arguments, &target) == nil && assistantwire.IsPeerAddress(target.Session) {
-			class, mutates = "", true
+			fence.class, fence.mutates = "", true
 		}
 	}
 	args := i18n.Args{"tool": call.Name}
 	refusal := i18n.Err("assistant-causality.owner_required", args)
-	switch causality.Fence(cause, class, call.Arguments, mutates, checked.Session != "" && s.elicitationReachable()) {
+	switch causality.Fence(cause, fence.class, call.Arguments, fence.mutates, checked.Session != "" && s.elicitationReachable()) {
 	case hookwire.Deny:
 		return ctx, refusal
 	case hookwire.AskOwner:
@@ -470,7 +482,8 @@ func (s *Service) granted(registry toolreg.Registry, meta toolreg.ModelSession) 
 		if !ok {
 			return proto.ToolResult{}, toolreg.Unknown(name)
 		}
-		ctx, err := s.authorizeTool(ctx, registry, meta, own, compat.Tool(name), entry.MutatesExternal, true)
+		fence := causalToolFence{class: compat.Tool(name), mutates: entry.MutatesExternal}
+		ctx, err := s.authorizeTool(ctx, registry, meta, own, fence, true)
 		if err != nil {
 			return proto.ToolResult{}, err
 		}
@@ -479,17 +492,11 @@ func (s *Service) granted(registry toolreg.Registry, meta toolreg.ModelSession) 
 }
 
 // unlistedToolTags resolves a connector tool that is callable by name only.
-func (s *Service) unlistedToolTags(registry toolreg.Registry, session toolreg.Session, name string) ([]string, error) {
-	if s.ext != nil && s.ext.ConnectorTool(name) {
-		tags, callable, disabled := registry.Unlisted(session, name)
-		if callable {
-			return tags, nil
-		}
-		if disabled {
-			return nil, toolreg.Disabled(name)
-		}
+func (s *Service) unlistedToolTags(registry toolreg.Registry, session toolreg.Session, name string) ([]string, bool, bool) {
+	if s.ext == nil || !s.ext.ConnectorTool(name) {
+		return nil, false, false
 	}
-	return nil, registry.Refusal(session, name)
+	return registry.Unlisted(session, name)
 }
 
 // policyGate reports whether the ordinary policy approval path ran.
@@ -498,10 +505,13 @@ func (s *Service) policyGate(ctx context.Context, registry toolreg.Registry, met
 	name := call.Name
 	tags := registry.Tags(name)
 	if _, allowed := registry.Resolve(meta.Session, name); !allowed {
-		var err error
-		tags, err = s.unlistedToolTags(registry, meta.Session, name)
-		if err != nil {
-			return false, err
+		var callable, disabled bool
+		tags, callable, disabled = s.unlistedToolTags(registry, meta.Session, name)
+		if disabled {
+			return false, toolreg.Disabled(name)
+		}
+		if !callable {
+			return false, nil
 		}
 	}
 	if !policy.Asks(name, tags) || s.hasCausalApproval(ctx, call.MachineID, call.SessionID, name, call.Arguments) {

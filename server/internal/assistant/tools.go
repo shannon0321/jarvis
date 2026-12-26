@@ -178,7 +178,8 @@ func (s *Service) toolResult(ctx context.Context, call ToolCall) proto.ToolResul
 	if !ok || !s.isOwnTool(ctx, call.Name) {
 		return proto.TextResult(registry.Refusal(meta.Session, call.Name).Error(), true)
 	}
-	ctx, err = s.authorizeTool(ctx, registry, meta, call, call.Name, entry.MutatesExternal, true)
+	fence := causalToolFence{class: call.Name, mutates: entry.MutatesExternal}
+	ctx, err = s.authorizeTool(ctx, registry, meta, call, fence, true)
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}
