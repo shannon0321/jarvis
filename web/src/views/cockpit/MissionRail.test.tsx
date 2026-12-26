@@ -11,8 +11,9 @@ vi.hoisted(() => {
 });
 
 import { t } from "../../i18n";
+import { getCockpit, setWhole } from "../../lib/cockpit";
 import { resetCachedDecisions } from "../../lib/decisions";
-import { getState, refresh, reset } from "../../lib/store";
+import { getState, putTodo, refresh, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
@@ -30,12 +31,22 @@ describe("the rail beside the main conversation", () => {
       actions: [{ id: "complete", kind: "complete_plain_todo", requires_confirm: true }],
     },
   };
+  const view = { phase: "working", section: "working", reason: "agent_running", rank: 0, since: at, next_actor: "system", action_policy_version: 1 } as Todo["view"];
+  const task = (id: string, patch: Partial<Todo> = {}) => ({ ...personal, id, title: id, remind_at: undefined, origin: "main", agents: [], view, ...patch }) as Todo;
+  /** A task that waits for the owner: a question stands on it (lib/owner-actions.ts). */
+  const asking = (id: string) => task(id, { ask: { verdict: "Which one?", question: "Which one?", asked_at: at, questions: [{ question: "Which one?", options: [{ label: "This" }, { label: "That" }] }] },
+    view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0, since: at, next_actor: "owner", action_policy_version: 1,
+      attention: { reason: "expired_question", state: "actionable", revision, primary_action_id: "answer" }, asks: [{ id: "a1", home: "todo", round: at, kind: "question" }],
+      actions: [{ id: "answer", ask_id: "a1", kind: "answer_question", round: at, form_ref: "ask.questions" }] } } as unknown as Partial<Todo>);
   let host: HTMLDivElement;
   let root: Root;
   let todos: Todo[];
   let answer: () => Response;
   const button = (scope: Element, text: string) => [...scope.querySelectorAll("button")].find((b) => b.textContent === text)!;
   const click = (button: HTMLButtonElement) => act(async () => button.click());
+  const zone = (id: string) => host.querySelector<HTMLElement>(`[data-rail-zone="${id}"]`);
+  const listed = (id: string) => [...zone(id)!.querySelectorAll<HTMLElement>("[data-rail-task]")].map((row) => row.dataset.railTask!);
+  const folds = (id: string) => [...zone(id)!.querySelectorAll<HTMLElement>("[data-rail-more]")].map((line) => line.textContent);
 
   beforeEach(() => {
     host = document.body.appendChild(document.createElement("div"));
@@ -51,6 +62,7 @@ describe("the rail beside the main conversation", () => {
     act(() => root.unmount());
     host.remove();
     reset();
+    for (const name of getCockpit().whole) setWhole(name, false);
     vi.unstubAllGlobals();
   });
 
@@ -60,10 +72,74 @@ describe("the rail beside the main conversation", () => {
     await act(async () => vi.dynamicImportSettled());
   }
 
+  it("never folds away a task that waits for the owner, also while one that just finished stands over it", async () => {
+    const owned = Array.from({ length: 8 }, (_, i) => asking(`ask${i}`));
+    const running = Array.from({ length: 4 }, (_, i) => task(`run${i}`));
+    todos = [...running, ...owned];
+    await openRail();
+    const sees = () => owned.every(({ id }) => listed("active").includes(id));
+    expect([sees(), listed("active").length, zone("active")!.querySelector("h2")!.textContent, folds("active")])
+      .toEqual([true, 8, `${t("cockpit.zone_active")}12`, [t("cockpit.more_running", { count: 4 })]]);
+    // what finishes stands at the head of the zone for a moment, and pushes none of them under the fold
+    const done = new Date().toISOString();
+    await act(async () => putTodo({ ...running[0], updated_at: done, done_at: done, view: undefined }));
+    expect([listed("active")[0], sees(), listed("active").length]).toEqual(["run0", true, 9]);
+  });
+
+  it("shows every reminder that is due, which asks, and folds the rest", async () => {
+    const reminder = (id: string, remind_at: string) => ({ ...personal, id, title: id, remind_at });
+    todos = [...[0, 1, 2].map((i) => reminder(`due${i}`, at)), ...[0, 1].map((i) => reminder(`later${i}`, "2099-01-01T00:00:00Z"))];
+    await openRail();
+    expect([listed("reminders"), folds("reminders")]).toEqual([["due0", "due1", "due2"], [t("cockpit.more_running", { count: 2 })]]);
+  });
+
+  it("unfolds a long list ten rows at a time, and folds it back in one press from any depth", async () => {
+    const done = new Date().toISOString();
+    todos = Array.from({ length: 25 }, (_, i) => task(`done${i}`, { done_at: done, view: undefined }));
+    await openRail();
+    const more = (count: number) => t("cockpit.more_running", { count }), less = t("cockpit.show_less");
+    const line = () => zone("done")!.querySelector<HTMLButtonElement>('[data-rail-more="done"]')!;
+    const state = () => [listed("done").length, folds("done")];
+    expect(state()).toEqual([3, [more(22)]]);
+    const first = line();
+    first.focus();
+    await click(first);
+    expect(state()).toEqual([13, [more(12), less]]);
+    await click(first);
+    expect(state()).toEqual([23, [more(2), less]]);
+    await click(first);
+    expect(state()).toEqual([25, [less]]);
+    // one line all the way down, so the keyboard stays on it
+    expect([line() === first, document.activeElement === first, first.getAttribute("aria-expanded")]).toEqual([true, true, "true"]);
+    await click(first);
+    expect(state()).toEqual([3, [more(22)]]);
+    // part of the way the whole fold is one press, and the keyboard goes to the line that is left
+    await click(first);
+    const back = zone("done")!.querySelector<HTMLButtonElement>('[data-rail-more="done:less"]')!;
+    back.focus();
+    await click(back);
+    expect([state(), document.activeElement === line()]).toEqual([[3, [more(22)]], true]);
+  });
+
+  it("says in red at a goal's end how many of its parts failed", async () => {
+    const goal = task("goal", { view: { ...view!, steps: { done: 0, total: 3, running: 1 } } });
+    const part = (id: string, patch: Partial<Todo> = {}) => task(id, { part_of: "goal", ...patch });
+    const stuck = part("stuck", { start_error: "no such folder", view: { ...view!, section: "waiting", phase: "waiting", reason: "rest" } as Todo["view"] });
+    const end = () => zone("active")!.querySelector('[data-rail-task="goal"] .ck-end')!;
+    const red = () => [...end().querySelectorAll(".text-red")].map((word) => word.textContent);
+    todos = [goal, part("busy"), stuck];
+    // a part counts as at work only while the hub is there to say so
+    Object.assign(getState(), { conn: "online" });
+    await openRail();
+    const live = t("cockpit.parts_live", { count: 1 }), failed = t("cockpit.parts_failed", { count: 1 });
+    expect([red(), end().textContent]).toEqual([[failed], `${live}·${failed}`]);
+    // with no part failed it says nothing of it
+    await act(async () => putTodo({ ...stuck, updated_at: new Date().toISOString(), start_error: undefined }));
+    expect([red(), end().textContent]).toEqual([[], live]);
+  });
+
   it("marks a goal's row with who checks its parts, the supervisor Agent on it or else Main", async () => {
-    const view = { phase: "working", section: "working", reason: "agent_running", rank: 0, since: at, next_actor: "system", action_policy_version: 1 } as Todo["view"];
-    const task = (id: string, patch: Partial<Todo>) => ({ ...personal, id, title: id, remind_at: undefined, origin: "main", agents: [], view, ...patch }) as Todo;
-    const lead = { machine_id: "mac", session_id: "lead", linked_at: at, source: "leader" } as const;
+    const lead ={ machine_id: "mac", session_id: "lead", linked_at: at, source: "leader" } as const;
     const goal = task("goal", { view: { ...view!, steps: { done: 0, total: 1, running: 1 } } });
     const part = task("part", { part_of: "goal", supervision: { supervisor: "mac/lead", state: "", round: 0, done_when: ["x"] } });
     const mark = async (todos_: Todo[]) => {

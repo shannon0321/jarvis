@@ -40,10 +40,13 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
   // its own question, else a part's, or a topic's part's
   const need = needAt(row.id, needs, tasks);
   const says = [end, parts?.live ? t("cockpit.parts_live", { count: parts.live }) : !baton && endOf(row, look, now)].filter(Boolean).join(" · ");
+  // a goal says in red how many of its parts failed, at the very end: the rest gives way where the line is short
+  const broke = parts?.failed ? <span className="shrink-0 text-red">{t("cockpit.parts_failed", { count: parts.failed })}</span> : null;
   return (
     <Row task={row.id} title={row.title} ids={taskAnchorIds(row, tasks)} current={isOn(row, agent)} faint={state === "done" || state === "undone"} warn={row.place?.nudge && state === "waits"}
       mark={mark ?? <Mark calm state={row.failed && row.asking ? "failed" : state} />} onOpen={() => openTask(row.id, row.title)} onAsk={need ? () => revealNeed(need.key) : undefined}
-      end={says} tip={parts && partWords(parts)} lit={parts ? parts.live > 0 : baton?.has === "works" || baton?.has === "checks"}
+      end={broke ? <span className="flex gap-1">{says && <><span className="truncate">{says}</span>·</>}{broke}</span> : says} roomy={Boolean(broke)}
+      tip={parts && partWords(parts)} lit={parts ? parts.live > 0 : baton?.has === "works" || baton?.has === "checks"}
       branch={parts ? <><PartsStrip counts={parts} /><GoalChecker todo={row.todo} todos={todos} /></> : baton && <BatonLine row={row} why={look.why} baton={baton} need={need} now={now} />} />
   );
 }
