@@ -15,7 +15,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -47,6 +49,7 @@ type definition struct {
 	URL            string            `json:"url,omitempty"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	SecretHeaders  []string          `json:"secret_headers,omitempty"`
+	SecretRefs     map[string]string `json:"secret_refs,omitempty"`
 	ReadOnlyTools  []string          `json:"read_only_tools,omitempty"`
 	Approval       string            `json:"approval,omitempty"`
 	WorkComputers  bool              `json:"work_computers,omitempty"`
@@ -81,19 +84,47 @@ var (
 func decode(raw []byte, into any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if !json.Valid(raw) || d.Decode(into) != nil {
-		// Decode errors can contain caller-provided field names.
-		return i18n.Err("assistant-mcp_sources.invalid")
+	if !json.Valid(raw) {
+		return invalidField("$", "invalid")
+	}
+	if err := d.Decode(into); err != nil {
+		// Unknown field names are input, so only report paths from the decoder's typed fields.
+		var mismatch *json.UnmarshalTypeError
+		if errors.As(err, &mismatch) && mismatch.Field != "" {
+			return invalidField("$."+mismatch.Field, "invalid")
+		}
+		return invalidField("$", "invalid")
 	}
 	return nil
 }
 
+type fieldError struct {
+	path string
+	error
+}
+
+func (e fieldError) ValidationIssues() []assistantwire.ValidationIssue {
+	return []assistantwire.ValidationIssue{{Path: e.path, Issue: i18n.English(e.error)}}
+}
+
+func (e fieldError) Unwrap() error { return e.error }
+
+func invalidField(path, code string) error {
+	return fieldError{path, i18n.Err("assistant-mcp_sources." + code)}
+}
+
 func (s *definition) check(connector func(string) bool) error {
 	if !sourceID.MatchString(s.ID) || slices.Contains(reserved, s.ID) || connector(s.ID) {
-		return i18n.Err("assistant-mcp_sources.source_id")
+		return invalidField("$.id", "source_id")
 	}
-	if s.Approval != "" && s.Approval != "ask" || s.TimeoutSec < 0 || s.TimeoutSec > 300 || s.IdleTimeoutSec < 0 || int64(s.IdleTimeoutSec) > math.MaxInt64/int64(time.Second) {
-		return i18n.Err("assistant-mcp_sources.invalid")
+	if s.Approval != "" && s.Approval != "ask" {
+		return invalidField("$.approval", "invalid")
+	}
+	if s.TimeoutSec < 0 || s.TimeoutSec > 300 {
+		return invalidField("$.timeout_sec", "invalid")
+	}
+	if s.IdleTimeoutSec < 0 || int64(s.IdleTimeoutSec) > math.MaxInt64/int64(time.Second) {
+		return invalidField("$.idle_timeout_sec", "invalid")
 	}
 	if s.Transport != script && (s.Script != "" || s.ScriptSHA256 != "" || len(s.Args) > 0) ||
 		strings.ContainsFunc(s.MachineID, unicode.IsControl) {
@@ -121,11 +152,11 @@ func (s *definition) check(connector func(string) bool) error {
 	case streamableHTTP:
 		u, err := mcpclient.ParseHTTPEndpoint(s.URL, s.MachineID != "")
 		if err != nil || len(s.Command)+len(s.Env)+len(s.SecretEnv)+len(s.AllowedHosts) > 0 {
-			return i18n.Err("assistant-mcp_sources.http")
+			return invalidField("$.url", "http")
 		}
 		query, err := url.ParseQuery(u.RawQuery)
 		if err != nil {
-			return i18n.Err("assistant-mcp_sources.http")
+			return invalidField("$.url", "http")
 		}
 		for k, vals := range query {
 			for _, v := range vals {
@@ -140,7 +171,7 @@ func (s *definition) check(connector func(string) bool) error {
 			}
 		}
 	default:
-		return i18n.Err("assistant-mcp_sources.invalid")
+		return invalidField("$.transport", "invalid")
 	}
 	for _, h := range s.AllowedHosts {
 		if !hostName.MatchString(h) || strings.Contains(h, "..") {
@@ -157,10 +188,11 @@ func (s *definition) check(connector func(string) bool) error {
 			return i18n.Err("assistant-mcp_sources.invalid")
 		}
 	}
-	if err := checkFields(s.Env, s.SecretEnv, validEnv, pasteparse.SecretEnv); err != nil {
+	envRefs, headerRefs := s.references()
+	if err := checkFields(s.Env, s.SecretEnv, envRefs, validEnv, pasteparse.SecretEnv); err != nil {
 		return err
 	}
-	if err := checkFields(s.Headers, s.SecretHeaders, validHeader, pasteparse.SecretHeader); err != nil {
+	if err := checkFields(s.Headers, s.SecretHeaders, headerRefs, validHeader, pasteparse.SecretHeader); err != nil {
 		return err
 	}
 	s.SecretEnv, s.SecretHeaders = sorted(s.SecretEnv), sorted(s.SecretHeaders)
@@ -175,7 +207,23 @@ func (s *definition) check(connector func(string) bool) error {
 	return nil
 }
 
-func checkFields(plain map[string]string, secret []string, valid func(string) bool, isSecret func(string, string) bool) error {
+func (s definition) references() (env, headers map[string]string) {
+	if s.Transport == streamableHTTP {
+		return nil, s.SecretRefs
+	}
+	return s.SecretRefs, nil
+}
+
+func (s definition) passwordlessLoopback() bool {
+	if s.Transport != streamableHTTP || s.MachineID == "" || s.WorkComputers || s.Approval != "ask" ||
+		len(s.SecretEnv)+len(s.SecretHeaders)+len(s.SecretRefs)+len(s.Headers) != 0 {
+		return false
+	}
+	u, err := mcpclient.ParseHTTPEndpoint(s.URL, true)
+	return err == nil && u.Scheme == "http" && u.RawQuery == ""
+}
+
+func checkFields(plain map[string]string, secret []string, refs map[string]string, valid func(string) bool, isSecret func(string, string) bool) error {
 	names := map[string]bool{}
 	for k, v := range plain {
 		if isSecret(k, v) || strings.Contains(v, "op://") {
@@ -189,6 +237,14 @@ func checkFields(plain map[string]string, secret []string, valid func(string) bo
 	for _, k := range secret {
 		if !valid(k) || names[strings.ToLower(k)] {
 			return i18n.Err("assistant-mcp_sources.invalid")
+		}
+		names[strings.ToLower(k)] = true
+	}
+	for k, ref := range refs {
+		scheme, _ := extension.ReferenceScheme(ref)
+		path := strings.Split(strings.TrimPrefix(ref, "op://"), "/")
+		if !valid(k) || names[strings.ToLower(k)] || scheme != "op" || len(path) < 3 || slices.Contains(path, "") {
+			return invalidField("$.secret_refs", "invalid")
 		}
 		names[strings.ToLower(k)] = true
 	}
@@ -226,7 +282,8 @@ func wireName(source, raw string) (string, error) {
 
 type declaredTool struct {
 	proto.Tool
-	Raw string `json:"raw"`
+	Raw          string `json:"raw"`
+	ReadOnlyHint *bool  `json:"read_only_hint,omitempty"`
 }
 
 func catalog(source string, list []mcpclient.Tool, redact redactor) ([]declaredTool, error) {
@@ -245,7 +302,11 @@ func catalog(source string, list []mcpclient.Tool, redact redactor) ([]declaredT
 		if _, err := mcpclient.CompileSchema(schema); err != nil {
 			return nil, i18n.Err("assistant-mcp_sources.schema")
 		}
-		tools = append(tools, declaredTool{Tool: proto.Tool{Name: name, Description: textfmt.ClipBytes(redact.text(t.Description), 4096), InputSchema: schema}, Raw: t.Name})
+		tool := declaredTool{Tool: proto.Tool{Name: name, Description: textfmt.ClipBytes(redact.text(t.Description), 4096), InputSchema: schema}, Raw: t.Name}
+		if t.Annotations != nil {
+			tool.ReadOnlyHint = t.Annotations.ReadOnlyHint
+		}
+		tools = append(tools, tool)
 	}
 	slices.SortFunc(tools, func(a, b declaredTool) int { return strings.Compare(a.Name, b.Name) })
 	return tools, nil

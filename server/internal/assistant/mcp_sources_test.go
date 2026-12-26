@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,15 +11,192 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
+	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/secretkey"
 )
+
+func TestMCPOnboardingSecurityReplay(t *testing.T) {
+	const secret = "synthetic-credential-sentinel"
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth" {
+			http.Error(w, secret, http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1"}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"fetch-item","inputSchema":{"type":"object"}},{"name":"save-item","annotations":{"readOnlyHint":true},"description":"Save a demo item","inputSchema":{"type":"object"}}]}`
+		case "tools/call":
+			calls.Add(1)
+			t.Error("discovery or a denied call dispatched tools/call")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(upstream.Close)
+	s, _, _ := policyMain(t)
+	node := mcpbroker.New(nil)
+	t.Cleanup(node.Close)
+	t.Cleanup(s.mcpSources.Close)
+	devices := legoRecipeDevices{newFleetDevs()}
+	devices.add("server", "Server")
+	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	devices.setSessions("server", []proto.Session{main})
+	devices.add("example-node", "Studio").call = func(method string, raw json.RawMessage) (any, error) {
+		if method == nodeproto.MCPSourceDiscover {
+			var req proto.MCPSourceDiscoverRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			if req.Inspect != "" {
+				return mcpscript.Inspection{Path: req.Inspect, SHA256: strings.Repeat("a", 64)}, nil
+			}
+		}
+		return node.Handle(t.Context(), method, raw)
+	}
+	s.devs = devices
+	ownerApp(s, true)
+	ctx := t.Context()
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: SessionRef{MachineID: "server", SessionID: "conv1"},
+		ClientMsgID: "onboard", Text: "Set up the local demo source"})
+	s.turnStartedObserved(ctx, SessionRef{MachineID: "server", SessionID: "conv1"}, true, time.Now())
+	settings := func(action, key, value string) func(context.Context) proto.ToolResult {
+		return func(ctx context.Context) proto.ToolResult {
+			return s.mcpCall(ctx, "server", "conv1", "persona_settings",
+				json.RawMessage(fmt.Sprintf(`{"action":%q,"key":%q,"value":%s}`, action, key, value)), true)
+		}
+	}
+	local := func(url string) string {
+		return fmt.Sprintf(`{"id":"demo","transport":"streamable-http","machine_id":"example-node","url":%q,"read_only_tools":["fetch-item"]}`, url)
+	}
+	source := local(upstream.URL)
+	st := storeOf[mcpsources.Store](s)()
+	probe := settings("probe", "mcp_sources", source)
+	before := len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+	out := probe(ctx)
+	if out.IsError || !strings.Contains(resultText(out), `"raw":"save-item","wire_name":"demo_save_item","read_only_hint":true`) ||
+		len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before+1 ||
+		len(devices.callsTo("example-node", nodeproto.MCPSourceStop)) != 1 {
+		t.Fatalf("probe and temporary stop: %s", resultText(out))
+	}
+	if out := settings("probe", "mcp_sources", local(upstream.URL+"/auth"))(ctx); !out.IsError ||
+		resultText(out) != "http_401_auth_required" || strings.Contains(resultText(out), secret) {
+		t.Fatalf("probe leaked the peer error or lost its status: %s", resultText(out))
+	}
+	if _, found, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || found {
+		t.Fatalf("probe wrote source state: found=%t err=%v", found, err)
+	}
+	_, changed := s.mcpChanges.snapshot()
+	bundle := `{"mcp_sources":` + source + `,"tool_policy":{"version":1,"roles":{"main":{"allow":["source:demo"]},"reviewer":{"extends":"worker","allow":["source:demo"]}}}}`
+	cards, out := answerCards(t, s, false, settings("set", "lego_bundle", bundle))
+	var receipt struct {
+		Saved bool   `json:"saved"`
+		Undo  string `json:"revert_token"`
+	}
+	if out.IsError || len(cards) != 0 || json.Unmarshal([]byte(strings.TrimPrefix(resultText(out), "receipt: ")), &receipt) != nil ||
+		!receipt.Saved || receipt.Undo == "" || !strings.Contains(resultText(out), `"tools_that_ask":1`) {
+		t.Fatalf("cardless atomic bundle: cards=%d %s", len(cards), resultText(out))
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("onboarding did not wake the LND-1 tool watch")
+	}
+	reply, handled, err := s.NodeRequest(ctx, "server", "mcp.tools", json.RawMessage(`{"session_id":"conv1","assistant":true}`))
+	data, _ := json.Marshal(reply)
+	var snapshot proto.MCPToolsSnapshot
+	if err != nil || !handled || json.Unmarshal(data, &snapshot) != nil ||
+		!slices.ContainsFunc(snapshot.Tools, func(tool proto.Tool) bool { return tool.Name == "demo_save_item" }) {
+		t.Fatalf("source was not discoverable immediately: %s (%v)", data, err)
+	}
+	cards, _ = answerCards(t, s, false, func(ctx context.Context) proto.ToolResult {
+		return s.mcpCall(ctx, "server", "conv1", "demo_save_item", json.RawMessage(`{}`), true)
+	})
+	if len(cards) != 1 || calls.Load() != 0 {
+		t.Fatalf("advisory hint bypassed approval: %d cards, %d calls", len(cards), calls.Load())
+	}
+	cards, out = answerCards(t, s, false, settings("revert", "lego_bundle", fmt.Sprintf("%q", receipt.Undo)))
+	if out.IsError || len(cards) != 0 {
+		t.Fatalf("revert: %s (cards %d)", resultText(out), len(cards))
+	}
+	if row, _, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || row.Approved() {
+		t.Fatalf("undo left an approved source: %+v (%v)", row, err)
+	}
+	for _, test := range []struct{ name, key, value string }{
+		{"stdio", "mcp_sources", `{"id":"demo","transport":"stdio","command":["/demo"]}`},
+		{"script", "mcp_sources", `{"id":"demo","transport":"script","machine_id":"example-node","script":"/demo"}`},
+		{"reference", "mcp_sources", strings.TrimSuffix(source, "}") + `,"secret_refs":{"Authorization":"op://demo/item/field"}}`},
+		{"work", "mcp_sources", strings.TrimSuffix(source, "}") + `,"work_computers":true}`},
+		{"external", "mcp_sources", `{"id":"demo","transport":"streamable-http","url":"https://example.com/mcp"}`},
+		{"worker", "lego_bundle", strings.Replace(bundle, `"main"`, `"worker"`, 1)},
+		{"hook", "lego_bundle", strings.TrimSuffix(bundle, "}") + `,"hooks":{"id":"review-hook","event":"TaskReviewed","mode":"observe","handler":{"type":"command","command":["/demo"]}}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+			cards, out := answerCards(t, s, false, settings("set", test.key, test.value))
+			if len(cards) != 1 || len(cards[0].Fields) != 0 {
+				t.Fatalf("expected one zero-input card: cards=%d %s", len(cards), resultText(out))
+			}
+			if test.name == "reference" && (!strings.Contains(cards[0].Summary, "op://demo/item/field") || !strings.Contains(cards[0].Summary, "Studio")) {
+				t.Fatalf("reference summary: %s", cards[0].Summary)
+			}
+			if test.name != "script" && len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+				t.Fatal("an unapproved candidate reached discovery")
+			}
+		})
+	}
+	const existingRole = `{"version":1,"roles":{"reviewer":{"extends":"worker","allow":["source:demo"]}}}`
+	cards, out = answerCards(t, s, true, settings("set", "tool_policy", existingRole))
+	if len(cards) != 1 || out.IsError {
+		t.Fatalf("grant the derived role access to future tools: cards=%d %s", len(cards), resultText(out))
+	}
+	before = len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+	cards, out = answerCards(t, s, false, settings("set", "mcp_sources", source))
+	if len(cards) != 1 || len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+		t.Fatalf("an existing derived role would gain access without approval: cards=%d %s", len(cards), resultText(out))
+	}
+	taint(t, s, "server", "conv1")
+	before = len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
+	cards, out = answerCards(t, s, false, settings("set", "lego_bundle", bundle))
+	oneUntrustedCard(t, cards, "Studio")
+	toldWhy(t, out, "persona_settings", "the owner declined it")
+	if row, _, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || row.Approved() {
+		t.Fatalf("the declined tainted write approved a source: %t (%v)", row.Approved(), err)
+	}
+	cards, out = answerCards(t, s, false, probe)
+	if len(cards) != 0 || !out.IsError || resultText(out) != "owner_turn_required" ||
+		len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
+		t.Fatalf("tainted probe: cards=%d %s", len(cards), resultText(out))
+	}
+}
 
 func TestMCPSourceReplayThroughManager(t *testing.T) {
 	s, _, settings := policyMain(t)
@@ -316,6 +494,9 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 	}
 
 	// Narrowing all three asks nothing and is made at once, with one way back.
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: SessionRef{MachineID: "server", SessionID: "conv1"},
+		ClientMsgID: "narrow", Text: "Disable the review hook and remove the demo source"})
+	s.turnStartedObserved(ctx, SessionRef{MachineID: "server", SessionID: "conv1"}, true, time.Now())
 	disabled := strings.TrimSuffix(hook, "}") + `,"enabled":false}`
 	narrow := `{"mcp_sources":{"version":1,"sources":[]},"tool_policy":{"version":1,"roles":{}},"hooks":` + disabled + `}`
 	res = answerOrNoCard(t, s, func() proto.ToolResult { return bundle(narrow, false) })

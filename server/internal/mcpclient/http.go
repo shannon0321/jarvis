@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 const (
@@ -20,6 +22,22 @@ const (
 )
 
 var errHTTPTransport = errors.New("MCP HTTP transport failed")
+var errConnectionRefused = errors.New("MCP connection refused")
+
+// DiscoveryFailure returns a diagnostic code without exposing endpoint, headers or upstream text.
+func DiscoveryFailure(err error) string {
+	var status *HTTPError
+	switch {
+	case errors.Is(err, errConnectionRefused):
+		return "connection_refused"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &status) && status.StatusCode == http.StatusUnauthorized:
+		return "http_401_auth_required"
+	default:
+		return "protocol"
+	}
+}
 
 // HTTPError reports a peer's HTTP status without exposing the endpoint or headers.
 type HTTPError struct {
@@ -244,6 +262,13 @@ func (h *httpTransport) send(ctx context.Context, s session, method string, fram
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, errConnectionRefused
+		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return nil, context.DeadlineExceeded
 		}
 		return nil, errHTTPTransport
 	}

@@ -55,26 +55,30 @@ type Call struct {
 }
 
 type Dependencies struct {
-	Store     func() Store
-	Runner    Runner
-	NodeCall  func(context.Context, string, string, any, any) error
-	Announced func(string, string) bool
-	Canonical func(string) string
-	Work      func(string) bool
-	Main      func(context.Context, assistantwire.ToolCall) bool
-	Prepare   func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
-	Approve   func(context.Context, Call) error
-	Resolve   func(ctx context.Context, ref, source string) (string, error)
-	Seal      func(string) (string, error)
-	Open      func(string) (string, error)
-	Connector func(string) bool
-	CardLive  func(string) bool
-	Effects   func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error)
-	Changed   func()
-	Language  func(context.Context) i18n.Lang
-	Now       func() time.Time
-	Random    func() string
-	Home      string
+	Store       func() Store
+	Runner      Runner
+	NodeCall    func(context.Context, string, string, any, any) error
+	Announced   func(string, string) bool
+	Canonical   func(string) string
+	Work        func(string) bool
+	Main        func(context.Context, assistantwire.ToolCall) bool
+	OwnerTurn   func(context.Context, assistantwire.ToolCall) bool
+	Onboard     func(context.Context, []string) (bool, error)
+	Planning    func(context.Context) bool
+	MachineName func(string) string
+	Prepare     func(context.Context, proto.Interaction, approvalops.Operation) (approvalops.Outcome, error)
+	Approve     func(context.Context, Call) error
+	Resolve     func(ctx context.Context, ref, source string) (string, error)
+	Seal        func(string) (string, error)
+	Open        func(string) (string, error)
+	Connector   func(string) bool
+	CardLive    func(string) bool
+	Effects     func(context.Context, []Tool, []Tool, []Candidate) (RoleChanges, error)
+	Changed     func()
+	Language    func(context.Context) i18n.Lang
+	Now         func() time.Time
+	Random      func() string
+	Home        string
 }
 
 type Domain struct {
@@ -148,7 +152,7 @@ type sourceClient interface {
 func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBrick) (*connection, error) {
 	if def.MachineID != "" {
 		if err := d.nodeTarget(def); err != nil {
-			return nil, err
+			return nil, discoveryFault(ctx, err, newRedactor())
 		}
 	}
 	for name := range def.Env {
@@ -156,14 +160,16 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 			return nil, i18n.Err("assistant-mcp_sources.invalid")
 		}
 	}
-	if slices.ContainsFunc(def.SecretEnv, func(name string) bool { return !validEnv(name) }) {
+	envRefs, headerRefs := def.references()
+	envNames := secretNames(def.SecretEnv, envRefs)
+	if slices.ContainsFunc(envNames, func(name string) bool { return !validEnv(name) }) {
 		return nil, i18n.Err("assistant-mcp_sources.invalid")
 	}
-	secretEnv, err := d.grant(ctx, def.ID, def.SecretEnv, b.SealedEnv)
+	secretEnv, err := d.grant(ctx, def.ID, envNames, b.SealedEnv)
 	if err != nil {
 		return nil, err
 	}
-	secretHeaders, err := d.grant(ctx, def.ID, def.SecretHeaders, b.SealedHeaders)
+	secretHeaders, err := d.grant(ctx, def.ID, secretNames(def.SecretHeaders, headerRefs), b.SealedHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +220,7 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 		client, list, err = initialize(ctx, mcpclient.NewStdio(conn))
 	}
 	if err != nil {
-		return nil, err
+		return nil, discoveryFault(ctx, err, redact)
 	}
 	tools, err := catalog(def.ID, list, redact)
 	if err != nil {
@@ -227,13 +233,16 @@ func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBric
 }
 
 func initialize(ctx context.Context, client *mcpclient.Client) (sourceClient, []mcpclient.Tool, error) {
-	if _, err := client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err == nil {
-		if tools, err := client.ListTools(ctx); err == nil {
+	_, err := client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"})
+	if err == nil {
+		var tools []mcpclient.Tool
+		tools, err = client.ListTools(ctx)
+		if err == nil {
 			return client, tools, nil
 		}
 	}
 	_ = client.Close()
-	return nil, nil, i18n.Err("assistant-mcp_sources.handshake")
+	return nil, nil, err
 }
 
 type source struct {

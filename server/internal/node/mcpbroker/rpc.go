@@ -62,7 +62,7 @@ func (d *Domain) Handle(ctx context.Context, method string, raw json.RawMessage)
 		}
 		tools, err := s.client.ListTools(ctx)
 		if err != nil {
-			return nil, brokerError("mcp_source_catalog_failed")
+			return nil, discoveryError("mcp_source_catalog_failed", err)
 		}
 		return tools, nil
 	case nodeproto.MCPSourceCall:

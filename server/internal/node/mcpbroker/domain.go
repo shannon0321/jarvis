@@ -4,6 +4,7 @@ package mcpbroker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -122,7 +123,7 @@ func (d *Domain) own(in proto.MCPSourceDiscoverRequest, s *source) {
 	if s.err == nil {
 		defer s.client.Close()
 		if _, err := s.client.Initialize(ctx, mcpclient.Implementation{Name: "persona", Version: "1"}); err != nil {
-			s.err = brokerError("mcp_source_handshake_failed")
+			s.err = discoveryError("mcp_source_handshake_failed", err)
 		}
 	}
 	close(s.ready)
@@ -239,3 +240,8 @@ func (d *Domain) reap(closeBroker bool) {
 func closed() error { return brokerError(nodeproto.CodeMCPSourceClosed) }
 
 func brokerError(code string) error { return &rpc.Error{Code: code, Message: code} }
+
+func discoveryError(code string, err error) error {
+	kind, _ := json.Marshal(mcpclient.DiscoveryFailure(err))
+	return &rpc.Error{Code: code, Message: code, Data: kind}
+}

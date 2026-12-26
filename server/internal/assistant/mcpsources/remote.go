@@ -64,12 +64,10 @@ func (d *Domain) connectNode(ctx context.Context, def definition, launch Launch)
 	}, &tools)
 	if err != nil {
 		_ = c.Close()
-		switch nodeCode(err) {
-		case nodeproto.CodeMCPSourceModified:
+		if nodeCode(err) == nodeproto.CodeMCPSourceModified {
 			return nil, nil, i18n.Err("assistant-mcp_sources.script_modified")
-		default:
-			return nil, nil, i18n.Err("assistant-mcp_sources.handshake")
 		}
+		return nil, nil, err
 	}
 	return c, tools, nil
 }

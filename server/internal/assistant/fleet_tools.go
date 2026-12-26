@@ -74,6 +74,11 @@ func (s *Service) newMCPSources() *mcpsources.Domain {
 			return ok && nodes.NodeAnnounced(id, capability)
 		},
 		Main: s.fromMainConversation, Prepare: s.waitPreparedCard, Approve: s.confirmMCPSource,
+		OwnerTurn: s.mcpOnboardingOwner, Onboard: s.mcpOnboardingPolicy, MachineName: s.machineName,
+		Planning: func(ctx context.Context) bool {
+			sink, _ := bricks.SourceSinkFrom(ctx)
+			return sink.Planning
+		},
 		Seal: s.sealKey, Open: s.openKey, Resolve: s.resolveMCPSourceSecret,
 		Connector: func(id string) bool {
 			ids, ok := s.ext.(interface{ ConnectorID(string) bool })
@@ -83,6 +88,40 @@ func (s *Service) newMCPSources() *mcpsources.Domain {
 		Changed: s.mcpChanges.notify, Language: s.lang, Home: identity.HomeDir(), Now: time.Now,
 		Random: func() string { return randomHex(12) },
 	}))
+}
+
+func (s *Service) mcpOnboardingOwner(ctx context.Context, call ToolCall) bool {
+	latest, err := s.causal.ForToolCall(ctx, s.canonical(call.MachineID), call.SessionID)
+	cause := causality.Join(causality.FromContext(ctx), latest)
+	return err == nil && cause.Trust == hookwire.TrustOwner && cause.DispatchGen == 0 &&
+		s.ownerTurn(withToolCaller(ctx, call.MachineID, call.SessionID), call.SessionID)
+}
+
+func (s *Service) mcpOnboardingPolicy(ctx context.Context, ids []string) (bool, error) {
+	live, _, err := s.ownerPolicy(ctx)
+	if err != nil {
+		return false, err
+	}
+	policy := live
+	if proposed, ok := proposedPolicy(ctx); ok {
+		policy = proposed
+	}
+	if policy != nil {
+		for kind, role := range policy.Roles {
+			if kind == sessioncap.KindMain || role.Extends != "" && live.For(kind) == nil {
+				continue
+			}
+			if slices.ContainsFunc(role.Allow, func(selector string) bool {
+				return slices.ContainsFunc(ids, func(id string) bool {
+					return selector == "source:"+id || strings.HasPrefix(selector, id+"_")
+				})
+			}) {
+				return false, nil
+			}
+		}
+	}
+	sink, bundled := bricks.SourceSinkFrom(ctx)
+	return !bundled || sink.Onboard != nil && sink.Onboard(ids), nil
 }
 
 // bundleSinks lets a lego_bundle take the MCP sources' writes and card under its context's sink (bundleSourcePort).
@@ -582,6 +621,13 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 	}
 	cause := causality.Join(causality.FromContext(ctx), latest)
 	ctx = causality.WithContext(ctx, cause)
+	if fence.class == "persona_settings" {
+		var a struct{ Key, Action string }
+		if json.Unmarshal(call.Arguments, &a) == nil && a.Key == mcpsources.Key && a.Action == "probe" &&
+			(!s.fromMainConversation(ctx, call) || !s.mcpOnboardingOwner(ctx, call) || approvalops.OwnerRequired(ctx)) {
+			return ctx, errors.New("owner_turn_required")
+		}
+	}
 	if cause.Trust == hookwire.TrustExternalUntrusted && fence.unavailable != nil {
 		return ctx, fence.unavailable
 	}

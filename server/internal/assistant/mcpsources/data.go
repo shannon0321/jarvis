@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,6 +17,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func secretNames(names []string, refs map[string]string) []string {
+	return slices.Concat(names, slices.Sorted(maps.Keys(refs)))
+}
 
 func validate(schema, args json.RawMessage) error {
 	compiled, err := mcpclient.CompileSchema(schema)
@@ -170,15 +175,18 @@ func (d *Domain) open(sealed string) (map[string]string, error) {
 	return values, nil
 }
 
-func (d *Domain) seal(names []string, id, field, old string, answers map[string]string) (string, error) {
-	if len(names) == 0 {
+func (d *Domain) seal(names []string, refs map[string]string, id, field, old string, answers map[string]string) (string, error) {
+	if len(names)+len(refs) == 0 {
 		return "", nil
 	}
 	stored, err := d.open(old)
 	if err != nil {
 		return "", err
 	}
-	values := make(map[string]string, len(names))
+	values := make(map[string]string, len(names)+len(refs))
+	for name, ref := range refs {
+		values[name] = extension.SealedReference(ref)
+	}
 	for _, name := range names {
 		v := answers[fieldKey(id, field, name)]
 		if strings.ContainsRune(v, 0) {

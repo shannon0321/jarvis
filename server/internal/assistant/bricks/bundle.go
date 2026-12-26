@@ -20,6 +20,7 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -49,6 +50,9 @@ type SourceBundlePort interface {
 type SourceSink struct {
 	// Policy is the tool policy the bundle would make, "" for none: the source card names the roles it reaches.
 	Policy string
+	// Onboard approves a set of source IDs against the proposed policy and hooks.
+	Onboard  func([]string) bool
+	Planning bool
 	// Stage takes the proposed definitions instead of keeping them beside the ones in force.
 	Stage func(context.Context, []db.SourceChange) error
 	// Commit writes the definitions the change makes active, with the rest of the bundle. card is "" when the change
@@ -263,6 +267,7 @@ func revertedBundle(value json.RawMessage) (bundleParts, error) {
 type sourcePlan struct {
 	written, removed []string
 	approval         bool
+	onboarding       bool
 	report           json.RawMessage // a dry run's: mcp_sources' preview
 	changes          []db.SourceChange
 	card             *proto.Interaction
@@ -282,7 +287,7 @@ func (p sourcePlan) bundled(changes []db.SourceChange) []db.BundleChange {
 	out := make([]db.BundleChange, len(changes))
 	for i, c := range changes {
 		out[i] = db.BundleChange{Kind: db.BrickSource, ID: c.ID, Body: c.Body, Revision: c.Revision, Staged: p.card != nil,
-			Catalog: c.Catalog, SealedEnv: c.SealedEnv, SealedHeaders: c.SealedHeaders}
+			Catalog: c.Catalog, SealedEnv: c.SealedEnv, SealedHeaders: c.SealedHeaders, OwnerOnboarding: c.OwnerOnboarding}
 	}
 	return out
 }
@@ -290,11 +295,15 @@ func (p sourcePlan) bundled(changes []db.SourceChange) []db.BundleChange {
 var errSourceCaptured = errors.New("captured")
 
 // planSources asks mcp_sources what value would change, writing nothing.
-func (b *Bundle) planSources(ctx context.Context, call assistantwire.ToolCall, parts bundleParts, policy string,
+func (b *Bundle) planSources(ctx context.Context, call assistantwire.ToolCall, parts bundleParts, plan bundlePlan,
 	dryRun bool) (sourcePlan, error) {
 	var p sourcePlan
+	sink := SourceSink{Policy: policyBody(plan), Planning: true, Onboard: func(ids []string) bool {
+		p.onboarding = plan.allowsOnboarding(ids)
+		return p.onboarding
+	}}
 	if dryRun {
-		report, err := b.deps.Sources.DryRun(WithSourceSink(ctx, SourceSink{Policy: policy}), call, parts.sourcesAction, parts.sources)
+		report, err := b.deps.Sources.DryRun(WithSourceSink(ctx, sink), call, parts.sourcesAction, parts.sources)
 		if err != nil {
 			return p, err
 		}
@@ -315,18 +324,16 @@ func (b *Bundle) planSources(ctx context.Context, call assistantwire.ToolCall, p
 		return p, nil
 	}
 	// Stopping the change at its write keeps it from retiring a connection or waking a conversation.
-	sink := SourceSink{Policy: policy,
-		Stage: func(_ context.Context, changes []db.SourceChange) error { p.changes = changes; return nil },
-		Card: func(_ context.Context, ix proto.Interaction, op approvalops.Operation) error {
-			p.card, p.op = &ix, op
-			return nil
-		},
-		Commit: func(_ context.Context, changes []db.SourceChange, _ string) error {
-			p.changes = changes
-			return errSourceCaptured
-		},
+	sink.Stage = func(_ context.Context, changes []db.SourceChange) error { p.changes = changes; return nil }
+	sink.Card = func(_ context.Context, ix proto.Interaction, op approvalops.Operation) error {
+		p.card, p.op = &ix, op
+		return nil
 	}
-	if _, err := b.deps.Sources.Run(WithSourceSink(ctx, sink), call, parts.sourcesAction, parts.sources); err != nil && p.changes == nil {
+	sink.Commit = func(_ context.Context, changes []db.SourceChange, _ string) error {
+		p.changes = changes
+		return errSourceCaptured
+	}
+	if _, err := b.deps.Sources.Run(WithSourceSink(ctx, sink), call, parts.sourcesAction, parts.sources); err != nil && !errors.Is(err, errSourceCaptured) {
 		return p, err
 	}
 	p.approval = p.card != nil
@@ -353,7 +360,41 @@ func (p bundlePlan) hookRules() []pendingRule {
 }
 
 func (p bundlePlan) approval() bool {
-	return p.sources.approval || p.policyChanges() && len(p.policy.effects.Reasons) > 0 || p.hooks != nil && len(p.hooks.expanding) > 0
+	return p.sources.approval || !p.sources.onboarding &&
+		(p.policyChanges() && len(p.policy.effects.Reasons) > 0 || p.hooks != nil && len(p.hooks.expanding) > 0)
+}
+
+func (p bundlePlan) allowsOnboarding(ids []string) bool {
+	if p.hooks != nil && len(p.hooks.expanding) > 0 {
+		return false
+	}
+	for _, rule := range p.hookRules() {
+		if rule.rule != nil {
+			h := rule.rule.Handler
+			if h.Type != hookwire.Declarative || !slices.Contains([]hookwire.Action{hookwire.Pass, hookwire.Deny, hookwire.AskOwner}, h.Action) {
+				return false
+			}
+		}
+	}
+	if !p.policyChanges() {
+		return true
+	}
+	var before struct{ Roles map[string]json.RawMessage }
+	if json.Unmarshal([]byte(p.policy.before), &before) != nil {
+		return false
+	}
+	for _, reason := range p.policy.effects.Reasons {
+		if reason.Role != "main" && (p.policy.effects.derived[reason.Role].Base == "" || before.Roles[reason.Role] != nil) {
+			return false
+		}
+		match := func(id string) bool {
+			return reason.Why == whyReachesLater && reason.Selector == "allow source:"+id
+		}
+		if !slices.ContainsFunc(ids, match) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p bundlePlan) empty() bool {
@@ -396,12 +437,11 @@ func (b *Bundle) plan(ctx context.Context, call assistantwire.ToolCall, parts bu
 		}
 		found.add(path, err)
 	}
-	policy := ""
 	if parts.policy != nil {
 		if _, pp, err := b.deps.Policy.plan(ctx, parts.policy); err != nil {
 			part("$.tool_policy", err)
 		} else {
-			p.policy, policy = &pp, pp.body
+			p.policy = &pp
 		}
 	}
 	if parts.hooks != nil {
@@ -412,7 +452,7 @@ func (b *Bundle) plan(ctx context.Context, call assistantwire.ToolCall, parts bu
 		}
 	}
 	if parts.sources != nil {
-		sources, err := b.planSources(ctx, call, parts, policy, dryRun)
+		sources, err := b.planSources(ctx, call, parts, p, dryRun)
 		if err != nil {
 			part("$.mcp_sources", err)
 		} else {
@@ -546,6 +586,7 @@ type bundleReport struct {
 	Unchanged        bool                            `json:"unchanged,omitempty"`
 	RequiresApproval *bool                           `json:"requires_approval,omitempty"`
 	Sources          json.RawMessage                 `json:"mcp_sources,omitempty"`
+	Discovered       json.RawMessage                 `json:"discovered_tools,omitempty"`
 	Policy           *bundlePolicy                   `json:"tool_policy,omitempty"`
 	Hooks            *hookReport                     `json:"hooks,omitempty"`
 	Warnings         []assistantwire.ValidationIssue `json:"warnings,omitempty"`
@@ -599,14 +640,14 @@ func (b *Bundle) change(ctx context.Context, call assistantwire.ToolCall, parts 
 	if p.approval() || approvalops.OwnerRequired(ctx) {
 		return b.ask(ctx, call, parts, p)
 	}
-	token, err := b.make(ctx, call, parts, p, proto.Resolution{}, "", "")
+	made, err := b.make(ctx, call, parts, p, proto.Resolution{}, "", "")
 	if errors.Is(err, db.ErrBrickChanged) {
 		return "", errors.New("the settings changed meanwhile: get them and set the bundle again")
 	}
 	if err != nil {
 		return "", err
 	}
-	return bundleReceipt(p.made(token)), nil
+	return bundleReceipt(made), nil
 }
 
 // preview is a dry run's answer: what each part would do, whether the owner must allow it, and what a bundle's size costs.
@@ -637,29 +678,39 @@ func (b *Bundle) preview(parts bundleParts, p bundlePlan) (string, error) {
 // change, which seals, discovers and retires as ever. card is the one the changes waited on, with its digest; r answers
 // it. It answers with the revert_token of what it made.
 func (b *Bundle) make(ctx context.Context, call assistantwire.ToolCall, parts bundleParts, p bundlePlan, r proto.Resolution,
-	card, digest string) (string, error) {
+	card, digest string) (bundleReport, error) {
 	st := b.deps.Store()
 	if st == nil {
-		return "", errors.New("no database on this manager")
+		return bundleReport{}, errors.New("no database on this manager")
 	}
 	rest := p.changes(card != "")
 	undo := p.undo()
 	if len(p.sources.written)+len(p.sources.removed) == 0 {
 		if err := st.PromoteExtensionBundle(ctx, rest, card, digest); err != nil {
-			return "", err
+			return bundleReport{}, err
 		}
 		b.changed(p)
-		return undo.token(), nil
+		return p.made(undo.token()), nil
 	}
 	var committed bool
 	var failed error
 	changed := func(context.Context, []db.SourceChange) error { return errors.New("the MCP sources changed meanwhile") }
-	sink := SourceSink{Policy: policyBody(p), Stage: changed,
+	sink := SourceSink{Policy: policyBody(p), Stage: changed, Onboard: func(ids []string) bool {
+		return p.sources.onboarding && slices.Equal(ids, p.sources.written)
+	},
 		Card: func(context.Context, proto.Interaction, approvalops.Operation) error {
 			return errors.New("the MCP sources changed meanwhile")
 		},
 		Commit: func(ctx context.Context, changes []db.SourceChange, _ string) error {
-			failed = st.PromoteExtensionBundle(ctx, slices.Concat(rest, p.sources.bundled(changes)), card, digest)
+			all := slices.Concat(rest, p.sources.bundled(changes))
+			// A plan is pinned even when it applies immediately. Replanning may observe a newer source revision.
+			if !slices.EqualFunc(changes, p.sources.changes, func(a, b db.SourceChange) bool {
+				return a.ID == b.ID && a.Body == b.Body && a.Revision == b.Revision
+			}) {
+				failed = db.ErrBrickChanged
+			} else {
+				failed = st.PromoteExtensionBundle(ctx, all, card, digest)
+			}
 			committed = failed == nil
 			return failed
 		},
@@ -675,20 +726,23 @@ func (b *Bundle) make(ctx context.Context, call assistantwire.ToolCall, parts bu
 	}
 	switch {
 	case errors.Is(failed, db.ErrBrickChanged):
-		return "", db.ErrBrickChanged
+		return bundleReport{}, db.ErrBrickChanged
 	case err != nil:
-		return "", err
+		return bundleReport{}, err
 	case !committed:
-		return "", db.ErrBrickChanged // the sources no longer differ: what the bundle was made against is gone
+		return bundleReport{}, db.ErrBrickChanged // the sources no longer differ: what the bundle was made against is gone
 	}
 	var made struct {
-		Revert json.RawMessage `json:"revert_token"`
+		Revert     json.RawMessage `json:"revert_token"`
+		Discovered json.RawMessage `json:"discovered_tools"`
 	}
 	if json.Unmarshal([]byte(report), &made) == nil {
 		undo.Sources = made.Revert
 	}
 	b.changed(p)
-	return undo.token(), nil
+	out := p.made(undo.token())
+	out.Discovered = made.Discovered
+	return out, nil
 }
 
 func policyBody(p bundlePlan) string {
@@ -748,7 +802,7 @@ func (b *Bundle) ask(ctx context.Context, call assistantwire.ToolCall, parts bun
 			if !r.UserAllowed() {
 				return "", approvalops.ErrStale
 			}
-			token, err := b.make(ctx, call, parts, p, r, card, digest)
+			made, err := b.make(ctx, call, parts, p, r, card, digest)
 			if errors.Is(err, db.ErrBrickChanged) {
 				return "", fmt.Errorf("%w: the settings changed after this card was made", approvalops.ErrStale)
 			}
@@ -756,7 +810,7 @@ func (b *Bundle) ask(ctx context.Context, call assistantwire.ToolCall, parts bun
 				return "", err
 			}
 			release()
-			return "The owner allowed it.\n" + bundleReceipt(p.made(token)), nil
+			return "The owner allowed it.\n" + bundleReceipt(made), nil
 		},
 		Discard: func(ctx context.Context, _ string) { discard(ctx) },
 	}

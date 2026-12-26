@@ -31,7 +31,7 @@ const (
 	// Main's eager tools (its floor and table, sessioncap) and their wire bytes ({name, description, input_schema} as
 	// JSON) with persona_call's deferred names and Main's larger persona_settings schema included.
 	mainEagerToolsBudget     = 13
-	mainEagerWireBytesBudget = 18_036
+	mainEagerWireBytesBudget = 17_898
 	// A scheduled task's run: the patrol's tools and persona_call.
 	scheduledEagerToolsBudget     = 9
 	scheduledEagerWireBytesBudget = 11_165
@@ -48,7 +48,7 @@ const (
 	workerToolBytesBudget  = 3_846
 	// mainSettingsToolBytesBudget: Main's persona_settings declaration in wire bytes; its launcher and connection
 	// details and every key's schema are behind describe (progressive disclosure), so it must not grow back.
-	mainSettingsToolBytesBudget = 3_645
+	mainSettingsToolBytesBudget = 1_730
 	// mainBoardBytesBudget: Main's whole board of open work, the most a message to the main conversation carries of it
 	// (on its first turn, after a compaction and every turnctx.BoardEvery turns; otherwise its changes or nothing),
 	// with 40 open to-dos. It replaces the [Tasks Watch] line.

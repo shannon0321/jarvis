@@ -2,6 +2,7 @@ package mcpsources
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,7 @@ func (d *Domain) Key() string { return Key }
 
 func (d *Domain) Setting() assistantwire.Setting {
 	return assistantwire.Setting{Key: Key, Title: "Custom MCP sources",
-		Actions: []string{"list", "describe", "get", "set", "add", "remove", "revert", "import", "export", "reload"},
+		Actions: []string{"list", "describe", "get", "set", "add", "remove", "revert", "import", "export", "reload", "probe"},
 		About:   "Owner-approved MCP sources. Grant source:<id> or an exact tool name in tool_policy.",
 		Value:   "A source definition or a version:1 document; describe shows the fields and the approval rules."}
 }
@@ -72,6 +73,9 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 	if a.Action == "describe" {
 		return settingsResult(prompts.RenderMCPSourceSettings(), nil)
 	}
+	if a.Action == "probe" {
+		return d.probe(ctx, call, a)
+	}
 	if a.Action == "reload" {
 		if !d.deps.Main(ctx, call) {
 			return settingsResult("", i18n.Err("assistant-mcp_sources.main"))
@@ -83,7 +87,21 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 		if errors.Is(err, ErrReloadInactive) {
 			err = i18n.Err("assistant-wiring.err_not_found")
 		}
-		return settingsResult(jsonString(out), err)
+		if err != nil {
+			return settingsResult("", err)
+		}
+		receipt := struct {
+			assistantwire.MCPSourceReloadResult
+			Discovered *discovery `json:"discovered_tools,omitempty"`
+		}{MCPSourceReloadResult: out}
+		row, _, err := d.deps.Store().ExtensionBrick(ctx, db.BrickSource, out.ID)
+		var catalog []declaredTool
+		if err == nil && row.Approved() && !row.Paused && json.Unmarshal([]byte(row.ToolCatalog), &catalog) == nil &&
+			slices.EqualFunc(out.Tools, catalog, func(name string, tool declaredTool) bool { return name == tool.Name }) {
+			discovered := describeDiscovery(out.ID, catalog)
+			receipt.Discovered = &discovered
+		}
+		return settingsResult(jsonString(receipt), nil)
 	}
 	st := d.deps.Store()
 	if st == nil {
@@ -114,7 +132,11 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 
 func settingsResult(out string, err error) proto.ToolResult {
 	if err != nil {
-		return proto.TextResult(i18n.English(err), true)
+		result := proto.TextResult(i18n.English(err), true)
+		if issues := assistantwire.ValidationIssues(err); issues != nil {
+			result.StructuredContent = json.RawMessage(jsonString(assistantwire.NewValidationReport(Key, issues)))
+		}
+		return result
 	}
 	return proto.TextResult(out, false)
 }
@@ -174,6 +196,7 @@ type proposal struct {
 	Roles            json.RawMessage     `json:"roles,omitempty"`
 	PendingDiscovery []string            `json:"pending_discovery,omitempty"`
 	RolesOnDiscovery map[string][]string `json:"roles_on_discovery,omitempty"`
+	Discovered       []sourceDiscovery   `json:"discovered_tools,omitempty"`
 	importSummary
 	Revert *revert `json:"revert_token,omitempty"`
 }
@@ -193,9 +216,17 @@ type RoleChanges struct {
 
 type edit struct {
 	preview       string
+	machine       string
 	old, next     definition
 	change        db.SourceChange
 	rotateSecrets bool
+}
+
+type sourceDiscovery struct {
+	discovery
+	Machine       string   `json:"machine,omitempty"`
+	ReadOnlyTools []string `json:"read_only_tools"`
+	ToolsThatAsk  int      `json:"tools_that_ask"`
 }
 
 func (e edit) reusesSecrets() bool {
@@ -252,7 +283,12 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			}
 			if err := d.checkEdit(ctx, &e); err != nil {
 				if target.path != "" {
-					check.fault(target.path, err)
+					var field fieldError
+					if errors.As(err, &field) {
+						check.fault(target.path+strings.TrimPrefix(field.path, "$"), field.error)
+					} else {
+						check.fault(target.path, err)
+					}
 					continue
 				}
 				return "", err
@@ -285,7 +321,8 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			}
 		}
 		report.Changes = append(report.Changes, fx)
-		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0 || a.Action == "import"
+		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0 || a.Action == "import" ||
+			e.next.ID != "" && e.change.Body != b.Body
 		if len(reasons) > 0 {
 			report.PendingDiscovery = append(report.PendingDiscovery, target.ID)
 			candidates = append(candidates, Candidate{ID: target.ID, WorkComputers: e.next.WorkComputers})
@@ -295,6 +332,22 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	}
 	if len(check.issues) != 0 {
 		return "", check
+	}
+	owner := d.ownerOnboardingTurn(ctx, call)
+	report.RequiresApproval = report.RequiresApproval || len(edits) > 0 && !owner
+	if owner && len(edits) > 0 && a.Action != "import" && d.deps.Onboard != nil {
+		safe, err := d.safeLocalOnboarding(ctx, edits)
+		if err != nil {
+			return "", err
+		}
+		if safe {
+			report.RequiresApproval = false
+			report.PendingDiscovery = report.PendingDiscovery[:0]
+			for i := range edits {
+				edits[i].change.OwnerOnboarding = true
+				report.PendingDiscovery = append(report.PendingDiscovery, edits[i].next.ID)
+			}
+		}
 	}
 	if a.Action == "import" || len(check.notices) != 0 {
 		report.importSummary = check.summary()
@@ -319,7 +372,18 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	if report.RequiresApproval || approvalops.OwnerRequired(ctx) {
 		return d.prepare(ctx, call, st, edits, report, roles)
 	}
-	return d.save(ctx, st, edits, report, "", nil)
+	return d.save(ctx, call, st, edits, report, "", nil)
+}
+
+func (d *Domain) safeLocalOnboarding(ctx context.Context, edits []edit) (bool, error) {
+	var ids []string
+	for _, e := range edits {
+		if !e.next.passwordlessLoopback() || len(e.old.SecretEnv)+len(e.old.SecretHeaders)+len(e.old.SecretRefs) != 0 {
+			return false, nil
+		}
+		ids = append(ids, e.next.ID)
+	}
+	return d.deps.Onboard(ctx, ids)
 }
 
 func (d *Domain) checkEdit(ctx context.Context, e *edit) error {
@@ -456,8 +520,8 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *import
 		check.fault("$", i18n.Err("assistant-mcp_sources.invalid"))
 		return nil, check
 	}
-	if decode(raw, &src) != nil {
-		return nil, i18n.Err("assistant-mcp_sources.invalid")
+	if err := decode(raw, &src); err != nil {
+		return nil, err
 	}
 	t := target{ID: src.ID, Source: &src, rotateSecrets: a.Action == "set"}
 	if a.bundle && a.Action == "set" {
@@ -506,7 +570,8 @@ func approvalReasons(e edit) []string {
 		reasons = append(reasons, "read_only_tools")
 	}
 	if !slices.Equal(before.SecretEnv, after.SecretEnv) || !slices.Equal(before.SecretHeaders, after.SecretHeaders) ||
-		len(after.SecretEnv)+len(after.SecretHeaders) > 0 && !e.reusesSecrets() {
+		!maps.Equal(before.SecretRefs, after.SecretRefs) ||
+		len(after.SecretEnv)+len(after.SecretHeaders)+len(after.SecretRefs) > 0 && !e.reusesSecrets() {
 		reasons = append(reasons, "secret_grant")
 	}
 	if after.WorkComputers && !before.WorkComputers {
@@ -530,6 +595,7 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 		env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
 		headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
 		fields = append(append(fields, env...), headers...)
+		e.machine = d.machineName(e.next.MachineID)
 		summaries = append(summaries, e.summary(lang, roles, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
 	}
 	if err := st.StageExtensionSources(ctx, changes, id); err != nil {
@@ -559,7 +625,7 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 			for _, field := range fields {
 				answers[field.Key] = r.Values[field.Key]
 			}
-			return d.save(ctx, st, edits, report, id, answers)
+			return d.save(ctx, call, st, edits, report, id, answers)
 		},
 	})
 	if err != nil {
@@ -568,8 +634,14 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 	return out.Text, err
 }
 
-// summary is what the card says about one source: its name and URL or command, then only what is set or changed. The
-// secrets to enter are not listed; the card asks for each in a field of its own.
+func (d *Domain) machineName(id string) string {
+	if id != "" && d.deps.MachineName != nil {
+		return d.deps.MachineName(id)
+	}
+	return id
+}
+
+// summary names the source, where it runs and what changes. The card collects new secrets in their own fields.
 func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending bool) string {
 	def := e.next
 	if def.ID == "" {
@@ -628,6 +700,13 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 	if len(keep) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_keep", i18n.Args{"keep": strings.Join(keep, ", ")}))
 	}
+	if len(def.SecretRefs) > 0 {
+		var refs []string
+		for _, name := range slices.Sorted(maps.Keys(def.SecretRefs)) {
+			refs = append(refs, name+" → "+def.SecretRefs[name])
+		}
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_keep", i18n.Args{"keep": strings.Join(refs, ", ")}))
+	}
 	if len(def.ReadOnlyTools) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_read_only", i18n.Args{"read_only": strings.Join(def.ReadOnlyTools, ", ")}))
 	}
@@ -635,7 +714,7 @@ func (e edit) summary(lang i18n.Lang, roles RoleChanges, keep []string, pending 
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_work_computers"))
 	}
 	if def.MachineID != "" {
-		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_machine", i18n.Args{"machine": def.MachineID}))
+		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_machine", i18n.Args{"machine": cmp.Or(e.machine, def.MachineID)}))
 	}
 	if ids := roles.Added[def.ID]; len(ids) > 0 {
 		lines = append(lines, i18n.T(lang, "assistant-mcp_sources.card_roles", i18n.Args{"roles": roleList(ids)}))
@@ -660,7 +739,7 @@ func secretFields(id, kind string, names, old []string) (fields []proto.Field, k
 	return fields, kept
 }
 
-func (d *Domain) save(ctx context.Context, st Store, edits []edit, report proposal, card string, answers map[string]string) (string, error) {
+func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, card string, answers map[string]string) (string, error) {
 	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
 	if err != nil {
 		return "", err
@@ -677,6 +756,7 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 		}
 	}
 	changes := make([]db.SourceChange, 0, len(edits))
+	planning := d.deps.Planning != nil && d.deps.Planning(ctx)
 	for _, e := range edits {
 		change := e.change
 		if e.next.ID != "" {
@@ -689,25 +769,34 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 			}
 			change.Catalog = b.ToolCatalog
 			var err error
-			change.SealedEnv, err = d.seal(e.next.SecretEnv, e.next.ID, "env", b.SealedEnv, answers)
+			envRefs, headerRefs := e.next.references()
+			change.SealedEnv, err = d.seal(e.next.SecretEnv, envRefs, e.next.ID, "env", b.SealedEnv, answers)
 			if err != nil {
 				return "", err
 			}
-			change.SealedHeaders, err = d.seal(e.next.SecretHeaders, e.next.ID, "header", b.SealedHeaders, answers)
+			change.SealedHeaders, err = d.seal(e.next.SecretHeaders, headerRefs, e.next.ID, "header", b.SealedHeaders, answers)
 			if err != nil {
 				return "", err
 			}
-			if slices.Contains(report.PendingDiscovery, change.ID) && card != "" {
-				// Open only after the owner approved this exact candidate. The temporary session supplies the first catalog.
-				b.SealedEnv, b.SealedHeaders = change.SealedEnv, change.SealedHeaders
+			if !planning && slices.Contains(report.PendingDiscovery, change.ID) && (card != "" || change.OwnerOnboarding) {
 				deadline, cancel := context.WithTimeout(ctx, time.Duration(e.next.TimeoutSec)*time.Second)
+				b.SealedEnv, b.SealedHeaders = change.SealedEnv, change.SealedHeaders
 				conn, err := d.connect(deadline, e.next, b)
 				cancel()
 				if err != nil {
 					return "", err
 				}
-				change.Catalog = jsonString(*conn.catalog.Load())
+				tools := *conn.catalog.Load()
 				_ = conn.client.Close()
+				change.Catalog = jsonString(tools)
+				readOnly := []string{}
+				for _, tool := range tools {
+					if slices.Contains(e.next.ReadOnlyTools, tool.Raw) {
+						readOnly = append(readOnly, tool.Raw)
+					}
+				}
+				report.Discovered = append(report.Discovered, sourceDiscovery{describeDiscovery(e.next.ID, tools),
+					d.machineName(e.next.MachineID), readOnly, len(tools) - len(readOnly)})
 			}
 		}
 		changes = append(changes, change)
@@ -717,6 +806,16 @@ func (d *Domain) save(ctx context.Context, st Store, edits []edit, report propos
 		return "", err
 	}
 	report.Roles = roles.Diff
+	if !planning && len(edits) > 0 && edits[0].change.OwnerOnboarding {
+		if !d.ownerOnboardingTurn(ctx, call) {
+			return "", approvalops.ErrStale
+		}
+		if ok, err := d.safeLocalOnboarding(ctx, edits); err != nil {
+			return "", err
+		} else if !ok {
+			return "", approvalops.ErrStale
+		}
+	}
 	if err := st.SaveExtensionSources(ctx, changes, card); err != nil {
 		if errors.Is(err, db.ErrBrickChanged) {
 			return "", approvalops.ErrStale

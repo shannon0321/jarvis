@@ -63,8 +63,9 @@ func newBroker(t *testing.T) *brokerRig {
 	r := &brokerRig{t: t, db: st}
 	r.stamp.Store(time.Now().UnixNano())
 	r.broker = New(Dependencies{
-		Store: func() Store { return st },
-		Main:  func(context.Context, assistantwire.ToolCall) bool { return true },
+		Store:     func() Store { return st },
+		Main:      func(context.Context, assistantwire.ToolCall) bool { return true },
+		OwnerTurn: func(context.Context, assistantwire.ToolCall) bool { return true },
 		Prepare: func(_ context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 			r.cards = append(r.cards, approval{ix, op})
 			return approvalops.Outcome{Text: "pending"}, nil
