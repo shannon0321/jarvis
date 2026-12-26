@@ -14,7 +14,7 @@ import { column } from "../../lib/entry";
 import { resetPathPresence } from "../../lib/path-presence";
 import { getState, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
-import { ProofStrip } from "./ProofStrip";
+import { ProofStrip, readProof } from "./ProofStrip";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,7 +77,8 @@ describe("on the card that asks", () => {
     expect(facts()!.textContent).toBe([checked, "PR #7" + t("todos.delivery_pr"), t("cockpit.view_changes")].join("·"));
     // the link stands in the line itself: a box around it could shrink under it on a narrow card (measured in a browser)
     expect(facts()!.querySelector("a")!.parentElement).toBe(facts());
-    expect([waits()?.style.height, tiles()]).toEqual(["48px", []]);
+    // as high as the tiles to come, whose focus rings have their room in their own row
+    expect([waits()?.style.height, tiles()]).toEqual(["44px", []]);
     await answered();
     expect([waits(), names()]).toEqual([null, ["home.png", "dark.png"]]);
     expect(tiles().map((tile) => tile.style.height)).toEqual(["44px", "44px"]);
@@ -185,5 +186,28 @@ describe("on the task's page", () => {
     await draw(<ProofStrip todo={task("t9")} />);
     await answered();
     expect(host.innerHTML).toBe("");
+  });
+});
+
+describe("what is kept of the tasks read", () => {
+  it("keeps the 64 asked after latest, and reads any other again", async () => {
+    const reads: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const id = /\/todos\/([^/]+)$/.exec(new URL(url, location.href).pathname)?.[1];
+      if (id) reads.push(id);
+      return Response.json(id ? { todo: task(id) } : { stats: [] });
+    });
+    const row = (i: number): Todo => ({ ...task(`kept${i}`), light: true });
+    for (let i = 0; i < 64; i++) readProof(row(i));
+    await answered();
+    expect(reads).toHaveLength(64);
+    // asked after again, the first is the latest of them: the next new one takes the second's place
+    readProof(row(0));
+    readProof(row(64));
+    await answered();
+    reads.length = 0;
+    for (const i of [0, 2, 64, 1]) readProof(row(i));
+    await answered();
+    expect(reads).toEqual(["kept1"]);
   });
 });

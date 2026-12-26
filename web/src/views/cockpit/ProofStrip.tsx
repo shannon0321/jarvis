@@ -19,7 +19,6 @@ import { todoDetail } from "../../lib/todo-rows";
 import { heldDelivery, type Todo } from "../../lib/todos";
 import { mediaKindOf } from "../../lib/turn-labels";
 import { REVIEW_FEATURE } from "../../lib/types";
-import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StateGlyph } from "../../ui/icons/StateGlyph";
 import { YIELDS } from "../chat/ComposerBar";
@@ -29,13 +28,11 @@ import { DeliveryFact } from "../todos/DeliveryFact";
 
 /** How high a picture's tile is, on the card and on the page. */
 const TILE = 44, PAGE_TILE = 60;
-/** The strip of tiles (TurnImages) cuts at its edges: it is given the room of its tiles' hairlines and focus rings, at
- *  the top and sides without moving anything, and below them as room of its own, since a card's title stands on what is
- *  over it. `RING`: that room, in pixels. */
-const RING_ROOM = "[&_[data-turn-images]>div]:-mx-ring [&_[data-turn-images]>div]:-mt-ring [&_[data-turn-images]>div]:h-auto! [&_[data-turn-images]>div]:p-ring", RING = 4;
 
 /** The whole of each task read here, and the revision of the row it was read for. */
 interface Read { rev?: string; todo?: Todo }
+/** How many of them are kept, those read or asked after latest: a tab left open for days does not keep every one. */
+const KEPT = 64;
 const read = new Map<string, Read>();
 const drawn = new Set<() => void>();
 const subscribe = (draw: () => void) => {
@@ -49,9 +46,12 @@ const keyOf = (row: Todo) => JSON.stringify([credentialOwner(), row.manager, row
 export function readProof(row: Todo): void {
   if (!row.light || !row.supervision?.done_when?.length) return;
   const key = keyOf(row), last = read.get(key);
-  if (last && last.rev === row.updated_at) return;
-  const entry: Read = { rev: row.updated_at, todo: last?.todo };
+  const entry: Read = last && last.rev === row.updated_at ? last : { rev: row.updated_at, todo: last?.todo };
+  // set anew, so that the map's first is the one asked after longest ago: past the number kept, it goes
+  read.delete(key);
   read.set(key, entry);
+  if (read.size > KEPT) read.delete(read.keys().next().value!);
+  if (entry === last) return;
   todoDetail(row).then((todo) => {
     if (read.get(key) !== entry) return;
     entry.todo = todo;
@@ -108,7 +108,8 @@ export function ProofStrip({ todo, compact = false }: { todo: Todo; compact?: bo
       {facts.length > 0 && <div data-proof-facts className="-mx-ring flex min-w-0 items-center gap-1 overflow-x-clip px-ring text-label leading-4 whitespace-nowrap text-ink-3">
         {facts.map((fact, i) => <Fragment key={i}>{i > 0 && <span aria-hidden>·</span>}{fact}</Fragment>)}
       </div>}
-      {proof.length > 0 && <div className={cx("flex min-w-0 gap-2 empty:hidden *:min-w-0", RING_ROOM)}>{proof.map((named) => <Computer key={named.mid} compact {...named} />)}</div>}
+      {/* below the tiles, room of their own: a card's title stands on what is over it, their rings among it */}
+      {proof.length > 0 && <div className="flex min-w-0 gap-2 pb-1 empty:hidden *:min-w-0">{proof.map((named) => <Computer key={named.mid} compact {...named} />)}</div>}
     </div>
   );
 }
@@ -132,11 +133,11 @@ function Computer({ mid, sid, cwd, paths, compact }: ProofPaths & { compact?: bo
   const waits = !pictures.length && online && paths.some((path) => mediaKindOf(path) === "image" && !pathStat(mid, cwd ?? "", path));
   const tiles = pictures.length > 0
     ? <TurnImages images={pictures.map(({ path, name }) => ({ key: path, path, label: name, source: "screenshot" as const }))} mid={mid} sid={sid} cwd={cwd} tileHeight={height} />
-    : waits && <div aria-hidden data-proof-waits style={{ height: height + RING }} />;
+    : waits && <div aria-hidden data-proof-waits style={{ height }} />;
   if (compact) return tiles || null;
   if (!tiles && !others.length) return null;
   return (
-    <div data-testid="todo-files" data-proof data-scroll-x className={cx("mt-2 flex min-w-0 flex-col gap-2", RING_ROOM)}>
+    <div data-testid="todo-files" data-proof data-scroll-x className="mt-2 flex min-w-0 flex-col gap-2">
       {tiles}
       {others.length > 0 && <FileCards files={others} mid={mid} align="start" />}
     </div>

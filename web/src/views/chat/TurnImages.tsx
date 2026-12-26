@@ -35,10 +35,11 @@ const SOURCE: Record<TurnImage["source"], string> = {
   tool: t("chat-turnimages.source_tool"),
 };
 
-function meta(img: TurnImage): string {
+/** A picture in a line, on hover and in the gallery: its name, what it came from, its size. */
+function line(img: TurnImage): string {
   // a screenshot's label already says what it is ("Screenshot · MacBook"): only the size then
   const what = img.label.startsWith(SOURCE[img.source]) ? "" : SOURCE[img.source];
-  return [what, img.width && img.height ? `${img.width} × ${img.height}` : ""].filter(Boolean).join(" · ");
+  return [img.label, what, img.width && img.height ? `${img.width} × ${img.height}` : ""].filter(Boolean).join(" · ");
 }
 
 /** The turn's pictures, between its work row and its answer (#1540). One that cannot be read has a line under the others.
@@ -63,24 +64,26 @@ export function TurnImages({ images, mid, sid, cwd, tileHeight }: { images: Turn
 }
 
 /** The pictures as a row of thumbnails that scrolls sideways, fading at the edge that has more; one picture is just a
- * larger thumbnail. No words: names and sizes are on hover and in the gallery. */
+ * larger thumbnail. No words: names and sizes are on hover and in the gallery. A row that scrolls clips what reaches
+ * past it, so it keeps room for its tiles' focus rings on every side and gives it back (DESIGN_SYSTEM 2.9). */
 function Strip({ images, h, mid, sid, cwd, onOpen }: { images: TurnImage[]; h: number; mid: string; sid: string; cwd?: string; onOpen: (i: number) => void }) {
   const row = useRef<HTMLDivElement>(null);
   const { edges, measure } = useEdgeFade(row, [images.length]);
   const mask = edgeMask(edges);
+  // A tile focused from the keyboard comes whole into the row, past its fades (`scroll-px-12` clears the 44 px one and the
+  // ring): a browser leaves one that is partly in sight where it is (as KeyBar.tsx does). A click moves nothing.
   return (
-    <>
-      <div
-        ref={row}
-        onScroll={measure}
-        className="flex gap-2 overflow-x-auto overscroll-x-contain pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        style={{ height: h + 2, maskImage: mask, WebkitMaskImage: mask }}
-      >
-        {images.map((img, i) => (
-          <Tile key={img.key} img={img} mid={mid} sid={sid} cwd={cwd} h={h} onOpen={() => onOpen(i)} />
-        ))}
-      </div>
-    </>
+    <div
+      ref={row}
+      onScroll={measure}
+      onFocus={(e) => e.target.matches(":focus-visible") && e.target.scrollIntoView?.({ block: "nearest" })}
+      className="-m-ring flex gap-2 overflow-x-auto overscroll-x-contain p-ring scroll-px-12 scrollbar-none"
+      style={{ height: h + 8, maskImage: mask, WebkitMaskImage: mask }}
+    >
+      {images.map((img, i) => (
+        <Tile key={img.key} img={img} mid={mid} sid={sid} cwd={cwd} h={h} onOpen={() => onOpen(i)} />
+      ))}
+    </div>
   );
 }
 
@@ -93,15 +96,17 @@ function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; 
     <button
       type="button"
       onClick={onOpen}
-      title={[img.label, meta(img)].filter(Boolean).join(" · ")}
+      title={line(img)}
       aria-label={img.label}
       className="group relative shrink-0 overflow-hidden rounded-[10px] bg-field shadow-hairline"
       style={{ width: w, height: h, animation: "fade-in 220ms ease-out both" }}
     >
       <Picture src={full} small={thumb} className="transition-transform duration-200 group-hover:scale-[1.05]" />
-      <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+      {/* a tile narrower than a turn's 60 px (the card's small ones) cuts its name to two letters over half the picture:
+          it leaves the name to the hover title and the gallery */}
+      {w >= 60 && <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
         {img.label}
-      </span>
+      </span>}
     </button>
   );
 }
@@ -110,7 +115,7 @@ function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; 
  *  buttons for a picture read from disk: copy its path, open it in the file panel. */
 function Gallery({ images, start, mid, sid, cwd, onClose }: { images: TurnImage[]; start: number; mid: string; sid: string; cwd?: string; onClose: () => void }) {
   const shown = useMemo(
-    () => images.map<ViewerImage>((img) => ({ id: img.key, src: sources(img, mid, sid, cwd).full, label: [img.label, meta(img)].filter(Boolean).join(" · "), name: img.path?.split("/").pop() })),
+    () => images.map<ViewerImage>((img) => ({ id: img.key, src: sources(img, mid, sid, cwd).full, label: line(img), name: img.path?.split("/").pop() })),
     [images, mid, sid, cwd],
   );
   const actions = (i: number): ViewerAction[] => {
