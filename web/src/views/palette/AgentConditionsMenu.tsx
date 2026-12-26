@@ -45,6 +45,13 @@ export function AgentConditionsMenu({ anchor, query, onQuery, search, sessions, 
   }, [facets, search, sessions]);
 
   const values = (key: string) => search.conditionValues(query, key).map((v) => v.toLowerCase());
+  // a facet's values as toggles: those an Agent has, and any chosen (it stays to be taken out)
+  const toggles = (facet: Facet, list = options[facet]): MenuItem[] => {
+    const chosen = values(facet);
+    return list
+      .filter((o) => o.count > 0 || chosen.includes(o.id.toLowerCase()))
+      .map((o) => ({ key: o.id, label: o.label, hint: String(o.count), checked: chosen.includes(o.id.toLowerCase()), keepOpen: true, onSelect: () => onQuery(search.toggleCondition(query, facet, o.id)) }));
+  };
   const back: MenuItem = { key: "back", icon: "chevronLeft", label: t("sidebar.back"), keepOpen: true, onSelect: () => setPage("root") };
   let items: MenuItem[];
   if (page === "since") {
@@ -55,23 +62,24 @@ export function AgentConditionsMenu({ anchor, query, onQuery, search, sessions, 
       ...WINDOWS.map((w): MenuItem => ({ key: w, label: windowLabel(w), radio: true, checked: chosen === w, keepOpen: true, onSelect: () => onQuery(search.toggleCondition(query, "since", w, true)) })),
     ];
   } else if (page !== "root") {
-    const chosen = values(page);
-    const shown = options[page].filter((o) => o.count > 0 || chosen.includes(o.id.toLowerCase()));
     items = [
       back,
-      { key: "all", label: t("lib-agent-filter.all"), divider: true, checked: chosen.length === 0, keepOpen: true, onSelect: () => onQuery(search.dropConditions(query, page)) },
-      ...shown.map((o): MenuItem => ({ key: o.id, label: o.label, hint: String(o.count), checked: chosen.includes(o.id.toLowerCase()), keepOpen: true, onSelect: () => onQuery(search.toggleCondition(query, page, o.id)) })),
+      { key: "all", label: t("lib-agent-filter.all"), divider: true, checked: values(page).length === 0, keepOpen: true, onSelect: () => onQuery(search.dropConditions(query, page)) },
+      ...toggles(page),
     ];
   } else {
+    // the two states looked for most are one click from the menu; the others stay under State
+    const quick = toggles("state", options.state.filter((o) => o.id === "needs_you" || o.id === "working")).map((row) => ({ ...row, key: `quick-state:${row.key}` }));
     // a facet with one value narrows nothing: offered once there are two, or while one is chosen
-    const facetRows = FACETS.filter((f) => options[f.page].filter((o) => o.count > 0).length > 1 || values(f.page).length > 0).map((f): MenuItem => {
+    const facetRows = FACETS.filter((f) => options[f.page].filter((o) => o.count > 0).length > 1 || values(f.page).length > 0).map((f, i): MenuItem => {
       const n = values(f.page).length;
-      return { key: f.page, label: t(f.labelKey), hint: n ? String(n) : t("lib-agent-filter.all"), submenu: true, onSelect: () => setPage(f.page) };
+      return { key: f.page, label: t(f.labelKey), hint: n ? String(n) : t("lib-agent-filter.all"), divider: i === 0 && quick.length > 0, submenu: true, onSelect: () => setPage(f.page) };
     });
     const since = values("since")[0];
     items = [
+      ...quick,
       ...facetRows,
-      { key: "pinned", label: t("lib-agent-filter.filter_pinned"), hint: facets.pinned > 0 ? String(facets.pinned) : undefined, divider: facetRows.length > 0, checked: values("is").includes("pinned"), keepOpen: true, onSelect: () => onQuery(search.toggleCondition(query, "is", "pinned")) },
+      { key: "pinned", label: t("lib-agent-filter.filter_pinned"), hint: facets.pinned > 0 ? String(facets.pinned) : undefined, divider: quick.length + facetRows.length > 0, checked: values("is").includes("pinned"), keepOpen: true, onSelect: () => onQuery(search.toggleCondition(query, "is", "pinned")) },
       { key: "since", label: t("palette.cond_since"), hint: since && (WINDOWS as readonly string[]).includes(since) ? windowLabel(since) : t("lib-agent-filter.all"), submenu: true, onSelect: () => setPage("since") },
       ...(search.conditionCount(query) > 0 ? [{ key: "reset", label: t("lib-agent-filter.reset_filters"), divider: true, onSelect: () => onQuery(search.dropConditions(query)) }] : []),
     ];
