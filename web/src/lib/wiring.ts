@@ -2,7 +2,10 @@
 // itself; a channel's switch and the Inbox's retry name it.
 import { api } from "./api";
 import { chosenManager, itemHeaders, otherManager } from "./manager-choice";
-import type { Wiring, WiringBrick, WiringDryRun, WiringDryRunRequest, WiringPauseRequest, WiringPauseResult, WiringToggle, WiringTrace } from "./types";
+import type { Wiring, WiringBrick, WiringDryRun, WiringDryRunRequest, WiringPauseRequest, WiringPauseResult, WiringPreflightRequest, WiringSourceReloadResult, WiringToggle, WiringTrace } from "./types";
+
+/** Matches server/internal/assistant/wiring/http.go bodyMax (8 << 10). */
+export const WIRING_DRY_RUN_MAX_BYTES = 8 * 1024;
 
 const enc = encodeURIComponent;
 const query = (params: Record<string, string | number | undefined>) => {
@@ -23,7 +26,13 @@ export const readWiringTrace = (params: Record<string, string | undefined>, sign
 
 export const pauseWiring = (req: WiringPauseRequest) => api<WiringPauseResult>("/assistant/wiring/pause", { method: "POST", json: req });
 
+export const reloadWiringSource = (id: string) =>
+  api<WiringSourceReloadResult>("/assistant/wiring/pause", { method: "POST", json: { target: "reload", id } });
+
 export const dryRunWiring = (req: WiringDryRunRequest) => api<WiringDryRun>("/assistant/wiring/dry-run", { method: "POST", json: req });
+
+export const preflightWiringImport = (req: WiringPreflightRequest, signal?: AbortSignal) =>
+  api<WiringDryRun>("/assistant/wiring/dry-run", { method: "POST", json: req, signal });
 
 const assistant = () => itemHeaders(otherManager(chosenManager() ?? undefined));
 

@@ -6,16 +6,20 @@ import wire from "../../../../../spec/fixtures/wire/wiring.json";
 import { formatList, t } from "../../../i18n";
 import enWiring from "../../../i18n/locales/en/wiring.json";
 import zhWiring from "../../../i18n/locales/zh-Hans/wiring.json";
+import { prefillPersona } from "../../../lib/outbox";
 import { resetState, set } from "../../../lib/store-state";
+import { toast } from "../../../lib/toast";
 import type { Wiring, WiringBrick } from "../../../lib/types";
-import { pauseWiring, readWiring, readWiringBrick } from "../../../lib/wiring";
+import { pauseWiring, readWiring, readWiringBrick, reloadWiringSource } from "../../../lib/wiring";
 import { WIRING_FEATURE } from "../nav";
 import { WiringPage } from "./WiringPage";
 import { kb, toolName } from "./words";
 
 vi.mock("../../../lib/wiring", () => ({
+  WIRING_DRY_RUN_MAX_BYTES: 8 * 1024,
   readWiring: vi.fn(), readWiringBrick: vi.fn(), readWiringTrace: vi.fn(), pauseWiring: vi.fn(async () => ({})),
-  dryRunWiring: vi.fn(), setContribution: vi.fn(async () => ({})), retryInboxRun: vi.fn(async () => ({})),
+  reloadWiringSource: vi.fn(async () => ({ id: "demo", tools: [] })),
+  dryRunWiring: vi.fn(), preflightWiringImport: vi.fn(), setContribution: vi.fn(async () => ({})), retryInboxRun: vi.fn(async () => ({})),
 }));
 vi.mock("../../../lib/outbox", () => ({ prefillPersona: vi.fn(async () => {}) }));
 vi.mock("../../../lib/toast", async (orig) => ({ ...(await orig<typeof import("../../../lib/toast")>()), toast: vi.fn() }));
@@ -30,7 +34,7 @@ beforeEach(() => {
   resetState();
   set({ features: [WIRING_FEATURE] });
   history.replaceState(null, "", "/settings?tab=wiring");
-  for (const f of [readWiring, readWiringBrick, pauseWiring]) vi.mocked(f).mockClear();
+  for (const f of [readWiring, readWiringBrick, pauseWiring, reloadWiringSource, prefillPersona, toast]) vi.mocked(f).mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -218,5 +222,100 @@ describe("ToolsTab overflow tone grading", () => {
     expect(zhWiring.auto_on_demand).toBe("自动按需");
     expect(enWiring.over_limit).toBe("Pushed on demand");
     expect(zhWiring.over_limit).toBe("被挤出");
+  });
+});
+
+describe("ToolsTab S6b reload, loopback transport and 1-click connect", () => {
+  it("labels computer-hosted HTTP sources as Local loopback (HTTP) and keeps manager HTTP as Remote service (HTTP)", async () => {
+    const data = sample<Wiring>("wiring_tools");
+    const role = data.tools!.roles[0];
+    const [demo, github] = role.server_summaries;
+    const loopback = {
+      ...demo,
+      id: "s_bG9vcGJhY2s",
+      title: "Local phone",
+      name: "Local phone",
+      server_id: "loopback",
+      transport: "streamable-http" as const,
+      run_on: "computers" as const,
+      state: "ready",
+      health: "ready",
+      partition: "regular" as const,
+      activation_state: "active" as const,
+      active_revision: 1,
+      pending_revision: undefined,
+    };
+    role.server_summaries = [loopback, demo, github];
+
+    vi.mocked(readWiring).mockResolvedValue(data);
+    vi.mocked(readWiringBrick).mockImplementation(async (id) => ({
+      row: role.server_summaries.find((r) => r.id === id)!,
+      tools: { kind: "main", items: [], total: 0, folded_lazy_count: 0, page: 1, total_pages: 1 },
+    }) as WiringBrick);
+
+    await act(async () => root.render(<WiringPage onOpenTab={() => {}} />));
+
+    await click(rowButton(loopback.id));
+    expect($(`[data-wiring-row="${loopback.id}"] dl`)!.textContent).toContain(t("wiring.transport_loopback"));
+
+    await click(rowButton(demo.id));
+    expect($(`[data-wiring-row="${demo.id}"] dl`)!.textContent).toContain(t("wiring.transport_streamable"));
+  });
+
+  it("reloads an active custom MCP source with busy state, refreshes list and brick, and hides reload on builtin or paused rows", async () => {
+    const data = sample<Wiring>("wiring_tools");
+    const role = data.tools!.roles[0];
+    const [demo, github] = role.server_summaries;
+    const pausedCustom = { ...demo, id: "s_cGF1c2Vk", title: "Paused MCP", server_id: "paused", paused: true, state: "paused" };
+    const unapprovedCustom = { ...demo, id: "s_cGVuZGluZw", title: "Pending MCP", server_id: "pending", active_revision: undefined, pending_revision: 1, activation_state: "awaiting_approval" as const };
+    role.server_summaries = [demo, pausedCustom, unapprovedCustom, github];
+
+    vi.mocked(readWiring).mockResolvedValue(data);
+    vi.mocked(readWiringBrick).mockImplementation(async (id) => ({
+      row: role.server_summaries.find((r) => r.id === id)!,
+      tools: { kind: "main", items: [{ name: "demo_search", exposure: "lazy", approval: "ask", bytes: 420 }], total: 1, folded_lazy_count: 0, page: 1, total_pages: 1 },
+    }) as WiringBrick);
+
+    let finishReload!: (v: { id: string; tools: string[] }) => void;
+    vi.mocked(reloadWiringSource).mockImplementationOnce(() => new Promise((r) => { finishReload = r; }));
+
+    await act(async () => root.render(<WiringPage onOpenTab={() => {}} />));
+
+    // Builtin, paused, and never-approved sources do not render Reload.
+    for (const id of [github.id, pausedCustom.id, unapprovedCustom.id]) {
+      await click(rowButton(id));
+      const btns = [...$(`[data-wiring-row="${id}"]`)!.querySelectorAll("button")].map((b) => b.textContent);
+      expect(btns).not.toContain(t("wiring.reload_source"));
+    }
+
+    // Active approved custom MCP source renders Reload, shows busy while running, refreshes and toasts on completion.
+    await click(rowButton(demo.id));
+    const readsBefore = vi.mocked(readWiring).mock.calls.length;
+    const brickReadsBefore = vi.mocked(readWiringBrick).mock.calls.length;
+    const reloadBtn = [...$(`[data-wiring-row="${demo.id}"]`)!.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent === t("wiring.reload_source"))!;
+    expect(reloadBtn).toBeTruthy();
+
+    await click(reloadBtn);
+    expect(reloadWiringSource).toHaveBeenCalledWith(demo.id);
+    expect(reloadBtn.disabled).toBe(true);
+    expect(reloadBtn.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => finishReload({ id: "demo", tools: ["demo_search", "demo_list"] }));
+    expect(reloadBtn.disabled).toBe(false);
+    expect(vi.mocked(readWiring).mock.calls.length).toBe(readsBefore + 1);
+    expect(vi.mocked(readWiringBrick).mock.calls.length).toBe(brickReadsBefore + 1);
+    expect(toast).toHaveBeenCalledWith(t("wiring.reloaded_toast", { count: 2 }), "ok");
+  });
+
+  it("offers a quiet 1-click Connect in Main chat prefill action on ToolsTab", async () => {
+    vi.mocked(readWiring).mockResolvedValue(sample<Wiring>("wiring_tools"));
+    await act(async () => root.render(<WiringPage onOpenTab={() => {}} />));
+
+    const connectBtn = $<HTMLButtonElement>("[data-wiring-connect]")!;
+    expect(connectBtn).toBeTruthy();
+    expect(connectBtn.textContent).toContain(t("wiring.connect_source"));
+    await click(connectBtn);
+    expect(prefillPersona).toHaveBeenCalledWith(t("wiring.connect_source_text"));
   });
 });

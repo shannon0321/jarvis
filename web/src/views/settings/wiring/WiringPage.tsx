@@ -11,6 +11,7 @@ import type { Wiring } from "../../../lib/types";
 import { pauseWiring, readWiring } from "../../../lib/wiring";
 import { Button, Collapse, cx, IconButton, Menu, toast } from "../../../ui/atoms";
 import { Notice } from "../../../ui/ErrorNotice";
+import { lazyDialog } from "../../../ui/LazyOverlay";
 import { SearchField } from "../../../ui/SearchField";
 import { SegmentedTrack } from "../../../ui/Segmented";
 import { SettingsHint, Group } from "../SettingsParts";
@@ -20,6 +21,8 @@ import { InboxTab } from "./InboxTab";
 import { Unread, useHeld, WaitContext, WiringCache } from "./parts";
 import { ToolsTab } from "./ToolsTab";
 import { TraceTab } from "./TraceTab";
+
+const ImportDialog = lazyDialog(() => import("./ImportDialog").then((m) => m.ImportDialog));
 
 type Section = "tools" | "hooks" | "inbox" | "trace";
 const SECTIONS: Section[] = ["tools", "hooks", "inbox", "trace"];
@@ -49,6 +52,7 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
   // Bumped by a brake or a refresh: clears the page's SWR cache and re-reads the open section.
   const [turn, setTurn] = useState(0);
   const [building, setBuilding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const cacheRef = useRef<Map<string, unknown> | null>(null);
@@ -88,6 +92,7 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
   }
   const alerts = (header?.exceptions ?? []).filter((a) => a.kind !== "all_hooks_paused");
   const brake = header?.capabilities.global_hook_pause !== false;
+  const dryRun = header?.capabilities.dry_run !== false;
   const arrive = switchCount > 0;
   return (
     <WiringCache.Provider value={cacheRef.current}>
@@ -95,12 +100,15 @@ export function WiringPage({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
         <div className="mb-3 flex items-center justify-end gap-2">
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink max-sm:hidden">{t("wiring.title")}</h2>
           <Button size="sm" icon="plus" expanded={building} aria-controls="wiring-build" onClick={() => setBuilding((b) => !b)}>{t("wiring.ask_build")}</Button>
-          <IconButton icon="more" label={t("wiring.menu")} onClick={(e) => setMenu(menu ? null : e.currentTarget)} />
+          <IconButton icon="more" label={t("wiring.menu")} onClick={(e) => { if (!menu) void ImportDialog.preload(); setMenu(menu ? null : e.currentTarget); }} />
           {menu && <Menu anchor={menu} align="right" width={264} onClose={() => setMenu(null)} items={[
+            { key: "import", label: t("wiring.import_menu"), icon: "download", disabled: !dryRun, onSelect: () => setImporting(true) },
             { key: "pause", label: t(paused ? "wiring.resume_all" : "wiring.pause_all"), icon: paused ? "play" : "pause", disabled: busy || !brake, onSelect: () => void pauseAll(!paused) },
             { key: "refresh", label: t("wiring.refresh"), icon: "retry", onSelect: refresh },
           ]} />}
         </div>
+
+        <ImportDialog open={importing} onClose={() => setImporting(false)} />
 
         <Collapse open={building} lazy><BuildBar /></Collapse>
 

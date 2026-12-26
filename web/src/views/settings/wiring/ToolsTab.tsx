@@ -6,7 +6,7 @@ import { errorText } from "../../../lib/api";
 import { ago } from "../../../lib/format";
 import { prefillPersona } from "../../../lib/outbox";
 import type { Wiring, WiringRow, WiringTool } from "../../../lib/types";
-import { pauseWiring, readWiring, readWiringBrick } from "../../../lib/wiring";
+import { pauseWiring, readWiring, readWiringBrick, reloadWiringSource } from "../../../lib/wiring";
 import { Button, Collapse, cx, Menu, Switch, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { Chevron } from "../../../ui/icons/IconTurn";
@@ -60,6 +60,17 @@ export function ToolsTab({ turn, arrive = false, onHeader }: { turn: number; arr
             {t("wiring.version_waiting", { active: data.policy.active_revision ?? "—" })}
           </p>
         )}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="min-w-0 truncate text-label font-medium text-ink-2">{t("wiring.sources")}</h3>
+          <button
+            type="button"
+            data-wiring-connect=""
+            onClick={() => void prefillPersona(t("wiring.connect_source_text"))}
+            className="touch-hit shrink-0 whitespace-nowrap text-label text-accent-ink underline-offset-2 hover:underline"
+          >
+            {t("wiring.connect_source")} ›
+          </button>
+        </div>
         <Sources rows={role.server_summaries} kind={shown} budgetApplies={role.budget_applies} open={open} onOpen={setOpen} onChanged={read.reload} />
         <Pager list={data!.list} onPage={(p) => { setPage(p); setOpen(""); }} />
         <Folded count={data!.list.counts.inactive}><InactiveRows kind={shown} turn={turn} open={open} onOpen={setOpen} /></Folded>
@@ -190,7 +201,7 @@ function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
             </>}
             inset={switches}
             trailing={row.pausable && row.enabled && <Switch on={!row.paused} disabled={busy === row.id} label={t("wiring.pause_label", { name: title })} onChange={(on) => void pause(row, !on)} />}>
-            <SourceDetail row={row} kind={kind} budgetApplies={budgetApplies} />
+            <SourceDetail row={row} kind={kind} budgetApplies={budgetApplies} onChanged={onChanged} />
           </OpenRow>
         );
       })}
@@ -198,19 +209,34 @@ function Sources({ rows, kind, budgetApplies, open, onOpen, onChanged }: {
   );
 }
 
-function SourceDetail({ row, kind, budgetApplies }: { row: WiringRow; kind: string; budgetApplies: boolean }) {
+function SourceDetail({ row, kind, budgetApplies, onChanged }: { row: WiringRow; kind: string; budgetApplies: boolean; onChanged: () => void }) {
   const [lazy, setLazy] = useState(false);
   const [page, setPage] = useState(1);
+  const [reloading, setReloading] = useState(false);
   // another kind's tools start from its first page
   const [of, setOf] = useState(kind);
   if (of !== kind) { setOf(kind); setLazy(false); setPage(1); }
   const read = useRead(`brick:source:${row.id}:${kind}:${lazy}:${page}`, (signal) =>
     readWiringBrick(row.id, { kind, include_lazy: lazy ? "1" : undefined, page }, signal));
   const tools = read.data?.tools;
+  const canReload = Boolean(row.pausable && row.enabled && !row.paused && ((row.active_revision ?? 0) > 0 || row.activation_state === "active"));
+  const reloadSource = async () => {
+    setReloading(true);
+    try {
+      const res = await reloadWiringSource(row.id);
+      onChanged();
+      read.reload();
+      toast(t("wiring.reloaded_toast", { count: res.tools?.length ?? 0 }), "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setReloading(false);
+    }
+  };
   return (
     <>
       <dl className="flex flex-col gap-1">
-        <Fact name={t("wiring.detail_how")}>{transportName(row.transport)}</Fact>
+        <Fact name={t("wiring.detail_how")}>{transportName(row.transport, row.run_on)}</Fact>
         <Fact name={t("wiring.detail_where")}>{t(row.run_on === "computers" ? "wiring.runs_computers" : "wiring.runs_manager")}</Fact>
         <Fact name={t("wiring.detail_from")}>{originName(row.origin)}</Fact>
       </dl>
@@ -230,7 +256,10 @@ function SourceDetail({ row, kind, budgetApplies }: { row: WiringRow; kind: stri
           </div>
         )}
       </LateBody>
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        {canReload && (
+          <Button size="sm" icon="retry" busy={reloading} onClick={() => void reloadSource()}>{t("wiring.reload_source")}</Button>
+        )}
         <Button size="sm" icon="chat" onClick={() => void prefillPersona(t("wiring.ask_source_text", { name: sourceTitle(row) }))}>{t("wiring.ask_change")}</Button>
       </div>
     </>

@@ -8,13 +8,15 @@ import { prefillPersona } from "../../../lib/outbox";
 import { resetState, set } from "../../../lib/store-state";
 import { toast } from "../../../lib/toast";
 import type { Wiring, WiringBrick, WiringDryRun, WiringRow, WiringTrace } from "../../../lib/types";
-import { dryRunWiring, pauseWiring, readWiring, readWiringBrick, readWiringTrace, retryInboxRun, setContribution } from "../../../lib/wiring";
+import { dryRunWiring, pauseWiring, preflightWiringImport, readWiring, readWiringBrick, readWiringTrace, reloadWiringSource, retryInboxRun, setContribution } from "../../../lib/wiring";
 import { WIRING_FEATURE } from "../nav";
 import { WiringPage } from "./WiringPage";
 
 vi.mock("../../../lib/wiring", () => ({
+  WIRING_DRY_RUN_MAX_BYTES: 8 * 1024,
   readWiring: vi.fn(), readWiringBrick: vi.fn(), readWiringTrace: vi.fn(), pauseWiring: vi.fn(async () => ({})),
-  dryRunWiring: vi.fn(), setContribution: vi.fn(async () => ({})), retryInboxRun: vi.fn(async () => ({})),
+  reloadWiringSource: vi.fn(async () => ({ id: "demo", tools: [] })),
+  dryRunWiring: vi.fn(), preflightWiringImport: vi.fn(), setContribution: vi.fn(async () => ({})), retryInboxRun: vi.fn(async () => ({})),
 }));
 vi.mock("../../../lib/outbox", () => ({ prefillPersona: vi.fn(async () => {}) }));
 vi.mock("../../../lib/toast", async (orig) => ({ ...(await orig<typeof import("../../../lib/toast")>()), toast: vi.fn() }));
@@ -60,7 +62,7 @@ beforeEach(() => {
     return { row: toolsSample().tools!.roles[0].server_summaries[0], tools: { items: [{ name: "demo_search", exposure: "lazy", approval: "ask", bytes: 900 }], total: 1, folded_lazy_count: 2, page: 1, total_pages: 1 } } as unknown as WiringBrick;
   });
   vi.mocked(readWiringTrace).mockImplementation(async () => sample<WiringTrace>("wiring_trace"));
-  for (const f of [pauseWiring, dryRunWiring, setContribution, retryInboxRun, prefillPersona, toast, readWiring, readWiringBrick, readWiringTrace]) vi.mocked(f).mockClear();
+  for (const f of [pauseWiring, reloadWiringSource, dryRunWiring, preflightWiringImport, setContribution, retryInboxRun, prefillPersona, toast, readWiring, readWiringBrick, readWiringTrace]) vi.mocked(f).mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -718,5 +720,33 @@ describe("Settings › Capabilities", () => {
     expect(toolList.className).not.toContain("border-line");
     const chip = toolList.querySelector("span.rounded-chip")!;
     expect(chip.className.split(" ")).toEqual(expect.arrayContaining(["bg-field", "shadow-hairline"]));
+  });
+
+  it("opens the lazy ImportDialog from the More menu and respects capabilities.dry_run", async () => {
+    await mount();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    await click($(`button[aria-label="${t("wiring.menu")}"]`));
+    const importItem = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].find((m) => m.textContent?.includes(t("wiring.import_menu")))!;
+    expect(importItem).toBeTruthy();
+    await click(importItem);
+    // Wait for lazy chunk import to resolve inside Suspense.
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const dlg = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dlg).toBeTruthy();
+    expect(dlg.textContent).toContain(t("wiring.import_title"));
+    // Clean up dialog before checking disabled state.
+    await click([...dlg.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("wiring.import_cancel")));
+
+    vi.mocked(readWiring).mockImplementation(async () => {
+      const data = toolsSample();
+      data.capabilities.dry_run = false;
+      return data;
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount();
+    await click($(`button[aria-label="${t("wiring.menu")}"]`));
+    const disabledItem = [...document.querySelectorAll<HTMLButtonElement>("[role=menu] [role^=menuitem]")].find((m) => m.textContent?.includes(t("wiring.import_menu")))!;
+    expect(disabledItem.disabled).toBe(true);
   });
 });

@@ -937,7 +937,7 @@ export interface WiringRow {
   eager_bytes?: number;
   // tool_source
   server_id?: string;
-  transport?: "builtin" | "connector" | "extension" | "stdio" | "streamable-http" | "";
+  transport?: "builtin" | "connector" | "extension" | "stdio" | "script" | "streamable-http" | "streamable_http" | "";
   run_on?: "manager" | "computers";
   health?: string;
   secret_isolated?: boolean;
@@ -1120,8 +1120,16 @@ export interface WiringPauseRequest { target: "hook" | "source" | "all_hooks"; i
 
 export interface WiringPauseResult { target: string; id?: string; paused: boolean; activation_state?: string; all_hooks_paused: boolean }
 
+export interface WiringSourceReloadResult { id: string; tools: string[] }
+
+export interface WiringValidationIssue { path: string; issue: string; expected?: string; example?: string }
+
+export interface WiringValidationReport { key: string; valid: boolean; issues: WiringValidationIssue[] }
+
+export type WiringPreflightRequest = { mcp_import: unknown } | { lego_bundle: unknown };
+
 export interface WiringDryRunRequest {
-  event: string;
+  event?: string;
   rule_id?: string;
   tool_name?: string;
   tool_kind?: string;
@@ -1131,6 +1139,8 @@ export interface WiringDryRunRequest {
   role?: string;
   harness?: string;
   signal_kind?: string;
+  mcp_import?: unknown;
+  lego_bundle?: unknown;
 }
 
 export interface WiringDryRun {
@@ -1142,4 +1152,6 @@ export interface WiringDryRun {
   all_hooks_paused: boolean;
   unobserved: string[];
   executed: false;
+  validation?: WiringValidationReport;
+  preview?: unknown;
 }
