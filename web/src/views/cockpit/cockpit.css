@@ -7,7 +7,7 @@
 .ck-open { position: relative; display: grid; width: 100%; min-width: 0; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; text-align: start; font-size: 14px; line-height: 20px; color: var(--ink); transition: background-color var(--dur-touch) var(--ease-out-strong); }
 .ck-row[data-held] > .ck-open { padding-bottom: 29px; }
 .ck-row[data-faint] > .ck-open { color: var(--ink-3); }
-.ck-open:hover { background: var(--hover); }
+@media (hover: hover) { .ck-open:hover { background: var(--hover); } }
 .ck-row[data-current] > .ck-open { background: var(--side-on); box-shadow: var(--side-on-edge); }
 .ck-row[data-lit] > .ck-open { background: var(--lit); }
 .ck-open:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
@@ -17,7 +17,7 @@
 /* who has it, on the branch, over the width of the row: at its start whoever has it, at its end the other of the two. Each logo knows both
    places, so that it goes from one to the other when the task is handed on. */
 .ck-holder { position: absolute; inset-block-end: 7px; inset-inline: 30px 4px; container-type: inline-size; height: 20px; border-radius: 6px; text-align: start; font-size: 12.5px; line-height: 20px; color: var(--ink-3); transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
-.ck-holder:hover { background: var(--hover-2); color: var(--ink); }
+@media (hover: hover) { .ck-holder:hover { background: var(--hover-2); color: var(--ink); } }
 .ck-holder:focus-visible { --focus-ring-offset: calc(var(--focus-ring-width) * -1); }
 .ck-side { position: absolute; inset-block: 0; inset-inline-start: 6px; display: flex; align-items: center; gap: 3px; color: var(--ink-2); transition: transform var(--dur-layout) var(--ease-out-strong), opacity var(--dur-layout) var(--ease-out-strong); }
 .ck-side:is([data-slot="right"], [data-slot="out"]) { transform: translateX(calc(100cqi - 12px - 100%)); opacity: .5; }
@@ -44,7 +44,7 @@
 .ck-ask { position: absolute; inset-block-start: 3px; inset-inline-start: 4px; width: 28px; height: 28px; border-radius: 50%; }
 /* its ring stands over the branch line that starts just under it */
 .ck-ask:focus-visible { z-index: 1; }
-.ck-ask:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+@media (hover: hover) { .ck-ask:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); } }
 /* a finger has the one target, and the room of one */
 @media (hover: none), (pointer: coarse) {
   .ck-open { min-height: 44px; }
@@ -62,7 +62,8 @@
 /* the line begins where the names do, and there is none beside the row that is open, or under the pointer or the keyboard */
 .ck-ground > li + li { position: relative; }
 .ck-ground > li + li::before { content: ""; position: absolute; z-index: 1; inset: 0 10px auto 36px; height: 1px; background: var(--line); pointer-events: none; }
-.ck-ground > li:has(.ck-row[data-current], .ck-open:is(:hover, :focus-visible))::before, .ck-ground > li:has(.ck-row[data-current], .ck-open:is(:hover, :focus-visible)) + li::before { opacity: 0; }
+.ck-ground > li:has(.ck-row[data-current], .ck-open:focus-visible)::before, .ck-ground > li:has(.ck-row[data-current], .ck-open:focus-visible) + li::before { opacity: 0; }
+@media (hover: hover) { .ck-ground > li:has(.ck-open:hover)::before, .ck-ground > li:has(.ck-open:hover) + li::before { opacity: 0; } }
 /* a row at an end of it has the ground's corners there */
 .ck-ground > li:first-child :is(.ck-row, .ck-open) { border-start-start-radius: 14px; border-start-end-radius: 14px; }
 .ck-ground > li:last-child :is(.ck-row, .ck-open) { border-end-start-radius: 14px; border-end-end-radius: 14px; }
@@ -121,7 +122,7 @@
   background: var(--card); box-shadow: 0 0 0 1px var(--line);
 }
 button.ck-tray { transition: box-shadow var(--dur-touch) var(--ease-out-strong); }
-button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+@media (hover: hover) { button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); } }
 .ck-tray:has([data-open-need]:focus-visible) { box-shadow: 0 0 0 1px var(--ink-3); }
 /* the card on its way between the tray and Main (carry.ts): one plate, on it the look it had and the one it will have, and one dot over both */
 .ck-fly { position: fixed; z-index: 30; contain: strict; overflow: hidden; border-radius: var(--radius-card); background: var(--card); box-shadow: 0 0 0 1px var(--line); pointer-events: none; }
@@ -165,7 +166,7 @@ button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
 .ck-seg { position: relative; min-width: 0; height: 40px; flex: 1 1 0; transition: flex-grow 220ms var(--ease-out-strong); }
 .ck-seg::before, .ck-seg::after { content: ""; position: absolute; inset: 18.5px 2px; border-radius: 2px; }
 .ck-seg::before { background: var(--line-strong); transition: background-color 220ms var(--ease-out-strong); }
-.ck-seg:hover::before { background: var(--ink-3); }
+@media (hover: hover) { .ck-seg:hover::before { background: var(--ink-3); } }
 .ck-seg::after { background: var(--accent); opacity: 0; transform: scaleX(0); transform-origin: 0 50%; transition: transform 220ms var(--ease-out-strong), opacity 120ms; }
 .ck-seg[data-seg="chosen"]::after { opacity: 1; transform: none; }
 .ck-seg[aria-current] { flex-grow: 2; }
@@ -192,15 +193,17 @@ button.ck-tray:hover { box-shadow: 0 0 0 1px var(--line-strong); }
    length: a percentage would stop capping the bubble's natural width. ── */
 .ck-ref { display: flex; align-items: center; gap: 6px; width: fit-content; min-width: 0; max-width: min(336px, 100% + 16px); margin: -4px -8px 2px; padding: 4px 8px; border-radius: var(--radius-control); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; color: var(--ink-3); text-align: start; }
 button.ck-ref { transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
-button.ck-ref:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+@media (hover: hover) { button.ck-ref:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); } }
 /* the name of the subtask is the useful half: its parent gives way first */
 .ck-ref-parent { flex: 0 99 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
 .ck-ref-go { flex: none; opacity: .55; transition: opacity var(--dur-touch), transform var(--dur-touch) var(--ease-out-strong); }
-.ck-ref:hover .ck-ref-go { opacity: 1; transform: translateX(1px); }
+@media (hover: hover) { .ck-ref:hover .ck-ref-go { opacity: 1; transform: translateX(1px); } }
 .ck-ref[data-short] { flex: none; height: 24px; margin: 0 -2px 0 -8px; }
 /* inside a bubble the anchor's shared ring would spill over the words */
 .ck-ref[data-task-anchor][data-lit] { background: color-mix(in srgb, var(--status-working) 14%, transparent); box-shadow: none; color: var(--ink); }
 .ck-ref[data-task-anchor][data-lit="needs"] { background: color-mix(in srgb, var(--amber) 16%, transparent); }
+/* a finger's press is answered by a tone of ground, without movement */
+.ck-row:not([data-current]) > .ck-open:active, .ck-holder:active, button.ck-ref:active { background: var(--hover-2); }
 
 /* ── The box at a task's foot: a field, with a hairline round it. Its padding and type are those of the bubble its words become. ── */
 .ck-note { position: relative; padding: 10px 48px 10px 16px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow var(--dur-touch) var(--ease-out-strong); }

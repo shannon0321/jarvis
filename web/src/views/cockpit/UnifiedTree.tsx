@@ -535,7 +535,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
         {header}
         <div className="ut-run-wrap mx-2" data-has-below={hasWait || hasDone ? "" : undefined}>
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="30" className="ut-u">
+          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" className="ut-u">
             {hasAnyChildren && <span aria-hidden className="ut-root-stem" />}
             <TreeRoot
               todo={todo} checks={checksPart} goal={goal} asks={asks} log={log} reading={reading} place={place} now={now}
@@ -758,7 +758,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
         {header}
         <div className="ut-run-wrap mx-2">
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-trunk-start="30" className="ut-u">
+          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" className="ut-u">
             {hasAnyChildren && <span aria-hidden className="ut-root-stem" />}
             <TreeRoot
               todo={todo} checks={checksPart} asks={asks} log={log} reading={reading} place={place} now={now}

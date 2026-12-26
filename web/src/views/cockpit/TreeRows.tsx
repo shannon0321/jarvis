@@ -138,7 +138,7 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
               <span data-verdict-line data-flip-title className="line-clamp-2 text-card-title leading-5 font-medium text-ink [overflow-wrap:anywhere]">{says}</span>
             </span>
           )}
-          <span className={cx("flex min-w-0 items-center tabular-nums", says ? "text-label leading-4 text-ink-3" : "text-card-title leading-5 font-medium text-ink-2", !says && reading && recorded && "mb-4")}>
+          <span className={cx("flex min-w-0 items-center tabular-nums", says ? "text-label leading-4 text-ink-3" : "min-h-6 text-card-title leading-5 font-medium text-ink-2", !says && reading && recorded && "mb-3")}>
             {!says && <span className="mr-1.5 shrink-0">{looks && !busy ? <Mark state="live" calm={current || !online} /> : <VerdictMark kind={kind} />}</span>}
             <span data-verdict-meta data-flip-title={!says ? "" : undefined} className="min-w-0 truncate">{meta}</span>
             {going && !need && place.nudge && <span className="ml-1.5 shrink-0 font-medium text-attention">{t("todos.gate_nudge")}</span>}

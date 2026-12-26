@@ -1160,7 +1160,7 @@ export class Glide extends Component<GlideProps> {
 }
 
 /** The tick of finished work: its stroke is drawn once. */
-export function DrawnTick({ className = "size-5" }: { className?: string } = {}) {
+export function DrawnTick({ className = "size-4" }: { className?: string } = {}) {
   return (
     <svg viewBox="0 0 20 20" aria-hidden className={`${className} shrink-0 text-green`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="10" cy="10" r="8.6" opacity=".35" />
@@ -1168,7 +1168,7 @@ export function DrawnTick({ className = "size-5" }: { className?: string } = {})
         if (!el || el.dataset.drawn) return;
         el.dataset.drawn = "true";
         el.style.strokeDasharray = "1";
-        play(el, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: TICK_MS, delay: 120, fill: "backwards" });
+        play(el, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: TICK_MS, delay: 40, fill: "backwards" });
       }} />
     </svg>
   );

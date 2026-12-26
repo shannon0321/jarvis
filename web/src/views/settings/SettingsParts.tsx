@@ -109,7 +109,7 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} data-settings-row={anchor} className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left focus-ring-inset transition-colors hover:bg-hover pointer-coarse:min-h-11">
+    <button type="button" onClick={onClick} data-settings-row={anchor} className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left focus-ring-inset transition-colors hover:bg-hover active:bg-hover-2 pointer-coarse:min-h-11">
       {body}
     </button>
   ) : (
@@ -135,9 +135,9 @@ export function Pill({ children, tone, animated, wrap }: { children: React.React
     <span
       style={animated ? { transitionTimingFunction: EASE } : undefined}
       className={cx(
-        animated && "transition-[background-color,color,box-shadow] duration-300",
+        animated && "transition-[background-color,color,box-shadow] duration-(--dur-state)",
         "inline-flex items-center rounded-chip px-2 text-label font-medium",
-        wrap ? "min-h-5.5 max-w-full whitespace-normal break-words py-0.5 leading-snug" : "h-5.5 shrink-0 whitespace-nowrap leading-none",
+        wrap ? "min-h-5.5 max-w-full whitespace-normal break-words py-0.5 leading-snug" : "h-5.5 shrink-0 whitespace-nowrap leading-tight",
         tone === "accent" ? "bg-accent-tint text-accent-ink" : tone === "green" ? "bg-green-tint text-green" : tone === "red" ? "bg-red-tint text-red" : tone === "orange" ? "bg-orange-tint text-orange" : "bg-inset text-ink-2 shadow-hairline",
       )}
     >

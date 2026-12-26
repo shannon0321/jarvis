@@ -12,7 +12,7 @@ export const A2A_TONE: Record<A2ATone, string> = {
   plain: "bg-field text-ink-3",
 };
 
-const PILL = "inline-flex h-5.5 shrink-0 items-center rounded-chip px-2 text-label leading-none font-medium";
+const PILL = "inline-flex h-5.5 shrink-0 items-center rounded-chip px-2 text-label leading-tight font-medium";
 
 export function A2AStateBadge({ state }: { state: string }) {
   const key = a2aStateKey(state);

@@ -243,8 +243,10 @@
   padding-inline-end: 34px;
 }
 
-.ut-root-row:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .ut-root-row:hover {
+    background: var(--hover);
+  }
 }
 
 .ut-root-row[aria-current="true"] {
@@ -288,15 +290,20 @@
   transition: opacity var(--dur-touch) var(--ease-out-strong), background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-.ut-root-wrap:hover .ut-more-btn,
 .ut-more-btn:focus-visible,
 .ut-more-btn[aria-expanded="true"] {
   opacity: 1;
 }
 
-.ut-more-btn:hover {
-  background: var(--hover-2);
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-root-wrap:hover .ut-more-btn {
+    opacity: 1;
+  }
+
+  .ut-more-btn:hover {
+    background: var(--hover-2);
+    color: var(--ink);
+  }
 }
 
 /* ── Rows and the one node grammar (running Axis 1 = 36 px; waiting and done Axis 2 = 52 px) ──────────────────────── */
@@ -362,8 +369,10 @@
 }
 
 /* Pointing anywhere at a node lights all of it. */
-.ut-node:not([data-current]):hover > .ut-node-btn {
-  background: var(--hover);
+@media (hover: hover) {
+  .ut-node:not([data-current]):hover > .ut-node-btn {
+    background: var(--hover);
+  }
 }
 
 .ut-node-btn:focus-visible {
@@ -423,9 +432,11 @@
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-.ut-node-meta:hover {
-  background: var(--hover-2);
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-node-meta:hover {
+    background: var(--hover-2);
+    color: var(--ink);
+  }
 }
 
 .ut-node-meta[aria-current="true"] {
@@ -459,12 +470,14 @@
   padding-inline-end: 4px;
 }
 
-.ut-node[data-group-node]:not([data-current]):hover {
-  background: var(--hover);
-}
+@media (hover: hover) {
+  .ut-node[data-group-node]:not([data-current]):hover {
+    background: var(--hover);
+  }
 
-.ut-node[data-group-node]:not([data-current]):hover > .ut-node-btn {
-  background: none;
+  .ut-node[data-group-node]:not([data-current]):hover > .ut-node-btn {
+    background: none;
+  }
 }
 
 .ut-node[data-group-node] .ck-title {
@@ -497,9 +510,11 @@
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-.ut-node-action:hover {
-  background: var(--hover-2);
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-node-action:hover {
+    background: var(--hover-2);
+    color: var(--ink);
+  }
 }
 
 .ut-node-action:focus-visible {
@@ -521,9 +536,16 @@
 }
 
 /* No hairline beside the running row that is open, pointed at or has the keyboard. */
-.ut-run-row:has(.ut-node:is([data-current], :hover), :focus-visible) > .ut-divider,
-.ut-run-row:has(.ut-node:is([data-current], :hover), :focus-visible) + .ut-run-row > .ut-divider {
+.ut-run-row:has(.ut-node[data-current], :focus-visible) > .ut-divider,
+.ut-run-row:has(.ut-node[data-current], :focus-visible) + .ut-run-row > .ut-divider {
   opacity: 0;
+}
+
+@media (hover: hover) {
+  .ut-run-row:has(.ut-node:hover) > .ut-divider,
+  .ut-run-row:has(.ut-node:hover) + .ut-run-row > .ut-divider {
+    opacity: 0;
+  }
 }
 
 .ut-task-ask {
@@ -536,8 +558,10 @@
   border-radius: 50%;
 }
 
-.ut-task-ask:hover {
-  background: color-mix(in srgb, var(--amber) 14%, transparent);
+@media (hover: hover) {
+  .ut-task-ask:hover {
+    background: color-mix(in srgb, var(--amber) 14%, transparent);
+  }
 }
 
 /* ── Branch Heads (Waiting / Completed / Collab Fold Heads) ─────────────────── */
@@ -558,17 +582,21 @@
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-.ut-branch-head:hover {
-  background: var(--hover);
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-branch-head:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
 }
 
 .ut-branch-head[data-tone="done"] {
   color: var(--ink-3);
 }
 
-.ut-branch-head[data-tone="done"]:hover {
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-branch-head[data-tone="done"]:hover {
+    color: var(--ink);
+  }
 }
 
 .ut-branch-head:focus-visible {
@@ -621,9 +649,11 @@
   margin-inline-start: 44px;
 }
 
-.ut-collab-head:hover {
-  background: var(--hover);
-  color: var(--ink);
+@media (hover: hover) {
+  .ut-collab-head:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
 }
 
 .ut-collab-head:focus-visible {
@@ -655,8 +685,10 @@
   margin-inline-start: 44px;
 }
 
-.ut-collab-btn:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .ut-collab-btn:hover {
+    background: var(--hover);
+  }
 }
 
 .ut-collab-btn[aria-current="true"] {
@@ -688,8 +720,10 @@
   margin-inline-start: 44px;
 }
 
-.ut-member-btn:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .ut-member-btn:hover {
+    background: var(--hover);
+  }
 }
 
 .ut-member-btn[aria-current="true"] {
@@ -699,6 +733,16 @@
 
 .ut-member-btn:focus-visible {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* A finger's press is answered by a tone of ground, without movement. It stands after every hover, so a mouse's press wins too. */
+.ut-node:not([data-current]) > .ut-node-btn:active,
+.ut-root-row:not([aria-current="true"]):active,
+.ut-branch-head:active,
+.ut-collab-head:active,
+.ut-collab-btn:not([aria-current="true"]):active,
+.ut-member-btn:not([aria-current="true"]):active {
+  background: var(--hover-2);
 }
 
 /* Tree chevrons match DEPTH (440 ms --spring-settle) per physics spec section 3. */
@@ -732,6 +776,20 @@
   .ut-branch-head,
   .ut-collab-head {
     min-height: 44px;
+  }
+  /* 10 + the 24 px socket + 10: a one-line root and its menu (9 + 26 + 9) share the row's middle, the stem starts under the socket */
+  .ut-root-row {
+    padding-block: 10px;
+  }
+  .ut-root-menu {
+    top: 9px;
+  }
+  /* the link that stands where the menu would keeps to the first line */
+  .ut-root-wrap > a {
+    top: 10px;
+  }
+  .ut-root-stem {
+    top: 34px;
   }
   .ut-node:not([data-two-line]) > .ut-node-btn,
   .ut-member-btn:not([data-two-line]),
