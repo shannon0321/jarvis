@@ -35,6 +35,8 @@
   "more_running": "+{count} running",
   "terminal_waiting": "Terminal waiting for input",
   "jump_to_card": "Show in chat",
+  "screen_locked": "{name} is locked",
+  "screen_permissions": "{name} still needs {permissions} permission",
   "background_section": "Background commands & tasks",
   "background_waiting": "{count} waiting",
   "background_ended": "{count} ended",

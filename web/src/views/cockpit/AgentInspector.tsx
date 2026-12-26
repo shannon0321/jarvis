@@ -8,13 +8,14 @@
 // Blocks with no data hide completely (0px).
 import "./AgentInspector.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatNumber, t } from "../../i18n";
+import { formatList, formatNumber, t } from "../../i18n";
 import { api, credentialOwner, errorText, sessionPath } from "../../lib/api";
 import { foregroundTools, type ForegroundCommand } from "../../lib/agent-live-summary";
 import { inspectorBackgroundItems, inspectorSubagents, type InspectorBackgroundItem, type InspectorSubagentItem } from "../../lib/agent-inspector";
 import { useBackgroundChat } from "../../lib/background-panel";
 import { useCLISlashCommands } from "../../lib/cli-slash-commands";
 import { isCompaction } from "../../lib/compaction";
+import { missingPermissions, screenPath, showsScreen } from "../../lib/computer";
 import { sessionContextCompacting } from "../../lib/context-usage";
 import { below, joinPath } from "../../lib/files";
 import { baseName, sessionCanRename, sessionTitle, shortPath, stateOf } from "../../lib/format";
@@ -22,6 +23,7 @@ import { useInspectorChat } from "../../lib/inspector-chat";
 import { machineWithHub } from "../../lib/mesh";
 import { leaveColumn, openPanel, turnColumn } from "../../lib/panel";
 import { usePathLinks } from "../../lib/path-presence";
+import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { navigate } from "../../lib/router";
 import { stopBackgroundTask } from "../../lib/session-actions";
 import { overviewContextReading } from "../../lib/session-overview-data";
@@ -30,7 +32,7 @@ import { getSession, useStore } from "../../lib/store";
 import { followChildSession, followSubagentLink } from "../../lib/subagent-link";
 import { turnChanges } from "../../lib/turn-changes";
 import { exchangeSteps, segments } from "../../lib/turn-segments";
-import type { BackgroundTaskSnapshot, Item, Session } from "../../lib/types";
+import type { BackgroundTaskSnapshot, Item, Machine, Session } from "../../lib/types";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { waitLine, waitOf } from "../../lib/waits";
 import { tsMs, workDuration } from "../../lib/work-groups";
@@ -80,6 +82,63 @@ function LiveClock({ since, fallback }: { since?: number; fallback?: number }) {
       {formatElapsed(elapsed)}
     </span>
   );
+}
+
+/** The screen a running tool works on: the computer to watch it on, and what stands in its way there. */
+interface PeripheralScreen {
+  mid: string;
+  name: string;
+  href: string;
+  locked: boolean;
+  missingPerms: string[];
+}
+
+// Tools that drive a desktop, a browser or a phone: told by their own name, or by their server's.
+const PERIPHERAL_TOOL = /^(computer|browser|mobile)_|_mobile_|playwright|devtools/;
+const PERIPHERAL_SERVER = /playwright|devtools|chrome|mobile/;
+
+export function peripheralScreenTarget(toolName: string | undefined, targetMachineId: string | undefined, sessionMachineId: string, machines: Machine[]): PeripheralScreen | null {
+  const [, server = "", tool = ""] = /^(?:mcp__(.+?)__)?(.*)$/.exec(toolName ?? "") ?? [];
+  if (!PERIPHERAL_TOOL.test(tool) && !PERIPHERAL_SERVER.test(server)) return null;
+  // computer_run and browser_run take a computer's id or its name.
+  const key = targetMachineId || sessionMachineId;
+  const named = machines.filter((m) => m.name.toLowerCase() === key.toLowerCase());
+  const machine = machines.find((m) => m.id === key) ?? (named.length === 1 ? named[0] : undefined);
+  if (!machine || !showsScreen(machine)) return null;
+  return {
+    mid: machine.id,
+    name: machineWithHub(machine.id, machines),
+    href: screenPath(machine.id),
+    locked: machine.computer?.desktop === "locked",
+    // Only computer control needs the macOS permissions: a browser or a phone runs without them.
+    missingPerms: tool.startsWith("computer_") && machine.computer?.enabled ? missingPermissions(machine.computer) : [],
+  };
+}
+
+/** The running tools that get "View screen": one row a computer, under its first tool, so it is said once. */
+function foregroundScreens(items: readonly Item[] | undefined, tools: readonly ForegroundCommand[], mid: string, machines: Machine[]) {
+  const screens = new Map<string, PeripheralScreen>();
+  const rows = new Map<string, string>(); // computer → the tool its row stands under
+  for (const { id } of tools) {
+    const use = items?.findLast((item) => item.kind === "tool_use" && (item.tool_use_id ?? item.id) === id);
+    if (!use) continue;
+    // Persona's own tools, also when called through persona_call; another server's as the CLI names it.
+    const { name, args } = personaToolAddress(use);
+    const mcp = use.facets?.tool?.mcp;
+    const input = parseCallArgs(args) ?? {};
+    const target = peripheralScreenTarget(
+      name || (mcp ? `mcp__${mcp.server}__${mcp.tool}` : use.tool_name),
+      toolString(input.machine) || toolString(input.machine_id),
+      mid,
+      machines,
+    );
+    if (!target) continue;
+    const row = rows.get(target.mid) ?? id;
+    rows.set(target.mid, row);
+    // A later computer control on that Mac adds its missing permissions to the row.
+    if (!screens.has(row) || target.missingPerms.length > 0) screens.set(row, target);
+  }
+  return screens;
 }
 
 /** Holds items that just transitioned from running → ended in their EXACT original slot for 700ms
@@ -230,6 +289,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const lastCompacted = useMemo(() => items?.findLast(isCompaction)?.ts, [items]);
   const changes = useMemo(() => (items && cwd ? loadedChanges(items, cwd) : undefined), [items, cwd]);
   const fgTools = useMemo(() => foregroundTools(items, session), [items, session]);
+  const fgScreens = useMemo(() => foregroundScreens(items, fgTools, mid, machines), [items, fgTools, mid, machines]);
   const nowMin = useNow(60_000, Boolean(session && (session.wait || session.background_waiting || session.loop || session.workflows?.length)));
   const bg = useMemo(() => inspectorBackgroundItems(session, currentLegacy?.items, nowMin), [session, currentLegacy?.items, nowMin]);
   const subs = useMemo(() => inspectorSubagents(session, listed, chat?.children ?? []), [session, listed, chat?.children]);
@@ -372,6 +432,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
                   <ForegroundSection
                     session={session}
                     tools={fgTools}
+                    screens={fgScreens}
                     working={working}
                     wait={wait}
                     now={nowMin}
@@ -532,9 +593,10 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
 }
 
 /** Block 2: Foreground running command / tool, interactive terminal wait, or #35 quiet wait state. */
-function ForegroundSection({ session, tools, working, wait, now, spins, showAll, onToggleShowAll, onJump, onOpenTerminal }: {
+function ForegroundSection({ session, tools, screens, working, wait, now, spins, showAll, onToggleShowAll, onJump, onOpenTerminal }: {
   session: Session;
   tools: readonly ForegroundCommand[];
+  screens: ReadonlyMap<string, PeripheralScreen>;
   working: boolean;
   wait: ReturnType<typeof waitOf>;
   now: number;
@@ -597,6 +659,7 @@ function ForegroundSection({ session, tools, working, wait, now, spins, showAll,
                 </span>
                 <LiveClock since={tool.startedAt} />
               </button>
+              <ScreenRow screen={screens.get(tool.id)} />
             </li>
           ))}
         </ul>
@@ -633,6 +696,36 @@ function ForegroundSection({ session, tools, working, wait, now, spins, showAll,
         </button>
       )}
     </section>
+  );
+}
+
+/** Under a tool that works a computer's screen: what stands in its way there, and the screen one press away. */
+function ScreenRow({ screen }: { screen?: PeripheralScreen }) {
+  if (!screen) return null;
+  const { name, locked, missingPerms } = screen;
+  const fact = locked ? t("chat-sessionoverview.screen_locked", { name })
+    : missingPerms.length > 0 ? t("chat-sessionoverview.screen_permissions", { name, permissions: formatList(missingPerms, { type: "conjunction", style: "narrow" }) })
+      : "";
+  return (
+    <div data-inspector-screen className="flex items-center gap-2 px-1.5 pb-1 text-label">
+      <span aria-hidden className="size-4 shrink-0" />
+      {/* Words at the top of the 44 px a finger needs, so they read with the tool above them. */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2">
+        {fact && <span className="min-w-0 break-words text-attention">{fact}</span>}
+        <a
+          href={screen.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-rail-stop
+          data-inspector-view-screen
+          title={t("machines-machinedetail.screen_hint")}
+          className="touch-hit inline-flex shrink-0 items-start gap-1 rounded-chip text-accent-ink hover:underline pointer-coarse:min-h-11"
+        >
+          <Icon name="monitor" size={12} className="mt-0.5" />
+          {t("machines-machinedetail.screen")}
+        </a>
+      </span>
+    </div>
   );
 }
 

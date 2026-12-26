@@ -26,9 +26,9 @@ import { getPanel } from "../../lib/panel";
 import { resetPathPresence } from "../../lib/path-presence";
 import { getState, reset, upsertSession } from "../../lib/store";
 import { useSubagentLink } from "../../lib/subagent-link";
-import type { ContextTelemetry, Item, Session } from "../../lib/types";
+import type { ContextTelemetry, Item, Machine, Session } from "../../lib/types";
 import { type Bar, PageBar } from "../../ui/PageHead";
-import { AgentInspector } from "./AgentInspector";
+import { AgentInspector, peripheralScreenTarget } from "./AgentInspector";
 import { AgentLiveStrip } from "./AgentLiveStrip";
 import { MissionProvider } from "./mission-context";
 import { ColumnPage, StandingRail } from "./RailHost";
@@ -404,6 +404,97 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
       const fgDesc = host.querySelector<HTMLElement>('[data-inspector-fg-tool="fg-desc"]')!;
       expect(fgDesc.textContent).toContain("go test ./...");
       expect(fgDesc.textContent).toContain("Run server checks");
+    } finally {
+      release();
+    }
+  });
+});
+
+describe("a running desktop, browser or phone tool gets its computer's live screen one press away", () => {
+  const devbox: Machine = { id: "m1", name: "devbox", online: true };
+  const mac: Machine = {
+    id: "m-mac", name: "mac-mini", online: true,
+    computer: { enabled: true, screen_sharing: true, desktop: "locked", accessibility: "missing", screen_recording: "granted" },
+  };
+  const call = (id: string, seq: number, tool_name: string, tool_input: Record<string, unknown>): Item =>
+    ({ id: `i-${id}`, seq, role: "assistant", kind: "tool_use", tool_use_id: id, tool_name, tool_input });
+  const rows = () => [...host.querySelectorAll<HTMLElement>("[data-inspector-screen]")];
+  const rowTool = (row: HTMLElement) => row.closest("[data-inspector-fg-tool]")?.getAttribute("data-inspector-fg-tool");
+
+  it("tells the peripheral tools apart and takes only the computer the tool names", () => {
+    const target = (tool: string, key?: string, machines: Machine[] = [devbox, mac], own = "m-mac") => peripheralScreenTarget(tool, key, own, machines);
+    for (const tool of [
+      "computer_run", "computer_state", "browser_run", "browser_look", "android_mobile_click_on_screen_at_coordinates",
+      "mcp__persona__computer_run", "mcp__playwright__browser_click", "mcp__chrome-devtools__click", "mcp__mobile__mobile_take_screenshot",
+    ]) expect(target(tool)?.mid, tool).toBe("m-mac");
+    for (const tool of ["Bash", "Read", "machine_exec", "persona_call", "mcp__github__get_issue", ""]) expect(target(tool), tool).toBeNull();
+
+    expect(target("computer_run", "Mac-Mini", [devbox, mac], "m1")?.href).toBe("/screen/m-mac"); // computer_run takes an id or a name
+    expect(target("computer_run", undefined, [devbox, mac], "m1")).toBeNull(); // the Agent's own computer has no screen
+    expect(target("computer_run", "gone")).toBeNull(); // never another computer's screen
+    expect(target("computer_run", "mac-mini", [mac, { ...mac, id: "m-other" }])).toBeNull(); // two go by that name
+    expect(target("computer_run", undefined, [{ ...mac, online: false }])).toBeNull();
+    expect(target("computer_run", undefined, [{ ...mac, computer: { ...mac.computer!, screen_sharing: false } }])).toBeNull();
+    expect(target("computer_run")).toMatchObject({ name: "mac-mini", locked: true, missingPerms: ["辅助功能"] });
+    expect(target("browser_run")).toMatchObject({ locked: true, missingPerms: [] }); // a browser needs no macOS permission
+    expect(target("browser_run", undefined, [{ ...devbox, id: "m-mac", browser: { enabled: true, screen_sharing: true } }])).toMatchObject({ locked: false, missingPerms: [] });
+  });
+
+  it("says it once a computer, under its first tool, with a new-tab link; the 32px strip stays as it was", async () => {
+    Object.assign(getState(), { machines: [devbox, mac] });
+    upsertSession(baseSession({ status: "working", state: "working" }));
+    const release = provideInspectorChat("m1", "s1", {
+      items: [
+        { id: "u1", seq: 1, role: "user", kind: "text", text: "Sign in" },
+        call("shell", 2, "Bash", { command: "ls" }),
+        call("browse", 3, "mcp__persona__browser_run", { machine: "m-mac", script: "return 1" }),
+        call("look", 4, "mcp__persona__persona_call", { name: "computer_state", arguments: { machine: "Mac-Mini" } }),
+      ],
+      hasEarlier: false,
+      children: [],
+    });
+    try {
+      await act(async () => root.render(<><AgentInspector agent={{ mid: "m1", sid: "s1" }} /><AgentLiveStrip agent={{ mid: "m1", sid: "s1" }} /></>));
+      await settle();
+      // Bash has none; the Mac's second tool adds no row of its own.
+      expect(rows().map(rowTool)).toEqual(["browse"]);
+      expect(rows()[0]!.textContent).toBe("mac-mini 已锁屏查看屏幕");
+      const link = rows()[0]!.querySelector<HTMLAnchorElement>("a[data-inspector-view-screen]")!;
+      expect(link.textContent).toBe("查看屏幕");
+      expect(link.getAttribute("href")).toBe("/screen/m-mac");
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toBe("noopener noreferrer");
+      expect(host.querySelector("[data-agent-live-strip]")?.querySelector("a")).toBeNull();
+    } finally {
+      release();
+    }
+  });
+
+  it("states a missing permission where computer control runs, and draws nothing without a screen", async () => {
+    const unlocked: Machine = { ...mac, id: "m1", name: "laptop", computer: { ...mac.computer!, desktop: "active" } };
+    Object.assign(getState(), { machines: [unlocked] });
+    upsertSession(baseSession({ status: "working", state: "working" }));
+    const items = [
+      { id: "u1", seq: 1, role: "user" as const, kind: "text" as const, text: "Click" },
+      call("browse", 2, "mcp__persona__browser_run", { script: "return 1" }),
+      call("click", 3, "mcp__persona__computer_run", { steps: [] }),
+    ];
+    let release = provideInspectorChat("m1", "s1", { items, hasEarlier: false, children: [] });
+    try {
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+      await settle();
+      // The browser's row, with what the computer control behind it lacks.
+      expect(rows().map(rowTool)).toEqual(["browse"]);
+      expect(rows()[0]!.textContent).toBe("laptop 还没有辅助功能权限查看屏幕");
+
+      // The same calls on a computer whose screen cannot be shown: no link, no words.
+      release();
+      Object.assign(getState(), { machines: [devbox] });
+      release = provideInspectorChat("m1", "s1", { items: [...items], hasEarlier: false, children: [] });
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+      await settle();
+      expect(host.querySelectorAll("[data-inspector-fg-tool]")).toHaveLength(2);
+      expect(rows()).toHaveLength(0);
     } finally {
       release();
     }

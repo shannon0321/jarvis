@@ -35,6 +35,8 @@
   "more_running": "+{count} 项正在执行",
   "terminal_waiting": "终端等待输入",
   "jump_to_card": "在对话中定位",
+  "screen_locked": "{name} 已锁屏",
+  "screen_permissions": "{name} 还没有{permissions}权限",
   "background_section": "后台命令与任务",
   "background_waiting": "{count} 项等待中",
   "background_ended": "{count} 项已结束",
