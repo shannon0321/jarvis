@@ -114,8 +114,9 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 		return nil, &rpcError{Code: -32602, Message: err.Error()}
 	}
 	p.Name = compat.MCPCallToolName(strings.TrimSpace(p.Name))
-	if (p.Name != "" || p.Load != nil) && (p.Query != "" || p.Cursor != "") ||
-		p.Load != nil && p.Name != "" || (p.Describe || p.Arguments != nil) && p.Name == "" ||
+	load := len(p.Load) > 0 // structured output sends an unused load as []
+	if (p.Name != "" || load) && (p.Query != "" || p.Cursor != "") ||
+		load && p.Name != "" || (p.Describe || p.Arguments != nil) && p.Name == "" ||
 		p.Describe && p.Arguments != nil {
 		return nil, &rpcError{Code: -32602, Message: "Use one operation: list or search, load exact names, describe a name, or call a name with arguments."}
 	}
@@ -129,7 +130,7 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 	if !exposed {
 		return toolResult(proto.TextResult("persona_call is unavailable in this session.", true)), nil
 	}
-	if p.Load != nil {
+	if load {
 		return c.load(s, p.Load, agy), nil
 	}
 	if p.Name == "" {
@@ -183,9 +184,6 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 		} else {
 			unknown = append(unknown, name)
 		}
-	}
-	if len(loaded)+len(unknown)+len(disabled) == 0 {
-		return toolResult(proto.TextResult("Supply one or more exact tool names in load.", true))
 	}
 	if agy {
 		return catalogResult(struct {

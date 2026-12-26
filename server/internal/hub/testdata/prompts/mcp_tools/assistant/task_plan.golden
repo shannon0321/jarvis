@@ -50,14 +50,6 @@
               "pattern": "\\S",
               "description": "machines_list ID."
             },
-            "machine_policy": {
-              "type": "string",
-              "enum": [
-                "fixed",
-                "flexible"
-              ],
-              "description": "Default: fixed."
-            },
             "repo": {
               "type": "string"
             },

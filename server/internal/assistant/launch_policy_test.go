@@ -254,8 +254,13 @@ func TestMachinesListAndTaskPlanExposeAndEnforceMachinePolicy(t *testing.T) {
 	if _, err := s.planTasksIn(ctx, "conv1", denied); err == nil || !strings.Contains(err.Error(), "gateway") {
 		t.Fatalf("expected denied launcher refusal, got: %v", err)
 	}
-	// Tool call with machine_policy="flexible" and allowed tier "plain" (launcher "claude") succeeds.
+	// Tool call with machine_policy="flexible" and allowed tier "plain" (launcher "claude") succeeds. The schema no longer
+	// offers the field, so an unknown value is refused where it is read.
 	args := []byte(`{"tasks":[{"title":"Check","prompt":"Inspect","machine":"box","machine_policy":"flexible","cwd":"~/code/app","tier":"plain","done_when":["Done"]}]}`)
+	unknown := []byte(strings.Replace(string(args), `"flexible"`, `"auto"`, 1))
+	if res, err := s.toolTaskPlanFrom(ctx, "server", "conv1", unknown); err == nil || !strings.Contains(err.Error(), `unknown machine_policy "auto"`) {
+		t.Fatalf("an unknown machine_policy: %v %s", err, resultText(res))
+	}
 	out, err := s.toolTaskPlanFrom(ctx, "server", "conv1", args)
 	if err != nil {
 		t.Fatalf("valid task_plan with machine_policy failed: %v", err)

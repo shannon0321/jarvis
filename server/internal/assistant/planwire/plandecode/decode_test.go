@@ -106,7 +106,6 @@ func TestTaskPlanSchemaEnforcesPublishedBounds(t *testing.T) {
 		{"resource key", `,"resources":[{"key":"` + strings.Repeat("a", 513) + `","mode":"shared"}]`, "resources[1].key: should be at most 512"},
 		{"resource mode", `,"resources":[{"key":"build","mode":"unsafe"}]`, "resources[1].mode"},
 		{"on done", `,"on_done":"ping"`, "on_done"},
-		{"machine policy", `,"machine_policy":"auto"`, "machine_policy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

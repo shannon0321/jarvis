@@ -21,7 +21,6 @@ Dispatch tasks in the owner's language. See .claude/skills/persona-work/referenc
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label."},
           "prompt": {"type": "string", "pattern": "\\S", "description": "Assignment."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
-          "machine_policy": {"type": "string", "enum": ["fixed", "flexible"], "description": "Default: fixed."},
           "repo": {"type": "string"},
           "cwd": {"type": "string", "description": "Outside Assistant workspace; omit for inferred containers."},
           "create_dir": {"type": "boolean", "description": "Create cwd (1 level)."},

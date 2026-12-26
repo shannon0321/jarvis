@@ -447,3 +447,17 @@ func TestPersonaCallNamesTheRolesToolsWhenNothingMatches(t *testing.T) {
 		t.Fatalf("listing named the whole role twice: %q", out)
 	}
 }
+
+// Structured output sends the fields it does not use empty: an empty load is no load, not a second operation.
+func TestPersonaCallReadsAnEmptyLoadAsNone(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	fakeNode(t, func(int) ([]byte, error) {
+		return json.Marshal(proto.MCPToolsSnapshot{Tools: []proto.Tool{{Name: "todo_list", Description: "List to-dos.", DeferLoading: true}}})
+	})
+	var c progressiveCatalog
+	for _, args := range []string{`{"query":"todo","load":[]}`, `{"load":[]}`, `{"name":"todo_list","load":[],"describe":true}`} {
+		if out, failed := progressiveText(t, &c, t.Context(), args); failed || !strings.Contains(out, "todo_list") {
+			t.Errorf("%s: %q (failed %v)", args, out, failed)
+		}
+	}
+}

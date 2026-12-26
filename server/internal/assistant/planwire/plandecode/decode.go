@@ -57,6 +57,8 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		delete(fields, "role")
 		workers, hasWorkers := fields["workers"] // no longer offered: several Agents are several subtasks of one request
 		delete(fields, "workers")
+		policy, hasPolicy := fields["machine_policy"] // no longer offered: old calls still set it
+		delete(fields, "machine_policy")
 		if value, given := fields["part_of"]; given {
 			delete(fields, "part_of")
 			if v, ok := value.(string); ok {
@@ -83,6 +85,9 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		}
 		if hasWorkers {
 			fields["workers"] = workers
+		}
+		if hasPolicy {
+			fields["machine_policy"] = policy
 		}
 		// JSON Schema integers include values spelled 1.0 or 1e0.
 		if attachments, ok := fields["attachments"].([]any); ok {

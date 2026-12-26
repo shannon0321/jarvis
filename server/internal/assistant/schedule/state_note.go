@@ -37,8 +37,8 @@ func nextTaskState(old *TaskStateNote, text string, now time.Time) *TaskStateNot
 }
 
 func validateTaskState(text string) error {
-	if len(text) > TaskStateMaxBytes {
-		return fmt.Errorf("task state must be at most %d bytes", TaskStateMaxBytes)
+	if over := len(text) - TaskStateMaxBytes; over > 0 {
+		return fmt.Errorf("task state is %d bytes; the limit is %d bytes (trim %d bytes)", len(text), TaskStateMaxBytes, over)
 	}
 	return nil
 }

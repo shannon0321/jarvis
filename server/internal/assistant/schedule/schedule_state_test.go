@@ -228,3 +228,15 @@ func TestSparseTaskEditPreservesOmissionsAndNeverWritesTheRequestOrSavedState(t 
 		t.Fatal("invalid interval accepted")
 	}
 }
+
+// Over the limit the tool says by how much, so one trim fits.
+func TestScheduleStateSetSaysHowFarOverTheLimit(t *testing.T) {
+	args, err := json.Marshal(map[string]string{"run_key": "run_example", "text": strings.Repeat("界", 1367)}) // 4101 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = new(Domain).ToolScheduleStateSet(context.Background(), "box", "session-1", args)
+	if want := "task state is 4101 bytes; the limit is 4096 bytes (trim 5 bytes)"; err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %s", err, want)
+	}
+}
