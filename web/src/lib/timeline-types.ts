@@ -3,6 +3,7 @@ import type { APIErrorInfo } from "./api-errors";
 import type { ConversationRole } from "./conversation-role";
 import type { EngineSwitch } from "./engine-switch";
 import type { FeedItem } from "./feed";
+import type { FeedRow } from "./feed-lines";
 import type { ModelChange } from "./model-change";
 import type { TurnUsage } from "./turn-usage";
 import type { Injected, Item, MessageOrigin, MessageSource } from "./types";
@@ -79,6 +80,8 @@ export interface Segment {
   /** Synthetic input from a card click or pending-item action: opens the turn without drawing a user bubble. */
   actionInput?: { id: string; ts?: string; client_msg_id?: string; rawInput: Item[] };
   steps: Step[]; // the work, in order (the answer is not among them)
+  /** Feed details of this exchange, alongside its work and before the final words. */
+  feed?: FeedRow[];
   answer?: Item;
   start?: string;
   end?: string;

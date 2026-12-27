@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { ApiError } from "../../lib/api";
+import { getState, reset } from "../../lib/store";
 import { readKnowledgeRules, readKnowledgeStore } from "../../lib/knowledge-store";
 import { prefillPersona } from "../../lib/outbox";
 import type { KnowledgeStoreStatus } from "../../lib/types";
@@ -80,4 +81,30 @@ describe("knowledge settings", () => {
     expect(row("rules")).toBeNull();
     expect(readKnowledgeRules).not.toHaveBeenCalled();
   });
+});
+
+it("opens the Main instruction sync history once per report, including after a cold Settings load", async () => {
+  const report = { kind: "notice", conversation: "sync-main", at: "2026-10-02T03:00:00Z", body: { text: "Both edits kept." } };
+  const items = [
+    { ...report, id: "instruction-conflict-a" },
+    { ...report, id: "instruction-conflict-b", at: "2026-10-02T04:00:00Z" },
+    { ...report, id: "instruction-conflict-c", body: { text: "Check the local instructions." } },
+    { ...report, id: "recovery", body: { text: "Schedule resumed." } },
+  ];
+  Object.assign(getState(), { assistant: { machine_id: "box", main: "sync-main", conversations: [] } });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items, next_cursor: "" })));
+  try {
+    await mount();
+    const group = host.querySelector<HTMLElement>('[data-settings-group="instruction-sync"]')!;
+    expect(group.textContent).toContain(t("knowledge-settings.sync_notices", { count: 2 }));
+    expect(group.textContent).not.toContain("Both edits kept.");
+    await act(async () => group.querySelector("button")!.click());
+    expect(group.textContent?.match(/Both edits kept/g)).toHaveLength(1);
+    expect(group.textContent).toContain("Check the local instructions.");
+    expect(group.textContent).toContain(t("knowledge-settings.sync_notices", { count: 2 }));
+    expect(group.textContent).not.toContain("Schedule resumed.");
+  } finally {
+    vi.unstubAllGlobals();
+    act(() => reset());
+  }
 });

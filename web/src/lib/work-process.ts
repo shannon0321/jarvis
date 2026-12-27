@@ -1,5 +1,6 @@
 import type { FeedItem } from "./feed";
-import { isRoundLine, stepPosition, type ChatLine, type Step } from "./timeline-types";
+import { isRoundLine, stepPosition, type ChatLine, type Segment, type Step } from "./timeline-types";
+import { blockOrder } from "./turn-position";
 import { feedTaskPlan, workReceipt } from "./work-actions";
 import { confirmedDelivery } from "./work-receipt";
 
@@ -81,27 +82,16 @@ export function bindWorkFeeds(lines: ChatLine[], feed: FeedItem[]) {
   }) : lines };
 }
 
-export function insertWorkFeed(line: ChatLine, feed: FeedItem): ChatLine {
-  if (isRoundLine(line)) {
-    const index = line.lines.findLastIndex((child) => child.kind === "segment" &&
-      (feed.after_seq === undefined
-        ? Date.parse(child.seg.user?.ts ?? child.seg.start ?? "") <= Date.parse(feed.at)
-        : (child.seg.user?.rawInput?.[0]?.seq ?? (child.seg.steps[0] ? stepPosition(child.seg.steps[0]).seq : 0)) <= feed.after_seq));
-    if (index < 0) return line;
-    const lines = line.lines.map((child, i) => i === index ? insertWorkFeed(child, feed) : child);
-    return { ...line, lines };
-  }
-  if (line.kind !== "segment") return line;
-  const { steps } = line.seg;
-  const at = Date.parse(feed.at);
-  const anchor = feed.after_seq;
+export function insertWorkFeed(segment: Segment, feed: FeedItem, after: number): Segment {
+  const { steps, answer } = segment;
+  // A receipt can arrive after the final text. Keep it in the work that led to the reply.
+  const seq = answer ? Math.min(after, answer.seq) : after;
   const index = steps.findLastIndex((step) => {
     const pos = stepPosition(step);
-    return anchor === undefined ? !pos.ts || Date.parse(pos.ts) <= at : pos.seq <= anchor;
+    return pos.seq <= seq && (!answer || blockOrder(pos, answer) <= 0);
   });
-  const seq = anchor ?? (index >= 0 ? stepPosition(steps[index]).seq : line.seg.user?.rawInput?.at(-1)?.seq ?? 0);
   const withFeed = [...steps.slice(0, index + 1), workFeedStep(feed, seq), ...steps.slice(index + 1)];
-  return { ...line, seg: { ...line.seg, steps: withFeed } };
+  return { ...segment, steps: withFeed };
 }
 
 export function workFeedStep(feed: FeedItem, seq: number): Step {

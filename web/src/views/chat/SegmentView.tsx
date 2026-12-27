@@ -1,3 +1,5 @@
+import type { FeedRow } from "../../lib/feed-lines";
+import { FeedGroupView, FeedLineView } from "../assistant/Tasks";
 import { transcriptProse } from "../../lib/transcript-prose";
 import { type CSSProperties, Fragment, memo, type ReactElement, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock } from "../../lib/format";
@@ -60,7 +62,7 @@ import { useMessageFeedback } from "../../lib/message-send";
 const STREAM_ROW = { kind: "stream" } as const;
 /** The pictures the agent looked at, before its latest words. */
 const IMAGES_ROW = { kind: "images" } as const;
-type ExchangeRow = WorkNode | typeof STREAM_ROW | typeof IMAGES_ROW;
+type ExchangeRow = WorkNode | FeedRow | typeof STREAM_ROW | typeof IMAGES_ROW;
 
 /** A message longer than this many lines folds to ten of them (FOLDED), with "Expand" under it (the reference client's UserMessage). */
 const BUBBLE_MAX_LINES = 14;
@@ -93,7 +95,7 @@ const ADDRESS_HEIGHT = 22;
  *  bubble's characters to a line (the column is wider, and Markdown's short and blank lines take less than a line), a
  *  row for each other block, and the model change divider when it has one (`modelChange`), the engine switch divider
  *  folded likewise (`engineSwitch`). Once drawn it keeps its own height. */
-export function segmentHeight(user: UserMessage | undefined, nodes: WorkNode[], modelChange = false, engineSwitch = false): number {
+export function segmentHeight(user: UserMessage | undefined, nodes: ExchangeRow[], modelChange = false, engineSwitch = false): number {
   // gap: the exchange's blocks stand 14 px apart (`gap-3.5`, cindy's msg-stream-items)
   const line = 24, gap = 14, row = 28;
   const lines = user ? bubbleLines(user.text) : 0;
@@ -373,11 +375,13 @@ export const SegmentView = memo(function SegmentView({
   const rows = useMemo<ExchangeRow[]>(() => {
     const out: ExchangeRow[] = headed ? nodes.slice(1) : [...nodes];
     if (newWords) out.push(STREAM_ROW);
-    if (!images.length) return out;
+    if (!images.length && !seg.feed) return out;
     const at = newWords ? out.length - 1 : out.findIndex((row) => row.kind === "step" && row.step.kind === "text" && row.step.item === latestWords);
-    out.splice(at < 0 ? out.length : at, 0, IMAGES_ROW);
+    const details: ExchangeRow[] = [...(seg.feed ?? [])];
+    if (images.length) details.push(IMAGES_ROW);
+    out.splice(at < 0 ? out.length : at, 0, ...details);
     return out;
-  }, [nodes, headed, newWords, images, latestWords]);
+  }, [nodes, headed, newWords, images, latestWords, seg.feed]);
   // Streamed words and the item they land as are one element: the item takes the stream's key, and keeps it after.
   const streamKeys = useRef<{ next: number; current?: string; items: Map<string, string> }>({ next: 0, items: new Map() }).current;
   if (newWords) streamKeys.current ??= `streaming-${streamKeys.next++}`;
@@ -386,7 +390,7 @@ export const SegmentView = memo(function SegmentView({
     streamKeys.current = undefined;
   }
   const exchangeRowId = useCallback((row: ExchangeRow) =>
-    row.kind === "stream" ? streamKeys.current! : row.kind === "images" ? "turn-images" : row.kind === "group" ? row.id
+    row.kind === "stream" ? streamKeys.current! : row.kind === "images" ? "turn-images" : row.kind !== "step" ? row.id
       : streamKeys.items.get(row.step.id) ?? row.step.id,
   [streamKeys]);
   // The exchange's one live indicator, at its end: its live tail stretch (the spinner in its mark's place, while it
@@ -417,10 +421,12 @@ export const SegmentView = memo(function SegmentView({
   const usageMs = only.length === 1 && workedMs !== undefined && only[0].ms !== undefined && workDuration(only[0].ms) === workDuration(workedMs) ? undefined : workedMs;
   const switched = Boolean(seg.engineSwitch);
   const visibleUser = input.kind === "none" || reported ? undefined : seg.user;
-  const guess = useMemo(() => (offscreen ? ({ "--seg-est": `${segmentHeight(visibleUser, nodes, divided, switched) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0)}px` } as CSSProperties) : undefined), [offscreen, visibleUser, nodes, divided, switched, changes, sourced]);
+  const guess = useMemo(() => (offscreen ? ({ "--seg-est": `${segmentHeight(visibleUser, rows, divided, switched) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0)}px` } as CSSProperties) : undefined), [offscreen, visibleUser, rows, divided, switched, changes, sourced]);
   const entityRefs = Boolean(isMain && !trace) || undefined;
   const drawRow = (row: ExchangeRow) => {
     if (row.kind === "group") return <WorkGroup g={row} p={p} />;
+    if (row.kind === "feed") return <FeedLineView item={row.item} undone={row.undone} />;
+    if (row.kind === "rule_group") return <FeedGroupView receiptKind={row.receiptKind} items={row.items} />;
     if (row.kind === "images") return <TurnImages images={images} mid={mid} sid={sid} cwd={getSession(mid, sid)?.cwd} />;
     if (row.kind === "stream") return <Suspense fallback={null}><Words streaming={streaming} mid={mid} sid={sid} latest entityRefs={entityRefs} /></Suspense>;
     const part = row.step;

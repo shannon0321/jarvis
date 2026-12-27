@@ -1,5 +1,7 @@
 {
   "title": "Knowledge store",
+  "sync_notices_one": "{count} instruction sync conflict recorded",
+  "sync_notices_other": "{count} instruction sync conflicts recorded",
   "local": "Local",
   "remote": "Remote",
   "unmounted": "Unmounted",

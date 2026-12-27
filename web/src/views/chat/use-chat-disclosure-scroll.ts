@@ -8,7 +8,6 @@ type DisclosureOptions = {
   hold: (row: Element) => () => boolean;
   follow: (on: boolean) => void;
   release: () => void;
-  settle: () => void;
 };
 
 const buttonAt = (e: Event) =>
@@ -34,8 +33,8 @@ export function useChatDisclosureScroll(scroller: HTMLDivElement | null, options
         const { following, held } = unfolding!;
         unfolding = undefined;
         if (!following) return;
+        // Resume following the next update without scrolling the disclosure the reader just opened.
         latest.current.follow(held() && nearEnd(endGap(scroller)));
-        latest.current.settle();
       }, UNFOLD_PAUSE);
     };
     const readerMoves = () => {

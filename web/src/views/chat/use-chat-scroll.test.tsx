@@ -167,9 +167,12 @@ it("holds the disclosure row while it expands and resumes following only while t
   layout(scroller().firstElementChild!);
   expect(offset()).toBe(100);
   act(() => vi.advanceTimersByTime(300));
-  expect(metrics.top).toBe(maxTop());
+  expect(offset()).toBe(100);
   expect(view.isFollowing()).toBe(true);
 
+  // The next content update follows the end, without a second scroll at the end of the animation.
+  layout(scroller().firstElementChild!);
+  expect(metrics.top).toBe(maxTop());
   act(() => button.click());
   metrics.height += 450;
   layout(scroller().firstElementChild!);

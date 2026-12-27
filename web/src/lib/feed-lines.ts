@@ -1,8 +1,9 @@
 import { formatDate, t } from "../i18n";
 import { untold } from "./decision-receipt";
-import { drawnFeed, mergeInto } from "./feed-content";
+import { drawnFeed, feedNotice, mergeInto } from "./feed-content";
 import type { FeedItem, TaskPlan } from "./feed";
-import { isRoundLine, type ChatLine } from "./timeline-types";
+import { isRoundLine, stepPosition, type ChatLine } from "./timeline-types";
+import { personaCall, personaTool } from "./turn-labels";
 import type { Item } from "./types";
 import { bindWorkFeeds, feedTaskPlan, insertWorkFeed, workFeedStep } from "./work-process";
 
@@ -12,17 +13,20 @@ export interface ReceiptFeedEntry {
   undone?: boolean;
 }
 
-export type DisplayLine =
-  | { kind: "chat"; id: string; line: ChatLine }
+export type FeedRow =
   | { kind: "feed"; id: string; item: FeedItem; undone?: boolean }
-  | { kind: "rule_group"; id: string; receiptKind: "rule" | "memory"; items: ReceiptFeedEntry[] }
+  | { kind: "rule_group"; id: string; receiptKind: "rule" | "memory"; items: ReceiptFeedEntry[] };
+
+export type DisplayLine =
+  | FeedRow
+  | { kind: "chat"; id: string; line: ChatLine }
   | { kind: "day"; id: string; date: Date };
 
-/** When the user sent the line's message (feed items go before the first message sent after them). */
+/** The start of the exchange, including a continuation without the original input. */
 function inputTime(line: ChatLine): number | undefined {
   if (isRoundLine(line)) return line.lines.map(inputTime).find((at) => at !== undefined);
   if (line.kind !== "segment") return;
-  const ts = line.seg.user?.ts ?? line.seg.actionInput?.ts;
+  const ts = line.seg.user?.ts ?? line.seg.actionInput?.ts ?? line.seg.start;
   return ts ? Date.parse(ts) : undefined;
 }
 
@@ -54,10 +58,8 @@ export function loadedFrom(items: Item[]): number | undefined {
   return undefined;
 }
 
-/** The chat's lines with the feed among them (each item at the end of the exchange it happened in), and a day line over the first line of each day. `from`: while older transcript pages are
- *  not loaded yet, the time of the oldest loaded item. The feed always holds the whole history, so its older items would
- *  stack on top of the newest page, with their day lines, and read as the conversation's start with its messages gone;
- *  they wait for the page that covers them. */
+/** Combine the loaded transcript with Main's feed. Bind work by identity first. A position orders the
+ *  remaining events within an exchange, never associates them with a particular tool call. */
 export function displayLines(lines: ChatLine[], all: FeedItem[], from?: number, fromSeq?: number, plans: Record<string, TaskPlan> = {}, atStart = false): DisplayLine[] {
   const feed = untold(drawnFeed(mergeInto([], all)), lines);
   const plannedTodos = new Set<string>();
@@ -68,135 +70,83 @@ export function displayLines(lines: ChatLine[], all: FeedItem[], from?: number, 
     for (const task of plan.tasks) if (task.todo_id) plannedTodos.add(task.todo_id);
     return [{ ...item, body: { ...item.body, plan } }];
   });
-  const covered = resolved.filter((item) => {
-    if (item.kind === "task" && item.ref && plannedTodos.has(item.ref)) return false;
-    if (atStart) return true;
-    if (item.after_seq !== undefined) return fromSeq === undefined || item.after_seq >= fromSeq;
-    return isWorkCard(item) || from === undefined || Date.parse(item.at) >= from;
-  });
+  const covered = resolved.filter((item) => item.kind !== "task" || !item.ref || !plannedTodos.has(item.ref));
   const projected = bindWorkFeeds(lines, covered);
-  const unbound = covered.filter((item) => !projected.bound.has(item.id));
-  const order = (a: FeedItem, b: FeedItem) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
-  const legacy = unbound.filter((item) => item.after_seq === undefined && (!lines.length || !isWorkCard(item))).sort(order);
-  const unplacedWork = lines.length ? unbound.filter((item) => item.after_seq === undefined && isWorkCard(item)) : [];
-  const anchored = unbound.filter((item) => item.after_seq !== undefined).sort((a, b) => a.after_seq! - b.after_seq! || order(a, b));
+  const unbound = covered.filter((item) => {
+    if (projected.bound.has(item.id)) return false;
+    if (atStart) return true;
+    return item.after_seq === undefined ? from === undefined || Date.parse(item.at) >= from
+      : fromSeq === undefined || item.after_seq >= fromSeq;
+  });
+  const originals = new Set(unbound.filter((item) => receiptKind(item) === "rule").map((item) => item.id));
+  const undone = new Set<string>();
+  const pending = unbound.filter((item) => {
+    if (item.kind !== "rule" || item.body?.action !== "undone" || !item.ref || !originals.has(item.ref)) return true;
+    undone.add(item.ref);
+    return false;
+  });
+  // mergeInto already orders ties by time and id. The manager's sequence takes precedence over the clock.
+  const legacy = pending.filter((item) => item.after_seq === undefined);
+  const anchored = pending.filter((item) => item.after_seq !== undefined).sort((a, b) => a.after_seq! - b.after_seq!);
   const out: DisplayLine[] = [];
   let next = 0;
   let causal = 0;
-  let workLine: number | undefined;
-  const pushFeed = (item: FeedItem) => {
-    if (isWorkCard(item)) {
-      const parent = workLine === undefined ? undefined : out[workLine];
-      // A work card without an exact receipt or a published position keeps its own row.
-      if (item.after_seq !== undefined && parent?.kind === "chat") {
-        const line = insertWorkFeed(parent.line, item);
-        if (line !== parent.line) {
-          parent.line = line;
-          return;
-        }
+  let parent: Extract<DisplayLine, { kind: "chat" }> | undefined;
+  const notices = new Map<string, string>();
+  const place = (item: FeedItem) => {
+    const row: Single = { kind: "feed", id: "feed-" + item.id, item };
+    if (undone.has(item.id)) row.undone = true;
+    const line = parent?.line;
+    const exchange = line?.kind === "segment" && belongsTo(line, item) ? line : undefined;
+    if (item.kind === "notice") {
+      const text = feedNotice(item);
+      if (text) {
+        if (notices.get(text) === item.at || (exchange && toldNotice(exchange, text))) return;
+        notices.set(text, item.at);
       }
-      const id = "feed-" + item.id;
+    }
+    if (isWorkCard(item)) {
+      if (parent && exchange && item.after_seq !== undefined) {
+        parent.line = { ...exchange, seg: insertWorkFeed(exchange.seg, item, item.after_seq) };
+        return;
+      }
+      // An independent handoff keeps its own work row at its original position.
+      const id = row.id;
       const seg = { id, start: item.at, steps: [workFeedStep(item, item.after_seq ?? 0)], tools: 0, thoughts: 0, replies: 0, folds: [] };
       out.push({ kind: "chat", id, line: { kind: "segment", id, seg, live: false } });
-      return;
+    } else if (parent && exchange && (item.kind === "rule" || item.kind === "memory" ||
+      (item.kind === "brief" && exchange.seg.user?.origin?.kind === "schedule"))) {
+      const feed = [...(exchange.seg.feed ?? [])];
+      appendRow(feed, row);
+      parent.line = { ...exchange, seg: { ...exchange.seg, feed } };
+    } else appendRow(out, row);
+  };
+  // Use the same merge at the live edge and before the next input. A replay keeps the group's first id.
+  const flush = (seq: number | undefined, time: number | undefined) => {
+    while (true) {
+      const anchoredDue = seq !== undefined && causal < anchored.length && anchored[causal].after_seq! < seq;
+      const legacyDue = time !== undefined && next < legacy.length && Date.parse(legacy[next].at) < time;
+      if (!anchoredDue && !legacyDue) return;
+      const earlier = legacyDue && (!anchoredDue || Date.parse(legacy[next].at) < Date.parse(anchored[causal].at));
+      place(earlier ? legacy[next++] : anchored[causal++]);
     }
-    out.push({ kind: "feed", id: "feed-" + item.id, item });
   };
   for (const line of projected.lines) {
-    const seq = inputSeq(line);
-    if (seq !== undefined) {
-      while (causal < anchored.length && anchored[causal].after_seq! < seq) pushFeed(anchored[causal++]);
-    }
-    const at = inputTime(line);
-    if (at !== undefined) {
-      while (next < legacy.length && Date.parse(legacy[next].at) < at) {
-        pushFeed(legacy[next]);
-        next++;
-      }
-    }
-    if (line.kind === "segment" || line.kind === "supervision") workLine = out.length;
-    out.push({ kind: "chat", id: line.id, line });
+    const chat = { kind: "chat" as const, id: line.id, line };
+    if (line.kind === "segment" || isRoundLine(line)) {
+      flush(inputSeq(line), inputTime(line));
+      notices.clear();
+      // Owner-facing receipts never disappear into a collapsed background round.
+      parent = line.kind === "segment" ? chat : undefined;
+    } else if (line.kind === "notice" && line.item.text && line.item.ts) notices.set(line.item.text.trim(), line.item.ts);
+    out.push(chat);
   }
-  for (; next < legacy.length; next++) pushFeed(legacy[next]);
-  for (; causal < anchored.length; causal++) pushFeed(anchored[causal]);
-  for (const item of unplacedWork) pushFeed(item);
-  const { lines: folded, undoneIds } = foldRuleUndos(out);
-  return groupReceiptFeeds(withDays(folded), undoneIds);
+  flush(Infinity, Infinity);
+  return withDays(out);
 }
 
-function ruleText(item: FeedItem): string | undefined {
-  const text = item.body?.rule;
-  return typeof text === "string" && text.trim() ? text : undefined;
-}
-
-function memoryText(item: FeedItem): string | undefined {
-  const summary = typeof item.body?.summary === "string" ? item.body.summary.trim() : "";
-  const title = typeof item.body?.title === "string" ? item.body.title.trim() : "";
-  return summary || title || undefined;
-}
-
-function groupableReceiptKind(item: FeedItem): "rule" | "memory" | undefined {
-  if (item.kind === "rule" && item.body?.action !== "undone" && ruleText(item)) return "rule";
-  if (item.kind === "memory" && memoryText(item)) return "memory";
-  return undefined;
-}
-
-/** Fold in-window `action: "undone"` rule lines back into their original rule entry so no second orphaned line renders. */
-function foldRuleUndos(lines: DisplayLine[]): { lines: DisplayLine[]; undoneIds: Set<string> } {
-  const originals = new Set<string>();
-  for (const line of lines) {
-    if (line.kind === "feed" && line.item.kind === "rule" && line.item.body?.action !== "undone" && ruleText(line.item)) {
-      originals.add(line.item.id);
-    }
-  }
-  const undoneIds = new Set<string>();
-  const kept: DisplayLine[] = [];
-  for (const line of lines) {
-    if (line.kind === "feed" && line.item.kind === "rule" && line.item.body?.action === "undone" && line.item.ref && originals.has(line.item.ref)) {
-      undoneIds.add(line.item.ref);
-      continue;
-    }
-    kept.push(line);
-  }
-  return { lines: kept, undoneIds };
-}
-
-/** Merge contiguous runs of >=2 rules or >=2 memories into one collapsible `rule_group`, keeping day boundaries intact. */
-function groupReceiptFeeds(lines: DisplayLine[], undoneIds: ReadonlySet<string>): DisplayLine[] {
-  const out: DisplayLine[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const row = lines[i];
-    const kind = row.kind === "feed" ? groupableReceiptKind(row.item) : undefined;
-    if (!kind) {
-      out.push(row);
-      i++;
-      continue;
-    }
-    const run: Extract<DisplayLine, { kind: "feed" }>[] = [];
-    while (i < lines.length) {
-      const next = lines[i];
-      if (next.kind !== "feed" || groupableReceiptKind(next.item) !== kind) break;
-      run.push(next);
-      i++;
-    }
-    if (run.length === 1) {
-      const single = run[0];
-      out.push(undoneIds.has(single.item.id) ? { ...single, undone: true } : single);
-    } else {
-      out.push({
-        kind: "rule_group",
-        id: `${kind}-group-${run[0].item.id}`,
-        receiptKind: kind,
-        items: run.map((entry) => ({
-          item: entry.item,
-          ...(undoneIds.has(entry.item.id) ? { undone: true } : {}),
-        })),
-      });
-    }
-  }
-  return out;
-}
+type Single = Extract<FeedRow, { kind: "feed" }>;
+type Exchange = Extract<ChatLine, { kind: "segment" }>;
 
 function isWorkCard(item: FeedItem): boolean {
   return item.kind === "plan" || item.kind === "task";
@@ -204,7 +154,53 @@ function isWorkCard(item: FeedItem): boolean {
 
 function inputSeq(line: ChatLine): number | undefined {
   if (isRoundLine(line)) return line.lines.map(inputSeq).find((seq) => seq !== undefined);
-  return line.kind === "segment" ? line.seg.user?.input?.logicalInputSeq ?? (line.seg.user?.rawInput ?? line.seg.actionInput?.rawInput)?.[0]?.seq : undefined;
+  if (line.kind !== "segment") return;
+  const { user, actionInput, steps, answer } = line.seg;
+  return user?.input?.logicalInputSeq ?? (user?.rawInput ?? actionInput?.rawInput)?.[0]?.seq
+    ?? (steps[0] ? stepPosition(steps[0]).seq : answer?.seq);
+}
+
+/** The manager snapshots the current tail even for an independent event the following day.
+ *  Keep late receipts with the exchange, but leave later days and events outside a legacy time range independent. */
+function belongsTo({ seg, live }: Exchange, item: FeedItem): boolean {
+  const end = seg.end ?? seg.answer?.ts ?? seg.start;
+  if (!end || live || Date.parse(item.at) <= Date.parse(end)) return true;
+  if (item.after_seq !== undefined) return sameDay(item.at, end) || (!!seg.answer && item.after_seq < seg.answer.seq);
+  // A legacy page receipt may post after the final text of the exchange that wrote it.
+  return (item.kind === "memory" || item.kind === "rule") && sameDay(item.at, end) && seg.steps.some((step) =>
+    step.kind === "tool" ? personaCall(step.use)?.tool.did === "knowledge_change"
+      : step.kind === "fold" && step.item.fold?.tool_names?.some((name) => personaTool(name)?.did === "knowledge_change"));
+}
+
+function toldNotice({ seg }: Exchange, text: string): boolean {
+  return seg.answer?.text?.trim() === text ||
+    seg.steps.some((s) => (s.kind === "notice" || s.kind === "text") && s.item.text?.trim() === text);
+}
+
+const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
+
+function receiptKind(item: FeedItem): "rule" | "memory" | undefined {
+  const words = (v: unknown) => typeof v === "string" && v.trim();
+  if (item.kind === "rule" && item.body?.action !== "undone" && words(item.body?.rule)) return "rule";
+  if (item.kind === "memory" && (words(item.body?.summary) || words(item.body?.title))) return "memory";
+}
+
+/** Only adjacent changes of the same kind on the same day share a disclosure. */
+function appendRow(rows: DisplayLine[], row: Single) {
+  const kind = receiptKind(row.item);
+  const last = rows.at(-1);
+  const previous = last?.kind === "rule_group" ? last.items[0].item : last?.kind === "feed" ? last.item : undefined;
+  if (kind && previous && sameDay(row.item.at, previous.at)) {
+    if (last?.kind === "rule_group" && last.receiptKind === kind) {
+      last.items.push(row);
+      return;
+    }
+    if (last?.kind === "feed" && receiptKind(last.item) === kind) {
+      rows[rows.length - 1] = { kind: "rule_group", id: `${kind}-group-${last.item.id}`, receiptKind: kind, items: [last, row] };
+      return;
+    }
+  }
+  rows.push(row);
 }
 
 /** The local day of a time, as a day line takes it (`withDays`). */

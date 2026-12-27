@@ -17,10 +17,16 @@ export function isLegacyScheduledRunNotice(it: FeedItem): boolean {
   return LEGACY_SCHEDULED_RUN_NOTICE.test(field(it, "text")?.trim() ?? "");
 }
 
+/** The manager assigns this stable namespace to instruction sync conflicts, including About me edits.
+ *  These are historical reports for Settings, not messages in the exchange that triggered the sync. */
+export const instructionConflict = (it: FeedItem) => it.kind === "notice" && it.id.startsWith("instruction-conflict-");
+
+const outsideChat = (it: FeedItem) => instructionConflict(it) || isLegacyScheduledRunNotice(it);
+
 /** `notice`: a line the hub wrote in the user's language (#4305), e.g. a routine running again once the computer and
  *  model are ready; undefined when it has no words or is a hidden legacy scheduled-run broadcast. */
 export function feedNotice(it: FeedItem): string | undefined {
-  if (it.kind !== "notice" || isLegacyScheduledRunNotice(it)) return undefined;
+  if (it.kind !== "notice" || outsideChat(it)) return undefined;
   return field(it, "text")?.trim() || undefined;
 }
 
@@ -43,7 +49,7 @@ const RETIRED_FEED_KINDS: ReadonlySet<string> = new Set(["receipt", "report", "r
 export function drawnFeed(feed: FeedItem[]): FeedItem[] {
   return feed.filter((it) => !RETIRED_FEED_KINDS.has(it.kind) &&
     !sentByPersona(it) && !assistantAnswered(it) &&
-    !isLegacyScheduledRunNotice(it) && !legacyToolApproval(it));
+    !outsideChat(it) && !legacyToolApproval(it));
 }
 
 function legacyToolApproval(it: FeedItem): boolean {

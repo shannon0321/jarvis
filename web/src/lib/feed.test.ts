@@ -25,7 +25,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
-function seg(id: string, userMin: number, steps: Segment["steps"] = []): ChatLine {
+function seg(id: string, userMin: number, steps: Segment["steps"] = []): Extract<ChatLine, { kind: "segment" }> {
   const s = { id, user: { id: id + "u", text: "m", images: [], ts: ago(userMin), contexts: [] }, steps, start: ago(userMin), tools: 0, thoughts: 0, replies: 0, folds: [] } as Segment;
   return { kind: "segment", id, seg: s, live: false };
 }
@@ -55,21 +55,21 @@ describe("the assistant's feed among the chat's lines (docs/assistant/unified-en
     expect(ids.filter((i) => !i.startsWith("day-"))).toEqual(["s1", "feed-early", "s2", "feed-mid"]);
   });
 
-  it("places anchored work by logical input and leaves work without an anchor in its own row", () => {
+  it("orders work by logical input or legacy time without binding to an unrelated call", () => {
     const withInput = (id: string, min: number, seq: number): ChatLine => {
       const line = seg(id, min, [{ kind: "tool", id: `use-${id}`, images: [],
         use: { id: `use-${id}`, kind: "tool_use", role: "assistant", seq: seq + 1 } }]);
       if (line.kind === "segment" && line.seg.user) line.seg.user.rawInput = [{ id, kind: "text", role: "user", seq }];
       return line;
     };
-    const first = withInput("first", 10, 1);
-    const second = withInput("second", 5, 10);
-    const anchored = { ...feed("anchored", 2), after_seq: 2 };
-    const unanchored = { ...feed("unanchored", 8), ref: undefined };
+    const first = withInput("first", noon(1), 1);
+    const second = withInput("second", noon(1, 5), 10);
+    const anchored = { ...feed("anchored", noon(1, 8)), after_seq: 2 };
+    const unanchored = { ...feed("unanchored", noon(1, 2)), ref: undefined };
     const rows = displayLines([first, second], [unanchored, anchored]).filter((row) => row.kind === "chat");
-    expect(rows.map((row) => row.id)).toEqual(["first", "second", "feed-unanchored"]);
+    expect(rows.map((row) => row.id)).toEqual(["first", "feed-unanchored", "second"]);
     expect(rows.map((row) => row.line.kind === "segment" && row.line.seg.steps.map((step) => step.id))).toEqual([
-      ["use-first", "work-feed-anchored"], ["use-second"], ["work-feed-unanchored"],
+      ["use-first", "work-feed-anchored"], ["work-feed-unanchored"], ["use-second"],
     ]);
   });
 
@@ -147,6 +147,24 @@ describe("feed notices", () => {
     expect(feedNotice(feed("empty", 1, "notice"))).toBeUndefined();
     expect(feedNotice(notice(3))).toBeUndefined();
     expect(feedNotice({ ...notice("a message to a task"), kind: "routed" })).toBeUndefined();
+  });
+
+  it("keeps instruction sync history out of chat without suppressing unrelated notices", () => {
+    const sync = { ...notice("Both versions kept"), id: "instruction-conflict-first" };
+    const recovery = notice("Sync resumed");
+    expect(feedNotice(sync)).toBeUndefined();
+    expect(drawnFeed([sync, recovery, { ...sync, id: "instruction-conflict-second" }])).toEqual([recovery]);
+  });
+
+  it("shows a runtime notice, a reply and a manager notice once each, without silencing a later exchange", () => {
+    const item: Item = { kind: "notice", role: "system", id: "work", seq: 2, text: "A warning" };
+    const first = seg("first", noon(2), [{ kind: "notice", id: item.id, item }]);
+    first.seg.answer = { kind: "text", role: "assistant", id: "reply", seq: 3, text: "Ready", ts: ago(noon(2, 4)) };
+    const entries = ["A warning", "Ready", "New alert", "New alert", "A warning"].map((text, i) =>
+      ({ ...notice(text), at: ago(noon(i === 4 ? 1 : 2, i + 1)), id: String(i) }));
+    entries.push({ ...entries[2], id: "copy" });
+    const rows = displayLines([first, seg("second", noon(1))], entries);
+    expect(rows.filter((r) => r.kind !== "day").map((r) => r.id)).toEqual(["first", "feed-2", "feed-3", "second", "feed-4"]);
   });
 
   it("shows the hub's recovery text but hides persisted scheduled runs in both languages", () => {
@@ -254,8 +272,11 @@ describe("rule and memory receipt grouping and in-place undo folding", () => {
   });
 
   it("groups >=2 adjacent rules or memories into rule_group and folds in-window undos into the original entry", () => {
+    const first = seg("s1", noon(1)), second = seg("s2", noon(1, 10));
+    first.seg.end = ago(noon(1, 4));
+    second.seg.end = ago(noon(1, 14));
     const out = displayLines(
-      [seg("s1", noon(1, 0)), seg("s2", noon(1, 10))],
+      [first, second],
       [
         rule("r1", noon(1, 1), "First rule"),
         rule("r2", noon(1, 2), "Second rule"),
@@ -266,8 +287,8 @@ describe("rule and memory receipt grouping and in-place undo folding", () => {
       ],
     ).filter((row) => row.kind !== "day");
 
-    expect(out.map((row) => row.kind)).toEqual(["chat", "rule_group", "chat", "rule_group"]);
-    const rules = out[1];
+    expect(out.map((row) => row.kind)).toEqual(["chat", "chat"]);
+    const [rules, memories] = out.flatMap((row) => row.kind === "chat" && row.line.kind === "segment" ? row.line.seg.feed ?? [] : []);
     expect(rules.kind === "rule_group" && rules.receiptKind).toBe("rule");
     if (rules.kind === "rule_group") {
       expect(rules.items.map((e) => [e.item.id, Boolean(e.undone)])).toEqual([
@@ -276,11 +297,52 @@ describe("rule and memory receipt grouping and in-place undo folding", () => {
         ["r3", false],
       ]);
     }
-    const memories = out[3];
     expect(memories.kind === "rule_group" && memories.receiptKind).toBe("memory");
     if (memories.kind === "rule_group") {
       expect(memories.items.map((e) => e.item.id)).toEqual(["m1", "m2"]);
     }
+  });
+
+  it("keeps a mixed receipt group in the same order when the next exchange arrives", () => {
+    const first = seg("first", noon(1)), next = seg("next", noon(1, 10));
+    first.seg.user!.rawInput = [{ id: "one", seq: 1, kind: "text", role: "user" }];
+    first.seg.answer = { id: "reply", seq: 4, kind: "text", role: "assistant", text: "Saved", ts: ago(noon(1, 3)) };
+    next.seg.user!.rawInput = [{ id: "two", seq: 7, kind: "text", role: "user" }];
+    const late = { ...memory("late", noon(1, 6), "Second"), after_seq: 5 };
+    const older = memory("older", noon(1, 1), "First");
+    const live = displayLines([first], [late, older]);
+    expect(live.at(-1)).toMatchObject({ line: { seg: { feed: [{ kind: "rule_group", items: [
+      { item: { id: "older" } }, { item: { id: "late" } },
+    ] }] } } });
+    expect(displayLines([first, next], [older, late]).slice(0, -1)).toEqual(live);
+    expect(first.seg.feed).toBeUndefined();
+  });
+
+  it("keeps an unanchored page receipt with the knowledge work even when its clock is later than the final words", () => {
+    const first = seg("first", noon(1), [{ kind: "tool", id: "write", images: [],
+      use: { id: "write", seq: 2, kind: "tool_use", role: "assistant", tool_name: "knowledge_patch" } }]);
+    first.seg.answer = { id: "reply", seq: 3, kind: "text", role: "assistant", text: "Saved", ts: ago(noon(1, 2)) };
+    const page = memory("late", noon(1, 4), "Guide");
+    const result = displayLines([first], [page, page]).filter((row) => row.kind !== "day");
+    expect(result).toMatchObject([{ kind: "chat", line: { seg: { feed: [{ item: page }] } } }]);
+  });
+
+  it("keeps independent events and the next day's receipts in sight outside a folded round", () => {
+    const first = seg("first", noon(3));
+    first.seg.user!.rawInput = [{ id: "one", seq: 1, kind: "text", role: "user" }];
+    first.seg.end = ago(noon(3, 3));
+    const hidden = seg("round", noon(1));
+    hidden.seg.user!.rawInput = [{ id: "two", seq: 8, kind: "text", role: "user" }];
+    const background: ChatLine = { kind: "rollover", id: "folded", live: false, lines: [hidden] };
+    const result = displayLines([first, background], [
+      { ...memory("tomorrow", noon(2), "Unrelated"), after_seq: 5 },
+      rule("outside", noon(3, 6), "Independent rule"),
+      feed("morning", noon(3, 7), "brief"),
+      rule("visible", noon(1, 1), "A visible rule"),
+    ]);
+    expect(result.filter((row) => row.kind === "day")).toHaveLength(3);
+    expect(result.filter((row) => row.kind !== "day").map((row) => row.id))
+      .toEqual(["first", "feed-outside", "feed-morning", "feed-tomorrow", "folded", "feed-visible"]);
   });
 
   it("keeps a single rule with in-place undo and retains an orphan undo whose original is outside the window", () => {

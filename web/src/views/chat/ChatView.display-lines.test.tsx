@@ -254,3 +254,40 @@ it.each([["m", true], ["other", false]] as const)("projects an exact message lin
     expect(host.querySelector('[data-supervision="running"]')).not.toBeNull();
   }
 });
+
+it("keeps each turn update above the reply through streaming, late feed delivery and history replay", async () => {
+  const work: Item[] = [
+    { ...baseItems[0], source: { kind: "scheduled_task", title: "Review" } },
+    { id: "read", seq: 101, role: "assistant", kind: "tool_use", tool_use_id: "read", tool_name: "Read", tool_input: { file_path: "guide.md" } },
+    { id: "result", seq: 102, role: "user", kind: "tool_result", tool_use_id: "read", text: "Draft" },
+  ];
+  const reply: Item = { id: "reply", seq: 103, role: "assistant", kind: "text", text: "Final reply", ts: "2026-11-15T10:03:00Z" };
+  const at = "2026-11-15T10:05:00Z";
+  const event = (kind: FeedItem["kind"], body: FeedItem["body"], id = String(kind)): FeedItem =>
+    ({ id, kind, conversation: "main", at, after_seq: 104, body });
+  const page = event("memory", { action: "updated", title: "Page title", page: "qa:page", summary: "Revised summary" });
+  const records = [
+    page, event("rule", { rule: "One rule", action: "added" }), event("brief", { title: "Morning briefing" }),
+    event("notice", { text: "Sync report" }, "instruction-conflict-first"),
+    event("notice", { text: "Sync report" }, "instruction-conflict-second"),
+    event("answered", { by: "assistant", answer: "Agent answer" }), event("routed", { from: "assistant", text: "Sent echo" }),
+    ...(["report", "review", "receipt"] as const).map((kind) => event(kind, { text: "Follow-up echo" })),
+    { ...event("plan", { plan: { id: "p", conversation: "main", tasks: [{ title: "Check", todo_id: "t" }], state: "started" } }), ref: "p" },
+    { ...event("task", {}), ref: "t" },
+  ];
+  feedState.items = [page];
+  transcriptState.reset({ items: work, preview: createLiveTextSource(reply.text!) });
+  await act(async () => root.render(<ChatView mid="m" sid="main" />));
+  await act(() => vi.dynamicImportSettled());
+  const order = () => [...host.querySelectorAll("[data-work-group], [data-testid=memory-line], [data-testid=rule-line], [data-testid=brief-card], [data-answer], [data-testid=feed-notice]")]
+    .map((el) => el.getAttribute("data-testid") ?? (el.hasAttribute("data-answer") ? "answer" : "work"));
+  expect(order()).toEqual(["work", "memory-line", "answer"]);
+  await act(async () => transcriptState.update({ items: [...work, reply], preview: null }));
+  for (const copy of [[...records, page], [...records].reverse()]) {
+    await act(async () => feedState.set(copy));
+    await act(() => vi.dynamicImportSettled());
+    expect(order()).toEqual(["work", "brief-card", "memory-line", "rule-line", "answer"]);
+    expect(host.textContent).not.toMatch(/Sync report|Sent echo|Agent answer|Follow-up echo/);
+    expect(host.textContent?.match(/Final reply/g)).toHaveLength(1);
+  }
+});

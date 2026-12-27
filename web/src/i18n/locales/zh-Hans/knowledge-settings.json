@@ -1,5 +1,6 @@
 {
   "title": "知识库",
+  "sync_notices_other": "指令同步冲突记录 · {count} 条",
   "local": "本地",
   "remote": "远端",
   "unmounted": "未挂载",

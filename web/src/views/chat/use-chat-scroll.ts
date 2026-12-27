@@ -174,7 +174,7 @@ export function useChatScroll({
     if (gliding) keep(readingPlace(el));
     else place.current = { ...place.current, reading: true };
   }, [halt, keep]);
-  useChatDisclosureScroll(scrollEl, { isFollowing, hold, follow, release, settle });
+  useChatDisclosureScroll(scrollEl, { isFollowing, hold, follow, release });
 
   const scrollRef = useCallback((el: HTMLDivElement | null) => {
     if (scroller.current !== el) halt();
