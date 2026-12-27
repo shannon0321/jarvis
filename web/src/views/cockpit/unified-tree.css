@@ -762,6 +762,10 @@ div.ut-node-meta:hover {
   background: var(--status-waiting);
 }
 
+.ut-fold-dots [data-state="agent"] {
+  background: var(--green);
+}
+
 /* over is green (the owner's ask, 2026-12-25) */
 .ut-fold-dots [data-state="done"] {
   background: var(--hue-green);

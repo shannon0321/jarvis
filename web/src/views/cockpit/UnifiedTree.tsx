@@ -152,10 +152,10 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
       if (part.group || !part.todo || part.place?.zone === "done") continue;
       const { state } = lookOf(part);
       const live = state === "live" || (state === "handed" && Boolean(part.goesOn));
-      map.set(part.id, subtaskMembers(part.todo, todos, part, { asking: Boolean(part.asking), live, lookup }, machines));
+      map.set(part.id, subtaskMembers(part.todo, todos, part, { asking: Boolean(part.asking), live, lookup, online }, machines));
     }
     return map;
-  }, [everyPart, todos, lookOf, lookup, machines]);
+  }, [everyPart, todos, lookOf, lookup, online, machines]);
 
   // What each open subtask waits for from upstream, which its second line says (TreeRows.tsx).
   const waitChains = useMemo(() => new Map(everyPart.flatMap((part) => part.group || !part.todo || part.place?.zone === "done" ? []
@@ -720,8 +720,8 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
 
   const treeRef = useRef<HTMLElement>(null);
   const members = useMemo(
-    () => subtaskMembers(todo, todos, task, { asking: asks.length > 0, live: task.running || Boolean(task.goesOn), lookup }, machines),
-    [todo, todos, task, asks.length, lookup, machines],
+    () => subtaskMembers(todo, todos, task, { asking: asks.length > 0, live: task.running || Boolean(task.goesOn), lookup, online }, machines),
+    [todo, todos, task, asks.length, lookup, online, machines],
   );
 
   // 700 ms DrawnTick hold for collaborating sub-agents transitioning Running/Waiting -> Completed (Scene 11!).

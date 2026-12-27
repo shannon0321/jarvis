@@ -83,6 +83,25 @@ describe("an owner's fold", () => {
   ];
   const under = (waits: number) => Array.from({ length: waits }, (_, i) => waiting(`w${i}`));
 
+  it("keeps a finished turn distinct from a released worker, an empty session and an offline helper across the fold", async () => {
+    const idle = { state: "idle", status: "idle" } as const;
+    await open([task("t", { agents: [agent("work"), helper("ready"), helper("new"), helper("off"), done("past")] })], [
+      session("work"), session("ready", { ...idle, completed_at: at(2) }),
+      session("new", { ...idle, awaiting_first_message: true }), session("off", { ...idle, status: "offline" }),
+    ]);
+    const fold = dots("x:worker:box/work");
+    expect(drawn(fold)).toEqual(["away", "done", "agent", "not_started"]);
+    expect(fold.title).toContain(t("cockpit.turn_finished"));
+    expect(fold.title).toContain(stateName("not_started"));
+    await click(fold);
+    const mark = (id: string) => q(`[data-agent-row="box/${id}"] [data-mark]`)!;
+    expect(mark("work").querySelector("[data-spinner].busy-motion")).not.toBeNull();
+    expect(mark("ready").querySelector('.ck-dot[data-s="agent"]')).not.toBeNull();
+    expect(mark("ready").parentElement!.getAttribute("aria-label")).toBe(t("cockpit.turn_finished"));
+    expect(mark("past").querySelector('[data-icon="check"]')).not.toBeNull();
+    expect([mark("new").dataset.mark, mark("off").dataset.mark]).toEqual(["not_started", "away"]);
+  });
+
   it("draws one dot for each of 5 helpers that wait or are through, and opens them where they hang, with no row for a fold", async () => {
     await open([task("t", { agents: [agent("work"), ...helpers(2, 3)] })], [session("work"), ...under(2)]);
     const fold = () => dots("x:worker:box/work");

@@ -11,6 +11,7 @@
   "shipped": "已上线",
   "view_changes": "查看改动",
   "finished": "已完成",
+  "turn_finished": "本轮已结束",
   "took": "用时 {duration}",
   "need_pairing": "{name} 想连到你的 Persona",
   "need_terminal": "终端在等你输入",

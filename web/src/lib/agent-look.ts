@@ -14,6 +14,19 @@ export interface AgentLook {
   shared?: boolean;
 }
 
+/** A finished turn is independent of the task's outcome. An empty session or a name alone has no result. */
+export function agentWorkMark(s: Session | undefined, state: AgentLook["state"] | undefined) {
+  if (state === "needs_you") return "needs";
+  if (state === "offline") return "away";
+  if (state === "waits") return "waits";
+  if (s?.status === "offline" || s?.status === "interrupted" || s?.archived) return "away";
+  if (s?.awaiting_first_message || s?.starting) return "not_started";
+  if (state === "working") return "live";
+  return (state === "idle" || state === "unread") && s && !s.turn_error ? "agent" : "unknown";
+}
+
+export type AgentWorkMark = ReturnType<typeof agentWorkMark>;
+
 /** `task`: the one its row names, as the mission has it. `state`: where a parent stands as its child sessions do (lib/child-sessions.ts). */
 export function agentLook(s: Session, task: MissionRow | undefined, state = sessionListState(s)): AgentLook {
   if (state === "needs_you" || state === "offline") return { state };

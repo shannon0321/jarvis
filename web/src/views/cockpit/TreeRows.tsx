@@ -41,6 +41,7 @@ import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
+import { Mark, workMarkLabel } from "../../ui/WorkMark";
 import { VerdictMark } from "../todos/VerdictMark";
 import { PartsStrip, partWords } from "./BatonLine";
 import { DrawnTick } from "./Glide";
@@ -50,9 +51,8 @@ import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
 import { revealNeed } from "./reveal-need";
 import { RollCount } from "./RollCount";
-import { Mark } from "./Row";
 import { closedEnd } from "./TaskRow";
-import { useWaitTitle, waitStateWord, waitTarget } from "./WaitChain";
+import { useWaitTitle, waitTarget } from "./WaitChain";
 
 const dots = (words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
 /** What gives way where the four runs-on parts have no room: directory first, then computer; model & effort stay whole. */
@@ -372,11 +372,11 @@ export function TreePartRow({ part, tier, now, agent, lookup, freshDone, hasChil
 
 /** "Waits ● <title>": the words of a wait, by the mark and the name of what is waited for. */
 function WaitWords({ item }: { item: WaitUpstream }) {
-  const title = useWaitTitle(item), said = waitStateWord(item.state);
+  const title = useWaitTitle(item);
   return (
     <>
       <span className="shrink-0">{t("cockpit.wait_row")}</span>
-      <span {...said ? { role: "img", "aria-label": said } : { "aria-hidden": true }} className="inline-flex shrink-0"><Mark state={item.state} inline calm /></span>
+      <span role="img" aria-label={workMarkLabel(item.state)} className="inline-flex shrink-0"><Mark state={item.state} inline calm /></span>
       <span className={cx("ck-words ut-trunc-text min-w-0", item.kind === "task" && item.broken ? "line-through" : "text-ink-2")}>{title}</span>
     </>
   );
@@ -487,16 +487,10 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
 /** A row's fold: what it holds, by each one's mark, and how to open it. */
 interface Fold { foldKey: string; marks: readonly DotState[]; open: boolean; onToggle: () => void }
 
-/** The word a dot stands for, as the row it holds would say it. */
-const DOT_WORD: Record<DotState, () => string> = {
-  needs: () => stateName("needs_you"), failed: () => stateName("failed"), live: () => stateName("working"), handed: () => stateName("working"),
-  waits: () => stateName("waiting"), away: () => stateName("offline"), done: () => t("cockpit.finished"), agent: () => stateName("idle"), undone: () => t("lib-todos.review_cancelled"),
-};
-
 /** "20 more · Waiting 2 · Done 18": how many rows a fold holds and how they stand, the most urgent first. */
 function foldWords(marks: readonly DotState[]): string {
   const counts = new Map<string, number>();
-  for (const word of [...marks].sort(byUrgency).map((mark) => DOT_WORD[mark]())) counts.set(word, (counts.get(word) ?? 0) + 1);
+  for (const word of [...marks].sort(byUrgency).map(workMarkLabel)) counts.set(word, (counts.get(word) ?? 0) + 1);
   return dots([t("cockpit.fold_more", { count: marks.length }), ...[...counts].map(([word, count]) => `${word} ${count}`)]);
 }
 
@@ -605,7 +599,6 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
         ]);
   const { branch } = placeOf({ cwd: "", ...session }, "");
   const tipTitle = sameTitle(displayName, called) ? taskTitle : displayName;
-  const markLabel = mark === "done" ? t("cockpit.finished") : stateName(mark === "failed" ? "failed" : mark === "waits" ? "waiting" : mark === "away" ? "offline" : mark === "needs" ? "needs_you" : mark === "live" ? "working" : "idle");
   // one that waits for another Agent's answer says whose, ahead of what it runs on, which is in its tip
   const waitsOn = mark === "waits" && ownWait?.kind === "agent" ? session?.work?.agent : undefined;
   const line = waitsOn ? <AgentWaitedFor agent={waitsOn} /> : statusNote;
@@ -626,7 +619,7 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
         {freshDone ? (
           <span className="ut-node-mark"><span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span></span>
         ) : (
-          <span role="img" aria-label={markLabel} className="ut-node-mark">
+          <span role="img" aria-label={workMarkLabel(mark)} className="ut-node-mark">
             <Mark state={mark} calm={current || !online || ended} />
           </span>
         )}
@@ -677,7 +670,7 @@ export function SingleWorkerRow({ member, displayName, showName, taskTitle, curr
         ]);
   const { branch } = placeOf({ cwd: "", ...session }, "");
   const tipTitle = sameTitle(displayName, called) && !showName ? taskTitle : displayName;
-  const markLabel = ended ? t("cockpit.finished") : mark === "done" ? t("cockpit.turn_handed_in") : stateName(mark === "failed" ? "failed" : mark === "waits" ? "waiting" : mark === "away" ? "offline" : mark === "needs" ? "needs_you" : mark === "live" ? "working" : "idle");
+  const markLabel = mark === "done" && !ended ? t("cockpit.turn_handed_in") : workMarkLabel(mark);
   const brand = <BrandSlot session={session} agent={who.agent} />;
 
   return (

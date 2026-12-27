@@ -18,13 +18,13 @@ import { useStore } from "../../lib/store";
 import { timeMs } from "../../lib/times";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoAgent } from "../../lib/todos";
-import { waitChainOf, type WaitState, type WaitUpstream } from "../../lib/wait-chain";
+import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, EASE, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
-import { Mark } from "../../ui/WorkMark";
+import { Mark, workMarkLabel } from "../../ui/WorkMark";
 import { useMission } from "./mission-context";
 import { revealNeed } from "./reveal-need";
 
@@ -66,21 +66,13 @@ function locateTaskInRail(origin: HTMLElement, todoId: string): boolean {
   return true;
 }
 
-function waitMarkWord(state: WaitState): string | undefined {
-  if (state === "unknown") return undefined;
-  if (state === "done") return t("cockpit.finished");
-  if (state === "undone") return t("lib-todos.review_cancelled");
-  const names = { needs: "needs_you", failed: "failed", live: "working", handed: "working", waits: "waiting", away: "offline", agent: "idle" } as const;
-  return stateName(names[state]);
-}
-
 /** A task's Line 2 waiting branch: "Waits ● <Unified Blocker Title> +N", routing directly to the upstream task or Agent. */
 export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonly WaitUpstream[]; baton?: string; nudge?: boolean }) {
   const [first] = waits, more = waits.length - 1;
   const ref = first.kind === "agent" ? first.agent : undefined;
   const named = useAgentTitle(ref?.mid, ref?.sid ?? "");
   const title = first.kind === "agent" ? ownTitle(named ?? first.title) : first.title;
-  const said = waitMarkWord(first.state);
+  const said = workMarkLabel(first.state);
   const broken = first.kind === "task" && first.broken;
   const clickable = first.kind === "task" || Boolean(ref);
   const lit = first.kind === "task" ? [first.todoId] : first.on ? [first.on.id] : [];
@@ -95,7 +87,7 @@ export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonl
   const body = (
     <>
       <span className="shrink-0">{t("cockpit.waits_for")}</span>
-      <span {...said ? { role: "img", "aria-label": said } : { "aria-hidden": true }} className="inline-flex shrink-0"><Mark state={first.state} inline calm /></span>
+      <span role="img" aria-label={said} className="inline-flex shrink-0"><Mark state={first.state} inline calm /></span>
       <span className="ck-wait-title" data-broken={broken || undefined}>{title}</span>
       {more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
       {clickable && <Icon name="chevronRight" size={10} className="ck-wait-go" />}

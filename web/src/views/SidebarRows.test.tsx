@@ -12,8 +12,10 @@ vi.mock("../lib/row-line", async (load) => {
   const real = await load<typeof import("../lib/row-line")>();
   return { ...real, rowEnd: (...a: Parameters<typeof real.rowEnd>) => (ends.push(a[0].session_id), real.rowEnd(...a)) };
 });
+import { t } from "../i18n";
 import { storeValue } from "../lib/compatibility";
 import { resetSessionAlertViews } from "../lib/session-list-state";
+import { stateName } from "../lib/state-labels";
 import { ariaKeyshortcuts, BINDINGS } from "../lib/shortcuts";
 import { reset, upsertSession } from "../lib/store";
 import { set } from "../lib/store-state";
@@ -68,6 +70,17 @@ describe("an Agent's mark", () => {
     await show(over);
     expect(state()).toBe(mark);
     expect(host.querySelectorAll("[data-state]")).toHaveLength(1);
+  });
+
+  it("distinguishes standing by after a turn from an empty session and a disconnected computer", async () => {
+    const dot = async (session: Partial<Session>, away = false) => {
+      const row = await show(session, { away });
+      const mark = row.querySelector<HTMLElement>(".status-mark")!;
+      return [mark.dataset.shape, mark.style.getPropertyValue("--mark-color"), mark.getAttribute("aria-label")];
+    };
+    expect(await dot({ completed_at: ago(3) })).toEqual(["dot", "var(--green)", t("cockpit.turn_finished")]);
+    expect(await dot({ awaiting_first_message: true })).toEqual(["dot", "var(--status-idle)", stateName("not_started")]);
+    expect(await dot({ completed_at: ago(3) }, true)).toEqual(["ring", "var(--status-offline)", null]);
   });
 
   it("is no alarm any more once its task is closed, or it was opened", async () => {

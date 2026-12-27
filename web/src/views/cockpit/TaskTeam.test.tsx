@@ -124,7 +124,7 @@ describe("the tree", () => {
     await open(task({ agents: [agent("work"), helper("old", 90, { title: "First walk", released_at: at(40) }), helper("bare", 80, { released_at: at(20) }), helper("orphan", 60, { via: "box/old", title: "Still here" })] }),
       [session("work"), session("orphan", { title: "协作 3 · Still here", state: "idle", status: "idle" })]);
     expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""]]);
-    const words = `${t("cockpit.fold_more", { count: 3 })} · ${t("cockpit.finished")} 2 · ${stateName("idle")} 1`;
+    const words = `${t("cockpit.fold_more", { count: 3 })} · ${t("cockpit.finished")} 2 · ${t("cockpit.turn_finished")} 1`;
     expect([drawn(fold()), fold().getAttribute("aria-expanded"), fold().getAttribute("aria-label"), fold().title]).toEqual([["done", "done", "agent"], "false", words, words]);
     await click(fold());
     expect(tree()[1]).toEqual(["2", "agent", "Still here", "w · Opus 5.6"]);

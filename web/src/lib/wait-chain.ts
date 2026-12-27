@@ -2,7 +2,7 @@
 // for. Read from what the manager already said (a dependency, a park's hand-over, a session's work state) and nothing
 // else: views/cockpit/WaitChain.tsx draws it at the top of a task's page, TreeRows.tsx on a subtask's second line.
 import { t } from "../i18n";
-import { agentLook } from "./agent-look";
+import { agentLook, agentWorkMark, type AgentWorkMark } from "./agent-look";
 import { foldedState } from "./child-sessions";
 import { sessionTitle } from "./format";
 import { closedWord, mainHasIt, taskLook, type Mission, type MissionNeed, type MissionRow, type TaskState } from "./mission";
@@ -13,7 +13,7 @@ import { closedUndone, type SessionLookup, type Todo } from "./todos";
 import type { Machine, Session } from "./types";
 
 /** How one waited for stands, as its mark draws it: a task by where it stands, an Agent by what it does. */
-export type WaitState = TaskState | "agent" | "unknown";
+export type WaitState = TaskState | AgentWorkMark;
 
 export interface WaitTask {
   kind: "task";
@@ -64,7 +64,7 @@ type AgentRef = NonNullable<NonNullable<Session["work"]>["agent"]>;
 const NOTHING: WaitChain = { waitingOn: [] };
 
 // what broke is first, then what asks the owner, what is at work, what waits, what is out of reach and what is over
-const RANK: Record<WaitState, number> = { failed: 0, undone: 0, needs: 1, live: 2, handed: 2, waits: 3, agent: 3, unknown: 3, away: 4, done: 5 };
+const RANK: Record<WaitState, number> = { failed: 0, undone: 0, needs: 1, live: 2, handed: 2, waits: 3, agent: 3, unknown: 3, not_started: 3, away: 4, done: 5 };
 
 function tasksWaitedFor(todo: Todo, { tasks, lookup, online }: WaitContext): WaitTask[] {
   // a manager of before names the prerequisites by id alone: what they are called is what the list has
@@ -101,7 +101,7 @@ export function agentUpstream(ref: AgentRef, own: string, { tasks, lookup, machi
   const asks = needs.some(({ session: by }) => by?.mid === mid && by.sid === sid);
   const does = session && agentLook(session, row, foldedState(session)).state;
   const away = !online || does === "offline" || machines.some((m) => m.id === mid && m.online === false) || !session && Boolean(lookup.gone?.(mid, sid));
-  const state: WaitState = asks || does === "needs_you" ? "needs" : away ? "away" : does === "working" ? "live" : does === "waits" ? "waits" : "agent";
+  const state = asks || does === "needs_you" ? "needs" : away ? "away" : agentWorkMark(session, does);
   return {
     kind: "agent", key: `agent:${mid}/${sid}`, agent: { mid, sid }, session, state,
     title: session ? sessionTitle(session) : ref.label?.trim() || t("lib-format.untitled_session"),
@@ -122,7 +122,7 @@ function agentsWaitedFor(todo: Todo, row: MissionRow, ctx: WaitContext): { found
   const found = [...refs.values()].map((ref) => agentUpstream(ref, todo.id, ctx));
   // the manager named whom it waits for where no run says which session that is: a name, and nothing to press
   const who = !found.length && row.wait?.kind === "agent" ? row.wait.who : undefined;
-  return { found: who ? [{ kind: "agent", key: `agent:${who}`, title: who, state: "agent" }] : found, since: since.sort(byTime)[0] };
+  return { found: who ? [{ kind: "agent", key: `agent:${who}`, title: who, state: "unknown" }] : found, since: since.sort(byTime)[0] };
 }
 
 /** What `todo`, whose row is `row`, waits for, the worst first. Nothing for one that is over. */

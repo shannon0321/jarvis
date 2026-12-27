@@ -92,7 +92,7 @@ describe("what a task waits for", () => {
   it("names whom the manager says it waits for, with no address, where no run says which session that is", () => {
     const view = todoView("someone_else", { wait: { kind: "agent", who: "Release bot" } });
     const [only, ...rest] = chainOf([task("t", { view })]).waitingOn;
-    expect([only, rest]).toEqual([{ kind: "agent", key: "agent:Release bot", title: "Release bot", state: "agent" }, []]);
+    expect([only, rest]).toEqual([{ kind: "agent", key: "agent:Release bot", title: "Release bot", state: "unknown" }, []]);
     // a run that says which one is believed instead
     expect(seen(chainOf([task("t", { view, agents: [link("a")] })], [session("a", "idle", waitsFor("x")), session("x", "idle")]))).toEqual([["agent:mac/x", "agent"]]);
   });
@@ -119,5 +119,6 @@ describe("what a task waits for", () => {
       session("b", "idle", { wait: { kind: "agent" }, work: { phase: "blocked", on: "agent", agent: { machine_id: "mac", session_id: "nameless" } } }),
     ]);
     expect(chain.waitingOn.map((w) => w.title)).toEqual(["Deploy helper", t("lib-format.untitled_session")]);
+    expect(chain.waitingOn.map((w) => w.state)).toEqual(["unknown", "unknown"]);
   });
 });

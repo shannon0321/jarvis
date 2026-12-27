@@ -1,13 +1,24 @@
 // Where a piece of work stands, in one small drawing: a row of the right column and its page, an Agent on it, and the lines of the chat that
 // name it, with their hover card. Its word and its line come from the same place (lib/mission.ts taskLook).
+import { t } from "../i18n";
+import type { AgentWorkMark } from "../lib/agent-look";
 import type { TaskState } from "../lib/mission";
+import { stateName } from "../lib/state-labels";
 import { Spinner } from "./atoms";
 import { Icon, type IconName } from "./icons";
 import { StateGlyph } from "./icons/StateGlyph";
 import "./work-mark.css";
 
-/** What a mark says: where a task stands, that a line is a reminder, that it is somebody, or a task this page has no row of (a broken ring). */
-export type MarkState = TaskState | "reminder" | "agent" | "unknown";
+export type MarkState = TaskState | AgentWorkMark | "reminder";
+
+/** Rows, folded dots and references to the same work share one spoken label. */
+export function workMarkLabel(state: TaskState | AgentWorkMark): string {
+  if (state === "done") return t("cockpit.finished");
+  if (state === "undone") return t("lib-todos.review_cancelled");
+  if (state === "agent") return t("cockpit.turn_finished");
+  const names = { needs: "needs_you", failed: "failed", live: "working", handed: "working", waits: "waiting", away: "offline", not_started: "not_started", unknown: "unknown" } as const;
+  return stateName(names[state]);
+}
 
 const ICONS: Readonly<Partial<Record<MarkState, readonly [IconName, string]>>> = {
   waits: ["clock", "text-status-waiting"], reminder: ["clock", "text-ink-3"],

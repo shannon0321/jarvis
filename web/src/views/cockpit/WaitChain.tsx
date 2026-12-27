@@ -10,22 +10,13 @@ import { openAgentBeside, openTask } from "../../lib/handoff";
 import { litBy } from "../../lib/lit";
 import { stateName } from "../../lib/state-labels";
 import { staticRunsLine } from "../../lib/unified-tree";
-import type { WaitChain as Chain, WaitState, WaitUpstream } from "../../lib/wait-chain";
+import type { WaitChain as Chain, WaitUpstream } from "../../lib/wait-chain";
 import { lasted } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { Mark } from "./Row";
+import { Mark, workMarkLabel } from "../../ui/WorkMark";
 import "./unified-tree.css";
-
-/** What a mark says, in a word, for whoever cannot see it. */
-export function waitStateWord(state: WaitState): string | undefined {
-  if (state === "unknown") return undefined;
-  if (state === "done") return t("cockpit.finished");
-  if (state === "undone") return t("lib-todos.review_cancelled");
-  const names = { needs: "needs_you", failed: "failed", live: "working", handed: "working", waits: "waiting", away: "offline", agent: "idle" } as const;
-  return stateName(names[state]);
-}
 
 /** Its name: a task's title, an Agent's as its row in the sidebar has it. */
 export function useWaitTitle(item: WaitUpstream): string {
@@ -84,7 +75,7 @@ function Blocker({ item }: { item: WaitUpstream }) {
   const title = useWaitTitle(item), { open, lit } = waitTarget(item), word = endWord(item);
   const broken = item.kind === "task" && item.broken;
   // said once: by the word at the end where there is one that stays, else by the mark
-  const spoken = word && !word.low ? undefined : waitStateWord(item.state);
+  const spoken = word && !word.low ? undefined : workMarkLabel(item.state);
   const tip = [title, item.kind === "task" && item.parent && t("cockpit.wait_in", { title: item.parent })].filter(Boolean).join("\n");
   const shape = "ut-wait grid w-full min-h-10 items-start gap-x-2.5 px-2.5 py-2 text-left pointer-coarse:min-h-11";
   const body = (

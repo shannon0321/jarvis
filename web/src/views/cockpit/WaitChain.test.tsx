@@ -80,9 +80,9 @@ describe("the band of what a task waits for", () => {
       task("over", { state: "done", parent: "Another goal" }),
       task("build", { state: "live", worker: { mid: "mac", sid: "seam", title: "Build the seam" } }),
       task("main", { byMain: true, state: "handed" }),
-      agent("named", { title: "Release bot", agent: undefined, state: "agent" }),
+      agent("named", { title: "Release bot", agent: undefined, state: "unknown" }),
     ] });
-    expect(marks()).toEqual(["failed", "needs", "live", "waits", "done", "live", "handed", "agent"]);
+    expect(marks()).toEqual(["failed", "needs", "live", "waits", "done", "live", "handed", "unknown"]);
     expect(rows().map((el) => [part(el, "title"), part(el, "end")])).toEqual([
       ["Task gone", t("lib-todos.review_cancelled")],
       ["① Review the approval card", stateName("needs_you")],

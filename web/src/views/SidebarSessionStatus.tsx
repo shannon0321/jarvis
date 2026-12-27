@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { awaitsReply, finishedUnopened, justFinished } from "../lib/agent-groups";
-import type { AgentLook } from "../lib/agent-look";
+import { agentWorkMark, type AgentLook } from "../lib/agent-look";
 import { heldLaunchWorking, launchForSession } from "../lib/launch-handoff";
 import { runtimeIdentity } from "../lib/runtime-list";
 import { heldSeen } from "../lib/seen-outbox";
@@ -67,11 +67,16 @@ export function SidebarSessionStatus({ session: s, look, away, alert }: { sessio
   const state = sessionListState(s), needs = state === "needs_you";
   const ended = !needs && alert === "alert", told = !needs && alert === "interrupted";
   const taskDone = useStore((st) => ended && endedTaskDone(s, st.todos));
-  const awaiting = useStore((st) => !told && awaitsReply(s, st.mutes));
-  const finished = useStore((st) => !told && justFinished(s, st.mutes));
-  const unopened = useStore((st) => !told && finishedUnopened(s, st.mutes));
+  const awaiting = useStore((st) => awaitsReply(s, st.mutes));
+  const finished = useStore((st) => justFinished(s, st.mutes));
+  const unopened = useStore((st) => finishedUnopened(s, st.mutes));
   if (away) return <><StatusMark state="offline" label={false} /><span className="sr-only">{t("sidebar.offline")}</span></>;
   if (ended) return <EndedMark taskDone={taskDone} />;
-  if (look === "waits" || look === "working") return <StatusMark state="working" waiting={look === "waits"} />;
-  return <StatusMark state={told && state === "unread" ? "idle" : state} awaiting={awaiting} finished={finished} unopened={unopened} />;
+  const mark = agentWorkMark(s, look);
+  if (mark === "away") return <StatusMark state="offline" />;
+  if (mark === "waits" || mark === "live") return <StatusMark state="working" waiting={mark === "waits"} />;
+  if (mark === "not_started") return <StatusMark state="not_started" />;
+  if (told) return <StatusMark state="idle" />;
+  const shown = state === "idle" && mark === "agent" ? "turn_finished" : state;
+  return <StatusMark state={shown} awaiting={awaiting} finished={finished} unopened={unopened} />;
 }

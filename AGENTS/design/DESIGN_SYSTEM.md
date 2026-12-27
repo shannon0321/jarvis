@@ -159,7 +159,8 @@ Agent states and their marks (`StatusMark`, `lib/state-labels.ts`, `AGENTS/proto
 | Unread, Just finished, Finished not opened | solid disc with its tick cut out: finished, and nobody has looked | `--status-unread` (`--green`) |
 | Awaiting reply | plain dot in the unread colour | `--status-unread` (`--green`) |
 | Ended unexpectedly (red dot) | alert dot (`ended_unexpectedly`) | `--red`, strictly gated by all 5 checks: abnormal stop, open linked to-do, no newer task successor, unviewed, non-restart |
-| Idle / Interrupted (demoted) | plain dot / muted second-line text | `--status-idle` / `--ink-3` |
+| Standing by after a turn | solid green dot in the sidebar and task tree | `--green` |
+| No turn yet or unknown / Interrupted (demoted) | plain dot / muted second-line text | `--status-idle` / `--ink-3` |
 | Offline | hollow ring | `--status-offline` |
 
 The shapes differ so a state never rests on colour alone. Cool blue (`--status-working`) keeps active work distinct from
@@ -959,9 +960,11 @@ tests read and a preview can serve.
     one only where it asks, failed or has the Agent in the middle; a press stands.
   - *No row is there only to be pressed* (`FoldDots`): what waits and what is over folds behind a dot each at the end of its owner's
     first line, the helpers of a subtask or of a task's one worker behind theirs, else behind the root's with the closed workers; in a
-    goal its waiting and finished subtasks and topics behind the root's. Each dot is drawn as its row draws the state (idle solid, hollow
-    only out of reach, a called off one a dash), the most urgent first; one each up to five, past that four with one at least of each
-    state, and `+N`. A press opens them where they hang, and the dots give way to an arrow that shuts them, at the same width. They open
+    goal its waiting and finished subtasks and topics behind the root's. An Agent standing by after a turn has a solid green dot
+    (`--green`) in both the row and the fold. A completed task or released worker has a green check in its row. An empty session
+    stays grey, an unreachable Agent has a hollow ring and a cancelled task a dash. The most urgent come first, one each up to five.
+    Past five, four stand for the most urgent states, followed by `+N`. A press opens them where they hang, and the dots give way
+    to an arrow that shuts them, at the same width. They open
     by themselves where they hold the Agent in the middle, and the root's also where nothing under it is at work; a press stands.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was

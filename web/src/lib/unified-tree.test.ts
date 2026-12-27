@@ -52,7 +52,7 @@ describe("unified-tree projection", () => {
     ]);
     const lookup: SessionLookup = (mid, sid) => sessions.get(`${mid}/${sid}`);
     const task = rowAlone(todo, lookup, Date.now());
-    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup }, MACHINES);
+    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup, online: true }, MACHINES);
 
     expect(m.workers.map((w) => w.key)).toEqual(["box/work"]);
     // Urgent (failed) pins before live within Running helpers
@@ -71,6 +71,20 @@ describe("unified-tree projection", () => {
     expect(m.runningHelpers[2].staticMeta).toContain("dev-mac-02");
   });
 
+  it("only marks a reachable collaborator standing by after a clean turn as ready", () => {
+    const todo = { id: "t", title: "Review", agents: [agent("work"), helper("review", 10)], view: todoView("agent_running") } as Todo;
+    const mark = (patch: Partial<Session>, online = true) => {
+      const lookup: SessionLookup = (_, id) => session(id, id === "work" ? {} : { state: "idle", status: "idle", ...patch });
+      const members = subtaskMembers(todo, [todo], rowAlone(todo, lookup, Date.now()), { asking: false, live: true, lookup, online }, MACHINES);
+      return members.waitingHelpers[0]?.mark;
+    };
+    expect(mark({ state: "unread", status: "done" })).toBe("agent");
+    expect(mark({ starting: true })).toBe("not_started");
+    expect(mark({ state: "unknown", status: "unknown" })).toBe("unknown");
+    expect(mark({ turn_error: "Interrupted" })).toBe("unknown");
+    expect(mark({ completed_at: at(2) }, false)).toBe("away");
+  });
+
   it("preserves #45 lookup.gone: an Agent with no pushed hub row is classified as waiting/away, never running", () => {
     const todo: Todo = {
       id: "t2", title: "Release", origin: "main", created_at: at(60), updated_at: at(1),
@@ -82,7 +96,7 @@ describe("unified-tree projection", () => {
       { gone: (mid: string, sid: string) => mid === "box" && sid === "gone-helper" },
     );
     const task = rowAlone(todo, lookup, Date.now());
-    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup }, MACHINES);
+    const m = subtaskMembers(todo, [todo], task, { asking: false, live: true, lookup, online: true }, MACHINES);
 
     expect(m.runningHelpers).toEqual([]);
     expect(m.waitingHelpers.map((h) => [h.key, h.mark, h.gone, h.away])).toEqual([

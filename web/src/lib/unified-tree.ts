@@ -2,7 +2,7 @@
 // classifies primary workers and recursive `source: "spawned"` collaborating sub-agents into the strict 3-tier gravity
 // order (Running on top -> Waiting/Idle collapsible -> Completed/Ended at the very bottom) while preserving static
 // `folder · model · effort` metadata and `#45` missing-row (`lookup.gone`) offline handling.
-import { agentLook } from "./agent-look";
+import { agentLook, agentWorkMark, type AgentWorkMark } from "./agent-look";
 import { agentKey } from "./agent-role";
 import { runsOn } from "./agent-runs";
 import { foldedState } from "./child-sessions";
@@ -12,7 +12,7 @@ import type { SessionLookup, Todo, TodoAgent } from "./todos";
 import type { Machine, Session } from "./types";
 
 export type TreeTier = "run" | "wait" | "done";
-export type AgentMarkState = "live" | "needs" | "failed" | "waits" | "away" | "done" | "agent";
+export type AgentMarkState = AgentWorkMark | "failed" | "done";
 
 export interface ClassifiedMember {
   row: TeamRow;
@@ -50,7 +50,7 @@ const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean)
 export type DotState = AgentMarkState | TaskState;
 
 /** Most urgent first; an idle Agent and a subtask called off weigh the same, and least. */
-const DOT_RANK: Record<DotState, number> = { needs: 0, failed: 1, live: 2, handed: 2, waits: 3, away: 4, done: 5, agent: 6, undone: 6 };
+const DOT_RANK: Record<DotState, number> = { needs: 0, failed: 1, live: 2, handed: 2, waits: 3, away: 4, done: 5, agent: 6, undone: 6, not_started: 6, unknown: 6 };
 export const byUrgency = (a: DotState, b: DotState) => DOT_RANK[a] - DOT_RANK[b];
 
 /** The dots a fold draws for the rows it holds, most urgent first: one for each up to five. Past five, four: one at least of
@@ -77,11 +77,13 @@ export function staticRunsLine(four: readonly string[], includeComputer = false)
   return dots(directory, model, effort) || computer || "";
 }
 
-/** Classifies a single TeamRow into its visual mark and 3-tier gravity bucket (run | wait | done). */
-export function classifyMember(
+interface MemberContext { lookup: SessionLookup; online: boolean }
+
+/** Classifies a worker or collaborator for both its row and its folded dot. */
+function classifyMember(
   row: TeamRow,
   task: MissionRow,
-  lookup: SessionLookup,
+  { lookup, online }: MemberContext,
   machines: readonly Machine[],
   parentMachineId?: string,
   nestedDepth = 0,
@@ -104,14 +106,8 @@ export function classifyMember(
   }
   const look = session && !session.archived ? agentLook(session, task, foldedState(session)) : undefined;
   // `#45`: an Agent whose row the hub no longer pushes (or whose computer is offline) is out of reach, never running.
-  const is = away || gone ? "offline" : look?.state ?? (at === "works" ? "working" : "offline");
-  const mark: AgentMarkState =
-    at === "handed" ? "done"
-    : is === "needs_you" ? "needs"
-    : is === "offline" ? "away"
-    : is === "working" ? "live"
-    : is === "waits" ? "waits"
-    : "agent";
+  const is = !online || away || gone ? "offline" : look?.state ?? (at === "works" ? "working" : "offline");
+  const mark = at === "handed" ? "done" : agentWorkMark(session, is);
   const tier: TreeTier = mark === "live" || mark === "needs" ? "run" : "wait";
   return {
     row, key, tier, mark, nestedDepth, session, away, gone, four, staticMeta,
@@ -124,7 +120,7 @@ export function subtaskMembers(
   todo: Todo,
   todos: readonly Todo[],
   task: MissionRow,
-  state: { asking: boolean; live: boolean; lookup: SessionLookup },
+  state: MemberContext & { asking: boolean; live: boolean },
   machines: readonly Machine[],
 ): SubtaskMembers {
   const team = taskTeam(todo, todos, state);
@@ -141,16 +137,16 @@ export function subtaskMembers(
     if (r.agent.source === "spawned") {
       // Depth 1 under primary worker -> nestedDepth 0; Depth >= 2 -> nestedDepth >= 1 (clamped visually with `↳`).
       const nestedDepth = Math.max(0, r.depth - (primary ? 1 : 0));
-      const c = classifyMember(r, task, state.lookup, machines, primaryMid, nestedDepth);
+      const c = classifyMember(r, task, state, machines, primaryMid, nestedDepth);
       if (c.tier === "run") runningHelpers.push(c);
       else waitingHelpers.push(c);
     } else {
-      workers.push(classifyMember(r, task, state.lookup, machines, undefined, 0));
+      workers.push(classifyMember(r, task, state, machines));
     }
   }
 
   for (const r of team.ended) {
-    const c = classifyMember(r, task, state.lookup, machines, primaryMid, 0);
+    const c = classifyMember(r, task, state, machines, primaryMid);
     if (r.agent.source === "spawned") doneHelpers.push(c);
     else endedWorkers.push(c);
   }
