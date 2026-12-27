@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -57,10 +59,37 @@ func TestIdleServerResumesOnceWithTheSameThreadAndReceipts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	next.app.onThread("turn/completed", map[string]any{"turn": map[string]string{"id": "t2", "status": "completed"}})
+	f.listed(func(s listedRow) bool { return s.SessionID == id && s.Status == proto.StatusIdle })
+	if err := f.node.Call(f.ctx, "session.close", map[string]any{"session_id": id, "only_idle": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	retired := f.listed(func(s listedRow) bool { return s.SessionID == id && s.Status == proto.StatusOffline })
+	if retired.Capabilities.StopCause != proto.StopIdle || retired.TurnError != "" {
+		t.Fatalf("quiet retirement: cause %q, error %q", retired.Capabilities.StopCause, retired.TurnError)
+	}
+	reopen := f.call("session.start", map[string]any{"resume_session_id": id})
+	reopened := f.spawned()
+	reopened.app.answer(reopened.app.receive("thread/resume"), map[string]any{"thread": map[string]string{"id": "thread-main"}})
+	if row := <-reopen; row.Status != proto.StatusIdle || row.Capabilities.StopCause != proto.StopUnknown {
+		t.Fatalf("resume without input: status %q cause %q", row.Status, row.Capabilities.StopCause)
+	}
+	r.reapIdle(r.cfg.Clock.Now().Add(time.Hour), time.Minute)
+	off = f.listed(func(s listedRow) bool { return s.SessionID == id && s.Status == proto.StatusOffline })
+	if off.Capabilities.StopCause != proto.StopIdle {
+		t.Fatalf("a resume without input lost the completion: %q", off.Capabilities.StopCause)
+	}
+	if err := f.node.Call(f.ctx, "session.close", map[string]string{"session_id": id}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.listed(func(s listedRow) bool { return s.SessionID == id }); row.Capabilities.StopCause != proto.StopUnknown {
+		t.Fatal("an explicit close kept an earlier idle stop")
+	}
 }
 
 func TestIdleRetirementProtectsOutstandingWork(t *testing.T) {
 	for name, protect := range map[string]func(*Runtime, *companionSession){
+		"empty":      func(_ *Runtime, s *companionSession) { s.turns = nil },
 		"drain":      func(r *Runtime, s *companionSession) { r.draining = true },
 		"card":       func(_ *Runtime, s *companionSession) { s.cards["open"] = activeCard{} },
 		"queue":      func(_ *Runtime, s *companionSession) { s.row.Queued = []string{"later"} },
@@ -79,8 +108,10 @@ func TestIdleRetirementProtectsOutstandingWork(t *testing.T) {
 			s := r.newSession(Profile{}, "")
 			r.sessions[s.row.SessionID] = s
 			s.row.SourceThreadID = "thread"
+			s.turns = []string{"previous"}
 			s.ready = true
 			s.process = &companion{primary: s, threads: map[string]*companionSession{"thread": s}}
+			s.process.used.Touch(time.Unix(1, 0))
 			protect(r, s)
 			r.reapIdle(time.Unix(100, 0), time.Minute)
 			if s.process == nil {
@@ -111,11 +142,11 @@ func TestIdleReaperFencesLateEventsAndDoesNotRebuildUnchangedSummaries(t *testin
 	if err := json.Unmarshal(first.summary, &row); err != nil || row.Title != "updated" {
 		t.Fatal(err, row.Title)
 	}
-	if !r.reserveIdleLocked(first) {
+	if !r.reserveIdleLocked(first, harness.ProcessReaped) {
 		t.Fatal("not reserved")
 	}
 	app.event(Message{Method: "turn/started", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"late"}}`)})
-	app.ended()
+	app.ended(true)
 	if first.turn != "" || first.row.Status != proto.StatusOffline {
 		t.Fatal("retired server updated the session")
 	}
@@ -126,12 +157,14 @@ func TestCompanionExitKeepsTheLastTurnOutcomeAcrossHandover(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, turn, failure string
 		cause                       proto.StopCause
+		wantError                   bool
 	}{
-		{"idle", proto.StatusIdle, "", "", proto.StopIdle},
-		{"done", proto.StatusDone, "", "", proto.StopIdle},
-		{"killed", proto.StatusWorking, "running", "", proto.StopUnknown},
-		{"awaiting input", proto.StatusBlocked, "running", "", proto.StopUnknown},
-		{"failed before retirement", proto.StatusIdle, "", "turn failed", proto.StopUnknown},
+		{"empty", proto.StatusIdle, "", "", proto.StopUnknown, false},
+		{"done", proto.StatusDone, "", "", proto.StopIdle, false},
+		{"killed", proto.StatusWorking, "running", "", proto.StopUnknown, true},
+		{"awaiting input", proto.StatusBlocked, "running", "", proto.StopUnknown, true},
+		{"failed before retirement", proto.StatusIdle, "", "turn failed", proto.StopUnknown, true},
+		{"interrupted", proto.StatusInterrupted, "", "", proto.StopUnknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -146,10 +179,10 @@ func TestCompanionExitKeepsTheLastTurnOutcomeAcrossHandover(t *testing.T) {
 				p.turnStateLocked(s, nativeTurn{ID: tc.turn}, true)
 			}
 			before := s.record()
-			p.ended()
+			p.ended(true)
 			for _, row := range []proto.Session{s.snapshot(), r.restored(before).snapshot(), r.restored(s.record()).snapshot()} {
 				if row.Status != proto.StatusOffline || row.Capabilities.StopCause != tc.cause ||
-					(row.TurnError != "") != (tc.cause == proto.StopUnknown) || tc.failure != "" && row.TurnError != tc.failure {
+					(row.TurnError != "") != tc.wantError || tc.failure != "" && row.TurnError != tc.failure {
 					t.Fatalf("exit: %s, cause %q, error %q", row.Status, row.Capabilities.StopCause, row.TurnError)
 				}
 			}
@@ -160,6 +193,67 @@ func TestCompanionExitKeepsTheLastTurnOutcomeAcrossHandover(t *testing.T) {
 	}
 }
 
+func TestNativeChildCompletionSurvivesLaterThreadAvailabilityAndIdleReap(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{})
+	parent := r.newSession(Profile{}, "")
+	parent.row.SourceThreadID, parent.ready = "parent", true
+	p := &companion{r: r, primary: parent, threads: map[string]*companionSession{"parent": parent}}
+	parent.process = p
+	r.sessions[parent.row.SessionID] = parent
+	p.childLocked(parent, "child", "Worker", "worker", "", "running", "", "")
+	p.event(Message{Method: "turn/started", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"turn"}}`)})
+	p.event(Message{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"turn","status":"completed"}}`)})
+	p.event(Message{Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"child","status":{"type":"idle"}}`)})
+	p.event(Message{Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"child","status":{"type":"notLoaded"}}`)})
+	child := p.threads["child"]
+	if got := child.snapshot(); got.Status != proto.StatusIdle || got.Capabilities.StopCause != proto.StopUnknown {
+		t.Fatalf("live child = %q (%q)", got.Status, got.Capabilities.StopCause)
+	}
+	if !r.reserveIdleLocked(parent, harness.ProcessReaped) {
+		t.Fatal("finished child pinned the app-server")
+	}
+	p.ended(false) // Closing the retired transport cannot override the receipt.
+	if got := child.snapshot(); got.Status != proto.StatusOffline || got.Capabilities.StopCause != proto.StopIdle || got.TurnError != "" {
+		t.Fatalf("reaped child = %q (%q), error %q", got.Status, got.Capabilities.StopCause, got.TurnError)
+	}
+	if parent.row.Capabilities.StopCause != proto.StopUnknown {
+		t.Fatal("the empty parent acquired a completed turn")
+	}
+}
+
+func TestAppServerUsesItsEnginesLifecycleMapping(t *testing.T) {
+	t.Parallel()
+	engine := harnesspolicy.Engine{ID: "fixture", Family: harnesspolicy.FamilyAppServer, Lifecycle: harnesspolicy.Lifecycle{
+		FinishSignal: "settled", PreserveOnIdleReap: true,
+	}}
+	r := NewRuntime(Config{Dialect: engine.ID})
+	r.engine = engine
+	r.bridge = harness.NewBridge(harness.BridgeHooks{Lifecycle: engine.Lifecycle})
+	s := r.newSession(Profile{}, "")
+	s.row.SourceThreadID, s.ready = "fixture-thread", true
+	p := &companion{r: r, primary: s, threads: map[string]*companionSession{"fixture-thread": s}}
+	s.process = p
+	r.sessions[s.row.SessionID] = s
+	for _, tc := range []struct{ event, status string }{
+		{`{"threadId":"fixture-thread","turn":{"id":"first","status":"completed"}}`, proto.StatusIdle},
+		{`{"threadId":"fixture-thread","turn":{"id":"second","status":"settled","error":{"message":"Fixture error"}}}`, proto.StatusIdle},
+		{`{"threadId":"fixture-thread","turn":{"id":"third","status":"settled"}}`, proto.StatusDone},
+	} {
+		p.event(Message{Method: "turn/completed", Params: json.RawMessage(tc.event)})
+		if got := s.row.Status; got != tc.status || s.snapshot().Status != proto.StatusIdle {
+			t.Fatalf("%s recorded %q, want %q and a public idle row", tc.event, got, tc.status)
+		}
+	}
+	p.childLocked(s, "child", "Worker", "worker", "", "settled", "", "third")
+	if child := p.threads["child"]; child.row.Status != proto.StatusDone || s.row.Subagents[0].Running {
+		t.Fatal("child did not use the engine's finish signal")
+	}
+	if !r.reserveIdleLocked(s, harness.ProcessReaped) || s.row.Status != proto.StatusOffline || s.row.Capabilities.StopCause != proto.StopIdle {
+		t.Fatalf("fixture reap = %q (%q)", s.row.Status, s.row.Capabilities.StopCause)
+	}
+}
+
 func TestLegacyCompanionWithoutTurnEvidenceStaysUnknown(t *testing.T) {
 	t.Parallel()
 	r := NewRuntime(Config{})
@@ -167,6 +261,15 @@ func TestLegacyCompanionWithoutTurnEvidenceStaysUnknown(t *testing.T) {
 	row := r.restored(s.record()).snapshot()
 	if row.Status != proto.StatusOffline || row.Capabilities.StopCause != proto.StopUnknown || row.TurnError != "" {
 		t.Fatal("invented a stop outcome for a legacy session")
+	}
+}
+
+func TestLegacyCompanionKeepsItsRecordedIdleObservation(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{})
+	s := r.restored(stored{Session: "worker", Thread: "thread", UpdatedAt: r.cfg.Clock.Now(), LastStatus: proto.StatusIdle})
+	if row := r.restored(s.record()).snapshot(); row.Status != proto.StatusOffline || row.Capabilities.StopCause != proto.StopIdle || row.TurnError != "" {
+		t.Fatalf("legacy idle observation was lost: %+v", row)
 	}
 }
 
@@ -185,7 +288,7 @@ func TestAnEndedServerLeavesNoWorkOnItsThreads(t *testing.T) {
 	if !s.busy(now) {
 		t.Fatal("a command in the background is no work")
 	}
-	p.ended()
+	p.ended(false)
 	if s.row.Status != proto.StatusOffline || s.busy(now) {
 		t.Fatalf("still busy without a server: %+v", s.row)
 	}

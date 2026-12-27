@@ -1140,6 +1140,7 @@
           "background_waiting": true,
           "starting": true,
           "quiet": true,
+          "awaiting_first_message": true,
           "seen_at": "2026-01-02T03:04:05Z",
           "completed_at": "2026-01-02T03:04:05Z",
           "state_since": "2026-01-02T03:04:05Z",

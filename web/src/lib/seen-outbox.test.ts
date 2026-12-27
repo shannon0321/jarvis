@@ -12,6 +12,13 @@ const row = (patch: Partial<Session> = {}): Session => ({
 });
 
 describe("seen outbox", () => {
+  it("keeps the completion unread through an idle reap until the same turn is seen", () => {
+    const stopped = row({ status: "offline", capabilities: { stop_cause: "idle" }, completed_at: new Date(T0).toISOString() });
+    expect(turnUnseen(stopped)).toBe(true);
+    expect(turnUnseen(seenCopy(stopped))).toBe(false);
+    expect(turnUnseen({ ...stopped, capabilities: { stop_cause: "restart" } })).toBe(false);
+  });
+
   it("only waits for unread agents", () => {
     expect(newMark(row(), T0)).toBeDefined();
     expect(newMark(row({ state: "idle" }), T0)).toBeUndefined();

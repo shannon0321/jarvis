@@ -154,8 +154,8 @@ func (a *Native) ProjectSession(row *proto.Session) {
 func (a *Native) DecorateChannels(row *proto.Session) {
 	caps := row.Capabilities
 	if !a.HasSlashCommands() || caps == nil || caps.Harness == nil || !caps.Send || row.Assistant ||
-		row.PendingSwitch != nil || row.AgentSurface == "desktop" || row.Starting || row.AwaitingFirstMessage ||
-		row.Status == proto.StatusOffline || row.SourceKind != proto.SourceRuntime && host.ParsePane(row.PaneID).Kind != host.Herdr {
+		row.PendingSwitch != nil || row.AgentSurface == "desktop" || row.Starting || row.Status == proto.StatusOffline ||
+		row.SourceKind != proto.SourceRuntime && (row.AwaitingFirstMessage || host.ParsePane(row.PaneID).Kind != host.Herdr) {
 		return
 	}
 	copy, descriptor := *caps, *caps.Harness

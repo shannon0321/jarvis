@@ -168,13 +168,14 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 			r.mu.Unlock()
 			return nil, nil
 		}
-		if !r.reserveIdleLocked(s) {
+		if !r.reserveIdleLocked(s, harness.ProcessExitedQuietly) {
 			r.mu.Unlock()
 			return nil, &rpc.Error{Code: "agent_busy"}
 		}
 		r.mu.Unlock()
 		err := r.finishIdle(app)
 		r.mu.Lock()
+		r.keepLocked()
 		r.publishLocked()
 		r.mu.Unlock()
 		return nil, err
@@ -226,6 +227,12 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		// A session State listed has not run since: what needs it running waits until a message resumes it.
 		switch method {
 		case "session.close":
+			r.mu.Lock()
+			if harness.ClearIdleStop(&s.row) {
+				r.keepLocked()
+				r.publishLocked()
+			}
+			r.mu.Unlock()
 			return nil, nil
 		case "session.rewind", "session.compact":
 			return nil, &rpc.Error{Code: "unsupported", Data: notDelivered}
@@ -246,7 +253,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 			r.keepLocked()
 		}
 		r.mu.Unlock()
-		app.ended()
+		app.ended(false)
 		return nil, nil
 	case "session.fork":
 		r.mu.Lock()
@@ -386,6 +393,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 			if existing.row.Status == proto.StatusOffline {
 				p.ContextBinding = cmp.Or(p.ContextBinding, contextpolicy.Binding(existing.row))
 				s.row.SessionID = existing.row.SessionID
+				s.row.Status = harness.ReopenedStatus(&existing.row)
 				s.history = existing.history
 				s.revision = existing.revision
 				s.watched = existing.watched
@@ -412,7 +420,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				r.mu.Unlock()
 				return nil, &rpc.Error{Code: "agent_busy"}
 			}
-			row := existing.row
+			row := existing.snapshot()
 			r.mu.Unlock()
 			return map[string]any{"session": row}, nil
 		}
@@ -513,7 +521,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	}
 	select {
 	case <-app.done:
-		s.goOffline(r.cfg.Clock.Now().UTC())
+		r.goOffline(s, harness.ProcessLost)
 	default:
 	}
 	app.used.Touch(r.cfg.Clock.Now())

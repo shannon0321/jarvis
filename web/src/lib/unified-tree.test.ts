@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import finish from "../../../spec/fixtures/session-rows/finish.json";
 import { todoView } from "../test-support/todo-view";
 import { rowAlone } from "./mission";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
@@ -73,11 +74,19 @@ describe("unified-tree projection", () => {
 
   it("only marks a reachable collaborator standing by after a clean turn as ready", () => {
     const todo = { id: "t", title: "Review", agents: [agent("work"), helper("review", 10)], view: todoView("agent_running") } as Todo;
-    const mark = (patch: Partial<Session>, online = true) => {
+    const mark = (patch: Partial<Session>, online = true, machines = MACHINES) => {
       const lookup: SessionLookup = (_, id) => session(id, id === "work" ? {} : { state: "idle", status: "idle", ...patch });
-      const members = subtaskMembers(todo, [todo], rowAlone(todo, lookup, Date.now()), { asking: false, live: true, lookup, online }, MACHINES);
+      const members = subtaskMembers(todo, [todo], rowAlone(todo, lookup, Date.now()), { asking: false, live: true, lookup, online }, machines);
       return members.waitingHelpers[0]?.mark;
     };
+    for (const row of finish) expect(mark(row.session as Partial<Session>), row.session.session_id).toBe(row.mark);
+    const reaped = { status: "offline", capabilities: { stop_cause: "idle" }, completed_at: at(2) };
+    expect(mark({ ...reaped, state: "unread" })).toBe("agent");
+    expect(mark(reaped, true, [{ ...MACHINES[0], online: false }])).toBe("away");
+    expect(mark({ ...reaped, state: "offline" })).toBe("away");
+    expect(mark({ ...reaped, status: "interrupted" })).toBe("away");
+    expect(mark({ ...reaped, capabilities: { stop_cause: "user" } })).toBe("away");
+    expect(mark({ ...reaped, turn_error: "Turn failed" })).toBe("away");
     expect(mark({ state: "unread", status: "done" })).toBe("agent");
     expect(mark({ starting: true })).toBe("not_started");
     expect(mark({ state: "unknown", status: "unknown" })).toBe("unknown");

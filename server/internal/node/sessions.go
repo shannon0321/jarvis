@@ -455,6 +455,9 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessions.Reco
 	}
 	if ok {
 		s.StartedByPersona = true
+		if s.SourceKind == proto.SourceRuntime {
+			s.AwaitingFirstMessage = st.AwaitingFirstMessage
+		}
 		s.Launcher = st.Launcher
 		s.SetCreationID(st.CreationID)
 		if st.ContextBinding != nil && contextpolicy.Binding(*s) == nil {

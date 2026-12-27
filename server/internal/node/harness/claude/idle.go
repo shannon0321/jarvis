@@ -76,7 +76,8 @@ func (c *connection) takeIdle(s *session, now time.Time, ttl time.Duration) (*wo
 		return nil, stored{}
 	}
 	s.worker = nil
-	s.goOffline()
+	c.bridge.ProcessEnded(&s.row, false, harness.ProcessReaped)
+	harness.EndWork(&s.row, now.UTC())
 	return w, s.record()
 }
 

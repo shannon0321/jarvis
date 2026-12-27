@@ -16,17 +16,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
-// MarkOffline preserves explicit stops and failed turns. Both a driver and
-// the host projecting a released row can observe the same quiet boundary.
+// MarkOffline projects a released row at the host's quiet handover boundary.
 func MarkOffline(s *proto.Session) {
-	open := s.Facets != nil && s.Facets.Turn != nil && s.Facets.Turn.Open
-	if (s.Status == proto.StatusIdle || s.Status == proto.StatusDone) && !open && s.TurnError == "" &&
-		s.Capabilities != nil && s.Capabilities.StopCause == proto.StopUnknown {
-		caps := *s.Capabilities
-		caps.StopCause = proto.StopIdle
-		s.Capabilities = &caps
-	}
-	s.Status = proto.StatusOffline
+	markOffline(s, s.Status == proto.StatusIdle || s.Status == proto.StatusDone)
 }
 
 // EndWork ends what s had under way when its process went: the background commands, the sub-agents and a compaction ran

@@ -164,9 +164,11 @@ func NewRuntime(cfg Config) *Runtime {
 	}
 	r := &Runtime{cfg: cfg, sessions: make(map[string]*companionSession)}
 	r.engine, _ = harnesspolicy.EngineOf(cfg.Dialect)
+	hooks := harness.BridgeHooks{Lifecycle: r.engine.Lifecycle}
 	if cfg.TicketIssuer != nil && cfg.PersonaExecutable != "" {
-		r.bridge = harness.NewBridge(harness.BridgeHooks{Managed: harness.ManagedRoleHooks{Ready: r.prepareSupervisorTools}})
+		hooks.Managed.Ready = r.prepareSupervisorTools
 	}
+	r.bridge = harness.NewBridge(hooks)
 	if err := r.load(); err != nil && cfg.Logf != nil {
 		cfg.Logf("%s: read %s: %v", cfg.Dialect, cfg.State, err)
 	}
@@ -343,11 +345,11 @@ func (r *Runtime) open(ctx context.Context, launch Launch, s *companionSession) 
 		})
 		p.wire.Stop()
 		close(p.done)
-		_ = stream.Close()
+		closeErr := stream.Close()
 		if readErr != nil && lifetime.Err() == nil {
 			r.unhandled(s, "", "", "stream_read_error")
 		}
-		p.ended()
+		p.ended(readErr == nil && closeErr == nil && lifetime.Err() == nil)
 	}()
 	// Closing the pipes also interrupts initialization if a launcher stops reading.
 	stopInit := context.AfterFunc(ctx, func() { _ = p.close() })
@@ -520,24 +522,31 @@ func (r *Runtime) Notices() []proto.Item {
 	return slices.Clone(r.notices)
 }
 
-func (p *companion) ended() {
+func (p *companion) ended(clean bool) {
 	r := p.r
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p.retired {
 		return
 	}
+	end := harness.ProcessLost
+	if clean && p.primary != nil && r.quietLocked(p.primary) {
+		end = harness.ProcessExitedQuietly
+	}
+	changed := false
 	for _, s := range p.threads {
+		if s.ready && r.sessions[s.row.SessionID] == s && s.row.Status != proto.StatusOffline {
+			r.goOffline(s, end)
+			p.cancelCardsLocked(s, "")
+			changed = true
+		}
 		if s.recovery != nil {
 			s.recovery.cancel()
 			s.recovery = nil
 		}
-		if s.ready && s.row.Status != proto.StatusOffline {
-			s.goOffline(r.cfg.Clock.Now().UTC())
-			p.cancelCardsLocked(s, "")
-		}
 	}
-	if life := r.lifetime(); len(p.threads) != 0 && life != nil && life.Err() == nil {
+	if life := r.lifetime(); changed && life != nil && life.Err() == nil {
+		r.keepLocked()
 		r.publishLocked()
 	}
 }

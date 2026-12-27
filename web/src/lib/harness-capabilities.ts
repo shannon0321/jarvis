@@ -64,7 +64,8 @@ export function launcherStartBehavior(agent: string, launcher?: Pick<Launcher, "
 }
 
 export function sessionOffersSlash(session?: Session): boolean {
-  if (!session || session.assistant || session.starting || session.awaiting_first_message || session.pending_switch ||
+  if (!session || session.assistant || session.starting || session.pending_switch ||
+      (session.awaiting_first_message && session.source_kind !== "runtime") ||
       session.agent_surface === "desktop" || session.state === "offline" || session.status === "offline") return false;
   const caps = session.capabilities;
   if (caps?.harness?.slash_commands !== undefined) return caps.send === true && caps.harness.slash_commands;

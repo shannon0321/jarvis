@@ -100,6 +100,7 @@ export const SESSION_SUMMARY_STATE_KEYS = [
   "archived",
   "assistant",
   "attached",
+  "awaiting_first_message",
   "awaits_reply",
   "background_count",
   "background_tasks_count",

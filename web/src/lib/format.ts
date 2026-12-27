@@ -126,11 +126,17 @@ function rankOf(s: Session): number {
   return RANK[st];
 }
 
+/** An idle stop retires the process but preserves the foreground result. Controls still use the process status. */
+export function turnStatus(s: Session): Session["status"] {
+  return s.status === "offline" && s.capabilities?.stop_cause === "idle" && !s.turn_error ? "idle" : s.status;
+}
+
 export function stateOf(s: Session): AgentState {
   if (s.state) return s.state;
-  if (s.status === "offline") return "offline";
-  if (s.status === "working") return "working";
-  if (s.status === "blocked" || (s.pending_interactions ?? 0) > 0) return "needs_you";
+  const status = turnStatus(s);
+  if (status === "offline" || status === "interrupted") return "offline";
+  if (status === "working") return "working";
+  if (status === "blocked" || (s.pending_interactions ?? 0) > 0) return "needs_you";
   return "idle";
 }
 

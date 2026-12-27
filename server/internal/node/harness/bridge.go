@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -32,6 +33,7 @@ type BridgeHooks struct {
 	Session       func(*proto.Session)
 	Managed       ManagedRoleHooks
 	Context       ContextHooks
+	Lifecycle     harnesspolicy.Lifecycle
 }
 
 // ManagedRoleHooks connects the shared role lifecycle to native startup and
@@ -46,11 +48,9 @@ type ManagedRoleHooks struct {
 type Bridge struct{ hooks BridgeHooks }
 
 func NewBridge(hooks BridgeHooks) Bridge {
-	return Bridge{hooks: BridgeHooks{
-		PriorityInput: hooks.PriorityInput,
-		Models:        slices.Clone(hooks.Models), Slash: slices.Clone(hooks.Slash),
-		Session: hooks.Session, Managed: hooks.Managed, Context: hooks.Context,
-	}}
+	hooks.Models = slices.Clone(hooks.Models)
+	hooks.Slash = slices.Clone(hooks.Slash)
+	return Bridge{hooks: hooks}
 }
 
 // AcceptsPriorityInput reports whether an adapter interprets the priority hint.

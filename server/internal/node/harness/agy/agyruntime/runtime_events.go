@@ -369,11 +369,12 @@ func (r *Runtime) olderTurnLocked(id string, t *turn) bool {
 func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptResponse) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if resp.StopReason == acp.StopEndTurn { // a cancelled prompt's answer says nothing of the one after it
+	finished := r.bridge.IsFinishSignal(resp.StopReason)
+	if finished { // a cancelled prompt's answer says nothing of the one after it
 		close(t.answered)
 	}
 	unsettled := t.generation == awaitingUsage || (t.generation == initialGeneration && resp.Usage == nil)
-	if unsettled && resp.StopReason == acp.StopEndTurn && !t.holding {
+	if unsettled && finished && !t.holding {
 		turns := r.turns[id]
 		if i := slices.Index(turns, t); i >= 0 && slices.ContainsFunc(turns[i+1:], func(next *turn) bool { return next.n == t.n }) {
 			t.draining = true
@@ -663,7 +664,7 @@ func (r *Runtime) releaseTurn(id string, t *turn) {
 	t.closed = t.closed || over
 	r.mu.Unlock()
 	if over {
-		r.finishTurn(id, t, acp.PromptResponse{StopReason: acp.StopEndTurn}, nil)
+		r.finishTurn(id, t, acp.PromptResponse{StopReason: agyEngine.Lifecycle.FinishSignal}, nil)
 	}
 }
 
@@ -690,6 +691,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	if r.natives[id] == t.n {
 		applyContextHistoryLocked(&current, t.n, snapshot)
 	}
+	cancelled := resp.StopReason == acp.StopCancelled
 	var failure *turnFailure
 	switch {
 	case err != nil:
@@ -698,7 +700,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 			f = turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient, Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")}
 		}
 		failure = &f
-	case t.holding && resp.StopReason != acp.StopCancelled && (resp.Usage == nil || (t.hadTools && t.generation == awaitingUsage) || isHeldCLIWarningFailure(t.warning.String())):
+	case t.holding && !cancelled && (resp.Usage == nil || (t.hadTools && t.generation == awaitingUsage) || isHeldCLIWarningFailure(t.warning.String())):
 		text := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(t.warning.String()), "⚠"))
 		f := classifyTurnFailure(firstDiagnosticLine(text), sanitizeDiagnosticLines(text))
 		failure = &f
@@ -717,7 +719,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	workChanged := false
 	if foregroundDone || len(r.turns[id]) == 0 {
 		work := r.liveLocked(id)
-		workChanged = work.settle(now, resp.StopReason == acp.StopCancelled || errors.Is(err, acp.ErrClosed))
+		workChanged = work.settle(now, cancelled || errors.Is(err, acp.ErrClosed))
 		if workChanged {
 			r.applyWorkLocked(&current, work)
 		}
@@ -754,7 +756,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	}
 	r.publish()
 	if started && r.cfg.OnTurnCompleted != nil &&
-		((failure == nil && resp.StopReason != acp.StopCancelled) || (failure != nil && failure.Kind == proto.TurnErrorUsageLimit)) {
+		((failure == nil && !cancelled) || (failure != nil && failure.Kind == proto.TurnErrorUsageLimit)) {
 		r.cfg.OnTurnCompleted(r.ctx, current.Launcher)
 	}
 }

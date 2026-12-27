@@ -30,6 +30,13 @@ type AppServer struct {
 	WorkerQuestions bool
 }
 
+// Lifecycle declares the native success signal and the quiet process endings
+// that carry a verified completion into an offline session.
+type Lifecycle struct {
+	FinishSignal                            string
+	PreserveOnQuietExit, PreserveOnIdleReap bool
+}
+
 // Engine is the single declaration of a supported CLI's harness: its protocol family, how a model change and a send
 // during a turn behave, and its permission modes. The node's native profiles, its session rows, the runtimes that
 // produce them and the launcher pickers all read it, so they cannot report different capabilities for one engine.
@@ -52,6 +59,7 @@ type Engine struct {
 	LauncherSwitch, HandoffTarget string
 	Permissions                   Profile
 	AppServer                     AppServer
+	Lifecycle                     Lifecycle
 	Harness                       Harness
 }
 
@@ -98,18 +106,21 @@ var engines = []Engine{
 	{ID: "claude", Family: FamilyStreamJSON, ModelSwitch: proto.ModelSwitchPolicyLive,
 		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Claude, CompactionHook: true,
 		LauncherSwitch: proto.LauncherSwitchPolicyResume, HandoffTarget: "codex",
+		Lifecycle: Lifecycle{FinishSignal: "success", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
 		Harness: Harness{Unnamed: true, ResumableSources: []string{""}, AssistantBackend: true, PromptOptional: true,
 			PersonaMCP: true, TerminalModes: true, UnreportedModel: true}},
 	{ID: "codex", Family: FamilyAppServer, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
 		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Codex, Efforts: proto.CodexEffortLevels, SleepsThroughCommands: true,
 		LauncherSwitch: proto.LauncherSwitchPolicyHandoff, HandoffTarget: "claude",
 		AppServer: AppServer{Executable: "codex", IdleReap: true, TurnPolicy: true, TurnModel: true, WorkerQuestions: true},
+		Lifecycle: Lifecycle{FinishSignal: "completed", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
 		Harness: Harness{Sources: []string{"codex_app_server", "codex_history"}, QueueSources: []string{"codex_app_server"},
 			AppLauncherSource: "codex_app", ResumableSources: []string{"", "codex_history"}, AssistantBackend: true,
 			PromptOptional: true, InlineFirstPrompt: true, NativeArchive: true,
 			LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue, MidTurnInput: true}},
 	{ID: "agy", Family: FamilyACP, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
 		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Agy, // a model may list "minimal" besides the usual efforts
+		Lifecycle: Lifecycle{FinishSignal: "end_turn"},
 		Harness: Harness{ResumableSources: []string{""}, InlineFirstPrompt: true, EffortDisplayOnly: true,
 			LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue, MidTurnInput: true}},
 }

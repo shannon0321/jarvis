@@ -3,6 +3,7 @@ package assistant
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +14,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/dialogwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -245,6 +249,55 @@ func TestDecorateInventoryKeepsIdleStoppedSessionUnread(t *testing.T) {
 		got := ft.s.decorateInventory("mac", []proto.Session{row}, true)[0]
 		if got.State != proto.StateUnread || got.Status != proto.StatusOffline {
 			t.Errorf("%s: state/status = %s/%s, want unread/offline", agent, got.State, got.Status)
+		}
+	}
+}
+
+// The task tree replays these same rows. The runtime may report a process exit,
+// but only the Manager can project the owner's read state.
+func TestHarnessFinishInventoryReplay(t *testing.T) {
+	raw, err := os.ReadFile("../../../spec/fixtures/session-rows/finish.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Signal, End string
+		Active      bool
+		Session     proto.Session
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	ft := newFleetTestNoStore(t)
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	ends := map[string]harness.ProcessEnd{"reap": harness.ProcessReaped, "exit": harness.ProcessExitedQuietly, "lost": harness.ProcessLost}
+	for _, step := range rows {
+		want := step.Session
+		engine, _ := harnesspolicy.EngineOf(want.Agent)
+		bridge := harness.NewBridge(harness.BridgeHooks{Lifecycle: engine.Lifecycle})
+		row := proto.Session{Agent: want.Agent, SessionID: want.SessionID, Status: proto.StatusIdle, AwaitingFirstMessage: want.AwaitingFirstMessage}
+		if step.Signal != "" {
+			row.Status = bridge.FinishedTurn(step.Signal, true)
+		} else if step.Active {
+			row.Status = proto.StatusWorking
+		}
+		if step.End != "" {
+			row.Capabilities = &proto.SessionCapabilities{Read: true}
+			bridge.ProcessEnded(&row, step.Active, ends[step.End])
+		}
+		if want.CompletedAt != nil {
+			ft.s.sessionReads.Complete("mac", row.SessionID, *want.CompletedAt)
+		}
+		row.Status = harness.PublishStatus(row.Status)
+		profile := runtimeadapter.Profile{Runtime: want.Agent, Agent: want.Agent, Builtin: true, SubagentSeparator: "@",
+			ValidID: proto.ValidLifecycleSession, Now: func() time.Time { return at }}
+		inventory, _ := profile.Normalize([]proto.Session{row})
+		got := ft.s.decorateInventory("mac", inventory, false)[0]
+		if want.Capabilities != nil && got.Capabilities.StopCause != want.Capabilities.StopCause {
+			t.Errorf("%s: stop cause %q, want %q", want.SessionID, got.Capabilities.StopCause, want.Capabilities.StopCause)
+		}
+		if got.State != want.State || got.Status != want.Status || got.AwaitingFirstMessage != want.AwaitingFirstMessage || (got.TurnError != "") != (want.TurnError != "") {
+			t.Errorf("%s: got %s/%s, waiting=%t, failure=%q", want.SessionID, got.State, got.Status, got.AwaitingFirstMessage, got.TurnError)
 		}
 	}
 }

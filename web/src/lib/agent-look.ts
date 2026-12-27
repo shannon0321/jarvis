@@ -1,5 +1,6 @@
 // How an Agent stands, in the left column, on its task's page and where the chat names it: by what it does itself, then by what it waits
 // for. With nothing of its own it goes by the task it has, so that no two places say different things of the same work.
+import { turnStatus } from "./format";
 import { taskLook, type MissionRow } from "./mission";
 import { sessionListState } from "./session-list-state";
 import { countedAgents } from "./todo-members";
@@ -19,7 +20,8 @@ export function agentWorkMark(s: Session | undefined, state: AgentLook["state"] 
   if (state === "needs_you") return "needs";
   if (state === "offline") return "away";
   if (state === "waits") return "waits";
-  if (s?.status === "offline" || s?.status === "interrupted" || s?.archived) return "away";
+  const status = s && turnStatus(s);
+  if (status === "offline" || status === "interrupted" || s?.archived) return "away";
   if (s?.awaiting_first_message || s?.starting) return "not_started";
   if (state === "working") return "live";
   return (state === "idle" || state === "unread") && s && !s.turn_error ? "agent" : "unknown";

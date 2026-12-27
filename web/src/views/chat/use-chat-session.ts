@@ -48,7 +48,7 @@ export function useChatSession({ mid, sid, inPage, offline, landAt }: SessionOpt
   const away = useStore((s) => isAgentRole(role) && s.machines.find((m) => m.id === mid)?.online === false);
   // A Codex opened with no first message (lib/codex-waiting.ts): once its thread comes (the message went in from here
   // or its terminal) the row goes and the thread's comes in the same pane, and this page follows it there.
-  const waitsFirst = waitsForFirstMessage(session);
+  const waitsFirst = Boolean(session?.pane_id) && waitsForFirstMessage(session);
   const [waitingRow, setWaitingRow] = useState<Session>();
   useEffect(() => {
     if (waitsFirst && session) setWaitingRow(session);

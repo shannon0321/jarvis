@@ -106,17 +106,23 @@ func (p *companion) childLocked(parent *companionSession, id, name, role, model,
 	child.row.LastText = cmp.Or(message, child.row.LastText)
 	child.row.UpdatedAt = at
 	canonical, display, running := proto.SubagentStatusRunning, "working", true
-	switch status {
-	case "completed", "idle":
+	switch {
+	case r.bridge.IsFinishSignal(status) || status == "idle":
 		canonical, display, running = proto.SubagentStatusCompleted, proto.SubagentStatusCompleted, false
-	case "errored", "failed", "notFound", "systemError":
+	case status == "errored" || status == "failed" || status == "notFound" || status == "systemError":
 		canonical, display, running = proto.SubagentStatusFailed, "failed", false
-	case "shutdown", "interrupted", "cancelled":
+	case status == "shutdown" || status == "interrupted" || status == "cancelled":
 		canonical, display, running = proto.SubagentStatusCancelled, "done", false
 	}
-	child.row.Status = proto.StatusIdle
-	if running {
+	switch {
+	case running:
 		child.row.Status = proto.StatusWorking
+	case child.turn != "" || child.recovery != nil:
+		// The child's own turn remains authoritative until it ends.
+	case status == "idle" && child.row.Status == proto.StatusDone:
+		// Availability can follow the native completion receipt.
+	default:
+		child.row.Status = r.bridge.FinishedTurn(status, canonical == proto.SubagentStatusCompleted)
 	}
 	atIndex := slices.IndexFunc(parent.row.Subagents, func(a proto.Subagent) bool { return a.ID == id })
 	a := proto.Subagent{ID: id, SessionID: child.row.SessionID, Type: role, Description: child.row.Title,

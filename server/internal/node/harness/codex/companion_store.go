@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -95,8 +96,8 @@ func (r *Runtime) restored(v stored) *companionSession {
 		s.row.Facets = &proto.SessionFacets{ContextBinding: v.ContextBinding}
 	}
 	s.row.Archived = v.Archived
-	s.row.Status, s.row.UpdatedAt, s.row.TurnError = v.LastStatus, v.UpdatedAt, v.TurnError
-	s.goOffline(r.cfg.Clock.Now().UTC())
+	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
+	harness.RestoreOffline(&s.row, v.LastStatus)
 	s.row.SetStartedAt(v.StartedAt)
 	s.ready, s.stored = true, true
 	s.resumeOnSend = v.ResumeOnSend
@@ -151,7 +152,7 @@ func (s *companionSession) record() stored {
 	return stored{ContextBinding: contextpolicy.Binding(row), Unknown: unknown, Session: row.SessionID, Thread: row.SourceThreadID, Launcher: row.Launcher, Cwd: row.Cwd,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: row.PermissionMode,
 		Model: row.Model, Effort: row.Effort, Switch: row.PendingSwitch, Archived: row.Archived,
-		LastStatus: s.lastStatus(), TurnError: row.TurnError,
+		LastStatus: harness.LastForegroundStatus(&row, s.turn != "" || s.recovery != nil), TurnError: row.TurnError,
 		ResumeOnSend: s.resumeOnSend, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 }
 
@@ -195,6 +196,7 @@ func (s *companionSession) listed() listedSession {
 
 func (s *companionSession) snapshot() proto.Session {
 	row := s.row
+	row.Status = harness.PublishStatus(row.Status)
 	row.SetForkSupport(row.SourceThreadID != "" && !row.IsSubagent && !row.Starting && !row.Archived &&
 		s.turn == "" && row.Status != proto.StatusWorking && row.Status != proto.StatusBlocked)
 	return row

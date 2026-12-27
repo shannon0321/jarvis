@@ -5,7 +5,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -119,32 +118,11 @@ func (s *companionSession) workBlocker(now time.Time) string {
 	return ""
 }
 
-// lastStatus keeps the last foreground observation across a release or restart.
-// A record without an observation stays unknown, even after another adoption.
-func (s *companionSession) lastStatus() string {
-	row := &s.row
-	switch {
-	case row.Status == proto.StatusOffline:
-		if row.Capabilities != nil && row.Capabilities.StopCause == proto.StopIdle {
-			return proto.StatusIdle
-		}
-		return ""
-	case s.turn != "" || s.recovery != nil || row.Status == proto.StatusWorking ||
-		row.Status == proto.StatusBlocked || row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.Open:
-		return proto.StatusWorking
-	default:
-		return row.Status
-	}
-}
-
 // goOffline captures the outcome before dropping the native turn. Resume creates
 // a fresh session, without the retired process's stop cause or failure.
-func (s *companionSession) goOffline(now time.Time) {
-	if s.lastStatus() == proto.StatusWorking && s.row.TurnError == "" {
-		s.row.TurnError = i18n.T(i18n.Default, "rpc-errors.companion_turn_lost")
-	}
-	harness.MarkOffline(&s.row)
-	harness.EndWork(&s.row, now)
+func (r *Runtime) goOffline(s *companionSession, end harness.ProcessEnd) {
+	r.bridge.ProcessEnded(&s.row, s.turn != "" || s.recovery != nil, end)
+	harness.EndWork(&s.row, r.cfg.Clock.Now().UTC())
 	clear(s.processIDs)
 	s.turn = ""
 	s.toolsOver()
@@ -154,7 +132,11 @@ func (r *Runtime) reapIdle(now time.Time, ttl time.Duration) {
 	r.mu.Lock()
 	var batch []*companion
 	for _, s := range r.sessions {
-		if p := s.process; p != nil && p.used.Idle(now, ttl) && r.reserveIdleLocked(s) {
+		// A newly allocated thread has no result or conversation to resume yet.
+		if s.row.Status == proto.StatusIdle && len(s.turns) == 0 {
+			continue
+		}
+		if p := s.process; p != nil && p.used.Idle(now, ttl) && r.reserveIdleLocked(s, harness.ProcessReaped) {
 			batch = append(batch, p)
 		}
 	}
@@ -162,6 +144,7 @@ func (r *Runtime) reapIdle(now time.Time, ttl time.Duration) {
 	idlereap.StopAll(batch, func(p *companion) { _ = r.finishIdle(p) })
 	if len(batch) > 0 {
 		r.mu.Lock()
+		r.keepLocked()
 		r.publishLocked()
 		r.mu.Unlock()
 	}
@@ -170,10 +153,10 @@ func (r *Runtime) reapIdle(now time.Time, ttl time.Duration) {
 // Reserve both public and native start keys before detaching. The next
 // send waits for the old process group outside the registry and operation
 // locks, then uses the ordinary thread/resume and ticket binding path.
-func (r *Runtime) reserveIdleLocked(s *companionSession) bool {
+func (r *Runtime) reserveIdleLocked(s *companionSession, end harness.ProcessEnd) bool {
 	p := s.process
 	if r.draining || p == nil || p.primary != s || p.retired || p.ephemeral || !s.ready || s.row.Assistant ||
-		s.row.IsSubagent || s.row.Archived || s.row.Status != proto.StatusIdle || s.row.SourceThreadID == "" ||
+		s.row.IsSubagent || s.row.Archived || s.row.Status != proto.StatusIdle && s.row.Status != proto.StatusDone || s.row.SourceThreadID == "" ||
 		p.threads[s.row.SourceThreadID] != s || !r.quietLocked(s) || !s.op.TryLock() {
 		return false
 	}
@@ -185,7 +168,7 @@ func (r *Runtime) reserveIdleLocked(s *companionSession) bool {
 	r.starts[s.row.SessionID], r.starts[s.row.SourceThreadID] = ch, ch
 	p.retired = true
 	for _, t := range p.threads {
-		t.goOffline(r.cfg.Clock.Now().UTC())
+		r.goOffline(t, end)
 		t.process = nil
 	}
 	return true

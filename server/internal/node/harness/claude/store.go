@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -117,8 +116,8 @@ func (r *Runtime) restored(v stored) *session {
 	}
 	s.row.WorkspaceID, s.row.Archived = v.Workspace, v.Archived
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
-	s.row.Status, s.row.UpdatedAt, s.row.TurnError = v.LastStatus, v.UpdatedAt, v.TurnError
-	s.goOffline()
+	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
+	harness.RestoreOffline(&s.row, v.LastStatus)
 	if v.Binding != nil {
 		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding = v.Binding })
 	}
@@ -126,40 +125,13 @@ func (r *Runtime) restored(v stored) *session {
 	return s
 }
 
-// lastStatus keeps the last foreground observation across a release or restart.
-// A record without an observation stays unknown, even after another adoption.
-func (s *session) lastStatus() string {
-	row := &s.row
-	switch {
-	case row.Status == proto.StatusOffline:
-		if row.Capabilities != nil && row.Capabilities.StopCause == proto.StopIdle {
-			return proto.StatusIdle
-		}
-		return ""
-	case s.turn != "" || row.Status == proto.StatusWorking ||
-		row.Status == proto.StatusBlocked || row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.Open:
-		return proto.StatusWorking
-	default:
-		return row.Status
-	}
-}
-
-// goOffline captures the outcome before dropping the native turn.
-func (s *session) goOffline() {
-	if s.lastStatus() == proto.StatusWorking && s.row.TurnError == "" {
-		s.row.TurnError = i18n.T(i18n.Default, "rpc-errors.companion_turn_lost")
-	}
-	harness.MarkOffline(&s.row)
-	harness.EndWork(&s.row, s.row.UpdatedAt)
-	s.turn = ""
-}
-
 // record is s as State keeps it; s.mu is held.
 func (s *session) record() stored {
 	row, l := s.row, s.launch
 	rec := stored{Binding: l.Binding, Isolated: l.Isolated, TaskWorker: l.TaskWorker, Session: row.SessionID, Native: l.NativeID, Launcher: l.Launcher, Cwd: row.Cwd, Workspace: row.WorkspaceID,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: l.Mode, Model: l.Model,
-		Effort: l.Effort, Archived: row.Archived, LastStatus: s.lastStatus(), TurnError: row.TurnError, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
+		Effort: l.Effort, Archived: row.Archived, LastStatus: harness.LastForegroundStatus(&row, s.turn != ""),
+		TurnError: row.TurnError, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 	if l.Fork && s.pending == nil {
 		s.pending = &pendingFork{Source: l.ResumeID, At: l.ResumeAt, Items: slices.Clone(s.items[""]), IDs: maps.Clone(s.nativeIDs)}
 	}

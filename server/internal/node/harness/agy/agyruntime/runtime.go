@@ -145,9 +145,10 @@ func NewRuntime(cfg RuntimeConfig) *Runtime {
 		cards: make(map[string]*pendingInteraction), live: make(map[string]*liveWork), watermarks: make(map[string]int64),
 		elders: make(map[string]row), left: make(map[string]time.Time), setup: make(map[string]chan struct{}),
 	}
-	r.bridge = harness.NewBridge(harness.BridgeHooks{PriorityInput: true, Managed: harness.ManagedRoleHooks{
-		IDPrefix: "agy-", Ready: r.prepareSupervisorTools,
-	}})
+	r.bridge = harness.NewBridge(harness.BridgeHooks{
+		PriorityInput: true, Lifecycle: agyEngine.Lifecycle,
+		Managed: harness.ManagedRoleHooks{IDPrefix: "agy-", Ready: r.prepareSupervisorTools},
+	})
 	r.peer = &harness.PeerRef{}
 	return r
 }

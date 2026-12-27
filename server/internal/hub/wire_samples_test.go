@@ -1175,6 +1175,7 @@ func wireSessionSummaryOwnership(add wireAdder, httpJSON func(any) json.RawMessa
 	active.Goal = &proto.GoalInfo{Objective: "Review changes", Status: proto.GoalActive}
 	active.Loop = &proto.LoopInfo{Kind: "wakeup", Prompt: "Check again", IntervalSeconds: 120}
 	active.Starting, active.StartError, active.StartErrorCode = true, "Example start issue", "unavailable"
+	active.AwaitingFirstMessage = true
 	active.StartErrorArgs = map[string]string{"launcher": "example"}
 	active.TurnError, active.TurnErrorKind, active.TurnErrorCode = "Example rate limit", "usage_limit", "rate_limited"
 	active.TurnErrorResetsAt, active.TurnErrorResumes = new(now.Add(time.Hour)), true

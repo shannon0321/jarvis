@@ -78,7 +78,14 @@ describe("an Agent's mark", () => {
       const mark = row.querySelector<HTMLElement>(".status-mark")!;
       return [mark.dataset.shape, mark.style.getPropertyValue("--mark-color"), mark.getAttribute("aria-label")];
     };
-    expect(await dot({ completed_at: ago(3) })).toEqual(["dot", "var(--green)", t("cockpit.turn_finished")]);
+    const finished = { agent: "codex", completed_at: ago(3), seen_at: ago(2) };
+    const reaped = { ...finished, status: "offline", capabilities: { stop_cause: "idle" } };
+    const green = ["dot", "var(--green)", t("cockpit.turn_finished")];
+    expect(await dot({ ...finished, agent: "agy" })).toEqual(green);
+    expect(await dot(finished)).toEqual(green);
+    expect(await dot(reaped)).toEqual(green);
+    expect(await dot({ ...reaped, state: "unread", seen_at: ago(4) })).toEqual(["tick", "var(--status-unread)", stateName("unread")]);
+    expect(await dot(reaped, true)).toEqual(["ring", "var(--status-offline)", null]);
     expect(await dot({ awaiting_first_message: true })).toEqual(["dot", "var(--status-idle)", stateName("not_started")]);
     expect(await dot({ completed_at: ago(3) }, true)).toEqual(["ring", "var(--status-offline)", null]);
   });

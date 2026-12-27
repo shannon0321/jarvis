@@ -160,13 +160,15 @@ func (c *connection) follow(s *session, w *worker) {
 	defer stop()
 	defer w.cancel()
 	r := bufio.NewReaderSize(w.proc.Output(), 64<<10)
+	var eof bool
 	for {
 		line, large, err := readLine(r)
 		if len(line) != 0 || err == nil {
 			d.consume(line, large)
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) && c.ctx.Err() == nil && (w.ctx == nil || w.ctx.Err() == nil) {
+			eof = errors.Is(err, io.EOF)
+			if !eof && c.ctx.Err() == nil && (w.ctx == nil || w.ctx.Err() == nil) {
 				c.cfg.Logf("claude: stdout: %v", err)
 				w.stop()
 			}
@@ -187,6 +189,10 @@ func (c *connection) follow(s *session, w *worker) {
 		return
 	}
 	id, launcher, interrupted := s.row.SessionID, s.row.Launcher, s.turn != ""
+	end := harness.ProcessLost
+	if eof && exit == nil && c.ctx.Err() == nil && (w.ctx == nil || w.ctx.Err() == nil) && s.quiet(c.cfg.Clock.Now()) {
+		end = harness.ProcessExitedQuietly
+	}
 	if interrupted {
 		f := &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeRuntimeError, Severity: proto.NoticeSeverityWarning}}
 		c.append(s, "", "", proto.Item{Kind: proto.KindNotice, Role: "system", Facets: f})
@@ -196,7 +202,8 @@ func (c *connection) follow(s *session, w *worker) {
 		}
 	}
 	s.worker = nil
-	c.finishTurn(s, proto.StatusOffline)
+	c.bridge.ProcessEnded(&s.row, interrupted, end)
+	c.finishTurn(s, s.row.Status)
 	s.discardQueue()
 	s.cancelCards(w)
 	c.clearDeltas(s)
@@ -1132,7 +1139,7 @@ func (d *decoder) result(child string, e envelope) {
 			}
 		}
 	}
-	d.finishTurn(s, proto.StatusIdle)
+	d.finishTurn(s, d.bridge.FinishedTurn(e.Subtype, !failed && !interrupted))
 	if s.modelResult == nil {
 		d.keepLogged(s.record())
 	}

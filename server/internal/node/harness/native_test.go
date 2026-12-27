@@ -6,6 +6,17 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func TestAnEmptyRuntimeKeepsItsCommandCatalog(t *testing.T) {
+	t.Parallel()
+	adapter := New(Profile{SlashCommands: true}, NativeDisplay{})
+	row := proto.Session{Status: proto.StatusIdle, SourceKind: proto.SourceRuntime, AwaitingFirstMessage: true,
+		Capabilities: &proto.SessionCapabilities{Send: true, Harness: &proto.HarnessCapabilities{}}}
+	adapter.DecorateChannels(&row)
+	if !row.Capabilities.Harness.SlashCommands {
+		t.Fatal("opening without a message hid the runtime's commands")
+	}
+}
+
 func TestLiveClaudeSessionReportsItsTerminalControls(t *testing.T) {
 	t.Parallel()
 	adapter := New(Profile{ID: "claude", Route: StartClaude}, NativeDisplay{})

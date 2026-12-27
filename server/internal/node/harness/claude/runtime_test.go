@@ -180,6 +180,7 @@ func (fakeClock) Now() time.Time { return time.Unix(126, 0).UTC() }
 type spawnFake struct {
 	started   chan *childFake
 	readDelay time.Duration
+	waitErr   error
 }
 type childFake struct {
 	spec     LaunchSpec
@@ -187,12 +188,13 @@ type childFake struct {
 	output   *io.PipeReader
 	stdout   *io.PipeWriter
 	received chan json.RawMessage
+	waitErr  error
 }
 
 func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 	in, input := io.Pipe()
 	output, out := io.Pipe()
-	p := &childFake{spec: spec, input: input, output: output, stdout: out, received: make(chan json.RawMessage, 20)}
+	p := &childFake{spec: spec, input: input, output: output, stdout: out, received: make(chan json.RawMessage, 20), waitErr: f.waitErr}
 	go func() {
 		time.Sleep(f.readDelay)
 		sc := bufio.NewScanner(in)
@@ -207,7 +209,7 @@ func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 
 func (p *childFake) Input() io.Writer  { return p.input }
 func (p *childFake) Output() io.Reader { return p.output }
-func (p *childFake) Wait() error       { return nil }
+func (p *childFake) Wait() error       { return p.waitErr }
 func (p *childFake) Stop()             { _ = p.input.Close(); _ = p.output.Close(); _ = p.stdout.Close() }
 
 func (p *childFake) emit(t *testing.T, lines ...string) {

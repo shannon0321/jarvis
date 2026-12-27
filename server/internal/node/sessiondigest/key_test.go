@@ -14,6 +14,9 @@ func listKeyFmt(list []proto.Session) string {
 	var b strings.Builder
 	for _, s := range list {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%s|%s|%s|%d|%q|%s|%s\n", s.SessionID, s.Status, s.Title, s.PaneID, s.SpaceName, s.ParentSpaceID, s.SlotName, s.LastText, s.UpdatedAt.Unix()/10, s.Queued, s.Suggestion, s.SpawnFrom)
+		if s.AwaitingFirstMessage || s.TurnError != "" || s.TurnErrorKind != "" {
+			fmt.Fprintf(&b, "turn:%t/%q/%q\n", s.AwaitingFirstMessage, s.TurnError, s.TurnErrorKind)
+		}
 		fmt.Fprintf(&b, "hierarchy:%q/%q/%q/%q/%v/%q/%q/%q/%q/%q\n", s.ParentThreadID, s.ParentSessionID, s.ParentAgentID(), s.RootSessionID, s.IsSubagent, s.RepoRoot, s.Worktree, s.Branch, s.SpaceID, s.SpaceKind)
 		if h := s.Hierarchy; h != nil {
 			fmt.Fprintf(&b, "lineage:%q/%d\n", h.AskingParentSessionID, unixOf(&h.StartedAt))
@@ -120,6 +123,9 @@ func capsFmt(c *proto.SessionCapabilities) string {
 	if c.PluginInput {
 		key += " plugin_input=true"
 	}
+	if c.StopCause != "" {
+		key += " stop_cause=" + string(c.StopCause)
+	}
 	return key + "}"
 }
 
@@ -208,6 +214,9 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"session_id":       func(s *proto.Session) { s.SessionID = "s2" },
 		"status":           func(s *proto.Session) { s.Status = proto.StatusDone },
 		"title":            func(s *proto.Session) { s.Title = "t2" },
+		"first_message":    func(s *proto.Session) { s.AwaitingFirstMessage = true },
+		"turn_error":       func(s *proto.Session) { s.TurnError = "Turn failed" },
+		"stop_cause":       func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopIdle} },
 		"pane_id":          func(s *proto.Session) { s.PaneID = "%2" },
 		"space":            func(s *proto.Session) { s.SpaceName = "sp2" },
 		"parent_space":     func(s *proto.Session) { s.ParentSpaceID = "" },

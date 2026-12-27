@@ -30,6 +30,9 @@ func Key(list []proto.Session, size int) string {
 		w.b.WriteByte('|')
 		w.str(s.Suggestion, '|')
 		w.str(s.SpawnFrom, '\n')
+		if s.AwaitingFirstMessage || s.TurnError != "" || s.TurnErrorKind != "" {
+			fmt.Fprintf(&w.b, "turn:%t/%q/%q\n", s.AwaitingFirstMessage, s.TurnError, s.TurnErrorKind)
+		}
 		w.b.WriteString("hierarchy:")
 		w.quote(s.ParentThreadID, '/')
 		w.quote(s.ParentSessionID, '/')
@@ -292,6 +295,10 @@ func (w *keyWriter) caps(c *proto.SessionCapabilities) {
 	}
 	if c.QueueNextTurn {
 		w.b.WriteString(" queue_next_turn=true")
+	}
+	if c.StopCause != "" {
+		w.b.WriteString(" stop_cause=")
+		w.b.WriteString(string(c.StopCause))
 	}
 	w.b.WriteByte('}')
 }

@@ -266,19 +266,20 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			}
 			p.childStatusLocked(s, "running", "", e.TurnID)
 		case "idle", "notLoaded", "systemError":
-			status := "completed"
-			if e.Status == "systemError" {
-				status = "errored"
-			}
 			if s.turn == "" && s.recovery == nil {
 				// An unloaded thread (notLoaded) was filed away, not used: no activity, and a closed one stays
 				// offline. One reported idle again while it already was did nothing new either.
-				unloaded := e.Status == "notLoaded"
-				activity = !unloaded && (s.row.Status != proto.StatusIdle || e.Status == "systemError")
-				if !unloaded || s.row.Status != proto.StatusOffline {
+				unloaded, failed := e.Status == "notLoaded", e.Status == "systemError"
+				settled := s.row.Status == proto.StatusIdle || s.row.Status == proto.StatusDone
+				activity = !unloaded && (!settled || failed)
+				if failed || !settled && (!unloaded || s.row.Status != proto.StatusOffline) {
 					s.row.Status = proto.StatusIdle
 				}
-				p.childStatusLocked(s, status, "", e.TurnID)
+				if failed {
+					p.childStatusLocked(s, "errored", "", e.TurnID)
+				} else {
+					p.childStatusLocked(s, "idle", "", e.TurnID)
+				}
 			}
 		default:
 			return "unknown_thread_status", nil, nil
@@ -298,7 +299,8 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		s.row.Archived, activity = method == "thread/archived", false
 		r.keepLocked()
 	case "thread/closed", "thread/deleted":
-		s.goOffline(r.cfg.Clock.Now().UTC())
+		r.goOffline(s, harness.ProcessLost)
+		r.keepLocked()
 		activity = false
 		p.cancelCardsLocked(s, "")
 	case "thread/reverted":
@@ -353,7 +355,8 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 				}
 			}
 			failed := e.Turn.Status != "interrupted" && (e.Turn.Status == "failed" || origErr != "")
-			if !failed && e.Turn.Status != "interrupted" {
+			succeeded := !failed && e.Turn.Status != "interrupted"
+			if succeeded {
 				s.restrictedState.NoteTurnSucceeded()
 			}
 			var decision assetrecovery.Decision
@@ -407,7 +410,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 				}
 				exhausted = &ev
 			}
-			s.turn, s.row.Status = "", proto.StatusIdle
+			s.turn, s.row.Status = "", r.bridge.FinishedTurn(e.Turn.Status, succeeded)
 			s.row.Compaction = nil
 			s.toolsOver()
 			p.turnStateLocked(s, e.Turn, false)
@@ -420,7 +423,11 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			if s.liveTurn.Turn > 0 {
 				r.notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: s.liveTurn.Turn})
 			}
-			p.childStatusLocked(s, e.Turn.Status, s.row.LastText, e.Turn.ID)
+			status := e.Turn.Status
+			if failed {
+				status = "failed"
+			}
+			p.childStatusLocked(s, status, s.row.LastText, e.Turn.ID)
 		}
 		key := "duration:" + e.Turn.ID
 		if _, exists := s.live[key]; !exists && (e.Turn.DurationMs != nil || len(usage) > 0) {

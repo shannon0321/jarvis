@@ -118,7 +118,7 @@ func (r *Runtime) read(s *companionSession, method string, p runtimeParams) (any
 	defer r.mu.Unlock()
 	switch method {
 	case "session.info":
-		return s.row, nil
+		return s.snapshot(), nil
 	case "session.unwatch":
 		s.watched = false
 		return nil, nil

@@ -66,7 +66,9 @@ func TestMarkOfflineRequiresAQuietBoundary(t *testing.T) {
 		{proto.Session{Status: proto.StatusDone, Capabilities: shared}, proto.StopIdle},
 		{proto.Session{Status: proto.StatusWorking, Capabilities: shared}, proto.StopUnknown},
 		{proto.Session{Status: proto.StatusOffline, Capabilities: shared}, proto.StopUnknown},
+		{proto.Session{Status: proto.StatusIdle, Capabilities: shared, AwaitingFirstMessage: true}, proto.StopUnknown},
 		{proto.Session{Status: proto.StatusIdle, TurnError: "failed", Capabilities: shared}, proto.StopUnknown},
+		{proto.Session{Status: proto.StatusDone, TurnErrorCode: "failed", Capabilities: shared}, proto.StopUnknown},
 		{proto.Session{Status: proto.StatusIdle, Facets: &proto.SessionFacets{Turn: &proto.TurnState{Open: true}}, Capabilities: shared}, proto.StopUnknown},
 		{proto.Session{Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}}, proto.StopUser},
 	} {

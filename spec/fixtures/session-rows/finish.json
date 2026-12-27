@@ -1,0 +1,18 @@
+[
+  { "signal": "completed", "end": "reap", "mark": "agent",
+    "session": { "session_id": "reaped", "agent": "codex", "status": "offline", "capabilities": { "stop_cause": "idle" }, "state": "idle" } },
+  { "signal": "end_turn", "mark": "agent",
+    "session": { "session_id": "resident", "agent": "agy", "status": "idle", "state": "idle" } },
+  { "signal": "success", "end": "exit", "mark": "agent",
+    "session": { "session_id": "exited", "agent": "claude", "status": "offline", "capabilities": { "stop_cause": "idle" }, "state": "idle" } },
+  { "end": "lost", "active": true, "mark": "away",
+    "session": { "session_id": "crashed", "agent": "codex", "status": "offline", "turn_error": "Process exited mid-turn", "state": "offline" } },
+  { "mark": "not_started",
+    "session": { "session_id": "empty", "agent": "codex", "status": "idle", "awaiting_first_message": true, "state": "idle" } },
+  { "end": "lost", "mark": "away",
+    "session": { "session_id": "lost", "agent": "codex", "status": "offline", "awaiting_first_message": true, "state": "offline" } },
+  { "signal": "interrupted", "end": "reap", "mark": "away",
+    "session": { "session_id": "interrupted", "agent": "codex", "status": "offline", "state": "offline" } },
+  { "signal": "completed", "end": "exit", "mark": "agent",
+    "session": { "session_id": "unread", "agent": "codex", "status": "offline", "capabilities": { "stop_cause": "idle" }, "state": "unread", "completed_at": "2026-01-01T12:00:00Z" } }
+]

@@ -117,8 +117,13 @@ func TestAgentRulesOnFirstRuntimeSend(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	if _, err := nodeCall(t, n, "session.start", map[string]any{"cwd": "/w/app", "launcher": "dsh"}); err != nil {
+	raw, err := nodeCall(t, n, "session.start", map[string]any{"cwd": "/w/app", "launcher": "dsh"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	var started struct{ Session proto.Session }
+	if err := json.Unmarshal(raw, &started); err != nil || !started.Session.AwaitingFirstMessage {
+		t.Fatalf("empty start lost its pending input: %s (%v)", raw, err)
 	}
 	send := func(text string) error {
 		_, err := nodeCall(t, n, "session.send", map[string]any{"session_id": id, "text": text})
@@ -130,8 +135,14 @@ func TestAgentRulesOnFirstRuntimeSend(t *testing.T) {
 	if err := send("Try later."); err == nil {
 		t.Fatal("the refused send was accepted")
 	}
+	if !listed(t, n)[id].AwaitingFirstMessage {
+		t.Fatal("a command or refused input looked like a completed turn")
+	}
 	if err := send("Inspect the source."); err != nil {
 		t.Fatal(err)
+	}
+	if row, ok := listed(t, n)[id]; !ok || row.AwaitingFirstMessage {
+		t.Fatal("accepted first input did not clear the waiting marker")
 	}
 	if err := send("Check the result."); err != nil {
 		t.Fatal(err)

@@ -467,7 +467,7 @@ func TestBackgroundOwnershipSurvivesACompletedTurnAndIgnoresLatePolls(t *testing
 	e := nativeEvent{}
 	e.Turn.ID, e.Turn.Status = "turn", "completed"
 	p.notificationLocked(s, "turn/completed", e)
-	if s.turn != "" || s.row.Status != proto.StatusIdle || len(s.row.Background) != 1 {
+	if s.turn != "" || s.snapshot().Status != proto.StatusIdle || len(s.row.Background) != 1 {
 		t.Fatalf("turn completion discarded a running command: %+v", s.row)
 	}
 	p.notificationLocked(s, "process/exited", nativeEvent{Handle: "worker", Status: "exited"})

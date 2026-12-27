@@ -85,19 +85,24 @@ describe("an owner's fold", () => {
 
   it("keeps a finished turn distinct from a released worker, an empty session and an offline helper across the fold", async () => {
     const idle = { state: "idle", status: "idle" } as const;
-    await open([task("t", { agents: [agent("work"), helper("ready"), helper("new"), helper("off"), done("past")] })], [
-      session("work"), session("ready", { ...idle, completed_at: at(2) }),
+    await open([task("t", { agents: [agent("work"), helper("ready"), helper("reaped"), helper("new"), helper("off"), done("past")] })], [
+      session("work"), session("ready", { ...idle, agent: "agy", completed_at: at(2) }),
+      session("reaped", { agent: "codex", state: "idle", status: "offline", capabilities: { stop_cause: "idle" }, completed_at: at(2) }),
       session("new", { ...idle, awaiting_first_message: true }), session("off", { ...idle, status: "offline" }),
     ]);
     const fold = dots("x:worker:box/work");
-    expect(drawn(fold)).toEqual(["away", "done", "agent", "not_started"]);
+    expect(drawn(fold)).toEqual(["away", "done", "agent", "agent", "not_started"]);
     expect(fold.title).toContain(t("cockpit.turn_finished"));
     expect(fold.title).toContain(stateName("not_started"));
     await click(fold);
     const mark = (id: string) => q(`[data-agent-row="box/${id}"] [data-mark]`)!;
     expect(mark("work").querySelector("[data-spinner].busy-motion")).not.toBeNull();
-    expect(mark("ready").querySelector('.ck-dot[data-s="agent"]')).not.toBeNull();
-    expect(mark("ready").parentElement!.getAttribute("aria-label")).toBe(t("cockpit.turn_finished"));
+    for (const id of ["ready", "reaped"]) {
+      expect(mark(id).querySelector('.ck-dot[data-s="agent"]')).not.toBeNull();
+      expect(mark(id).parentElement!.getAttribute("aria-label")).toBe(t("cockpit.turn_finished"));
+      expect(mark(id).closest("button")!.textContent).not.toContain(stateName("offline"));
+    }
+    expect(mark("off").closest("button")!.textContent).toContain(stateName("offline"));
     expect(mark("past").querySelector('[data-icon="check"]')).not.toBeNull();
     expect([mark("new").dataset.mark, mark("off").dataset.mark]).toEqual(["not_started", "away"]);
   });

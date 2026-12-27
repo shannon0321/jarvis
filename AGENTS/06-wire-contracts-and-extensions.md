@@ -96,6 +96,13 @@ authority over permission decisions and managed task gates. Each tool call is ju
 `PreToolCall` and `PostToolCall` for Persona's own and brokered tools (`manager_mcp_hooks_v1`), a node for its CLIs'
 native tools, keeping the manager's last rules while it does not answer. Built-in gates are no user rules.
 
+Declare the native success signal and the quiet exits and reaps that preserve a completed turn in
+`harnesspolicy.Engine.Lifecycle`. Register it on `BridgeHooks.Lifecycle`. The adapter feeds the bridge the
+native result. A driver whose session ends with its process also reports that boundary. A resident
+conversation stays idle when its disposable worker exits. The session channel carries availability in
+`status` and a clean retirement in `capabilities.stop_cause`. The Manager owns the resulting `state` and read
+watermark. Preserve both through runner handover and compact session lists.
+
 `SessionStart`, `PreCompact` and `NodeUpgrade` only watch (`hookwire.Event.ObserveOnly`): their rules decide and add
 nothing, whatever their mode, and no session start, compaction or node update waits for them. Built-in gates still
 answer in line (compaction recovery at `SessionStart`). Claude Code reports its own compactions through its

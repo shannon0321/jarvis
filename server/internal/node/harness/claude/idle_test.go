@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -22,7 +22,7 @@ func TestClaudeIdleRetiresAndResumesAfterTheOldWorkerExits(t *testing.T) {
 		processes := make(chan *childFake, 4)
 		r := NewRuntime(Config{State: state, Clock: fakeClock{}, Spawner: spawnFake{started: processes},
 			Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
-		c := &connection{Runtime: r, ctx: t.Context(), peer: &harness.PeerRef{}}
+		c := r.newConnection(t.Context())
 		s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 		r.sessions[sid] = s
 		if err := c.open(s); err != nil {
@@ -30,6 +30,9 @@ func TestClaudeIdleRetiresAndResumesAfterTheOldWorkerExits(t *testing.T) {
 		}
 		old := <-processes
 		t.Cleanup(old.Stop)
+		old.emit(t, `{"type":"result","subtype":"success","result":"Export ready"}`)
+		synctest.Wait()
+		items := len(s.items[""])
 		w, updated := s.worker, s.row.UpdatedAt
 		now := r.cfg.Clock.Now()
 		c.reapIdle(now.Add(time.Hour), 0)
@@ -56,7 +59,7 @@ func TestClaudeIdleRetiresAndResumesAfterTheOldWorkerExits(t *testing.T) {
 
 		old.emit(t, `{"type":"assistant","message":{"id":"late","content":[{"type":"text","text":"late output"}]}}`)
 		synctest.Wait()
-		if s.row.Status != proto.StatusOffline || len(s.items[""]) > 0 {
+		if s.row.Status != proto.StatusOffline || len(s.items[""]) != items {
 			t.Fatal("late output changed the retired session")
 		}
 		if s.op.TryLock() {
@@ -97,6 +100,86 @@ func TestClaudeIdleRetiresAndResumesAfterTheOldWorkerExits(t *testing.T) {
 	})
 }
 
+func TestClaudeQuietExitKeepsOnlyConfirmedCompletion(t *testing.T) {
+	t.Parallel()
+	const success = `{"type":"result","subtype":"success","result":"Export ready"}`
+	for _, tc := range []struct {
+		name, result, closeMode string
+		waitErr                 error
+		cause                   proto.StopCause
+		wantError               bool
+	}{
+		{name: "completed", result: success, cause: proto.StopIdle},
+		{name: "failed process", result: success, waitErr: errors.New("exit status 1")},
+		{name: "failed turn", result: `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Export failed"}`, wantError: true},
+		{name: "interrupted turn", result: `{"type":"result","subtype":"success","result":"[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"}`},
+		{name: "empty session"},
+		{name: "quiet retirement", result: success, closeMode: "idle", cause: proto.StopIdle},
+		{name: "resume without input", result: success, closeMode: "reopen", cause: proto.StopIdle},
+		{name: "close after retirement", result: success, closeMode: "retired"},
+		{name: "explicit close", result: success, closeMode: "explicit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				state := filepath.Join(t.TempDir(), "claude.json")
+				processes := make(chan *childFake, 1)
+				r := NewRuntime(Config{State: state, Clock: fakeClock{}, Spawner: spawnFake{started: processes, waitErr: tc.waitErr}})
+				c := r.newConnection(t.Context())
+				s := r.newSession(launch{ID: sid, ResumeID: sid, Cwd: "/fixture"})
+				r.sessions[sid] = s
+				if err := c.open(s); err != nil {
+					t.Fatal(err)
+				}
+				p := <-processes
+				t.Cleanup(p.Stop)
+				if tc.result != "" {
+					p.emit(t, tc.result)
+				}
+				if tc.closeMode == "" {
+					_ = p.stdout.Close()
+				} else {
+					synctest.Wait()
+					raw, _ := json.Marshal(params{ID: sid, OnlyIdle: tc.closeMode != "explicit"})
+					if _, err := c.request(t.Context(), "session.close", raw); err != nil {
+						t.Fatal(err)
+					}
+					if tc.closeMode == "retired" {
+						raw, _ := json.Marshal(params{ID: sid})
+						if _, err := c.request(t.Context(), "session.close", raw); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if tc.closeMode == "reopen" {
+						if err := c.open(s); err != nil {
+							t.Fatal(err)
+						}
+						if row := s.snapshot(); row.Status != proto.StatusIdle || row.Capabilities.StopCause != proto.StopUnknown {
+							t.Fatalf("reopened worker = %q (%q)", row.Status, row.Capabilities.StopCause)
+						}
+						next := <-processes
+						t.Cleanup(next.Stop)
+						_ = next.stdout.Close()
+					}
+				}
+				synctest.Wait()
+				restored := NewRuntime(Config{State: state, Clock: fakeClock{}}).sessions[sid]
+				if restored == nil {
+					t.Fatal("the last foreground observation was not persisted")
+				}
+				for _, row := range []proto.Session{s.snapshot(), restored.snapshot()} {
+					if row.Status != proto.StatusOffline || row.Capabilities.StopCause != tc.cause {
+						t.Fatalf("exit = %s (%q), want offline (%q)", row.Status, row.Capabilities.StopCause, tc.cause)
+					}
+					if (row.TurnError != "") != tc.wantError {
+						t.Fatalf("exit turn error = %q", row.TurnError)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestClaudeIdleProtectsOutstandingWork(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -132,7 +215,7 @@ func TestClaudeIdleProtectsOutstandingWork(t *testing.T) {
 			s.worker = &worker{}
 			s.worker.used.Touch(now)
 			tc.change(r, s, now.Add(time.Minute))
-			c := &connection{Runtime: r}
+			c := r.newConnection(t.Context())
 			if retired, _ := c.takeIdle(s, now.Add(time.Minute), time.Minute); retired != nil {
 				s.op.Unlock()
 				t.Fatal("busy worker was detached")
@@ -187,7 +270,7 @@ func TestClaudeIdleUsesLiveTimerReceipts(t *testing.T) {
 				clock.Set(start)
 				r := NewRuntime(Config{Clock: clock, Spawner: spawnFake{started: processes},
 					Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
-				c := &connection{Runtime: r, ctx: t.Context(), peer: &harness.PeerRef{}}
+				c := r.newConnection(t.Context())
 				s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 				r.sessions[sid] = s
 				if err := c.open(s); err != nil {
@@ -198,7 +281,7 @@ func TestClaudeIdleUsesLiveTimerReceipts(t *testing.T) {
 				w := s.worker
 				old.emit(t, tc.first...)
 				synctest.Wait()
-				if s.row.Status != proto.StatusIdle || !s.quiet(clock.Now()) {
+				if s.snapshot().Status != proto.StatusIdle || !s.quiet(clock.Now()) {
 					t.Fatalf("native turn did not settle: %s", s.row.Status)
 				}
 				if len(tc.cancel) > 0 {
@@ -285,7 +368,7 @@ func TestASessionWithoutItsProcessHasNoWorkLeft(t *testing.T) {
 				processes := make(chan *childFake, 1)
 				r := NewRuntime(Config{Clock: fakeClock{}, Spawner: spawnFake{started: processes},
 					Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
-				c := &connection{Runtime: r, ctx: t.Context(), peer: &harness.PeerRef{}}
+				c := r.newConnection(t.Context())
 				s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 				r.sessions[sid] = s
 				if err := c.open(s); err != nil {

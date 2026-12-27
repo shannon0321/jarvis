@@ -11,7 +11,7 @@
 //
 // Only the hub's own times are compared with each other (its `seen_at`, the machine's `updated_at`): the page's clock
 // only says when to try again and when to give up.
-import { stateOf } from "./format";
+import { stateOf, turnStatus } from "./format";
 import { runtimeIdentity } from "./runtime-list";
 import { timeMs } from "./times";
 import type { Session } from "./types";
@@ -60,10 +60,11 @@ function compareCompletion(a?: string, b?: string): number {
  *  `seen_at` is the zero time or earlier than `updated_at` by more than the hub's slack. A row without `seen_at` (a hub
  *  that does not send it) says nothing. */
 export function turnUnseen(s: Session): boolean {
+  const status = turnStatus(s);
   if (s.completed_at) {
-    return (s.status === "idle" || s.status === "done") && compareCompletion(s.seen_at, s.completed_at) < 0;
+    return (status === "idle" || status === "done") && compareCompletion(s.seen_at, s.completed_at) < 0;
   }
-  if (s.status !== "done" || s.seen_at === undefined) return false;
+  if (status !== "done" || s.seen_at === undefined) return false;
   const seen = timeMs(s.seen_at);
   return seen <= 0 || seen < timeMs(s.updated_at) - SEEN_SAME_TURN_MS;
 }

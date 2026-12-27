@@ -145,16 +145,28 @@ func NewRuntime(cfg Config) *Runtime {
 // Live makes ctx the driver's lifetime: a runner calls it once, then Serve for each connection to the host, and the
 // claude processes, their turns and their sessions go on from one connection to the next.
 func (r *Runtime) Live(ctx context.Context) {
-	c := &connection{Runtime: r, ctx: ctx, peer: &harness.PeerRef{}, stale: make(chan struct{}, 1)}
-	go c.publishStale()
-	go c.idleLoop()
+	c := r.connect(ctx)
 	c.peer.SetLive()
-	if c.cfg.TicketIssuer != nil {
-		c.bridge = harness.NewBridge(harness.BridgeHooks{Managed: harness.ManagedRoleHooks{Ready: c.prepareSupervisorTools}})
-	}
 	r.liveMu.Lock()
 	r.live = c
 	r.liveMu.Unlock()
+}
+
+func (r *Runtime) connect(ctx context.Context) *connection {
+	c := r.newConnection(ctx)
+	go c.publishStale()
+	go c.idleLoop()
+	return c
+}
+
+func (r *Runtime) newConnection(ctx context.Context) *connection {
+	c := &connection{Runtime: r, ctx: ctx, peer: &harness.PeerRef{}, stale: make(chan struct{}, 1)}
+	hooks := harness.BridgeHooks{Lifecycle: claudeEngine.Lifecycle}
+	if r.cfg.TicketIssuer != nil {
+		hooks.Managed.Ready = c.prepareSupervisorTools
+	}
+	c.bridge = harness.NewBridge(hooks)
+	return c
 }
 
 // HostCall calls the host on the connection serving a runner's driver, on the next one while there is none.
@@ -178,12 +190,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	c := r.live
 	r.liveMu.Unlock()
 	if c == nil { // in the host: the driver and its processes end with this connection
-		c = &connection{Runtime: r, ctx: ctx, peer: &harness.PeerRef{}, stale: make(chan struct{}, 1)}
-		go c.publishStale()
-		go c.idleLoop()
-		if c.cfg.TicketIssuer != nil {
-			c.bridge = harness.NewBridge(harness.BridgeHooks{Managed: harness.ManagedRoleHooks{Ready: c.prepareSupervisorTools}})
-		}
+		c = r.connect(ctx)
 	}
 	peer := rpc.New("claude", conn)
 	peer.OnRequest = c.request
@@ -275,6 +282,7 @@ func (c *connection) list() ([]proto.Session, map[string]string) {
 
 func (s *session) snapshot() proto.Session {
 	row := s.row
+	row.Status = harness.PublishStatus(row.Status)
 	row.SetForkSupport(!row.Archived && !row.Starting && s.turn == "" && len(s.order) == 0 &&
 		len(row.Background) == 0 && (s.native || s.launch.Fork))
 	row.Background = slices.Clone(row.Background)
@@ -469,15 +477,22 @@ func (c *connection) request(ctx context.Context, method string, raw json.RawMes
 			return nil, refuse("agent_busy")
 		}
 		w := s.worker
+		if p.OnlyIdle && w != nil && s.quiet(c.cfg.Clock.Now()) {
+			c.bridge.ProcessEnded(&s.row, false, harness.ProcessExitedQuietly)
+		} else if !p.OnlyIdle {
+			harness.ClearIdleStop(&s.row)
+		}
 		s.worker = nil
 		c.finishTurn(s, proto.StatusOffline)
 		s.discardQueue()
 		s.cancelCards(w)
 		c.clearDeltas(s)
+		rec := s.record()
 		s.mu.Unlock()
 		if w != nil {
 			w.stop()
 		}
+		c.keepLogged(rec)
 	case "session.rename":
 		if strings.TrimSpace(p.Title) == "" {
 			return nil, refuse("invalid_title")
@@ -722,12 +737,8 @@ func (c *connection) open(s *session) error {
 		s.row.ContextWindow = proto.Tokens32(w.limits.ContextWindow)
 	}
 	s.overviewControl = false
-	s.row.Status = proto.StatusIdle
-	if s.row.Capabilities != nil && s.row.Capabilities.StopCause != proto.StopUnknown {
-		caps := *s.row.Capabilities
-		caps.StopCause = proto.StopUnknown
-		s.row.Capabilities = &caps
-	}
+	s.row.Status = harness.ReopenedStatus(&s.row)
+	harness.ClearIdleStop(&s.row)
 	if s.modelResult == nil && !s.native {
 		s.row.SetStartPhase(proto.StartSpawned)
 		_ = c.peer.Notify(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: s.row.SessionID, Phase: s.row.StartPhase()})

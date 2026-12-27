@@ -16,6 +16,9 @@ describe("native slash catalog", () => {
   it("offers an advertised capability for any CLI and reads the argument and execution metadata", () => {
     const harness = { send_while_busy: "native_queue", model_switch_policy: "unsupported", slash_commands: true };
     expect(sessionOffersSlash(session({ agent: "example", capabilities: { send: true, harness } }))).toBe(true);
+    const empty = { awaiting_first_message: true, capabilities: { send: true, harness } };
+    expect(sessionOffersSlash(session({ ...empty, source_kind: "runtime", pane_id: undefined }))).toBe(true);
+    expect(sessionOffersSlash(session(empty))).toBe(false);
     expect(launchSlashTarget("machine", "example", "/work", true)).toEqual({ machine: "machine", launcher: "example", cwd: "/work" });
     expect(launchSlashTarget("machine", "example", "/work", false)).toBeUndefined();
     expect(cliSlashRows([
