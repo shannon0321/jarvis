@@ -1,11 +1,31 @@
 package agyruntime
 
 import (
+	"cmp"
+
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func contextUsageSample(s proto.Session, size int64) proto.NativeObservation {
+	sample := proto.NativeObservation{UsableWindowTokens: size, Evidence: "acp.usage_update"}
+	if binding := contextpolicy.Binding(s); binding != nil && binding.WindowChoice != nil {
+		choice := binding.WindowChoice
+		if size == int64(cmp.Or(choice.UsableTokens, choice.Tokens)) || size == int64(choice.Tokens) {
+			sample.SelectedWindowTokens = int64(choice.Tokens)
+		} else if binding.Capability != nil {
+			for _, other := range binding.Capability.Windows {
+				if size == int64(cmp.Or(other.UsableTokens, other.Tokens)) {
+					sample.SelectedWindowTokens = int64(other.Tokens)
+					break
+				}
+			}
+		}
+	}
+	return sample
+}
 
 func setContextBinding(s *row, binding *proto.LaunchBinding) {
 	if binding == nil {

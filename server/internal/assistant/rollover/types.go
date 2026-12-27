@@ -86,6 +86,7 @@ type RolloverState struct {
 type SessionTarget struct {
 	NativeIdentity    contextpolicy.NativeIdentity
 	NativeContext     bool
+	ConfirmedLimit    bool
 	Epoch             int64
 	Busy              bool
 	MachineID         string

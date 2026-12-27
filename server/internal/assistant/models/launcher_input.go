@@ -521,31 +521,31 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 }
 
 func validateDeclaredContext(l StoredLauncher) error {
-	policies := l.ModelContextPolicies
-	if l.Kind == "api" {
-		if !contextpolicy.Empty(l.ContextPolicy) {
-			return contextpolicy.Refuse(contextpolicy.Unsupported)
+	configured := make(map[string]proto.ContextPolicy, len(l.ModelContextPolicies)+1)
+	if !contextpolicy.Empty(l.ContextPolicy) {
+		configured[l.Model] = proto.ContextPolicy{}
+	}
+	for model, policy := range l.ModelContextPolicies {
+		if !contextpolicy.Empty(&policy) {
+			configured[model] = policy
 		}
-		for _, policy := range policies {
-			if !contextpolicy.Empty(&policy) {
-				return contextpolicy.Refuse(contextpolicy.Unsupported)
+	}
+	if len(configured) > 0 && l.Kind == "api" {
+		return contextpolicy.Refuse(contextpolicy.Unsupported)
+	}
+	for _, model := range slices.Sorted(maps.Keys(configured)) {
+		var capability *proto.ModelContextCapability
+		if l.Catalog != nil {
+			if declared, ok := l.Catalog.ContextModels[model]; ok {
+				capability = &declared
 			}
 		}
-	}
-	if l.Catalog == nil {
-		return nil
-	}
-	for _, model := range slices.Sorted(maps.Keys(l.Catalog.ContextModels)) {
-		capability := l.Catalog.ContextModels[model]
-		policy, explicit := policies[model]
-		if !explicit && model != l.Model {
-			continue
-		}
+		policy := configured[model]
 		effort := l.Effort
 		if i := slices.IndexFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == model }); i >= 0 {
 			effort = cmp.Or(l.Models[i].DefaultEffort, effort)
 		}
-		if _, err := contextpolicy.Bind(l.Name, model, effort, l.Revision(), &capability,
+		if _, err := contextpolicy.Bind(l.Name, model, effort, l.Revision(), capability, nil,
 			contextpolicy.Layer{Policy: &policy, Source: contextpolicy.LauncherModelDefault},
 			contextpolicy.Layer{Policy: l.ContextPolicy, Source: contextpolicy.LauncherDefault}); err != nil {
 			return err

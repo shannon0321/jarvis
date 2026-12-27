@@ -89,16 +89,25 @@ func WithoutEnv(environ, clear []string) []string {
 
 // LastModelArg is the model the last -m / --model in args names before a "--" (what follows it is the prompt), "" none.
 func LastModelArg(args []string) string {
+	return lastFlagValue(args, "--model", "-m")
+}
+
+// LastFlagValue returns the last explicit value of flag before the argument separator.
+func LastFlagValue(args []string, flag string) string {
+	return lastFlagValue(args, flag, "")
+}
+
+func lastFlagValue(args []string, flag, short string) string {
 	var m string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--":
 			return m
-		case (a == "--model" || a == "-m") && i+1 < len(args):
+		case (a == flag || short != "" && a == short) && i+1 < len(args):
 			i++
 			m = args[i]
-		case strings.HasPrefix(a, "--model="):
-			m = strings.TrimPrefix(a, "--model=")
+		case strings.HasPrefix(a, flag+"="):
+			m = strings.TrimPrefix(a, flag+"=")
 		}
 	}
 	return m

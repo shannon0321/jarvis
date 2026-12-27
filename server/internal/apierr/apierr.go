@@ -188,23 +188,32 @@ func Call(w http.ResponseWriter, err error) {
 	}
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code != "" {
-		switch re.Code {
-		case "conversation_deleted":
-			status = http.StatusGone
-		case proto.CodeNotFound: // no such session or file there: the client asked for something that is not (#9551)
-			status = http.StatusNotFound
-		case "conversation_protected":
-			status = http.StatusBadRequest
-		case "internal", "node_unreachable", "timeout":
-			status = http.StatusBadGateway
-		case proto.CodeTerminalNotReady, "node_restarting", proto.CodeHeldUnavailable: // refused before anything changed
-			status = http.StatusServiceUnavailable
-		default:
-			status = http.StatusConflict
-		}
+		status = nodeRefusalStatus(re.Code)
 	}
 	CallStatus(w, status, err)
 }
+
+func nodeRefusalStatus(code string) int {
+	switch code {
+	case "conversation_deleted":
+		return http.StatusGone
+	case proto.CodeNotFound: // no such session or file there: the client asked for something that is not (#9551)
+		return http.StatusNotFound
+	case "conversation_protected":
+		return http.StatusBadRequest
+	case "internal", "node_unreachable", "timeout":
+		return http.StatusBadGateway
+	case proto.CodeTerminalNotReady, "node_restarting", proto.CodeHeldUnavailable: // refused before anything changed
+		return http.StatusServiceUnavailable
+	default:
+		if validationDetails(code) {
+			return http.StatusBadRequest
+		}
+		return http.StatusConflict
+	}
+}
+
+func validationDetails(code string) bool { return strings.HasPrefix(code, "context_policy_") }
 
 // CallStatus writes err, a node call's error, as Call does but with status: for a route whose clients already read
 // Call's status as something else (a to-do's accept, where every app takes a 409 for "already handled", #7343).
@@ -237,6 +246,9 @@ func CallStatusBody(w http.ResponseWriter, status int, err error) map[string]any
 					continue
 				}
 				body[key] = value
+			}
+			if validationDetails(code) {
+				body["details"] = data
 			}
 		}
 		if re.Code != "" || len(re.Data) > 0 {

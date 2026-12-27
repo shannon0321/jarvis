@@ -222,7 +222,7 @@ func (s *Service) modelConfigRoutes() {
 			return
 		}
 		if f := s.modelConfig.Update(r.Context(), r.PathValue("id"), in); f != nil {
-			apierr.Write(w, f.Status, f.Err)
+			writeModelSettingsError(w, f.Status, f.Err)
 			return
 		}
 		detail(w, r)

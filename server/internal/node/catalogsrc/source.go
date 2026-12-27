@@ -25,6 +25,8 @@ type Dependencies struct {
 	Exec            func(context.Context, []string, []string) ([]byte, error)
 	Protocol        func(context.Context, bool) (proto.LauncherModels, error)
 	SupportsContext func(proto.ModelContextCapability) bool
+	ContextRules    []modelcatalog.ContextRule
+	ContextEndpoint func(context.Context, string) (string, error)
 	Env             map[string]string
 }
 
@@ -52,11 +54,12 @@ func Output(cmd *exec.Cmd) ([]byte, error) {
 }
 
 // Fingerprint identifies the local inputs to discovery without running the launcher.
-func Fingerprint(spec modelcatalog.CatalogSpec, execPath, managedRev, extraEnv string) string {
+func Fingerprint(spec modelcatalog.CatalogSpec, execPath, managedRev, extraEnv string, rules ...modelcatalog.ContextRule) string {
 	hash := sha256.New()
 	write := json.NewEncoder(hash).Encode
 	_ = write([]string{"v1", managedRev, extraEnv})
 	_ = write(spec)
+	_ = write(rules)
 	stamp := func(path string) {
 		if resolved, err := filepath.EvalSymlinks(path); err == nil {
 			path = resolved
@@ -146,7 +149,7 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 		out.Models[0].Default = true
 	}
 	out.AllowTypedModel = cmp.Or(spec.TypedModel(), out.AllowTypedModel)
-	r.contextCapabilities(ctx, &out, spec.ContextModels)
+	r.contextCapabilities(ctx, &out, spec)
 	return out, nil
 }
 

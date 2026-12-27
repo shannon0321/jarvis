@@ -409,7 +409,7 @@
             },
             "native_context": {
               "native_thread": "example-thread",
-              "binding_fingerprint": "3d1391bdbaf346644a98a9630a894ceb9bba5ffda8aec6935139bcd51e9e4462",
+              "binding_fingerprint": "573fa7844ec3cb9a1e16242d3651c5e35cbd82d48d7d97cf95b1bb00c6c8a17c",
               "generation": "example-generation",
               "sequence": 6,
               "cycle": 2,
@@ -428,7 +428,7 @@
               }
             },
             "context_binding": {
-              "fingerprint": "3d1391bdbaf346644a98a9630a894ceb9bba5ffda8aec6935139bcd51e9e4462",
+              "fingerprint": "573fa7844ec3cb9a1e16242d3651c5e35cbd82d48d7d97cf95b1bb00c6c8a17c",
               "catalog_fingerprint": "example-revision",
               "launcher": "example",
               "model": "example-model",
@@ -453,6 +453,11 @@
                 },
                 "usable_percent": 95,
                 "meter_basis": "total"
+              },
+              "legacy_context": {
+                "version": "managed_launcher_v1",
+                "max_context": 400000,
+                "compact_window": 350000
               }
             }
           },

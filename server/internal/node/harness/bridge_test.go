@@ -45,7 +45,7 @@ func TestContextPolicyBridgeNativeDestinations(t *testing.T) {
 				t.Fatalf("bridge rejects %+v", cap)
 			}
 			policy := proto.ContextPolicy{ContextWindowTokens: new(tc.window), AutoCompactTokens: new(367000)}
-			binding, err := contextpolicy.Bind("fixture", "fixture", "", "revision", &cap, contextpolicy.Layer{Policy: &policy})
+			binding, err := contextpolicy.Bind("fixture", "fixture", "", "revision", &cap, nil, contextpolicy.Layer{Policy: &policy})
 			if err != nil {
 				t.Fatal(err)
 			}

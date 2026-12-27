@@ -1109,8 +1109,8 @@ func (o claudeAssistantOutput) Result(failed bool, result string, models map[str
 	p.mu.Lock()
 	if !failed && !transcript.ClaudeInterruptDiagnostic(result) {
 		if window := models[p.replyModel]; window > 0 {
-			at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
-			p.observeContextLocked(at, proto.NativeObservation{NativeModel: p.replyModel, SelectedWindowTokens: window, Evidence: "result.modelUsage"})
+			row := proto.Session{Facets: p.liveContext}
+			p.observeContextLocked(harness.ContextPositionOf(row), claudecontext.ResultContextSample(row, p.replyModel, window))
 		}
 	}
 	manual := p.manual

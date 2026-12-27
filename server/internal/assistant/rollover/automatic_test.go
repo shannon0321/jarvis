@@ -368,6 +368,36 @@ func TestNativeContextReplayAcrossCheckpointsAndRollover(t *testing.T) {
 	})
 }
 
+func TestNativeContextReplayUnconfirmedTriggerKeepsMainRollover(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		row := proto.Session{SessionID: "main", Status: proto.StatusWorking}
+		harness.StartContextGeneration(&row, "thread", "generation", nil)
+		harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+			Basis: "native_usage", UsableWindowTokens: 512000, UsedTokens: proto.Int64(300000),
+		})
+		target := SessionTargetFromProto("box", "main", row, 400000)
+		usage := EstimateUsage(target, 0)
+		if target.ConfirmedLimit || usage.Metric != "300000/300000 tokens" || !usage.Full() {
+			t.Fatalf("unconfirmed rollover = %+v, usage = %+v", target, usage)
+		}
+		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: target}}
+		d := New(Dependencies{Host: h})
+		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 400000)
+		row.Status = proto.StatusIdle
+		h.main = SessionTargetFromProto("box", "main", row, 400000)
+		d.OnTurnEnded(t.Context(), "box", "main")
+		if len(h.asked) != 1 {
+			t.Fatal("Main did not request its brief at the compatible threshold")
+		}
+		<-time.After(91 * time.Second)
+		synctest.Wait()
+		if len(h.cutovers) != 1 {
+			t.Fatalf("cutovers = %d", len(h.cutovers))
+		}
+	})
+}
+
 func TestRolloverDoesNotReplayDeliveredDecisionsAsOwnerMessages(t *testing.T) {
 	t.Parallel()
 	text := prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: "odc_example", Question: "Ready?", Answer: "Yes"})

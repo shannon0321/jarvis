@@ -130,6 +130,16 @@ func (u contextUsage) observation() proto.NativeObservation {
 		AutoCompactAtTokens: threshold, AutoCompactEnabled: u.CompactionActive, Evidence: "get_context_usage"}
 }
 
+// ResultContextSample reads the active model's capacity from modelUsage. When a
+// summary already measured the usable window for this model, it owns that value.
+func ResultContextSample(row proto.Session, model string, window int64) proto.NativeObservation {
+	sample := proto.NativeObservation{NativeModel: model, SelectedWindowTokens: window}
+	if prior := contextpolicy.Native(row); prior == nil || prior.NativeModel != model || prior.UsableWindowTokens == 0 {
+		sample.UsableWindowTokens, sample.Evidence = window, "result.modelUsage"
+	}
+	return sample
+}
+
 func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextMeter, pos harness.ContextPosition) {
 	raw, err := w.control(c.ctx, c.cfg.ControlTimeout, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
 	var native contextUsage

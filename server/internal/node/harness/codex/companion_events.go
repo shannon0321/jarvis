@@ -641,7 +641,7 @@ func (s *companionSession) tokenUsage(event nativeEvent) {
 		tokens = *telemetry.UsedTokens
 	}
 	if s.contextEvents.Accept(cmp.Or(s.turn, s.lastTurn), event.TurnID, event.TokenUsage.Total.Tokens, tokens) {
-		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ContextSample(s.row, telemetry))
+		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ContextSample(s.row, telemetry, s.contextConfig))
 	}
 	if total := event.TokenUsage.Total.Tokens; total > s.usageTotal {
 		s.usageTotal = total

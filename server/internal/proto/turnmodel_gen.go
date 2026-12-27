@@ -506,6 +506,14 @@ type ModelContextCapability struct {
 	Efforts             []string              `json:"efforts,omitempty"`
 }
 
+// LegacyLaunchContext: original launcher declarations. Their native meanings are versioned independently of
+// ContextPolicy.
+type LegacyLaunchContext struct {
+	Version       string `json:"version"`
+	MaxContext    int    `json:"max_context,omitempty"`
+	CompactWindow int    `json:"compact_window,omitempty"`
+}
+
 type LaunchBinding struct {
 	Fingerprint        string                  `json:"fingerprint"`
 	CatalogFingerprint string                  `json:"catalog_fingerprint"`
@@ -516,6 +524,7 @@ type LaunchBinding struct {
 	WindowSource       string                  `json:"window_source,omitempty"`
 	AutoCompactSource  string                  `json:"auto_compact_source,omitempty"`
 	Capability         *ModelContextCapability `json:"capability,omitempty"`
+	LegacyContext      *LegacyLaunchContext    `json:"legacy_context,omitempty"`
 	WindowChoice       *ContextWindowChoice    `json:"window_choice,omitempty"`
 }
 
@@ -693,6 +702,7 @@ var turnModelDefs = map[string]func() any{
 	"ContextTokenRange":      func() any { return new(ContextTokenRange) },
 	"ContextWindowChoice":    func() any { return new(ContextWindowChoice) },
 	"ModelContextCapability": func() any { return new(ModelContextCapability) },
+	"LegacyLaunchContext":    func() any { return new(LegacyLaunchContext) },
 	"LaunchBinding":          func() any { return new(LaunchBinding) },
 	"ContextBoundary":        func() any { return new(ContextBoundary) },
 	"NativeObservation":      func() any { return new(NativeObservation) },

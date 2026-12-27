@@ -619,7 +619,8 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	capability := &proto.ModelContextCapability{Contract: "fixture_context_v1", Version: "1.2.3", Evidence: "fixture",
 		Window:      &proto.ContextTokenRange{Min: 200000, Max: window},
 		AutoCompact: &proto.ContextTokenRange{Min: 100000, Max: 950000}, UsablePercent: 95, MeterBasis: contextpolicy.BasisTotal}
-	binding, err := contextpolicy.Bind("example", "example-model", "high", "example-revision", capability, contextpolicy.Layer{
+	legacy := contextpolicy.LegacyContext(proto.ManagedLauncher{MaxContext: 400000, CompactWindow: 350000})
+	binding, err := contextpolicy.Bind("example", "example-model", "high", "example-revision", capability, legacy, contextpolicy.Layer{
 		Policy: &proto.ContextPolicy{ContextWindowTokens: &window, AutoCompactTokens: &compact}, Source: contextpolicy.Override,
 	})
 	if err != nil {

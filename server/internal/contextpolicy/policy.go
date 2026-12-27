@@ -172,19 +172,30 @@ func ValidateValues(p *proto.ContextPolicy) error {
 	return nil
 }
 
+// LegacyContext records the launcher fields in their original units and scope.
+// The adapter's legacy start still applies them; neither is a ContextPolicy default.
+func LegacyContext(l proto.ManagedLauncher) *proto.LegacyLaunchContext {
+	if l.MaxContext == 0 && l.CompactWindow == 0 {
+		return nil
+	}
+	return &proto.LegacyLaunchContext{Version: "managed_launcher_v1", MaxContext: l.MaxContext, CompactWindow: l.CompactWindow}
+}
+
 // Bind validates the resolved request against the exact model/effort capability.
-func Bind(launcher, model, effort, revision string, cap *proto.ModelContextCapability, layers ...Layer) (*proto.LaunchBinding, error) {
+func Bind(launcher, model, effort, revision string, cap *proto.ModelContextCapability, legacy *proto.LegacyLaunchContext, layers ...Layer) (*proto.LaunchBinding, error) {
 	if cap != nil {
 		layers = append(layers, Layer{cap.Defaults, DirectoryDefault})
 	}
 	p, windowSource, compactSource := Inherit(layers...)
-	if Empty(&p) {
+	if Empty(&p) && (legacy == nil || model == "" || revision == "") {
 		return nil, nil
 	}
 	b := &proto.LaunchBinding{CatalogFingerprint: revision, Launcher: launcher, Model: model, Effort: effort, Policy: p,
-		WindowSource: windowSource, AutoCompactSource: compactSource, Capability: cap}
-	if err := validate(b); err != nil {
-		return nil, err
+		WindowSource: windowSource, AutoCompactSource: compactSource, Capability: cap, LegacyContext: legacy}
+	if !Empty(&p) {
+		if err := validate(b); err != nil {
+			return nil, err
+		}
 	}
 	b.Fingerprint = fingerprint(*b)
 	return b, nil
@@ -198,17 +209,23 @@ func fingerprint(b proto.LaunchBinding) string {
 }
 
 // Verify rechecks the supplied selection against the current node catalog.
-func Verify(b *proto.LaunchBinding, launcher, model, effort, revision string, cap *proto.ModelContextCapability) error {
+func Verify(b *proto.LaunchBinding, launcher, model, effort, revision string, cap *proto.ModelContextCapability, legacy *proto.LegacyLaunchContext) error {
 	if b.CatalogFingerprint != revision || b.Launcher != launcher || b.Model != model || b.Effort != effort {
 		return Refuse(StaleBinding)
 	}
 	check := *b
 	check.Capability, check.WindowChoice = cap, nil
-	if Empty(&check.Policy) {
-		return Refuse(StaleBinding)
+	if b.LegacyContext != nil {
+		check.LegacyContext = legacy
 	}
-	if err := validate(&check); err != nil {
-		return err
+	if Empty(&check.Policy) {
+		if check.LegacyContext == nil {
+			return Refuse(StaleBinding)
+		}
+	} else {
+		if err := validate(&check); err != nil {
+			return err
+		}
 	}
 	if b.Fingerprint != fingerprint(check) || b.Fingerprint != fingerprint(*b) {
 		return Refuse(StaleBinding)

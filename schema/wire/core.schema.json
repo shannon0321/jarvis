@@ -1752,6 +1752,9 @@
         "launcher": {
           "type": "string"
         },
+        "legacy_context": {
+          "$ref": "#/$defs/LegacyLaunchContextWire"
+        },
         "model": {
           "type": "string"
         },
@@ -1771,6 +1774,23 @@
         "launcher",
         "model",
         "policy"
+      ],
+      "type": "object"
+    },
+    "LegacyLaunchContextWire": {
+      "properties": {
+        "compact_window": {
+          "type": "integer"
+        },
+        "max_context": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ],
       "type": "object"
     },

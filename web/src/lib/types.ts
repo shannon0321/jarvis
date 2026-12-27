@@ -11,7 +11,7 @@ import type { ItemFacets, SessionFacets } from "./turn-model-wire";
 /** The client normalizes older peers and narrows open values used in rendering. */
 type WebView<Wire, View> = Omit<Wire, keyof View> & View;
 
-export type { BackgroundTaskItem, BackgroundTaskSnapshot, ContextPolicy, ContextTelemetry, LaunchBinding, ModelContextCapability, NativeObservation, TurnPhase } from "./turn-model-wire";
+export type { BackgroundTaskItem, BackgroundTaskSnapshot, ContextPolicy, ContextTelemetry, LaunchBinding, LegacyLaunchContext, ModelContextCapability, NativeObservation, TurnPhase } from "./turn-model-wire";
 export type { DecisionState, InteractionResolvedWire } from "./request-state-wire";
 export type { SessionModelPickWire as ModelPick, SessionSummaryStateWire } from "./session-state-wire";
 export type { ItemFragment, ItemPageFragment, ItemsEventWire, SessionTextDeltaWire, SessionTextPatch, TurnBoundaryWire } from "./transcript-wire";

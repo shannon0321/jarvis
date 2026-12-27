@@ -21,9 +21,7 @@ import (
 // thread/resume for an existing one.
 func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, startupMode ...string) error {
 	n := c.p.ownerOr(c.n)
-	var init struct {
-		CodexHome string `json:"codexHome"`
-	}
+	var init codex.ContextSource
 	if err := c.call(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "persona", "title": "Persona", "version": "1"},
 		"capabilities": map[string]any{"experimentalApi": true, "requestAttestation": false},
@@ -78,10 +76,12 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	if res.Thread.ID == "" {
 		return errors.New("no thread id")
 	}
+	contextConfig := init.ReadThreadContext(ctx, c.call, cwd, config)
 	c.mu.Lock()
 	c.threadID = res.Thread.ID
 	c.speedModel = res.Model
 	c.serviceTier = codex.ServiceTier(res.ServiceTier)
+	c.contextConfig = contextConfig
 	c.mu.Unlock()
 	c.p.mu.Lock()
 	row := proto.Session{}

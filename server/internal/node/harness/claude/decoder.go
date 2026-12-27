@@ -792,16 +792,10 @@ func (d *decoder) setContext(used, window int, request *usage) {
 	}
 	if request != nil && used > 0 {
 		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
-			Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
+			NativeModel: s.row.Model, Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
 	}
 	if window > 0 {
-		o := contextpolicy.Native(s.row)
 		s.row.ContextWindow = proto.Tokens32(window)
-		if o != nil && o.UsableWindowTokens > 0 && int64(window) != o.UsableWindowTokens &&
-			int64(window) != o.NominalWindowTokens && int64(window) != o.SelectedWindowTokens {
-			harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
-				UsableWindowTokens: int64(window), Evidence: "result.modelUsage"})
-		}
 	}
 	s.setFacets(func(f *proto.SessionFacets) {
 		meter := proto.ContextMeter{Source: proto.ContextSourceReported}
@@ -1120,8 +1114,7 @@ func (d *decoder) result(child string, e envelope) {
 		s.pending = nil
 	}
 	if !failed && !interrupted && window > 0 {
-		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
-			NativeModel: nativeModel, SelectedWindowTokens: int64(window), Evidence: "result.modelUsage"})
+		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ResultContextSample(s.row, nativeModel, int64(window)))
 	}
 	d.setContext(0, window, nil)
 	for _, u := range uses {

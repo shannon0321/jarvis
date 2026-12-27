@@ -1,6 +1,45 @@
 {
   "agy": {
     "display_name": "Antigravity",
+    "context_rules": [
+      {
+        "pattern": "^gemini-4-neon(?:-[a-z]+)?$",
+        "capability": {
+          "contract": "acp_context_v1",
+          "version": "1.6.4",
+          "evidence": "native_host_settings",
+          "reason": "native_trigger_unconfirmed",
+          "default_window_tokens": 512000,
+          "meter_basis": "total",
+          "windows": [
+            {"tokens": 256000, "native_setting": "256K"},
+            {"tokens": 512000, "native_setting": "512K"},
+            {"tokens": 900000, "native_setting": "900K", "usable_tokens": 786432}
+          ],
+          "auto_compact": {"min": 1, "max": 786432}
+        }
+      },
+      {
+        "pattern": "^gemini-4-argon(?:-[a-z]+)?$",
+        "capability": {
+          "contract": "acp_context_v1",
+          "version": "1.6.4",
+          "evidence": "native_host_settings",
+          "reason": "native_trigger_unconfirmed",
+          "default_window_tokens": 512000,
+          "meter_basis": "total",
+          "windows": [
+            {"tokens": 256000, "native_setting": "256K"},
+            {"tokens": 512000, "native_setting": "512K"},
+            {"tokens": 900000, "native_setting": "900K"}
+          ],
+          "auto_compact": {"min": 1, "max": 900000}
+        }
+      },
+      {
+        "capability": {"contract": "acp_context_v1", "reason": "model_context_unverified"}
+      }
+    ],
     "catalog": {
       "source": {
         "kind": "exec",
@@ -55,6 +94,25 @@
   },
   "claude": {
     "display_name": "Claude Code",
+    "context_rules": [
+      {
+        "pattern": "^(?:opus|sonnet|claude-(?:opus-5-6|sonnet-(?:4-6|5-6))(?:-[0-9]{8})?)(?:\\[1m\\])?$",
+        "native_only": true,
+        "window_suffix": true,
+        "capability": {
+          "contract": "messages_context_v1",
+          "version": "2.1.358",
+          "evidence": "get_context_usage",
+          "default_window_tokens": 400000,
+          "compact_window_offset": 33000,
+          "meter_basis": "total",
+          "auto_compact": {"min": 67000, "max": 967000}
+        }
+      },
+      {
+        "capability": {"contract": "messages_context_v1", "reason": "model_context_unverified"}
+      }
+    ],
     "catalog": {
       "source": {
         "kind": "protocol"

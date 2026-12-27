@@ -6,6 +6,22 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func TestContextPolicyLegacyLauncherDeclarationsRemainIndependent(t *testing.T) {
+	legacy := LegacyContext(proto.ManagedLauncher{MaxContext: 400000, CompactWindow: 550000})
+	b, err := Bind("fixture", "model", "", "catalog-revision", nil, legacy)
+	if err != nil || b == nil || !Empty(&b.Policy) || b.LegacyContext.MaxContext != 400000 || b.LegacyContext.CompactWindow != 550000 {
+		t.Fatalf("legacy binding = %+v, err = %v", b, err)
+	}
+	if err := Verify(b, "fixture", "model", "", "catalog-revision", nil, legacy); err != nil {
+		t.Fatal(err)
+	}
+	next := *legacy
+	next.CompactWindow++
+	if code, _ := ErrorDetails(Verify(b, "fixture", "model", "", "catalog-revision", nil, &next)); code != StaleBinding {
+		t.Fatalf("changed legacy declaration = %q, want %q", code, StaleBinding)
+	}
+}
+
 func TestContextPolicyInheritanceAndRevision(t *testing.T) {
 	t.Parallel()
 	window, compact, lower := 1000000, 367000, 230000
@@ -13,7 +29,7 @@ func TestContextPolicyInheritanceAndRevision(t *testing.T) {
 		Windows:     []proto.ContextWindowChoice{{Tokens: window, NativeModel: "example[1m]", UsableTokens: 950000}},
 		AutoCompact: &proto.ContextTokenRange{Min: 100000, Max: 937000}, MeterBasis: BasisTotal,
 		Efforts: []string{"high"}, Defaults: &proto.ContextPolicy{AutoCompactTokens: &lower}}
-	b, err := Bind("example", "model", "high", "r1", capability,
+	b, err := Bind("example", "model", "high", "r1", capability, nil,
 		Layer{Policy: &proto.ContextPolicy{AutoCompactTokens: &compact}, Source: Override},
 		Layer{Policy: &proto.ContextPolicy{ContextWindowTokens: &window}, Source: TierDefault})
 	if err != nil {
@@ -23,14 +39,14 @@ func TestContextPolicyInheritanceAndRevision(t *testing.T) {
 		b.WindowSource != TierDefault || b.AutoCompactSource != Override || b.WindowChoice.NativeModel != "example[1m]" {
 		t.Fatalf("resolved context = %+v", b)
 	}
-	if err := Verify(b, "example", "model", "high", "r1", capability); err != nil {
+	if err := Verify(b, "example", "model", "high", "r1", capability, nil); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := ErrorDetails(Verify(b, "example", "model", "high", "r2", capability)); code != StaleBinding {
+	if code, _ := ErrorDetails(Verify(b, "example", "model", "high", "r2", capability, nil)); code != StaleBinding {
 		t.Fatalf("stale code = %q", code)
 	}
 	capability.MeterBasis = "body_after_prefix"
-	if _, err := Bind("example", "model", "high", "r2", capability, Layer{Policy: &b.Policy}); err == nil {
+	if _, err := Bind("example", "model", "high", "r2", capability, nil, Layer{Policy: &b.Policy}); err == nil {
 		t.Fatal("accepted a threshold with a different meter basis")
 	} else if code, _ := ErrorDetails(err); code != Unsupported {
 		t.Fatalf("incompatible basis = %v", err)
@@ -50,7 +66,7 @@ func TestContextPolicyRejectsMalformedAndUnverifiedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Bind("example", "model", "high", "r1", nil, Layer{Policy: p, Source: Override}); err == nil {
+	if _, err := Bind("example", "model", "high", "r1", nil, nil, Layer{Policy: p, Source: Override}); err == nil {
 		t.Fatal("accepted a value without native evidence")
 	} else if code, _ := ErrorDetails(err); code != Unverified {
 		t.Fatalf("missing evidence = %v", err)

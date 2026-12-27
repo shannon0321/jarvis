@@ -489,8 +489,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if forkOf != "" && p.AtItem != "" && (len(thread.Turns) == 0 || thread.Turns[len(thread.Turns)-1].ID != p.AtItem) {
 		return nil, &rpc.Error{Code: "fork_mismatch"}
 	}
+	contextConfig := app.contextSource.ReadThreadContext(ctx, app.wire.Call, cmp.Or(thread.Cwd, p.Cwd), config)
 	r.mu.Lock()
 	harness.StartContext(&s.row, thread.ID, p.ContextBinding)
+	s.contextConfig = contextConfig
 	if s.row.SourceThreadID = thread.ID; !s.nameLocked(thread.Name) {
 		s.promptTitleLocked(cmp.Or(thread.Preview, p.Prompt, p.Text)) // a new thread's first message is the one it starts with
 	}
@@ -879,11 +881,13 @@ func (r *Runtime) models(ctx context.Context, p runtimeParams, check bool) (any,
 	if err != nil {
 		return fallback(err)
 	}
+	contextCatalog := app.contextSource.ReadThreadContext(listCtx, app.wire.Call, p.Cwd, nil)
 	for _, m := range rows {
 		if m.Hidden || m.ModelID() == "" {
 			continue
 		}
 		model := m.Row()
+		model.ContextCapability = contextCatalog.catalogCapability(model.ID)
 		if profile.Gateway && model.ID == profile.Model {
 			model = profile.Catalog.GatewayEfforts(model)
 		}

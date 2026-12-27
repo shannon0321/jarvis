@@ -546,10 +546,17 @@ export interface LaunchBindingWire {
   effort?: string;
   fingerprint: string;
   launcher: string;
+  legacy_context?: LegacyLaunchContextWire;
   model: string;
   policy: ContextPolicyWire;
   window_choice?: ContextWindowChoiceWire;
   window_source?: string;
+}
+
+export interface LegacyLaunchContextWire {
+  compact_window?: number;
+  max_context?: number;
+  version: string;
 }
 
 export interface LoopInfoWire {

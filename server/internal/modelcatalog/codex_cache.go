@@ -23,7 +23,9 @@ type CodexCachedModel struct {
 	Hidden            bool                `json:"hidden"`
 	IsDefault         bool                `json:"isDefault"`
 	ContextWindow     int                 `json:"context_window"`
+	MaxContextWindow  int                 `json:"max_context_window"`
 	EffectivePercent  int                 `json:"effective_context_window_percent"`
+	AutoCompactTokens int                 `json:"auto_compact_token_limit"`
 	DefaultLevel      string              `json:"default_reasoning_level"`
 	DefaultLevelCamel string              `json:"defaultReasoningEffort"`
 	ServiceTiers      []proto.ServiceTier `json:"service_tiers"`
@@ -79,28 +81,68 @@ func (m CodexCachedModel) Efforts() (levels []string, def string, tiers []proto.
 	return levels, def, tiers
 }
 
-func readCodexCacheEntries(path string) ([]CodexCachedModel, bool) {
+type codexCache struct {
+	Version string             `json:"client_version"`
+	Models  []CodexCachedModel `json:"models"`
+}
+
+func readCodexCache(path string) (codexCache, bool) {
+	var doc codexCache
 	if path == "" {
-		return nil, false
+		return doc, false
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false
-	}
-	var doc struct {
-		Models []CodexCachedModel `json:"models"`
+		return doc, false
 	}
 	if json.Unmarshal(b, &doc) != nil {
-		return nil, false
+		return codexCache{}, false
 	}
-	return doc.Models, true
+	return doc, true
+}
+
+// ContextCapability projects the model math published by the native client
+// version, leaving the installed launcher's version check to catalog discovery.
+func (m CodexCachedModel) ContextCapability(version string) *proto.ModelContextCapability {
+	window := cmp.Or(m.ContextWindow, m.MaxContextWindow)
+	if window <= 0 || m.EffectivePercent <= 0 || m.EffectivePercent > 100 {
+		return nil
+	}
+	capacity := max(window, m.MaxContextWindow)
+	out := &proto.ModelContextCapability{
+		Contract: "thread_context_v1", Version: version, MeterBasis: "total",
+		DefaultWindowTokens: window, UsablePercent: m.EffectivePercent,
+		Window: &proto.ContextTokenRange{Min: 1, Max: capacity},
+	}
+	// This release defines a 90% raw-window ceiling in ModelInfo.
+	if version == "0.177.3" {
+		out.Evidence, out.AutoCompactPercent = "models_cache.json", 90
+		out.AutoCompact = &proto.ContextTokenRange{Min: 1, Max: capacity/10*9 + capacity%10*9/10}
+	} else {
+		out.Reason = "launcher_version_unverified"
+	}
+	return out
+}
+
+// ReadCodexContextModels reads the metadata behind the app-server's exact model
+// IDs. A native catalog file inherits the version of the server that loaded it.
+func ReadCodexContextModels(path, nativeVersion string) (map[string]CodexCachedModel, string) {
+	cache, _ := readCodexCache(path)
+	version := cmp.Or(cache.Version, nativeVersion)
+	out := make(map[string]CodexCachedModel, len(cache.Models))
+	for _, m := range cache.Models {
+		if id := m.ModelID(); id != "" && proto.ValidModelID(id) {
+			out[id] = m
+		}
+	}
+	return out, version
 }
 
 // ReadHomeModelWindows returns effective context windows from the CLI's local model cache.
 func ReadHomeModelWindows(home string) map[string]int {
-	entries, _ := readCodexCacheEntries(filepath.Join(home, "models_cache.json"))
-	windows := make(map[string]int, len(entries))
-	for _, m := range entries {
+	cache, _ := readCodexCache(filepath.Join(home, "models_cache.json"))
+	windows := make(map[string]int, len(cache.Models))
+	for _, m := range cache.Models {
 		if id := m.ModelID(); proto.ValidModelID(id) && m.ContextWindow > 0 {
 			window := m.ContextWindow
 			if percent := m.EffectivePercent; percent > 0 && percent < 100 {
@@ -159,21 +201,22 @@ func readCodexConfigDefault(path string) (model, effort string) {
 // readCodexHomeModels reads visible models from <home>/models_cache.json and <home>/config.toml as a local fallback when
 // `codex app-server` model/list is unavailable or empty. Full provider-prefixed slugs (e.g. acme/gpt-5-codex) are kept.
 func CodexCacheModels(path, defaults string) []proto.AgentModel {
-	entries, hasCache := readCodexCacheEntries(path)
+	cache, hasCache := readCodexCache(path)
 	cfgModel, cfgEffort := readCodexConfigDefault(defaults)
 	if !hasCache && cfgModel == "" {
 		return []proto.AgentModel{}
 	}
-	out := make([]proto.AgentModel, 0, len(entries))
+	out := make([]proto.AgentModel, 0, len(cache.Models))
 	seen := map[string]bool{}
 	hasDefault := false
-	for _, m := range entries {
+	for _, m := range cache.Models {
 		id := m.ModelID()
 		if !m.Visible() || id == "" || !proto.ValidModelID(id) || seen[id] {
 			continue
 		}
 		seen[id] = true
 		row := m.Row()
+		row.ContextCapability = m.ContextCapability(cache.Version)
 		row.Default = cfgModel != "" && id == cfgModel
 		hasDefault = hasDefault || row.Default
 		out = append(out, row)
@@ -196,12 +239,12 @@ func CodexCacheModels(path, defaults string) []proto.AgentModel {
 
 // readCodexHomeModelEfforts reads effort metadata (including hidden models) from <home>/models_cache.json.
 func ReadHomeModelEfforts(home string) (map[string]CachedModelEfforts, bool) {
-	entries, ok := readCodexCacheEntries(filepath.Join(home, "models_cache.json"))
-	if !ok || len(entries) == 0 {
+	cache, ok := readCodexCache(filepath.Join(home, "models_cache.json"))
+	if !ok || len(cache.Models) == 0 {
 		return nil, false
 	}
-	models := make(map[string]CachedModelEfforts, len(entries))
-	for _, m := range entries {
+	models := make(map[string]CachedModelEfforts, len(cache.Models))
+	for _, m := range cache.Models {
 		levels, def, tiers := m.Efforts()
 		for _, k := range []string{strings.TrimSpace(m.Slug), strings.TrimSpace(m.Model), strings.TrimSpace(m.ID)} {
 			if k != "" {

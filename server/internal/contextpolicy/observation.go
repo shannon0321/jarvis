@@ -77,10 +77,16 @@ func Project(row proto.Session) proto.ContextTelemetry {
 	if t.LimitTokens > 0 && t.UsedTokens != nil {
 		t.State = Effective
 	}
+	if t.LimitTokens == 0 && t.UsableWindowTokens > 0 {
+		t.LimitTokens, t.LimitKind = t.UsableWindowTokens, WindowCapacity
+	}
+	if t.LimitTokens == 0 && b == nil && t.UsedTokens != nil && row.ContextWindow > 0 {
+		t.ContextWindow, t.LimitTokens, t.LimitKind = int64(row.ContextWindow), int64(row.ContextWindow), WindowCapacity
+	}
 	if b != nil {
 		p := b.Policy
 		switch {
-		case p.ContextWindowTokens != nil && o.SelectedWindowTokens > 0 && o.SelectedWindowTokens != int64(*p.ContextWindowTokens):
+		case windowMismatch(b, o):
 			t.State = Mismatch
 		case p.AutoCompactTokens != nil && (o.AutoCompactEnabled != nil && !*o.AutoCompactEnabled ||
 			o.AutoCompactAtTokens > 0 && o.AutoCompactAtTokens != int64(*p.AutoCompactTokens)):
@@ -90,6 +96,18 @@ func Project(row proto.Session) proto.ContextTelemetry {
 		}
 	}
 	return t
+}
+
+func windowMismatch(b *proto.LaunchBinding, o *proto.NativeObservation) bool {
+	window := b.Policy.ContextWindowTokens
+	if window == nil {
+		return false
+	}
+	if o.SelectedWindowTokens > 0 {
+		return o.SelectedWindowTokens != int64(*window)
+	}
+	return b.Capability != nil && b.Capability.UsablePercent > 0 && o.UsableWindowTokens > 0 &&
+		int64(percent(*window, b.Capability.UsablePercent)) != o.UsableWindowTokens
 }
 
 // Report describes a writable scope and the evidence and values available for it.

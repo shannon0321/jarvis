@@ -29,6 +29,50 @@ func TestDesktopCreationBudgetIncludesImportAndFirstMessage(t *testing.T) {
 	}
 }
 
+func TestContextPolicySessionStartRelayPreservesRefusal(t *testing.T) {
+	h := newTestHub(t)
+	h.bus.idents = &memIdents{}
+	mux := http.NewServeMux()
+	h.busRoutes(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	startReceiptNode(t, h, func(context.Context, json.RawMessage) (any, error) {
+		t.Error("refused validation reached session.start")
+		return nil, nil
+	})
+	m := h.byID["machine"]
+	m.owner = "m-context"
+	h.cfg.Machines = []MachineConfig{m.cfg}
+	h.devices.assign, h.devices.assignRead = map[string]string{m.cfg.ID: m.owner}, true
+	connectGuardManager(t, h, srv.URL, m.owner, func(method string, raw json.RawMessage) (any, error) {
+		if method == assistantwire.MethodAgentStartParams {
+			var in assistantwire.AgentStartParams
+			if err := json.Unmarshal(raw, &in); err != nil || in.Params["context_policy"] == nil {
+				t.Errorf("context request was dropped: %s (%v)", raw, err)
+			}
+			return nil, &rpc.Error{Code: "context_policy_out_of_range", Message: "invalid context window",
+				Data: json.RawMessage(`{"field":"context_window_tokens","requested":0}`)}
+		}
+		return map[string]any{}, nil
+	})
+	r := httptest.NewRequest("POST", "/api/v1/sessions", strings.NewReader(
+		`{"machine_id":"machine","cwd":"/code","launcher":"claude","context_policy":{"context_window_tokens":0}}`))
+	w := httptest.NewRecorder()
+	h.startSession(w, r)
+	var got struct {
+		Code    string `json:"code"`
+		Details struct {
+			Field     string `json:"field"`
+			Requested *int   `json:"requested"`
+		} `json:"details"`
+	}
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &got) != nil ||
+		got.Code != "context_policy_out_of_range" || got.Details.Field != "context_window_tokens" ||
+		got.Details.Requested == nil || *got.Details.Requested != 0 {
+		t.Fatalf("refusal: %d %s", w.Code, w.Body)
+	}
+}
+
 // Observe the hub's actual context before the RPC transport drops its deadline.
 type sessionStartBudgetCaller struct {
 	nodeCaller

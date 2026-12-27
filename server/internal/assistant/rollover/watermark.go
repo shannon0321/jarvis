@@ -13,22 +13,29 @@ func SessionTargetFromProto(machine, sessionID string, row proto.Session, mainCo
 	target := SessionTarget{
 		Busy:      row.Starting || row.PendingInteractions > 0 || len(row.Queued) > 0 || row.Compaction != nil && row.Compaction.State == proto.CompactionRunning,
 		MachineID: machine, SessionID: sessionID, Agent: row.Agent, Launcher: row.Launcher, Model: row.Model, Effort: row.Effort,
-		PermissionMode: row.PermissionMode, Status: row.Status,
+		PermissionMode: row.PermissionMode, Status: row.Status, MainCompactWindow: mainCompactWindow,
 	}
+	target.ContextTokens, target.ContextWindow = harnesspolicy.LegacyContextUsage(row)
 	if o := contextpolicy.Native(row); o != nil || contextpolicy.Binding(row) != nil {
 		t := contextpolicy.Project(row)
 		target.NativeContext = true
 		target.NativeIdentity = contextpolicy.Identity(o)
 		if t.UsedTokens != nil {
 			target.ContextTokens = int(*t.UsedTokens)
+		} else if t.CompactBoundary != nil {
+			target.ContextTokens = 0
 		}
-		if t.LimitTokens > 0 {
-			target.ContextWindow = int(t.LimitTokens)
-			target.PeakContextTokens = int(o.PeakUsedTokens)
+		if t.UsableWindowTokens > 0 {
+			target.ContextWindow = int(t.UsableWindowTokens)
+			if limit, _ := contextpolicy.ConfirmedLimit(*o); limit > 0 {
+				target.ConfirmedLimit = true
+				target.ContextWindow = int(limit)
+				target.PeakContextTokens = int(o.PeakUsedTokens)
+				if t.UsedTokens == nil {
+					target.ContextTokens = 0
+				}
+			}
 		}
-	} else {
-		target.ContextTokens, target.ContextWindow = harnesspolicy.LegacyContextUsage(row)
-		target.MainCompactWindow = mainCompactWindow
 	}
 	return target
 }
@@ -55,7 +62,7 @@ func EffectiveContextWindow(sessionWindow, mainCompactWindow int) int {
 
 // FullAt is how many tokens of context the conversation takes before it goes on in a fresh segment.
 func (t SessionTarget) FullAt() int {
-	if t.NativeContext {
+	if t.ConfirmedLimit {
 		return harnesspolicy.MainRolloverTokens(t.ContextWindow)
 	}
 	return harnesspolicy.MainRolloverTokens(EffectiveContextWindow(t.ContextWindow, t.MainCompactWindow))
@@ -65,7 +72,7 @@ func (t SessionTarget) FullAt() int {
 // token count is reported.
 func EstimateUsage(target SessionTarget, observedTurns int) ContextUsage {
 	used, full, unit := target.ContextTokens, target.FullAt(), "tokens"
-	if target.NativeContext && (used <= 0 || full <= 0) {
+	if target.ConfirmedLimit && used <= 0 {
 		return ContextUsage{}
 	}
 	if used <= 0 {

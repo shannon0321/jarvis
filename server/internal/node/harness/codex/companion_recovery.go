@@ -233,6 +233,10 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	defer cancel()
 	var started threadReply
 	err = app.wire.Call(stepCtx, "thread/start", params, &started)
+	var contextConfig ThreadContext
+	if err == nil && started.Thread.ID != "" {
+		contextConfig = app.contextSource.ReadThreadContext(stepCtx, app.wire.Call, cmp.Or(started.Thread.Cwd, snap.cwd), config)
+	}
 
 	r.mu.Lock()
 	s.rebuildingThread = false
@@ -259,6 +263,7 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	app.threads[started.Thread.ID] = s
 	s.row.SourceThreadID = started.Thread.ID
 	harness.StartContext(&s.row, started.Thread.ID, snap.binding)
+	s.contextConfig = contextConfig
 	s.contextEvents, s.usageTotal = ContextEvents{}, 0
 	s.threadPermission = threadPermission(started)
 	if snap.model != "" {

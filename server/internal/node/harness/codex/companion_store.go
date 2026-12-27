@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -224,6 +225,7 @@ func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func
 func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, thread string) error {
 	r.mu.Lock()
 	config, err := ThreadContextConfig(contextpolicy.Binding(s.row), "")
+	cwd := s.row.Cwd
 	r.mu.Unlock()
 	if err != nil {
 		return err
@@ -236,12 +238,14 @@ func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, th
 	if err := s.process.wire.Call(ctx, "thread/resume", params, &reply); err != nil {
 		return err
 	}
+	contextConfig := s.process.contextSource.ReadThreadContext(ctx, s.process.wire.Call, cmp.Or(reply.Thread.Cwd, cwd), config)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if reply.Thread.ID != thread || r.sessions[s.row.SessionID] != s || s.row.Archived ||
 		s.row.Status == proto.StatusOffline || s.turn != "" || reply.Thread.Status == "active" {
 		return errors.New("could not verify the original thread is available for a new turn")
 	}
+	s.contextConfig = contextConfig
 	return nil
 }
 

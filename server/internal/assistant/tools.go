@@ -386,7 +386,8 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	// tool it is stopped too, and resume brings it back (exitedTerminal).
 	stopped := stoppedAgent(c) || agentguard.ExitedTerminal(c)
 	var binding *proto.LaunchBinding
-	if setsContext || (a.Model != "" || a.Effort != "") && contextpolicy.Binding(c) != nil {
+	pinned := contextpolicy.Binding(c)
+	if setsContext || (a.Model != "" || a.Effort != "") && pinned != nil && !contextpolicy.Empty(&pinned.Policy) {
 		binding, err = s.agentContextSelection(ctx, am, c, a.Model, a.Effort, policy, stopped)
 		if err != nil {
 			return proto.ToolResult{}, err

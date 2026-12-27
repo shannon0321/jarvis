@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -130,7 +131,12 @@ func TestClaudeLiveActivityParallelToolsAndSubagentLastToolSummary(t *testing.T)
 
 func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *testing.T) {
 	t.Parallel()
-	f := connect(t)
+	f := connect(t, func(cfg *Config) {
+		cfg.Launchers = func(string) []LauncherSpec {
+			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", CatalogOnly: true,
+				Catalog: []proto.ProviderModel{{ID: "sonnet", ContextWindow: 900000, Efforts: []string{"high"}}}}}
+		}
+	})
 	_ = take(t, f.ctx, f.hello)
 	p := f.start(t, "Turn one", nil)
 	_ = take(t, f.ctx, p.received)
@@ -158,6 +164,10 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 	})
 	if idleRow.Facets.ContextTelemetry.CacheWriteTokens == nil || *idleRow.Facets.ContextTelemetry.CacheWriteTokens != 500 {
 		t.Fatalf("turn 1 overview lost cache write tokens: %+v", idleRow.Facets.ContextTelemetry)
+	}
+	if reading := contextpolicy.Project(idleRow); reading.UsableWindowTokens != 200000 || reading.LimitTokens != 167000 ||
+		reading.State != contextpolicy.Effective {
+		t.Fatalf("launcher's 900K declaration replaced the native summary: %+v", reading)
 	}
 
 	// Turn 2 starts: message_start & assistant setContext must preserve Segments and CompactThresholdTokens while refreshing live usage.

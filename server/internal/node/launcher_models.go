@@ -145,7 +145,15 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 				}
 			}
 			reader := catalogsrc.New(catalogsrc.Dependencies{
-				Env: n.catalogEnvironment(name, spec),
+				Env:          n.catalogEnvironment(name, spec),
+				ContextRules: modelcatalog.ForLauncher(name, kind).ContextRules,
+				ContextEndpoint: func(ctx context.Context, key string) (string, error) {
+					if l, ok := n.managedLauncher(name); ok {
+						return cmp.Or(shellcmd.EnvValue(managedEnv(l), key), l.LaunchBaseURL()), nil
+					}
+					p, err := n.keptProbe(ctx, name)
+					return cmp.Or(p.Env[key], os.Getenv(key)), err
+				},
 				SupportsContext: func(cap proto.ModelContextCapability) bool {
 					native := n.nativeHarness(kind)
 					return native != nil && native.Bridge().SupportsContext(cap)
@@ -291,7 +299,7 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 		}
 		path = cmp.Or(binary, path)
 	}
-	return spec, kind, catalogsrc.Fingerprint(spec, path, managed.Rev, os.Getenv(modelhttp.SourceHostsEnv))
+	return spec, kind, catalogsrc.Fingerprint(spec, path, managed.Rev, os.Getenv(modelhttp.SourceHostsEnv), profile.ContextRules...)
 }
 
 func (n *Node) catalogEnvironment(name string, spec modelcatalog.CatalogSpec) map[string]string {

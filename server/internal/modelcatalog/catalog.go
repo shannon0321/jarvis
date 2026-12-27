@@ -31,14 +31,32 @@ type CatalogSpec = proto.CatalogSpec
 type Source = proto.CatalogSource
 
 type Profile struct {
-	DisplayName string `json:"display_name"`
-	Catalog     Policy
-	Spec        CatalogSpec
+	DisplayName  string `json:"display_name"`
+	Catalog      Policy
+	Spec         CatalogSpec
+	ContextRules []ContextRule
 }
 
 type profileDeclaration struct {
-	DisplayName string       `json:"display_name"`
-	Spec        *CatalogSpec `json:"catalog"`
+	DisplayName  string        `json:"display_name"`
+	Spec         *CatalogSpec  `json:"catalog"`
+	ContextRules []ContextRule `json:"context_rules"`
+}
+
+// ContextRule projects the engine's versioned evidence onto matching native rows.
+type ContextRule struct {
+	Pattern      string                       `json:"pattern,omitempty"`
+	NativeOnly   bool                         `json:"native_only,omitempty"`
+	WindowSuffix bool                         `json:"window_suffix,omitempty"`
+	Capability   proto.ModelContextCapability `json:"capability"`
+	matcher      *regexp.Regexp
+}
+
+func (r ContextRule) Matches(row proto.AgentModel) bool {
+	id := cmp.Or(row.Resolved, row.ID)
+	return r.matcher == nil || r.matcher.MatchString(id) ||
+		row.Family != "" && r.matcher.MatchString(row.Family) ||
+		row.Series != nil && r.matcher.MatchString(row.Series.Key)
 }
 
 //go:embed engines.json
@@ -50,6 +68,12 @@ var profiles = func() map[string]profileDeclaration {
 		panic(err)
 	}
 	for id, profile := range entries {
+		for i := range profile.ContextRules {
+			rule := &profile.ContextRules[i]
+			if rule.Pattern != "" {
+				rule.matcher = regexp.MustCompile(rule.Pattern)
+			}
+		}
 		if profile.Spec != nil && profile.Spec.Policy != nil {
 			if err := Policy(*profile.Spec.Policy).validate(); err != nil {
 				panic(fmt.Errorf("%s: %w", id, err))
@@ -64,7 +88,10 @@ func Builtin(id string) Profile { return ForLauncher(id, id) }
 // ForLauncher inherits the engine's catalog when the launcher's profile does not declare one.
 func ForLauncher(name, engine string) Profile {
 	entry := profiles[name]
-	out := Profile{DisplayName: entry.DisplayName}
+	out := Profile{DisplayName: entry.DisplayName, ContextRules: entry.ContextRules}
+	if len(out.ContextRules) == 0 {
+		out.ContextRules = profiles[engine].ContextRules
+	}
 	if spec := cmp.Or(entry.Spec, profiles[engine].Spec); spec != nil {
 		out.Spec = *spec
 	}

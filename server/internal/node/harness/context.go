@@ -6,6 +6,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
 
 // ContextHooks describes the adapter's registered native destinations. Catalogs
@@ -29,6 +30,16 @@ func AppServerContext() ContextHooks {
 
 func ACPContext() ContextHooks {
 	return ContextHooks{Contract: "acp_context_v1", CompactEnv: "AGY_CLI_AUTO_COMPACT_OVERRIDE", HostWindow: true}
+}
+
+// CallerEnvironment applies the same compact value the adapter put in argv
+// after a managed wrapper has built its provider environment. The native
+// environment takes precedence over argv.
+func (h ContextHooks) CallerEnvironment(args, env []string) []string {
+	if compact := shellcmd.LastFlagValue(args, h.CompactArg); compact != "" {
+		return identity.Environment(env, h.CompactEnv+"="+compact)
+	}
+	return env
 }
 
 func (h ContextHooks) supports(cap proto.ModelContextCapability) bool {
@@ -69,7 +80,7 @@ type ContextLaunch struct {
 
 func (h ContextHooks) Bind(b *proto.LaunchBinding) (ContextLaunch, error) {
 	var out ContextLaunch
-	if b == nil {
+	if b == nil || contextpolicy.Empty(&b.Policy) {
 		return out, nil
 	}
 	if b.Capability == nil || !h.supports(*b.Capability) {

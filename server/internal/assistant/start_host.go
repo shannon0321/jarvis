@@ -243,7 +243,9 @@ func (s *Service) resolveLaunchSelection(ctx context.Context, machine string, re
 	}
 	if binding := selected.ContextBinding; binding != nil {
 		params["context_binding"] = binding
-		params["context_policy"] = binding.Policy
+		if !contextpolicy.Empty(&binding.Policy) {
+			params["context_policy"] = binding.Policy
+		}
 		params["effort"] = binding.Effort
 	}
 	return nil
@@ -255,6 +257,9 @@ func (s *Service) selectLaunchContext(ctx context.Context, machine string, req m
 		tier = ModelTier{}
 	}
 	req.ContextPeer = s.nodeContextPolicy(machine)
+	if nodes, _ := s.physicalDevices().(nodeAnnouncer); req.ContextPeer && nodes.NodeAnnounced(machine, nodeproto.LegacyLaunchContext) {
+		req.LegacyContext = contextpolicy.LegacyContext(managed.ManagedLauncher)
+	}
 	req.ReadContext = req.ContextPeer || !contextpolicy.Empty(policy) || !contextpolicy.Empty(tier.ContextPolicy) ||
 		!contextpolicy.Empty(managed.ContextPolicy) || len(managed.ModelContextPolicies) != 0
 	if !req.ReadContext {

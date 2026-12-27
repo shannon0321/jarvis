@@ -27,6 +27,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
@@ -566,7 +567,7 @@ func Launch(ctx context.Context, name string, args []string) error {
 		if resp.NoProxyMerge != nil { // the inherited bypasses still hold for what claude runs
 			resp.Env = claudeprofile.WithInheritedNoProxy(resp.Env, func(k string) string { return cmp.Or(resp.NoProxyMerge[k], os.Getenv(k)) })
 		}
-		env = append(shellcmd.WithoutEnv(os.Environ(), resp.Clear), resp.Env...)
+		env = harness.MessagesContext().CallerEnvironment(args, append(shellcmd.WithoutEnv(os.Environ(), resp.Clear), resp.Env...))
 		if err := claudeprofile.ApproveAPIKey(env); err != nil { // apikeyapproval.go: else Claude asks whether to use the key, default No
 			fmt.Fprintf(os.Stderr, "personad launch %s: could not mark the API key as approved for Claude Code: %v\n", name, err)
 		}

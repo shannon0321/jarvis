@@ -24,7 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func writeLauncherSettingsError(w http.ResponseWriter, status int, err error) {
+func writeModelSettingsError(w http.ResponseWriter, status int, err error) {
 	if code, details := contextpolicy.ErrorDetails(err); code != "" {
 		body := apierr.CodeBody(w, http.StatusBadRequest, code, err)
 		body["details"] = details
@@ -172,7 +172,7 @@ func (s *Service) launcherRoutes() {
 			}
 		}
 		if err := s.validateLauncher(ctx, in); err != nil {
-			writeLauncherSettingsError(w, http.StatusBadRequest, err)
+			writeModelSettingsError(w, http.StatusBadRequest, err)
 			return
 		}
 		if taken(in.Name) {
@@ -189,7 +189,7 @@ func (s *Service) launcherRoutes() {
 			if errors.Is(err, models.ErrAPITransport) || errors.Is(err, models.ErrChatTransport) || errors.Is(err, models.ErrChatLaunchSettings) || errors.Is(err, models.ErrRuntimeHeaders) || errors.Is(err, models.ErrScopeEmpty) {
 				status = http.StatusBadRequest
 			}
-			writeLauncherSettingsError(w, status, err)
+			writeModelSettingsError(w, status, err)
 			return
 		}
 		out := map[string]any{"launcher": s.withKeyMachines(ctx, []LauncherView{s.launcherView(l)})[0]}
@@ -223,7 +223,7 @@ func (s *Service) launcherRoutes() {
 			in.Agent = old.Agent
 		}
 		if err := s.validateLauncher(r.Context(), in); err != nil {
-			writeLauncherSettingsError(w, http.StatusBadRequest, err)
+			writeModelSettingsError(w, http.StatusBadRequest, err)
 			return
 		}
 		if old == nil {
@@ -240,7 +240,7 @@ func (s *Service) launcherRoutes() {
 			if errors.Is(err, models.ErrChatProtocolChange) || errors.Is(err, models.ErrAPITransport) || errors.Is(err, models.ErrChatTransport) || errors.Is(err, models.ErrChatLaunchSettings) || errors.Is(err, models.ErrRuntimeHeaders) || errors.Is(err, models.ErrScopeEmpty) {
 				status = http.StatusBadRequest
 			}
-			writeLauncherSettingsError(w, status, err)
+			writeModelSettingsError(w, status, err)
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"launcher": s.withKeyMachines(r.Context(), []LauncherView{s.launcherView(saved)})[0]})

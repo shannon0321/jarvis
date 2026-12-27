@@ -551,7 +551,7 @@ func (s *Service) readLauncherCatalog(ctx context.Context, machine, name string,
 		return proto.LauncherModels{}, err
 	}
 	managed, _ := s.managedNamed(ctx, name)
-	if managed.CatalogOnly && (managed.Catalog == nil || len(managed.Catalog.ContextModels) == 0 || !s.nodeContextPolicy(machine)) {
+	if managed.CatalogOnly && !s.nodeContextPolicy(machine) {
 		out := modelcatalog.Declared(managed.ManagedLauncher)
 		out.CatalogFingerprint = managed.Revision()
 		return modelcatalog.Project(name, out), nil

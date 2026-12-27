@@ -7,7 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
 
 func TestBindMessagesIsolation(t *testing.T) {
@@ -30,6 +32,13 @@ func TestBindMessagesIsolation(t *testing.T) {
 		if !slices.Contains(env, expected) {
 			t.Error(expected)
 		}
+	}
+	set := harness.MessagesContext().CallerEnvironment([]string{"--autocompact", "900000", "--", "--autocompact=100000"}, env)
+	if got := shellcmd.EnvValue(set, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"); got != "900000" {
+		t.Fatalf("wrapper's default defeated the bound compact window: %s", got)
+	}
+	if got := shellcmd.EnvValue(set, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"); got != "1000000" {
+		t.Fatalf("compact override changed the model capacity: %s", got)
 	}
 	if slices.Contains(env, "CLAUDE_CONFIG_DIR=other") || BindMessages(root, "wrapped", "unknown", models, &env) == nil || BindMessages(root, "other", "wide", models, &env) == nil {
 		t.Fatal("unsafe isolation")

@@ -139,6 +139,9 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 		configDir = proto.ExpandHome(*dir, n.home)
 	}
 	if l, managed := n.managedLauncher(launcher); managed {
+		if b := execution.ContextBinding; b != nil && b.LegacyContext != nil {
+			l.MaxContext, l.CompactWindow = b.LegacyContext.MaxContext, b.LegacyContext.CompactWindow
+		}
 		c.pin = true
 		if appServer {
 			declare(l.CompactWindow, providerCapacity(l, execution.Model))

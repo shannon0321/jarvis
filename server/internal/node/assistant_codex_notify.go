@@ -120,12 +120,13 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			c.mu.Lock()
 			valid := c.contextEvents.Accept(c.turnID, ev.TurnID, ev.TokenUsage.Total.Tokens, *input)
 			model := c.speedModel
+			config := c.contextConfig
 			c.mu.Unlock()
 			if valid {
 				p.mu.Lock()
 				row := proto.Session{Facets: p.liveContext, Model: model}
 				at := harness.ContextPositionOf(row)
-				updated := p.observeContextLocked(at, codex.ContextSample(row, ev.TokenUsage.Reading()))
+				updated := p.observeContextLocked(at, codex.ContextSample(row, ev.TokenUsage.Reading(), config))
 				p.mu.Unlock()
 				if updated {
 					n.notifySessionsSoon()

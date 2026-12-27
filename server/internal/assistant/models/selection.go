@@ -22,6 +22,7 @@ type SelectionRequest struct {
 	DefaultChoices                  string
 	ReadContext                     bool
 	ContextPeer                     bool
+	LegacyContext                   *proto.LegacyLaunchContext
 	ContextLayers                   func(proto.AgentModel) []contextpolicy.Layer
 }
 
@@ -109,7 +110,7 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			bindingModel := cmp.Or(model, req.Model)
 			bindingEffort := cmp.Or(req.Effort, row.DefaultEffort)
 			selected.ContextBinding, err = contextpolicy.Bind(req.Launcher, bindingModel, bindingEffort,
-				catalog.CatalogFingerprint, row.ContextCapability, layers...)
+				catalog.CatalogFingerprint, row.ContextCapability, req.LegacyContext, layers...)
 			if err != nil {
 				return Selection{}, err
 			}

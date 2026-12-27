@@ -85,6 +85,7 @@ type companionSession struct {
 	turnUsage                                          []proto.TokenUsage
 	usageTotal                                         int64
 	contextEvents                                      ContextEvents
+	contextConfig                                      ThreadContext
 	items                                              []proto.Item
 	history                                            string
 	revision                                           int
@@ -138,6 +139,7 @@ type companion struct {
 	receiving          atomic.Int32
 	primary            *companionSession
 	threads            map[string]*companionSession
+	contextSource      ContextSource
 }
 
 type wallClock struct{}
@@ -353,7 +355,7 @@ func (r *Runtime) open(ctx context.Context, launch Launch, s *companionSession) 
 	if err := p.wire.Call(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "persona", "title": "Persona", "version": "1"},
 		"capabilities": map[string]bool{"experimentalApi": true},
-	}, nil); err != nil {
+	}, &p.contextSource); err != nil {
 		cancel()
 		return nil, err
 	}

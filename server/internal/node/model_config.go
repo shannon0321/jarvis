@@ -169,7 +169,8 @@ func (n *Node) checkContextBinding(ctx context.Context, launcher, kind, model, e
 	}
 	for _, row := range catalog.Models {
 		if contextpolicy.MatchesModel(row, model) {
-			if err := contextpolicy.Verify(b, launcher, model, effort, catalog.CatalogFingerprint, row.ContextCapability); err != nil {
+			managed, _ := n.managedCatalog(launcher)
+			if err := contextpolicy.Verify(b, launcher, model, effort, catalog.CatalogFingerprint, row.ContextCapability, contextpolicy.LegacyContext(managed)); err != nil {
 				return err
 			}
 			_, err := n.nativeHarness(catalog.Agent).Bridge().BindContext(b)

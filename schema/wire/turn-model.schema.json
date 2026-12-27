@@ -402,6 +402,16 @@
         "efforts": {"type": "array", "items": {"type": "string"}}
       }
     },
+    "LegacyLaunchContext": {
+      "type": "object",
+      "description": "Original launcher declarations. Their native meanings are versioned independently of ContextPolicy.",
+      "properties": {
+        "version": {"type": "string"},
+        "max_context": {"type": "integer", "minimum": 1},
+        "compact_window": {"type": "integer", "minimum": 1}
+      },
+      "required": ["version"]
+    },
     "LaunchBinding": {
       "type": "object",
       "properties": {
@@ -414,6 +424,7 @@
         "window_source": {"type": "string"},
         "auto_compact_source": {"type": "string"},
         "capability": {"$ref": "#/$defs/ModelContextCapability"},
+        "legacy_context": {"$ref": "#/$defs/LegacyLaunchContext"},
         "window_choice": {"$ref": "#/$defs/ContextWindowChoice"}
       },
       "required": ["fingerprint", "catalog_fingerprint", "launcher", "model", "policy"]

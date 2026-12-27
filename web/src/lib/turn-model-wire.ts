@@ -375,6 +375,15 @@ export interface ModelContextCapability {
   efforts?: string[];
 }
 
+/**
+ * Original launcher declarations. Their native meanings are versioned independently of ContextPolicy.
+ */
+export interface LegacyLaunchContext {
+  version: string;
+  max_context?: number;
+  compact_window?: number;
+}
+
 export interface LaunchBinding {
   fingerprint: string;
   catalog_fingerprint: string;
@@ -385,6 +394,7 @@ export interface LaunchBinding {
   window_source?: string;
   auto_compact_source?: string;
   capability?: ModelContextCapability;
+  legacy_context?: LegacyLaunchContext;
   window_choice?: ContextWindowChoice;
 }
 

@@ -557,9 +557,11 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			live = applyContextHistoryLocked(&current, n, snapshot) || live
 			setNativeContext(&current, n)
 			row := (*proto.Session)(&current.sessionRow)
+			sample := contextUsageSample(*row, u.Size)
 			if n.contextExport == 0 && u.Used >= 0 {
-				sample := proto.NativeObservation{Basis: "native_usage", UsedTokens: proto.Int64(u.Used), UsableWindowTokens: u.Size,
-					Evidence: "acp.usage_update"}
+				sample.Basis, sample.UsedTokens = "native_usage", proto.Int64(u.Used)
+			}
+			if sample.UsedTokens != nil || u.Size > 0 {
 				live = harness.ObserveContext(row, harness.ContextPositionOf(*row), sample) || live
 			}
 		}
