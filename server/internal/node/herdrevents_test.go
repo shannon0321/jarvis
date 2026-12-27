@@ -68,8 +68,8 @@ func TestHostDue(t *testing.T) {
 }
 
 func TestHostWithoutWatcherAlwaysDue(t *testing.T) {
-	n := &Node{} // botmux has no Watcher: hostDue is true on every tick
-	if !n.hostDue(host.Botmux, time.Now(), false) {
+	n := &Node{} // tmux has no Watcher: hostDue is true on every tick
+	if !n.hostDue(host.Tmux, time.Now(), false) {
 		t.Fatal("a host without an event stream is polled every tick")
 	}
 }
@@ -78,11 +78,11 @@ func TestHostWithoutWatcherAlwaysDue(t *testing.T) {
 // #611 it was then not counted, and an agent turning blocked waited for the slow snapshot, up to 10 s).
 func TestALoneEventSnapshotsItsHost(t *testing.T) {
 	sig := newWatcherSignals()
-	sigs := map[string]*watcherSignals{host.Herdr: sig, host.Botmux: newWatcherSignals()}
+	sigs := map[string]*watcherSignals{host.Herdr: sig, host.Tmux: newWatcherSignals()}
 	sig.poke(false)
 	start := time.Now()
 	kicked, ok := nextChange(context.Background(), nil, sigs, time.Time{})
-	if !ok || !kicked[host.Herdr] || kicked[host.Botmux] || time.Since(start) > 500*time.Millisecond {
+	if !ok || !kicked[host.Herdr] || kicked[host.Tmux] || time.Since(start) > 500*time.Millisecond {
 		t.Fatalf("kicked %v after %v", kicked, time.Since(start))
 	}
 }
@@ -165,8 +165,8 @@ func TestHostFailBackoff(t *testing.T) {
 		if !b.skip(host.Herdr, now.Add(want-time.Millisecond), false) {
 			t.Fatalf("step %d: expected skip before %s", i, want)
 		}
-		if b.skip(host.Botmux, now.Add(time.Millisecond), false) {
-			t.Fatalf("step %d: failing herdr must not back off botmux", i)
+		if b.skip(host.Tmux, now.Add(time.Millisecond), false) {
+			t.Fatalf("step %d: failing herdr must not back off tmux", i)
 		}
 		if b.skip(host.Herdr, now.Add(want), false) {
 			t.Fatalf("step %d: expected due at %s", i, want)
@@ -215,7 +215,7 @@ func TestRefreshHostsWithFailuresReportsOnlyFailingHosts(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	failErr := fmt.Errorf("herdr socket unavailable")
 	hFail := &inventoryHost{bareHost: bareHost{kind: host.Herdr}, snapshotErr: failErr, listErr: failErr}
-	hNotRunning := &inventoryHost{bareHost: bareHost{kind: host.Botmux}, snapshotErr: host.ErrNotRunning, listErr: host.ErrNotRunning}
+	hNotRunning := &inventoryHost{bareHost: bareHost{kind: "absent"}, snapshotErr: host.ErrNotRunning, listErr: host.ErrNotRunning}
 	hOK := &inventoryHost{bareHost: bareHost{kind: host.Tmux}}
 	n.hosts = host.NewRegistry(hFail, hNotRunning, hOK)
 
@@ -226,7 +226,7 @@ func TestRefreshHostsWithFailuresReportsOnlyFailingHosts(t *testing.T) {
 	if !failed[host.Herdr] {
 		t.Fatalf("expected failing host to be marked failed: %v", failed)
 	}
-	if failed[host.Botmux] || failed[host.Tmux] {
+	if failed["absent"] || failed[host.Tmux] {
 		t.Fatalf("answered or ErrNotRunning hosts must not be marked failed: %v", failed)
 	}
 }

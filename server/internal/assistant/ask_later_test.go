@@ -304,9 +304,10 @@ func TestDetachedNativeQuestionCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T
 		return strings.Join(out, "\n----\n")
 	}
 	ix := a.askLater(t, a.s)
-	if status, _, _ := a.mem.InteractionOutcome(context.Background(), ix.ID); status != "pending" {
-		t.Fatalf("history status %q, want pending", status)
-	}
+	waitFor(t, "pending question in interaction history", func() bool {
+		status, _, _ := a.mem.InteractionOutcome(t.Context(), ix.ID)
+		return status == "pending"
+	})
 	a.s.NodeDetached("mac")
 	if _, up := a.s.pendingIx(ix.ID); !up {
 		t.Fatal("the node's connection ending took the card down")

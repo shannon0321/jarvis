@@ -51,7 +51,7 @@ func ultracodeUnsupported(message string) error {
 	return refusal(ultracodeUnsupportedCode, message, nil)
 }
 
-// ultracodeHostRefusal: the pane's host cannot read its screen back or type the command (botmux).
+// ultracodeHostRefusal: the pane's host cannot read its screen back or type the command.
 func (n *Node) ultracodeHostRefusal(pane string) error {
 	if h, _ := n.hosts.Pane(pane); h != nil && !drivesScreen(h) {
 		return ultracodeUnsupported(ultracodeScreenlessNote)

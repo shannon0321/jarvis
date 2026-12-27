@@ -166,7 +166,7 @@ func (a *Native) DecorateChannels(row *proto.Session) {
 // DecorateSession names a row the way its CLI does (NativeDisplay).
 func (a *Native) DecorateSession(row *proto.Session) {
 	if a.display.Title != nil {
-		a.display.Apply(row, host.ParsePane(row.PaneID).Kind == host.Botmux)
+		a.display.Apply(row)
 	}
 }
 
@@ -187,7 +187,7 @@ type TerminalSubmission struct {
 }
 
 // SubmitTerminal chooses the native path and verifies submission where the driver can observe it.
-func (a *Native) SubmitTerminal(hostKind string, p TerminalSubmission) error {
+func (a *Native) SubmitTerminal(p TerminalSubmission) error {
 	check := a != nil && a.profile.TerminalTurn
 	err := p.Prompt()
 	if check && errors.Is(err, host.ErrAgentBlocked) {
@@ -196,7 +196,7 @@ func (a *Native) SubmitTerminal(hostKind string, p TerminalSubmission) error {
 	if err = p.Delivery(err); err != nil {
 		return err
 	}
-	if check && hostKind != host.Botmux {
+	if check {
 		return p.Verify()
 	}
 	return nil

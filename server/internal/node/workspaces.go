@@ -100,7 +100,7 @@ func (n *Node) listWorkspaces(ctx context.Context) (proto.WorkspacesResponse, er
 			}
 		}
 		if errors.Is(err, host.ErrNotRunning) {
-			// Not running on this computer (no botmux daemon): it has no workspaces, as in the agents list. Not a source
+			// Not running on this computer: it has no workspaces, as in the agents list. Not a source
 			// error the board should show.
 			continue
 		}

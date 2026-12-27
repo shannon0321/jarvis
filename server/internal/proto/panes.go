@@ -7,7 +7,7 @@ type PanesResponse struct {
 	Hosts []PaneHost `json:"hosts"`
 }
 
-// PaneHost is one terminal host (herdr, tmux, botmux) and what it can do with a pane.
+// PaneHost is one terminal host (herdr, tmux) and what it can do with a pane.
 type PaneHost struct {
 	Kind string `json:"kind"`
 	// Stream: the host streams a pane's terminal (observe); without it a pane can only be read once a second.

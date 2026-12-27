@@ -194,9 +194,6 @@ func (n *Node) checkPaneFor(ctx context.Context, pane, kind string, opts sendOpt
 	// Codex and compatible variants: their own screen (codexask.go) — a draft in the box, an approval or a question overlay refuses;
 	// the transcript pager and 0.163's question pane are only shown, and step aside.
 	if kind == "codex" {
-		if host.ParsePane(pane).Kind == host.Botmux {
-			return nil // botmux takes the message as a turn of its own (queued behind a running one): no box to check
-		}
 		return n.codexReady(ctx, pane, false)
 	}
 	// Claude in a host that reads screens without colors (host.PlainScreen: a draft and the grey placeholder look the
@@ -289,7 +286,6 @@ func (n *Node) checkPaneFor(ctx context.Context, pane, kind string, opts sendOpt
 const (
 	notDelivered        = "not_delivered"
 	notDeliveredMessage = "电脑上的终端这次没有收下这条消息，什么都没输入：稍后再发。"
-	botmuxDownMessage   = "这个会话在 botmux 里的机器人（%s）这次没有应答（%s），这条消息没有发出去：稍后再发。"
 	shellOnlyMessage    = "这个会话的 Agent 已经退出，终端回到了命令行，这条消息没有发出去（什么都没输入）：在电脑上重新打开它再发。"
 	cannotType          = "cannot_type"
 	cannotTypeMessage   = "电脑上的这个终端只能整条发送（粘贴后回车），不能只输入文字，这次什么都没按：在电脑上回答，或者直接发消息。"
@@ -306,10 +302,6 @@ func deliveryRefusal(err error) error {
 	}
 	if errors.Is(err, errShellOnly) {
 		return refusal(notRunning, shellOnlyMessage, nil)
-	}
-	var down *botmuxDownError
-	if errors.As(err, &down) {
-		return refusal(notDelivered, fmt.Sprintf(botmuxDownMessage, down.App, down.Why), nil)
 	}
 	return refusal(notDelivered, notDeliveredMessage, nil)
 }

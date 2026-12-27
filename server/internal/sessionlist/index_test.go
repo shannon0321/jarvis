@@ -639,7 +639,7 @@ func TestConcurrentQueriesAndReplacement(t *testing.T) {
 				items := make([]Item, 8)
 				for id := range items {
 					items[id] = testItem(fmt.Sprintf("%s-%d", owner, id), n+id)
-					items[id].PaneSource = []string{"terminal", "desktop", "feishu", "unknown"}[(n+id)%4]
+					items[id].PaneSource = []string{"terminal", "desktop", "unknown"}[(n+id)%3]
 				}
 				i.Replace(owner, items)
 				p, err := i.Query(Options{Limit: 3, Q: "title"})

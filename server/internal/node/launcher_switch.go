@@ -392,8 +392,8 @@ func (n *Node) planSwitch(ctx context.Context, id string, ps proto.PendingSwitch
 // switchSession checks that session id is one a switch can restart: a Claude Code Agent running in a pane of a
 // terminal host that can say what runs in it and start an agent there. It returns the agent, its host and its pane.
 // engine: a switch to the other engine (engine_switch.go), for which a Codex Agent running in such a pane passes too,
-// and whose refusals say so (engineUnsupported). Still refused then: an assistant conversation, a runtime's or
-// botmux's session, a Codex thread an app-server or another program runs, an agent in a terminal only (opencode, pi
+// and whose refusals say so (engineUnsupported). Still refused then: an assistant conversation, a runtime's
+// session, a Codex thread an app-server or another program runs, an agent in a terminal only (opencode, pi
 // without its extension).
 func (n *Node) switchSession(ctx context.Context, id string, engine bool) (host.Agent, host.Host, host.PaneRef, error) {
 	var a host.Agent
@@ -428,9 +428,6 @@ func (n *Node) switchSession(ctx context.Context, id string, engine bool) (host.
 	}
 	if a.Agent != "" && a.Agent != "claude" && (!engine || a.Agent != "codex") {
 		return a, nil, ref, unsupported(a.Agent + " runs in this terminal")
-	}
-	if kind := host.ParsePane(a.PaneID).Kind; kind == host.Botmux {
-		return a, nil, ref, unsupported(kind + " runs this agent itself")
 	}
 	h, ref, err := n.paneHost(a.PaneID)
 	if err != nil {

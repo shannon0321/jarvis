@@ -75,8 +75,8 @@ describe("the terminal browser's tree", () => {
     expect(tree.map((s) => [s.id, s.tabs.map((t) => t.id), s.canOpen])).toEqual([["w9", ["w9:t1"], false]]);
   });
 
-  // what a computer with both answers: botmux has no tabs, and every pane of it has an empty tab id
-  const herdrAndBotmux: PanesResponse = {
+  // what a computer with both answers: a tabless host has no tabs, and every pane of it has an empty tab id
+  const herdrAndTmux: PanesResponse = {
     hosts: [
       {
         kind: "herdr",
@@ -97,7 +97,7 @@ describe("the terminal browser's tree", () => {
         ],
       },
       {
-        kind: "botmux",
+        kind: "tmux",
         stream: false,
         control: false,
         new_tab: false,
@@ -108,33 +108,33 @@ describe("the terminal browser's tree", () => {
         ],
         tabs: [],
         panes: [
-          { pane: "botmux:id1", terminal: "pane:botmux:id1", tab_id: "", workspace_id: "dir:/home/me/a/research", agent: "claude", status: "working", cwd: "/home/me/a/research", session_id: "id1" },
-          { pane: "botmux:id2", terminal: "pane:botmux:id2", tab_id: "", workspace_id: "dir:/home/me/b/notes", agent: "claude", status: "idle", cwd: "/home/me/b/notes", session_id: "id2" },
-          { pane: "botmux:id3", terminal: "pane:botmux:id3", tab_id: "", workspace_id: "dir:/home/me/b/trade", agent: "codex", status: "idle", cwd: "/home/me/b/trade" },
+          { pane: "tmux:%1", terminal: "pane:tmux:%1", tab_id: "", workspace_id: "dir:/home/me/a/research", agent: "claude", status: "working", cwd: "/home/me/a/research", session_id: "id1" },
+          { pane: "tmux:%2", terminal: "pane:tmux:%2", tab_id: "", workspace_id: "dir:/home/me/b/notes", agent: "claude", status: "idle", cwd: "/home/me/b/notes", session_id: "id2" },
+          { pane: "tmux:%3", terminal: "pane:tmux:%3", tab_id: "", workspace_id: "dir:/home/me/b/trade", agent: "codex", status: "idle", cwd: "/home/me/b/trade" },
         ],
       },
     ],
   };
 
-  it("lists under each botmux workspace only its own sessions, with no tabs and empty tab ids", () => {
-    const tree = buildTerminalTree(herdrAndBotmux, []);
-    const rows = tree.filter((s) => s.host === "botmux").map((s) => [s.id, s.tabs.map((t) => t.panes.map((p) => p.pane))]);
+  it("lists under each tabless workspace only its own sessions, with no tabs and empty tab ids", () => {
+    const tree = buildTerminalTree(herdrAndTmux, []);
+    const rows = tree.filter((s) => s.host === "tmux").map((s) => [s.id, s.tabs.map((t) => t.panes.map((p) => p.pane))]);
     expect(rows).toEqual([
-      ["dir:/home/me/a/research", [["botmux:id1"]]],
-      ["dir:/home/me/b/notes", [["botmux:id2"]]],
-      ["dir:/home/me/b/trade", [["botmux:id3"]]],
+      ["dir:/home/me/a/research", [["tmux:%1"]]],
+      ["dir:/home/me/b/notes", [["tmux:%2"]]],
+      ["dir:/home/me/b/trade", [["tmux:%3"]]],
     ]);
-    expect(tree.flatMap((s) => s.tabs.flatMap((t) => t.panes.map((p) => p.id)))).toEqual(["pane:w2:p1", "pane:w4:p1", "id1", "id2", "pane:botmux:id3"]); // one row a pane
+    expect(tree.flatMap((s) => s.tabs.flatMap((t) => t.panes.map((p) => p.id)))).toEqual(["pane:w2:p1", "pane:w4:p1", "id1", "id2", "pane:tmux:%3"]); // one row a pane
   });
 
-  it("leaves herdr's workspaces as they were beside botmux's", () => {
+  it("leaves herdr's workspaces as they were beside another host's", () => {
     const shape = (spaces: ReturnType<typeof buildTerminalTree>) => spaces.map((s) => [s.id, s.canOpen, s.tabs.map((t) => [t.id, t.label, t.panes.map((p) => p.id)])]);
     const expected = [
       ["w2", true, [["w2:t1", "shell", ["pane:w2:p1"]]]],
       ["w4", true, [["w4:t1", "shell", ["pane:w4:p1"]]]],
     ];
-    expect(shape(buildTerminalTree({ hosts: [herdrAndBotmux.hosts[0]] }, []))).toEqual(expected);
-    expect(shape(buildTerminalTree(herdrAndBotmux, []).filter((s) => s.host === "herdr"))).toEqual(expected);
+    expect(shape(buildTerminalTree({ hosts: [herdrAndTmux.hosts[0]] }, []))).toEqual(expected);
+    expect(shape(buildTerminalTree(herdrAndTmux, []).filter((s) => s.host === "herdr"))).toEqual(expected);
   });
 
   it("is empty for a machine with nothing yet", () => {
@@ -201,8 +201,8 @@ describe("the page's address", () => {
 describe("New terminal with no workspace", () => {
   const host = (kind: string, newTab: boolean) => ({ kind, stream: true, control: true, new_tab: newTab, workspaces: [], tabs: [], panes: [] });
   it("opens in the first engine that opens tabs, none when no engine can", () => {
-    expect(homeShellHost({ hosts: [host("botmux", false), host("herdr", true)] })).toBe("herdr");
-    expect(homeShellHost({ hosts: [host("botmux", false)] })).toBeUndefined();
+    expect(homeShellHost({ hosts: [host("tmux", false), host("herdr", true)] })).toBe("herdr");
+    expect(homeShellHost({ hosts: [host("tmux", false)] })).toBeUndefined();
     expect(homeShellHost(undefined)).toBeUndefined();
   });
 });

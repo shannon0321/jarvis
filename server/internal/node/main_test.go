@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
-// The node's tests never reach what runs on the machine that runs them: its botmux, gh, Codex, Claude config and
+// The node's tests never reach what runs on the machine that runs them: its gh, Codex, Claude config and
 // Persona state stay out of reach unless a test gives its own.
 
 func TestMain(m *testing.M) {
@@ -49,8 +49,6 @@ func TestMain(m *testing.M) {
 	// A Codex the fake herdr starts or resumes never draws its input box, so each start would watch the full 8 s for
 	// the update offer; the tests that show the offer show it at once, and a second still reads the screen a few times.
 	codexStartupLook = time.Second
-	// Nor the user's botmux: a node registers no botmux host unless a test gives it one.
-	botmuxBin = func() string { return "" }
 	// Nor this Mac's Persona Screen: asking about it would set up its signing (nodesign) in the test's home.
 	screenHelperSource = func() string { return "" }
 	// Nor the user's gh outside the test's PATH (ghpath.go).

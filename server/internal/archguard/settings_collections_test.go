@@ -68,7 +68,7 @@ func TestSettingsCollectionWritesStayFrozen(t *testing.T) {
 				}
 			}
 			switch method.Sel.Name {
-			case "PutSetting", "PutSettingIfUnset", "CompareSetting":
+			case "PutSetting", "CompareSetting":
 				if len(call.Args) >= 3 {
 					check(call.Args[1], call.Args[len(call.Args)-1])
 				}

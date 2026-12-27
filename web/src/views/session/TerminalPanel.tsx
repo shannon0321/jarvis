@@ -21,7 +21,6 @@ import { shouldRefocus, terminalMenu, wantsOwnMenu, type TerminalMenuKey } from 
 import { FIND_CLOSED, findReducer, isFindShortcut, queryFromSelection } from "../../lib/terminal-search";
 import {
   SURFACE_MS,
-  inHerdrClient,
   noFullClient,
   otherMode,
   pickMode,
@@ -466,7 +465,7 @@ export function TerminalPanel({
 }) {
   const session = useStore(() => getSession(mid, sid));
   const machine = useStore((s) => machineWithHub(mid, s.machines));
-  const supported = !singlePane && inHerdrClient(sid, session?.pane_id);
+  const supported = !singlePane;
   const key = `${mid}\n${sid}`;
   const root = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);

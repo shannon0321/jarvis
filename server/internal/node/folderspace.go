@@ -179,7 +179,7 @@ func placeInFolders(list []proto.Session, workspaces []folderWorkspace, def stri
 }
 
 // folderWorkspaces is the workspace each folder's other sessions join, by the folder's key (folderKey of its physical
-// path), of the workspaces rooted in it. A host's own workspace goes before a directory group (dirSpace: botmux's topics). Of several, the one named after its folder, as New Agent reuses
+// path), of the workspaces rooted in it. Of several, the one named after its folder, as New Agent reuses
 // it for the folder (workspaceFor): the default engine's first, then by host and the host's numbering. A folder with
 // several workspaces and none named after it joins none, since which one is the folder's is not known.
 func folderWorkspaces(workspaces []folderWorkspace, def string, physical func(string) string) map[string]host.Space {
@@ -207,10 +207,6 @@ func folderWorkspaces(workspaces []folderWorkspace, def string, physical func(st
 
 // folderWorkspaceOf picks the folder's workspace of the workspaces rooted in it (folderWorkspaces).
 func folderWorkspaceOf(ws []folderWorkspace, def string) (folderWorkspace, bool) {
-	group := func(w folderWorkspace) bool { return strings.HasPrefix(w.space.ID, dirSpace) }
-	if slices.ContainsFunc(ws, func(w folderWorkspace) bool { return !group(w) }) {
-		ws = slices.DeleteFunc(ws, group)
-	}
 	if len(ws) == 1 {
 		return ws[0], true
 	}

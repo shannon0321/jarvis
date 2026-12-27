@@ -168,13 +168,10 @@ type Node struct {
 	// externalStarts contains cancelable initialization only, never the lifetime of an established conversation.
 	externalStarts externalStarts
 
-	hosts    *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
-	eng      engineState    // which engine, and its change stream (engine.go)
-	owners   ownership      // which host owns a session seen live in two (ownership.go)
-	hstart   herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
-	hinstall herdrInstaller // installing herdr when there is none (herdrinstall.go)
-	// engEpoch counts engine switches (n.mu): a refresh applies its result only when no switch happened meanwhile.
-	engEpoch   uint64
+	hosts      *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
+	owners     ownership      // which host owns a session seen live in two (ownership.go)
+	hstart     herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
+	hinstall   herdrInstaller // installing herdr when there is none (herdrinstall.go)
 	peer       *rpc.Peer
 	mcpBroker  *mcpbroker.Domain
 	androidMCP *androidmcp.Domain
@@ -499,7 +496,7 @@ func New(version string) (*Node, error) {
 	}
 	n.configureCodex(proto.CodexConfig{})
 	n.loadUsageWindows(n.bootAt)
-	n.hosts = host.NewRegistry(nodeHosts(false, n.logger.Printf)...)
+	n.hosts = host.NewRegistry(newHerdr(n.logger.Printf), newTmuxHost())
 	if terminal, ok := n.hosts.Get(host.Herdr).(*herdrHost); ok {
 		n.interactiveTTY = interactivetty.New(interactivetty.Dependencies{
 			TerminalHost: terminal, Executable: n.bin, Logf: n.logf, OnStateChanged: n.interactiveTerminalChanged,
@@ -1256,9 +1253,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			MachineID        string             `json:"machine_id"`
 			// Keep: sessions always listed, however old or crowded out (the assistant's main conversation).
 			Keep *[]string `json:"keep_sessions"`
-			// Botmux: list botmux's sessions (hub.json machines[].botmux); nil (a call that says nothing of it, an
-			// older hub) leaves it as it is (useBotmux).
-			Botmux *bool `json:"botmux"`
 			// ClaudeStartDir: the CLAUDE_CONFIG_DIR plain `claude` starts with (hub.json machines[].claude_start_dir);
 			// nil (an older hub) leaves it as it is, "" clears it.
 			ClaudeStartDir *string `json:"claude_start_dir"`
@@ -1312,9 +1306,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if c.Keep != nil {
 			n.setKept(*c.Keep)
-		}
-		if c.Botmux != nil {
-			n.useBotmux(*c.Botmux, false)
 		}
 		if c.ClaudeStartDir != nil {
 			d := strings.TrimSpace(*c.ClaudeStartDir)
@@ -1456,7 +1447,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "dirs.list":
 		return n.dirs(p.Path)
 	case "workspaces.list":
-		n.useBotmux(true, true)
 		return n.listWorkspaces(ctx)
 	case "workspace.resolve":
 		var a struct {
@@ -1475,7 +1465,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if handoff.UpdateHandoff != nil {
 			n.reload.SetHeadlessPaused(*handoff.UpdateHandoff)
 		}
-		n.useBotmux(true, true)              // a hub that lists without saying botmux keeps it, as before (hostbotmux.go)
 		n.sessionDomain().AnsweringList(ctx) // the manager may take this list as its own: the next push goes whatever it is
 		list := n.sessionList(ctx, true)
 		return map[string]any{"sessions": list, "update_busy": reload.HostWork(AssistantsBusy() || n.runtimeHost.CompanionsBusy() || n.switches().underway(), n.starts.listed(nil))}, nil

@@ -32,9 +32,6 @@ func (n *Node) sessionDomain() *sessions.Domain {
 	return n.sessions
 }
 
-// hostTextSlack: the transcript's words this long after the host's record of the answer still belong to that turn.
-const hostTextSlack = 10 * time.Minute
-
 // hostNotices applies what the host says beyond the state: a failure notice (FailureReason, the state stays the
 // turn's), and an attention the agent is past (a message came in after it: the turn's state, no reason). A host only
 // clears its notices when a message comes through it; one sent another way leaves them standing.
@@ -83,7 +80,7 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 	for id, agent := range n.agents {
 		agents[id] = agent
 	}
-	onList := n.onAgentsList // replaced whole with n.agents (setAgentsAt), never changed in place
+	onList := n.onAgentsList // replaced whole with n.agents (mergeHostAgents), never changed in place
 	n.mu.Unlock()
 	a.liveClaudes = n.liveClaudes()
 	a.claudeStarts = claudeProcessStarts(a.liveClaudes)
@@ -100,7 +97,7 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 		s := proto.Session{
 			SessionID: id, Cwd: a.Cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,
 			WorkspaceID: a.WorkspaceID, AgentName: a.Name, Title: a.Title, Agent: a.Agent,
-			ExternalURL: a.ExternalURL, Chat: a.Chat, Topic: a.Topic, Dispatched: a.Dispatched,
+			ExternalURL: a.ExternalURL,
 		}
 		native := n.nativeHarness(a.Agent)
 		nativeTitle := native != nil && native.UsesNativeTitle()
@@ -130,8 +127,7 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 		if !onList[id] { // the list's prompt is no suggestion of its
 			s.Suggestion = n.noteStatus(id, a.Agent, a.PaneID, s.Status) // suggestion.go
 		}
-		// textAt: when the transcript last had the agent's words; rollout: a Codex pane's rollout meta, for its effort.
-		var textAt time.Time
+		// rollout: a Codex pane's rollout meta, for its effort.
 		var rollout quickMeta
 		var rolloutPath string
 		if p := n.transcriptPathIn(id, pass); p != "" {
@@ -141,7 +137,6 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 					s.Space = sp
 				}
 				rolloutPath = p
-				textAt = m.lastTextAt
 				rollout = m
 				if m.title != "" && !nativeTitle {
 					s.Title = m.title
@@ -178,16 +173,10 @@ func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, 
 		}
 		native.DecorateTerminal(&s, func() { n.terminalModesRow(&s, rollout) })
 		blockedSince := n.noteBlockedAt(id, s.Status == proto.StatusBlocked, now)
-		if a.Agent == "codex" && host.ParsePane(a.PaneID).Kind != host.Botmux && s.Status == proto.StatusBlocked &&
+		if a.Agent == "codex" && s.Status == proto.StatusBlocked &&
 			n.codexRolloutWorkingOverBlocked(ctx, id, a.PaneID, rolloutPath, rollout, blockedSince, now) {
 			s.Status = proto.StatusWorking
 			s.AttentionReason = ""
-		}
-		// The host's record of the answer (botmux's reply in the topic), unless the transcript has words well after it:
-		// the session went on outside the host (a `claude --resume` in a terminal). Text written in the same turn
-		// right after the reply (the sentinel, a closing line) comes within minutes.
-		if a.LastText != "" && (a.LastTextAt.IsZero() || !textAt.After(a.LastTextAt.Add(hostTextSlack))) {
-			s.LastText, s.AsksRead = snippet(a.LastText), true
 		}
 		if a.Agent == "codex" {
 			if _, thread, err := n.codexOwner(id); err == nil && thread.model != "" {
@@ -537,8 +526,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 	var listed time.Time
 	working := true // the last list had a row at work, which moves with time: the next tick builds whatever else did
 	for {
-		sigs := n.signalSnapshot()
-		kicked, ok := nextChange(ctx, t.C, sigs, listed)
+		kicked, ok := nextChange(ctx, t.C, n.hostSig, listed)
 		if !ok {
 			return
 		}
@@ -598,14 +586,9 @@ func runningSubagent(a proto.Subagent) bool { return a.Running }
 
 // publish pushes a rebuilt list to the hub: the whole list when anything it shows changed, else only the revs that
 // moved (a transcript grew: a few bytes instead of the list, so the app can pull those sessions). It returns the
-// revs that moved. Runtimes (runtimes.go) publish through it too when their list changes. Nothing goes while the hub
-// has yet to say whether botmux's sessions are listed (botmuxPending), nor a list the manager holds already, byte for
-// byte (sessions_sent.go).
+// revs that moved. Runtimes (runtimes.go) publish through it too when their list changes.
 func (n *Node) publish(list []proto.Session) map[string]int64 {
 	n.cuaSessions.Observe(list) // a driver session whose owner failed or ended is let go (cuadriver)
-	if n.botmuxPending() {
-		return nil
-	}
 	changed, revs := n.sessionDomain().TrackInventory(list, false)
 	if n.peer == nil {
 		return revs

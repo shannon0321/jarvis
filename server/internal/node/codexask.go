@@ -97,8 +97,7 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []terminal.Card {
 	n.mu.Lock()
 	agents := map[string]terminal.CardSession{}
 	for id, a := range n.agents {
-		// botmux's sessions are answered in Feishu, as its Claude Code ones: their screens are botmux's.
-		if a.Agent == "codex" && a.PaneID != "" && host.ParsePane(a.PaneID).Kind != host.Botmux &&
+		if a.Agent == "codex" && a.PaneID != "" &&
 			(only == "" || id == only) {
 			agents[id] = terminal.CardSession{Kind: a.Agent, Pane: a.PaneID, Cwd: a.Cwd, Status: a.AgentStatus}
 		}

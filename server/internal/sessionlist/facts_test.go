@@ -35,7 +35,7 @@ func factsItems() ([]Item, []factsRow) {
 		v := Item{ID: fmt.Sprintf(`["%s","%s"]`, machine, session), Machine: machine, State: states[n%6],
 			Project: []string{"/srv/one", "/srv/two", ""}[n/3%3], Group: []string{"g1", "g2", "", "g3"}[n%4],
 			Source: []string{"claude", "codex_app_server"}[n%2], Provider: []string{"claude", "codex", "agy"}[n%3],
-			PaneSource: []string{"terminal", "feishu", "desktop", "unknown", ""}[n%5],
+			PaneSource: []string{"terminal", "desktop", "unknown", ""}[n%4],
 			// Pairs share a time, so the tuple decides; the fractions are finer than a millisecond.
 			UpdatedAt:    base.Add(time.Duration(n/2)*time.Minute + time.Duration(n/2)*time.Microsecond),
 			JustFinished: n%6 == 3 && n%4 == 1, BackgroundWaiting: n%6 == 1 && n%4 != 1,
@@ -85,7 +85,7 @@ func TestFactsSelectWhatTheIndexSelects(t *testing.T) {
 		"state=needs_you", "state=needs_you&roots=1", "state=working&roots=1", "agents_only=1&roots=1&state=needs_you",
 		"agents_only=1&roots=1&state=idle&just_finished=1", "state=idle&just_finished=0", "roots=1&just_finished=1",
 		"state=working&waiting=1", "state=working&waiting=0&roots=1", "waiting=1&roots=1", "machine_id=m1", "machine_id=m2&roots=1&agents_only=1",
-		"project=%2Fsrv%2Fone&roots=1", "group=g2", "source=claude", "provider=agy&roots=1", "pane_source=feishu", "exclude_pane_source=feishu&roots=1&agents_only=1",
+		"project=%2Fsrv%2Fone&roots=1", "group=g2", "source=claude", "provider=agy&roots=1", "pane_source=desktop", "exclude_pane_source=desktop&roots=1&agents_only=1",
 		"todo=todo_a", "todo=none&roots=1&agents_only=1", "supervisor=1&agents_only=1&roots=1", "supervisor=0", "agents_only=1&todo=todo_b",
 		"parent_session_id=s00&machine_id=m1", "parent_session_id=s07&machine_id=m2&agents_only=1",
 		"roots=1&" + pair("place", "m1", "/srv/one") + "&" + pair("place", "m2", ""),

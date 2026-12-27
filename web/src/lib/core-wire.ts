@@ -946,7 +946,6 @@ export interface SessionWire {
   can_fork?: boolean;
   capabilities?: SessionCapabilitiesWire;
   channels?: string[];
-  chat?: string;
   children?: SessionChildrenWire;
   codex_route?: string;
   codex_route_note?: string;
@@ -961,7 +960,6 @@ export interface SessionWire {
   creation_id?: string;
   cwd: string;
   deleted?: boolean;
-  dispatched?: string[];
   effort?: string;
   effort_change_failed?: boolean;
   efforts?: string[];
@@ -1053,7 +1051,6 @@ export interface SessionWire {
   todo?: TodoRefWire;
   todo_role?: string;
   tool_loop?: ToolLoopWire;
-  topic?: string;
   turn_error?: string;
   turn_error_after_work?: boolean;
   turn_error_code?: string;

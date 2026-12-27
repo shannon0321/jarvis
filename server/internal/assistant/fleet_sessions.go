@@ -668,7 +668,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].Quiet = false
 		}
 		// The todos' alone, stripped before push to client (#762).
-		list[i].SpawnFrom, list[i].Chat, list[i].Topic, list[i].Dispatched = "", "", "", nil
+		list[i].SpawnFrom = ""
 	}
 	s.fillStateMarks(machine, list, time.Now(), complete)
 	if !complete {

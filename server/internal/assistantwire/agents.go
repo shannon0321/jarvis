@@ -238,17 +238,12 @@ var agentRoutes = []string{
 func init() { Routes = append(Routes, agentRoutes...) }
 
 // AgentsDisplay is GET / PUT /api/v1/agents/display-settings' answer (and agents.display.get's, from the default
-// manager): how the apps list Agents. Configured: show_botmux was chosen, not the default.
+// manager): how the apps list Agents.
 type AgentsDisplay struct {
-	ShowBotmux      bool `json:"show_botmux"`
-	Configured      bool `json:"configured"`
 	UseHerdrTabName bool `json:"use_herdr_tab_name"`
 }
 
-// AgentsDisplayPut is PUT /api/v1/agents/display-settings' body: one of the two choices; only_if_unset (show_botmux
-// only) keeps one made before, for an app moving its old local choice over.
+// AgentsDisplayPut requires an explicit choice, including false.
 type AgentsDisplayPut struct {
-	ShowBotmux      *bool `json:"show_botmux"`
 	UseHerdrTabName *bool `json:"use_herdr_tab_name"`
-	OnlyIfUnset     bool  `json:"only_if_unset"`
 }

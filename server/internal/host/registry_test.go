@@ -22,7 +22,7 @@ func (stub) PaneProcesses(context.Context, PaneRef) ([]int, error)   { return ni
 func (stub) PaneEnv() string                                         { return "" }
 
 func TestPaneRefStoredForm(t *testing.T) {
-	r := NewRegistry(stub{Herdr}, stub{Botmux})
+	r := NewRegistry(stub{Herdr}, stub{Tmux})
 	for _, c := range []struct {
 		stored string
 		want   PaneRef
@@ -31,7 +31,6 @@ func TestPaneRefStoredForm(t *testing.T) {
 		{"p7", PaneRef{Herdr, "p7"}},
 		{"", PaneRef{Herdr, ""}},
 		{"herdr:w1:p2", PaneRef{Herdr, "herdr:w1:p2"}}, // herdr is never a prefix
-		{"botmux:s1", PaneRef{Botmux, "s1"}},
 		{"tmux:%3", PaneRef{Tmux, "%3"}},               // a tmux pane (#2562)
 		{"nonesuch:%3", PaneRef{Herdr, "nonesuch:%3"}}, // not a known host kind
 		// A pane of a host Persona no longer has (an Orca pane key, a herdr-core pane) is a herdr pane id that herdr
@@ -49,17 +48,17 @@ func TestPaneRefStoredForm(t *testing.T) {
 			t.Errorf("Ref(%q).String() = %q", c.stored, got.String())
 		}
 	}
-	if h, ref := r.Pane("botmux:x"); h == nil || h.Kind() != Botmux || ref.ID != "x" {
-		t.Errorf("Pane(botmux:x) = %v, %+v", h, ref)
+	if h, ref := r.Pane("tmux:%8"); h == nil || h.Kind() != Tmux || ref.ID != "%8" {
+		t.Errorf("Pane on registered tmux = %v, %+v", h, ref)
 	}
-	if h, _ := NewRegistry(stub{Botmux}).Pane("w1:p1"); h != nil {
+	if h, _ := NewRegistry(stub{Tmux}).Pane("w1:p1"); h != nil {
 		t.Errorf("a herdr pane without a herdr host has no host, got %v", h)
 	}
-	// Parsing does not depend on what is registered: a botmux pane on a machine without botmux stays a botmux pane (no
+	// Parsing does not depend on what is registered: a tmux pane on a machine without tmux stays a tmux pane (no
 	// host), never a herdr pane.
 	herdrOnly := NewRegistry(stub{Herdr})
-	if h, ref := herdrOnly.Pane("botmux:a"); h != nil || ref != (PaneRef{Botmux, "a"}) || ref.String() != "botmux:a" {
-		t.Errorf("Pane(botmux:a) without botmux = %v, %+v", h, ref)
+	if h, ref := herdrOnly.Pane("tmux:%9"); h != nil || ref != (PaneRef{Tmux, "%9"}) || ref.String() != "tmux:%9" {
+		t.Errorf("Pane without tmux = %v, %+v", h, ref)
 	}
 	if ParsePane("w79:p2") != (PaneRef{Herdr, "w79:p2"}) {
 		t.Error("herdr ids stay herdr")
@@ -67,7 +66,7 @@ func TestPaneRefStoredForm(t *testing.T) {
 }
 
 func TestErrUnsupported(t *testing.T) {
-	err := Mark(errors.New("unsupported: botmux cannot do this"), ErrUnsupported)
+	err := Mark(errors.New("unsupported: tmux cannot do this"), ErrUnsupported)
 	if !errors.Is(err, ErrUnsupported) || ErrUnsupported.Error() != "unsupported" {
 		t.Fatalf("ErrUnsupported = %v", err)
 	}

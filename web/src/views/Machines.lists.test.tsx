@@ -101,7 +101,6 @@ describe("paging", () => {
       "/api/v1/interactions": { interactions: [] },
       "/api/v1/machines/mac/metrics": { metrics: { points: [] } },
       "/api/v1/machines/mac/launchers": { launchers: [] },
-      "/api/v1/machines/mac/botmux": { on: true },
     };
     return Promise.resolve(path in answers ? json(answers[path]) : json({ error: "not found" }, 404));
   }
@@ -193,9 +192,7 @@ describe("paging", () => {
     expect(headings).toEqual(expect.arrayContaining(["MacBook", "监控", "系统", "启动器"]));
     expect(headings).not.toContain("Agent");
     expect(host.querySelector('a[href^="/s/"], a[href^="/space/"]')).toBeNull();
-    expect(host.textContent).not.toContain("botmux");
     expect(fullReads).toBe(0);
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContain("/api/v1/machines/mac/botmux");
   });
 
   describe("a space's page on a hub that pages its Agents list", () => {

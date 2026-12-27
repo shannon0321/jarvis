@@ -53,12 +53,12 @@ describe("buildMachineTree", () => {
   });
 
   it("lists a host without tabs right under its space, and sessions without a space beside them", () => {
-    const bot = pane({ space_kind: "botmux", space_id: "dir:/code", space_name: "code", pane_id: "botmux:x" });
+    const tabless = pane({ space_kind: "tmux", space_id: "dir:/code", space_name: "code", pane_id: "tmux:%1" });
     const loose = pane({});
-    const tree = buildMachineTree([mac], [bot, loose]);
+    const tree = buildMachineTree([mac], [tabless, loose]);
     const sp = tree[0]!.spaces[0]!;
     expect(sp.tabs).toEqual([]);
-    expect(sp.loose).toEqual([bot]);
+    expect(sp.loose).toEqual([tabless]);
     expect(tree[0]!.other).toEqual([loose]);
   });
 

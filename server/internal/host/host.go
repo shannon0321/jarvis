@@ -1,4 +1,4 @@
-// Package host is what the node needs from a terminal host — where the terminals run (herdr, tmux, botmux): its panes,
+// Package host is what the node needs from a terminal host — where the terminals run (herdr, tmux): its panes,
 // reading their screens, typing into them, opening and closing them. What runs inside a pane (Claude Code, Codex,
 // a compatible CLI) is the agent; telling agents apart, finding their sessions and judging their state stay in the node, on top
 // of any host.
@@ -17,8 +17,6 @@ import (
 // Host kinds. Herdr panes are stored and sent without a prefix (see PaneRef).
 const (
 	Herdr = "herdr"
-	// Botmux is botmux, the Feishu topic ↔ AI CLI bridge: a pane is a botmux session, its id the session id.
-	Botmux = "botmux"
 	// Tmux is a tmux server the user opened: a pane is tmux's own id ("%11"), read and typed into through the tmux
 	// command. No space, slot or agent comes from it: a session running there is listed by claudebg.go (#2562).
 	Tmux = "tmux"
@@ -26,7 +24,7 @@ const (
 
 // Kinds are the host kinds a stored pane may be prefixed with; the list is fixed, not what a machine registers, so
 // a stored pane means the same everywhere.
-var Kinds = []string{Herdr, Botmux, Tmux}
+var Kinds = []string{Herdr, Tmux}
 
 // Host is what every terminal host provides. Pane ids in what it returns (Agent.PaneID, Created.Pane) are PaneRefs
 // of its own kind; the PaneRefs it is given are always of its kind.
@@ -78,7 +76,7 @@ type PlainScreen interface {
 }
 
 // ScreenDriver is a host that may not drive its panes' terminals at all: when CanDriveScreen is false, Read, SendText
-// and SendKeys fail (ErrUnsupported) and only Prompt reaches the agent, as a message of its own (botmux). The node
+// and SendKeys fail (ErrUnsupported) and only Prompt reaches the agent, as a message of its own. The node
 // then offers nothing that has to read a screen back or type a command (ultracode). A host without it can.
 type ScreenDriver interface {
 	CanDriveScreen() bool
@@ -347,27 +345,18 @@ type Agent struct {
 	RawTitle string
 	// Tokens are metadata tokens reported by herdr (#762).
 	Tokens map[string]string
-	// Attention is why the host says the agent waits for the user (botmux's attention reason), "" when it says nothing;
+	// Attention is why the host says the agent waits for the user, "" when it says nothing;
 	// AttentionAt when it said so, and TurnStatus the agent's state from its turn alone (what AgentStatus is once the
 	// agent took a message after the attention: the attention is out of date).
 	Attention   string
 	AttentionAt time.Time
 	TurnStatus  string
-	// Failure is the host's notice that the agent's turn failed and it stopped there (botmux: recovery exhausted, not
-	// safe to continue on its own), FailureAt when; nothing the user answers, so not a wait: AgentStatus is the turn's.
+	// Failure is the host's notice that the agent's turn failed and it stopped there. FailureAt is when it stopped.
+	// The failure does not change AgentStatus.
 	Failure   string
 	FailureAt time.Time
-	// ExternalURL opens the agent where the host shows it (a botmux session's Feishu topic), "" when there is none.
+	// ExternalURL opens the agent where the host shows it, "" when there is none.
 	ExternalURL string
-	// Chat and Topic are the Feishu chat and the topic's root message a botmux session answers in; Dispatched the
-	// topics it opened for other bots with `botmux dispatch` (its children's Topic). "" and nil elsewhere.
-	Chat, Topic string
-	Dispatched  []string
-	// LastText is the agent's last answer as the host recorded it (the last reply botmux posted in the topic), "" when
-	// the host keeps none: the transcript's last words then.
-	LastText string
-	// LastTextAt is when the host recorded LastText, zero when it does not say.
-	LastTextAt time.Time
 }
 
 // SessionID is the session id the host reported, "" when none. A reported file names its session: pi's are

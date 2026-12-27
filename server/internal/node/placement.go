@@ -13,9 +13,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// errEngineChanged: the engine was switched while a refresh ran; its result is the old engine's and is dropped.
-var errEngineChanged = errors.New("the engine changed during the refresh")
-
 // errNoHost: the node has no terminal host to look at.
 var errNoHost = errors.New("no terminal host")
 
@@ -60,9 +57,6 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		}
 		return nil
 	}
-	n.mu.Lock()
-	epoch := n.engEpoch // a refresh that outlives an engine switch must not bring the old engine's agents back
-	n.mu.Unlock()
 	all := n.hosts.All()
 	if len(all) == 0 {
 		return errNoHost
@@ -83,7 +77,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		wg.Add(1)
 		go func(i int, h host.Host) {
 			defer wg.Done()
-			agents, full, err := n.lookAt(ctx, h, epoch)
+			agents, full, err := n.lookAt(ctx, h)
 			outs[i] = outcome{kind: h.Kind(), agents: agents, full: full, err: err}
 		}(i, h)
 	}
@@ -115,15 +109,11 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 	}
 
 	n.mu.Lock()
-	if n.engEpoch != epoch {
-		n.mu.Unlock()
-		return errEngineChanged
-	}
 	if n.hostAgents == nil {
 		n.hostAgents = map[string][]host.Agent{}
 	}
 	answered, snapped, firstErr := false, false, error(nil)
-	heard := map[string]bool{} // the hosts that answered: the merge asks only their panes what they run (setAgentsAt)
+	heard := map[string]bool{} // the hosts that answered: the merge asks only their panes what they run (mergeHostAgents)
 	for _, o := range outs {
 		if o.err != nil && errors.Is(o.err, host.ErrNotRunning) {
 			o.err, o.agents = nil, nil // an answer: nothing runs there
@@ -151,9 +141,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 	if !answered {
 		return firstErr
 	}
-	if !n.setAgentsAt(union, epoch, heard) {
-		return errEngineChanged
-	}
+	n.mergeHostAgents(union, heard)
 	n.backfillResume(union) // herdrresume.go
 	if snapped {
 		n.panesChanged()
@@ -163,7 +151,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 
 // lookAt is one host's agents: from a snapshot (full), which also gives the space / slot names; a host that cannot
 // snapshot (older herdr without `api snapshot`) gives its agent list instead.
-func (n *Node) lookAt(ctx context.Context, h host.Host, epoch uint64) (agents []host.Agent, full bool, err error) {
+func (n *Node) lookAt(ctx context.Context, h host.Host) (agents []host.Agent, full bool, err error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		agents, aerr := h.Agents(ctx)
@@ -175,10 +163,6 @@ func (n *Node) lookAt(ctx context.Context, h host.Host, epoch uint64) (agents []
 	l := layout{panes: snap.Panes, paneIndex: snap.PaneIndex, at: time.Now()}
 	l.spaces, l.slots = sessionplace.ByID(snap.Spaces, snap.Slots)
 	n.mu.Lock()
-	if n.engEpoch != epoch {
-		n.mu.Unlock()
-		return nil, false, errEngineChanged
-	}
 	if n.layouts == nil {
 		n.layouts = map[string]layout{}
 	}
@@ -318,13 +302,12 @@ func unplaced(procs []claudeProc, agents []host.Agent) bool {
 	return false
 }
 
-// setAgentsAt is setAgents for a refresh of engine epoch: false (nothing set) when the engine changed since. heard is
-// the hosts that answered the refresh (nil: every host): only their panes' processes are asked for. The merge covers
-// every host's agents, and asking all of them tied each host's refresh to the others' I/O (#5816): Orca's poll every
+// mergeHostAgents asks only the hosts that answered the refresh (nil means every host) for their panes' processes.
+// The merge covers every host's agents. Asking all of them tied each host's refresh to the others' I/O (#5816): Orca's poll every
 // second asked herdr, and herdr's refresh ran Orca's process scan (three ps runs, about 0.2 s on a Mac). A pane of
 // another host keeps the pid its own refresh found (sessionFromKnownProcess), and is looked at again only by that
 // host's refresh. Ownership's rule 1 still asks every candidate's host (resolve).
-func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]bool) bool {
+func (n *Node) mergeHostAgents(agents []host.Agent, heard map[string]bool) {
 	fromProcess := func(pane string) string {
 		if heard == nil || heard[host.ParsePane(pane).Kind] {
 			return n.sessionFromProcess(pane)
@@ -332,15 +315,14 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 		return n.sessionFromKnownProcess(pane)
 	}
 	m, onList := map[string]host.Agent{}, map[string]bool{}
-	var unknown, codex, botmux []host.Agent
+	var unknown, codex []host.Agent
 	other := map[string]host.Agent{} // terminal-only agents by their row id (otheragent.go)
 	contested := contest{}           // sessions live in two hosts at once: an owner is picked below (ownership.go)
 	procs := n.liveClaudes()
-	parked := parkedClaudeSessions(procs)    // claudebg.go
-	botmuxThreads := n.botmuxThreads(agents) // hostbotmux.go
+	parked := parkedClaudeSessions(procs) // claudebg.go
 	// What the claude in each pane says it runs, for the panes herdr names a session for: herdr takes the session from
-	// a SessionStart hook that reported HERDR_PANE_ID, and a claude elsewhere that inherited the variable (botmux's
-	// tmux server, first started in a herdr pane, 2026-11-04) reports into the pane too. The pane's own claude wins.
+	// a SessionStart hook that reported HERDR_PANE_ID, and a claude elsewhere that inherited the variable
+	// reports into the pane too. The pane's own claude wins.
 	// Asked only while a terminal claude runs a session herdr names for no pane (the pane's own one, then): one
 	// process lookup per pane, kept a minute.
 	own := map[string]string{}
@@ -355,10 +337,6 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 	}
 	n.mu.Lock()
 	for _, a := range agents {
-		if a.Agent == "codex" && host.ParsePane(a.PaneID).Kind == host.Botmux {
-			botmux = append(botmux, a) // after the panes that run their thread themselves
-			continue
-		}
 		if a.Agent == "codex" {
 			codex = append(codex, a)
 			continue
@@ -391,7 +369,7 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 				continue
 			}
 			if liveTaken(m, id) && a.AgentStatus == proto.StatusOffline {
-				continue // the same session runs in another host's pane (botmux's parked row, herdr's resume)
+				continue // the same session runs in another host's pane
 			}
 			if crossHost(m, id, a) {
 				contested.add(id, m[id], a) // live in another host too: its owner is picked below
@@ -502,15 +480,6 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 		}
 		m[id] = a
 	}
-	// botmux's Codex and compatible variants sessions, by the thread their rollout names (botmuxThreads), before any guess could take
-	// that rollout for another pane. A parked one gives way to a pane that runs the same thread.
-	for _, a := range botmux {
-		id := botmuxThreads[a.PaneID]
-		if id == "" || (a.AgentStatus == proto.StatusOffline && liveTaken(m, id)) {
-			continue
-		}
-		m[id] = a
-	}
 	for _, a := range unnamed {
 		n.mu.Lock()
 		starting := n.codexStarting[a.PaneID]
@@ -524,9 +493,6 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.engEpoch != epoch {
-		return false
-	}
 	for id, a := range m {
 		if isCodexWaitID(id) && n.panes[a.PaneID] != id {
 			// The look for threads won a concurrent refresh. Follow the current binding, including a pane that left.
@@ -557,10 +523,9 @@ func (n *Node) setAgentsAt(agents []host.Agent, epoch uint64, heard map[string]b
 	for id, a := range m {
 		n.lastPanes[id] = a.PaneID
 	}
-	return true
 }
 
-// liveTaken: a running agent already has session id in m. An offline one (a parked botmux session) gives way to the
+// liveTaken: a running agent already has session id in m. An offline one gives way to the
 // pane that runs it.
 func liveTaken(m map[string]host.Agent, id string) bool {
 	a, ok := m[id]

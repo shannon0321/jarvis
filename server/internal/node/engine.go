@@ -3,28 +3,14 @@ package node
 import (
 	"context"
 	"os/exec"
-	"sync"
-	"sync/atomic"
 
 	"github.com/shannon0321/jarvis/server/internal/herdr"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Every node drives herdr: Persona's terminal engine, built in and always on (AGENTS/protocol/protocol.md "Engine").
-// Next to it the node registers tmux (how a pane a Claude Code waits in is read and answered) and, when the hub says
-// so, botmux (hostbotmux.go). Each host that pushes changes is watched on its own (placement.go, herdrevents.go).
-
-// engineState is the hosts' change streams and whether botmux is one of them.
-type engineState struct {
-	mu   sync.Mutex
-	base context.Context // Serve's context, nil before it
-
-	// botmux: whether botmux's sessions are listed next to herdr's (useBotmux); nil until the hub said, or listed
-	// sessions without saying. botmuxSaid is the same "not nil", read without the lock (botmuxPending).
-	botmux     *bool
-	botmuxSaid atomic.Bool
-}
+// Every node drives herdr, the built-in terminal engine. See AGENTS/protocol/protocol.md "Engine".
+// tmux provides access to panes where a user started Claude Code. Each host keeps its own change stream.
 
 // startPolling starts polling the hosts and watching their changes, for as long as ctx lasts (Serve).
 func (n *Node) startPolling(ctx context.Context) {
@@ -51,9 +37,6 @@ func newHerdr(logf func(format string, args ...any)) host.Host {
 // watchHosts starts watching every registered host that pushes changes, for as long as ctx lasts: herdr's pane-aware
 // subscription, every other host's whole-host stream (watchHost). One host's events never refresh another host.
 func (n *Node) watchHosts(ctx context.Context) {
-	n.eng.mu.Lock()
-	defer n.eng.mu.Unlock()
-	n.eng.base = ctx
 	for _, h := range n.hosts.All() {
 		w, ok := h.(host.Watcher)
 		if !ok {

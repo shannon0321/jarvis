@@ -237,12 +237,12 @@ func TestAdminCreatesOwnedLocalMachine(t *testing.T) {
 	h.bus.idents = st
 	h.devices.started = true
 	c := signedIn(t, mux, ip4(192, 168, 1, 20)+":1")
-	code, out, _ := c.do("POST", "/api/v1/admin/machines", `{"kind":"local","id":"work-local","name":"Work","manager":"m-0b0b0b","config":{"codex_discovery":false,"codex_homes":["/isolated/codex"],"botmux":false}}`)
+	code, out, _ := c.do("POST", "/api/v1/admin/machines", `{"kind":"local","id":"work-local","name":"Work","manager":"m-0b0b0b","config":{"codex_discovery":false,"codex_homes":["/isolated/codex"]}}`)
 	if code != 200 {
 		t.Fatalf("create: %d %v", code, out)
 	}
 	mc := h.cfgEntry("work-local")
-	if mc == nil || !mc.OwnerRequired || len(mc.CodexHomes) != 1 || mc.CodexHomes[0] != "/isolated/codex" || mc.Botmux == nil || *mc.Botmux {
+	if mc == nil || !mc.OwnerRequired || len(mc.CodexHomes) != 1 || mc.CodexHomes[0] != "/isolated/codex" {
 		t.Fatalf("config not preserved: %+v", mc)
 	}
 	if len(h.devicesConfig().Machines) != 0 || len(h.devicesConfigFor("m-0b0b0b").Machines) != 1 {

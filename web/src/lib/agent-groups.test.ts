@@ -15,7 +15,6 @@ describe("sessionHost", () => {
     const s = (pane_id?: string) => ({ machine_id: "m", session_id: "s", status: "idle", pane_id }) as never;
     expect(sessionHost(s("w1:p2"))).toBe("herdr");
     expect(sessionHost(s("p2"))).toBe("herdr");
-    expect(sessionHost(s("botmux:abc"))).toBe("botmux");
     expect(sessionHost(s())).toBe("");
   });
 });

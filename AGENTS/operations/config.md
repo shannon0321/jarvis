@@ -32,7 +32,7 @@ One setting has one writer. When two places seem to hold the same thing, this is
 
 Consequences worth remembering:
 
-- **The database wins.** A value saved in an app is not written back to `hub.json` or `manager.json`, and editing the file afterwards does not override it. This covers model configuration, launcher and provider settings, inbox rules, per-machine switches such as `botmux` / `herdr_autostart`, and `auto_update_nodes`.
+- **The database wins.** A value saved in an app is not written back to `hub.json` or `manager.json`, and editing the file afterwards does not override it. This covers model configuration, launcher and provider settings, inbox rules, per-machine switches such as `herdr_autostart`, and `auto_update_nodes`.
 - **Files are defaults, not the current value.** `ai`, `inbox.triage_ai`, `inbox.judge_ai`, `assistant.launcher` and `machines[].launchers` are the baseline the model configuration inherits from, not a second place to change the model.
 - **Scope is explicit, not inferred**: per-computer (a machine's own settings), per-manager (Model Settings, Assistant, Knowledge pick one), per-device (notification and translation preferences). A setting that looks the same in two places — the assistant time zone, a device's quiet-hours time zone, the browser's zone — is not one setting.
 
@@ -225,9 +225,6 @@ The sections that are a manager's (whose assistant it is, `ai`, `agents`, `inbox
   (`$MISE_DATA_DIR`, else `$XDG_DATA_HOME/mise`, else `~/.local/share/mise`) and asdf (`$ASDF_DATA_DIR`, else `~/.asdf`) that exist, after the rest of its PATH, by itself: a repository whose `git-lfs` comes from mise
   gets its worktrees without any setting. Both reach the herdr server the node starts too, after the system directories its login shell starts from; a server already running keeps its PATH until it restarts. The node reads them itself, so no service file holds them
   and rerunning `personad hub setup` or `node-launchd.sh install` keeps them. The node must also be this version; manual hub.json edits require a hub restart and take effect on reconnect.
-- `machines[].botmux` (optional): false means this computer's node neither lists botmux sessions nor runs botmux (no `botmux observe`, `botmux dashboard current`);
-  omitted lists sessions if botmux is installed. The node must also be this version; manual hub.json edits require a hub restart and take effect on reconnect.
-  A per-machine choice saved through `machines.botmux` or `PUT /api/v1/machines/{mid}/botmux` overrides this default.
 - `machines[].herdr_autostart` (optional): false means this computer's node does not start herdr's server itself when herdr is not running; omitted means on. **Only a default**: once a per-machine choice is saved (`PUT /api/v1/machines/{mid}/herdr`), that choice wins
   (stored in the hub's settings, `herdr_autostart/<machine id>`); later edits here do not affect machines already configured.
 - `machines[].herdr_autoinstall` (optional, off by default): true means when herdr is missing on this computer, the node installs a pinned version before starting herdr itself

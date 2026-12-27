@@ -44,10 +44,9 @@ func (n *Node) liveStatus(id string, a host.Agent, now time.Time) string {
 //     the node's own turn/start, or the status its read every 5 seconds gives; or
 //   - its terminal title shows the spinner Codex animates there while a turn runs (codexSpinnerTitle).
 //
-// blocked and working stay the host's, and so does a botmux session's whole state (botmux reports it). The list
-// still corrects a working whose rollout says the turn ended a while ago (codexTurnOver).
+// The host owns blocked and working status. The list still checks the rollout for an ended turn (codexTurnOver).
 func (n *Node) codexStatus(id string, a host.Agent) string {
-	if a.Agent != "codex" || host.ParsePane(a.PaneID).Kind == host.Botmux ||
+	if a.Agent != "codex" ||
 		a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}

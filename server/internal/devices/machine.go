@@ -51,7 +51,6 @@ type MachineConfig struct {
 	// RemoteBin is the personad path on the remote machine (default ~/.persona/bin/personad).
 	RemoteBin        string   `json:"remote_bin,omitempty"`
 	ClaudeConfigDirs []string `json:"claude_config_dirs,omitempty"`
-	Botmux           *bool    `json:"botmux,omitempty"`
 	HerdrAutostart   *bool    `json:"herdr_autostart,omitempty"`
 	HerdrAutoinstall bool     `json:"herdr_autoinstall,omitempty"`
 	ClaudeStartDir   string   `json:"claude_start_dir,omitempty"`

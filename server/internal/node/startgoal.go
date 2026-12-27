@@ -66,7 +66,7 @@ func (n *Node) checkStartGoal(goal, kind, hostKind, resume, prompt string) error
 	case kind != "claude" && kind != "codex": // Codex's goal: codex_start_goal.go
 		return refusal(proto.CodeStartGoalUnsupported, goalNotClaude, nil)
 	}
-	if h := n.hosts.Get(hostKind); h != nil && !drivesScreen(h) { // botmux may hand /goal over as a plain message
+	if h := n.hosts.Get(hostKind); h != nil && !drivesScreen(h) {
 		return refusal(proto.CodeStartGoalUnsupported, goalScreenless, nil)
 	}
 	return nil

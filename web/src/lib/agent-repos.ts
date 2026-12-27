@@ -58,7 +58,7 @@ export function sessionWorkspace(s: Session, catalog: readonly HostWorkspace[], 
     // Older, directory-derived desktop placement has no saved identity and can still resolve a unique matching project.
     if (!inferredProjectRoot) local = local.filter((w) => w.source === "directory");
   }
-  if (["herdr", "botmux"].includes(host)) return undefined;
+  if (host === "herdr") return undefined;
   const depth = gitTreeDepth(s);
   return directoryWorkspace([s.cwd, s.workspace_cwd, inferredProjectRoot], local, false, [depth, depth, depth === undefined ? undefined : 0]);
 }

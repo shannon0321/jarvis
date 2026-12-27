@@ -147,7 +147,7 @@ func TestRuntimePaneSourceFrozenAndDelta(t *testing.T) {
 
 func TestRuntimePaneSourceInvalidQueries(t *testing.T) {
 	h := newTestHub(t)
-	for _, query := range []string{"pane_source=", "pane_source=runtime", "pane_source=Terminal", "pane_source=terminal&pane_source=terminal", "pane_source=terminal,feishu"} {
+	for _, query := range []string{"pane_source=", "pane_source=runtime", "pane_source=Terminal", "pane_source=terminal&pane_source=terminal", "pane_source=terminal,desktop"} {
 		w := httptest.NewRecorder()
 		h.listSessions(w, httptest.NewRequest("GET", "/api/v1/sessions?"+query, nil))
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_query") {

@@ -456,6 +456,8 @@ func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 func TestAReportIsNotToldWithWhatItsAgentSaysMeanwhile(t *testing.T) {
 	ctx := t.Context()
 	s, f, todo := newSupervisedServiceOn(t, todoTestDB(t))
+	// Firing the report callback does not advance the digest's independent gather window.
+	setSuperviseTimingsForTest(s, superviseTimings{gather: time.Nanosecond})
 	var timers []func()
 	s.supervise.mu.Lock()
 	s.supervise.afterFunc = func(_ time.Duration, fn func()) { timers = append(timers, fn) }

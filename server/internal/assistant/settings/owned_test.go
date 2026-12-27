@@ -21,22 +21,6 @@ func (entriesRegistry) Authorize(context.Context, assistantwire.ToolCall, string
 	return nil
 }
 
-type fakeBotmux struct {
-	on   map[string]bool
-	sets []string
-}
-
-func (f *fakeBotmux) Botmux(_ context.Context, id string) (bool, bool) {
-	on, ok := f.on[id]
-	return on, ok
-}
-
-func (f *fakeBotmux) SetBotmux(_ context.Context, id string, on bool) error {
-	f.on[id] = on
-	f.sets = append(f.sets, id)
-	return nil
-}
-
 type fakeDisplay struct {
 	now  assistantwire.AgentsDisplay
 	puts []assistantwire.AgentsDisplayPut
@@ -45,9 +29,6 @@ type fakeDisplay struct {
 func (f *fakeDisplay) Read(context.Context) (assistantwire.AgentsDisplay, error) { return f.now, nil }
 func (f *fakeDisplay) Put(_ context.Context, p assistantwire.AgentsDisplayPut) (assistantwire.AgentsDisplay, error) {
 	f.puts = append(f.puts, p)
-	if p.ShowBotmux != nil {
-		f.now.ShowBotmux, f.now.Configured = *p.ShowBotmux, true
-	}
 	if p.UseHerdrTabName != nil {
 		f.now.UseHerdrTabName = *p.UseHerdrTabName
 	}
@@ -74,7 +55,6 @@ func (k *fakeKnowledge) Configure(_ context.Context, cfg assistantwire.Knowledge
 }
 
 type ownedFixture struct {
-	botmux    *fakeBotmux
 	resources []rq.Definition
 	writes    int
 	display   *fakeDisplay
@@ -83,13 +63,10 @@ type ownedFixture struct {
 }
 
 func newOwnedFixture() *ownedFixture {
-	f := &ownedFixture{botmux: &fakeBotmux{on: map[string]bool{"mac": true, "box": false}}, display: &fakeDisplay{now: assistantwire.AgentsDisplay{ShowBotmux: true}},
+	f := &ownedFixture{display: &fakeDisplay{},
 		knowledge: &fakeKnowledge{}}
 	o := Owned{
-		Machines: func(context.Context) []assistantwire.Device {
-			return []assistantwire.Device{{ID: "mac", Name: "Studio"}, {ID: "box"}, {ID: "elsewhere", Name: "Another manager's"}}
-		},
-		Botmux: f.botmux, Display: f.display, Knowledge: f.knowledge,
+		Display: f.display, Knowledge: f.knowledge,
 		Resources: Resources{Read: func(context.Context) ([]rq.Definition, error) { return f.resources, nil },
 			Write: func(_ context.Context, defs []rq.Definition) error {
 				if err := rq.CheckDefinitions(defs); err != nil {
@@ -119,9 +96,8 @@ func TestOwnedKeysDescribeTheirSchemaRiskAndApplies(t *testing.T) {
 	t.Parallel()
 	f := newOwnedFixture()
 	for key, want := range map[string][]string{
-		"machines.botmux":    {`"machine_id"`, "Risk: normal", "Applies: at once", "revert_token", "Now: - mac (Studio): on - box (box): off"},
 		"machines.resources": {`"capacity":{"type":"integer","minimum":1,"maximum":64}`, "Actions: get, set, add, remove", "Checked first:"},
-		"agents.display":     {`"use_herdr_tab_name":{"type":"boolean"}`, "Risk: normal", `Now: {"show_botmux":true,"use_herdr_tab_name":false}`},
+		"agents.display":     {`"use_herdr_tab_name":{"type":"boolean"}`, "Risk: normal", `Now: {"use_herdr_tab_name":false}`},
 		"knowledge.store":    {`"required":["mode","revision"]`, "Risk: normal", "Rollback: set the old value again.", "without user or password"},
 	} {
 		out := f.call(t, `{"action":"describe","key":"`+key+`"}`, false)
@@ -130,35 +106,6 @@ func TestOwnedKeysDescribeTheirSchemaRiskAndApplies(t *testing.T) {
 				t.Errorf("describe %s lacks %q:\n%s", key, w, out)
 			}
 		}
-	}
-}
-
-func TestOwnedBotmuxSwitchesThisManagersComputers(t *testing.T) {
-	t.Parallel()
-	f := newOwnedFixture()
-	if out := f.call(t, `{"action":"get","key":"machines.botmux"}`, false); out != "- mac (Studio): on\n- box (box): off" {
-		t.Fatalf("get: %q", out)
-	}
-	for _, bad := range []string{`{"machine_id":"elsewhere","on":true}`, `{"machine_id":"mac"}`, `{"machine_id":"mac","on":true,"x":1}`,
-		`[{"machine_id":"box","on":true},{"machine_id":"box","on":false}]`, `true`, `[{"machine_id":"box","on":true},{"machine_id":"nope","on":true}]`} {
-		f.call(t, `{"action":"set","key":"machines.botmux","value":`+bad+`}`, true)
-	}
-	f.call(t, `{"action":"set","key":"machines.botmux","value":{"machine_id":"box","on":true},"dry_run":true}`, false)
-	if len(f.botmux.sets) != 0 {
-		t.Fatalf("a refused value or a dry run switched %v", f.botmux.sets)
-	}
-	if out := f.call(t, `{"action":"set","key":"machines.botmux","value":{"machine_id":"mac","on":true}}`, false); !strings.Contains(out, "unchanged") {
-		t.Fatalf("same value: %q", out)
-	}
-	out := f.call(t, `{"action":"set","key":"machines.botmux","value":{"machine_id":"box","on":true}}`, false)
-	m := revertRe.FindStringSubmatch(out)
-	if !f.botmux.on["box"] || m == nil || !strings.Contains(out, "Also show botmux sessions on box: off → on") ||
-		!strings.Contains(out, `"key":"machines.botmux"`) {
-		t.Fatalf("set: %q (box on %v)", out, f.botmux.on["box"])
-	}
-	f.call(t, `{"action":"revert","value":"`+m[1]+`"}`, false)
-	if f.botmux.on["box"] || !f.botmux.on["mac"] || strings.Join(f.botmux.sets, ",") != "box,box" {
-		t.Fatalf("revert left %v after %v", f.botmux.on, f.botmux.sets)
 	}
 }
 
@@ -208,25 +155,20 @@ func TestOwnedResourcesAreCheckedBeforeSaving(t *testing.T) {
 func TestOwnedAgentsDisplayGoesThroughTheRoutesWrite(t *testing.T) {
 	t.Parallel()
 	f := newOwnedFixture()
-	for _, bad := range []string{`{}`, `{"show_botmux":"no"}`, `{"show_botmux":false,"only_if_unset":true}`, `{"hide":true}`, `false`} {
+	for _, bad := range []string{`{}`, `{"use_herdr_tab_name":"no"}`, `{"use_herdr_tab_name":false,"extra":true}`, `{"hide":true}`, `false`} {
 		f.call(t, `{"action":"set","key":"agents.display","value":`+bad+`}`, true)
 	}
-	if out := f.call(t, `{"action":"set","key":"agents.display","value":{"show_botmux":true}}`, false); !strings.Contains(out, "unchanged") || len(f.display.puts) != 0 {
+	if out := f.call(t, `{"action":"set","key":"agents.display","value":{"use_herdr_tab_name":false}}`, false); !strings.Contains(out, "unchanged") || len(f.display.puts) != 0 {
 		t.Fatalf("same value: %q, %d puts", out, len(f.display.puts))
 	}
-	out := f.call(t, `{"action":"set","key":"agents.display","value":{"show_botmux":false,"use_herdr_tab_name":true}}`, false)
+	out := f.call(t, `{"action":"set","key":"agents.display","value":{"use_herdr_tab_name":true}}`, false)
 	m := revertRe.FindStringSubmatch(out)
-	if len(f.display.puts) != 2 || f.display.now.ShowBotmux || !f.display.now.UseHerdrTabName || m == nil ||
-		!strings.Contains(out, "Show botmux sessions in Agents: on → off\nName herdr sessions after their tab: off → on") {
+	if len(f.display.puts) != 1 || !f.display.now.UseHerdrTabName || m == nil ||
+		!strings.Contains(out, "Name herdr sessions after their tab: off → on") {
 		t.Fatalf("set: %q, puts %+v", out, f.display.puts)
 	}
-	for _, p := range f.display.puts { // one choice a put, as the route takes them
-		if (p.ShowBotmux == nil) == (p.UseHerdrTabName == nil) || p.OnlyIfUnset {
-			t.Fatalf("a put the route refuses: %+v", p)
-		}
-	}
 	f.call(t, `{"action":"revert","value":"`+m[1]+`"}`, false)
-	if !f.display.now.ShowBotmux || f.display.now.UseHerdrTabName {
+	if f.display.now.UseHerdrTabName {
 		t.Fatalf("revert: %+v", f.display.now)
 	}
 }

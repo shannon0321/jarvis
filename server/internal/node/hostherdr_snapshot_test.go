@@ -94,14 +94,14 @@ func TestHerdrTruncatedSnapshotKeepsNodeLayout(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	largeHerdrSnapshot(t, f)
 	h := n.hosts.Get(host.Herdr)
-	want, full, err := n.lookAt(context.Background(), h, n.engEpoch)
+	want, full, err := n.lookAt(context.Background(), h)
 	if err != nil || !full {
 		t.Fatalf("whole snapshot: full=%v, err=%v", full, err)
 	}
 	wantLayout := n.layouts[host.Herdr]
 	f.limitReplies(8192)
 	f.reset()
-	got, full, err := n.lookAt(context.Background(), h, n.engEpoch)
+	got, full, err := n.lookAt(context.Background(), h)
 	if err != nil || !full {
 		t.Fatalf("cut snapshot: full=%v, err=%v", full, err)
 	}
@@ -137,7 +137,7 @@ func TestHerdrTruncatedSnapshotFallsBackToAgentsWhenSmallCallFails(t *testing.T)
 				n, f, _ := herdrNode(t)
 				largeHerdrSnapshot(t, f)
 				h := n.hosts.Get(host.Herdr)
-				want, full, err := n.lookAt(context.Background(), h, n.engEpoch)
+				want, full, err := n.lookAt(context.Background(), h)
 				if err != nil || !full {
 					t.Fatalf("whole snapshot: full=%v, err=%v", full, err)
 				}
@@ -148,7 +148,7 @@ func TestHerdrTruncatedSnapshotFallsBackToAgentsWhenSmallCallFails(t *testing.T)
 					f.reply(method, map[string]any{"padding": strings.Repeat("x", 9000)})
 				}
 				f.reset()
-				got, full, err := n.lookAt(context.Background(), h, n.engEpoch)
+				got, full, err := n.lookAt(context.Background(), h)
 				if err != nil || full || !reflect.DeepEqual(got, want) {
 					t.Fatalf("agent fallback: full=%v, err=%v, agents match=%v", full, err, reflect.DeepEqual(got, want))
 				}

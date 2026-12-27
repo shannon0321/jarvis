@@ -161,7 +161,7 @@ func (n *Node) panesChanged() {
 // slowSnapshot. Kicked and last belong to this host only, so
 // one host's events never schedule the other host's snapshot.
 func (n *Node) hostDue(kind string, last time.Time, kicked bool) bool {
-	sig, ok := n.watcherSignal(kind)
+	sig, ok := n.hostSig[kind]
 	if !ok {
 		return true
 	}
@@ -169,7 +169,7 @@ func (n *Node) hostDue(kind string, last time.Time, kicked bool) bool {
 }
 
 // resetSignals creates one change signal per registered watcher host, reusing the herdr event state (it also holds
-// herdr's subscription bookkeeping). It runs with n.eng.mu held (and once at construction, before anything serves).
+// herdr's subscription bookkeeping). The map is fixed at construction.
 func (n *Node) resetSignals() {
 	if n.events == nil { // tests construct bare Nodes; production's New always sets it
 		n.events = newHerdrEvents()
@@ -186,25 +186,6 @@ func (n *Node) resetSignals() {
 		}
 	}
 	n.hostSig = sigs
-}
-
-// watcherSignal is the registered host's change signal, false when it has none (no Watcher or not registered).
-func (n *Node) watcherSignal(kind string) (*watcherSignals, bool) {
-	n.eng.mu.Lock()
-	defer n.eng.mu.Unlock()
-	sig, ok := n.hostSig[kind]
-	return sig, ok
-}
-
-// signalSnapshot is a copy of the watcher signals for one poll tick: an engine switch swaps the map underneath.
-func (n *Node) signalSnapshot() map[string]*watcherSignals {
-	n.eng.mu.Lock()
-	defer n.eng.mu.Unlock()
-	out := make(map[string]*watcherSignals, len(n.hostSig))
-	for k, v := range n.hostSig {
-		out[k] = v
-	}
-	return out
 }
 
 // watchHost keeps the change stream of a non-herdr watcher open (herdr-core today), reopening it with a backoff when

@@ -21,7 +21,7 @@ import (
 // fields differ from them (a field added, renamed, retyped or retagged by a change that did not update this file),
 // appendSession leaves every session to the reflect encoder: the session is sent whole, only slower, until its line
 // here and this hash are brought up to date. TestSessionWireMatchesReflect fails meanwhile and prints the new hash.
-const sessionWireLayout = 0x2f2a7c7f23bc70ac
+const sessionWireLayout = 0xeb160496ef6d39b5
 
 var sessionWireCurrent = sessionLayout() == sessionWireLayout && hierarchyLayout() == hierarchyWireLayout
 
@@ -287,9 +287,6 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 	w.str(`"attention_reason":`, s.AttentionReason, true)
 	w.str(`"failure_reason":`, s.FailureReason, true)
 	w.str(`"external_url":`, s.ExternalURL, true)
-	w.str(`"chat":`, s.Chat, true)
-	w.str(`"topic":`, s.Topic, true)
-	w.strs(`"dispatched":`, s.Dispatched)
 	w.str(`"host":`, s.Host, true)
 	if s.Facets != nil {
 		w.value(`"facets":`, s.Facets)

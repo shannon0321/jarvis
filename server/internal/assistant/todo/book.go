@@ -18,7 +18,6 @@ type Book struct {
 	activeBySession     map[[2]string]string
 	snapshotSyncing     map[[2]string]bool
 	spacesByKey         map[string]string
-	botmux              map[string]botmuxSeen
 }
 
 // BeginWrite serializes a durable mutation from validation through publication.

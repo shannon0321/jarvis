@@ -692,7 +692,7 @@ describe("runtime search", () => {
       reply = async () => json(page([{ session: hit, score: 60 }]));
       await search("Export");
       expect(options()[0]?.querySelector(".font-medium")?.textContent).toBe(hit.title);
-      vi.mocked(fetch).mockResolvedValueOnce(json({ show_botmux: true, configured: false, use_herdr_tab_name: true }));
+      vi.mocked(fetch).mockResolvedValueOnce(json({ use_herdr_tab_name: true }));
       await act(refreshAgentsDisplay);
       expect(options()[0]?.querySelector(".font-medium")?.textContent).toBe(tab.slot_name);
       expect(options()[0]?.querySelector(".font-medium")?.getAttribute("title")).toBe(hit.title);

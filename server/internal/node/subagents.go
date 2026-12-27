@@ -433,7 +433,7 @@ func (e *edgeMemo) read(f *os.File, size int64) {
 	if refs.text.size > 0 {
 		found := false
 		withLineAt(f, refs.text.at, refs.text.size, func(line []byte) { found = e.lastText(line) })
-		if !found { // its text was thinking, or only botmux's sentinel: the words before it
+		if !found { // use the previous words when the latest block was thinking
 			eachLineBack(f, lo, refs.text.at, usageMaxLine, func(line []byte) bool { return !e.lastText(line) })
 		}
 	}

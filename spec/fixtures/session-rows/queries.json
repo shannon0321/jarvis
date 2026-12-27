@@ -65,10 +65,9 @@
      "mω": 15
     },
     "pane_source": {
-     "desktop": 10,
-     "feishu": 10,
-     "terminal": 9,
-     "unknown": 8
+     "desktop": 11,
+     "terminal": 11,
+     "unknown": 12
     },
     "project": {
      "": 13,
@@ -154,9 +153,8 @@
     },
     "pane_source": {
      "desktop": 9,
-     "feishu": 8,
-     "terminal": 6,
-     "unknown": 5
+     "terminal": 10,
+     "unknown": 9
     },
     "project": {
      "": 11,
@@ -234,10 +232,9 @@
      "mω": 11
     },
     "pane_source": {
-     "desktop": 7,
-     "feishu": 8,
-     "terminal": 6,
-     "unknown": 6
+     "desktop": 9,
+     "terminal": 9,
+     "unknown": 8
     },
     "project": {
      "": 9,
@@ -314,10 +311,9 @@
      "mω": 10
     },
     "pane_source": {
-     "desktop": 7,
-     "feishu": 7,
-     "terminal": 4,
-     "unknown": 4
+     "desktop": 8,
+     "terminal": 9,
+     "unknown": 6
     },
     "project": {
      "": 9,
@@ -409,10 +405,9 @@
      "mω": 16
     },
     "pane_source": {
-     "desktop": 10,
-     "feishu": 10,
-     "terminal": 10,
-     "unknown": 9
+     "desktop": 12,
+     "terminal": 12,
+     "unknown": 12
     },
     "project": {
      "": 15,
@@ -457,10 +452,8 @@
      "m1": 7
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 2,
-     "terminal": 2,
-     "unknown": 1
+     "terminal": 3,
+     "unknown": 4
     },
     "project": {
      "": 2,
@@ -508,10 +501,8 @@
      "mω": 2
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 1,
-     "terminal": 3,
-     "unknown": 2
+     "terminal": 7,
+     "unknown": 3
     },
     "project": {
      "": 2,
@@ -559,10 +550,7 @@
      "mω": 2
     },
     "pane_source": {
-     "desktop": 3,
-     "feishu": 2,
-     "terminal": 2,
-     "unknown": 1
+     "desktop": 4
     },
     "project": {
      "": 3,
@@ -609,9 +597,7 @@
      "mω": 2
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 1,
-     "terminal": 2,
+     "terminal": 6,
      "unknown": 2
     },
     "project": {
@@ -649,8 +635,7 @@
      "m1": 3
     },
     "pane_source": {
-     "feishu": 1,
-     "unknown": 1
+     "desktop": 3
     },
     "project": {
      "": 1,
@@ -682,11 +667,6 @@
     },
     "machine": {
      "m1": 4
-    },
-    "pane_source": {
-     "desktop": 1,
-     "terminal": 1,
-     "unknown": 1
     },
     "project": {
      "": 1,
@@ -722,8 +702,7 @@
      "m1": 3
     },
     "pane_source": {
-     "feishu": 1,
-     "unknown": 1
+     "desktop": 3
     },
     "project": {
      "": 1,
@@ -755,10 +734,6 @@
     },
     "machine": {
      "m2": 3
-    },
-    "pane_source": {
-     "desktop": 1,
-     "feishu": 1
     },
     "project": {
      "": 1,
@@ -804,10 +779,7 @@
      "mω": 2
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 2,
-     "terminal": 2,
-     "unknown": 1
+     "desktop": 4
     },
     "project": {
      "": 2,
@@ -841,9 +813,6 @@
     },
     "machine": {
      "m2": 1
-    },
-    "pane_source": {
-     "desktop": 1
     },
     "project": {
      "": 1
@@ -889,10 +858,9 @@
      "m1": 15
     },
     "pane_source": {
-     "desktop": 3,
-     "feishu": 3,
-     "terminal": 4,
-     "unknown": 3
+     "desktop": 4,
+     "terminal": 3,
+     "unknown": 4
     },
     "project": {
      "": 4,
@@ -938,10 +906,9 @@
      "m2": 8
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 2,
-     "terminal": 1,
-     "unknown": 1
+     "desktop": 3,
+     "terminal": 2,
+     "unknown": 2
     },
     "project": {
      "": 3,
@@ -1002,9 +969,8 @@
     },
     "pane_source": {
      "desktop": 4,
-     "feishu": 4,
-     "terminal": 2,
-     "unknown": 2
+     "terminal": 4,
+     "unknown": 3
     },
     "project": {
      "/srv/one": 15
@@ -1053,10 +1019,7 @@
      "mω": 3
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 3,
-     "terminal": 2,
-     "unknown": 2
+     "desktop": 11
     },
     "project": {
      "": 3,
@@ -1115,10 +1078,8 @@
      "mω": 8
     },
     "pane_source": {
-     "desktop": 5,
-     "feishu": 5,
-     "terminal": 5,
-     "unknown": 4
+     "terminal": 11,
+     "unknown": 12
     },
     "project": {
      "": 7,
@@ -1169,10 +1130,9 @@
      "mω": 12
     },
     "pane_source": {
-     "desktop": 3,
-     "feishu": 3,
-     "terminal": 2,
-     "unknown": 1
+     "desktop": 2,
+     "terminal": 4,
+     "unknown": 3
     },
     "project": {
      "": 4,
@@ -1195,126 +1155,118 @@
    }
   },
   {
-   "query": "pane_source=feishu",
+   "query": "pane_source=desktop",
    "rows": [
-    "[\"m2\",\"s46\"]",
+    "[\"m1\",\"s45\"]",
     "[\"mω\",\"s41\"]",
-    "[\"m1\",\"s36\"]",
-    "[\"m2\",\"s31\"]",
-    "[\"mω\",\"s26\"]",
+    "[\"m2\",\"s37\"]",
+    "[\"m1\",\"s33\"]",
+    "[\"mω\",\"s29\"]",
+    "[\"m2\",\"s25\"]",
     "[\"m1\",\"s21\"]",
-    "[\"m2\",\"s16\"]",
-    "[\"mω\",\"s11\"]",
-    "[\"m1\",\"s06\"]",
+    "[\"mω\",\"s17\"]",
+    "[\"m2\",\"s13\"]",
+    "[\"m1\",\"s09\"]",
     "[\"m2\",\"s01\"]"
    ],
    "counts": {
-    "background_waiting": 1,
-    "background_waiting_working": 1,
+    "background_waiting_working": 0,
     "group": {
-     "": 3,
-     "g1": 2,
-     "g2": 3,
-     "g3": 2
+     "g2": 11
     },
-    "just_finished": 1,
+    "just_finished": 4,
     "machine": {
-     "m1": 3,
+     "m1": 4,
      "m2": 4,
      "mω": 3
     },
     "pane_source": {
-     "feishu": 10
+     "desktop": 11
     },
     "project": {
      "": 3,
-     "/srv/one": 4,
+     "/srv/one": 5,
      "/srv/two": 3
     },
     "state": {
-     "idle": 1,
-     "needs_you": 2,
-     "offline": 2,
-     "unknown": 2,
-     "unread": 1,
-     "working": 2
+     "idle": 4,
+     "unknown": 3,
+     "working": 4
     },
     "supervisors": 1,
     "todo": {
-     "todo_a": 5,
-     "todo_b": 5
+     "": 8,
+     "todo_b": 3
     },
-    "total": 10
+    "total": 11
    }
   },
   {
-   "query": "exclude_pane_source=feishu\u0026roots=1\u0026agents_only=1",
+   "query": "exclude_pane_source=desktop\u0026roots=1\u0026agents_only=1",
    "rows": [
     "[\"mω\",\"s47\"]",
     "[\"mω\",\"s44\"]",
     "[\"m1\",\"s42\"]",
     "[\"m1\",\"s39\"]",
-    "[\"m2\",\"s37\"]",
+    "[\"m1\",\"s36\"]",
     "[\"m2\",\"s34\"]",
-    "[\"m1\",\"s33\"]",
     "[\"mω\",\"s32\"]",
     "[\"m2\",\"s28\"]",
-    "[\"mω\",\"s29\"]",
     "[\"m1\",\"s27\"]",
-    "[\"m2\",\"s25\"]",
+    "[\"mω\",\"s26\"]",
     "[\"m2\",\"s22\"]",
     "[\"mω\",\"s20\"]",
     "[\"m1\",\"s18\"]",
     "[\"m2\",\"s19\"]",
+    "[\"m2\",\"s16\"]",
     "[\"m1\",\"s15\"]",
     "[\"mω\",\"s14\"]",
     "[\"m1\",\"s12\"]",
-    "[\"m1\",\"s09\"]",
+    "[\"mω\",\"s11\"]",
     "[\"mω\",\"s08\"]",
     "[\"m1\",\"s00\"]"
    ],
    "counts": {
     "active_agents_by_machine": {
-     "m1": 9,
-     "m2": 4,
-     "mω": 7
+     "m1": 8,
+     "m2": 2,
+     "mω": 8
     },
     "background_waiting_working": 0,
     "group": {
-     "": 5,
-     "g1": 7,
-     "g2": 5,
-     "g3": 5
+     "": 6,
+     "g1": 9,
+     "g3": 6
     },
-    "just_finished": 2,
     "machine": {
-     "m1": 9,
-     "m2": 6,
-     "mω": 7
+     "m1": 8,
+     "m2": 5,
+     "mω": 8
     },
     "pane_source": {
-     "desktop": 7,
-     "terminal": 4,
-     "unknown": 4
+     "terminal": 9,
+     "unknown": 6
     },
     "project": {
      "": 7,
-     "/srv/one": 10,
+     "/srv/one": 9,
      "/srv/two": 5
     },
     "state": {
-     "idle": 4,
-     "needs_you": 7,
-     "offline": 2,
-     "unknown": 2,
-     "unread": 3,
-     "working": 4
+     "idle": 2,
+     "needs_you": 8,
+     "offline": 3,
+     "unknown": 1,
+     "unread": 4,
+     "working": 3
     },
     "supervisors": 3,
     "todo": {
-     "": 22
+     "": 17,
+     "todo_a": 3,
+     "todo_b": 1
     },
-    "total": 22
+    "total": 21
    }
   },
   {
@@ -1338,7 +1290,8 @@
      "mω": 1
     },
     "pane_source": {
-     "feishu": 5
+     "terminal": 2,
+     "unknown": 3
     },
     "project": {
      "": 3,
@@ -1405,9 +1358,9 @@
      "mω": 9
     },
     "pane_source": {
-     "desktop": 8,
-     "terminal": 5,
-     "unknown": 5
+     "desktop": 6,
+     "terminal": 7,
+     "unknown": 6
     },
     "project": {
      "": 8,
@@ -1454,9 +1407,7 @@
     },
     "pane_source": {
      "desktop": 1,
-     "feishu": 1,
-     "terminal": 1,
-     "unknown": 1
+     "unknown": 2
     },
     "project": {
      "": 1,
@@ -1537,10 +1488,9 @@
      "mω": 13
     },
     "pane_source": {
-     "desktop": 9,
-     "feishu": 9,
-     "terminal": 8,
-     "unknown": 7
+     "desktop": 10,
+     "terminal": 11,
+     "unknown": 10
     },
     "project": {
      "": 12,
@@ -1586,7 +1536,7 @@
      "mω": 2
     },
     "pane_source": {
-     "feishu": 5
+     "desktop": 3
     },
     "project": {
      "/srv/one": 2,
@@ -1616,9 +1566,6 @@
     "machine": {
      "m1": 1
     },
-    "pane_source": {
-     "unknown": 1
-    },
     "project": {
      "/srv/two": 1
     },
@@ -1645,7 +1592,7 @@
      "m2": 1
     },
     "pane_source": {
-     "terminal": 1
+     "unknown": 1
     },
     "project": {
      "/srv/one": 1
@@ -1692,9 +1639,8 @@
     },
     "pane_source": {
      "desktop": 2,
-     "feishu": 2,
-     "terminal": 2,
-     "unknown": 1
+     "terminal": 3,
+     "unknown": 2
     },
     "project": {
      "": 4,
@@ -1736,10 +1682,8 @@
      "mω": 4
     },
     "pane_source": {
-     "desktop": 2,
-     "feishu": 1,
-     "terminal": 2,
-     "unknown": 2
+     "desktop": 4,
+     "terminal": 4
     },
     "project": {
      "": 3,
@@ -1783,7 +1727,7 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "feishu",
+    "pane": "desktop",
     "todo": "todo_b"
    }
   },
@@ -1796,7 +1740,7 @@
     "state": "unread",
     "source": "claude",
     "provider": "agy",
-    "pane": "desktop",
+    "pane": "unknown",
     "supervisor": true
    }
   },
@@ -1810,7 +1754,6 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
-    "pane": "unknown",
     "root": "s00",
     "roots_state": "working"
    }
@@ -1825,6 +1768,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
+    "pane": "terminal",
     "roots_state": "needs_you",
     "assistant": true
    }
@@ -1839,7 +1783,7 @@
     "state": "unknown",
     "source": "codex_app_server",
     "provider": "agy",
-    "pane": "terminal",
+    "pane": "desktop",
     "hidden": true
    }
   },
@@ -1851,7 +1795,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
-    "pane": "feishu",
+    "pane": "unknown",
     "todo": "todo_a",
     "child_only": true
    }
@@ -1865,7 +1809,6 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "desktop",
     "waiting": true,
     "roots_waiting": true,
     "private": true
@@ -1880,7 +1823,7 @@
     "state": "unread",
     "source": "claude",
     "provider": "agy",
-    "pane": "unknown"
+    "pane": "terminal"
    }
   },
   {
@@ -1893,6 +1836,7 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
+    "pane": "desktop",
     "just_finished": true
    }
   },
@@ -1905,7 +1849,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
-    "pane": "terminal",
+    "pane": "unknown",
     "root": "s07"
    }
   },
@@ -1919,7 +1863,6 @@
     "state": "unknown",
     "source": "codex_app_server",
     "provider": "agy",
-    "pane": "feishu",
     "todo": "todo_b",
     "roots_state": "working"
    }
@@ -1934,7 +1877,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
-    "pane": "desktop"
+    "pane": "terminal"
    }
   },
   {
@@ -1947,7 +1890,7 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "unknown",
+    "pane": "desktop",
     "supervisor": true
    }
   },
@@ -1959,7 +1902,8 @@
     "project": "/srv/two",
     "state": "unread",
     "source": "claude",
-    "provider": "agy"
+    "provider": "agy",
+    "pane": "unknown"
    }
   },
   {
@@ -1970,8 +1914,7 @@
     "group": "g3",
     "state": "idle",
     "source": "codex_app_server",
-    "provider": "claude",
-    "pane": "terminal"
+    "provider": "claude"
    }
   },
   {
@@ -1983,7 +1926,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
-    "pane": "feishu",
+    "pane": "terminal",
     "todo": "todo_a"
    }
   },
@@ -2050,7 +1993,7 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
-    "pane": "feishu",
+    "pane": "desktop",
     "todo": "todo_b",
     "just_finished": true
    }
@@ -2064,7 +2007,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
-    "pane": "desktop"
+    "pane": "unknown"
    }
   },
   {
@@ -2077,7 +2020,6 @@
     "state": "unknown",
     "source": "codex_app_server",
     "provider": "agy",
-    "pane": "unknown",
     "child_only": true
    }
   },
@@ -2090,6 +2032,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
+    "pane": "terminal",
     "root": "s21",
     "hidden": true,
     "supervisor": true
@@ -2104,7 +2047,7 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "terminal"
+    "pane": "desktop"
    }
   },
   {
@@ -2115,7 +2058,7 @@
     "state": "unread",
     "source": "claude",
     "provider": "agy",
-    "pane": "feishu",
+    "pane": "unknown",
     "todo": "todo_a"
    }
   },
@@ -2129,7 +2072,6 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
-    "pane": "desktop",
     "roots_state": "working"
    }
   },
@@ -2143,7 +2085,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
-    "pane": "unknown",
+    "pane": "terminal",
     "roots_state": "needs_you"
    }
   },
@@ -2156,7 +2098,8 @@
     "group": "g2",
     "state": "unknown",
     "source": "codex_app_server",
-    "provider": "agy"
+    "provider": "agy",
+    "pane": "desktop"
    }
   },
   {
@@ -2168,7 +2111,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
-    "pane": "terminal",
+    "pane": "unknown",
     "private": true,
     "assistant": true
    }
@@ -2183,7 +2126,6 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "feishu",
     "todo": "todo_b",
     "root": "s28",
     "waiting": true
@@ -2199,7 +2141,7 @@
     "state": "unread",
     "source": "claude",
     "provider": "agy",
-    "pane": "desktop"
+    "pane": "terminal"
    }
   },
   {
@@ -2211,7 +2153,7 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
-    "pane": "unknown",
+    "pane": "desktop",
     "just_finished": true
    }
   },
@@ -2222,7 +2164,8 @@
    "f": {
     "state": "offline",
     "source": "claude",
-    "provider": "codex"
+    "provider": "codex",
+    "pane": "unknown"
    }
   },
   {
@@ -2234,7 +2177,6 @@
     "state": "unknown",
     "source": "codex_app_server",
     "provider": "agy",
-    "pane": "terminal",
     "roots_state": "working",
     "supervisor": true
    }
@@ -2249,7 +2191,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
-    "pane": "feishu",
+    "pane": "terminal",
     "todo": "todo_a"
    }
   },
@@ -2315,7 +2257,7 @@
     "state": "unknown",
     "source": "codex_app_server",
     "provider": "agy",
-    "pane": "feishu",
+    "pane": "desktop",
     "todo": "todo_b"
    }
   },
@@ -2327,7 +2269,7 @@
     "state": "needs_you",
     "source": "claude",
     "provider": "claude",
-    "pane": "desktop"
+    "pane": "unknown"
    }
   },
   {
@@ -2339,7 +2281,6 @@
     "state": "working",
     "source": "codex_app_server",
     "provider": "codex",
-    "pane": "unknown",
     "waiting": true,
     "hidden": true,
     "assistant": true
@@ -2354,6 +2295,7 @@
     "state": "unread",
     "source": "claude",
     "provider": "agy",
+    "pane": "terminal",
     "roots_state": "needs_you"
    }
   },
@@ -2367,7 +2309,7 @@
     "state": "idle",
     "source": "codex_app_server",
     "provider": "claude",
-    "pane": "terminal",
+    "pane": "desktop",
     "root": "s42",
     "just_finished": true
    }
@@ -2381,7 +2323,7 @@
     "state": "offline",
     "source": "claude",
     "provider": "codex",
-    "pane": "feishu",
+    "pane": "unknown",
     "todo": "todo_a",
     "supervisor": true
    }
@@ -2395,8 +2337,7 @@
     "group": "g3",
     "state": "unknown",
     "source": "codex_app_server",
-    "provider": "agy",
-    "pane": "desktop"
+    "provider": "agy"
    }
   }
  ]

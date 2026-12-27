@@ -209,7 +209,7 @@ func TestAttachCarriesWhatItRead(t *testing.T) {
 		}
 		go func() { _ = hub.Serve(ctx, a) }()
 		extra <- b
-		if err := hub.Call(ctx, "node.configure", map[string]any{"machine_id": "m1", "herdr_autostart": false, "botmux": false}, nil); err != nil {
+		if err := hub.Call(ctx, "node.configure", map[string]any{"machine_id": "m1", "herdr_autostart": false}, nil); err != nil {
 			t.Fatal(err)
 		}
 		return hub, a

@@ -349,7 +349,7 @@ func TestConfigureInstallsOnlyWhenAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	configureNode(t, n, map[string]any{"botmux": false}) // an older hub, or a call about something else
+	configureNode(t, n, map[string]any{"usage_windows": false}) // an older hub, or a call about something else
 	if string(readBack(t, path)) != otherToolsSettings {
 		t.Fatal("a configure that said nothing of it touched settings.json")
 	}

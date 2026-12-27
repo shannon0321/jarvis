@@ -80,7 +80,7 @@ func (m *Machine) claudeDirs(ctx context.Context) []string {
 
 // withClaudeDirs is a node.configure's params with the config directories added when they name neither claude_dirs
 // nor keep_sessions: the node takes such a call's (absent) directories as none (node/node.go node.configure), so a
-// per-machine switch (botmux, herdr autostart) or an extension's agent filters would make it forget them until it
+// per-machine switch (herdr autostart) or an extension's agent filters would make it forget them until it
 // reconnects. Params that are not a JSON object go as they are.
 func (m *Machine) withClaudeDirs(ctx context.Context, params any) any {
 	raw, err := json.Marshal(params)
@@ -120,15 +120,15 @@ func (m *Machine) extraPath() []string {
 // windows unless it says false (#2432).
 func (m *Machine) usageWindows() bool { return m.cfg.UsageWindows == nil || *m.cfg.UsageWindows }
 
-// configureNode hands the node its config directories, and whether it lists botmux's sessions before the first session list.
+// configureNode hands the node its config directories before the first session list.
 // hub is the hub's part (devices.connected: Codex settings, the sends it remembers; nil while it is not
 // connected: it is done again when it is), then, when own, the manager's own (Options.NodeCalls: the managed launchers
 // with their keys; not on a machine the hub says is another manager's now).
 func (m *Machine) configureNode(ctx context.Context, peer *rpc.Peer, hub *devicewire.ConnectedReply, own bool) {
 	params := map[string]any{"machine_id": m.cfg.ID, "claude_dirs": m.claudeDirs(ctx),
 		"claude_dirs_blocked": m.blockedClaudeDirsParam(ctx), "agent_dirs_blocked": m.blockedAgentDirsParam(ctx),
-		"botmux": m.botmux(ctx), "claude_start_dir": m.cfg.ClaudeStartDir,
-		"herdr_autostart": m.herdrAutostart(ctx), "herdr_autoinstall": m.cfg.HerdrAutoinstall, "claude_global_hooks": m.cfg.ClaudeGlobalHooks,
+		"claude_start_dir": m.cfg.ClaudeStartDir,
+		"herdr_autostart":  m.herdrAutostart(ctx), "herdr_autoinstall": m.cfg.HerdrAutoinstall, "claude_global_hooks": m.cfg.ClaudeGlobalHooks,
 		"usage_windows": m.usageWindows(), "extra_path": m.extraPath()}
 	// The sessions it lists however quiet are the assistant's to say (its profile); before it said, the node keeps
 	// what it has.
@@ -272,11 +272,8 @@ func (m *Machine) reconfigureClaudeDirs(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	// botmux too: this can come between the connection and its own node.configure, and the session list that follows
-	// must not be the node's first word on it (an older hub's, node/hostbotmux.go useBotmux).
 	if err := m.call(ctx, "node.configure", map[string]any{"claude_dirs": m.claudeDirs(ctx),
-		"claude_dirs_blocked": m.blockedClaudeDirsParam(ctx), "agent_dirs_blocked": m.blockedAgentDirsParam(ctx),
-		"botmux": m.botmux(ctx)}, nil); err != nil {
+		"claude_dirs_blocked": m.blockedClaudeDirsParam(ctx), "agent_dirs_blocked": m.blockedAgentDirsParam(ctx)}, nil); err != nil {
 		m.d.logf("[%s] configure claude dirs: %v", m.cfg.ID, err)
 		return
 	}

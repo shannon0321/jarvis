@@ -26,7 +26,7 @@ func TestOwnedSettingsShareTheRoutesWrites(t *testing.T) {
 	}
 	w := boardCall(s, "GET", "/api/v1/agents/display-settings", "", roleAnswer)
 	var display assistantwire.AgentsDisplay
-	if err := json.Unmarshal(w.Body.Bytes(), &display); err != nil || w.Code != 200 || !display.UseHerdrTabName || !display.ShowBotmux {
+	if err := json.Unmarshal(w.Body.Bytes(), &display); err != nil || w.Code != 200 || !display.UseHerdrTabName {
 		t.Fatalf("the route reads %d %s", w.Code, w.Body)
 	}
 

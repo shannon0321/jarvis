@@ -528,19 +528,14 @@ type Session struct {
 	Todo *TodoRef `json:"todo,omitempty"`
 	// SpawnFrom is persona_from reported by node for todo derivation (#762), stripped by hub before client push.
 	SpawnFrom string `json:"spawn_from,omitempty"`
-	// AttentionReason is why the session waits for the user, in the host's words (a botmux attention's reason).
+	// AttentionReason is why the session waits for the user, in the host's words.
 	AttentionReason string `json:"attention_reason,omitempty"`
-	// FailureReason: the host stopped the session's turn on an error it will not retry by itself (a botmux notice),
+	// FailureReason: the host stopped the session's turn on an error it will not retry by itself,
 	// until a message goes to the session. The apps show it with a retry; the session is not waiting for the user.
 	FailureReason string `json:"failure_reason,omitempty"`
-	// ExternalURL opens the session where it lives outside Persona (a botmux session's Feishu topic).
+	// ExternalURL opens the session where it lives outside Persona.
 	ExternalURL string `json:"external_url,omitempty"`
-	// Chat, Topic, Dispatched: a botmux session's Feishu chat, its topic's root message and the topics it dispatched
-	// (`botmux dispatch`), for the todos to follow; stripped by hub like SpawnFrom.
-	Chat       string   `json:"chat,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Dispatched []string `json:"dispatched,omitempty"`
-	// Host is the terminal host the session lives in: the kind of its pane (herdr, tmux, botmux); empty for transcripts
+	// Host is the terminal host the session lives in: the kind of its pane (herdr, tmux); empty for transcripts
 	// with no live host and for runtimes.
 	Host string `json:"host,omitempty"`
 	// Hierarchy is where the session stands among the sessions that started one another, and when it began
@@ -731,7 +726,7 @@ const (
 	// launcher it ran on.
 	CodeSwitchPickModel = "switch_pick_model"
 	// CodeSwitchUnsupported: not a Claude Code Agent running in a terminal Persona can restart it in (Codex, another
-	// CLI, a runtime's session, an assistant conversation, botmux).
+	// CLI, a runtime's session, an assistant conversation).
 	CodeSwitchUnsupported = "switch_unsupported"
 	// CodeCompactFailed: a send that asked to compact a nearly full Agent first (#11137) found the compaction failed:
 	// nothing was sent, and the refusal says why.

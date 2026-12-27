@@ -64,9 +64,6 @@ type MachineConfig struct {
 	Launchers []proto.Launcher `json:"launchers,omitempty"`
 	// LauncherRecovery bounds rediscovery of a missing Assistant launcher and names its only permitted substitutes.
 	LauncherRecovery *assistantwire.LauncherRecovery `json:"launcher_recovery,omitempty"`
-	// Botmux false: the machine's node does not list botmux's sessions and never runs botmux;
-	// unset lists them, as before.
-	Botmux *bool `json:"botmux,omitempty"`
 	// HerdrAutostart false: the machine's node never starts herdr's server itself when it is not running;
 	// unset starts it when needed.
 	HerdrAutostart *bool `json:"herdr_autostart,omitempty"`

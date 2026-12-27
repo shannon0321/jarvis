@@ -81,7 +81,7 @@ describe("failureReason", () => {
   });
 });
 
-// A botmux session's reason for waiting (attention_reason).
+// A session's reason for waiting (attention_reason).
 describe("attentionReason", () => {
   it("is there only while it needs you", () => {
     expect(attentionReason(session({ status: "blocked", state: "needs_you", attention_reason: " 等你确认 " }))).toBe("等你确认");

@@ -1,7 +1,4 @@
-// Package agentsdisplay keeps how the apps list Agents (GET / PUT /api/v1/agents/display-settings, persona_settings
-// agents.display): whether botmux's sessions are listed with the others, and whether a session in a herdr tab is named
-// after the tab. The default manager keeps the paired hub's choice, like navigation and triage. Display only: it never
-// changes the devices' list of a computer or its own botmux switch.
+// Package agentsdisplay stores the paired hub's preference for naming Agents after their herdr tabs.
 package agentsdisplay
 
 import (
@@ -14,30 +11,21 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/bodyjson"
 )
 
-// The settings keys the choices are kept under.
-const (
-	ShowBotmuxKey      = "agents.show_botmux"
-	UseHerdrTabNameKey = "agents.use_herdr_tab_name"
-)
+const UseHerdrTabNameKey = "agents.use_herdr_tab_name"
 
-// Store is what the choices are kept in.
+// Store holds the display preference.
 type Store interface {
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, value any) error
 }
 
-// ifUnset is a store that writes a setting only while there is none, in one statement (only_if_unset).
-type ifUnset interface {
-	PutSettingIfUnset(ctx context.Context, key string, value any) error
-}
-
 var (
 	errNoStore = errors.New("Agents display settings need a database")
-	// ErrInvalid is a change that is not one of the two choices.
-	ErrInvalid = errors.New("send one of show_botmux or use_herdr_tab_name, with only_if_unset allowed for show_botmux")
+	// ErrInvalid means the request omitted the required preference.
+	ErrInvalid = errors.New("send use_herdr_tab_name as true or false")
 )
 
-// Domain reads and changes the choices in the manager's store.
+// Domain reads and changes the preference in the manager's store.
 type Domain struct {
 	store func() any
 }
@@ -53,42 +41,27 @@ func (d *Domain) settings() (Store, error) {
 	return st, nil
 }
 
-// Read is the choices in force: botmux's sessions are listed until the user says otherwise.
+// Read returns the saved preference, which defaults to false.
 func (d *Domain) Read(ctx context.Context) (assistantwire.AgentsDisplay, error) {
-	out := assistantwire.AgentsDisplay{ShowBotmux: true}
+	var out assistantwire.AgentsDisplay
 	st, err := d.settings()
 	if err != nil {
 		return out, err
 	}
-	out.Configured, err = st.Setting(ctx, ShowBotmuxKey, &out.ShowBotmux)
-	if err == nil {
-		_, err = st.Setting(ctx, UseHerdrTabNameKey, &out.UseHerdrTabName)
-	}
+	_, err = st.Setting(ctx, UseHerdrTabNameKey, &out.UseHerdrTabName)
 	return out, err
 }
 
-// Put saves one choice (ErrInvalid for anything else) and answers the choices in force.
+// Put saves the preference and returns the current value.
 func (d *Domain) Put(ctx context.Context, in assistantwire.AgentsDisplayPut) (assistantwire.AgentsDisplay, error) {
-	if (in.ShowBotmux == nil) == (in.UseHerdrTabName == nil) || in.OnlyIfUnset && in.ShowBotmux == nil {
+	if in.UseHerdrTabName == nil {
 		return assistantwire.AgentsDisplay{}, ErrInvalid
 	}
 	st, err := d.settings()
 	if err != nil {
 		return assistantwire.AgentsDisplay{}, err
 	}
-	switch {
-	case in.OnlyIfUnset:
-		atomic, ok := st.(ifUnset)
-		if !ok {
-			return assistantwire.AgentsDisplay{}, errors.New("atomic settings migration unavailable")
-		}
-		err = atomic.PutSettingIfUnset(ctx, ShowBotmuxKey, *in.ShowBotmux)
-	case in.ShowBotmux != nil:
-		err = st.PutSetting(ctx, ShowBotmuxKey, *in.ShowBotmux)
-	default:
-		err = st.PutSetting(ctx, UseHerdrTabNameKey, *in.UseHerdrTabName)
-	}
-	if err != nil {
+	if err := st.PutSetting(ctx, UseHerdrTabNameKey, *in.UseHerdrTabName); err != nil {
 		return assistantwire.AgentsDisplay{}, err
 	}
 	return d.Read(ctx)

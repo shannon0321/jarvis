@@ -4,11 +4,10 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { AGENT_ARCHIVES_FEATURE, useKnownArchivedIdentities } from "../../lib/agent-archives";
-import { isSupervisorRow, withoutBotmux } from "../../lib/agent-filter";
+import { isSupervisorRow } from "../../lib/agent-filter";
 import { agentLook } from "../../lib/agent-look";
 import { agentComputers, inSight, projectKeys, standing, type AgentComputer, type AgentProject } from "../../lib/agent-projects";
 import { agentTimes, type AgentTime, type TimeStand } from "../../lib/agent-times";
-import { useBotmuxHidden } from "../../lib/agents-display";
 import { keepAgents, keptAgents } from "../../lib/agents-snapshot";
 import { keepChoice, storedValue } from "../../lib/compatibility";
 import { computerIcon } from "../../lib/computer-icon";
@@ -88,11 +87,11 @@ export const AgentList = memo(function AgentList({ activeKey, go, onNavigate }: 
   const known = useStore(selectSidebarMachines), machines = known.length ? known : before?.computers ?? known, lost = useHubUnreachable();
   // out of reach, nothing pretends to go on; while the page only starts, the list stands as it stood
   const cut = useStore((s) => s.conn !== "online") && loaded || lost;
-  const botmuxHidden = useBotmuxHidden(), archived = useKnownArchivedIdentities();
+  const archived = useKnownArchivedIdentities();
   const rows = useMemo(() => {
-    const list = withoutBotmux(answeredSessions(all, interactions, answered), botmuxHidden);
+    const list = answeredSessions(all, interactions, answered);
     return archived.size ? list.filter((s) => !archived.has(runtimeIdentity(s))) : list;
-  }, [all, interactions, answered, botmuxHidden, archived]);
+  }, [all, interactions, answered, archived]);
   const away = useMemo(() => new Set(machines.filter((m) => !m.online).map((m) => m.id)), [machines]), order = useMemo(() => machines.map((m) => m.id), [machines]);
   const several = useMemo(() => new Set(rows.map((s) => s.machine_id)).size > 1, [rows]), keyOf = useMemo(() => projectKeys(rows), [rows]);
 

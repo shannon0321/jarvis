@@ -113,7 +113,7 @@ func (n *Node) pushLive(id string, l *proto.SessionLive) {
 	}
 }
 
-// liveHosts are the hosts whose screens readLive reads (#3904). botmux has no screen of its own.
+// liveHosts are the hosts whose screens readLive reads (#3904).
 var liveHosts = map[string]bool{host.Herdr: true}
 
 // livePane is the pane whose status line is read for session id: "" when it is not a working Claude on a screen

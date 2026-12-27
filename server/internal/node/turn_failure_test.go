@@ -181,7 +181,7 @@ func TestQuickMetaSuccessfulTurnRetiresOldErrorPreview(t *testing.T) {
 		t.Fatalf("a turn still running became a success: row %+v, meta %+v", got, m)
 	}
 
-	lines = append(lines, `{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-01-01T12:01:01Z","message":{"id":"m-a2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"BOTMUX_NOTHING_TO_SEND"}]}}`)
+	lines = append(lines, `{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-01-01T12:01:01Z","message":{"id":"m-a2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"thinking","thinking":"reviewing"}]}}`)
 	m = readQuickMeta(path, writeLines(t, path, lines))
 	if got := row(m); got.LastText != firstError || !m.claudeTurn || m.turnClosed {
 		t.Fatalf("an unclosed reply became a success: row %+v, meta %+v", got, m)
@@ -279,7 +279,7 @@ func TestQuickMetaSinceSuccessfulTurnRetiresKeptErrorPreview(t *testing.T) {
 
 			lines = append(lines, prompt("u2"))
 			if c.reply {
-				lines = append(lines, `{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-01-01T12:01:01Z","message":{"id":"m-a2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"BOTMUX_NOTHING_TO_SEND"}]}}`)
+				lines = append(lines, `{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-01-01T12:01:01Z","message":{"id":"m-a2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"thinking","thinking":"reviewing"}]}}`)
 			}
 			lines = append(lines, `{"type":"api-request-blob","content":"`+strings.Repeat("x", quickTail)+`"}`)
 			prev = readQuickMetaSince(path, writeLines(t, path, lines), prev)

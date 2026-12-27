@@ -187,18 +187,6 @@ func (d *DB) CompareSetting(ctx context.Context, key string, revision int64, val
 	return tag.RowsAffected() == 1, err
 }
 
-// PutSettingIfUnset migrates a legacy client preference without overwriting a
-// concurrent explicit choice. The unique key arbitrates across manager processes.
-func (d *DB) PutSettingIfUnset(ctx context.Context, key string, value any) error {
-	raw, err := marshalSetting(key, value)
-	if err != nil {
-		return err
-	}
-	_, err = d.pool.Exec(ctx, `INSERT INTO `+d.settingsTable()+` (key, value, updated_at)
- VALUES ($1, $2, persona_now()) ON CONFLICT (key) DO NOTHING`, key, raw)
-	return err
-}
-
 func (d *DB) LoadConditions(ctx context.Context) (json.RawMessage, error) {
 	var state string
 	if err := d.QueryRow(ctx, "SELECT coalesce((SELECT state FROM assistant_conditions WHERE singleton = 1), '{}')").Scan(&state); err != nil {

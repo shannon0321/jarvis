@@ -276,7 +276,7 @@ func validate(o Options) (Options, error) {
 	o.Providers = normalizeProviders(o.Providers)
 	for _, origin := range []string{o.PaneSource, o.ExcludePaneSource} {
 		switch origin {
-		case "", "terminal", "feishu", "desktop", "unknown":
+		case "", "terminal", "desktop", "unknown":
 		default:
 			return Options{}, failure("invalid_query", "pane_source is not a supported pane origin")
 		}

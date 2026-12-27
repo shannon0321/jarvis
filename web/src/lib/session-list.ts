@@ -34,7 +34,7 @@ export interface ListCounts {
   state: Record<string, number>;
   /** By open to-do, "" for none (`sessions_todo`, #6662); absent from an older hub. */
   todo?: Record<string, number>;
-  /** By where the session was opened (`sessions_pane_source`): terminal, feishu, desktop, unknown. */
+  /** By where the session was opened (`sessions_pane_source`): terminal, desktop, unknown. */
   pane_source?: Record<string, number>;
   /** How many of `state.working` only wait in the background (#6045); absent when none. */
   background_waiting?: number;

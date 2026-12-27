@@ -143,8 +143,8 @@ type Options struct {
 	Todo string
 	// Waiting (waiting=1) selects the items that only wait in the background (BackgroundWaiting, by their folded state
 	// with Roots), waiting=0 the others: with state=working, the sidebar's "Waiting in the background" and "Working"
-	// quick filters. ExcludePaneSource (exclude_pane_source=<origin>) leaves out the items of that origin (the
-	// sidebar's hidden botmux sessions). Both bind a cursor as the other filters do (#6662).
+	// quick filters. ExcludePaneSource (exclude_pane_source=<origin>) leaves out the items of that origin.
+	// Both bind a cursor as the other filters do (#6662).
 	Waiting           string
 	ExcludePaneSource string
 	// JustFinished (just_finished=1) selects the Just finished items (Item.JustFinished, by their folded state with

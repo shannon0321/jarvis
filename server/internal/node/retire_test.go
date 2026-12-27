@@ -25,6 +25,7 @@ func withoutAgentReports(trace []string) []string {
 // session.retire (what a hub before #4754 asks for a finished or idle agent) stops a still Claude and keeps its pane,
 // with what it was started with, and refuses one that works or waits; one not running is no error.
 func TestHerdrRetire(t *testing.T) {
+	const sidD = "0d000000-0000-4000-8000-00000000000d"
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	for _, id := range []string{sidA, sidB, sidC} {

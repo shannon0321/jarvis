@@ -80,10 +80,10 @@ func (h *ownHost) sentText() []string {
 }
 
 const (
-	sidShared  = "0d000000-0000-4000-8000-000000000001" // live in a herdr pane and a botmux session at once
-	sidOnly    = "0d000000-0000-4000-8000-000000000002" // live in the botmux session alone
-	herdrPane  = "w1:p1"
-	botmuxPane = "botmux:b1"
+	sidShared = "0d000000-0000-4000-8000-000000000001" // live in a herdr pane and a tmux session at once
+	sidOnly   = "0d000000-0000-4000-8000-000000000002" // live in the tmux session alone
+	herdrPane = "w1:p1"
+	tmuxPane  = "tmux:%1"
 )
 
 func claudeIn(pane, id, status string) host.Agent {
@@ -91,15 +91,15 @@ func claudeIn(pane, id, status string) host.Agent {
 		PaneID: pane, Cwd: "/work/repo"}
 }
 
-// ownNode is a node driving herdr and botmux through two ownHosts.
+// ownNode is a node driving herdr and tmux through two ownHosts.
 func ownNode(t *testing.T) (*Node, *ownHost, *ownHost, string) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	n, home := testNode(t)
 	hh := newOwnHost(host.Herdr, claudeIn(herdrPane, sidShared, proto.StatusWorking))
-	bh := newOwnHost(host.Botmux, claudeIn(botmuxPane, sidShared, proto.StatusIdle), claudeIn("botmux:b2", sidOnly, proto.StatusIdle))
-	n.hosts, n.panes, n.panePIDs = host.NewRegistry(hh, bh), map[string]string{}, map[string]panePID{}
-	return n, hh, bh, home
+	th := newOwnHost(host.Tmux, claudeIn(tmuxPane, sidShared, proto.StatusIdle), claudeIn("tmux:%2", sidOnly, proto.StatusIdle))
+	n.hosts, n.panes, n.panePIDs = host.NewRegistry(hh, th), map[string]string{}, map[string]panePID{}
+	return n, hh, th, home
 }
 
 // writeClaudePID writes ~/.claude/sessions/<pid>.json naming the session a claude process runs.
@@ -136,8 +136,8 @@ func TestOwnerIsTheHerdrPaneAtLast(t *testing.T) {
 	if a, _ := n.agent(sidShared); a.PaneID != herdrPane {
 		t.Errorf("owner %q, want the herdr pane", a.PaneID)
 	}
-	if a, _ := n.agent(sidOnly); a.PaneID != "botmux:b2" {
-		t.Errorf("botmux's own session: %q", a.PaneID)
+	if a, _ := n.agent(sidOnly); a.PaneID != "tmux:%2" {
+		t.Errorf("tmux's own session: %q", a.PaneID)
 	}
 }
 
@@ -146,40 +146,40 @@ func TestOwnerIsTheLastSessionStart(t *testing.T) {
 	n, _, _, _ := ownNode(t)
 	n.noteSessionStart(herdrPane, sidShared)
 	time.Sleep(2 * time.Millisecond)
-	n.noteSessionStart(botmuxPane, sidShared) // resumed in botmux after herdr
+	n.noteSessionStart(tmuxPane, sidShared) // resumed in tmux after herdr
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if a, _ := n.agent(sidShared); a.PaneID != botmuxPane {
+	if a, _ := n.agent(sidShared); a.PaneID != tmuxPane {
 		t.Errorf("owner %q, want the pane that started it last", a.PaneID)
 	}
 	// A SessionStart that named another session (the pane moved on) does not count.
-	n.noteSessionStart(botmuxPane, sidOnly)
+	n.noteSessionStart(tmuxPane, sidOnly)
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if a, _ := n.agent(sidShared); a.PaneID != herdrPane {
-		t.Errorf("owner %q after the botmux session started another session", a.PaneID)
+		t.Errorf("owner %q after the tmux session started another session", a.PaneID)
 	}
 }
 
 // Rule 1 beats both: the pane whose own claude process runs the session.
 func TestOwnerIsThePaneWhoseProcessRunsIt(t *testing.T) {
-	n, _, bh, home := ownNode(t)
+	n, _, th, home := ownNode(t)
 	n.noteSessionStart(herdrPane, sidShared) // the hook and herdr both say herdr
-	bh.pids[botmuxPane] = 5151
+	th.pids[tmuxPane] = 5151
 	writeClaudePID(t, home, 5151, sidShared)
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if a, _ := n.agent(sidShared); a.PaneID != botmuxPane {
+	if a, _ := n.agent(sidShared); a.PaneID != tmuxPane {
 		t.Errorf("owner %q, want the pane whose claude runs it", a.PaneID)
 	}
 }
 
 // Sends and pane lookups go to the owner only; the other host gets nothing.
 func TestSendGoesToTheOwnerOnly(t *testing.T) {
-	n, hh, bh, _ := ownNode(t)
+	n, hh, th, _ := ownNode(t)
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -193,13 +193,13 @@ func TestSendGoesToTheOwnerOnly(t *testing.T) {
 	if got := hh.sentText(); !slices.Equal(got, []string{herdrPane + ": hello"}) {
 		t.Errorf("herdr got %v", got)
 	}
-	if got := bh.sentText(); len(got) != 0 {
-		t.Errorf("botmux got %v", got)
+	if got := th.sentText(); len(got) != 0 {
+		t.Errorf("tmux got %v", got)
 	}
 }
 
 // claudeOutsidePanes is a claude in a plain terminal (this test's own pid, so it is alive) running a session no pane
-// runs: the merge then also checks what the panes whose sessions their host names run (setAgentsAt's own).
+// runs: the merge then also checks what the panes whose sessions their host names run (mergeHostAgents's own).
 func claudeOutsidePanes(t *testing.T, home string) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "sessionId": "0d000000-0000-4000-8000-0000000000ff", "kind": "interactive"})
@@ -213,24 +213,24 @@ func claudeOutsidePanes(t *testing.T, home string) {
 // one it names, checked because a claude outside every pane runs another session.
 func TestARefreshAsksOnlyItsOwnHostsWhatTheirPanesRun(t *testing.T) {
 	const (
-		herdrNamed  = "0d000000-0000-4000-8000-000000000003"
-		botmuxNamed = "0d000000-0000-4000-8000-000000000004"
+		herdrNamed = "0d000000-0000-4000-8000-000000000003"
+		tmuxNamed  = "0d000000-0000-4000-8000-000000000004"
 	)
-	n, hh, bh, home := ownNode(t)
+	n, hh, th, home := ownNode(t)
 	unnamed := func(pane string) host.Agent {
 		return host.Agent{Agent: "claude", PaneID: pane, Cwd: "/work/repo", AgentStatus: proto.StatusIdle}
 	}
 	hh.agents = []host.Agent{unnamed(herdrPane), claudeIn("w1:p2", herdrNamed, proto.StatusIdle)}
-	bh.agents = []host.Agent{unnamed(botmuxPane), claudeIn("botmux:b2", botmuxNamed, proto.StatusIdle)}
-	hh.pids[herdrPane], hh.pids["w1:p2"], bh.pids[botmuxPane], bh.pids["botmux:b2"] = 4101, 4102, 4201, 4202
+	th.agents = []host.Agent{unnamed(tmuxPane), claudeIn("tmux:%2", tmuxNamed, proto.StatusIdle)}
+	hh.pids[herdrPane], hh.pids["w1:p2"], th.pids[tmuxPane], th.pids["tmux:%2"] = 4101, 4102, 4201, 4202
 	writeClaudePID(t, home, 4101, sidShared)
 	writeClaudePID(t, home, 4102, herdrNamed)
 	writeClaudePID(t, home, 4201, sidOnly)
-	writeClaudePID(t, home, 4202, botmuxNamed)
+	writeClaudePID(t, home, 4202, tmuxNamed)
 	claudeOutsidePanes(t, home)
 	listed := func(when string) {
 		t.Helper()
-		for id, pane := range map[string]string{sidShared: herdrPane, herdrNamed: "w1:p2", sidOnly: botmuxPane, botmuxNamed: "botmux:b2"} {
+		for id, pane := range map[string]string{sidShared: herdrPane, herdrNamed: "w1:p2", sidOnly: tmuxPane, tmuxNamed: "tmux:%2"} {
 			if a, _ := n.agent(id); a.PaneID != pane {
 				t.Errorf("%s: %s in %q, want %s", when, id, a.PaneID, pane)
 			}
@@ -241,15 +241,15 @@ func TestARefreshAsksOnlyItsOwnHostsWhatTheirPanesRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed("every host refreshed")
-	if hh.looked() != 2 || bh.looked() != 2 {
-		t.Fatalf("a refresh of every host asked herdr %d times, botmux %d times, want each pane once", hh.looked(), bh.looked())
+	if hh.looked() != 2 || th.looked() != 2 {
+		t.Fatalf("a refresh of every host asked herdr %d times, tmux %d times, want each pane once", hh.looked(), th.looked())
 	}
 	for _, c := range []struct {
 		name             string
 		refreshed, other *ownHost
-	}{{"botmux's refresh", bh, hh}, {"herdr's refresh", hh, bh}} {
+	}{{"tmux's refresh", th, hh}, {"herdr's refresh", hh, th}} {
 		dueLooks(n, host.Herdr) // a minute on: every pane is due for another look
-		dueLooks(n, host.Botmux)
+		dueLooks(n, host.Tmux)
 		own, other := c.refreshed.looked(), c.other.looked()
 		if err := n.refreshHosts(ctx, c.refreshed); err != nil {
 			t.Fatal(err)
@@ -266,23 +266,23 @@ func TestARefreshAsksOnlyItsOwnHostsWhatTheirPanesRun(t *testing.T) {
 
 // A session live in two hosts has the same owner whichever host refreshed (ownership's rule 1 asks every candidate's
 // host, #5816). herdr names the session in its pane and was never asked what runs there; then the same session runs
-// in a botmux session too. Both panes' claudes run it and no hook said which started it last, so herdr's pane owns it
-// (rule 3), after botmux's refresh as after herdr's.
+// in a tmux session too. Both panes' claudes run it and no hook said which started it last, so herdr's pane owns it
+// (rule 3), after tmux's refresh as after herdr's.
 func TestAContestedSessionsOwnerDoesNotDependOnWhichHostRefreshed(t *testing.T) {
-	n, hh, bh, home := ownNode(t)
-	hh.agents, bh.agents = []host.Agent{claudeIn(herdrPane, sidShared, proto.StatusIdle)}, nil
-	hh.pids[herdrPane], bh.pids[botmuxPane] = 4101, 4201
+	n, hh, th, home := ownNode(t)
+	hh.agents, th.agents = []host.Agent{claudeIn(herdrPane, sidShared, proto.StatusIdle)}, nil
+	hh.pids[herdrPane], th.pids[tmuxPane] = 4101, 4201
 	writeClaudePID(t, home, 4101, sidShared)
 	writeClaudePID(t, home, 4201, sidShared)
 	ctx := context.Background()
 	if err := n.refreshHosts(ctx); err != nil {
 		t.Fatal(err)
 	}
-	bh.agents = []host.Agent{{Agent: "claude", PaneID: botmuxPane, Cwd: "/work/repo", AgentStatus: proto.StatusIdle}}
+	th.agents = []host.Agent{{Agent: "claude", PaneID: tmuxPane, Cwd: "/work/repo", AgentStatus: proto.StatusIdle}}
 	for _, c := range []struct {
 		name string
 		h    *ownHost
-	}{{"botmux's refresh", bh}, {"herdr's refresh", hh}, {"botmux's next refresh", bh}} {
+	}{{"tmux's refresh", th}, {"herdr's refresh", hh}, {"tmux's next refresh", th}} {
 		if err := n.refreshHosts(ctx, c.h); err != nil {
 			t.Fatal(err)
 		}
@@ -295,27 +295,27 @@ func TestAContestedSessionsOwnerDoesNotDependOnWhichHostRefreshed(t *testing.T) 
 // A process lookup that fails keeps the pid found before (#5816): the other host's refreshes read that pid
 // (sessionFromKnownProcess), and the pane's own refresh must not drop the session they list.
 func TestAFailedLookupKeepsThePidFoundBefore(t *testing.T) {
-	n, hh, bh, home := ownNode(t)
+	n, hh, th, home := ownNode(t)
 	hh.agents = nil
-	bh.agents = []host.Agent{{Agent: "claude", PaneID: botmuxPane, Cwd: "/work/repo", AgentStatus: proto.StatusIdle}}
-	bh.pids[botmuxPane] = 4201
+	th.agents = []host.Agent{{Agent: "claude", PaneID: tmuxPane, Cwd: "/work/repo", AgentStatus: proto.StatusIdle}}
+	th.pids[tmuxPane] = 4201
 	writeClaudePID(t, home, 4201, sidOnly)
 	ctx := context.Background()
 	if err := n.refreshHosts(ctx); err != nil {
 		t.Fatal(err)
 	}
-	bh.mu.Lock()
-	bh.lookErr = errors.New("ps: interrupted")
-	bh.mu.Unlock()
+	th.mu.Lock()
+	th.lookErr = errors.New("ps: interrupted")
+	th.mu.Unlock()
 	for _, c := range []struct {
 		name string
 		h    *ownHost
-	}{{"herdr's refresh", hh}, {"botmux's refresh", bh}} {
-		dueLooks(n, host.Botmux)
+	}{{"herdr's refresh", hh}, {"tmux's refresh", th}} {
+		dueLooks(n, host.Tmux)
 		if err := n.refreshHosts(ctx, c.h); err != nil {
 			t.Fatal(err)
 		}
-		if a, ok := n.agent(sidOnly); !ok || a.PaneID != botmuxPane {
+		if a, ok := n.agent(sidOnly); !ok || a.PaneID != tmuxPane {
 			t.Errorf("after %s: listed %v in %q", c.name, ok, a.PaneID)
 		}
 	}
@@ -323,9 +323,9 @@ func TestAFailedLookupKeepsThePidFoundBefore(t *testing.T) {
 
 // Same-host duplicates keep the later pane listed; an offline row gives way to the live one.
 func TestNoConflictWithinOneHostOrWithOffline(t *testing.T) {
-	n, hh, bh, _ := ownNode(t)
+	n, hh, th, _ := ownNode(t)
 	hh.agents = []host.Agent{claudeIn("w1:p1", sidShared, proto.StatusIdle), claudeIn("w1:p2", sidShared, proto.StatusIdle)}
-	bh.agents = []host.Agent{claudeIn(botmuxPane, sidOnly, proto.StatusOffline), claudeIn("botmux:b9", sidShared, proto.StatusOffline)}
+	th.agents = []host.Agent{claudeIn(tmuxPane, sidOnly, proto.StatusOffline), claudeIn("tmux:%9", sidShared, proto.StatusOffline)}
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -336,27 +336,27 @@ func TestNoConflictWithinOneHostOrWithOffline(t *testing.T) {
 
 // One host down: the other's sessions are listed and driven as before; the host that came back is listed again.
 func TestOneHostDownLeavesTheOther(t *testing.T) {
-	n, hh, bh, _ := ownNode(t)
+	n, hh, th, _ := ownNode(t)
 	hh.err = errors.New("herdr: connection refused")
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatalf("refresh with one host down: %v", err)
 	}
-	if a, ok := n.agent(sidOnly); !ok || a.PaneID != "botmux:b2" {
-		t.Errorf("botmux's own session: %v %v", a, ok)
+	if a, ok := n.agent(sidOnly); !ok || a.PaneID != "tmux:%2" {
+		t.Errorf("tmux's own session: %v %v", a, ok)
 	}
-	if a, _ := n.agent(sidShared); a.PaneID != botmuxPane {
-		t.Errorf("the shared session: owner %q, want botmux (herdr gave nothing yet)", a.PaneID)
+	if a, _ := n.agent(sidShared); a.PaneID != tmuxPane {
+		t.Errorf("the shared session: owner %q, want tmux (herdr gave nothing yet)", a.PaneID)
 	}
-	if err := n.sendText(context.Background(), "botmux:b2", "still here"); err != nil || len(bh.sentText()) != 1 {
-		t.Errorf("send to botmux: %v %v", err, bh.sentText())
+	if err := n.sendText(context.Background(), "tmux:%2", "still here"); err != nil || len(th.sentText()) != 1 {
+		t.Errorf("send to tmux: %v %v", err, th.sentText())
 	}
-	// herdr not running is an answer: nothing there, botmux untouched.
+	// herdr not running is an answer: nothing there, tmux untouched.
 	hh.err = host.ErrNotRunning
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := n.agent(sidOnly); !ok {
-		t.Error("botmux's session went with herdr")
+		t.Error("tmux's session went with herdr")
 	}
 	hh.err = nil
 	if err := n.refreshHosts(context.Background()); err != nil {

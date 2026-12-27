@@ -49,7 +49,7 @@ var (
 // every submitPoll, up to submitWindow after typing, and Enter is pressed once when it shows the prompt. A prompt still
 // there at the end, Enter pressed, is an error with delivered "unknown": it is on the computer, not in the
 // conversation. One look, as before, without a transcript to watch (no file, a slash command or `!` line, which the
-// transcript never takes as a prompt) or a screen to look at (botmux, a read that failed); a window that ends with the
+// transcript never takes as a prompt) or a screen to look at (a read that failed); a window that ends with the
 // box showing anything else is logged and counts as sent, as before. It returns the screen it read last ("" when
 // none), for afterPrompt.
 func (n *Node) ensureSubmitted(ctx context.Context, pane, text string, typedAt time.Time, watch *promptWatch) (string, error) {

@@ -54,7 +54,7 @@ type treeLine struct {
 	turnStart    bool // an image-only or task-notification skipped prompt opened a model turn
 	raw          []byte
 	// said / saidAt: the agent's words on this line (Meta.LastText / LastTextAt as it set them); spoke says it wrote
-	// text at all (said is "" for botmux's sentinel alone).
+	// text at all.
 	said   string
 	saidAt time.Time
 	spoke  bool

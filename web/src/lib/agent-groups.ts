@@ -3,14 +3,9 @@ import { isSupervisorSession, unopened } from "./seen-outbox";
 import type { Session } from "./types";
 import { usageLimitLabel } from "./usage-limit";
 
-// the host kinds a pane ref may be prefixed with (keep in step with Kinds in server/internal/host/host.go); herdr's ids go bare and may hold a colon
-const HOST_KINDS = ["botmux"];
-
-/** The host tool a pane belongs to, from its ref (`botmux:…`; anything else is herdr's); "" for none. */
+/** Pane-backed rows default to herdr when the session carries no explicit host. */
 export function paneHost(pane: string | undefined): string {
-  if (!pane) return "";
-  const kind = pane.slice(0, pane.indexOf(":"));
-  return HOST_KINDS.includes(kind) ? kind : "herdr";
+  return pane ? "herdr" : "";
 }
 
 /** The host tool a session lives in, from its pane ref; "" for none. */

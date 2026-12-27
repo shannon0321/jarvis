@@ -81,7 +81,7 @@ export function awaitingTurn(
   last: Pick<Segment, "user" | "actionInput" | "steps" | "answer"> | undefined,
   state: AgentState,
   now: number,
-  /** The session's failure, if it has one: when its state last changed (the turn the host stopped, botmux). */
+  /** The session's failure, if it has one: when its state last changed (the turn the host stopped). */
   failure?: { since?: string },
   stateSince?: string,
 ): boolean {

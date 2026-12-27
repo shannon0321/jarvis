@@ -238,6 +238,7 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 
 func TestTaintedLauncherSettingsAskOnce(t *testing.T) {
 	ft, call := launcherMain(t)
+	fleetSettled(ft.s) // The working session queues a turn start that reads the current domain.
 	ft.s.causal = replayDomain(todoTestDB(t))
 	taint(t, ft.s, "mac", "s1")
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

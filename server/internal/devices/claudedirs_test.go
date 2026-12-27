@@ -98,26 +98,6 @@ func dirsHub(t *testing.T) (*Devices, *settingsStore, *Machine, http.Handler) {
 	return h, st, m, mux
 }
 
-// Connecting tells the node whether to list botmux's sessions: as before unless hub.json turns them off for the
-// machine (machines[].botmux false). So does handing it new config directories, which asks for the session list
-// next: the node must not take that list for an older hub's.
-func TestConfigureNodeSaysBotmux(t *testing.T) {
-	_, _, m, _ := dirsHub(t)
-	f := connectDirsNode(t, m)
-	ctx := context.Background()
-	m.configureNode(ctx, m.peer, nil, true)
-	off := false
-	m.cfg.Botmux = &off
-	m.configureNode(ctx, m.peer, nil, true)
-	m.reconfigureClaudeDirs(ctx)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.configure) != 3 || string(f.configure[0]["botmux"]) != "true" || string(f.configure[1]["botmux"]) != "false" ||
-		string(f.configure[2]["botmux"]) != "false" {
-		t.Fatalf("botmux in node.configure: %v", f.configure)
-	}
-}
-
 // hub.json machines[] switches reach the node on every connect, each going from its default to the configured value:
 // herdr_autostart (#1879) and usage_windows (#2432) are on unless they say false; claude_global_hooks is off unless set, and
 // the node needs the false to take the entries out again.
@@ -341,7 +321,7 @@ func TestBlockClaudeDirsDuringRemember(t *testing.T) {
 }
 
 // A node.configure that names neither claude_dirs nor keep_sessions makes the node forget its config directories
-// (node/node.go): the hub adds them to every such call, whoever makes it — the botmux and herdr switches, an
+// (node/node.go): the hub adds them to every such call, whoever makes it — the herdr switch, an
 // extension's agent filters through CallNode — and leaves a call that says what is kept as it is.
 func TestConfigureKeepsClaudeDirs(t *testing.T) {
 	h := newTestDevices(t)
@@ -357,9 +337,6 @@ func TestConfigureKeepsClaudeDirs(t *testing.T) {
 		t.Fatalf("configured, start and remembered dirs: %v", want)
 	}
 	mux := h.Handler(http.NotFoundHandler())
-	if code, _ := call(t, mux, "PUT", "/api/v1/machines/mac/botmux", `{"on": false}`); code != 200 {
-		t.Fatalf("botmux: %d", code)
-	}
 	if code, _ := call(t, mux, "PUT", "/api/v1/machines/mac/herdr", `{"autostart": false}`); code != 200 {
 		t.Fatalf("herdr: %d", code)
 	}
@@ -378,7 +355,7 @@ func TestConfigureKeepsClaudeDirs(t *testing.T) {
 		}
 		return out
 	}
-	eventually(t, 2*time.Second, "four node.configure calls", func() bool { return len(configures()) == 4 })
+	eventually(t, 2*time.Second, "three node.configure calls", func() bool { return len(configures()) == 3 })
 	dirsOf := func(c map[string]any) []string {
 		var out []string
 		for _, d := range c["claude_dirs"].([]any) {
@@ -386,7 +363,7 @@ func TestConfigureKeepsClaudeDirs(t *testing.T) {
 		}
 		return out
 	}
-	for _, key := range []string{"botmux", "herdr_autostart", "agent_filters"} {
+	for _, key := range []string{"herdr_autostart", "agent_filters"} {
 		i := slices.IndexFunc(configures(), func(c map[string]any) bool { _, ok := c[key]; return ok })
 		if i < 0 {
 			t.Fatalf("no node.configure with %s: %v", key, configures())

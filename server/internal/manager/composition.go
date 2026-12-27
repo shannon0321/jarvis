@@ -27,7 +27,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistant/keyrotate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
-	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -543,6 +542,3 @@ func runManagerProcess(ctx context.Context, build update.Build, dir string) erro
 
 // pinnedHTTPClient dials the hub only when its TLS key is fp's.
 func pinnedHTTPClient(fp string) *http.Client { return link.Pinned(fp) }
-
-// The assistant exposes this setting only when its device layer implements the switch.
-var _ settings.BotmuxSwitch = (*devices.Devices)(nil)

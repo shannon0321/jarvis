@@ -16,9 +16,6 @@ func TestASettingWithANULNamesItsKeyAndIsNotWritten(t *testing.T) {
 	if err := d.PutSettings(ctx, map[string]any{"test.nul": bad}); err == nil || !strings.Contains(err.Error(), `"test.nul"`) {
 		t.Fatalf("PutSettings err = %v", err)
 	}
-	if err := d.PutSettingIfUnset(ctx, "test.nul", bad); err == nil {
-		t.Fatal("PutSettingIfUnset took a NUL")
-	}
 	var got map[string]int
 	if found, err := d.Setting(ctx, "test.nul", &got); err != nil || found {
 		t.Fatalf("found %v err %v", found, err)

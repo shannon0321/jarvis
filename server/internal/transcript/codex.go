@@ -607,12 +607,10 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 			return nil
 		}
 		// AgentMessage is what Codex said, including narration between tool calls; only Reasoning is thinking.
-		if t := withoutBotmuxSentinel(text); t != "" {
-			meta.LastText = t
-			meta.turnSaid(t)
-		}
 		var out []proto.Item
 		if text != "" {
+			meta.LastText = text
+			meta.turnSaid(text)
 			meta.ContextStats.ConversationBytes += estimateWeightedBytes(text)
 			a := mk(0, it.ID, "assistant", proto.KindText)
 			a.Narration = it.Phase == "commentary"

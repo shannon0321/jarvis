@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -695,4 +697,23 @@ func (d *Devices) Relist(ctx context.Context, id string) error {
 	}
 	m.acceptSessionsList(snapshot, list.Sessions, true)
 	return nil
+}
+
+func TestWireRoutesAreServed(t *testing.T) {
+	h := newTestDevices(t)
+	herdrMac(t, h, "mac", false)
+	fellThrough := false
+	mux := h.Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { fellThrough = true }))
+	for _, pattern := range devicewire.Routes {
+		method, path, _ := strings.Cut(pattern, " ")
+		if method == "POST" || strings.HasSuffix(path, "/deploy") {
+			continue // they act on the machine; that they are routed is enough to know from the PUTs and GETs
+		}
+		fellThrough = false
+		req := httptest.NewRequest(method, strings.ReplaceAll(path, "{mid}", "mac"), strings.NewReader("{}"))
+		mux.ServeHTTP(httptest.NewRecorder(), req)
+		if fellThrough {
+			t.Errorf("%s is relayed but not served", pattern)
+		}
+	}
 }

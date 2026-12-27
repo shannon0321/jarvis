@@ -41,7 +41,7 @@ beforeEach(() => {
       return Response.json({ sessions: [], remove: [], total: 0, has_more: false, revision: indexAt,
         counts: { total: 0, revision: indexAt, machine: {}, project: {}, group: {}, state: {} } });
     }
-    if (url.pathname.endsWith("/agents/display-settings")) return Response.json({ show_botmux: true, configured: true });
+    if (url.pathname.endsWith("/agents/display-settings")) return Response.json({ use_herdr_tab_name: false });
     return Response.json({});
   }));
 });

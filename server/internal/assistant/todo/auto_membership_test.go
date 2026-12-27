@@ -12,7 +12,7 @@ func TestUndoAutoLink(t *testing.T) {
 	key := [2]string{"m", "s"}
 	item := AutoLink{TodoID: "big", Agent: TodoAgent{MachineID: "m", SessionID: "s", LinkedAt: t0}}
 	agent := func(at time.Time) TodoAgent {
-		return TodoAgent{MachineID: "m", SessionID: "s", LinkedAt: at, Source: "chat"}
+		return TodoAgent{MachineID: "m", SessionID: "s", LinkedAt: at, Source: "space"}
 	}
 	for _, c := range []struct {
 		name        string

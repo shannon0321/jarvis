@@ -176,7 +176,7 @@ func TestEnsureHerdrLeavesItAlone(t *testing.T) {
 		}
 		// Turned on again (and a node.configure that does not mention it leaves it as it is).
 		_, _ = request(t, n, "node.configure", map[string]any{"herdr_autostart": true})
-		_, _ = request(t, n, "node.configure", map[string]any{"botmux": false})
+		_, _ = request(t, n, "node.configure", map[string]any{"usage_windows": false})
 		if err := n.ensureHerdr(context.Background(), "test"); err != nil || fl.starts.Load() != 1 {
 			t.Fatalf("on again: %v, %d starts", err, fl.starts.Load())
 		}

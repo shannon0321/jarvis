@@ -21,7 +21,7 @@ import (
 )
 
 // Claude sessions that run where Persona has no terminal pane: a background session Claude's own daemon runs (/fork,
-// /background: kind "bg"), claude in a terminal that herdr, Orca, Tern or botmux do not run (entrypoint cli). Each writes sessions/<pid>.json in its config directory with
+// /background: kind "bg"), claude in a terminal that herdr, Orca or Tern do not run (entrypoint cli). Each writes sessions/<pid>.json in its config directory with
 // the session it has open, its status (busy / idle / shell / waiting) and, since Claude Code 2.1.29x, its peer inbox
 // (claudepeer.go). They listed as offline while they worked, and a message from the phone was refused (a second
 // claude --resume would write the same transcript, openelsewhere.go). The node lists every live one as running, with
@@ -570,22 +570,15 @@ const paneClaudeForget = time.Minute
 
 // enginePaneRefs are the panes a process's engine pane variables (enginePaneEnvs) name, as the hosts write PaneIDs.
 func (n *Node) enginePaneRefs(env map[string]string) []string {
-	var out []string
-	add := func(kind, id string) {
-		if id != "" {
-			out = append(out, host.PaneRef{Kind: kind, ID: id}.String())
-		}
-	}
 	if p := n.envPane(func(name string) string { return env[name] }); p != "" {
-		out = append(out, p) // herdr's pane ids are stored as they are, a named session's qualified (#2196)
+		return []string{p}
 	}
-	add(host.Botmux, env[botmuxPaneEnv])
-	return out
+	return nil
 }
 
 // enginePaneEnvs are the variables Persona's engines set in their panes' processes.
 // herdrSessionEnv and herdrSocketEnv come along to tell which herdr server's pane HERDR_PANE_ID is.
-var enginePaneEnvs = []string{herdrPaneEnv, herdrSessionEnv, herdrSocketEnv, botmuxPaneEnv}
+var enginePaneEnvs = []string{herdrPaneEnv, herdrSessionEnv, herdrSocketEnv}
 
 // tmuxEnv is tmux's own variable in a pane's processes: "<socket>,<server pid>,<session index>". Its socket names the
 // server the pane belongs to, which a pane id alone does not (tmuxHost).

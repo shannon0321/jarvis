@@ -462,8 +462,6 @@ var Routes = []string{
 	"GET /api/v1/machines/{mid}/herdr",
 	"PUT /api/v1/machines/{mid}/herdr",
 	"POST /api/v1/machines/{mid}/herdr/start",
-	"GET /api/v1/machines/{mid}/botmux",
-	"PUT /api/v1/machines/{mid}/botmux",
 	"POST /api/v1/machines/{mid}/deploy",
 	// Switching an ssh computer to Persona Link (#10662, internal/devices link_switch.go); the admin page's twin is
 	// the hub's POST /api/v1/admin/machines/{mid}/link-switch, relayed to the same handler.

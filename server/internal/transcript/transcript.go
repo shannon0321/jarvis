@@ -335,8 +335,7 @@ type Meta struct {
 	Cwd           string
 	Model         string
 	LastText      string
-	// LastTextAt is when the agent last wrote text, botmux's sentinel included (it ends a turn that answered in the
-	// Feishu topic): zero when it never did.
+	// LastTextAt is when the agent last wrote text, or zero when it never did.
 	LastTextAt time.Time
 	// LastPromptAt is when the latest message to the agent came in (typed, sent or delivered by a host), zero when
 	// none did or it had no time.
@@ -456,10 +455,6 @@ func (m *Meta) observeOutput(id string, tokens int) {
 	}
 }
 
-// botmuxSentinel is the line a botmux session's agent ends a turn with when its answer went to the Feishu topic
-// through `botmux send`: a word for botmux, not the answer.
-const botmuxSentinel = "BOTMUX_NOTHING_TO_SEND"
-
 // Some Anthropic-compatible proxies have a "thinking as text" mode: the thinking block comes back as a text block whose
 // lines are each wrapped in ANSI dim italic, opening with "💭 Thinking" and closing with "💭 Thought for Ns (N tokens)",
 // so a terminal shows the reasoning inline. That is thinking, not the agent's words.
@@ -478,17 +473,6 @@ func thinkingAsText(text string) (thinking string, ok bool) {
 	lines := strings.Split(ansiRe.ReplaceAllString(rest, ""), "\n")
 	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), thinkingTextMark) })
 	return strings.TrimSpace(strings.Join(lines, "\n")), true
-}
-
-// withoutBotmuxSentinel is text without its botmux sentinel lines, "" when that is all it says (LastText then stays the
-// turn's earlier words).
-func withoutBotmuxSentinel(text string) string {
-	if !strings.Contains(text, botmuxSentinel) {
-		return text
-	}
-	lines := strings.Split(text, "\n")
-	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.TrimSpace(l) == botmuxSentinel })
-	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // pastedRe matches the wrapper Claude Code puts around long pasted input (also what herdr's bracketed paste from
@@ -1210,7 +1194,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				}
 				it := mk(i, "assistant", proto.KindText)
 				it.Text = clip(b.Text)
-				meta.said(withoutBotmuxSentinel(b.Text), e.Timestamp)
+				meta.said(b.Text, e.Timestamp)
 				out = append(out, it)
 			case "thinking", "redacted_thinking":
 				redacted := strings.TrimSpace(b.Thinking) == ""

@@ -166,8 +166,8 @@ func TestClaudeAPIErrorKinds(t *testing.T) {
 }
 
 func TestClaudeTurnSucceededEvidence(t *testing.T) {
-	syntheticSentinel := `{"type":"assistant","uuid":"s","timestamp":"2026-01-01T12:00:00Z","message":{"id":"ms","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"BOTMUX_NOTHING_TO_SEND"}]}}`
-	sentinelReply := `{"type":"assistant","uuid":"b","timestamp":"2026-01-01T12:00:01Z","message":{"id":"mb","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"BOTMUX_NOTHING_TO_SEND"}]}}`
+	syntheticReply := `{"type":"assistant","uuid":"s","timestamp":"2026-01-01T12:00:00Z","message":{"id":"ms","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Done"}]}}`
+	continuation := `{"type":"assistant","uuid":"b","timestamp":"2026-01-01T12:00:01Z","message":{"id":"mb","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"Done"}]}}`
 	failedAfterWork := []string{replyLine, apiErrorLine(t, "e", "API Error: 529 Overloaded", map[string]any{"error": "server_error"}), turnEndLine}
 	for _, c := range []struct {
 		name  string
@@ -176,11 +176,11 @@ func TestClaudeTurnSucceededEvidence(t *testing.T) {
 	}{
 		{"a visible reply and its close", []string{replyLine, turnEndLine}, true},
 		{"a close without a model reply", []string{turnEndLine}, false},
-		{"a synthetic-only reply", []string{syntheticSentinel, turnEndLine}, false},
+		{"a synthetic-only reply", []string{syntheticReply, turnEndLine}, false},
 		{"a reply followed by a model failure", []string{replyLine, apiErrorLine(t, "e", "API Error: 529 Overloaded", map[string]any{"error": "server_error"}), turnEndLine}, false},
 		{"a model error after the close", []string{replyLine, turnEndLine, apiErrorLine(t, "e2", "API Error: 529 Overloaded", map[string]any{"error": "server_error"})}, false},
-		{"an unclosed continuation after a worked failure", append(append([]string{}, failedAfterWork...), sentinelReply), false},
-		{"a closed continuation after a worked failure", append(append([]string{}, failedAfterWork...), sentinelReply, turnEndLine), true},
+		{"an unclosed continuation after a worked failure", append(append([]string{}, failedAfterWork...), continuation), false},
+		{"a closed continuation after a worked failure", append(append([]string{}, failedAfterWork...), continuation, turnEndLine), true},
 		{"the reply has not closed", []string{replyLine}, false},
 		{"a newer turn is running", []string{replyLine, turnEndLine, prompt("u2", "continue")}, false},
 	} {

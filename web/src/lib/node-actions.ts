@@ -99,7 +99,7 @@ export interface NodeActionOptions {
   omit?: readonly string[];
 }
 
-/** Closing, splitting, renaming, git and running an agent in a shell are herdr's: another host (tmux, botmux) is not
+/** Closing, splitting, renaming, git and running an agent in a shell are herdr's: another host (tmux) is not
  *  asked to do them. */
 export const canChangeHost = (host: string | undefined) => !host || host === "herdr";
 

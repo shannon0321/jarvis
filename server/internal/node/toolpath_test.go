@@ -178,7 +178,7 @@ func TestConfigureExtraPath(t *testing.T) {
 	if got, want := os.Getenv("PATH"), filepath.Join(home, "tools", "bin")+":/opt/tools/bin:"+base; got != want {
 		t.Fatalf("PATH\n got %q\nwant %q", got, want)
 	}
-	configure(map[string]any{"botmux": false})
+	configure(map[string]any{"usage_windows": false})
 	if got, want := os.Getenv("PATH"), filepath.Join(home, "tools", "bin")+":/opt/tools/bin:"+base; got != want {
 		t.Fatalf("a call without extra_path changed PATH: %q", got)
 	}

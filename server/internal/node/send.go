@@ -27,13 +27,6 @@ func (n *Node) paneFor(ctx context.Context, id string) (string, error) {
 			return a.PaneID, nil
 		}
 	}
-	// A botmux session parked for too long to be listed is still botmux's: a reply goes to botmux, which resumes it,
-	// not to a claude --resume of ours.
-	if h, ok := n.hosts.Get(host.Botmux).(*botmuxHost); ok {
-		if _, a, err := h.row(ctx, id); err == nil {
-			return a.PaneID, nil
-		}
-	}
 	// A claude the user started in tmux has no host agent: its own record names the pane (#2562).
 	if pane := n.outsidePaneOf(id); pane != "" {
 		return pane, nil
@@ -268,7 +261,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		watch = n.watchPrompt(id, text) // where the transcript ends before the typing: what comes after may be this (sendsafe_submit.go)
 	}
 	typedAt := time.Now()
-	if err := n.nativeHarness(kind).SubmitTerminal(host.ParsePane(pane).Kind, harness.TerminalSubmission{
+	if err := n.nativeHarness(kind).SubmitTerminal(harness.TerminalSubmission{
 		Prompt: func() error { return n.prompt(ctx, pane, text) },
 		TypeIntoBox: func() error {
 			return n.codexType(ctx, pane, text, func(draft string) bool { return stillPrompted(draft, text) || codexPasted(draft) })

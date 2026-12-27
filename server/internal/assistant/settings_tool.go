@@ -325,9 +325,8 @@ func (r settingsRegistry) Entries() []settings.Entry {
 			Prepare: entry.prepare,
 		})
 	}
-	botmux, _ := r.s.physicalDevices().(settings.BotmuxSwitch) // the devices' own, not the fleet's view (logical_devices.go)
 	out = append(out, r.s.modelConfig.Entries()...)
-	return append(out, settings.Owned{Machines: r.s.devices, Botmux: botmux, Display: r.s.agentsDisplay, Knowledge: r.s.knowledge,
+	return append(out, settings.Owned{Display: r.s.agentsDisplay, Knowledge: r.s.knowledge,
 		Resources: settings.Resources{Read: r.s.resourceDefinitions, Write: r.s.putResourceDefinitions}}.Entries()...)
 }
 

@@ -83,11 +83,9 @@ func TestPlaceInFolders(t *testing.T) {
 	assistant.Assistant = true
 	workspaces := []folderWorkspace{
 		{host.Herdr, host.Space{ID: "w1", Label: "app", Number: 1, Cwd: "/code/app"}},
-		// /code/docs: botmux's topics (a directory group) go after a host's workspace
-		{host.Botmux, host.Space{ID: dirSpace + "/code/docs", Label: "docs", Number: 1, Cwd: "/code/docs"}},
 		{host.Herdr, host.Space{ID: "w4", Label: "Fix the build", Number: 4, Cwd: "/code/docs"}},
 		// /code/both: of two named after the folder, herdr's
-		{host.Botmux, host.Space{ID: "sp1", Label: "both", Number: 1, Cwd: "/code/both"}},
+		{host.Tmux, host.Space{ID: "sp1", Label: "both", Number: 1, Cwd: "/code/both"}},
 		{host.Herdr, host.Space{ID: "w7", Label: "both", Number: 7, Cwd: "/code/both"}},
 		{host.Herdr, host.Space{ID: "w2", Label: "Release", Number: 2, Cwd: "/code/both"}},
 		// /code/tasks: two task workspaces, neither the folder's
@@ -108,7 +106,7 @@ func TestPlaceInFolders(t *testing.T) {
 		// 6, 7: the same folder through a link and by its physical path: its own space, by the physical path
 		runtimeRow(agyAgent, "/home/me/notes"),
 		space(proto.SourceClaudeDesktop, projectSpace+"/vol/me/notes", "notes"),
-		// 8: a host's workspace before the directory group; 9: of several, the one named after the folder
+		// 8: a host's only workspace; 9: of several, the one named after the folder
 		runtimeRow(agyAgent, "/code/docs"),
 		space(proto.SourceClaudeDesktop, projectSpace+"/code/both", "both"),
 		// 10: several, none named after the folder: which is the folder's is not known, so its own space
@@ -179,7 +177,7 @@ func TestPlaceInFolders(t *testing.T) {
 // A space action names its host by a session's space_kind; one that is no host's goes to the workspace's.
 func TestSpaceHostKind(t *testing.T) {
 	for kind, want := range map[string]string{
-		"": "", host.Herdr: host.Herdr, host.Botmux: host.Botmux, host.Tmux: host.Tmux, "orca": "", "paseo": "",
+		"": "", host.Herdr: host.Herdr, host.Tmux: host.Tmux, "orca": "", "paseo": "",
 		proto.SourceClaudeDesktop: "", codexAppKind: "", agyAgent: "", "dsh": "",
 	} {
 		if got := spaceHostKind(kind); got != want {

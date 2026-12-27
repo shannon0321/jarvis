@@ -148,7 +148,6 @@ agents.read          GET /api/v1/interactions/history
 machines.read        GET /api/v1/machines
 machines.read        GET /api/v1/machines/{id}/metrics
 machines.read        GET /api/v1/machines/{id}/usage
--                    GET /api/v1/machines/{mid}/botmux
 -                    GET /api/v1/machines/{mid}/browser
 -                    GET /api/v1/machines/{mid}/browser/cookies
 -                    GET /api/v1/machines/{mid}/claude-dirs
@@ -493,7 +492,6 @@ decisions.write      PUT /api/v1/decisions/{source}/{dedupe_key}
 -                    PUT /api/v1/launchers/{name}
 -                    PUT /api/v1/looks/current
 -                    PUT /api/v1/machines/{id}/name
--                    PUT /api/v1/machines/{mid}/botmux
 -                    PUT /api/v1/machines/{mid}/browser
 -                    PUT /api/v1/machines/{mid}/claude-dirs/blocked
 -                    PUT /api/v1/machines/{mid}/computer

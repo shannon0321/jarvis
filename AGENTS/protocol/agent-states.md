@@ -161,7 +161,7 @@ so herdr can say `idle` through a turn of a Codex joined on its app-server. When
 as Working while the app-server it is connected to runs a turn in its thread (`turn/started`, the reply to node's own
 `turn/start`, or the status its read every 5 seconds gives), or while its terminal title shows Codex's spinner (one of
 `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` as a word of its own, what herdr's `osc_title_working` rule reads; a title with "Action Required" never
-counts). `blocked` and `working` stay the host's, botmux's sessions keep botmux's state, and a Working whose rollout says
+counts). `blocked` and `working` stay the host's, and a Working whose rollout says
 the turn ended more than 30 seconds ago is still listed as done (`codexStatus` and `codexTurnOver` in `server/internal/node/`).
 So a message sent from the web app is listed Working as soon as `turn/start` answers.
 
@@ -324,8 +324,8 @@ desktop apps' projects (`codex-project:<root>`) and the space a runtime names by
 (`server/internal/node/folderspace.go`) puts every session in such a space in the folder's space on its computer:
 
 - **The terminal workspace rooted in the folder** (a herdr workspace): its `space_id`, `space_name`, `space_index` and
-  `parent_space_id`, as the host's own sessions there have them. A host's own workspace goes before a directory group
-  (`dir:<folder>`, botmux's topics). Of several, the one named after the folder (the one New Agent reuses for it); of
+  `parent_space_id`, as the host's own sessions there have them.
+  Of several, the one named after the folder (the one New Agent reuses for it); of
   several with none named after the folder, none, since which one is the folder's is not known.
 - **Else the folder's own space**: `codex-project:<physical folder>`, named as the Codex App names its project there and
   numbered by its place in the App's sidebar, else by the folder's name.

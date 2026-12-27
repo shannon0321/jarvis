@@ -9,8 +9,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Ownership (#2576): the same Claude session can be live in two hosts at once — resumed in herdr while a botmux session
-// still runs it, say. A session is listed once, in the host that owns it; every send, key and interrupt goes there
+// Ownership (#2576): the same Claude session can be live in two hosts at once.
+// A session is listed once, in the host that owns it; every send, key and interrupt goes there
 // (they route by the listed pane), and its state comes from there. The owner, in order:
 //
 //  1. the pane whose own claude process runs the session (~/.claude/sessions/<pid>.json, sessionFromProcess);
@@ -55,7 +55,7 @@ func (n *Node) startedAt(pane, id string) time.Time {
 	return time.Time{}
 }
 
-// contest is the live panes of other hosts that list the same session (setAgentsAt); resolved outside n.mu.
+// contest is the live panes of other hosts that list the same session (mergeHostAgents); resolved outside n.mu.
 type contest map[string][]host.Agent
 
 // add notes that a and b, both live in different hosts, list session id.
@@ -76,7 +76,7 @@ func crossHost(m map[string]host.Agent, id string, a host.Agent) bool {
 
 // resolve settles every contested session in m (the owner listed, the others left out). Called without n.mu: rule 1
 // asks the panes' processes, every candidate's host even in a refresh of another host (unlike the rest of
-// setAgentsAt, #5816): a contest is rare, and its owner must not depend on which host refreshed last.
+// mergeHostAgents, #5816): a contest is rare, and its owner must not depend on which host refreshed last.
 func (n *Node) resolve(m map[string]host.Agent, c contest) {
 	owners := map[string]string{}
 	for id, cands := range c {

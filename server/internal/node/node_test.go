@@ -304,3 +304,10 @@ func TestQuickMetaActivityWhileOnlyToolsRun(t *testing.T) {
 		t.Fatalf("words come first again: %q %v %q", doing, at, m.lastText)
 	}
 }
+
+func configureNode(t *testing.T, n *Node, params map[string]any) {
+	t.Helper()
+	if _, err := request(t, n, "node.configure", params); err != nil {
+		t.Fatal(err)
+	}
+}

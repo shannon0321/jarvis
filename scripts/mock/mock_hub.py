@@ -1242,29 +1242,6 @@ if os.environ.get("MOCK_TREE"):
                                  minutes, "「%s」这一步做完了，结果写在最后一条回复里。" % title, **extra))
             if title == "调学习率预热":
                 TREE_MUTED.append("%s/%s" % (mid, sid))
-# MOCK_BOTMUX=1: a botmux session that needs you, with botmux's reason and its Feishu topic
-# (attention_reason, external_url), a working one with only the topic, and one botmux stopped on an error
-# (failure_reason).
-BOTMUX_BLOCKED = "b0700000-0000-4000-8000-000000000001"
-BOTMUX_WORKING = "b0700000-0000-4000-8000-000000000002"
-BOTMUX_FAILED = "b0700000-0000-4000-8000-000000000003"
-if os.environ.get("MOCK_BOTMUX"):
-    _bmx = dict(space_kind="botmux", space_id="dir:/home/me/code/report", space_name="report", space_index=9,
-                slot_id=None, slot_name=None, slot_index=None, tab_id=None, workspace_id="dir:/home/me/code/report")
-    SESSIONS += [
-        sess("server", BOTMUX_BLOCKED, "1104 | 修复 | 周报导出", "/home/me/code/report", "blocked", "needs_you", "", 0, "", 0, 2,
-             "导出脚本改好了，正在跑全量。", **_bmx, pane_id="botmux:" + BOTMUX_BLOCKED,
-             attention_reason="⚠️ 本轮执行失败，且不能安全自动续跑。请检查 Web 终端和模型服务状态后，再发一条消息继续。",
-             external_url="https://applink.example.com/client/thread/open?chat=demo&thread=t1"),
-        sess("server", BOTMUX_WORKING, "1104 | 功能 | 看板筛选", "/home/me/code/report", "working", "working", "", 0, "", 0, 1,
-             "筛选条件加好了，在补测试。", **_bmx, pane_id="botmux:" + BOTMUX_WORKING,
-             external_url="https://applink.example.com/client/thread/open?chat=demo&thread=t2"),
-        # botmux stopped its turn on an error (its own notice): done, with failure_reason, not "Needs you".
-        sess("server", BOTMUX_FAILED, "1104 | 功能 | 干货整理", "/home/me/code/report", "done", "idle", "", 0, "", 0, 3,
-             "标题改好了。", **_bmx, pane_id="botmux:" + BOTMUX_FAILED,
-             failure_reason="⚠️ Claude 本轮执行失败，且当前错误不能安全自动续跑。请检查 Web 终端和模型服务状态后，再发送一条消息继续。",
-             external_url="https://applink.example.com/client/thread/open?chat=demo&thread=t3"),
-    ]
 # MOCK_ROW_EDGES=1: the Agents row's edge cases (#3043): a terminal agent with a title long enough to wrap, one with no
 # time (no updated_at) and one with no source label (no pane: a runtime's), each beside its source chip or without one.
 ROW_LONG = "e3043000-0000-4000-8000-000000000001"
@@ -1691,19 +1668,15 @@ if os.environ.get("MOCK_DESKTOP_APPS"):
                              is_subagent=True, parent_session_id=CSV_CHAT, root_session_id=CSV_CHAT, parent_thread_id=CSV_CHAT)))
 
 # MOCK_SPLIT_TABS=1: herdr's layout for the sidebar's "By machine" tree and the chat's pane tabs (#1963): two machines (the
-# NAS offline, its agent only under "Recent"), workspaces whose tabs hold one pane or two (claude and codex in one slot),
-# and a botmux space without tabs.
+# NAS offline, its agent only under "Recent"), workspaces whose tabs hold one pane or two (claude and codex in one slot).
 SPLIT_CLAUDE = "5b1170b5-0000-4000-8000-000000000001"
 SPLIT_CODEX = "5b1170b5-0000-4000-8000-000000000002"
 SPLIT_SINGLE = "5b1170b5-0000-4000-8000-000000000003"
 SPLIT_DOCS = "5b1170b5-0000-4000-8000-000000000004"
-SPLIT_BOT = "5b1170b5-0000-4000-8000-000000000005"
 SPLIT_NAS = "5b1170b5-0000-4000-8000-000000000006"
 
 
 def split_tabs_sessions():
-    bot = dict(space_kind="botmux", space_id="dir:/home/me/code/report", space_name="report", space_index=9, slot_id=None,
-               slot_name=None, slot_index=None, tab_id=None, workspace_id="dir:/home/me/code/report", pane_id="botmux:" + SPLIT_BOT)
     return [
         sess("server", SPLIT_CLAUDE, "重构登录流程，把 token 刷新挪到中间件里", "/home/me/code/app", "working", "working", "app", 1, "1", 1, 0,
              "中间件写好了，在补刷新失败的测试。", pane_id="w1:p1"),
@@ -1713,8 +1686,6 @@ def split_tabs_sessions():
              "依赖都升好了，测试全过。", pane_id="w1:p3"),
         sess("server", SPLIT_DOCS, "整理接口文档", "/home/me/code/docs", "idle", "idle", "docs", 2, "1", 1, 30,
              "文档目录理好了。", seen_at=ago(minutes=20), pane_id="w2:p1"),
-        sess("server", SPLIT_BOT, "1104 | 功能 | 看板筛选", "/home/me/code/report", "working", "working", "", 0, "", 0, 2,
-             "筛选条件加好了，在补测试。", **bot),
         sess("nas", SPLIT_NAS, "备份脚本", "/home/me/code/backup", "idle", "idle", "backup", 1, "1", 1, 200,
              "备份改成增量了。", seen_at=ago(minutes=190)),
     ]
@@ -12943,9 +12914,6 @@ if MOCK_SIDE_SESSIONS:
                         it("assistant", "text", 9, text="两条命名建议都改成英文会更统一。")]
     ITEMS[SIDE_STOPPED] = [it("user", "text", 34, text="查一下 CI 为什么慢"),
                            it("assistant", "text", 30, text="缓存没命中，依赖每次都重新装。")]
-if os.environ.get("MOCK_BOTMUX"):
-    ITEMS[BOTMUX_BLOCKED] = [it("user", "text", 5, text="把周报导出改成按部门分 sheet")] + [
-        it("assistant", "text", 3, text="导出脚本改好了，正在跑全量。")]
 if os.environ.get("MOCK_API_ERRORS") == "1":
     _gpu = ("API Error: 502 upstream stream error: rpc error: code = 13 desc = Req 202610302115A1B2C3D4E5F6 "
             "Session 1ebd0000:7e470000 streamingcall loadbalance failed (target=default, roles=ROLE_DECODE,ROLE_PREFILL): "
@@ -14121,10 +14089,7 @@ def pane_origin(s):
     """Where a session was opened, as the hub's sessionorigin.Of says it (the paged list's pane_source)."""
     if s.get("space_kind") == "codex_app":
         return "desktop"
-    pane = s.get("pane_id") or ""
-    if not pane:
-        return "unknown"
-    return "feishu" if pane.split(":", 1)[0] == "botmux" and ":" in pane else "terminal"
+    return "terminal" if s.get("pane_id") else "unknown"
 
 
 def paged_sessions(query):
@@ -21026,6 +20991,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/agents":
             time.sleep(PERSONAL_STATE["delay"])
             return self.send_json({"sources": personal_sources()})
+        if p == "/api/v1/agents/display-settings": return self.send_json({"use_herdr_tab_name": False})
         if p == "/api/v1/agents/sessions":
             time.sleep(PERSONAL_STATE["delay"])
             return self.send_json({"sessions": personal_listed(False), "items": []})

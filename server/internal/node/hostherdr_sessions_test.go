@@ -634,14 +634,14 @@ func TestHookPanesOfNamedSessions(t *testing.T) {
 	// A node whose own herdr server is a named session writes that session's panes bare and the default server's
 	// qualified: it translates what hooks, CLIs and runtimes send (written as the default server sees them).
 	n, _, _ := herdrNode(t)
-	for in, want := range map[string]string{"@work:w1:p1": "@work:w1:p1", "w1:p1": "w1:p1", "": "", "botmux:s1": "botmux:s1"} {
+	for in, want := range map[string]string{"@work:w1:p1": "@work:w1:p1", "w1:p1": "w1:p1", "": "", "tmux:%7": "tmux:%7"} {
 		if got := n.ownPane(in); got != want {
 			t.Errorf("default-server node: ownPane(%q) = %q, want %q", in, got, want)
 		}
 	}
 	n.hosts = herdrHosts(&herdr.Client{Socket: "/tmp/x/h.sock", Session: "work"})
 	for in, want := range map[string]string{"@work:w1:p1": "w1:p1", "w1:p1": "@default:w1:p1", "@build:w1:p1": "@build:w1:p1",
-		"": "", "botmux:s1": "botmux:s1", "tmux:%7": "tmux:%7"} {
+		"": "", "tmux:%7": "tmux:%7"} {
 		if got := n.ownPane(in); got != want {
 			t.Errorf("node on session work: ownPane(%q) = %q, want %q", in, got, want)
 		}

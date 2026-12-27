@@ -80,9 +80,7 @@ func TestAPidFileNotFoundIsLookedForAgainSoon(t *testing.T) {
 }
 
 // herdr names a pane's session after the SessionStart its claude integration hook reported with HERDR_PANE_ID. A
-// claude started elsewhere that inherited that variable reports into the pane too: botmux's tmux server, first started
-// from inside a herdr pane, passed HERDR_PANE_ID on to every claude it launched (2026-11-04), and herdr's main tab
-// showed a botmux session while its own claude went offline. The claude in the pane says what it runs.
+// claude started elsewhere that inherited that variable reports into the pane too. The claude in the pane says what it runs.
 func TestAPaneIsNotTakenForASessionAClaudeElsewhereReported(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	const (

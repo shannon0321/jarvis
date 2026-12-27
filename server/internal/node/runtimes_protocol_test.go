@@ -71,29 +71,6 @@ func TestRuntimeSessionPublishesCoalesce(t *testing.T) {
 	}
 }
 
-func TestRuntimeSessionPublishWaitsForBotmuxConfig(t *testing.T) {
-	old := botmuxBin
-	botmuxBin = func() string { return "/opt/botmux/bin/botmux" }
-	t.Cleanup(func() { botmuxBin = old })
-	w := &wireRec{}
-	n, _ := runtimeNodeTapped(t, nil, w)
-	_, h := listedRuntime(t, n, "configured")
-	waitFor(t, "initial runtime build", func() bool {
-		building, _, pushed := n.listPush.State()
-		return pushed > 0 && !building
-	})
-	if got := len(w.changed()); got != 0 {
-		t.Fatalf("published %d incomplete lists before botmux configuration", got)
-	}
-	configureNode(t, n, map[string]any{"botmux": false})
-	n.runtimeHost.event(h, "runtime.sessions", json.RawMessage(`{"sessions":[{"session_id":"configured","title":"ready"}]}`))
-	waitFor(t, "configured runtime list", func() bool { return len(w.changed()) > 0 })
-	waitFor(t, "configured build finished", func() bool {
-		building, _, _ := n.listPush.State()
-		return !building
-	})
-}
-
 func TestRuntimeSessionPublishUsesRevs(t *testing.T) {
 	w := &wireRec{}
 	n, _ := runtimeNodeTapped(t, nil, w)

@@ -12,7 +12,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/sessionorigin"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -159,13 +158,6 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings)
 		long = 0 // a failed assistant turn is pushed however quick it was, as other failures are (#4669)
 	}
 	if s.schedAgent != nil && s.schedAgent.OwnsFinishedTurn(machine, id, start) {
-		return
-	}
-	// A session a Lark chat bridge hosts, finished normally (#8592): the bridge posted its answer in the topic it was
-	// asked in, so a push and a Lark card would say it a second time, as for a turn asked through the bot
-	// (channelAnsweredPush). An error, a cut-off, a stuck turn or a usage limit is pushed as ever. The to-do's own topic
-	// still gets its line.
-	if chatBridgeFinish(sess) {
 		return
 	}
 	// A normal follow-up turn is quiet. Pending questions and user-facing reviews have their own delivery.
@@ -419,22 +411,6 @@ func (s *Service) supervisedTurn(machine, session string, start time.Time) bool 
 				return true
 			}
 		}
-	}
-	return false
-}
-
-// chatBridgeFinish: sess runs in a Lark chat bridge (sessionorigin.ChatBridge: its own pane, the Agents rows' "Lark
-// group", or a pane of the herdr session it runs its agents in, #8845), which answers in the topic the turn was asked
-// in, and its turn ended normally (turnmodel.NormalFinish, the host reporting no failure of its own). Only on
-// Claude Code and Codex, which tell a failed turn on the session (task_complete's error is TurnError); another
-// agent's is pushed as ever.
-func chatBridgeFinish(sess proto.Session) bool {
-	if !sessionorigin.ChatBridge(sess) || strings.TrimSpace(sess.FailureReason) != "" {
-		return false
-	}
-	switch sess.Agent {
-	case "", "claude", "codex":
-		return turnmodel.NormalFinish(sess)
 	}
 	return false
 }

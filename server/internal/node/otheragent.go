@@ -25,7 +25,7 @@ func otherAgent(a host.Agent) bool {
 	case "", "claude", "codex", agyAgent:
 		return false
 	}
-	return host.ParsePane(a.PaneID).Kind != host.Botmux
+	return true
 }
 
 // otherSession is the id of the terminal-only row of the pane a runs: the agent and its pane, which is what the row

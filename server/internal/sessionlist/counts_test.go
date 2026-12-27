@@ -186,7 +186,7 @@ func TestWaitingAndExcludedOrigin(t *testing.T) {
 		items[n] = testItem(fmt.Sprintf("row-%d", n), n)
 	}
 	items[1].BackgroundWaiting = true
-	items[2].PaneSource, items[3].PaneSource = "feishu", "terminal"
+	items[2].PaneSource, items[3].PaneSource = "desktop", "terminal"
 	index.Replace("demo", items)
 	total := func(o Options) int {
 		t.Helper()
@@ -196,8 +196,8 @@ func TestWaitingAndExcludedOrigin(t *testing.T) {
 	if total(Options{State: "working", Waiting: "1"}) != 1 || total(Options{State: "working", Waiting: "0"}) != 3 {
 		t.Fatal("waiting split the working rows wrongly")
 	}
-	counts, err := index.Counts(Options{ExcludePaneSource: "feishu"})
-	if err != nil || counts.Total != 3 || counts.PaneSource["feishu"] != 0 || counts.PaneSource["terminal"] != 1 {
+	counts, err := index.Counts(Options{ExcludePaneSource: "desktop"})
+	if err != nil || counts.Total != 3 || counts.PaneSource["desktop"] != 0 || counts.PaneSource["terminal"] != 1 {
 		t.Fatalf("excluded origin: %+v %v", counts, err)
 	}
 	// a parent folding a working child is not waiting by its folded state

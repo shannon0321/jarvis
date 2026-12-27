@@ -62,7 +62,7 @@ async function drawn(node: ReactNode): Promise<string> {
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/sessions/archived") ? { sessions: sessions.map((s) => ({ ...s, archived: true })) }
-    : url.endsWith("/agents/display-settings") ? { configured: true, show_botmux: true, use_herdr_tab_name: true } : {})));
+    : url.endsWith("/agents/display-settings") ? { use_herdr_tab_name: true } : {})));
   Object.assign(getState(), { assistant: { machine_id: "mac", main: "main", conversations: [] }, features: [AGENT_ARCHIVES_FEATURE], todos: tasks, todosLoaded: true, todosError: null, conn: "online", loaded: true,
     machines: [{ id: "mac", name: "MacBook", online: true }], sessions: { mac: sessions }, interactions: [question] });
   setWhole("active", true);

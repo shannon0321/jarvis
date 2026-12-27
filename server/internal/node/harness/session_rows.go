@@ -174,15 +174,8 @@ type NativeDisplay struct {
 	Route func(string) (string, string)
 }
 
-func (d NativeDisplay) Apply(row *proto.Session, sharedTerminal bool) {
-	title := d.Title(row.SessionID)
-	if sharedTerminal {
-		if title != "" {
-			row.Title = title
-		}
-		return
-	}
-	row.Title = title
+func (d NativeDisplay) Apply(row *proto.Session) {
+	row.Title = d.Title(row.SessionID)
 	row.CodexRoute, row.CodexRouteNote = d.Route(row.SessionID)
 }
 

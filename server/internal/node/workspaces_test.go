@@ -58,7 +58,7 @@ func (h *workspaceHost) Snapshot(context.Context) (*host.Layout, error) {
 
 func TestWorkspacesListKeepsSameNamedSourcesAndReportsFailure(t *testing.T) {
 	a := &workspaceHost{bareHost: bareHost{kind: host.Herdr}, spaces: []host.Space{{ID: "same", Label: "project"}}}
-	b := &workspaceHost{bareHost: bareHost{kind: host.Botmux}, spaces: []host.Space{{ID: "same", Label: "project"}}}
+	b := &workspaceHost{bareHost: bareHost{kind: host.Tmux}, spaces: []host.Space{{ID: "same", Label: "project"}}}
 	n := &Node{hosts: host.NewRegistry(a, b), state: newState()}
 	w := workspaceList(t, n)
 	if len(w) != 2 || w[0].Source == w[1].Source || w[0].SourceID != w[1].SourceID || w[0].Cwd != "" {
@@ -67,7 +67,7 @@ func TestWorkspacesListKeepsSameNamedSourcesAndReportsFailure(t *testing.T) {
 	b.err = errors.New("doc.get: unavailable")
 	partial, err := n.listWorkspaces(context.Background())
 	if err != nil || len(partial.Workspaces) != 1 || partial.Workspaces[0].Source != host.Herdr ||
-		len(partial.Errors) != 1 || partial.Errors[0].Source != host.Botmux || partial.Errors[0].Error != b.err.Error() {
+		len(partial.Errors) != 1 || partial.Errors[0].Source != host.Tmux || partial.Errors[0].Error != b.err.Error() {
 		t.Fatalf("partial catalog = %+v, %v", partial, err)
 	}
 	a.err = host.ErrUnsupported
@@ -82,7 +82,7 @@ func TestWorkspacesListKeepsSameNamedSourcesAndReportsFailure(t *testing.T) {
 
 func TestWorkspacesListEmptyHostWithFailedSource(t *testing.T) {
 	empty := &workspaceHost{bareHost: bareHost{kind: host.Herdr}}
-	failed := &workspaceHost{bareHost: bareHost{kind: host.Botmux}, err: errors.New("botmux observe: timeout")}
+	failed := &workspaceHost{bareHost: bareHost{kind: host.Tmux}, err: errors.New("snapshot: timeout")}
 	n := &Node{hosts: host.NewRegistry(empty, failed), state: newState()}
 	raw, err := n.handle(context.Background(), "workspaces.list", nil)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestWorkspacesListEmptyHostWithFailedSource(t *testing.T) {
 	}
 	got := raw.(proto.WorkspacesResponse)
 	if got.Workspaces == nil || len(got.Workspaces) != 0 || len(got.Errors) != 1 ||
-		got.Errors[0].Source != host.Botmux || got.Errors[0].Error != failed.err.Error() {
+		got.Errors[0].Source != host.Tmux || got.Errors[0].Error != failed.err.Error() {
 		t.Fatalf("empty successful source with failure = %+v", got)
 	}
 	failed.err = nil
@@ -100,26 +100,25 @@ func TestWorkspacesListEmptyHostWithFailedSource(t *testing.T) {
 	}
 }
 
-// A host that is not running on this computer (no tmux server, botmux without a daemon or too old) has no workspaces:
+// A host that is not running on this computer (no tmux server) has no workspaces:
 // not a source error for the board, and not a failure even when nothing else runs (#3023).
 func TestWorkspacesListSkipsHostsNotRunning(t *testing.T) {
 	herdr := &workspaceHost{bareHost: bareHost{kind: host.Herdr}, spaces: []host.Space{{ID: "w1", Label: "project"}}}
 	tmux := &workspaceHost{bareHost: bareHost{kind: host.Tmux},
 		err: host.Mark(errors.New("no tmux server is running"), host.ErrNotRunning)}
-	botmux := &workspaceHost{bareHost: bareHost{kind: host.Botmux},
-		err: host.Mark(errors.New("botmux is too old to list its sessions"), host.ErrNotRunning)}
-	n := &Node{hosts: host.NewRegistry(herdr, tmux, botmux), state: newState()}
+	n := &Node{hosts: host.NewRegistry(herdr, tmux), state: newState()}
 	got, err := n.listWorkspaces(context.Background())
 	if err != nil || len(got.Workspaces) != 1 || got.Workspaces[0].Source != host.Herdr || len(got.Errors) != 0 {
 		t.Fatalf("with hosts not running = %+v, %v", got, err)
 	}
-	n.hosts = host.NewRegistry(tmux, botmux)
+	n.hosts = host.NewRegistry(tmux)
 	got, err = n.listWorkspaces(context.Background())
 	if err != nil || got.Workspaces == nil || len(got.Workspaces) != 0 || len(got.Errors) != 0 {
 		t.Fatalf("nothing running = %+v, %v", got, err)
 	}
 	// A real failure next to one not running is still reported, and alone it is still an error.
-	botmux.err = errors.New("botmux observe: signal: killed")
+	herdr.err = errors.New("snapshot: signal: killed")
+	n.hosts = host.NewRegistry(herdr, tmux)
 	got, err = n.listWorkspaces(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "killed") {
 		t.Fatalf("real failure = %+v, %v", got, err)

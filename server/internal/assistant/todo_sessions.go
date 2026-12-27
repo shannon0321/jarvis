@@ -58,7 +58,7 @@ type delayedDoneCreationStore interface {
 
 // linkDelayedDoneCreation handles a session whose persisted creation id names a card closed after its start outcome
 // became unknown. It is not a general done-card auto-link: only that exact identity qualifies, prior/dismissed links are
-// left alone, and the session does not fall through to workspace or chat adoption. handled means the done identity was
+// left alone, and the session does not fall through to workspace adoption. handled means the done identity was
 // recognized (including an already linked session), so the ordinary open-todo passes must skip it; linked reports a new
 // retained link whose change notifications the outer autoLinkTodos caller publishes with the others.
 func (s *Service) linkDelayedDoneCreation(machine string, c proto.Session, creationID, startError string) (handled, linked bool) {
@@ -185,8 +185,6 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 			pending = append(pending, entry)
 		}
 	}
-	todoEdit.ObserveBotmux(machine, sessions, now)
-	byChat := todoEdit.ChatOwners(now)
 	for _, c := range sessions {
 		if c.Status == proto.StatusOffline {
 			continue
@@ -218,24 +216,6 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 					if target, ok := todoEdit.Find(targetID); ok && target.InPlay() {
 						link(c, target, "space", spKey)
 					}
-				}
-			}
-		}
-
-		// 3. botmux dispatch: the topic was opened by `botmux dispatch` from a session working for an open todo
-		if c.Topic != "" && todoEdit.ActiveOwner(key) == "" {
-			if parent, ok := todoEdit.Dispatcher(c.Topic); ok && parent != key {
-				if target, ok := todoEdit.Find(todoEdit.ActiveOwner(parent)); ok && target.DoneAt == nil {
-					link(c, target, "spawned", parent[0]+"/"+parent[1])
-				}
-			}
-		}
-
-		// 4. botmux chat: the todo most of the chat's other online agents work for, by twice the next one at least
-		if c.Chat != "" && todoEdit.ActiveOwner(key) == "" {
-			if targetID := tododomain.ChatMajority(byChat[c.Chat], key); targetID != "" {
-				if target, ok := todoEdit.Find(targetID); ok && target.DoneAt == nil {
-					link(c, target, "chat", c.Chat)
 				}
 			}
 		}

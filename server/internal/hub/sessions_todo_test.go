@@ -82,13 +82,13 @@ func TestRuntimeSessionsTodoKeepsOwnFoldState(t *testing.T) {
 }
 
 // The sidebar's quick filters on the paged list (#6662): state=working with waiting=1 the sessions only waiting in the
-// background, waiting=0 the others; exclude_pane_source leaves one origin out (the hidden botmux sessions).
+// background, waiting=0 the others; exclude_pane_source leaves one origin out.
 func TestRuntimeSessionsQuickFilters(t *testing.T) {
 	h := newTestHub(t)
 	catalogMachine(h, "mac", nil,
 		proto.Session{SessionID: "w1", State: "working", PaneID: "w1:p1"},
 		proto.Session{SessionID: "w2", State: "working", BackgroundWaiting: true, PaneID: "w2:p1"},
-		proto.Session{SessionID: "lark", State: "idle", PaneID: "botmux:x"},
+		proto.Session{SessionID: "app", State: "idle", SpaceKind: "codex_app"},
 	)
 	ids := func(query string) []string {
 		t.Helper()
@@ -100,10 +100,10 @@ func TestRuntimeSessionsQuickFilters(t *testing.T) {
 		return out
 	}
 	for query, want := range map[string][]string{
-		"state=working&waiting=0":    {"w1"},
-		"state=working&waiting=1":    {"w2"},
-		"exclude_pane_source=feishu": {"w1", "w2"},
-		"pane_source=feishu":         {"lark"},
+		"state=working&waiting=0":     {"w1"},
+		"state=working&waiting=1":     {"w2"},
+		"exclude_pane_source=desktop": {"w1", "w2"},
+		"pane_source=desktop":         {"app"},
 	} {
 		if got := ids(query); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", query, got, want)

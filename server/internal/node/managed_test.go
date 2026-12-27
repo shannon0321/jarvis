@@ -240,7 +240,7 @@ func TestPlainClaudeStartsInTheConfiguredDir(t *testing.T) {
 	if got := n.launcherCommand("jv_strong"); got != "/opt/personad launch jv_strong" {
 		t.Errorf("a managed launcher keeps its own: %q", got)
 	}
-	configureNode(t, n, map[string]any{"botmux": true})
+	configureNode(t, n, map[string]any{"usage_windows": false})
 	if got := n.launcherCommand("claude"); got != `CLAUDE_CONFIG_DIR="$HOME" claude` {
 		t.Errorf("a call without it changed it: %q", got)
 	}

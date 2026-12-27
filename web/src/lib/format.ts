@@ -163,14 +163,14 @@ export function byAttention(a: Session, b: Session): number {
   return (tb ?? "").localeCompare(ta ?? "") || a.session_id.localeCompare(b.session_id) || a.machine_id.localeCompare(b.machine_id);
 }
 
-/** Why it waits for you, in its host's words (a botmux attention), while it needs you; a reason left over from before
+/** Why it waits for you, in its host's words, while it needs you; a reason left over from before
  *  (offline, seen) stays out. */
 export function attentionReason(s: Session): string | undefined {
   const reason = s.attention_reason?.trim();
   return reason && stateOf(s) === "needs_you" ? reason : undefined;
 }
 
-/** A failure notice without the warning sign botmux starts it with: the page draws its own (iOS Session.failureText). */
+/** A failure notice without a leading warning sign: the page draws its own. */
 export function failureText(reason: string): string {
   return reason.trim().replace(/^[\u26A0\uFE0F\s]+/u, "").trim();
 }

@@ -31,9 +31,6 @@ func listKeyFmt(list []proto.Session) string {
 			fmt.Fprintf(&b, "runtime-state:%q/%q/%v/%q\n", s.Cwd, s.Launcher, s.StartedByPersona, s.WorkspaceID)
 		}
 		fmt.Fprintf(&b, "attention:%q/%q/%s\n", s.AttentionReason, s.FailureReason, s.ExternalURL)
-		if s.Chat != "" || len(s.Dispatched) > 0 {
-			fmt.Fprintf(&b, "botmux:%s/%s/%q\n", s.Chat, s.Topic, s.Dispatched)
-		}
 		pane := "none"
 		if s.PaneIndex != nil {
 			pane = fmt.Sprint(*s.PaneIndex)
@@ -187,7 +184,6 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		ParentSpaceID: "p", SlotID: "w1:t1", SlotName: "server", SlotIndex: 2, PaneIndex: &pane, LastText: "先看代码",
 		UpdatedAt: at, Queued: []string{"再跑一次"}, Suggestion: "继续", SpawnFrom: "todo_1@mac/parent",
 		Activity: "在读 tasks.go", ActivityAt: &act, AttentionReason: "等你", FailureReason: "失败", ExternalURL: "https://example.com/t",
-		Chat: "oc_1", Topic: "om_1", Dispatched: []string{"om_2"},
 		Compaction: &proto.Compaction{State: "running", StartedAt: at},
 		Effort:     "high", Efforts: []string{"low", "high"},
 		SourceKind: "codex", SourceThreadID: "th", SourceInstanceID: "in", ReadOnlyReason: "ro",
@@ -236,10 +232,6 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"attention":        func(s *proto.Session) { s.AttentionReason = "等你\"确认\"" },
 		"failure":          func(s *proto.Session) { s.FailureReason = "" },
 		"external_url":     func(s *proto.Session) { s.ExternalURL = "https://example.com/u" },
-		"chat":             func(s *proto.Session) { s.Chat = "oc_2" },
-		"topic":            func(s *proto.Session) { s.Topic = "om_9" },
-		"dispatched":       func(s *proto.Session) { s.Dispatched = []string{"om_2", "om_3"} },
-		"botmux_none":      func(s *proto.Session) { s.Chat, s.Dispatched = "", nil },
 		"slot_id":          func(s *proto.Session) { s.SlotID = "w1:t2" },
 		"slot_index":       func(s *proto.Session) { s.SlotIndex = 0 },
 		"pane_index":       func(s *proto.Session) { zero := 0; s.PaneIndex = &zero },

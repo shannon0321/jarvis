@@ -47,7 +47,7 @@ func TestCheckStartHost(t *testing.T) {
 func TestSessionRowsCarryTheirHost(t *testing.T) {
 	n, _ := testNode(t)
 	n.panes, n.panePIDs = map[string]string{}, map[string]panePID{}
-	for pane, want := range map[string]string{"w1:p1": "herdr", "botmux:s1": "botmux", "": ""} {
+	for pane, want := range map[string]string{"w1:p1": "herdr", "tmux:%3": "tmux", "": ""} {
 		s := proto.Session{SessionID: sidA, PaneID: pane}
 		n.decorate(&s)
 		if s.Host != want {

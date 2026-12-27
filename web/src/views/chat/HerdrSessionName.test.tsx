@@ -29,7 +29,7 @@ beforeEach(() => {
   localStorage.clear();
   resetAgentsDisplay();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/agents/display-settings")) return Response.json({ configured: false, show_botmux: true, use_herdr_tab_name: preferTab });
+    if (url.endsWith("/agents/display-settings")) return Response.json({ use_herdr_tab_name: preferTab });
     if (url.endsWith("/rename")) renameRequests.push(JSON.parse(String(init?.body)));
     return Response.json({});
   }));
@@ -67,6 +67,25 @@ describe("chat header naming", () => {
   it.each(["user@host:~/work/export", ""])("falls back to the tab with the preference off for title %j", (title) => {
     draw({ ...session, title });
     expect(header().textContent).toBe(session.slot_name);
+  });
+
+  it("reads only GET /agents/display-settings, tolerates unknown fields, and keeps the last valid choice on invalid payloads", async () => {
+    draw(session);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ use_herdr_tab_name: true, extra_flag: false }));
+    await act(refreshAgentsDisplay);
+    expect(header().textContent).toBe(session.slot_name);
+
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({}));
+    await act(refreshAgentsDisplay);
+    expect(header().textContent).toBe(session.slot_name);
+
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ use_herdr_tab_name: "yes" }));
+    await act(refreshAgentsDisplay);
+    expect(header().textContent).toBe(session.slot_name);
+
+    const displayCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/agents/display-settings"));
+    expect(displayCalls).toHaveLength(3);
+    expect(displayCalls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
 });
 

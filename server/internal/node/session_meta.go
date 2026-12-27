@@ -49,7 +49,7 @@ type quickMeta struct {
 	// answer is the latest turn's answer from its first words on (transcript.Meta.TurnAnswer); "" when the tail read
 	// held none of its words.
 	answer string
-	// lastTextAt is when the agent last wrote text (botmux's sentinel included: it said something, it is no probe).
+	// lastTextAt is when the agent last wrote text.
 	lastTextAt time.Time
 	// lastPromptAt is when the latest message to the agent came in: the tail's, else the latest known before it (the
 	// session's first when no nearer one is).
@@ -396,7 +396,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		_, succeeded = transcripttail.LastWordsBefore(f, end)
 	}
 	if succeeded && turnmodel.LegacyTurnCutOff(m.lastText) {
-		// The newest closed turn succeeded, but its visible reply was only botmux's sentinel (or tools and thinking):
+		// The newest closed turn succeeded, with only tools or thinking in the reply.
 		// LastText still names an older failure. Do not let the manager's legacy preview fallback revive that failure.
 		// The old reply and its error remain untouched in the transcript.
 		m.lastText, m.answer = "", ""

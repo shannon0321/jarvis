@@ -309,7 +309,7 @@ describe("closing a pane (#7125)", () => {
 
 describe("what a computer that cannot be changed is offered", () => {
   it("an offline machine or another host's node only copies", () => {
-    for (const node of [{ ...tab, online: false }, { ...tab, host: "tmux" }, { ...tab, host: "botmux" }]) {
+    for (const node of [{ ...tab, online: false }, { ...tab, host: "tmux" }]) {
       const k = keys(nodeActions(node, deps()));
       expect(k).toEqual(["node-copy-path", "node-copy-id", "node-copy-branch"]);
     }
@@ -362,7 +362,7 @@ describe("新建 worktree… (#2431)", () => {
     expect(keys(nodeActions({ ...ws, canWorktree: false }, d))).not.toContain("node-worktree");
     expect(keys(nodeActions({ ...ws, canWorktree: undefined }, d))).not.toContain("node-worktree");
     expect(keys(nodeActions({ ...ws, online: false }, d))).not.toContain("node-worktree");
-    expect(keys(nodeActions({ ...ws, host: "botmux" }, d))).not.toContain("node-worktree");
+    expect(keys(nodeActions({ ...ws, host: "tmux" }, d))).not.toContain("node-worktree");
     expect(keys(nodeActions({ ...ws, workspaceId: undefined }, d))).not.toContain("node-worktree");
     expect(keys(nodeActions({ ...ws, kind: "tab", tabId: "w1:t1", paneId: "w1:p1" }, d))).not.toContain("node-worktree");
     expect(keys(nodeActions(ws, deps()))).not.toContain("node-worktree");

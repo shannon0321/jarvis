@@ -134,8 +134,8 @@ export function ChatDockNotices({ mid, sid, session, isMain, archivedHere, gate,
   </>;
 }
 
-/** Above the composer while a session needs you and its host says why (a botmux attention, iOS AttentionNote):
- *  the reason and "Open in Lark" its topic. */
+/** Above the composer while a session needs you and its host says why:
+ *  the reason and its optional external link. */
 function AttentionNote({ session }: { session: Session }) {
   const reason = attentionReason(session);
   if (!reason) return null;

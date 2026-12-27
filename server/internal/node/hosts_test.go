@@ -60,9 +60,9 @@ func TestMissingCapabilityIsUnsupported(t *testing.T) {
 		t.Fatalf("hostCap = %v", err)
 	}
 	// A pane of a known host that this machine does not have is not sent to herdr.
-	_, _, err := n.paneHost("botmux:a")
-	if err == nil || err.Error() != "no botmux host on this machine" {
-		t.Fatalf("paneHost(botmux:a) = %v", err)
+	_, _, err := n.paneHost("tmux:%3")
+	if err == nil || err.Error() != "no tmux host on this machine" {
+		t.Fatalf("paneHost on missing tmux host = %v", err)
 	}
 	if _, err := hostCap[host.Launcher](&Node{hosts: host.NewRegistry(&bareHost{kind: host.Tmux})}); err == nil ||
 		err.Error() != "no herdr host on this machine" {

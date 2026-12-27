@@ -13,8 +13,8 @@ import (
 
 // herdr said idle through a whole turn of a Codex joined on its app-server (#4865): a reporter holding the pane decides
 // its state there (#4657), and the node took herdr's word for a Codex as it was. A Codex the host calls done, idle or
-// unknown is working while its title shows Codex's spinner; blocked and working keep the host's word, as do botmux's
-// sessions and agents other than Claude and Codex.
+// unknown is working while its title shows Codex's spinner; blocked and working keep the host's word, as do
+// agents other than Claude and Codex.
 func TestCodexStatusOverTheHost(t *testing.T) {
 	n := &Node{}
 	for _, tc := range []struct {
@@ -31,7 +31,6 @@ func TestCodexStatusOverTheHost(t *testing.T) {
 		{"a braille cell that is no frame", "codex", "w1:p1", proto.StatusDone, "⣿ fix | repo", proto.StatusDone},
 		{"blocked stays", "codex", "w1:p1", proto.StatusBlocked, "⠦ fix | repo", proto.StatusBlocked},
 		{"working stays", "codex", "w1:p1", proto.StatusWorking, "fix | repo", proto.StatusWorking},
-		{"botmux's word", "codex", "botmux:s1", proto.StatusIdle, "⠦ fix | repo", proto.StatusIdle},
 		{"not a Codex", "pi", "w1:p1", proto.StatusIdle, "⠦ fix", proto.StatusIdle},
 	} {
 		a := host.Agent{Agent: tc.agent, PaneID: tc.pane, AgentStatus: tc.status, RawTitle: tc.title}

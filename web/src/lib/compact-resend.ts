@@ -6,7 +6,7 @@
 // - Original user payload (raw text including contexts/files/attachments + full text + image bytes) is captured before
 //   compaction; if original content/image bytes cannot be recovered, automatic resend is withheld rather than silently
 //   dropping attachments or degrading to a generic prompt.
-// - Sessions that do not support compaction (non-Claude terminals, runtimes, botmux, offline, read-only, or hubs
+// - Sessions that do not support compaction (non-Claude terminals, runtimes, offline, read-only, or hubs
 //   without `assistant_compact`) are not offered a broken action.
 import { scheduledRunSource } from "./message-source";
 import { IMAGE_LIMIT_CODE, isRetryText } from "./api-errors";
@@ -61,7 +61,7 @@ export function isImageLimitError(lineCode: string | undefined, sessionCode: str
  * Determines whether "Compact and send again" can be safely offered for `session`.
  * - Blocked (setup gate), offline/manager-offline, currently working/sending, stopped, or unable to send: never offered.
  * - Persona assistant conversations: requires hub `assistant_compact`.
- * - Agent chats: live terminal Claude Code sessions only (`!source_kind`, Claude agent, not botmux, not offline/needs_you).
+ * - Agent chats: live terminal Claude Code sessions only (`!source_kind`, Claude agent, not offline/needs_you).
  */
 export function compactResendSupport(session: Session | undefined, opts: CompactResendOptions): CompactResendSupport {
   if (!session || opts.blocked || opts.offline || opts.working || opts.outgoing || opts.stopped) {
@@ -75,7 +75,6 @@ export function compactResendSupport(session: Session | undefined, opts: Compact
   }
   if (opts.composerDisabled) return { supported: false, mode: null };
   if (session.source_kind) return { supported: false, mode: null };
-  if (session.host === "botmux") return { supported: false, mode: null };
   if (session.agent && session.agent !== "claude") return { supported: false, mode: null };
   const st = stateOf(session);
   if (st === "offline" || st === "needs_you" || st === "working") return { supported: false, mode: null };

@@ -602,8 +602,8 @@ func TestIndexRowReuseMatchesFullPath(t *testing.T) {
 			r.Subagents = []proto.Subagent{{ID: "sub", Running: n%2 == 0}}
 			r.Workflows = []proto.Workflow{{TaskID: "flow", Running: n%3 == 0}}
 		},
-		func(r *proto.Session, n int) { // pane_source: desktop, feishu, terminal, unknown
-			r.SourceKind, r.SourceInstanceID, r.PaneID = cycle(n, "runtime", "", "", ""), cycle(n, "orca", "", "", ""), cycle(n, "", "botmux:topic", "herdr:1", "")
+		func(r *proto.Session, n int) { // pane_source: desktop, terminal, unknown
+			r.SourceKind, r.SourceInstanceID, r.PaneID = cycle(n, "runtime", "", "", ""), cycle(n, "orca", "", "", ""), cycle(n, "", "tmux:%2", "herdr:1", "")
 			r.Agent = cycle(n, "claude", "codex")
 		},
 		func(r *proto.Session, n int) {

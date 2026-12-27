@@ -120,7 +120,7 @@ func TestTheOwnListAtItsEdges(t *testing.T) {
 	} else if b, _ := os.ReadFile(copies[0]); !strings.Contains(string(b), "theirs") {
 		t.Fatalf("the copy: %s", b)
 	}
-	for _, bad := range []string{`{"ID":"caps","kind":"link"}`, `{"id":"typed","kind":"link","botmux":"yes"}`} {
+	for _, bad := range []string{`{"ID":"caps","kind":"link"}`, `{"id":"typed","kind":"link","herdr_autostart":"yes"}`} {
 		if err := d.putMachine(ctx, json.RawMessage(bad)); !isCode(err, "invalid_params") {
 			t.Fatalf("put %s: %v", bad, err)
 		}

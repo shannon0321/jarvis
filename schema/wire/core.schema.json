@@ -3025,9 +3025,6 @@
           },
           "type": "array"
         },
-        "chat": {
-          "type": "string"
-        },
         "children": {
           "$ref": "#/$defs/SessionChildrenWire"
         },
@@ -3069,12 +3066,6 @@
         },
         "deleted": {
           "type": "boolean"
-        },
-        "dispatched": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "effort": {
           "type": "string"
@@ -3379,9 +3370,6 @@
         },
         "tool_loop": {
           "$ref": "#/$defs/ToolLoopWire"
-        },
-        "topic": {
-          "type": "string"
         },
         "turn_error": {
           "type": "string"

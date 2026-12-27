@@ -132,7 +132,7 @@ func TestMalformedTokens(t *testing.T) {
 }
 
 func TestPaneSourceParameters(t *testing.T) {
-	for _, source := range []string{"terminal", "feishu", "desktop", "unknown"} {
+	for _, source := range []string{"terminal", "desktop", "unknown"} {
 		values := url.Values{"pane_source": {source}}
 		o, err := Parse(values)
 		if !Enabled(values) || err != nil || o.PaneSource != source {
@@ -141,7 +141,7 @@ func TestPaneSourceParameters(t *testing.T) {
 	}
 	for _, values := range []url.Values{
 		{"pane_source": {""}}, {"pane_source": {"runtime"}}, {"pane_source": {"Terminal"}},
-		{"pane_source": {"terminal,feishu"}}, {"pane_source": {" terminal"}},
+		{"pane_source": {"terminal,desktop"}}, {"pane_source": {" terminal"}},
 		{"pane_source": {"terminal", "terminal"}}, {"pane_source": nil},
 	} {
 		_, err := Parse(values)

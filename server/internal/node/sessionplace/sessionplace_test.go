@@ -17,8 +17,8 @@ func TestAStartingSessionIsInTheSpaceItWasAskedForOrGiven(t *testing.T) {
 	if s.SpaceKind != host.Herdr || s.SpaceID != "w1" || s.WorkspaceID != "w1" || s.SlotID != "" || s.TabID != "" {
 		t.Fatalf("a start is in the workspace it was asked for, on the default host: %+v", s)
 	}
-	Starting(&s, Place{Kind: host.Botmux, SpaceID: "w2", SlotID: "t2"})
-	if s.SpaceKind != host.Botmux || s.SpaceID != "w2" || s.WorkspaceID != "w2" || s.SlotID != "t2" || s.TabID != "t2" {
+	Starting(&s, Place{Kind: host.Tmux, SpaceID: "w2", SlotID: "t2"})
+	if s.SpaceKind != host.Tmux || s.SpaceID != "w2" || s.WorkspaceID != "w2" || s.SlotID != "t2" || s.TabID != "t2" {
 		t.Fatalf("a start is in the space and tab its host made for it: %+v", s)
 	}
 }

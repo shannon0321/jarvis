@@ -18,7 +18,7 @@ export function mostUrgent(list: readonly Session[]): Session | undefined {
 }
 
 // herdr counts its panes up in base 36 ("w4R:pW", "w4R:p2E", "w4R:p3A"): the order they were opened in. Another host's
-// ids that end in a decimal number ("tmux:%11") are ordered by it; the rest ("botmux:<uuid>") carry no order and go last.
+// ids that end in a decimal number ("tmux:%11") are ordered by it; ids without a trailing number carry no order and go last.
 function paneNumber(s: Session): number {
   const herdr = s.pane_id?.match(/:p([0-9A-Za-z]+)$/);
   if (herdr) {

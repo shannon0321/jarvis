@@ -12,7 +12,7 @@ import (
 )
 
 // A start opens in herdr unless it names the Antigravity companion (session.start's host "agy", proto.HostAgy), or it
-// adopts a pane of another host (a launcher switch in a tmux or botmux pane). Carried in the start's context, like an
+// adopts a pane of another host (a launcher switch in a tmux pane). Carried in the start's context, like an
 // adopted pane (panes_actions.go).
 
 type startHostKey struct{}
@@ -50,7 +50,7 @@ func (n *Node) checkStartHost(kind string) error {
 	return fmt.Errorf("unknown host %q", kind)
 }
 
-// launcherFor is the host of kind as a Launcher. One that cannot start sessions (tmux, botmux) is refused, so a start
+// launcherFor is the host of kind as a Launcher. One that cannot start sessions (tmux) is refused, so a start
 // there does not show "unsupported: <kind> cannot do this".
 func (n *Node) launcherFor(kind string) (host.Launcher, error) {
 	launch, err := hostCapFor[host.Launcher](n, kind)

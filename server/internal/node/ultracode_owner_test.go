@@ -18,6 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude/terminal"
 
+	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -602,23 +603,18 @@ func TestUltracodeRequestBackToTheCurrentValueCancelsTheQueue(t *testing.T) {
 	}
 }
 
-// botmux takes messages only: the switch is refused at once, and a switch queued before (an older node) ends with a
-// note, and a regular message can still go through.
-func TestBotmuxRefusesUltracode(t *testing.T) {
-	n, f, _, home := bmxNode(t)
-	f.rows = []map[string]any{bmxRow(sidA, "claude-code", "alive", "idle", false, "a")}
-	writeTranscript(t, home, bmxCwd, sidA, time.Now().Add(-time.Minute), `{"type":"user","message":{"role":"user","content":"hi"}}`)
-	s := byID(listSessions(t, n))[sidA]
-	if s.PaneID == "" {
-		t.Fatalf("row: %+v", s)
-	}
+func TestScreenlessHostRefusesUltracode(t *testing.T) {
+	n, _ := testNode(t)
+	n.hosts = host.NewRegistry(&screenlessHost{bareHost{kind: host.Herdr}})
+	a := claudeIn("w1:p1", sidA, proto.StatusIdle)
+	n.agents = map[string]host.Agent{sidA: a}
 	if err := requestUltra(t, n, true); refusalCode(err) != ultracodeUnsupportedCode {
 		t.Fatalf("refusal: %v", err)
 	}
 	n.mu.Lock()
 	n.ultracodeLocked(sidA).pending = ultraBool(true)
 	n.mu.Unlock()
-	if _, err := n.applyUltracode(context.Background(), sidA, s.PaneID); refusalCode(err) != ultracodeUnsupportedCode {
+	if _, err := n.applyUltracode(context.Background(), sidA, a.PaneID); refusalCode(err) != ultracodeUnsupportedCode {
 		t.Fatalf("queued: %v", err)
 	}
 	n.mu.Lock()
@@ -627,15 +623,6 @@ func TestBotmuxRefusesUltracode(t *testing.T) {
 	n.mu.Unlock()
 	if pending != nil || note != ultracodeScreenlessNote {
 		t.Fatalf("pending %v note %q", pending, note)
-	}
-	if got := f.sent(); len(got) != 0 {
-		t.Fatalf("sent to botmux: %v", got)
-	}
-	if err := n.send(context.Background(), sidA, "继续", nil, sendOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.sent(); len(got) != 1 || got[0]["instruction"] != "继续" {
-		t.Fatalf("sent: %v", got)
 	}
 }
 

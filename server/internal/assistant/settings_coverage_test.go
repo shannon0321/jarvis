@@ -1,23 +1,21 @@
 package assistant
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/peera2a"
-	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 )
 
-// settingsWritePrefixes covers settings routes used by the web app and the per-machine botmux route.
+// settingsWritePrefixes covers settings routes used by the web app.
 var settingsWritePrefixes = []string{
 	"/api/v1/model-config/", "/api/v1/launchers", "/api/v1/assistant/knowledge/", "/api/v1/assistant/saved-prompts",
 	"/api/v1/agents/display-settings", "/api/v1/ui/prefs", "/api/v1/resources", "/api/v1/a2a/peers", "/api/v1/a2a/discover",
-	"/api/v1/a2a/pairing-requests", "/api/v1/assistant/recovery", "/api/v1/machines/{mid}/botmux",
+	"/api/v1/a2a/pairing-requests", "/api/v1/assistant/recovery",
 }
 
 // settingsWriteCoverage is, for each of those routes, the persona_settings key that makes the same change in
@@ -57,7 +55,6 @@ var settingsWriteCoverage = map[string]string{
 	assistantwire.A2APairingApproveRoute:       "exempt: the owner's own decision on a pairing request",
 	assistantwire.A2APairingRejectRoute:        "exempt: the owner's own decision on a pairing request",
 	"POST /api/v1/assistant/recovery/revert":   "assistant.recovery",
-	"PUT /api/v1/machines/{mid}/botmux":        "machines.botmux",
 }
 
 // Every write the web's settings forms make has a persona_settings key that makes the same change in conversation, or
@@ -79,12 +76,6 @@ func TestSettingsWriteRoutesHaveConversationKeys(t *testing.T) {
 		}
 	}
 	_, s, _ := mainRecoveryService(t)
-	// machines.botmux is offered while the manager's devices switch botmux, as the real ones do (settings_owned_test.go);
-	// the fake hub's do not, so it is read from the entries such devices get.
-	withDevices := map[string]bool{}
-	for _, e := range (settings.Owned{Botmux: coverageBotmux{}, Machines: func(context.Context) []assistantwire.Device { return nil }}).Entries() {
-		withDevices[e.Key] = true
-	}
 	checked := map[string]bool{}
 	for route, key := range settingsWriteCoverage {
 		if !declared[route] {
@@ -94,17 +85,8 @@ func TestSettingsWriteRoutesHaveConversationKeys(t *testing.T) {
 			continue
 		}
 		checked[key] = true
-		if withDevices[key] {
-			continue
-		}
 		if out, isErr := mainSettingsCall(t, s, fmt.Sprintf(`{"action":"describe","key":%q}`, key)); isErr {
 			t.Errorf("%s is covered by %s, which persona_settings does not describe: %s", route, key, out)
 		}
 	}
 }
-
-// coverageBotmux is devices that switch botmux, for the keys such devices get.
-type coverageBotmux struct{}
-
-func (coverageBotmux) Botmux(context.Context, string) (on, ok bool)  { return false, true }
-func (coverageBotmux) SetBotmux(context.Context, string, bool) error { return nil }

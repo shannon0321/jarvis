@@ -153,7 +153,7 @@ func TestSendWithNothingToConfirmTakesOneLook(t *testing.T) {
 	}
 }
 
-// No screen to look at after the prompt (botmux has none; here a read that cannot be made): one try, as before, not a
+// No screen to look at after the prompt (a read that cannot be made): one try, as before, not a
 // wait for the window.
 func TestEnsureSubmittedWithoutAScreenTakesOneLook(t *testing.T) {
 	withSubmitGrace(t, 10*time.Millisecond)

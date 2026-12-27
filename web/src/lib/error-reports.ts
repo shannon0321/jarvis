@@ -46,7 +46,7 @@ const truncate = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "
 
 // The words of the hub's API paths; any other segment (a machine, session, item id, a name) becomes `:id`.
 const API_WORDS = new Set(
-  ("accounts agents archive assistant attach auth auto-upgrade before bind binding blob blocked botmux bots browser bulk catalog " +
+  ("accounts agents archive assistant attach auth auto-upgrade before bind binding blob blocked bots browser bulk catalog " +
     "channels chats check claude-dirs close code comments computer config connectors contributions conversations convert create " +
     "current data days decisions deploy diff dirs discover dismiss doc doctor documents done draft enabled engine error-reports " +
     "events extensions file files find fix flags fork fresh fs full git health herdr history hub image import inbox info install " +

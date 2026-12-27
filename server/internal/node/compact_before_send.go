@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/backoff"
-	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -108,9 +107,6 @@ func (n *Node) compactableRuntime(id string) (bool, string) {
 	a, ok := n.agent(id)
 	if !ok {
 		return false, "it does not run in one of Persona's terminals"
-	}
-	if host.ParsePane(a.PaneID).Kind == host.Botmux {
-		return false, "botmux runs it"
 	}
 	switch a.Agent {
 	case "claude", "codex":
