@@ -197,6 +197,7 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	enableSupervisorDispatch(t, s, settings)
+	setDispatchTiers(t, s, f)
 	before := len(s.todosOf(ctx, "*"))
 	for _, tc := range []struct {
 		name, problem string
@@ -215,6 +216,8 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 		{name: "related", fields: map[string]any{"related_to": []string{piece.ID}}, problem: "require Main"},
 		{name: "attachments", fields: map[string]any{"attachments": []int{1}}, problem: "require Main"},
 		{name: "supervisor", fields: map[string]any{"supervisor": true}, problem: "workers only"},
+		{name: "incompatible supervisor", fields: map[string]any{"tier": "project"}, problem: "requires a different supervisor"},
+		{name: "qualified model", fields: map[string]any{"model": "project-relay/worker-example"}, problem: "requires a different supervisor"},
 		{name: "leader", fields: map[string]any{"role": "leader"}, problem: "workers only"},
 		{name: "effects with omitted phase", fields: map[string]any{"effects": []string{"merge"}}, problem: "effects"},
 		{name: "effects in verify phase", fields: map[string]any{"phase": "verify", "effects": []string{"merge"}}, problem: "effects"},
@@ -245,6 +248,30 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 		!strings.Contains(resultText(res), "Dispatch is closed for this class.") {
 		t.Fatalf("scoped planning skipped the dispatch policy: %s", resultText(res))
 	}
+}
+
+func TestScopedSupervisorDispatchKeepsPersonalWorkOffDedicatedLaunchers(t *testing.T) {
+	s, f, settings := policyMain(t)
+	root, lead := seatDispatchSupervisor(t, s, f, "")
+	enableSupervisorDispatch(t, s, settings)
+	paired := setDispatchTiers(t, s, f)["supervisor-project"]
+	row := boxAgent(lead.SessionID)
+	row.Launcher, row.Model, row.Effort = paired.Launcher, paired.Model, paired.Effort
+	f.setSessions("box", row)
+	args := briefTask(map[string]any{"tier": "simple"})
+	if res := leadCall(s, lead, "task_plan", args); !res.IsError || !strings.Contains(resultText(res), "requires a different supervisor") || f.agentCount() != 0 {
+		t.Fatalf("scoped dispatch crossed profiles: %s", resultText(res))
+	}
+	args["part_of"] = root.ID
+	res, err := runResult(t, s, "conv1", "task_plan", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := workReceipt(t, "task_plan", res).TodoIDs[0]
+	if supervisorOf(todoNow(s, id)) != "conv1" {
+		t.Fatal("the dedicated supervisor took over a personal task")
+	}
+	checkPlanSupervisor(t, resultText(res), id, "You supervise this task")
 }
 
 func TestScopedSupervisorDispatchSeatBoundary(t *testing.T) {

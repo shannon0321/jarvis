@@ -3,6 +3,7 @@ package assistant
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -11,6 +12,11 @@ import (
 func dispatchProfile(t *testing.T) (*Service, *fakeHub, map[string]ModelTier) {
 	t.Helper()
 	s, f := newQuietServiceOn(t, todoTestDB(t))
+	return s, f, setDispatchTiers(t, s, f)
+}
+
+func setDispatchTiers(t *testing.T, s *Service, f *fakeHub) map[string]ModelTier {
+	t.Helper()
 	tiers := map[string]ModelTier{
 		"simple":             {Launcher: "claude", Model: "personal-example", Effort: "high"},
 		"project":            {Launcher: "project-relay", Model: "worker-example", Effort: "high"},
@@ -20,7 +26,7 @@ func dispatchProfile(t *testing.T) (*Service, *fakeHub, map[string]ModelTier) {
 	f.mu.Lock()
 	f.zshrc = map[string][]proto.Launcher{"box": {{Name: "claude", Source: "path"}, {Name: "project-relay", Source: "zshrc"}}}
 	f.mu.Unlock()
-	return s, f, tiers
+	return tiers
 }
 
 func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
@@ -62,12 +68,11 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 	}
 }
 
-// A subtask whose model profile has a supervisor of its own is not supervised with the others, whatever the request's
-// supervisor runs on: it stays with Main, until it is given that supervisor itself.
-func TestASubtaskWithASupervisorProfileOfItsOwnIsNotShared(t *testing.T) {
+func TestIncompatiblePairedSupervisorStaysWithMain(t *testing.T) {
 	for name, existing := range map[string]ModelTier{
-		"another model":  {Launcher: "claude", Model: "review-example", Effort: "high"},
-		"the paired one": {Launcher: "project-relay", Model: "review-example", Effort: "high"},
+		"another launcher": {Launcher: "claude", Model: "review-example", Effort: "high"},
+		"another model":    {Launcher: "project-relay", Model: "general-review-example", Effort: "high"},
+		"another effort":   {Launcher: "project-relay", Model: "review-example", Effort: "low"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, f, tiers := dispatchProfile(t)
@@ -102,7 +107,13 @@ func TestASubtaskWithASupervisorProfileOfItsOwnIsNotShared(t *testing.T) {
 			if supervisorOf(own) != "conv1" || supervisorOf(shared) != ref || supervisorOf(todoNow(s, parent.ID)) != ref {
 				t.Fatalf("own %s, shared %s, request %s: %s", supervisorOf(own), supervisorOf(shared), supervisorOf(todoNow(s, parent.ID)), answer)
 			}
+			checkPlanSupervisor(t, answer, own.ID, "You supervise this task")
+			checkPlanSupervisor(t, answer, shared.ID, "A supervisor Agent supervises this task")
 			waitFor(t, "the workers", func() bool { return len(todoNow(s, own.ID).Agents) == 1 && len(todoNow(s, shared.ID).Agents) == 1 })
+			lead, _ := supervisorAgentOf(s, parent.ID)
+			if got := leadCall(s, lead, "agent_read", map[string]any{"todo_id": own.ID}); !got.IsError || !strings.Contains(resultText(got), "not one of your workers") {
+				t.Fatalf("an incompatible supervisor reached the worker: %s", resultText(got))
+			}
 			said, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": parent.ID, "supervisor": "agent"})
 			if err != nil || !strings.Contains(said, "supervises 2 open to-dos") || !strings.Contains(said, "You keep supervising "+own.ID) {
 				t.Fatalf("which ones stay is not said: %s %v", said, err)
@@ -124,6 +135,126 @@ func TestASubtaskWithASupervisorProfileOfItsOwnIsNotShared(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkPlanSupervisor(t *testing.T, answer, id, want string) {
+	t.Helper()
+	for line := range strings.SplitSeq(answer, "\n") {
+		if strings.Contains(line, "→ todo "+id+" ") && strings.Contains(line, want) && !strings.Contains(answer, "supervises them") {
+			return
+		}
+	}
+	t.Errorf("expected %q for %s in %s", want, id, answer)
+}
+
+func pairedDispatchService(t *testing.T) (*Service, *fakeHub, map[string]ModelTier) {
+	t.Helper()
+	f := newFakeHub().withMachine()
+	f.ownModels, f.known["conv1"] = true, true
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
+	f.setSessions("box")
+	s := newServiceOn(t, f, todoTestDB(t))
+	t.Cleanup(s.fleet.q.Close)
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	return s, f, setDispatchTiers(t, s, f)
+}
+
+func TestPairedSupervisorCandidatesRespectTheRootProfile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f, tiers := pairedDispatchService(t)
+		worker := boxAgent("parent-worker")
+		worker.Launcher = tiers["simple"].Launcher
+		f.setSessions("box", worker)
+		root := onBoxTask(t, s, worker.SessionID, "conv1", false, "Check the package")
+		var tasks []map[string]any
+		for _, name := range []string{"build", "test", "docs", "report"} {
+			tasks = append(tasks, part(root.ID, name, map[string]any{"tier": "project"}))
+		}
+		answer := pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": tasks})
+		synctest.Wait()
+		if todoNow(s, root.ID).SupervisorChoice != "" || len(seatNotices(s, "conv1")) != 0 || f.agentCount() != 4 {
+			t.Fatalf("incompatible workers triggered automatic supervision: %s", answer)
+		}
+		choose(t, s, root.ID, taskleader.ByAgent)
+		answer = pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{
+			part(root.ID, "qualified", map[string]any{"model": "project-relay/worker-example"}),
+		}})
+		synctest.Wait()
+		child := mustTodo(t, s, "qualified")
+		checkPlanSupervisor(t, answer, child.ID, "You supervise this task")
+		if supervisorOf(child) != "conv1" || strings.Contains(answer, "supervisor Agent") {
+			t.Fatalf("a mismatched supervisor was promised: %s", answer)
+		}
+	})
+}
+
+func TestPairedSupervisorSharesFollowUpAndTakesItBackWithoutRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f, tiers := pairedDispatchService(t)
+		root := createRequestAndPiece(t, s, "conv1", "Publish notes", "", "", nil)
+		plan := func(title string, more map[string]any) (Todo, string) {
+			t.Helper()
+			more["title"], more["tier"], more["prompt"] = title, "project", "Check the release notes"
+			args := briefTask(more)
+			args["part_of"] = root.ID
+			answer := pieceTool(t, s, "conv1", "task_plan", args)
+			synctest.Wait()
+			return mustTodo(t, s, title), answer
+		}
+		prior, initial := plan("Draft notes", map[string]any{"supervisor": true})
+		checkPlanSupervisor(t, initial, prior.ID, "You supervise this task")
+		// The session inventory has not caught up with the successful start.
+		if err := s.startSeat(root.ID); err != nil {
+			t.Fatal(err)
+		}
+		lead, _ := supervisorAgentOf(s, root.ID)
+		ref := leaderRef(lead.MachineID, lead.SessionID)
+		starts := f.started()
+		if len(starts) != 2 || starts[1]["model"] != tiers["supervisor-project"].Model || supervisorOf(todoNow(s, prior.ID)) != ref {
+			t.Fatalf("initial worker did not get its paired supervisor: %q", ref)
+		}
+		row := boxAgent(lead.SessionID)
+		row.Launcher, row.Model, row.Effort = starts[1]["launcher"].(string), starts[1]["model"].(string), starts[1]["effort"].(string)
+		f.setSessions("box", row, boxAgent(prior.Agents[0].SessionID))
+		child, answer := plan("Verify notes", map[string]any{"supersedes": prior.ID, "on_done": "wake"})
+		if child.PartOf != root.ID || s.successorOf(prior.ID) != child.ID || supervisorOf(child) != ref || len(child.Agents) != 1 {
+			t.Fatalf("follow-up %s under %s supervised by %q, want %q: %s", child.ID, child.PartOf, supervisorOf(child), ref, answer)
+		}
+		checkPlanSupervisor(t, answer, child.ID, "A supervisor Agent supervises this task")
+		f.setSessions("box", row, boxAgent(child.Agents[0].SessionID))
+		read := func() proto.ToolResult { return leadCall(s, lead, "agent_read", map[string]any{"todo_id": child.ID}) }
+		if res := read(); res.IsError {
+			t.Fatal(resultText(res))
+		}
+		if res := leadCall(s, lead, "agent_send", map[string]any{"todo_id": child.ID, "text": "Check the version"}); res.IsError {
+			t.Fatal(resultText(res))
+		}
+		synctest.Wait()
+		if !strings.Contains(toSession(f, child.Agents[0]), "Check the version") {
+			t.Fatal("the worker did not receive the supervisor's message")
+		}
+		update := func(choice string) string {
+			t.Helper()
+			said := pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": child.ID, "supervisor": choice})
+			synctest.Wait()
+			return said
+		}
+		update("main")
+		if supervisorOf(todoNow(s, child.ID)) != "conv1" || !read().IsError {
+			t.Fatal("Main did not take back supervision")
+		}
+		said := update("parent")
+		cur := todoNow(s, child.ID)
+		if supervisorOf(cur) != ref || !strings.Contains(said, "supervises 1 open to-do") || read().IsError ||
+			f.agentCount() != 3 || len(cur.Agents) != 1 || cur.Agents[0].SessionID != child.Agents[0].SessionID {
+			t.Fatalf("parent handoff: %s, supervisor %q, agents %+v", said, supervisorOf(cur), cur.Agents)
+		}
+		s.reviewStoppedWorkers(t.Context(), cur)
+		leadAccepts(t, s, lead, child.ID)
+		if todoNow(s, child.ID).DoneAt == nil {
+			t.Fatal("the supervisor did not close the reviewed subtask")
+		}
+	})
 }
 
 func TestIdleModelOverrideCannotUseAnotherProfilesLauncher(t *testing.T) {

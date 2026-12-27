@@ -1178,6 +1178,12 @@ func (s *Service) leaderTaskPlan(ctx context.Context, root Todo, lead TodoAgent,
 		if !active || current.ID != root.ID || current.Origin != root.Origin {
 			return errLeaderScope
 		}
+		tiers := s.supervisionTiers(ctx)
+		for _, task := range tasks {
+			if !s.leaderAllowsTier(ctx, tiers, task.workerTier(tiers), lead) {
+				return fmt.Errorf("task %q requires a different supervisor. Ask Main to dispatch it", task.Title)
+			}
+		}
 		_, err := s.checkLeaderPlanScope(ctx, current, lead, check)
 		return err
 	}

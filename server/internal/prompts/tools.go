@@ -78,14 +78,10 @@ func RenderAgyDeferred(in AgyDeferred) string { return render("tools/agy_deferre
 // RenderCatalogSources goes with a persona_call listing too long for one page, which names each source instead.
 func RenderCatalogSources() string { return render("tools/catalog_sources", nil) }
 
-// PlanReceipt is task_plan's answer: each task as it was queued, the plan (whose receipt distinguishes a queued plan
-// from verified startup), who supervises the tasks ("self", "main", "agent" for a supervisor Agent, a leader
-// conversation's id, or "" for none) and the notices on duplicates and possible parents, already rendered. Unasked: the
-// supervisor Agent was chosen with this plan because so many parts of the request are open, not by the conversation.
+// PlanReceipt records dispatch separately from verified startup.
 type PlanReceipt struct {
-	Tasks                                 []PlanReceiptTask
-	Plan, Supervisor, Duplicates, Parents string
-	Unasked                               bool
+	Tasks                     []PlanReceiptTask
+	Plan, Duplicates, Parents string
 }
 
 // PlanReceiptTask is one queued task: its start error, or its to-do and the queue it waits in, with its phase, whether
@@ -95,6 +91,8 @@ type PlanReceiptTask struct {
 	Unenforced, WaitingOn                                []string
 	Rules                                                string // the owner's rules it was handed (RenderRulesReceipt)
 	PreviousLaunchUnconfirmed                            bool
+	Supervisor                                           string // current owner: self, main, agent or a conversation ID
+	Pending, Unasked                                     bool   // the request's supervisor is pending or was chosen automatically
 }
 
 // RenderPlanReceipt is task_plan's answer once its plan is queued.

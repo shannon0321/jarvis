@@ -293,8 +293,11 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
 		return proto.ToolResult{}, err
 	}
-	seated := map[string]bool{} // the to-dos a supervisor Agent was chosen for before this plan
-	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return t.SupervisorChoice == string(taskleader.ByAgent) }) {
+	seated := map[string]bool{} // Seats that already existed or were requested explicitly.
+	for _, t := range s.openTodos(ctx, func(t *Todo) bool {
+		_, active := todoSupervisorAgent(*t)
+		return active || t.SupervisorChoice == string(taskleader.ByAgent)
+	}) {
 		seated[t.ID] = true
 	}
 	s.planRules(ctx, p.Tasks)
@@ -311,6 +314,12 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		receipt.Parents = s.planParents(ctx, sessionID, started.Tasks)
 	}
 	dispatch := proto.WorkReceipt{V: 1, Tool: "task_plan", PlanID: started.ID, Count: len(started.Tasks)}
+	main := s.settings(ctx).Main
+	for _, t := range started.Tasks {
+		if t.AutoSupervisor && t.Error == "" {
+			seated[cmp.Or(s.partOf(t.TodoID), t.TodoID)] = true
+		}
+	}
 	for _, t := range started.Tasks {
 		row := prompts.PlanReceiptTask{
 			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
@@ -321,21 +330,24 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		if t.Queue != nil && t.Queue.Key == requestGateKey {
 			row.WaitingOn = t.Queue.Blockers
 		}
-		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && todo.Supervision != nil {
-			receipt.Supervisor = todo.Supervision.Supervisor
-			if seat := s.seatOf(todo); seat != "" {
-				receipt.Supervisor = "agent"
-				receipt.Unasked = !seated[seat] && !slices.ContainsFunc(started.Tasks, func(t PlanTask) bool { return t.AutoSupervisor })
+		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && supervisorOf(todo) != "" {
+			// Only the ledger records a completed handoff. One plan can have several supervisors.
+			switch owner := supervisorOf(todo); {
+			case s.agentSupervised(todo):
+				row.Supervisor = "agent"
+			case owner == sessionID:
+				row.Supervisor = "self"
+			case owner == main:
+				row.Supervisor = "main"
+			default:
+				row.Supervisor = owner
+			}
+			if seat, chosen := s.todoNow(s.seatOf(todo)); chosen {
+				row.Pending = row.Supervisor != "agent" && s.pendingSeat(ctx, todo, seat)
+				row.Unasked = !seated[seat.ID] && (row.Pending || row.Supervisor == "agent")
 			}
 		}
 		receipt.Tasks = append(receipt.Tasks, row)
-	}
-	switch receipt.Supervisor {
-	case "":
-	case sessionID:
-		receipt.Supervisor = "self"
-	case s.settings(ctx).Main:
-		receipt.Supervisor = "main"
 	}
 	return toolreg.WorkResult(prompts.RenderPlanReceipt(receipt), dispatch, nil)
 }

@@ -88,7 +88,7 @@ func TestSideConversationTaskIsSupervisedByMain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res, "The main conversation supervises them") {
+	if !strings.Contains(res, "The main conversation supervises this task") {
 		t.Fatalf("the planning conversation is not told who supervises: %s", res)
 	}
 	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })

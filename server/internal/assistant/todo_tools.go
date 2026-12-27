@@ -784,10 +784,14 @@ func (s *Service) supervisorChosen(ctx context.Context, self, id string, choice 
 	} else if s.autoGate().Flying(seat.ID) {
 		said.Agent = "starting"
 	}
+	assigned := map[string]bool{}
+	for _, t := range s.underSeat(ctx, seat) {
+		assigned[t.ID] = true
+	}
 	for _, t := range s.openSupervisedParts(ctx, id) {
-		if s.seatOf(t) == seat.ID && s.sharesSeat(ctx, t, seat.ID) {
+		if assigned[t.ID] {
 			said.Count++
-		} else {
+		} else if supervisorOf(t) == self {
 			said.Kept = append(said.Kept, t.ID)
 		}
 	}

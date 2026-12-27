@@ -20,7 +20,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -516,13 +515,6 @@ func (s *Service) seatOf(t Todo) string {
 	return taskleader.SeatChain(chain)
 }
 
-// sharesSeat: t is supervised with the others of request seat. One whose model profile has a supervisor of its own is
-// not: its conversation supervises it.
-func (s *Service) sharesSeat(ctx context.Context, t Todo, seat string) bool {
-	tiers := s.supervisionTiers(ctx)
-	return t.ID == seat || len(tiers) == 0 || tiers.Paired(s.todoWorkerTier(ctx)(tiers, t)) == ""
-}
-
 // hasOwnWork: t has something of its own to check, criteria or an Agent; a request that only groups its parts has not.
 func hasOwnWork(t Todo) bool {
 	return hasWorker(t) || t.Supervision != nil && len(t.Supervision.DoneWhen) > 0
@@ -554,9 +546,41 @@ func (s *Service) openSupervisedParts(ctx context.Context, id string) []Todo {
 	})
 }
 
-// underSeat are the open to-dos the supervisor Agent on seat is to supervise: its parts, and seat for its own work.
+// underSeat returns the work assigned to a seated supervisor, or the work to give it at launch.
 func (s *Service) underSeat(ctx context.Context, seat Todo) []Todo {
-	return slices.DeleteFunc(s.openSupervisedParts(ctx, seat.ID), func(t Todo) bool { return s.seatOf(t) != seat.ID || !s.sharesSeat(ctx, t, seat.ID) })
+	if lead, seated := todoSupervisorAgent(seat); seated {
+		ref := leaderRef(lead.MachineID, lead.SessionID)
+		return s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })
+	}
+	parts := slices.DeleteFunc(s.openSupervisedParts(ctx, seat.ID), func(t Todo) bool { return s.seatOf(t) != seat.ID })
+	return s.seatCandidates(ctx, seat, parts)
+}
+
+// Resolve the root or common worker tier before filtering. Otherwise a request
+// made entirely of paired workers could never start their shared supervisor.
+func (s *Service) seatCandidates(ctx context.Context, seat Todo, parts []Todo) []Todo {
+	tiers := s.supervisionTiers(ctx)
+	if len(tiers) == 0 {
+		return parts
+	}
+	workerTier := s.todoWorkerTier(ctx)
+	workers := make(map[string]string, len(parts))
+	for _, t := range parts {
+		workers[t.ID] = workerTier(tiers, t)
+	}
+	selected := supervision.WorkerTier(parts, seat.ID, func(t Todo) (string, string) { return t.ID, workers[t.ID] })
+	preset := tiers[supervision.SupervisorPreset(tiers, selected)]
+	leader := proto.Session{Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort}
+	return slices.DeleteFunc(parts, func(t Todo) bool {
+		return t.ID != seat.ID && !tiers.AllowsLeader(workers[t.ID], leader)
+	})
+}
+
+func (s *Service) pendingSeat(ctx context.Context, t, seat Todo) bool {
+	if _, active := todoSupervisorAgent(seat); active {
+		return false
+	}
+	return t.ID == seat.ID || slices.ContainsFunc(s.underSeat(ctx, seat), func(part Todo) bool { return part.ID == t.ID })
 }
 
 // unseated is the to-do whose seat waits for the supervisor Agent chosen for t; "" when t has whom it is to have.
@@ -570,8 +594,7 @@ func (s *Service) unseated(t Todo) string {
 // awaitsSupervisor: t's Agent is at work, and the supervisor Agent chosen for it is not there yet.
 func (s *Service) awaitsSupervisor(ctx context.Context, t Todo) bool {
 	seat, ok := s.todoNow(s.unseated(t))
-	_, seated := todoSupervisorAgent(seat)
-	return ok && !seated && hasWorker(t) && t.InPlay() && s.sharesSeat(ctx, t, seat.ID)
+	return ok && hasWorker(t) && t.InPlay() && s.pendingSeat(ctx, t, seat)
 }
 
 // chooseSupervisor records whom the owner or Main chose to supervise to-do id and its parts, and sees to it (reseat).
@@ -597,11 +620,15 @@ func (s *Service) chooseSupervisor(ctx context.Context, id string, choice taskle
 // one the conversation was chosen over is let go. told is the conversation or supervisor Agent that hears otherwise where
 // the to-dos it takes over stand.
 func (s *Service) reseat(ctx context.Context, id, told string) {
+	s.reseatWithProfiles(ctx, id, told, make(map[string]proto.Session))
+}
+
+func (s *Service) reseatWithProfiles(ctx context.Context, id, told string, profiles map[string]proto.Session) {
 	of := func(t Todo) bool { return id == "" || t.ID == id || slices.Contains(s.ancestorsOf(t), id) }
 	s.seatUnasked(ctx, id)
 	var moved []Todo
 	for _, t := range s.openTodos(ctx, func(t *Todo) bool { return t.Supervision != nil }) {
-		if of(t) && s.assignSupervisor(ctx, t) {
+		if of(t) && s.assignSupervisor(ctx, t, s.seatSupervisor(ctx, t, profiles)) {
 			moved = append(moved, t)
 		}
 	}
@@ -642,11 +669,18 @@ func (s *Service) seatUnasked(ctx context.Context, id string) {
 			continue
 		}
 		_, seated := todoSupervisorAgent(r)
-		shared := parts[r.ID]
+		shared, open := parts[r.ID], 0
 		if len(shared) >= taskleader.SeatedFrom && !seated {
-			shared = slices.DeleteFunc(shared, func(t Todo) bool { return !s.sharesSeat(ctx, t, r.ID) })
+			// The root influences the preset but never counts as a subtask.
+			if r.Supervision != nil && hasOwnWork(r) {
+				shared = append(shared, r)
+			}
+			for _, t := range s.seatCandidates(ctx, r, shared) {
+				if t.ID != r.ID {
+					open++
+				}
+			}
 		}
-		open := len(shared)
 		if !seated && open < taskleader.SeatedFrom {
 			continue
 		}
@@ -674,17 +708,38 @@ func (s *Service) supervisorNotice(ctx context.Context, r Todo, key string, args
 	}
 }
 
+// Check the profile on admission. A missing session observation cannot revoke existing supervision.
+func (s *Service) seatSupervisor(ctx context.Context, t Todo, profiles map[string]proto.Session) string {
+	seat, _ := s.todoNow(s.seatOf(t))
+	lead, seated := todoSupervisorAgent(seat)
+	if !seated || t.ID == seat.ID && !hasOwnWork(t) {
+		return ""
+	}
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	if t.ID == seat.ID || ref == supervisorOf(t) {
+		return ref
+	}
+	tiers := s.supervisionTiers(ctx)
+	if len(tiers) == 0 {
+		return ref
+	}
+	// A successful launch supplies the resolved profile for its first pass,
+	// before the session inventory arrives. Read each existing leader once.
+	row, known := profiles[ref]
+	if !known {
+		row, _ = s.session(ctx, lead.MachineID, lead.SessionID)
+		profiles[ref] = row
+	}
+	if tiers.AllowsLeader(s.todoWorkerTier(ctx)(tiers, t), row) {
+		return ref
+	}
+	return ""
+}
+
 // assignSupervisor has t's ledger name whom t is to have: the supervisor Agent on its seat once it is there, else the
 // conversation above. False when it does.
-func (s *Service) assignSupervisor(ctx context.Context, t Todo) bool {
-	was, ref := supervisorOf(t), ""
-	if seat, ok := s.todoNow(s.seatOf(t)); ok && (t.ID != seat.ID || hasOwnWork(t)) {
-		if lead, seated := todoSupervisorAgent(seat); seated {
-			if ref = leaderRef(lead.MachineID, lead.SessionID); ref != was && !s.sharesSeat(ctx, t, seat.ID) {
-				ref = ""
-			}
-		}
-	}
+func (s *Service) assignSupervisor(ctx context.Context, t Todo, ref string) bool {
+	was := supervisorOf(t)
 	if ref == was || ref == "" && !s.agentSupervised(t) {
 		return false
 	}
@@ -819,12 +874,12 @@ func (s *Service) startSeat(id string) error {
 	if _, seated := todoSupervisorAgent(seat); seated {
 		return nil
 	}
-	lead, binding, err := s.startSupervisorAgent(ctx, seat)
+	lead, launch, err := s.startSupervisorAgent(ctx, seat)
 	if err != nil {
 		return err
 	}
 	ref := leaderRef(lead.MachineID, lead.SessionID)
-	s.reseat(ctx, id, ref)
+	s.reseatWithProfiles(ctx, id, ref, map[string]proto.Session{ref: {Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort}})
 	if !s.supervises(ref) { // all of it was closed or taken back meanwhile: no row and no running Agent stays behind
 		_ = s.releaseStoppedAgents(ctx, id, []TodoAgent{lead})
 		sctx, cancel := context.WithTimeout(ctx, agentArchiveCloseTimeout)
@@ -832,7 +887,7 @@ func (s *Service) startSeat(id string) error {
 		_ = s.sessionDriver(lead.MachineID).Stop(sctx, lead.SessionID)
 		return autosupervise.ErrNothing
 	}
-	s.deliverTaskFirstInput(ctx, id, lead.MachineID, lead.SessionID, binding)
+	s.deliverTaskFirstInput(ctx, id, lead.MachineID, lead.SessionID, launch.preparedSession)
 	return nil
 }
 
@@ -968,14 +1023,24 @@ func (s *Service) supervisionTiers(ctx context.Context) supervision.Tiers {
 	return p.Tiers
 }
 
+// A qualified model names its launcher even before the worker session exists.
+func (t *PlanTask) workerTier(tiers supervision.Tiers) string {
+	if t.Tier != "" || t.Launcher == "" {
+		return t.Tier
+	}
+	return tiers.WorkerPreset(proto.Session{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort})
+}
+
 func (s *Service) todoWorkerTier(ctx context.Context) func(supervision.Tiers, Todo) string {
 	history := s.planHistoryOnce()
 	return func(tiers supervision.Tiers, todo Todo) string {
 		if len(tiers) == 0 {
 			return ""
 		}
-		if plan, i, err := s.currentPlanAssignmentIn(ctx, todo, history); err == nil && plan.Tasks[i].Role != roleLeader && plan.Tasks[i].Tier != "" {
-			return plan.Tasks[i].Tier
+		if plan, i, err := s.currentPlanAssignmentIn(ctx, todo, history); err == nil && plan.Tasks[i].Role != roleLeader {
+			if tier := plan.Tasks[i].workerTier(tiers); tier != "" {
+				return tier
+			}
 		}
 		if worker, ok := workerAgent(todo); ok {
 			row, _ := s.session(ctx, worker.MachineID, worker.SessionID)
@@ -1118,7 +1183,7 @@ func (s *Service) reclaimRemovedSupervisors(ctx context.Context) {
 // as a task leader's Agent is. It goes around takeTodoForTask: the Agents already working on seat are not stopped,
 // released or briefed again, no to-do or plan card is made, and the owner is asked nothing. The to-do's one start on its
 // way (claimTaskStart) keeps a second supervisor from starting beside it. Its first message says where each to-do stands.
-func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgent, *assistantwire.SessionBinding, error) {
+func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgent, *PlanTask, error) {
 	list := s.underSeat(ctx, seat)
 	if len(list) == 0 {
 		return TodoAgent{}, nil, autosupervise.ErrNothing
@@ -1160,7 +1225,7 @@ func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgen
 	if !ok {
 		return TodoAgent{}, nil, errors.New("its supervisor Agent was not linked")
 	}
-	return lead, t.preparedSession, nil
+	return lead, &t, nil
 }
 
 // standings say of each to-do in list where it stands, read off the ledger and the sessions now, for whoever takes its

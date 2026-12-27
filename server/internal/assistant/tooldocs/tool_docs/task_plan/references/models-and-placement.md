@@ -20,7 +20,7 @@ summary: Choosing machines, tiers, model overrides (<launcher>/<model>), effort,
   - `"<launcher>/<model>"` (for example `"codex/gpt-5"` or `"agy/gemini-pro"`): pins both launcher and model.
   - `"<launcher>/"` (trailing slash, empty model): pins the launcher and uses its default model.
   - Main may name any launcher configured on `machine`, even one no tier references.
-- **Supervisor model presets**: a subtask whose preset has its own supervisor preset stays supervised by Main; the receipt notes this.
+- A subtask with a paired supervisor preset shares the parent's supervisor when its launcher, model and effort match that preset. Otherwise Main keeps it. The receipt names the current supervisor for each task.
 
 ## Failed starts and retries
 

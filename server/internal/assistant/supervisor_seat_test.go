@@ -95,7 +95,7 @@ func TestAFourthOpenSubtaskSeatsASupervisorAgentByItself(t *testing.T) {
 		t.Fatal("three open subtasks seated a supervisor")
 	}
 	answer, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{part(root.ID, "release", nil)}})
-	if err != nil || !strings.Contains(answer, "a supervisor Agent now supervises them") {
+	if err != nil || !strings.Contains(answer, "A supervisor Agent was chosen automatically") {
 		t.Fatalf("the plan's answer does not say: %q %v", answer, err)
 	}
 	waitFor(t, "the supervisor Agent", func() bool { _, ok := supervisorAgentOf(s, root.ID); return ok })
