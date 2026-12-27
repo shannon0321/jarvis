@@ -1,4 +1,4 @@
-Read a to-do. criterion indexes done_when from 1. Echo state_version to get only changes.
+Read one to-do's authoritative brief, 1-based done_when criteria, linked Agents, open questions, and review state. Echo state_version to receive only changes since your last check, or pass criterion/brief/include_* flags to keep output compact. Always re-read todo_get after specification edits before task_review; call tool_info("todo_get") for evidence fields.
 
 ```json
 {

@@ -64,6 +64,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/inbox`, `assistant/channels` | Source state, item handling, grouping, delivery and channel receipts |
 | `assistant/inboxconsumers` | What handles an Inbox item's new version, the delivery ledger and its flow view |
 | `assistant/bricks` | The owner's configuration bricks (the tool policy, compiled by `assistant/sessioncap`, and lifecycle hooks, run by `hookwire/eval`): what a change does, the candidate beside the one in force and its card |
+| `assistant/tooldocs` | Two-level English MCP tool documentation served by `tool_info(name, topic?)`, with embedded `tool_docs/` (`_shared/` + per-tool `SKILL.md` and `references/*.md`) and optional local overlay under `~/.persona/tool_docs/` |
 | `assistant/wiring`, `db/wiringstore` | Settings › Capabilities: what is wired up, read from what the manager holds (no computer asked, nothing written), its pauses and dry run, and the record since the restart |
 | `assistant/rowsync`, `hub/syncrows` | The changed rows of the shared lists: what the manager sends of them, and the hub's bounded in-memory relay to the apps |
 | `assistant/uiprefs` | The extension cards' arrangement and the browser preferences every app follows, their revisions and checks |

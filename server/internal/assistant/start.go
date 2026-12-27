@@ -135,26 +135,18 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 	// The digest of the hub's own part lets the extensions' data instructions ride along when it changes (the
 	// conversation restarts for it anyway) instead of restarting it on their own (extmgr extension_assistant_data.go).
 	pluginParams := map[string]any{"machine_id": machine}
-	var own, workGuideMD string
+	var own string
 	if tmpl == trackTemplateAssistant {
 		settings := s.settings(ctx)
 		d := s.assistantPrompt(ctx, machine, conns.LarkCLI, settings)
 		held, holdLayout := s.ruleFiles.Render(ctx, machine, dir, rulefiles.Values{Notes: d.Notes, NotesRevision: settings.NotesRevision, Language: d.Language, Fixed: d.Fixed})
 		d.Notes, d.Language, d.Fixed = held.Notes, held.Language, held.Fixed
 		own = prompts.RenderAssistantRules(d)
-		if settings.workGuideOn() {
-			d.WorkGuide = true
-			workGuideMD = prompts.RenderAssistantRules(d)
-		}
 		if sync != nil {
 			sync.Rendered = assistantwire.NotesVersion{Text: held.Notes, Revision: held.NotesRevision}
 			sync.HoldLayout = holdLayout
-			d.Notes, d.WorkGuide = "", false
+			d.Notes = ""
 			sync.SystemMD = prompts.RenderAssistantRules(d)
-			if workGuideMD != "" {
-				d.WorkGuide = true
-				sync.WorkSystemMD = prompts.RenderAssistantRules(d)
-			}
 		}
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
@@ -183,14 +175,11 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 		}
 	} else if sync != nil {
 		sync.SystemMD += plugins.Instructions
-		if sync.WorkSystemMD != "" {
-			sync.WorkSystemMD += plugins.Instructions
-		}
 	}
 	digests, files := rulefiles.SkillDigests(plugins.Skills)
 	deny := s.trackDenyDirs(ctx)
 	denyKey, _ := json.Marshal(deny)
-	given := rulefiles.Given{MD: md, Skills: digests, WorkGuide: workGuideMD != "", Deny: string(denyKey)}
+	given := rulefiles.Given{MD: md, Skills: digests, Deny: string(denyKey)}
 	// A track's instructions end with its SPACE.md, which the node reads (and the user edits there): the node is asked
 	// every time, and what it read is compared after (space_md_digest).
 	if sync == nil && onlyChanged && !files && tmpl != trackTemplateSpace && s.ruleFiles.Given(key) == given {
@@ -201,10 +190,6 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 		"connectors": conns.Connectors, "clis": conns.CLIs, "plugin_skills": plugins.Skills, "deny_dirs": deny}
 	if sync != nil {
 		params["instruction_sync"] = sync
-	}
-	// The node uses the variant with the guide pointer only after the skill is installed.
-	if workGuideMD != "" {
-		params["work_guide_md"] = workGuideMD + plugins.Instructions
 	}
 	if tmpl == trackTemplateSpace {
 		params["space"] = map[string]any{"slug": track.Slug, "initial_space_md": s.initialSpaceMD(ctx, track)}
@@ -241,7 +226,7 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 		}
 	}
 	given.SpaceMD = prep.SpaceMDDigest
-	s.prefix.Rules(key, md, workGuideMD, digests, prep.SpaceMDDigest)
+	s.prefix.Rules(key, md, "", digests, prep.SpaceMDDigest)
 	s.ruleFiles.Wrote(ctx, machine, dir)
 	if onlyChanged && len(prep.Need) == 0 && s.ruleFiles.Given(key) == given {
 		return prep.Cwd, false, nil // the node had these instructions already

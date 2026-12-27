@@ -1,6 +1,6 @@
 {
   "name": "decision_request",
-  "description": "Queue your own question for the owner without waiting: one card on their Needs you list, options as buttons, your recommendation marked. Carry on and don't ask again; their answer comes back as a \u003cpersona-decision-resumed /\u003e message, kept on todo_id too. The same key refreshes the card. For an Agent's waiting card use interaction_answer or ask_escalate instead.",
+  "description": "Queue your own non-blocking question on the owner's Needs you list with 1–4 plain-language options and your recommendation, then continue other work. Their answer returns as a \u003cpersona-decision-resumed /\u003e message (recorded on todo_id too); reuse key to refresh an open card. Use the native question tool when an answer blocks this turn, and interaction_answer or ask_escalate for an Agent's waiting card; call tool_info(\"decision_request\") for card guidelines.",
   "input_schema": {
     "type": "object",
     "properties": {

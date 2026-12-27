@@ -41,10 +41,9 @@ func RenderAssistantSelectedSkills(skills []AssistantSelectedSkill) string {
 
 // AssistantRules renders the standing AGENTS.md shared by the assistant's runtimes.
 type AssistantRules struct {
-	WorkGuide bool
-	Owner     string // "" is "user"
-	Notes     string // About me (persona_settings assistant.notes), trimmed
-	StateDir  string
+	Owner    string // "" is "user"
+	Notes    string // About me (persona_settings assistant.notes), trimmed
+	StateDir string
 	// LarkCLI: hub.json configures lark-cli, on the assistant's PATH.
 	LarkCLI bool
 	// Language is the language the user reads, by its own name ("English"); "" is Chinese, as before i18n.

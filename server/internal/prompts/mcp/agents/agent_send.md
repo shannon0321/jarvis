@@ -1,4 +1,4 @@
-Send an Agent text; assign work with task. A stopped one resumes if allowed (give task unless it holds your open task). Queued text arrives after its current turn; held, expired or unconfirmed need attention. A conversation takes text only.
+Message, steer, interrupt, assign work to, or update model/effort on an existing coding Agent (or relay text-only to a Persona conversation). Pass task to assign new work or join an open supervised to-do sharing one done_when (task.todo_id); plain text to an Agent whose last task is closed reopens it, and interrupt: true without text stops a turn cleanly. Use task_plan for brand-new Agents or separate parallel lanes, and call tool_info("agent_send") for resuming, handoffs, and attachments.
 
 ```json
 {

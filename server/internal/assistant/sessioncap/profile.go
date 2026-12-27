@@ -48,8 +48,8 @@ func SupervisorProfile() RoleToolProfile {
 	off := false
 	return RoleToolProfile{
 		ID:          Supervisor,
-		IncludeTags: []string{"knowledge"},
-		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
+		IncludeTags: []string{"knowledge", "tooldocs"},
+		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{prompts.ToolInfo, "machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),
 			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // Main's queueing of open questions is not theirs
@@ -74,12 +74,12 @@ func builtin(role Role) RoleCapabilityProfile {
 			"knowledge_patch": json.RawMessage(`"main_knowledge_patch"`), "knowledge_create": json.RawMessage(`"main_knowledge_create"`)}
 		return p
 	case Assistant:
-		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"assistant", "knowledge", "extension:assistant", "extension:shared", "secret", "conditions", "decisions", "decisions:request", "inbox", "a2a"}}
+		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"assistant", "knowledge", "tooldocs", "extension:assistant", "extension:shared", "secret", "conditions", "decisions", "decisions:request", "inbox", "a2a"}}
 	case Supervisor:
 		return SupervisorProfile()
 	case Worker:
 		on := true
-		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"worker", "knowledge", "extension:shared", "a2a", "secret", "conditions", "decisions"},
+		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"worker", "knowledge", "tooldocs", "extension:shared", "a2a", "secret", "conditions", "decisions"},
 			AllowOnWorkNode: &on}
 	case Guest:
 		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"extension:guest"}}

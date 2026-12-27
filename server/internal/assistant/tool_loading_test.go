@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -28,17 +27,17 @@ func TestToolLoadingPinsEachKindsDisclosure(t *testing.T) {
 		kind sessioncap.Kind
 		want []string
 	}{
-		{sessioncap.Main, sessioncap.KindMain, []string{"persona_settings", "agent_read", "todo_get", "task_review",
+		{sessioncap.Main, sessioncap.KindMain, []string{"persona_settings", "tool_info", "agent_read", "todo_get", "task_review",
 			"agent_send", "task_plan", "agents_list", "machine_exec", "decision_request", "todo_list", "machines_list",
 			"knowledge_read", "knowledge_search"}},
-		{sessioncap.Assistant, sessioncap.KindAssistant, []string{"agent_read", "todo_get", "task_review", "agent_send",
+		{sessioncap.Assistant, sessioncap.KindAssistant, []string{"tool_info", "agent_read", "todo_get", "task_review", "agent_send",
 			"task_plan", "agents_list", "machine_exec", "todo_list", "machines_list", "knowledge_read", "knowledge_search"}},
-		{sessioncap.Assistant, sessioncap.KindScheduled, []string{"agents_list", "agent_read", "agent_send",
+		{sessioncap.Assistant, sessioncap.KindScheduled, []string{"tool_info", "agents_list", "agent_read", "agent_send",
 			"agent_archive", "todo_get", "task_review", "schedule_state_set", "knowledge_search", "knowledge_read"}},
 		{sessioncap.Supervisor, sessioncap.KindSupervisor, []string{"task_review", "report_to_supervisor",
-			"ask_escalate", "interaction_answer", "agent_read", "agent_send", "todo_get", "knowledge_search",
+			"ask_escalate", "interaction_answer", "tool_info", "agent_read", "agent_send", "todo_get", "knowledge_search",
 			"knowledge_read"}},
-		{sessioncap.Worker, sessioncap.KindWorker, []string{"report_to_supervisor", "knowledge_search", "knowledge_read"}},
+		{sessioncap.Worker, sessioncap.KindWorker, []string{"report_to_supervisor", "tool_info", "knowledge_search", "knowledge_read"}},
 	} {
 		var names []string
 		for _, tool := range registry.Catalog(toolreg.Session{Policy: sessioncap.Builtin(tc.role, nil), Knowledge: true}, nil) {
@@ -112,7 +111,7 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 		t.Fatal("an agent: no tools")
 	}
 	for name, tool := range agentTools {
-		wantDeferred := !slices.Contains(assistantwire.AgentToolNames, name)
+		wantDeferred := !slices.Contains(assistantwire.AgentToolNames, name) && name != "tool_info"
 		if tool.DeferLoading != wantDeferred {
 			t.Errorf("an agent: %s deferred %v, want %v", name, tool.DeferLoading, wantDeferred)
 		}
@@ -177,8 +176,8 @@ func TestToolLoadingRanksWhatEachKindDeclares(t *testing.T) {
 		}
 	}
 	listed := mcpToolList(t, s, "o1", true, false)
-	if listed["agent_read"].CoreRank != 1 || listed["conn_read"].CoreRank != 0 || listed["computer_run"].CoreRank != 0 {
-		t.Fatalf("ranks: agent_read %d, conn_read %d, computer_run %d", listed["agent_read"].CoreRank,
+	if listed["tool_info"].CoreRank != 1 || listed["agent_read"].CoreRank != 2 || listed["conn_read"].CoreRank != 0 || listed["computer_run"].CoreRank != 0 {
+		t.Fatalf("ranks: tool_info %d, agent_read %d, conn_read %d, computer_run %d", listed["tool_info"].CoreRank, listed["agent_read"].CoreRank,
 			listed["conn_read"].CoreRank, listed["computer_run"].CoreRank)
 	}
 	check("load_all_tools off", listed, sessioncap.Assistant, sessioncap.KindAssistant, false)
@@ -195,7 +194,7 @@ func TestAScheduledRunDeclaresItsPatrolTools(t *testing.T) {
 	s := ft.s
 	rulesKnowledge(t, s)
 	s.originSet(t.Context(), "mac", "run1", OriginTask, "patrol", "")
-	patrol := []string{"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
+	patrol := []string{"tool_info", "agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
 		"schedule_state_set", "knowledge_search", "knowledge_read"}
 	got := mcpToolList(t, s, "run1", true, false)
 	for name, tool := range got {
@@ -315,27 +314,10 @@ func TestToolLoadingCopies(t *testing.T) {
 	}
 }
 
-func TestWorkGuideDoesNotChangeToolLoading(t *testing.T) {
-	s := newFleetTest(t).s
-	tools := []proto.Tool{{Name: "agent_read"}, {Name: "agent_send"}, {Name: "agent_archive"}, {Name: "task_plan"},
-		{Name: "todo_get"}, {Name: "todo_list"}, {Name: "todo_create"}}
-	main := loadingOf(s, t.Context(), tools, sessioncap.Main, sessioncap.KindMain)
-	for _, tool := range main {
-		if tool.WorkGuideTool {
-			t.Errorf("%s still carries the work guide deferral flag", tool.Name)
-		}
-	}
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
-	if off := loadingOf(s, t.Context(), tools, sessioncap.Main, sessioncap.KindMain); !reflect.DeepEqual(off, main) {
-		t.Fatalf("turning off the guide changed tool loading: %+v, want %+v", off, main)
-	}
-}
-
-func TestAgentsListStaysEagerWithTheWorkGuide(t *testing.T) {
+func TestAgentsListStaysEager(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
 	ft.f.hello.Assistant.MachineID = "mac"
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(true) })
 	tool := mcpToolList(t, s, "o1", true, false)["agents_list"]
 	if tool.Name == "" || tool.CoreRank == 0 || tool.DeferLoading || tool.WorkGuideTool {
 		t.Fatalf("agents_list was not eager: %+v", tool)
@@ -360,7 +342,7 @@ func TestToolLoadingDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *test
 
 	supCatalog := s.sessionMCPTools(ctx, "box", supervisor, false, false)
 	for _, tool := range supCatalog {
-		wantDeferred := !slices.Contains(assistantwire.ManagedSupervisorTools(), tool.Name)
+		wantDeferred := !slices.Contains(assistantwire.ManagedSupervisorTools(), tool.Name) && tool.Name != "tool_info"
 		if tool.DeferLoading != wantDeferred {
 			t.Errorf("supervisor %s: deferred=%v, want %v", tool.Name, tool.DeferLoading, wantDeferred)
 		}
@@ -390,7 +372,7 @@ func TestToolLoadingDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *test
 		if assistantwire.IsA2ATool(tool.Name) {
 			sawA2A = true
 		}
-		wantDeferred := tool.Name != "report_to_supervisor"
+		wantDeferred := tool.Name != "report_to_supervisor" && tool.Name != "tool_info"
 		if tool.DeferLoading != wantDeferred {
 			t.Errorf("worker %s: deferred=%v, want %v", tool.Name, tool.DeferLoading, wantDeferred)
 		}

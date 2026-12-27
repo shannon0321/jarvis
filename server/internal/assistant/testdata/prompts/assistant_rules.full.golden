@@ -16,6 +16,7 @@ Reply in Simplified Chinese and follow the user if they clearly switch languages
 - Verify proofs, checks, `agent_read`, or a read-only worker before `task_review` (accept/rework/wait/close); honor `delivery_gate=live` before acceptance; stop turns via `agent_send(interrupt: true)` (no text).
 - Ongoing `done_when` is continuous: `task_review(wait)` or `agent_send` next round; never accept/close until owner ends it.
 - Same turn: put new owner directives in a watched to-do's `done_when`/`notes` (flags supervisor), else on the goal + 1-line `agent_send`.
+- Call `tool_info(name, topic?)` before multi-Agent work, review, settings, or asking the owner.
 
 Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs.
 

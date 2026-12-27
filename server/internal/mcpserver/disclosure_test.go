@@ -66,9 +66,11 @@ func TestAgyFloorAlwaysFits(t *testing.T) {
 	for i := range 50 {
 		extra = append(extra, bigTool(fmt.Sprintf("demo_tool_%02d", i), 0, 3000))
 	}
-	floor := map[sessioncap.Kind][]string{sessioncap.KindMain: {"persona_settings"},
-		sessioncap.KindSupervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer"},
-		sessioncap.KindWorker:     {"report_to_supervisor"}}
+	floor := map[sessioncap.Kind][]string{sessioncap.KindMain: {"persona_settings", "tool_info"},
+		sessioncap.KindAssistant:  {"tool_info"},
+		sessioncap.KindScheduled:  {"tool_info"},
+		sessioncap.KindSupervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer", "tool_info"},
+		sessioncap.KindWorker:     {"report_to_supervisor", "tool_info"}}
 	// A command gate's tool, which the node adds to the Manager's list and which goes first.
 	gate := proto.Tool{Name: "demo_cli", Description: "Run demo.", InputSchema: json.RawMessage(`{"type":"object"}`), Shell: []string{"demo"}}
 	for _, tc := range disclosureKinds {
@@ -133,12 +135,12 @@ func TestAgyDeclaresEachKindsTableFromTheTop(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"persona_settings", "agent_read", "todo_get", "task_review", "agent_send", "task_plan", "agents_list",
+	if want := []string{"persona_settings", "tool_info", "agent_read", "todo_get", "task_review", "agent_send", "task_plan", "agents_list",
 		"machine_exec", "decision_request", "todo_list", "machines_list", "knowledge_read", "knowledge_search",
 		prompts.PersonaCall}; !slices.Equal(declared[sessioncap.KindMain], want) {
 		t.Errorf("main declares %v, want %v", declared[sessioncap.KindMain], want)
 	}
-	if want := []string{"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
+	if want := []string{"tool_info", "agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
 		"schedule_state_set", "knowledge_search", "knowledge_read", prompts.PersonaCall}; !slices.Equal(declared[sessioncap.KindScheduled], want) {
 		t.Errorf("a patrol declares %v, want %v", declared[sessioncap.KindScheduled], want)
 	}
@@ -272,8 +274,9 @@ func TestPersonaCallListsByBytes(t *testing.T) {
 }
 
 func TestAgyPersonaCallDescriptionTracksHiddenTools(t *testing.T) {
-	tools := []proto.Tool{bigTool("demo_a", 1, 6000), bigTool("demo_b", 2, 6000), bigTool("demo_c", 3, 6000),
-		bigTool("demo_d", 4, 6000), {Name: "hidden_tool", DeferLoading: true}}
+	chunk := toolpriority.AgyDeclareBytes/3 + 800
+	tools := []proto.Tool{bigTool("demo_a", 1, chunk), bigTool("demo_b", 2, chunk), bigTool("demo_c", 3, chunk),
+		bigTool("demo_d", 4, chunk), {Name: "hidden_tool", DeferLoading: true}}
 	fakeNode(t, func(int) ([]byte, error) {
 		return json.Marshal(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(true)})
 	})
@@ -308,7 +311,7 @@ func TestAgyPersonaCallDescriptionTracksHiddenTools(t *testing.T) {
 	if got := description(same); got != gateway || c.changed(before, same, true) {
 		t.Fatalf("reordering or loading hidden tools changed the wire list: %q", got)
 	}
-	tools = append(tools, bigTool("demo_e", 5, 6000), proto.Tool{Name: "task_plan", DeferLoading: true})
+	tools = append(tools, bigTool("demo_e", 5, chunk), proto.Tool{Name: "task_plan", DeferLoading: true})
 	after := snapshot()
 	if got := description(after); !strings.HasSuffix(got, "More: demo_{c,d,e}, hidden_tool, task_plan.") || !c.changed(same, after, true) {
 		t.Fatalf("the gateway did not refresh after hidden tools were added: %q", got)

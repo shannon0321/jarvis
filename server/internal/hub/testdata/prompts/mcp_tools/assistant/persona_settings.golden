@@ -1,6 +1,6 @@
 {
   "name": "persona_settings",
-  "description": "Change Persona's settings in conversation; there is no settings page for these. `list` gives the domains, `list` with `prefix` their keys; `describe` a key for its value schema, risk, when it applies and rollback; `get` reads one. `set`, `add` and `remove` apply at once and answer with a receipt (before, after, applies, revert_token); `dry_run: true` checks a change without saving it; `revert` with a revert_token undoes one. Only secret inputs (e.g. adding mail) use a card — never ask for secrets in chat. Change only what was asked. `test` checks a provider ID for a model group without saving. `assistant.standing_authorizations`: never invent a quote or widen a grant's scope.",
+  "description": "Change Persona's settings in conversation. `list` gives domains, `list` with `prefix` their keys; `describe` a key before changing it for schema, risk, and rollback; `get` reads one. `set`, `add`, and `remove` apply immediately with a receipt (`dry_run: true` previews, `revert` undoes via `revert_token`), while secret inputs use native owner cards (never ask for secrets in chat). Change only what was asked; call tool_info(\"persona_settings\") for risk levels, model uses, and standing authorizations.",
   "input_schema": {
     "type": "object",
     "properties": {

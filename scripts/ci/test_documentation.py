@@ -10,6 +10,8 @@ class Documentation(unittest.TestCase):
             "AGENTS/protocol.md": "[Root](../AGENTS.md) [Sample](../spec/items.json) [Example](https://example.com/)",
             "spec/items.json": "{}",
             "server/internal/prompts/assistant/chat.md": "",
+            "server/internal/assistant/tooldocs/tool_docs/task_plan/SKILL.md": "",
+            "server/internal/assistant/tooldocs/tool_docs/_shared/asking-the-owner.md": "",
             "server/internal/assistantskills/builtin/example/SKILL.md": "",
             "server/internal/assistantskills/builtin/example/references/tools.md": "",
         }

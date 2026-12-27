@@ -60,7 +60,7 @@ func TestPersonaCallSaysTheOwnerDisabledATool(t *testing.T) {
 			if older {
 				want = "This tool is unavailable in the current session: agent_archive"
 			}
-			if out, isErr := progressiveText(t, &c, ctx, `{"name":"agent_archive","describe":true}`); !isErr || out != want {
+			if out, isErr := progressiveText(t, &c, ctx, `{"name":"agent_archive","arguments":{}}`); !isErr || out != want {
 				t.Errorf("older %v agy %v: persona_call says %q", older, agy, out)
 			}
 			out, _ := progressiveText(t, &c, ctx, `{"load":["agent_archive","agent_read"]}`)
@@ -94,9 +94,9 @@ func TestAgyFloorFitsUnderAnEagerPolicy(t *testing.T) {
 		ranks, chosen := policy.Ranks(kind, names, tags)
 		tools = toolreg.MarkLoading(tools, toolreg.Loading{Ranks: ranks, Chosen: chosen})
 		declared := Declared(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(kind == sessioncap.KindMain)}, true)
-		floor := map[sessioncap.Kind][]string{sessioncap.KindMain: {"persona_settings"},
-			sessioncap.KindSupervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer"},
-			sessioncap.KindWorker:     {"report_to_supervisor"}}[kind]
+		floor := map[sessioncap.Kind][]string{sessioncap.KindMain: {"persona_settings", "tool_info"},
+			sessioncap.KindSupervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer", "tool_info"},
+			sessioncap.KindWorker:     {"report_to_supervisor", "tool_info"}}[kind]
 		if len(declared) < len(floor) || !slices.Equal(declared[:len(floor)], floor) || !slices.Contains(declared, prompts.PersonaCall) ||
 			!slices.ContainsFunc(tools, func(t proto.Tool) bool { return !t.DeferLoading && !slices.Contains(declared, t.Name) }) {
 			t.Fatalf("%s: %v", kind, declared)

@@ -12,7 +12,6 @@ import (
 // once (from what Book.Render says).
 type Given struct {
 	MD, Skills, Deny string
-	WorkGuide        bool
 	// SpaceMD is the digest of the SPACE.md a track's instructions ended with, as the node read it.
 	SpaceMD string
 }

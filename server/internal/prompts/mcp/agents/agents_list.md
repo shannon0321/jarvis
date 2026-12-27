@@ -1,4 +1,4 @@
-Find coding Agents, active first; a line says reuse= (agent_send, or only the owner's Resume), model=, todo= and a waiting question's interaction id. Finished unread Agents of closed to-dos sit under Idle or Ended. View-only histories from other programs are hidden unless they work or need you. kind "conversations" finds a Persona chat.
+Find coding Agents (default) or Persona assistant conversations (kind: "conversations"). Active Agents appear first with reuse= (agent_send vs owner-Resume-only), model=, todo=, waiting card interaction IDs, and unhealthy launchers at the bottom; finished unread Agents of closed to-dos sit under Idle or Ended. Check agents_list before task_plan to reuse warm Agents, and call tool_info("agents_list") for state views and search coverage.
 
 ```json
 {

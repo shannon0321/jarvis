@@ -28,27 +28,27 @@ const (
 	assistantToolsBudget = 21
 	// agentToolsBudget: the Agents' own tools an Agent always lists (AgentTools).
 	agentToolsBudget = 1
-	// Main's eager tools (its floor and table, sessioncap) and their wire bytes ({name, description, input_schema} as
-	// JSON) with persona_call's deferred names and Main's larger persona_settings schema included.
-	mainEagerToolsBudget     = 13
-	mainEagerWireBytesBudget = 17_997
-	// A scheduled task's run: the patrol's tools and persona_call.
-	scheduledEagerToolsBudget     = 9
-	scheduledEagerWireBytesBudget = 11_165
+	// Main's eager tools (its floor including tool_info and table, sessioncap) and their wire bytes
+	// ({name, description, input_schema} as JSON) with persona_call's deferred names and Main's larger persona_settings schema.
+	mainEagerToolsBudget     = 14
+	mainEagerWireBytesBudget = 21_600
+	// A scheduled task's run: the patrol's tools, tool_info, and persona_call.
+	scheduledEagerToolsBudget     = 10
+	scheduledEagerWireBytesBudget = 14_000
 	// Role text in the first-message context block, in bytes.
 	workerRoleBytesBudget     = 210
 	supervisorRoleBytesBudget = 611
-	// The Supervisor Agent's eager review tools and full wire declaration (including persona_call).
-	leaderToolsBudget          = 9
-	leaderToolBytesBudget      = 7_282
-	leaderEagerWireBytesBudget = 8_005
-	// A standalone worker Agent's actual eager tools and their wire bytes with persona_call (ConditionTools and
-	// A2AToolNames stay behind persona_call).
-	workerEagerToolsBudget = 3
-	workerToolBytesBudget  = 3_846
+	// The Supervisor Agent's eager review tools (including tool_info) and full wire declaration (including persona_call).
+	leaderToolsBudget          = 10
+	leaderToolBytesBudget      = 9_200
+	leaderEagerWireBytesBudget = 10_400
+	// A standalone worker Agent's actual eager tools (report_to_supervisor, tool_info, knowledge reads) and wire bytes
+	// with persona_call (ConditionTools and A2AToolNames stay behind persona_call).
+	workerEagerToolsBudget = 4
+	workerToolBytesBudget  = 5_400
 	// mainSettingsToolBytesBudget: Main's persona_settings declaration in wire bytes; its launcher and connection
 	// details and every key's schema are behind describe (progressive disclosure), so it must not grow back.
-	mainSettingsToolBytesBudget = 1_730
+	mainSettingsToolBytesBudget = 1_650
 	// mainBoardBytesBudget: Main's whole board of open work, the most a message to the main conversation carries of it
 	// (on its first turn, after a compaction and every turnctx.BoardEvery turns; otherwise its changes or nothing),
 	// with 40 open to-dos. It replaces the [Tasks Watch] line.
@@ -220,7 +220,7 @@ func TestLeanBudgets(t *testing.T) {
 		label := fmt.Sprintf(" (CanPlan=%t, bytes)", canPlan)
 		standing := prompts.AssistantRules{Language: replyLanguage, SupervisorsCanPlan: canPlan}
 		check("bare standing rules"+label, len(prompts.RenderAssistantRules(standing)), bareStandingRulesBytesBudget)
-		standing.WorkGuide, standing.LarkCLI = true, true
+		standing.LarkCLI = true
 		check("standing rules with optional guidance"+label, len(prompts.RenderAssistantRules(standing)), standingRulesWithGuidanceBytesBudget)
 		leader := prompts.TaskLeader{Language: replyLanguage, CanPlan: canPlan}
 		check("supervisor role"+label, len(prompts.RenderTaskLeader(leader)), supervisorRoleBytesBudget)

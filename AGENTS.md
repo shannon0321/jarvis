@@ -279,8 +279,9 @@ Keep unresolved design constraints with the relevant subsystem. Check references
 
 The [reference index](AGENTS/README.md) links the permanent architecture, protocol, lifecycle, release,
 testing and product references. Keep this root entry short. Extend the guide that owns the rule before
-adding another page. Keep JSON schemas, fixture data and executable examples beside their producers. The model templates under `server/internal/prompts/` and the
-redistributable Skill packages under `server/internal/assistantskills/builtin/<skill>/` are runtime inputs.
+adding another page. Keep JSON schemas, fixture data and executable examples beside their producers. The model templates under `server/internal/prompts/`, the two-level tool docs under
+`server/internal/assistant/tooldocs/tool_docs/` and the redistributable Skill packages under
+`server/internal/assistantskills/builtin/<skill>/` are runtime inputs.
 Preserve their package paths. The SDK publisher copies the documented templates into its output.
 
 Change the guide that owns a rule when the rule changes. Keep behavior descriptions in the corresponding

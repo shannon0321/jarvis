@@ -12,8 +12,14 @@ ROOT_DOCS = ("README.md", "SECURITY.md")
 
 
 def runtime_input(path):
-    return path.startswith("server/internal/prompts/") and not path.endswith("/README.md") or re.fullmatch(
-        r"server/internal/assistantskills/builtin/[^/]+/(?:SKILL\.md|references/.+\.md)", path
+    return (
+        path.startswith("server/internal/prompts/")
+        and not path.endswith("/README.md")
+        or path.startswith("server/internal/assistant/tooldocs/tool_docs/")
+        and not path.endswith("/README.md")
+        or re.fullmatch(
+            r"server/internal/assistantskills/builtin/[^/]+/(?:SKILL\.md|references/.+\.md)", path
+        )
     )
 
 

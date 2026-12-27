@@ -190,7 +190,6 @@ func (n *Node) runtimeAssistantChat(h *runtimeConn, session string) bool {
 
 type assistantPrepareState struct {
 	connectors []string
-	workGuide  bool
 	clis       map[string]string // command name → connector id
 	// trackKind is the kind of the directory's track as the manager last said it (assistant.prepare track_kind):
 	// its processes' PERSONA_TRACK_KIND; "" from a manager that does not say it.
@@ -346,14 +345,9 @@ func (n *Node) signedInConnectors(cwd string) []string {
 func (n *Node) skillSelection(cwd string) assistantskills.Selection {
 	key := assistantPrepareDir(cwd)
 	n.mu.Lock()
-	state, prepared := n.assistantPrepared[key]
+	state := n.assistantPrepared[key]
 	n.mu.Unlock()
-	if !prepared {
-		// A resumed process may precede the first prepare after a node restart.
-		// Only Persona's own installation stamp can carry the guide across it.
-		state.workGuide = assistantskills.WorkGuideInstalled(filepath.Join(cwd, ".claude", "skills"))
-	}
-	return assistantskills.Selection{Connectors: slices.Clone(state.connectors), WorkGuide: state.workGuide}
+	return assistantskills.Selection{Connectors: slices.Clone(state.connectors)}
 }
 
 // syncRuntimeSkillDir refreshes one runtime's native skills when an Assistant starts.
@@ -366,12 +360,11 @@ func (n *Node) syncRuntimeSkillDir(cwd, dir string) {
 }
 
 // syncAssistantSkills provisions native skills and connector commands during prepare.
-// Before switching to the compact instructions, both runtimes must have the guide.
 func (n *Node) syncAssistantSkills(cwd string) error {
 	selection := n.skillSelection(cwd)
 	dirs := []string{filepath.Join(cwd, ".claude", "skills")}
 	agentDir := filepath.Join(cwd, ".agents", "skills")
-	if st, err := os.Stat(agentDir); selection.WorkGuide || (err == nil && st.IsDir()) {
+	if st, err := os.Stat(agentDir); err == nil && st.IsDir() {
 		dirs = append(dirs, agentDir)
 	}
 	var syncErr error

@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
 // demoDoc is the fake compiler's document: what each role gains, loses and is asked about.
@@ -322,7 +323,7 @@ func TestDryRunAndWhoMayWrite(t *testing.T) {
 	r := newRig(t)
 	for _, doc := range []string{narrow, wide} {
 		out, isErr := r.tool(`{"action":"set","key":"tool_policy","dry_run":true,"value":` + doc + `}`)
-		if isErr || !strings.Contains(out, `"dry_run":true`) || !strings.Contains(out, `"eager_bytes_before":100`) || !strings.Contains(out, `"agy_limit_bytes":18800`) {
+		if isErr || !strings.Contains(out, `"dry_run":true`) || !strings.Contains(out, `"eager_bytes_before":100`) || !strings.Contains(out, fmt.Sprintf(`"agy_limit_bytes":%d`, toolpriority.AgyDeclareBytes)) {
 			t.Fatalf("dry run of %s: %s", doc, out)
 		}
 	}

@@ -71,8 +71,7 @@ type Settings struct {
 	MainBackgroundFolded *bool `json:"main_background_folded,omitempty"`
 	// MainCompactWindow: the compaction window, in tokens, the main conversation is held to when its launcher declares a
 	// larger one (#7314, main_compact_window.go); nil is 400000, 0 follows the launcher.
-	MainCompactWindow *int  `json:"main_compact_window,omitempty"`
-	WorkGuide         *bool `json:"work_guide,omitempty"`
+	MainCompactWindow *int `json:"main_compact_window,omitempty"`
 	// Meeting transcription stays on the device until the user chooses the hub. A nil glossary is empty;
 	// a nil or empty extension reference selects the built-in transcription contribution.
 	MeetingTranscriptionDefault   *string   `json:"meeting_transcription_default,omitempty"`
@@ -188,8 +187,6 @@ func (s *Service) updateSettings(ctx context.Context, fn func(*Settings) error) 
 		return nil
 	})
 }
-
-func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
 
 // settings are the settings in effect, what the rest of the package reads (the main conversation, the machine, the time
 // zone; isMain and mainTasksQuiet for short): the machine one the hub has (else the hub's default), the launcher the
@@ -515,7 +512,6 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: s.transcriptionReadyNow(),
 		MainBackgroundFolded: quietOn(v.MainBackgroundFolded),
-		WorkGuide:            v.workGuideOn(),
 		DeliveryGate:         deliveryGateOf(v),
 		DoneNeedsDelivery:    deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(v.idleCloseAfter() / time.Hour),
 		ArchiveClosedDays:       int(v.archiveClosedAfter() / (24 * time.Hour)),

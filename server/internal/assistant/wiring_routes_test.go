@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
 // wiringGet is the owner's GET of a wiring route, decoded into out; it fails the test if answering it called a computer.
@@ -60,16 +61,16 @@ func wiringTools(t *testing.T, s *Service, kind string) (assistantwire.Wiring, a
 func TestWiringReadsTheRealCatalog(t *testing.T) {
 	s, _, _ := policyMain(t)
 	for kind, floor := range map[string][]string{
-		"main":       {"persona_settings"},
-		"supervisor": {"ask_escalate", "interaction_answer", "report_to_supervisor", "task_review"},
-		"worker":     {"report_to_supervisor"},
+		"main":       {"persona_settings", "tool_info"},
+		"supervisor": {"ask_escalate", "interaction_answer", "report_to_supervisor", "task_review", "tool_info"},
+		"worker":     {"report_to_supervisor", "tool_info"},
 		"guest":      {},
 	} {
 		out, role := wiringTools(t, s, kind)
 		if !slices.Equal(out.Floor, floor) {
 			t.Errorf("%s floor %v", kind, out.Floor)
 		}
-		if role.BudgetBytes != 18_800 || role.BudgetKind != "agy_declarations" || role.TokenStatus != "unobserved" ||
+		if role.BudgetBytes != toolpriority.AgyDeclareBytes || role.BudgetKind != "agy_declarations" || role.TokenStatus != "unobserved" ||
 			len(out.Tools.RoleOptions) != 6 {
 			t.Errorf("%s: %+v", kind, role)
 		}

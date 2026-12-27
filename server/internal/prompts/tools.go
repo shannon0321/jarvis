@@ -3,6 +3,9 @@ package prompts
 // PersonaCall is the wire name of the MCP server's progressive catalog tool.
 const PersonaCall = "persona_call"
 
+// ToolInfo is the wire name of the read-only two-level tool documentation tool.
+const ToolInfo = "tool_info"
+
 // RenderJSONOnly is a system prompt with the line asking for a bare JSON object after it (tools/json_only).
 func RenderJSONOnly(system string) string { return render("tools/json_only", system) }
 

@@ -19,6 +19,7 @@ todo_list
 todo_get
 todo_create
 todo_update
+tool_info
 watch_register
 watch_list
 watch_cancel

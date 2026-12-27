@@ -309,7 +309,7 @@ func TestShutLeavesOnlyTheFloor(t *testing.T) {
 	for _, kind := range Kinds {
 		p := Builtin(kind.Role(), []string{"demo_get_item"}).Under(shut.For(kind))
 		for _, name := range floor[kind.Role()] {
-			if !allows(p, name, []string{"worker", "assistant", "tag:write"}, false) {
+			if !allows(p, name, []string{"worker", "assistant", "tooldocs", "tag:write"}, false) {
 				t.Errorf("%s: the floor tool %s is gone", kind, name)
 			}
 		}

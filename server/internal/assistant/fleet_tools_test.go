@@ -514,7 +514,7 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 	for _, tool := range s.sessionMCPTools(ctx, "box", agent, false, false) {
 		names = append(names, tool.Name)
 	}
-	want := slices.Concat([]string{"report_to_supervisor"}, assistantwire.ConditionTools, assistantwire.DecisionTools,
+	want := slices.Concat([]string{"tool_info", "report_to_supervisor"}, assistantwire.ConditionTools, assistantwire.DecisionTools,
 		assistantwire.A2AToolNames)
 	if !slices.Equal(names, want) {
 		t.Fatalf("worker catalog = %v, want %v", names, want)
@@ -524,7 +524,7 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 			t.Errorf("supervisor catalog includes %s", tool.Name)
 		}
 	}
-	if tools := s.sessionMCPTools(ctx, "office", "work-agent", false, false); len(tools) != 1 || tools[0].Name != "report_to_supervisor" {
+	if tools := s.sessionMCPTools(ctx, "office", "work-agent", false, false); len(tools) != 2 || tools[0].Name != "tool_info" || tools[1].Name != "report_to_supervisor" {
 		t.Errorf("work computer catalog = %v", tools)
 	}
 	if res := s.mcpCall(ctx, "box", agent, "persona_call", nil, false); !res.IsError {

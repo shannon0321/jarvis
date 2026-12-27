@@ -181,8 +181,8 @@ func TestAgyDefersWorkerA2AAndConditionsBehindPersonaCall(t *testing.T) {
 		}
 	}
 	wire, err := json.Marshal(listed)
-	if err != nil || len(wire) > 3200 {
-		t.Fatalf("AGY worker wire size = %d bytes (err=%v), want <= 3200", len(wire), err)
+	if err != nil || len(wire) > 3600 {
+		t.Fatalf("AGY worker wire size = %d bytes (err=%v), want <= 3600", len(wire), err)
 	}
 	t.Logf("AGY worker eager declarations: %d tools, %d bytes", len(listed), len(wire))
 	// Under budget pressure an oversized eager tool is deferred, named by persona_call, while report_to_supervisor and
@@ -233,8 +233,8 @@ func TestAgyDefersSupervisorConditionsBehindPersonaCall(t *testing.T) {
 		}
 	}
 	wire, err := json.Marshal(listed)
-	if err != nil || len(wire) > 7800 {
-		t.Fatalf("AGY supervisor wire size = %d bytes (err=%v), want <= 7800", len(wire), err)
+	if err != nil || len(wire) > 8400 {
+		t.Fatalf("AGY supervisor wire size = %d bytes (err=%v), want <= 8400", len(wire), err)
 	}
 	t.Logf("AGY supervisor eager declarations: %d tools, %d bytes", len(listed), len(wire))
 }
@@ -337,7 +337,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 				{name: "watch_register", args: `{"kind":"event","subject":"todo_id","subject_id":"todo_1","target":"done"}`},
 				{name: "lease_acquire", args: `{"key":"repo:main","mode":"exclusive"}`},
 			},
-			maxAgyBytes: 7800,
+			maxAgyBytes: 8400,
 		},
 		{
 			name:         "worker",
@@ -352,7 +352,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 				{name: "a2a_sessions", args: `{"presets":true}`},
 				{name: "a2a_send", args: `{"session_id":"peer-1","text":"ping"}`},
 			},
-			maxAgyBytes: 3200,
+			maxAgyBytes: 3600,
 		},
 	}
 
@@ -387,9 +387,9 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 				instructions, _ := initialized.(map[string]any)["instructions"].(string)
 				want := "and call the tool directly"
 				if agy {
-					want = "{name, describe: true}"
+					want = "{name, arguments}"
 				}
-				if !strings.Contains(instructions, "persona_call {query}") || !strings.Contains(instructions, "{load: [name]}") || !strings.Contains(instructions, want) {
+				if !strings.Contains(instructions, "tool_info {name}") || !strings.Contains(instructions, "persona_call {query}") || !strings.Contains(instructions, "{load: [name]}") || !strings.Contains(instructions, want) {
 					t.Fatalf("initialize instructions = %q, want lookup and loading guidance including %q", instructions, want)
 				}
 
@@ -419,7 +419,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 						t.Errorf("AGY wire bytes %d > limit %d", len(wire), role.maxAgyBytes)
 					}
 					for _, tool := range listed {
-						if strings.Contains(tool.Description, "Full rules: persona_call") {
+						if strings.Contains(tool.Description, "Full rules: tool_info") {
 							t.Errorf("AGY eager tool %s was unexpectedly compacted under budget", tool.Name)
 						}
 					}
@@ -432,12 +432,11 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 						t.Fatalf("discover %s: failed=%v out=%s", name, failed, out)
 					}
 				}
-				// 2. Describe, load, and invoke representative lazy tools from every deferred family via persona_call.
+				// 2. Load and invoke representative lazy tools from every deferred family via persona_call (describe is removed).
 				wantCalled := make([]string, 0, len(invocations))
 				for idx, inv := range invocations {
-					desc, failed := progressiveText(t, &c, ctx, `{"name":"`+inv.name+`","describe":true}`)
-					if failed || !strings.Contains(desc, `"name":"`+inv.name+`"`) || !strings.Contains(desc, `"inputSchema"`) {
-						t.Fatalf("describe %s: failed=%v out=%s", inv.name, failed, desc)
+					if _, rpcErr := c.handle(ctx, "test", progressiveRequestOf(`{"name":"`+inv.name+`","describe":true}`)); rpcErr == nil || rpcErr.Code != -32602 {
+						t.Fatalf("describe %s should be rejected: %+v", inv.name, rpcErr)
 					}
 					loadOut, failed := progressiveText(t, &c, ctx, `{"load":["`+inv.name+`"]}`)
 					if failed {
@@ -461,11 +460,8 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 						t.Fatalf("invoke %s: failed=%v out=%q called=%v want=%v", inv.name, failed, invOut, called, wantCalled)
 					}
 				}
-				// 3. Unauthorized tools cannot be described, loaded, or invoked via persona_call.
+				// 3. Unauthorized tools cannot be loaded or invoked via persona_call.
 				for _, forbidden := range role.unauthorized {
-					if out, failed := progressiveText(t, &c, ctx, `{"name":"`+forbidden+`","describe":true}`); !failed {
-						t.Errorf("unauthorized describe %s succeeded: %s", forbidden, out)
-					}
 					if out, failed := progressiveText(t, &c, ctx, `{"load":["`+forbidden+`"]}`); !failed {
 						t.Errorf("unauthorized load %s succeeded: %s", forbidden, out)
 					}

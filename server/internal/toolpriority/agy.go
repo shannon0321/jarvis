@@ -6,7 +6,7 @@ import "encoding/json"
 // AgyDeclareBytes is what Antigravity is given to declare up front, in bytes of the list the MCP server sends (each
 // declaration as AgyDeclaredSize weighs it, the commas and the brackets). The MCP server declares within it what the
 // Manager ranks, from the top, deferring behind persona_call, and naming there, a tool that does not fit.
-const AgyDeclareBytes = 18_800
+const AgyDeclareBytes = 22_400
 
 // AgyDeclaredSize is what one declaration weighs in Antigravity's list: the JSON the MCP server sends of it (name,
 // description, input schema and its alwaysLoad mark).

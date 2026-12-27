@@ -30,8 +30,8 @@ func TestAgyDeclarationsProjectNestedEnumsAndReservePersonaCall(t *testing.T) {
 	if err != nil || strings.Contains(string(schema), "true,false") || !strings.Contains(string(schema), `"enum":["plan","edit"]`) {
 		t.Fatalf("unexpected projected schema: %s, %v", schema, err)
 	}
-	if !strings.Contains(got[0].Description, "persona_call") {
-		t.Fatal("compact tool does not point to the full description")
+	if !strings.Contains(got[0].Description, "tool_info") {
+		t.Fatal("compact tool does not point to tool_info for full documentation")
 	}
 }
 

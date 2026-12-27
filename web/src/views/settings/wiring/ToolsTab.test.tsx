@@ -72,9 +72,10 @@ describe("ToolsTab overflow tone grading", () => {
     data.alerts.overflow_roles = 0;
     data.exceptions = [];
     const role = data.tools!.roles[0];
+    const cap = role.budget_bytes!;
     role.launcher = "antigravity";
     role.budget_applies = true;
-    role.eager_bytes = 22_400;
+    role.eager_bytes = cap + 3_600;
     role.overflow = [];
     role.overflow_count = 3;
     const [source] = role.server_summaries;
@@ -107,9 +108,9 @@ describe("ToolsTab overflow tone grading", () => {
 
     // Explanatory line uses calm text-ink-2 copy, never text-attention.
     const budget = $("[data-wiring-budget]")!;
-    const overLine = [...budget.querySelectorAll("p")].find((p) => p.textContent?.includes(kb(18_800)))!;
+    const overLine = [...budget.querySelectorAll("p")].find((p) => p.textContent?.includes(kb(cap)))!;
     expect(overLine).toBeTruthy();
-    expect(overLine.textContent).toBe(t("wiring.budget_auto_now", { cap: kb(18_800), count: 3 }));
+    expect(overLine.textContent).toBe(t("wiring.budget_auto_now", { cap: kb(cap), count: 3 }));
     expect(overLine.className).toContain("text-ink-2");
     expect(overLine.className).not.toContain("text-attention");
 
@@ -133,9 +134,10 @@ describe("ToolsTab overflow tone grading", () => {
     data.alerts.overflow_roles = 1;
     data.exceptions = [{ kind: "overflow_roles", count: 1, links: [{ type: "section", id: "tools" }] }];
     const role = data.tools!.roles[0];
+    const cap = role.budget_bytes!;
     role.launcher = "antigravity";
     role.budget_applies = true;
-    role.eager_bytes = 21_200;
+    role.eager_bytes = cap + 2_400;
     role.overflow = ["todo_update", "demo_search"];
     role.overflow_count = 3; // 2 pinned + 1 auto-folded
     const [source] = role.server_summaries;

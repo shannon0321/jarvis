@@ -1,6 +1,6 @@
 {
   "name": "todo_list",
-  "description": "List to-dos and pending plans, open by default with pinned work first. Each line has its created, updated and done dates, stage, PR and why it needs the owner. Read details with todo_get. Withdraw your own pending plan_ with task_review close.",
+  "description": "List to-dos, open concerns, and pending plans (open by default, pinned first) with dates, stage, PR links, and why an item needs the owner. Omit with_agents when searching so both personal items and Agent-backed tasks appear; inspect details with todo_get and withdraw pending plan_ items via task_review(close). Call tool_info(\"todo_list\") for filters and sorting.",
   "input_schema": {
     "type": "object",
     "properties": {

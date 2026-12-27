@@ -1,4 +1,4 @@
-Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of. 2+ parallel/staged Agents for one goal (own lanes/done_when): set part_of from batch 1, never scatter top-level tasks (supervisor:true for 3+ or ongoing). Same-dir follow-up or 2nd Agent sharing one done_when: agent_send(task.todo_id).
+Dispatch coding Agents on tracked deliverables in the owner's language with explicit machine, cwd, and checkable done_when criteria (receipt means queued, not running). Omit part_of for one standalone Agent; set part_of (and optional group for goal → group → task) from batch 1 for 2+ parallel or staged Agents, with supervisor: true for 3+ subtasks or ongoing roles. Use agent_send for same-directory follow-ups or a collaborator sharing one done_when, and prefer task_plan over bare a2a_create for deliverables. Call tool_info("task_plan") for <launcher>/<model> overrides, effects/phase, worktrees, and examples.
 
 ```json
 {

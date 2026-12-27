@@ -1,4 +1,4 @@
-One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.
+Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Close unsupervised items with todo_update instead, and call tool_info("task_review") for verification reuse, rework caps, and wait parking.
 
 ```json
 {

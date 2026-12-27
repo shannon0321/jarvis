@@ -55,6 +55,8 @@ func builtins() []ToolManifest {
 		assistant("todo", "", "todo_get", false, "todo:read"),
 		assistant("todo", "", "todo_create", true, "todo:write"),
 		assistant("todo", "", "todo_update", true, "todo:write"),
+		{Name: prompts.ToolInfo, SchemaName: prompts.ToolInfo, Domain: "tooldocs",
+			CapabilitiesTag: []string{"tooldocs"}, AllowWorkNode: true, MutatesExternal: false},
 		{Name: "report_to_supervisor", SchemaName: "report_to_supervisor", Domain: "supervision", TargetChannel: "supervision",
 			CapabilitiesTag: []string{"worker", "supervision:report"}, AllowWorkNode: true, MutatesExternal: true},
 		// secret_store is called by the approved local CLI and deliberately has no MCP declaration.

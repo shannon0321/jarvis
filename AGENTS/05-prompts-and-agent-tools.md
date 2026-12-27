@@ -179,5 +179,6 @@ remove unnecessary defensive checks and branches.
 
 A tool description stands alone: what the tool does, when to use it, what each field takes and the mistakes calls
 make. A model in another CLI reads no skill, so no description sends it to a skill's file (`TestMCPToolsStandAlone`);
-the references of `persona-work` hold the longer procedures of the guide that names them. A rule the code enforces
-is explained by its refusal, which says what to do instead.
+longer procedures, examples and shared workflow guides live in `server/internal/assistant/tooldocs/tool_docs/` and are
+served through the read-only MCP tool `tool_info(name, topic?)` across all roles. A rule the code enforces is explained
+by its refusal, which says what to do instead.

@@ -28,7 +28,7 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 	root := startTaskLeader(t, s, f)
 	ext := &privacyExt{}
 	s.SetExtensions(ext)
-	want := slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools)
+	want := slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"tool_info", "machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools)
 	for _, tools := range [][]proto.Tool{
 		s.sessionMCPTools(ctx, "box", "s1", false, false),
 		s.sessionMCPTools(ctx, "box", "s1", true, false),

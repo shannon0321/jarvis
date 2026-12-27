@@ -2487,7 +2487,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		var a struct {
 			Dir string `json:"dir"`
 			rulesParams
-			WorkGuideMD string `json:"work_guide_md"`
 			// Connectors are the hub's signed in: the built-in skills that need one go in the directory (Requires).
 			Connectors []string `json:"connectors"`
 			// CLIs are their command lines (name → connector id), on the assistant's PATH (node/clicall.go).
@@ -2527,7 +2526,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if n.assistantPrepared == nil {
 			n.assistantPrepared = map[string]assistantPrepareState{}
 		}
-		n.assistantPrepared[key] = assistantPrepareState{connectors: a.Connectors, clis: a.CLIs, workGuide: a.WorkGuideMD != "",
+		n.assistantPrepared[key] = assistantPrepareState{connectors: a.Connectors, clis: a.CLIs,
 			trackKind: trackKindValue(a.TrackKind)}
 		n.mu.Unlock()
 		var need []string
@@ -2544,11 +2543,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if err := n.syncAssistantSkills(dir); err != nil {
 			n.logger.Printf("assistant: skills: %v", err)
-		} else if a.WorkGuideMD != "" && assistantskills.WorkGuideReady(dir) {
-			md = a.WorkGuideMD
-			if a.InstructionSync != nil {
-				system = a.InstructionSync.WorkSystemMD
-			}
 		}
 		res := map[string]any{"cwd": dir, "plugin_skills_need": need}
 		if a.Space != nil {

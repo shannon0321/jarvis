@@ -27,7 +27,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
-		ExpectedWorkGuide      *bool           `json:"expected_work_guide"`
 		WorkspaceRulesPatch    json.RawMessage `json:"workspace_rules"`
 		Permission             json.RawMessage `json:"default_permission_mode"`
 		TranscriptionMode      json.RawMessage `json:"meeting_transcription_default"`
@@ -48,7 +47,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-schedule.bad_permission_mode", i18n.Args{"mode": strconv.Quote(in.DefaultPermissionMode)}))
 		return
 	}
-	if (in.Permission != nil || in.WorkGuide != nil) && !s.explicitSettingsTarget(w, r) {
+	if in.Permission != nil && !s.explicitSettingsTarget(w, r) {
 		return
 	}
 	if len(in.WorkspaceRulesPatch) > 0 {
@@ -165,12 +164,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			mainMachine = before.MachineID
 		}
 	}
-	guideChanged := false
-	errGuideChanged := errors.New("work guide setting changed")
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		if in.WorkGuide != nil && in.ExpectedWorkGuide != nil && *in.ExpectedWorkGuide != v.workGuideOn() {
-			return errGuideChanged
-		}
 		if len(in.WorkspaceRulesPatch) > 0 {
 			rules, err := workspacenaming.Patch(v.WorkspaceRules, in.WorkspaceRulesPatch)
 			if err != nil {
@@ -208,10 +202,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.MainCompactWindow != nil {
 			v.MainCompactWindow = in.MainCompactWindow
-		}
-		if in.WorkGuide != nil {
-			guideChanged = v.workGuideOn() != *in.WorkGuide
-			v.WorkGuide = in.WorkGuide
 		}
 		if in.MeetingTranscriptionDefault != nil {
 			v.MeetingTranscriptionDefault = in.MeetingTranscriptionDefault
@@ -285,15 +275,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}); err != nil {
-		if errors.Is(err, errGuideChanged) {
-			apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", err)
-			return
-		}
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
-	}
-	if guideChanged {
-		s.mcpChanges.notify()
 	}
 	s.settingsChanged(ctx)
 	if in.Notes != nil {

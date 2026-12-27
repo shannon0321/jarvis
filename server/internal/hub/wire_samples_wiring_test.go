@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
 type wiringWireClock struct{ now time.Time }
@@ -137,7 +138,7 @@ func wiringWireSamples(t *testing.T, add wireAdder, now time.Time) {
 	}
 	add("wiring", "wiring_tools", "The Tools section: the header's alerts and one kind's budget with its sources, one of them down and one waiting on the owner's card.",
 		"wiring", serve(http.MethodGet, "/api/v1/assistant/wiring", ""), map[string]any{"/section": "tools",
-			"/tools/roles/0/budget_bytes": 18800, "/tools/roles/0/server_summaries/0/server_id": "demo",
+			"/tools/roles/0/budget_bytes": toolpriority.AgyDeclareBytes, "/tools/roles/0/server_summaries/0/server_id": "demo",
 			"/tools/roles/0/server_summaries/0/activation_state": "awaiting_approval", "/alerts/awaiting_approval": 1,
 			"/alerts/offline_nodes": 1, "/alerts/tripped_hooks": nil, "/capabilities/inbox_retry": true}, source)
 	add("wiring", "wiring_pause", "Holding back one extension rule.", "wiring_pause",

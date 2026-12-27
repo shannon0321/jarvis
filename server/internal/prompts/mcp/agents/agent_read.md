@@ -1,4 +1,4 @@
-Read an Agent or conversation. brief: its last reply only (with full, whole). Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.
+Read a coding Agent's recent replies and tool activity by session_id, or another Persona assistant conversation by conversation (never both). Pass brief: true for the latest reply and read metadata (add full: true for the whole reply), echo reply_version to detect changes, or reuse next_seq as since_seq with history for incremental reads. Call tool_info("agent_read") for cursor paging and truncation guidance.
 
 ```json
 {

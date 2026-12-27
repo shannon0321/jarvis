@@ -32,7 +32,6 @@ var builtin, _ = fs.Sub(embedded, "builtin")
 
 // Redistributable is every built-in skill and why Persona may ship it (TestBuiltinsAreRedistributable).
 var Redistributable = map[string]string{
-	workGuideName:       "Persona’s own Assistant work management guide",
 	MachineOpsSkillName: "Persona's opt-in read-only machine diagnostics guide (docs/server/machines.md)",
 	"persona-office":    "Persona's own (personad office's skill, docs/assistant/office.md)",
 	ViewSkillName:       "Persona’s own guide to writing cards (docs/assistant/assistant-views.md)",
@@ -52,15 +51,11 @@ var Requires = map[string]string{}
 // Selection is the manager's provisioning state for one Assistant directory.
 type Selection struct {
 	Connectors []string
-	WorkGuide  bool
 	MachineOps bool
 }
 
 // wanted says whether the built-in skill name goes in with the connectors signed in.
 func (s Selection) wanted(name string) bool {
-	if name == workGuideName {
-		return s.WorkGuide && !slices.Contains(pluginNames(PluginDir()), name)
-	}
 	if name == MachineOpsSkillName {
 		return s.MachineOps && !slices.Contains(pluginNames(PluginDir()), name)
 	}
@@ -69,9 +64,10 @@ func (s Selection) wanted(name string) bool {
 }
 
 const (
-	// Codex can discover both native skill roots. One canonical file keeps a single catalog entry.
-	runtimeGuideLink = "../../.claude/skills/" + workGuideName
-	workGuideName    = "persona-work"
+	// legacyWorkGuide is the retired built-in persona-work skill replaced by MCP tool_info(name, topic?).
+	legacyWorkGuide       = "persona-work"
+	legacyWorkGuideLink   = "../../.claude/skills/" + legacyWorkGuide
+	legacyWorkGuideDigest = ".persona-work-digest"
 	// ViewSkillName is the built-in guide to writing cards: the assistant's instructions name it instead of carrying
 	// the card rules in every conversation.
 	ViewSkillName = "persona-view"
@@ -142,6 +138,9 @@ func Sync(dir, user string, selection Selection, logf func(string, ...any)) erro
 	if err := retireKnowledgeSkill(dir, user); err != nil {
 		return err
 	}
+	if err := retireWorkGuide(dir); err != nil {
+		return err
+	}
 	migrate(dir, user, logf)
 	mine := userNames(user)
 	if err := installBuiltins(dir, mine, selection); err != nil {
@@ -154,12 +153,12 @@ func Sync(dir, user string, selection Selection, logf func(string, ...any)) erro
 		target := filepath.Join(user, name)
 		at := filepath.Join(dir, name)
 		if cur, err := os.Readlink(at); err == nil {
-			if cur == target || name == workGuideName || name == MachineOpsSkillName {
+			if cur == target || name == MachineOpsSkillName {
 				continue
 			}
 			_ = os.Remove(at)
 		} else if st, err := os.Lstat(at); err == nil && st.IsDir() {
-			if name == workGuideName || name == MachineOpsSkillName || !slices.Contains(builtinNames(), name) {
+			if name == MachineOpsSkillName || !slices.Contains(builtinNames(), name) {
 				logf("assistant skills: %s is a directory of its own in %s; %s is not linked over it", name, dir, target)
 				continue
 			}
@@ -191,7 +190,7 @@ func migrate(dir, user string, logf func(string, ...any)) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || name == legacyKnowledgeSkill || (name != workGuideName && name != MachineOpsSkillName && slices.Contains(builtinNames(), name)) {
+		if !e.IsDir() || strings.HasPrefix(name, ".") || name == legacyKnowledgeSkill || name == legacyWorkGuide || (name != MachineOpsSkillName && slices.Contains(builtinNames(), name)) {
 			continue // a link (the user's), a stamp, or what installBuiltins puts in
 		}
 		if _, err := os.Stat(filepath.Join(dir, name, pluginStamp)); err == nil {
@@ -236,20 +235,6 @@ func installedNames(stamp []byte) []string {
 	return nil
 }
 
-// WorkGuideInstalled distinguishes our managed guide from a user's or an extension's same-name skill.
-func WorkGuideInstalled(dir string) bool {
-	stamp, _ := os.ReadFile(filepath.Join(dir, builtinStamp))
-	return slices.Contains(installedNames(stamp), workGuideName) && ownsWorkGuide(dir, stamp) && workGuideFilePresent(dir)
-}
-
-// WorkGuideReady reports whether the assistant workspace can use compact instructions in both runtimes.
-func WorkGuideReady(cwd string) bool {
-	return cwd != "" && WorkGuideInstalled(filepath.Join(cwd, ".claude", "skills")) &&
-		WorkGuideInstalled(filepath.Join(cwd, ".agents", "skills"))
-}
-
-const guideDigestFile = ".persona-work-digest"
-
 func filePresent(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular()
@@ -259,76 +244,41 @@ func codexSkillDir(dir string) bool {
 	return filepath.Base(dir) == "skills" && filepath.Base(filepath.Dir(dir)) == ".agents"
 }
 
-// A directory-wide stamp outlives a user's replacement of one of its entries. Check
-// the exact Codex link or the canonical copy's recorded tree before touching either.
-func ownsWorkGuide(dir string, stamp []byte) bool {
-	at := filepath.Join(dir, workGuideName)
+// retireWorkGuide removes Persona-managed copies and Codex symlinks left behind by the retired built-in
+// persona-work skill, while leaving any user-authored persona-work directory or symlink untouched.
+func retireWorkGuide(dir string) error {
+	at := filepath.Join(dir, legacyWorkGuide)
+	digestPath := filepath.Join(dir, legacyWorkGuideDigest)
 	if codexSkillDir(dir) {
-		link, err := os.Readlink(at)
-		return err == nil && link == filepath.FromSlash(runtimeGuideLink)
-	}
-	if !skillDirectory(at) {
-		return false
-	}
-	if saved, err := os.ReadFile(filepath.Join(dir, guideDigestFile)); err == nil {
-		return matchesSkillDigest(at, saved)
-	}
-	// Earlier installations only recorded the combined embedded version. Rebuild
-	// it with this on-disk guide, including extra files, before adopting the copy.
-	version, _, _ := strings.Cut(string(stamp), " ")
-	h := sha256.New()
-	write := func(source fs.FS, path string, entry fs.DirEntry) error {
-		if !entry.Type().IsRegular() {
-			return fs.ErrInvalid
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() > MaxImportFile {
-			return fs.ErrInvalid
-		}
-		data, err := fs.ReadFile(source, path)
-		if err != nil {
-			return err
-		}
-		h.Write([]byte(path))
-		h.Write(data)
-		return nil
-	}
-	err := fs.WalkDir(builtin, ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == workGuideName {
-			src := os.DirFS(dir)
-			err := fs.WalkDir(src, path, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || d.IsDir() {
-					return err
-				}
-				return write(src, p, d)
-			})
-			if err != nil {
+		if link, err := os.Readlink(at); err == nil && link == filepath.FromSlash(legacyWorkGuideLink) {
+			if err := os.Remove(at); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			return fs.SkipDir
 		}
-		if entry.IsDir() {
-			return nil
+		if err := os.Remove(digestPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
-		return write(builtin, path, entry)
-	})
-	return err == nil && version == hex.EncodeToString(h.Sum(nil))[:12]
-}
-
-func workGuideFilePresent(dir string) bool {
-	return filePresent(filepath.Join(dir, workGuideName, "SKILL.md"))
-}
-
-// guideFormPresent says whether dir holds the guide in the form wanted: whole, or (refsOnly) its references alone.
-func guideFormPresent(dir string, refsOnly bool) bool {
-	if !refsOnly {
-		return workGuideFilePresent(dir)
+		return nil
 	}
-	st, err := os.Stat(filepath.Join(dir, workGuideName, "references"))
-	return err == nil && st.IsDir() && !workGuideFilePresent(dir)
+	if skillDirectory(at) {
+		owned := false
+		if saved, err := os.ReadFile(digestPath); err == nil && matchesSkillDigest(at, saved) {
+			owned = true
+		} else if stamp, err := os.ReadFile(filepath.Join(dir, builtinStamp)); err == nil &&
+			slices.Contains(installedNames(stamp), legacyWorkGuide) && !filePresent(filepath.Join(at, "SKILL.md")) {
+			// Earlier refs-only install without SKILL.md.
+			owned = true
+		}
+		if owned {
+			if err := os.RemoveAll(at); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(digestPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // installBuiltins copies the built-in skills into dir, except those the user has their own of and those whose
@@ -338,30 +288,12 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 	stamp := filepath.Join(dir, builtinStamp)
 	old, _ := os.ReadFile(stamp)
 	installed := installedNames(old)
-	ownsGuide := slices.Contains(installed, workGuideName) && ownsWorkGuide(dir, old)
 	ownsOps := slices.Contains(installed, MachineOpsSkillName) && ownsManagedMachineOps(dir)
-	var guideLink string
-	if codexSkillDir(dir) {
-		guideLink = filepath.FromSlash(runtimeGuideLink)
-		if selection.WorkGuide {
-			selection.WorkGuide = WorkGuideInstalled(filepath.Dir(filepath.Join(dir, guideLink)))
-			// Older nodes drop unknown names from their inventory but leave symlinks.
-			// Reclaim only the exact alias to a verified, managed canonical guide.
-			if selection.WorkGuide && !ownsGuide {
-				ownsGuide = ownsWorkGuide(dir, old)
-			}
-		}
-	}
-	// Without the guide the canonical copy is only the guide's references, at their path under .claude/skills, where a
-	// hub whose core tool descriptions still name them sends a model: with no SKILL.md no runtime lists it as a skill
-	// and WorkGuideInstalled stays false, so the instructions keep their full form.
-	refsOnly := guideLink == "" && !selection.WorkGuide && !slices.Contains(pluginNames(PluginDir()), workGuideName)
 	type managedSkill struct {
 		name, digestFile string
 		owned, clear     bool
 	}
 	managed := [...]managedSkill{
-		{workGuideName, guideDigestFile, ownsGuide, true},
 		{MachineOpsSkillName, machineOpsDigestFile, ownsOps, ownsOps},
 	}
 	hasLocalOwner := func(name string) bool {
@@ -377,32 +309,24 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 				return err
 			}
 		}
-		if !slices.Contains(mine, n) && (selection.wanted(n) || n == workGuideName && refsOnly) {
+		if !slices.Contains(mine, n) && selection.wanted(n) {
 			names = append(names, n)
 		}
 	}
 	want := builtinVersion() + " " + strings.Join(names, ",")
 	if strings.TrimSpace(string(old)) == want {
-		workOK := !slices.Contains(names, workGuideName)
-		if !workOK {
-			// Both forms share the stamp: switching the guide on or off finds the other form here and copies again.
-			target, _ := os.Readlink(filepath.Join(dir, workGuideName))
-			workOK = target == guideLink && guideFormPresent(dir, refsOnly) && (guideLink != "" || filePresent(filepath.Join(dir, guideDigestFile)))
-		}
 		opsOK := !slices.Contains(names, MachineOpsSkillName) || (ownsManagedMachineOps(dir) && filePresent(filepath.Join(dir, MachineOpsSkillName, "SKILL.md")))
-		if workOK && opsOK {
+		if opsOK {
 			return nil
 		}
 	}
 	for _, n := range installed {
 		if fs.ValidPath(n) && n != "." && filepath.Base(n) == n && !slices.Contains(names, n) {
-			if hasLocalOwner(n) || n == legacyKnowledgeSkill {
+			if hasLocalOwner(n) || n == legacyKnowledgeSkill || n == legacyWorkGuide {
 				continue
 			}
 			at := filepath.Join(dir, n)
-			target, _ := os.Readlink(at)
-			managedLink := n == workGuideName && guideLink != "" && target == guideLink
-			if st, err := os.Lstat(at); err == nil && (st.IsDir() || managedLink) {
+			if st, err := os.Lstat(at); err == nil && st.IsDir() {
 				if err := os.RemoveAll(at); err != nil {
 					return err
 				}
@@ -412,19 +336,8 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 	for _, name := range names {
 		tmp := filepath.Join(dir, "."+name+".new")
 		_ = os.RemoveAll(tmp)
-		switch {
-		case name == workGuideName && guideLink != "":
-			if err := os.Symlink(guideLink, tmp); err != nil {
-				return err
-			}
-		case name == workGuideName && refsOnly:
-			if err := copyBuiltinPart(name, name+"/references", tmp); err != nil {
-				return err
-			}
-		default:
-			if err := copyBuiltin(name, tmp); err != nil {
-				return err
-			}
+		if err := copyBuiltin(name, tmp); err != nil {
+			return err
 		}
 		final := filepath.Join(dir, name)
 		_ = os.RemoveAll(final)
@@ -434,7 +347,7 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 	}
 	for _, skill := range managed {
 		digestPath := filepath.Join(dir, skill.digestFile)
-		if slices.Contains(names, skill.name) && (skill.name != workGuideName || guideLink == "") {
+		if slices.Contains(names, skill.name) {
 			digest, err := importTree(context.Background(), filepath.Join(dir, skill.name))
 			if err != nil {
 				return err
@@ -570,7 +483,7 @@ func List(user string, selection Selection) []Skill {
 		}
 	}
 	for _, n := range pluginNames(PluginDir()) {
-		if !slices.Contains(mine, n) && (n == workGuideName || n == MachineOpsSkillName || !slices.Contains(builtinNames(), n)) {
+		if !slices.Contains(mine, n) && (n == MachineOpsSkillName || !slices.Contains(builtinNames(), n)) {
 			b, _ := os.ReadFile(filepath.Join(PluginDir(), n, "SKILL.md"))
 			out = append(out, Skill{Name: n, Description: description(string(b)), Source: "plugin"})
 		}

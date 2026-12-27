@@ -1,0 +1,32 @@
+---
+summary: Dispatch coding Agents onto tracked, supervised tasks with explicit machine, cwd, and checkable done_when criteria.
+shared_topics:
+  - dispatch-shapes
+  - supervision-model
+---
+
+# `task_plan`
+
+Use `task_plan` to dispatch one or more coding Agents on tracked deliverables (including read-only investigations or audits that must return verified findings).
+
+## When to use
+
+- Dispatching new coding, verification, deployment, or investigation deliverables that need a to-do, `done_when` criteria, supervision, and review.
+- Splitting a multi-part goal into parallel or staged Agents under one parent (`part_of`, optional `group`, `after`, `resources`, `supervisor: true`).
+- Retrying or continuing an eligible open/failed-start to-do that has no live Agent (`todo_id`).
+
+## When NOT to use
+
+- **Not for bare peer chat**: use `a2a_send` / `a2a_create` only for peer consultation or warm sessions outside the task ledger; never use bare `a2a_create` for tracked deliverables.
+- **Not for same-directory follow-up on a warm Agent**: use `agent_send` (plain text to steer an open task, or `task: {...}` to assign new work or share the exact same `done_when` via `task.todo_id`).
+- **Not for personal reminders or un-delegated to-dos**: use `todo_create` or `schedule_followup`.
+- **Not for one quick shell check**: use `machine_exec`.
+
+## Critical rules and common pitfalls
+
+- **Always pass explicit `machine` and `cwd`**: verify availability and `machine_policy` with `machines_list` first; never infer a checkout path from a repository URL alone.
+- **Set `part_of` on batch 1 for 2+ tasks of one goal**: pass a new goal title or an existing open parent `todo_` ID (and optional `group` for `goal → group → task`). Never scatter unrelated top-level tasks and regroup later.
+- **No auto-worktree**: `task_plan` starts directly in `cwd`. Only ask the Agent to create a git worktree when parallel write tasks edit the same repository concurrently.
+- **Receipt means queued, not running**: check the resulting to-do state before reporting startup, and never retry an identical refused plan unchanged.
+- **Owner model overrides**: pass `<launcher>/<model>` (or `<launcher>/` to pin only the launcher) in `model` only when the owner named one; otherwise pick a `tier` from `machines_list`.
+- **Titles**: keep `title` short in the owner's language, with no model name or machine name.

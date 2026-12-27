@@ -1,4 +1,4 @@
-Find knowledge by question or identifier. Read the matching path before relying on it. Recheck live facts.
+Search the Persona knowledge base for decisions, runbooks, repo facts, and standing rules using bilingual terms and stable identifiers. Always call knowledge_read on the matching path before relying on it or creating a new page, and recheck live facts. Call tool_info("knowledge_search") for search and rule hygiene guidance.
 
 ```json
 {

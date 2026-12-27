@@ -328,7 +328,7 @@
   },
   {
     "name": "machines_list",
-    "description": "List computer connections, resources, launchers, machine_policy and controls; samples over 30s are stale. Use only reported facts and reasons. model_profile names task_plan tier_names (include_models=true adds each tier's launcher and model); timezone is the owner's IANA zone.",
+    "description": "List computer connections, resource samples (samples over 30s are stale), configured launchers, machine_policy bounds, screen/browser controls, and the owner's IANA timezone. Pass include_models: true to see each model_profile tier's exact launcher and model before task_plan. Use only observed facts; call tool_info(\"machines_list\") for placement guidance.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -338,7 +338,7 @@
         }
       }
     },
-    "core_rank": 9,
+    "core_rank": 10,
     "exposure": "eager"
   },
   {
@@ -360,7 +360,7 @@
   },
   {
     "name": "machine_exec",
-    "description": "One quick non-interactive shell command. Delegate code or multi-step work. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out. Supply command once. For retained output pass machine and cursor without command.",
+    "description": "Run one quick non-interactive shell command on an online macOS or Linux computer (default 20s, max 120s) for fast checks or verification. Delegate coding, edits, or multi-step work to an Agent via task_plan or agent_send. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out; pass machine and cursor without command to page retained output, and call tool_info(\"machine_exec\") for limits.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -402,12 +402,12 @@
         }
       }
     },
-    "core_rank": 7,
+    "core_rank": 8,
     "exposure": "eager"
   },
   {
     "name": "agents_list",
-    "description": "Find coding Agents, active first; a line says reuse= (agent_send, or only the owner's Resume), model=, todo= and a waiting question's interaction id. Finished unread Agents of closed to-dos sit under Idle or Ended. View-only histories from other programs are hidden unless they work or need you. kind \"conversations\" finds a Persona chat.",
+    "description": "Find coding Agents (default) or Persona assistant conversations (kind: \"conversations\"). Active Agents appear first with reuse= (agent_send vs owner-Resume-only), model=, todo=, waiting card interaction IDs, and unhealthy launchers at the bottom; finished unread Agents of closed to-dos sit under Idle or Ended. Check agents_list before task_plan to reuse warm Agents, and call tool_info(\"agents_list\") for state views and search coverage.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -461,12 +461,12 @@
         }
       }
     },
-    "core_rank": 6,
+    "core_rank": 7,
     "exposure": "eager"
   },
   {
     "name": "agent_read",
-    "description": "Read an Agent or conversation. brief: its last reply only (with full, whole). Echo reply_version for changes. Reuse next_seq as since_seq with history; omit after a reset.",
+    "description": "Read a coding Agent's recent replies and tool activity by session_id, or another Persona assistant conversation by conversation (never both). Pass brief: true for the latest reply and read metadata (add full: true for the whole reply), echo reply_version to detect changes, or reuse next_seq as since_seq with history for incremental reads. Call tool_info(\"agent_read\") for cursor paging and truncation guidance.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -509,12 +509,12 @@
         }
       }
     },
-    "core_rank": 1,
+    "core_rank": 2,
     "exposure": "eager"
   },
   {
     "name": "agent_send",
-    "description": "Send an Agent text; assign work with task. A stopped one resumes if allowed (give task unless it holds your open task). Queued text arrives after its current turn; held, expired or unconfirmed need attention. A conversation takes text only.",
+    "description": "Message, steer, interrupt, assign work to, or update model/effort on an existing coding Agent (or relay text-only to a Persona conversation). Pass task to assign new work or join an open supervised to-do sharing one done_when (task.todo_id); plain text to an Agent whose last task is closed reopens it, and interrupt: true without text stops a turn cleanly. Use task_plan for brand-new Agents or separate parallel lanes, and call tool_info(\"agent_send\") for resuming, handoffs, and attachments.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -622,7 +622,7 @@
         }
       }
     },
-    "core_rank": 4,
+    "core_rank": 5,
     "exposure": "eager"
   },
   {
@@ -657,7 +657,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a waiting Agent question. Only Main answers a permission request (Allow, Always allow or Deny); other approvals, plans and terminal dialogs are the Owner's: forward them with ask_escalate.",
+    "description": "Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info(\"interaction_answer\") for answer formats and boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -787,7 +787,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Change Persona's settings in conversation; there is no settings page for these. `list` gives the domains, `list` with `prefix` their keys; `describe` a key for its value schema, risk, when it applies and rollback; `get` reads one. `set`, `add` and `remove` apply at once and answer with a receipt (before, after, applies, revert_token); `dry_run: true` checks a change without saving it; `revert` with a revert_token undoes one. Only secret inputs (e.g. adding mail) use a card — never ask for secrets in chat. Change only what was asked. `test` checks a provider ID for a model group without saving. `assistant.standing_authorizations`: never invent a quote or widen a grant's scope.",
+    "description": "Change Persona's settings in conversation. `list` gives domains, `list` with `prefix` their keys; `describe` a key before changing it for schema, risk, and rollback; `get` reads one. `set`, `add`, and `remove` apply immediately with a receipt (`dry_run: true` previews, `revert` undoes via `revert_token`), while secret inputs use native owner cards (never ask for secrets in chat). Change only what was asked; call tool_info(\"persona_settings\") for risk levels, model uses, and standing authorizations.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -858,7 +858,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of. 2+ parallel/staged Agents for one goal (own lanes/done_when): set part_of from batch 1, never scatter top-level tasks (supervisor:true for 3+ or ongoing). Same-dir follow-up or 2nd Agent sharing one done_when: agent_send(task.todo_id).",
+    "description": "Dispatch coding Agents on tracked deliverables in the owner's language with explicit machine, cwd, and checkable done_when criteria (receipt means queued, not running). Omit part_of for one standalone Agent; set part_of (and optional group for goal → group → task) from batch 1 for 2+ parallel or staged Agents, with supervisor: true for 3+ subtasks or ongoing roles. Use agent_send for same-directory follow-ups or a collaborator sharing one done_when, and prefer task_plan over bare a2a_create for deliverables. Call tool_info(\"task_plan\") for \u003clauncher\u003e/\u003cmodel\u003e overrides, effects/phase, worktrees, and examples.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -1047,12 +1047,12 @@
         }
       }
     },
-    "core_rank": 5,
+    "core_rank": 6,
     "exposure": "eager"
   },
   {
     "name": "task_review",
-    "description": "One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.",
+    "description": "Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Close unsupervised items with todo_update instead, and call tool_info(\"task_review\") for verification reuse, rework caps, and wait parking.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1213,12 +1213,12 @@
         }
       }
     },
-    "core_rank": 3,
+    "core_rank": 4,
     "exposure": "eager"
   },
   {
     "name": "todo_list",
-    "description": "List to-dos and pending plans, open by default with pinned work first. Each line has its created, updated and done dates, stage, PR and why it needs the owner. Read details with todo_get. Withdraw your own pending plan_ with task_review close.",
+    "description": "List to-dos, open concerns, and pending plans (open by default, pinned first) with dates, stage, PR links, and why an item needs the owner. Omit with_agents when searching so both personal items and Agent-backed tasks appear; inspect details with todo_get and withdraw pending plan_ items via task_review(close). Call tool_info(\"todo_list\") for filters and sorting.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1279,12 +1279,12 @@
         }
       }
     },
-    "core_rank": 8,
+    "core_rank": 9,
     "exposure": "eager"
   },
   {
     "name": "todo_get",
-    "description": "Read a to-do. criterion indexes done_when from 1. Echo state_version to get only changes.",
+    "description": "Read one to-do's authoritative brief, 1-based done_when criteria, linked Agents, open questions, and review state. Echo state_version to receive only changes since your last check, or pass criterion/brief/include_* flags to keep output compact. Always re-read todo_get after specification edits before task_review; call tool_info(\"todo_get\") for evidence fields.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1323,7 +1323,7 @@
         }
       }
     },
-    "core_rank": 2,
+    "core_rank": 3,
     "exposure": "eager"
   },
   {
@@ -1493,6 +1493,29 @@
     },
     "defer_loading": true,
     "exposure": "lazy"
+  },
+  {
+    "name": "tool_info",
+    "description": "Inspect the full JSON Schema, core usage rules, boundaries, and level-2 reference topics for any Persona tool authorized in this session (both declared eager tools and deferred tools behind persona_call). Omit topic for the full schema, core guide, and topic index; pass topic for detailed procedures, examples, and pitfalls. Pure read-only.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Exact tool name to inspect (e.g. task_plan, agent_send, watch_register)."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Optional reference topic from the tool's level-1 topics index."
+        }
+      }
+    },
+    "core_rank": 1,
+    "exposure": "eager"
   },
   {
     "name": "watch_register",
@@ -1898,7 +1921,7 @@
   },
   {
     "name": "decision_request",
-    "description": "Queue your own question for the owner without waiting: one card on their Needs you list, options as buttons, your recommendation marked. Carry on and don't ask again; their answer comes back as a \u003cpersona-decision-resumed /\u003e message, kept on todo_id too. The same key refreshes the card. For an Agent's waiting card use interaction_answer or ask_escalate instead.",
+    "description": "Queue your own non-blocking question on the owner's Needs you list with 1–4 plain-language options and your recommendation, then continue other work. Their answer returns as a \u003cpersona-decision-resumed /\u003e message (recorded on todo_id too); reuse key to refresh an open card. Use the native question tool when an answer blocks this turn, and interaction_answer or ask_escalate for an Agent's waiting card; call tool_info(\"decision_request\") for card guidelines.",
     "input_schema": {
       "type": "object",
       "properties": {

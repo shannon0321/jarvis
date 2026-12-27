@@ -278,93 +278,18 @@ func TestSkillsListPreparedDirectoryFallback(t *testing.T) {
 	}
 }
 
-func TestWorkGuidePrepareAndRollback(t *testing.T) {
-	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	n, _ := testNode(t)
-	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
-	other := prepareAssistantForTest(t, n, ".persona/assistant", nil, nil)
-	for _, guide := range []string{"", "rules with a guide pointer", ""} {
-		const shared = "shared rules"
-		params, _ := json.Marshal(map[string]any{"dir": ".persona/managers/second/assistant", "rules_md": shared, "work_guide_md": guide})
-		out, err := n.handle(t.Context(), "assistant.prepare", params)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cwd := out.(map[string]any)["cwd"].(string)
-		n.assistantRuntimeSkills(cwd)
-		rules := shared
-		if guide != "" {
-			rules = guide
-		}
-		for name, want := range map[string]string{"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": rules} {
-			got, err := os.ReadFile(filepath.Join(cwd, name))
-			if err != nil || string(got) != want {
-				t.Fatalf("%s: %q, %v", name, got, err)
-			}
-		}
-		claude := filepath.Join(cwd, ".claude", "skills", "persona-work")
-		codex := filepath.Join(cwd, ".agents", "skills", "persona-work")
-		if guide != "" {
-			target, err := os.Readlink(codex)
-			if err != nil || filepath.Clean(filepath.Join(filepath.Dir(codex), target)) != claude {
-				t.Fatalf("expected a link to the canonical guide, got %q, %v", target, err)
-			}
-		} else if _, err := os.Lstat(codex); !os.IsNotExist(err) {
-			t.Fatalf("guide link after rollback: %v", err)
-		}
-		// Every Assistant directory keeps the guide's references (.claude/skills/persona-work/references); the guide
-		// itself, and Codex's link to it, only where it is on.
-		for _, root := range []string{".claude", ".agents"} {
-			for _, dir := range []string{cwd, other} {
-				guided := guide != "" && dir == cwd
-				at := filepath.Join(dir, root, "skills", "persona-work")
-				_, refErr := os.Stat(filepath.Join(at, "references", "delegate.md"))
-				_, guideErr := os.Stat(filepath.Join(at, "SKILL.md"))
-				if (refErr == nil) != (guided || root == ".claude") || (guideErr == nil) != guided {
-					t.Fatalf("guide on=%v at %s: references %v, guide %v", guided, at, refErr, guideErr)
-				}
-			}
-		}
-	}
-}
-
-// A resumed process can start before the reconnected manager prepares this directory again.
-func TestWorkGuideSurvivesNodeRestart(t *testing.T) {
-	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	n, _ := testNode(t)
-	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
-	for _, guide := range []string{"read the guide", ""} {
-		params, _ := json.Marshal(map[string]string{"dir": ".persona/assistant", "rules_md": "full", "work_guide_md": guide})
-		out, err := n.handle(t.Context(), "assistant.prepare", params)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cwd := out.(map[string]any)["cwd"].(string)
-		n.assistantPrepared = nil
-		args, _ := n.codexAssistantArgs("test", n.dir)
-		if !slices.Contains(args, "features.mcp_tool_list_changed=true") {
-			t.Fatal("Codex's assistant must always accept tool list changes", args)
-		}
-		_, release, _ := n.assistantLarkEnvNamed(cwd, "resumed")
-		release()
-		for _, runtime := range []string{".claude", ".agents"} {
-			dir := filepath.Join(cwd, runtime, "skills")
-			_, err := os.Stat(filepath.Join(dir, "persona-work", "SKILL.md"))
-			if guide != "" && err != nil || guide == "" && !os.IsNotExist(err) {
-				t.Fatalf("guide=%q resumed %s: %v", guide, runtime, err)
-			}
-		}
-	}
-}
-
-func TestWorkGuidePrepareWithLocalCodexSkill(t *testing.T) {
+func TestPrepareIgnoresLegacyWorkGuideAndPreservesUserSkill(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	n, _ := testNode(t)
 	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
 	cwd := prepareAssistantForTest(t, n, ".persona/assistant", nil, nil)
+	for _, root := range []string{".claude", ".agents"} {
+		if _, err := os.Lstat(filepath.Join(cwd, root, "skills", "persona-work")); !os.IsNotExist(err) {
+			t.Fatalf("retired persona-work should not be installed under %s: %v", root, err)
+		}
+	}
+	// A user-authored persona-work skill is left untouched and rules_md is written directly.
 	at := filepath.Join(cwd, ".agents", "skills", "persona-work")
 	if err := os.MkdirAll(at, 0o700); err != nil {
 		t.Fatal(err)
@@ -373,13 +298,21 @@ func TestWorkGuidePrepareWithLocalCodexSkill(t *testing.T) {
 	if err := os.WriteFile(custom, []byte("custom"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	params, _ := json.Marshal(map[string]string{"dir": ".persona/assistant", "rules_md": "full instructions", "work_guide_md": "short instructions"})
+	params, _ := json.Marshal(map[string]string{"dir": ".persona/assistant", "rules_md": "full instructions", "work_guide_md": "legacy guide variant"})
 	if _, err := n.handle(t.Context(), "assistant.prepare", params); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string]string{custom: "custom", filepath.Join(cwd, "AGENTS.md"): "full instructions"} {
+	for path, want := range map[string]string{
+		custom:                          "custom",
+		filepath.Join(cwd, "AGENTS.md"): "full instructions",
+		filepath.Join(cwd, "CLAUDE.md"): "@AGENTS.md\n",
+	} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Fatalf("%s: %q, %v", path, got, err)
 		}
+	}
+	args, _ := n.codexAssistantArgs("test", n.dir)
+	if !slices.Contains(args, "features.mcp_tool_list_changed=true") {
+		t.Fatal("Codex's assistant must always accept tool list changes", args)
 	}
 }

@@ -460,8 +460,8 @@ func TestAToolPolicyThatCannotBeAppliedLeavesOnlyTheFloor(t *testing.T) {
 			listed := func(machine, session string, assistant bool) []string {
 				return guardNamesOf(s.sessionMCPTools(ctx, machine, session, assistant, false))
 			}
-			if main, worker := listed("server", "conv1", true), listed("box", "w1", false); !slices.Equal(main, []string{"persona_settings"}) ||
-				!slices.Equal(worker, []string{"report_to_supervisor"}) {
+			if main, worker := listed("server", "conv1", true), listed("box", "w1", false); !slices.Equal(main, []string{"persona_settings", "tool_info"}) ||
+				!slices.Equal(worker, []string{"tool_info", "report_to_supervisor"}) {
 				t.Fatalf("at the start: main %v, worker %v", main, worker)
 			}
 			if res := s.mcpCall(ctx, "box", "w1", "a2a_create", json.RawMessage(`{}`), false); res.Content[0].Text != "a2a_create is disabled by the owner's tool policy" {
@@ -653,7 +653,7 @@ func TestDerivedRolesBoundEveryAgentTheyAreGivenTo(t *testing.T) {
 		t.Fatalf("removing roles: %+v", r)
 	}
 	for _, session := range []string{reviewer, lead, peer} {
-		if got := names(s, session); !slices.Equal(got, []string{"report_to_supervisor"}) {
+		if got := names(s, session); !slices.Equal(got, []string{"tool_info", "report_to_supervisor"}) {
 			t.Errorf("%s after its role went: %v", session, got)
 		}
 	}

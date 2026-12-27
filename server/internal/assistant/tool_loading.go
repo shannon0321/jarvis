@@ -580,7 +580,7 @@ func (s *Service) standingTexts(ctx context.Context, kind string) []bricks.Text 
 		add("worker instructions", prompts.RenderTaskWorker())
 	default:
 		canPlan, _ := s.supervisorInstructionTools(ctx, false)
-		add("Persona instructions", prompts.RenderAssistantRules(prompts.AssistantRules{WorkGuide: true, LarkCLI: true, SupervisorsCanPlan: canPlan}))
+		add("Persona instructions", prompts.RenderAssistantRules(prompts.AssistantRules{LarkCLI: true, SupervisorsCanPlan: canPlan}))
 		add("About me", s.notes(ctx))
 	}
 	return out

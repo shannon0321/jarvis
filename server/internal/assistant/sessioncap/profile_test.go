@@ -179,7 +179,7 @@ func TestASupervisorDeclaresItsManagedToolsAndKnowledgeReads(t *testing.T) {
 	}
 	names = append(names, "knowledge_search", "knowledge_read", "knowledge_patch", "knowledge_create")
 	ranks := CoreRanks(Supervisor, KindSupervisor, names)
-	eager := append(assistantwire.ManagedSupervisorTools(), "knowledge_search", "knowledge_read")
+	eager := append(assistantwire.ManagedSupervisorTools(), "tool_info", "knowledge_search", "knowledge_read")
 	for _, name := range names {
 		if (ranks[name] > 0) != slices.Contains(eager, name) {
 			t.Errorf("%s: rank %d", name, ranks[name])

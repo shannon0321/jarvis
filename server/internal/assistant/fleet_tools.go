@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/tooldocs"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
@@ -41,6 +43,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/knowledgemcp"
+	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
@@ -467,6 +470,11 @@ func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session s
 	if err != nil {
 		return nil, false, err
 	}
+	return s.sessionMCPToolsForMeta(ctx, meta)
+}
+
+func (s *Service) sessionMCPToolsForMeta(ctx context.Context, meta toolreg.ModelSession) ([]proto.Tool, bool, error) {
+	machine, session := meta.Call.MachineID, meta.Call.SessionID
 	var shared, own []proto.Tool
 	role := sessioncap.Role(meta.Call.Role)
 	policy := meta.Session.Policy.(sessioncap.Policy)
@@ -890,6 +898,8 @@ func (s *Service) tracePolicy(ctx context.Context, meta toolreg.ModelSession, na
 
 func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 	switch m.Domain {
+	case "tooldocs":
+		return s.toolInfoTool
 	case "knowledge":
 		return s.knowledgeTool
 	case "secrets":
@@ -1118,8 +1128,57 @@ func (k knowledgeMemory) OwnerWordsSince(ctx context.Context, since time.Time) (
 	return nil, nil
 }
 
+func (s *Service) toolDocsStore() *tooldocs.Store {
+	if s.toolDocs != nil {
+		return s.toolDocs
+	}
+	return tooldocs.New(tooldocs.Options{LocalDir: filepath.Join(identity.HomeDir(), "tool_docs")})
+}
+
+func (s *Service) toolInfoTool(ctx context.Context, call toolreg.CallContext, _ string, args json.RawMessage) (proto.ToolResult, error) {
+	var req tooldocs.Request
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return proto.TextResult("tool_info: "+err.Error()+`; pass {"name": "<tool>"} and optional {"topic": "<topic>"}`, true), nil
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return proto.TextResult(`tool_info: unexpected trailing input; pass {"name": "<tool>"} and optional {"topic": "<topic>"}`, true), nil
+	}
+	name := strings.TrimSpace(req.Name)
+	if name != "" {
+		if bare, ok := compat.PersonaTool(name); ok {
+			name = bare
+		} else {
+			name = compat.MCPCallToolName(name)
+		}
+		req.Name = name
+	}
+	meta, err := s.toolSession(ctx, call.MachineID, call.SessionID, call.Assistant, false)
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true), nil
+	}
+	capture := &guardDecisionCapture{}
+	lookupCtx := context.WithValue(ctx, guardDecisionKey{}, capture)
+	tools, _, err := s.sessionMCPToolsForMeta(lookupCtx, meta)
+	if err != nil {
+		return proto.TextResult(i18n.English(err), true), nil
+	}
+	var deferred []string
+	for _, t := range tools {
+		if t.DeferLoading {
+			deferred = append(deferred, t.Name)
+		}
+	}
+	if len(deferred) > 0 {
+		tools = append(slices.Clone(tools), mcpserver.PersonaCallDeclaration(deferred))
+	}
+	text, isErr := s.toolDocsStore().Lookup(tooldocs.Catalog{Tools: tools, Disabled: capture.disabled}, req)
+	return proto.TextResult(text, isErr), nil
+}
+
 func (s *Service) isOwnTool(_ context.Context, name string) bool {
-	return slices.Contains(prompts.KnowledgeTools, name) || slices.Contains(toolNames, name) || assistantwire.IsConditionTool(name) || name == rollover.ToolName
+	return name == prompts.ToolInfo || slices.Contains(prompts.KnowledgeTools, name) || slices.Contains(toolNames, name) || assistantwire.IsConditionTool(name) || name == rollover.ToolName
 }
 
 // assistantLark is what the assistant's machine gets for its skills' commands (proto.AssistantLark): lark-cli's

@@ -83,7 +83,7 @@ func agyDeclarations(tools []declaration, requireGateway, ordered bool, deferred
 // build), as this server did before: the core task tools, then the essential ones, then that build's core list.
 func agyPriority(name string) int {
 	switch name {
-	case "todo_get", "todo_list", "task_plan", "task_review", "agent_read", "agent_send":
+	case "tool_info", "todo_get", "todo_list", "task_plan", "task_review", "agent_read", "agent_send":
 		return 0
 	case "agents_list", "machines_list", "todo_update", "interaction_answer", "ask_escalate", "report_to_supervisor":
 		return 1

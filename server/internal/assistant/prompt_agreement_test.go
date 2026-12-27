@@ -3,7 +3,6 @@ package assistant
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/assistant/tooldocs"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -116,7 +116,7 @@ func namedByCode(t *testing.T) map[string]bool {
 // allToolNames also includes the MCP server's catalog tool, which is declared locally.
 func allToolNames() []string {
 	var out []string
-	for _, name := range slices.Concat(toolNames, agentToolNames, []string{prompts.PersonaCall}) {
+	for _, name := range slices.Concat(toolNames, agentToolNames, []string{prompts.PersonaCall, prompts.ToolInfo}) {
 		if _, ok := toolSchema(name); ok && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -256,25 +256,29 @@ func TestGoldenSupervisionTexts(t *testing.T) {
 	}))
 }
 
-// The references of persona-work say the same of the tools as their descriptions and schemas: each parameter, check
+// The tool_docs references say the same of the tools as their descriptions and schemas: each parameter, check
 // kind and verdict they name for the supervision program is in the schema of that tool.
 func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
-	read := func(name string) string {
-		raw, err := os.ReadFile("../assistantskills/builtin/persona-work/references/" + name)
-		if err != nil {
-			t.Fatal(err)
+	store := tooldocs.New(tooldocs.Options{})
+	read := func(toolName string) string {
+		doc := store.Resolve(toolName, "")
+		var b strings.Builder
+		b.WriteString(doc.Core)
+		for _, topic := range doc.Topics {
+			b.WriteByte('\n')
+			b.WriteString(topic.Body)
 		}
-		return string(raw)
+		return b.String()
 	}
 	for _, c := range []promptClaim{
-		{"task-plan.md", "task_plan", false, []string{"on_done", "wake", "part_of", "todo_id", "supervisor"}},
-		{"task-plan.md", "task_review", false, []string{"wait"}},
-		{"task-review.md", "task_review", false, []string{"accept", "rework", "wait", "close", "evidence", "gaps", "in", "summary", "also_done"}},
-		{"task-review.md", "task_review", false, []string{"label", "actor", "link", "after"}},
-		{"task-review.md", "task_review", false, []string{"verification", "criterion", "criterion_id", "subject_fingerprint", "policy", "result", "proof", "ttl"}},
-		{"task-review.md", "todo_update", false, []string{"checks", "done_when", "why"}},
-		{"agent-send.md", "agent_send", false, []string{"todo_id", "part_of", "handoff", "receiving_todo_id", "interrupt", "supervisor"}},
-		{"agent-send.md", "agent_send", true, []string{"next_check_in"}},
+		{"task_plan", "task_plan", false, []string{"on_done", "wake", "part_of", "todo_id", "supervisor"}},
+		{"task_plan", "task_review", false, []string{"wait"}},
+		{"task_review", "task_review", false, []string{"accept", "rework", "wait", "close", "evidence", "gaps", "in", "summary", "also_done"}},
+		{"task_review", "task_review", false, []string{"label", "actor", "link", "after"}},
+		{"task_review", "task_review", false, []string{"verification", "criterion", "criterion_id", "subject_fingerprint", "policy", "result", "proof", "ttl"}},
+		{"task_review", "todo_update", false, []string{"checks", "done_when", "why"}},
+		{"agent_send", "agent_send", false, []string{"todo_id", "part_of", "handoff", "receiving_todo_id", "interrupt", "supervisor"}},
+		{"agent_send", "agent_send", true, []string{"next_check_in"}},
 	} {
 		schema := c.schema()
 		if schema == nil {
@@ -291,8 +295,8 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{acceptance.KindHTTP} {
-		if !strings.Contains(read("task-review.md"), "`"+kind+"`") {
-			t.Errorf("task-review.md lacks the check kind %s", kind)
+		if !strings.Contains(read("task_review"), "`"+kind+"`") {
+			t.Errorf("task_review tool_docs lacks the check kind %s", kind)
 		}
 	}
 }

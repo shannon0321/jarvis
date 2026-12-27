@@ -38,7 +38,7 @@
   "secret_missing": "A required MCP source secret is empty or invalid.",
   "secret_resolve": "The manager could not open or resolve an MCP source secret.",
   "source_id": "Choose a unique source ID of at most 16 lowercase letters or digits, beginning with a letter. Built-in prefixes such as computer and browser, and connector prefixes, are reserved. Name your source after its driver or backend, such as playwright, chrome, or desktop.",
-  "stale_schema": "The arguments do not match the current tool schema. Use persona_call with describe=true to read the current declaration before calling again.",
+  "stale_schema": "The arguments do not match the current tool schema. Use tool_info to read the current declaration before calling again.",
   "stdio": "A stdio source requires an absolute executable path and takes environment fields for credentials.",
   "store": "The MCP source settings store is unavailable.",
   "upstream_error": "The upstream MCP tool call failed."

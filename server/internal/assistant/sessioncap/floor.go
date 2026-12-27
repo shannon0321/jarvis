@@ -6,9 +6,10 @@ import "slices"
 // settings with. A layer neither takes them away, on a work computer either, nor rewrites their arguments. The
 // built-in profile still decides whether the role has them at all.
 var floor = map[Role][]string{
-	Main:       {"persona_settings"},
-	Supervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer"},
-	Worker:     {"report_to_supervisor"},
+	Main:       {"persona_settings", "tool_info"},
+	Assistant:  {"tool_info"},
+	Supervisor: {"task_review", "report_to_supervisor", "ask_escalate", "interaction_answer", "tool_info"},
+	Worker:     {"report_to_supervisor", "tool_info"},
 }
 
 func onFloor(role Role, name string) bool { return slices.Contains(floor[role], name) }

@@ -1,7 +1,7 @@
 [
   {
     "name": "task_review",
-    "description": "One verdict: accept, rework, wait or close. Judge by done_when (todo_get). A supervisor's accept closes ordinary subtasks; the rest go to Main. Don't accept an ongoing role per round: wait.",
+    "description": "Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Close unsupervised items with todo_update instead, and call tool_info(\"task_review\") for verification reuse, rework caps, and wait parking.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -206,7 +206,7 @@
         }
       }
     },
-    "core_rank": 5,
+    "core_rank": 6,
     "exposure": "eager"
   },
   {
@@ -239,12 +239,12 @@
         }
       }
     },
-    "core_rank": 6,
+    "core_rank": 7,
     "exposure": "eager"
   },
   {
     "name": "todo_get",
-    "description": "Read a to-do. criterion indexes done_when from 1. Echo state_version to get only changes.",
+    "description": "Read one to-do's authoritative brief, 1-based done_when criteria, linked Agents, open questions, and review state. Echo state_version to receive only changes since your last check, or pass criterion/brief/include_* flags to keep output compact. Always re-read todo_get after specification edits before task_review; call tool_info(\"todo_get\") for evidence fields.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -283,12 +283,12 @@
         }
       }
     },
-    "core_rank": 7,
+    "core_rank": 8,
     "exposure": "eager"
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a waiting Agent question. Only Main answers a permission request (Allow, Always allow or Deny); other approvals, plans and terminal dialogs are the Owner's: forward them with ask_escalate.",
+    "description": "Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info(\"interaction_answer\") for answer formats and boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -403,6 +403,29 @@
     "exposure": "eager"
   },
   {
+    "name": "tool_info",
+    "description": "Inspect the full JSON Schema, core usage rules, boundaries, and level-2 reference topics for any Persona tool authorized in this session (both declared eager tools and deferred tools behind persona_call). Omit topic for the full schema, core guide, and topic index; pass topic for detailed procedures, examples, and pitfalls. Pure read-only.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Exact tool name to inspect (e.g. task_plan, agent_send, watch_register)."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Optional reference topic from the tool's level-1 topics index."
+        }
+      }
+    },
+    "core_rank": 5,
+    "exposure": "eager"
+  },
+  {
     "name": "machine_exec",
     "description": "Check what a worker did on its own computer: one quick non-interactive shell command there. Read and test only. Never change files, and never merge, push, deploy, send or delete. Only computers your workers are on. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out. For retained output pass machine and cursor without command.",
     "input_schema": {
@@ -451,7 +474,7 @@
   },
   {
     "name": "machines_list",
-    "description": "List computer connections, resources, launchers, machine_policy and controls; samples over 30s are stale. Use only reported facts and reasons. model_profile names task_plan tier_names (include_models=true adds each tier's launcher and model); timezone is the owner's IANA zone.",
+    "description": "List computer connections, resource samples (samples over 30s are stale), configured launchers, machine_policy bounds, screen/browser controls, and the owner's IANA timezone. Pass include_models: true to see each model_profile tier's exact launcher and model before task_plan. Use only observed facts; call tool_info(\"machines_list\") for placement guidance.",
     "input_schema": {
       "type": "object",
       "properties": {

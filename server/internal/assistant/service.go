@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -62,6 +63,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/reminders"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/repolinks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
+	"github.com/shannon0321/jarvis/server/internal/assistant/tooldocs"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
@@ -258,6 +260,7 @@ type Service struct {
 	// legoBundle is persona_settings' lego_bundle; roles are the derived roles sessions were born with (fleet_tools.go).
 	legoBundle   *bricks.Bundle
 	roles        *sessioncap.Assignments
+	toolDocs     *tooldocs.Store
 	policies     sessioncap.Compiled
 	wiringTrace  *wiring.Trace     // what this manager saw since it started, for Settings › Wiring
 	pauses       pauseBook         // the owner's hook pauses as last read (extensions.go)
@@ -485,6 +488,7 @@ func New(o Options) *Service {
 	s.mcpSources = s.newMCPSources()
 	s.legoBundle = s.newLegoBundle()
 	s.roles = sessioncap.NewAssignments(storeOf[sessioncap.RoleStore](s))
+	s.toolDocs = tooldocs.New(tooldocs.Options{LocalDir: filepath.Join(identity.HomeDir(), "tool_docs")})
 	s.settingsTool = s.newSettingsTool()
 	s.toolUse = s.newToolUse()
 	saved.Register(savedHost)

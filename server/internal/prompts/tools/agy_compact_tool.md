@@ -1,1 +1,1 @@
-{{.Description}} Full rules: persona_call {name: {{printf "%q" .Name}}, describe: true}.
+{{.Description}} Full rules: tool_info {name: {{printf "%q" .Name}}}.

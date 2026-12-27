@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -302,221 +300,57 @@ func hasSkill(dir, name string) bool {
 	return err == nil
 }
 
-func TestWorkGuideLeavesExistingSkillInPlace(t *testing.T) {
-	dir, user := t.TempDir(), t.TempDir()
+func TestRetiredWorkGuideIsNotEmbeddedAndManagedCopiesAreCleaned(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	skill(t, dir, "persona-work", "Personal workflow")
-	for _, on := range []bool{false, true, false} {
-		if err := Sync(dir, user, Selection{WorkGuide: on}, quiet); err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(filepath.Join(dir, "persona-work", "SKILL.md"))
-		if err != nil || !strings.Contains(string(b), "Personal workflow") || WorkGuideInstalled(dir) {
-			t.Fatalf("changed existing skill: %s, %v", b, err)
-		}
+	if _, ok := Redistributable[legacyWorkGuide]; ok {
+		t.Fatalf("%s must not remain in Redistributable", legacyWorkGuide)
 	}
-}
-
-func TestWorkGuideCatalogBudget(t *testing.T) {
-	dir, user := t.TempDir(), t.TempDir()
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	if err := Sync(dir, user, Selection{WorkGuide: true}, t.Logf); err != nil {
-		t.Fatal(err)
+	if slices.Contains(builtinNames(), legacyWorkGuide) {
+		t.Fatalf("%s must not remain in embedded builtin skills", legacyWorkGuide)
 	}
-	entries, err := LocalCatalog([]Root{{Path: dir, Source: "project"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.Name != workGuideName {
-			continue
-		}
-		// Use a stable fixture path for a reproducible UTF-8 catalog measurement.
-		e.Path = "/example/assistant/.claude/skills/persona-work/SKILL.md"
-		b, err := json.Marshal(e)
-		if err != nil || len(b) > 512 {
-			t.Fatalf("catalog entry %d bytes: %v", len(b), err)
-		}
-		t.Logf("normalized local native catalog entry %d bytes", len(b))
-		return
-	}
-	t.Fatal("missing guide")
-}
-
-func TestWorkGuideRoutesToNativeReferences(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	if err := Sync(dir, t.TempDir(), Selection{WorkGuide: true}, t.Logf); err != nil {
-		t.Fatal(err)
-	}
-	read := func(path string) string {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, workGuideName, path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	entry := read("SKILL.md")
-	catalog := description(entry)
-	for _, area := range []struct{ cue, reference, operation string }{
-		{"to-do", "record", "todo_create"},
-		{"delegation", "delegate", "task_plan"},
-		{"ask the owner", "asking", "decision_request"},
-		{"many Agents", "many-agents", "task_plan"},
-		{"review", "review", "task_review"},
-		{"Agent", "agents-and-machines", "agents_list"},
-		{"machine", "agents-and-machines", "machines_list"},
-		{"conversation", "conversations", `kind: "conversations"`},
-	} {
-		ref := "references/" + area.reference + ".md"
-		if !strings.Contains(catalog, area.cue) || !strings.Contains(entry, "]("+ref+")") || !strings.Contains(read(ref), area.operation) {
-			t.Errorf("%s must route from the catalog to %s and its %s workflow", area.cue, ref, area.operation)
-		}
-	}
-}
-
-// The guide's references under .claude/skills are there with the guide off too, for a hub whose core tool
-// descriptions still name them: alone, without SKILL.md, so no runtime lists a skill, List leaves it out and the guide
-// does not count as installed. Switching the guide swaps the two forms; Codex's skills get only the guide.
-func TestWorkGuideReferencesStayWithoutTheGuide(t *testing.T) {
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	cwd, user := t.TempDir(), t.TempDir()
-	claude, codex := filepath.Join(cwd, ".claude", "skills"), filepath.Join(cwd, ".agents", "skills")
-	refs, err := fs.ReadDir(builtin, workGuideName+"/references")
-	if err != nil || len(refs) == 0 {
-		t.Fatalf("the guide has no references: %v", err)
-	}
-	for _, on := range []bool{false, true, false} {
-		for _, dir := range []string{claude, codex} {
-			if err := Sync(dir, user, Selection{WorkGuide: on}, t.Logf); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, ref := range refs {
-			want, _ := fs.ReadFile(builtin, workGuideName+"/references/"+ref.Name())
-			if got, err := os.ReadFile(filepath.Join(claude, workGuideName, "references", ref.Name())); err != nil || string(got) != string(want) {
-				t.Fatalf("guide on=%v: reference %s: %v", on, ref.Name(), err)
-			}
-		}
-		entries, err := LocalCatalog([]Root{{Path: claude, Source: "project"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		catalogued := slices.ContainsFunc(entries, func(e Entry) bool { return e.Name == workGuideName })
-		listed := slices.ContainsFunc(List(user, Selection{WorkGuide: on}), func(s Skill) bool { return s.Name == workGuideName })
-		_, codexErr := os.Lstat(filepath.Join(codex, workGuideName))
-		if hasSkill(claude, workGuideName) != on || catalogued != on || listed != on || WorkGuideInstalled(claude) != on ||
-			WorkGuideReady(cwd) != on || (codexErr == nil) != on {
-			t.Fatalf("guide on=%v: skill %v, catalogued %v, listed %v, installed %v, ready %v, Codex %v", on,
-				hasSkill(claude, workGuideName), catalogued, listed, WorkGuideInstalled(claude), WorkGuideReady(cwd), codexErr)
-		}
-	}
-	// The same form again is left as it is.
-	before, err := os.Stat(filepath.Join(claude, workGuideName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Sync(claude, user, Selection{}, t.Logf); err != nil {
-		t.Fatal(err)
-	}
-	if after, err := os.Stat(filepath.Join(claude, workGuideName)); err != nil || !os.SameFile(before, after) {
-		t.Fatalf("the references were copied again: %v", err)
-	}
-}
-
-// Without the guide the user's own persona-work still takes the name, and the references come back once it goes.
-func TestTheUsersPersonaWorkReplacesTheReferences(t *testing.T) {
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	dir, user := t.TempDir(), t.TempDir()
-	sync := func() {
-		t.Helper()
-		if err := Sync(dir, user, Selection{}, t.Logf); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sync()
-	skill(t, user, workGuideName, "mine")
-	sync()
-	if target, err := os.Readlink(filepath.Join(dir, workGuideName)); err != nil || target != filepath.Join(user, workGuideName) {
-		t.Fatalf("the user's skill is not linked in: %q %v", target, err)
-	}
-	if err := os.RemoveAll(filepath.Join(user, workGuideName)); err != nil {
-		t.Fatal(err)
-	}
-	sync() // the link to the gone skill goes
-	sync()
-	if _, err := os.Stat(filepath.Join(dir, workGuideName, "references", "delegate.md")); err != nil || hasSkill(dir, workGuideName) {
-		t.Fatalf("the references did not come back alone: %v", err)
-	}
-}
-
-func TestWorkGuidePreservesReplacementAfterInstall(t *testing.T) {
-	for _, runtime := range []string{".claude", ".agents"} {
-		for _, enabled := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/enabled=%t", runtime, enabled), func(t *testing.T) {
-				cwd, user := t.TempDir(), t.TempDir()
-				sync := func(on bool) {
-					t.Helper()
-					for _, r := range []string{".claude", ".agents"} {
-						if err := Sync(filepath.Join(cwd, r, "skills"), user, Selection{WorkGuide: on}, t.Logf); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-				sync(true)
-				at := filepath.Join(cwd, runtime, "skills", workGuideName)
-				if err := os.RemoveAll(at); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(at, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				f := filepath.Join(at, "SKILL.md")
-				if err := os.WriteFile(f, []byte("local replacement"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if WorkGuideReady(cwd) {
-					t.Fatal("replacement mistaken for the native guide")
-				}
-				sync(enabled)
-				if b, e := os.ReadFile(f); e != nil || string(b) != "local replacement" || WorkGuideReady(cwd) {
-					t.Fatalf("replacement lost or selected: %q %v", b, e)
-				}
-			})
-		}
-	}
-}
-
-func TestWorkGuideRestoresCodexLinkAfterOlderNode(t *testing.T) {
 	cwd, user := t.TempDir(), t.TempDir()
 	claude := filepath.Join(cwd, ".claude", "skills")
 	codex := filepath.Join(cwd, ".agents", "skills")
-	sync := func(on bool) {
-		for _, dir := range []string{claude, codex} {
-			if err := Sync(dir, user, Selection{WorkGuide: on}, t.Logf); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if err := os.MkdirAll(claude, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	sync(true)
-	// A node predating the guide removes its canonical directory and rewrites
-	// both inventories, leaving the relative link dangling on the Codex side.
-	if err := os.RemoveAll(filepath.Join(claude, workGuideName)); err != nil {
+	if err := os.MkdirAll(codex, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a previous Persona-managed persona-work install (matching digest) + Codex relative symlink.
+	skill(t, claude, legacyWorkGuide, "Old managed work guide")
+	digest, err := importTree(context.Background(), filepath.Join(claude, legacyWorkGuide))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claude, legacyWorkGuideDigest), []byte(digest+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.FromSlash(legacyWorkGuideLink), filepath.Join(codex, legacyWorkGuide)); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{claude, codex} {
-		if err := os.WriteFile(filepath.Join(dir, builtinStamp), []byte("old persona-office\n"), 0644); err != nil {
+		if err := Sync(dir, user, Selection{}, quiet); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sync(true)
-	if !WorkGuideReady(cwd) {
-		t.Fatal("upgraded node did not recover both managed skill roots")
+	for _, dir := range []string{claude, codex} {
+		if _, err := os.Lstat(filepath.Join(dir, legacyWorkGuide)); !os.IsNotExist(err) {
+			t.Fatalf("managed %s was not retired in %s: %v", legacyWorkGuide, dir, err)
+		}
 	}
-	sync(false)
-	if _, err := os.Lstat(filepath.Join(codex, workGuideName)); !os.IsNotExist(err) {
-		t.Fatal("rollback retained the recovered Codex link", err)
+	if _, err := os.Lstat(filepath.Join(claude, legacyWorkGuideDigest)); !os.IsNotExist(err) {
+		t.Fatalf("stale digest file remained: %v", err)
+	}
+
+	// A user-authored persona-work skill is never removed.
+	skill(t, claude, legacyWorkGuide, "Personal workflow")
+	if err := Sync(claude, user, Selection{}, quiet); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(claude, legacyWorkGuide, "SKILL.md"))
+	if err != nil || !strings.Contains(string(b), "Personal workflow") {
+		t.Fatalf("user-authored %s was touched: %s, %v", legacyWorkGuide, b, err)
 	}
 }
 

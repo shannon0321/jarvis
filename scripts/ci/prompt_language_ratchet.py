@@ -4,7 +4,11 @@ import re
 import sys
 
 
-SOURCE = Path(__file__).resolve().parents[2] / "server/internal/prompts"
+SOURCES = (
+    Path(__file__).resolve().parents[2] / "server/internal/prompts",
+    Path(__file__).resolve().parents[2] / "server/internal/assistant/tooldocs/tool_docs",
+)
+SOURCE = SOURCES[0]
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 COMMENT = re.compile(r"{{-?\s*/\*.*?\*/\s*-?}}", re.S)
 # Templates whose CJK text is data, not prompt wording: path under SOURCE -> why.
@@ -27,11 +31,16 @@ def scan_texts(texts):
 
 
 def main():
-    findings = scan(SOURCE)
-    for names in findings.values():
-        for name in names:
-            print(f"prompt language: {name} contains CJK text", file=sys.stderr)
-    if findings:
+    failed = False
+    for root in SOURCES:
+        if not root.exists():
+            continue
+        findings = scan(root)
+        for names in findings.values():
+            for name in names:
+                print(f"prompt language: {name} contains CJK text", file=sys.stderr)
+                failed = True
+    if failed:
         return 1
     print("prompt language: clean")
     return 0

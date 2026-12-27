@@ -1,6 +1,6 @@
 {
   "name": "machine_exec",
-  "description": "One quick non-interactive shell command. Delegate code or multi-step work. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out. Supply command once. For retained output pass machine and cursor without command.",
+  "description": "Run one quick non-interactive shell command on an online macOS or Linux computer (default 20s, max 120s) for fast checks or verification. Delegate coding, edits, or multi-step work to an Agent via task_plan or agent_send. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out; pass machine and cursor without command to page retained output, and call tool_info(\"machine_exec\") for limits.",
   "input_schema": {
     "type": "object",
     "required": [

@@ -116,7 +116,7 @@ func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
 		t.Fatalf("when the guide is missing: %v", got)
 	}
 	for _, dir := range []string{".claude", ".agents"} {
-		if err := assistantskills.Sync(filepath.Join(dir, "skills"), t.TempDir(), assistantskills.Selection{WorkGuide: true}, t.Logf); err != nil {
+		if err := assistantskills.Sync(filepath.Join(dir, "skills"), t.TempDir(), assistantskills.Selection{}, t.Logf); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,15 +251,18 @@ func TestPersonaCallSearchesTheAuthorizedCatalogAndPaginatesMatches(t *testing.T
 	if failed || !strings.HasPrefix(empty, `{"tools":[],"available":["record_000",`) {
 		t.Fatalf("search must use just the first sentence: %q", empty)
 	}
-	for _, args := range []string{`{"cursor":"-1"}`, `{"query":"secondary","cursor":"1"}`, `{"name":"persona_call"}`, `{"name":"unknown","describe":true}`} {
+	for _, args := range []string{`{"cursor":"-1"}`, `{"query":"secondary","cursor":"1"}`, `{"name":"persona_call"}`, `{"name":"unknown","arguments":{}}`} {
 		if out, failed := progressiveText(t, &c, ctx, args); !failed {
 			t.Fatalf("accepted %s: %s", args, out)
 		}
 	}
-	for _, args := range []string{`{"extra":true}`, `{"name":"record_000","arguments":[]}`, `{"load":["record_000"],"query":"record"}`} {
+	for _, args := range []string{`{"extra":true}`, `{"name":"unknown","describe":true}`, `{"name":"record_000","arguments":[]}`, `{"load":["record_000"],"query":"record"}`} {
 		if _, err := c.handle(ctx, "test", progressiveRequestOf(args)); err == nil || err.Code != -32602 {
 			t.Fatalf("accepted invalid request %s: %v", args, err)
 		}
+	}
+	if _, err := c.handle(ctx, "test", progressiveRequestOf(`{"name":"record_000","describe":true}`)); err == nil || err.Code != -32602 || !strings.Contains(err.Message, `tool_info {"name":"record_000"}`) {
+		t.Fatalf("describe should direct to tool_info, got: %+v", err)
 	}
 }
 
@@ -354,9 +357,8 @@ func TestAgyPersonaCallUsesVerifiedRoleAndForwardsTheInnerTool(t *testing.T) {
 		!reflect.DeepEqual(list, progressiveList(t, &c, ctx)) {
 		t.Fatalf("full definitions without a declaration change: %q", out)
 	}
-	out, failed = progressiveText(t, &c, ctx, `{"name":"record_update","describe":true}`)
-	if failed || out != `{"description":"Update a record.","inputSchema":{"type":"object","required":["id"]},"name":"record_update"}` {
-		t.Fatalf("canonical definition: %q", out)
+	if _, err := c.handle(ctx, "test", progressiveRequestOf(`{"name":"record_update","describe":true}`)); err == nil || err.Code != -32602 || !strings.Contains(err.Message, `tool_info {"name":"record_update"}`) {
+		t.Fatalf("describe must be rejected with tool_info guidance: %+v", err)
 	}
 	if forwarded != nil {
 		t.Fatal("a catalog operation reached mcp.call")
@@ -545,11 +547,16 @@ func TestPersonaCallNamesTheRolesToolsWhenNothingMatches(t *testing.T) {
 // Structured output sends the fields it does not use empty: an empty load is no load, not a second operation.
 func TestPersonaCallReadsAnEmptyLoadAsNone(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "1")
-	fakeNode(t, func(int) ([]byte, error) {
+	saved := dialNode
+	t.Cleanup(func() { dialNode = saved })
+	dialNode = func(_ context.Context, req any) ([]byte, error) {
+		if req.(map[string]any)["kind"] == "mcp.call" {
+			return json.Marshal(proto.TextResult("called:todo_list", false))
+		}
 		return json.Marshal(proto.MCPToolsSnapshot{Tools: []proto.Tool{{Name: "todo_list", Description: "List to-dos.", DeferLoading: true}}})
-	})
+	}
 	var c progressiveCatalog
-	for _, args := range []string{`{"query":"todo","load":[]}`, `{"load":[]}`, `{"name":"todo_list","load":[],"describe":true}`} {
+	for _, args := range []string{`{"query":"todo","load":[]}`, `{"load":[]}`, `{"name":"todo_list","load":[],"arguments":{}}`} {
 		if out, failed := progressiveText(t, &c, t.Context(), args); failed || !strings.Contains(out, "todo_list") {
 			t.Errorf("%s: %q (failed %v)", args, out, failed)
 		}

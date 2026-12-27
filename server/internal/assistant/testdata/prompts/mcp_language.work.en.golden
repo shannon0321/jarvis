@@ -1,5 +1,28 @@
 [
   {
+    "name": "tool_info",
+    "description": "Inspect the full JSON Schema, core usage rules, boundaries, and level-2 reference topics for any Persona tool authorized in this session (both declared eager tools and deferred tools behind persona_call). Omit topic for the full schema, core guide, and topic index; pass topic for detailed procedures, examples, and pitfalls. Pure read-only.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Exact tool name to inspect (e.g. task_plan, agent_send, watch_register)."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Optional reference topic from the tool's level-1 topics index."
+        }
+      }
+    },
+    "core_rank": 2,
+    "exposure": "eager"
+  },
+  {
     "name": "report_to_supervisor",
     "description": "Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.\n\nFor choices or approvals use a native question or kind=\"question\". Never wait on prose alone. Stop for a required answer.\n\ncriteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.\n\nAnswer a hand-off with done (the result) or blocked (a failed check) and the full commit SHA you checked, in text or evidence. Limits: evidence 8, decisions 6, criteria 6, files 5.",
     "input_schema": {

@@ -121,7 +121,7 @@
             "scope": "discovery",
             "eager_bytes": 7600,
             "lazy_count": 1,
-            "budget_bytes": 18800,
+            "budget_bytes": 22400,
             "budget_kind": "agy_declarations",
             "budget_applies": false,
             "overflow": [],
@@ -221,7 +221,7 @@
         "/alerts/tripped_hooks": null,
         "/capabilities/inbox_retry": true,
         "/section": "tools",
-        "/tools/roles/0/budget_bytes": 18800,
+        "/tools/roles/0/budget_bytes": 22400,
         "/tools/roles/0/server_summaries/0/activation_state": "awaiting_approval",
         "/tools/roles/0/server_summaries/0/server_id": "demo"
       }

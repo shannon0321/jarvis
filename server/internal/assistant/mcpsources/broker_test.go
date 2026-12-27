@@ -521,7 +521,7 @@ func TestSourceInvalidArgumentsAndSchemaChangesDoNotDispatch(t *testing.T) {
 		t.Fatalf("arguments crossed the approval boundary: %v", err)
 	}
 	u.schema.Store(`{"type":"object","properties":{"item":{"type":"number"}},"required":["item"]}`)
-	if _, err := r.invoke(stale, `{"item":"demo"}`, true); err == nil || !strings.Contains(i18n.English(err), "describe=true") || u.calls.Load() != 0 {
+	if _, err := r.invoke(stale, `{"item":"demo"}`, true); err == nil || !strings.Contains(i18n.English(err), "tool_info") || u.calls.Load() != 0 {
 		t.Fatalf("stale definition crossed dispatch: %v", err)
 	}
 	fresh := r.catalog()[0]
@@ -550,7 +550,7 @@ func TestSourceRefreshesSchemaAfterUpstreamRejectionWithoutReplay(t *testing.T) 
 	}
 	u.schema.Store(`{"type":"object","properties":{"item":{"type":"integer"}},"required":["item"]}`)
 	changed.Store(true)
-	if _, err := r.invoke(old, `{"item":"demo"}`, true); err == nil || !strings.Contains(i18n.English(err), "describe=true") {
+	if _, err := r.invoke(old, `{"item":"demo"}`, true); err == nil || !strings.Contains(i18n.English(err), "tool_info") {
 		t.Fatalf("stale call: %v", err)
 	}
 	if fresh := r.catalog()[0]; string(fresh.InputSchema) == string(old.InputSchema) || u.calls.Load() != 2 || u.starts.Load() != 2 {

@@ -193,7 +193,6 @@ type progressiveRequest struct {
 	Cursor    string          `json:"cursor"`
 	Load      []string        `json:"load"`
 	Name      string          `json:"name"`
-	Describe  bool            `json:"describe"`
 	Arguments json.RawMessage `json:"arguments"`
 }
 
@@ -204,18 +203,21 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 	if err := decoder.Decode(&p); err != nil {
 		message := err.Error()
 		if strings.HasPrefix(message, "json: unknown field ") {
-			// Most often the named tool's own parameters sent beside name. Decoding goes on past them, so name is set.
 			name := cmp.Or(strings.TrimSpace(p.Name), "<tool>")
-			message += `; the named tool's parameters go inside arguments: {"name":` + strconv.Quote(name) + `,"arguments":{...}}`
+			if strings.Contains(message, `"describe"`) {
+				message += `; use tool_info {"name":` + strconv.Quote(name) + `} to inspect a tool's schema and documentation`
+			} else {
+				// Most often the named tool's own parameters sent beside name. Decoding goes on past them, so name is set.
+				message += `; the named tool's parameters go inside arguments: {"name":` + strconv.Quote(name) + `,"arguments":{...}}`
+			}
 		}
 		return nil, &rpcError{Code: -32602, Message: message}
 	}
 	p.Name = compat.MCPCallToolName(strings.TrimSpace(p.Name))
 	load := len(p.Load) > 0 // structured output sends an unused load as []
 	if (p.Name != "" || load) && (p.Query != "" || p.Cursor != "") ||
-		load && p.Name != "" || (p.Describe || p.Arguments != nil) && p.Name == "" ||
-		p.Describe && p.Arguments != nil {
-		return nil, &rpcError{Code: -32602, Message: "Use one operation: list or search, load exact names, describe a name, or call a name with arguments."}
+		load && p.Name != "" || p.Arguments != nil && p.Name == "" {
+		return nil, &rpcError{Code: -32602, Message: "Use one operation: list or search, load exact names, or call a name with arguments."}
 	}
 	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	s, err := listTools(listCtx)
@@ -239,9 +241,6 @@ func (c *progressiveCatalog) call(ctx context.Context, args json.RawMessage, agy
 			return toolResult(proto.TextResult(disabledByOwner(p.Name), true)), nil
 		}
 		return toolResult(proto.TextResult("This tool is unavailable in the current session: "+p.Name, true)), nil
-	}
-	if p.Describe {
-		return catalogResult(tool.definition(), false), nil
 	}
 	if err := checkCallParams(&p.Name, &p.Arguments); err != nil {
 		return nil, err
