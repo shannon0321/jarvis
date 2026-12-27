@@ -58,11 +58,7 @@ export function Meter({ used, expected, protect, label, tall, line }: { used: nu
 
 /** The account nearest its limit, for the dock, which has room for one. */
 export function useNearestLimit(): { name: string; agent: string; used: number; label: string } | undefined {
-  return nearestLimit(liveAccounts(useUsageWindows()));
-}
-
-function nearestLimit(accounts: UsageAccount[]) {
-  const [a] = accounts.filter((x) => !isBalanceAccount(x)).sort((x, y) => fullest(y) - fullest(x));
+  const [a] = liveAccounts(useUsageWindows()).filter((x) => !isBalanceAccount(x)).sort((x, y) => fullest(y) - fullest(x));
   return a && { name: a.name, agent: usageProvider(a.provider), used: fullest(a), label: tr("usage.used_label", { name: a.name, percent: shown(fullest(a)) }) };
 }
 
@@ -74,11 +70,7 @@ const PILL_GAP_PX = 6;
 const OVERFLOW_BADGE_PX = 35;
 
 /** The sidebar's strip. `accounts` as the hub gave them; `unconnected` lists active providers without usage data yet. */
-export function ComposerQuota() {
-  return <UsageBars accounts={useUsageWindows()} compact />;
-}
-
-export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now, compact }: { compact?: boolean; accounts: UsageAccount[]; unconnected?: readonly UnconnectedProvider[]; now?: number }) {
+export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { accounts: UsageAccount[]; unconnected?: readonly UnconnectedProvider[]; now?: number }) {
   const [open, setOpen] = useState(false);
   const [rowWidth, setRowWidth] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -116,22 +108,6 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now, comp
   }, [open]);
 
   if (!hasContent) return null;
-
-  if (compact) {
-    const quota = nearestLimit(live);
-    if (!quota) return null;
-    return (
-      <div ref={root} className="shrink-0">
-        <button ref={trigger} type="button" data-composer-quota aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
-          title={quota.label} aria-label={quota.label} onClick={() => setOpen(!open)} onMouseDown={(e) => e.preventDefault()}
-          className="touch-hit flex h-7 pointer-coarse:min-w-11 flex-col items-center justify-center gap-0.5 rounded-chip px-(--pad,4px) leading-none tabular-nums motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover focus-visible:z-10">
-          <span className={cx("font-medium", valueTone(quota.used))}>{shown(quota.used)}</span>
-          <span className="w-7"><Meter used={quota.used} label={quota.label} line /></span>
-        </button>
-        {open && <UsagePopover id={panelId} accounts={live} onClose={() => setOpen(false)} />}
-      </div>
-    );
-  }
 
   const totalItems = candidates.length + unconnected.length;
   const capacity =

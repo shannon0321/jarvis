@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A phone over the real shell: one page is on the screen, its bar names the page Back shows, and Back, by the button, by the
-// browser or after a reload, goes there. The chats are stand-ins with the real header's two ends; the hub is faked.
+// browser or after a reload, goes there. The chats use the real header controls and composer bar with a fake hub.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,12 +10,14 @@ vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ matches: query.startsWith("(max-width"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
   Element.prototype.scrollIntoView ??= () => {};
 });
-function Head({ id }: { id: string }) {
+function Chat({ id }: { id: string }) {
   const row = getSession("mac", id);
-  return <div data-conversation={id}><SidebarButton /><RailToggle /><HomeButton /><RailFold />{row && <ContextRing session={row} main={false} />}</div>;
+  return <div data-conversation={id}><SidebarButton /><RailToggle /><HomeButton /><RailFold />
+    <ConversationBar session={row} main={id === "main"} machineName="MacBook" away={false} />
+  </div>;
 }
-vi.mock("./views/PersonaAssistant", () => ({ PersonaAssistant: () => <Head id="main" /> }));
-vi.mock("./views/chat/ChatView", async (load) => ({ ...(await load<typeof import("./views/chat/ChatView")>()), ChatView: ({ sid }: { sid: string }) => <Head id={sid} /> }));
+vi.mock("./views/PersonaAssistant", () => ({ PersonaAssistant: () => <Chat id="main" /> }));
+vi.mock("./views/chat/ChatView", async (load) => ({ ...(await load<typeof import("./views/chat/ChatView")>()), ChatView: ({ sid }: { sid: string }) => <Chat id={sid} /> }));
 vi.mock("./views/Machines", () => ({ Machines: () => <PageHead>Machines</PageHead> }));
 vi.mock("./views/machines/MachineDetail", () => ({ MachineDetail: () => <PageHead>MacBook</PageHead> }));
 vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/store")>()), connect: () => {}, disconnect: () => {} }));
@@ -32,7 +34,7 @@ import type { Todo } from "./lib/todos";
 import { todoView } from "./test-support/todo-view";
 import { Dialog, Menu } from "./ui/atoms";
 import { HomeButton, PageHead } from "./ui/PageHead";
-import { ContextRing } from "./views/chat/ConversationBar";
+import { ConversationBar } from "./views/chat/ConversationBar";
 import { RailFold, RailToggle } from "./views/cockpit/RailStrip";
 import { SidebarButton } from "./views/ShellSwitch";
 import "./views/cockpit/TaskBrief";
@@ -44,7 +46,8 @@ const session = (sid: string, title: string) => ({ machine_id: "mac", session_id
 const todo = (id: string, title: string, sid: string, more: Partial<Todo> = {}): Todo => ({ id, title, created_at: at, updated_at: at, origin: "main", agents: [{ machine_id: "mac", session_id: sid, linked_at: at }], view: todoView("agent_running"), ...more });
 const answers: Record<string, unknown> = {
   "/api/v1/sessions": { sessions: [session("s1", "Release worker"), session("s2", "Notes worker")] }, "/api/v1/machines": { machines: [{ id: "mac", name: "MacBook", online: true }] },
-  "/api/v1/todos": { todos: [todo("t1", "Ship the release", "s1"), todo("t2", "Write the notes", "s2", { part_of: "t1" })] }, "/api/v1/assistant": { machine_id: "mac", main: "main", conversations: [] },
+  "/api/v1/todos": { todos: [todo("t1", "Ship the release", "s1"), todo("t2", "Write the notes", "s2", { part_of: "t1" })] }, "/api/v1/assistant": { machine_id: "mac", main: "main", conversations: [session("main", "Main")] },
+  "/api/v1/usage/windows": { accounts: [{ id: "sample", name: "Codex", provider: "codex", sampled_at: new Date().toISOString(), windows: [{ label: "5h", window_minutes: 300, used_percent: 86 }] }] },
 };
 const MAIN = t("sidebar.main_chat"), TASKS = t("cockpit.palette_tasks"), SIDEBAR = t("lib-use-shortcuts.sidebar");
 let host: HTMLDivElement, root: Root;
@@ -52,7 +55,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => {
 const open = async (path?: string) => {
   if (path) history.replaceState(null, "", path);
   await act(() => refresh());
-  act(() => root.render(<App />));
+  await act(async () => root.render(<App />));
   await settle();
 };
 const press = async (el: Element | null | undefined) => { act(() => { (el as HTMLElement).focus(); (el as HTMLElement).click(); }); await settle(); };
@@ -156,6 +159,21 @@ describe("one page at a time", () => {
 
   const sidebar = () => press([...page().querySelectorAll("button")].find((el) => el.getAttribute("aria-label")?.startsWith(SIDEBAR)));
   const pick = (href: string) => press(page().querySelector(`a[href="${href}"]`));
+  it("keeps subscription usage in the sidebar and the context ring in both chat bars", async () => {
+    await open("/");
+    const checkBar = () => {
+      const bar = page().querySelector("[data-composer-bar]")!;
+      expect(bar.textContent).not.toContain("%");
+      expect(bar.querySelector("[role=progressbar]")).toBeNull();
+      expect(bar.querySelector("[data-context-value]")).not.toBeNull();
+    };
+    checkBar();
+    await sidebar();
+    expect(page().querySelector("[data-usage-bars]")?.textContent).toContain("86%");
+    await pick("/s/mac/s1");
+    checkBar();
+  });
+
   it("an Agent picked in the sidebar goes back to the sidebar, and from there to the next one in two taps", async () => {
     await open("/");
     await sidebar();

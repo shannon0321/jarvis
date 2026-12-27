@@ -373,7 +373,7 @@ a new screen reuses the one beside it.
   missing at any width. At its right stand the model with its maker's logo, the effort and the permission, each a press that opens its
   own choice over the row. At its left, in quiet ink, stands where the words go: the computer, the project's directory and the branch
   (`lib/session-place.ts`), never a folder made up for a worktree nor a branch that is only an id. Its tip has the whole paths, and a
-  press shows the files there.
+  press shows the files there. CLI quota summaries stay in the sidebar footer, including in the phone drawer. No composer shows them.
 - It is one line of 28 px at every width, whatever it says: the message box never moves with a word under it. It is flat: words on the page,
   no frame, no ground at rest, 12 px between the parts, 10 in a narrow box. The parts of the place have a small mark before them.
 - In a conversation the 18 px ring next to the model opens Session info in the right column or on its own phone page.

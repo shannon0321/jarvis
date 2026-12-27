@@ -8,20 +8,17 @@
 //
 // And it is one line. On the owner's phone it took two, and at 13:15 that day they asked for all of it in one line, the permission as an
 // icon alone, and smaller type for the whole of it rather than a second line.
+// The owner's ask (2026-12-27) keeps CLI quota in the sidebar, including on phones. The ring here is for conversation context.
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
-import { NARROW, useMedia } from "../../lib/viewport";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
-import { ComposerQuota } from "../UsageBars";
 
-/** Compact 28 px row with non-overlapping 44 px coarse-pointer hit areas (`touch-hit` + `pointer-coarse:min-w-11`). On narrow screens the nearest quota joins the left and long models yield before directories. */
+/** Compact 28 px row with non-overlapping 44 px coarse-pointer hit areas (`touch-hit` + `pointer-coarse:min-w-11`). */
 export function ComposerBar({ place, children }: { place?: ReactNode; children?: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
-  const narrow = useMedia(NARROW);
   useTight(row);
   return (
     <div ref={row} data-composer-bar className="relative mt-1.5 flex min-w-0 items-center gap-x-3 pr-1.5 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:px-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[520px]/composer:data-tight:[--pad:.2em] @max-[420px]/composer:-mx-3 @max-[420px]/composer:data-tight:[--pad:1px]">
-      {narrow && <ComposerQuota />}
       {place}
       <div data-composer-setup className="flex min-h-7 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
     </div>
