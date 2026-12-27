@@ -60,7 +60,7 @@ func Kind(text string, source *proto.MessageSource) string {
 		return ""
 	}
 	switch source.Kind {
-	case proto.SourceSupervision, proto.SourceConversation, proto.SourcePatrol, proto.SourceInbox:
+	case proto.SourceRollover, proto.SourceSupervision, proto.SourceConversation, proto.SourcePatrol, proto.SourceInbox:
 		return source.Kind
 	case proto.SourceFollowup:
 		if in := prompts.ParseInjected(text); in != nil && (in.State == "limit_continue" || in.State == "wake") {

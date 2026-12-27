@@ -18,7 +18,7 @@ func IsExchangeInput(it proto.Item, hasDisplayText func(string) bool) bool {
 	if it.Kind != proto.KindText {
 		return false
 	}
-	if it.Source != nil && it.Source.Kind == proto.SourceSupervision {
+	if it.Source != nil && (it.Source.Kind == proto.SourceSupervision || it.Source.Kind == proto.SourceRollover) {
 		return true
 	}
 	in := TranscriptInjection(it)

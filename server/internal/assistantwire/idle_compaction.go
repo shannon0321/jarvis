@@ -21,7 +21,7 @@ type IdleCompaction struct {
 // the prompt cache's one-hour lifetime, so the /compact before a release still reads the cache; the reaper looks once a
 // minute, which the margin covers.
 const (
-	DefaultMainCompactWindow      = 800_000
+	DefaultMainCompactWindow      = 900_000
 	DefaultMainIdleCompactTokens  = 680_000
 	DefaultMainIdleCompactMinutes = 30
 

@@ -21,6 +21,7 @@ func TestOnlyAnAllowedSupervisionMessageGoesIntoAnAbsorbingTurn(t *testing.T) {
 	}{
 		{name: "owner's message", absorb: true},
 		{name: "another source", src: &proto.MessageSource{Kind: proto.SourceConversation}, allow: true, absorb: true},
+		{name: "handoff always between turns", src: &proto.MessageSource{Kind: proto.SourceRollover}, allow: true, absorb: true, is: true, waits: true},
 		{name: "supervision between turns", src: supervision, absorb: true, is: true, waits: true},
 		{name: "supervision allowed, agent absorbs", src: supervision, allow: true, absorb: true, is: true},
 		{name: "supervision allowed, agent does not absorb", src: supervision, allow: true, is: true, waits: true},

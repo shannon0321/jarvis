@@ -533,6 +533,7 @@ const (
 	SourcePatrol        = "patrol"
 	SourceFollowup      = "followup"
 	SourceSupervision   = "supervision"
+	SourceRollover      = "rollover"
 	SourceScheduledTask = "scheduled_task" // a scheduler outside Persona, e.g. a Codex heartbeat
 	// SourceMeeting is a batch of a recorded meeting the session attends (docs/assistant/meeting-minutes.md "Feeding
 	// the attending session"): other people's words, never the user's; Title is the meeting's name.
@@ -540,6 +541,16 @@ const (
 	// SourceInbox is an external message delivered from the Inbox (for example via HTTP ingest); never the owner's words.
 	SourceInbox = "inbox"
 )
+
+// IsRollover recognizes both explicit brief requests and the source used by
+// older nodes, which only enforce between-turn admission for supervision.
+func (s *MessageSource) IsRollover() bool {
+	if s == nil {
+		return false
+	}
+	id, prefixed := strings.CutPrefix(s.TurnID, "rov_")
+	return s.Kind == SourceRollover || s.Kind == SourceSupervision && prefixed && len(id) == 16 && strings.Trim(id, "0123456789abcdef") == ""
+}
 
 // SourceFromInjected upgrades existing metadata without guessing from ordinary text.
 func SourceFromInjected(in *Injected) *MessageSource {

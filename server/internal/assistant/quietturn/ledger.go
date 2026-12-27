@@ -18,7 +18,7 @@ type turnEntry struct {
 
 // verdict is the visibility of a turn of origin with effects owner-visible effects.
 func verdict(origin string, effects int) string {
-	if origin == OriginSupervision && effects == 0 {
+	if (origin == OriginSupervision || origin == OriginRollover) && effects == 0 {
 		return Archived
 	}
 	return Shown

@@ -73,6 +73,7 @@ func TestBackgroundRoundKind(t *testing.T) {
 		want       string
 	}{
 		{"the owner's words", "what is the weather", nil, ""},
+		{"handoff", "prepare", &proto.MessageSource{Kind: proto.SourceRollover}, proto.SourceRollover},
 		{"supervision", "check", &proto.MessageSource{Kind: proto.SourceSupervision}, proto.SourceSupervision},
 		{"another conversation", "hello", &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "c2"}, proto.SourceConversation},
 		{"scheduled task", "run", &proto.MessageSource{Kind: proto.SourcePatrol}, proto.SourcePatrol},

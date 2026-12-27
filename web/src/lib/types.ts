@@ -443,7 +443,7 @@ type ModelRestore = WebView<Core.ModelRestoreWire, ModelRestoreView>;
 
 /** Message provenance supplied by the assistant, not a group-chat member or a model role. */
 interface MessageSourceView {
-  kind: "conversation" | "patrol" | "followup" | "supervision" | (string & {});
+  kind: "conversation" | "patrol" | "followup" | "supervision" | "rollover" | (string & {});
 }
 
 export type MessageOrigin = Core.MessageOriginWire & {

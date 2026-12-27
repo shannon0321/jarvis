@@ -14,6 +14,10 @@ func OfSend(id string, source *proto.MessageSource, text string) Input {
 	in := Input{ID: id, Origin: System}
 	if source != nil {
 		in.Kind, in.Title = source.Kind, source.Title
+		if source.IsRollover() {
+			in.Origin, in.Kind = Rollover, proto.SourceRollover
+			return in
+		}
 		switch source.Kind {
 		case proto.SourceSupervision:
 			in.Origin = Supervision

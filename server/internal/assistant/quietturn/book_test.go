@@ -240,3 +240,17 @@ func TestAnEffectKeepsTheHoldBehaviour(t *testing.T) {
 		t.Fatal("release kept shown")
 	}
 }
+
+func TestRolloverIsQuietUntilAnOwnerEffect(t *testing.T) {
+	t.Parallel()
+	b := New(Dependencies{Clock: start()})
+	b.Begin("c", "first", "rollover")
+	if st, _ := b.End("c"); st.Visibility != Archived {
+		t.Fatal("the brief is internal")
+	}
+	b.Begin("c", "second", "rollover")
+	b.Effect("c", "notify_user")
+	if st, _ := b.End("c"); st.Visibility != Shown {
+		t.Fatal("a real owner notification stays visible")
+	}
+}

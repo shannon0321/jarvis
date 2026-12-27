@@ -1,4 +1,5 @@
 {
+  "rollover_stopped": "会话交接已停止，你可以继续使用当前会话。",
   "busy": "对话正在忙，请等当前工作结束后重试。",
   "private_segment": "请通过所属对话打开这条消息。",
   "unavailable": "此对话暂时不可用。",

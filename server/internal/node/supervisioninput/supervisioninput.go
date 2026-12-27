@@ -1,5 +1,5 @@
-// Package supervisioninput marks a node send that carries the manager's supervision message and says whether the
-// message may go into the conversation's running turn.
+// Package supervisioninput controls admission of internal messages that need
+// an idle turn. Only supervision can opt into joining a running turn.
 package supervisioninput
 
 import (
@@ -17,25 +17,24 @@ const (
 	midTurn                      // the manager lets it into a running turn (assistantwire.SupervisionMidTurnParam)
 )
 
-// With marks ctx for a send from message source src when that is a supervision message; allowMidTurn is the manager's
+// With marks an internal send. allowMidTurn is the manager's
 // supervision_mid_turn parameter.
 func With(ctx context.Context, src *proto.MessageSource, allowMidTurn bool) context.Context {
-	if src == nil || src.Kind != proto.SourceSupervision {
+	if src == nil || src.Kind != proto.SourceSupervision && src.Kind != proto.SourceRollover {
 		return ctx
 	}
 	m := betweenTurns
-	if allowMidTurn {
+	if src.Kind == proto.SourceSupervision && allowMidTurn {
 		m = midTurn
 	}
 	return context.WithValue(ctx, key{}, m)
 }
 
-// Is reports whether ctx carries a supervision message.
+// Is reports whether ctx carries a supervision or rollover input.
 func Is(ctx context.Context) bool { return of(ctx) != 0 }
 
-// WaitsForIdle reports whether the supervision message ctx carries must wait for the conversation to be idle: the
-// manager did not let it into a running turn, or the conversation's agent does not take input mid-turn (absorbs). Any
-// other send never waits here.
+// WaitsForIdle keeps handoff requests between turns. Supervision can join
+// a running turn only when both the manager and the agent allow it.
 func WaitsForIdle(ctx context.Context, absorbs bool) bool {
 	switch of(ctx) {
 	case betweenTurns:

@@ -13,7 +13,7 @@ import { isImageLimitError } from "../../lib/compact-resend";
 import type { RecoveryExhaustedView } from "../../lib/model-fallback";
 import { useMainRevertOffer } from "../../lib/main-recovery";
 import { actionLabel, runAction, turnErrorFix, type TurnFix } from "../../lib/readiness";
-import { type ChatLine } from "../../lib/timeline-types";
+import { type ChatLine, type RoundLine } from "../../lib/timeline-types";
 import { type OpenRecap } from "../../lib/chat-lines";
 import { lineNotice } from "../../lib/turn-content";
 import type { Item } from "../../lib/types";
@@ -79,6 +79,7 @@ function LineBody(props: LineProps): ReactElement {
   const { line, mid, sid, streaming, thinking, expandFold, launcher, fix, turnErrorCode, limit, exhausted, trace, offscreen, busy, compacting, isMain } = props;
   switch (line.kind) {
     case "supervision":
+    case "rollover":
       return <BackgroundRoundLine line={line} mid={mid} sid={sid} streaming={streaming} thinking={thinking} expandFold={expandFold} isMain={isMain} compacting={compacting} />;
     case "segment":
       return (
@@ -122,8 +123,8 @@ function LineBody(props: LineProps): ReactElement {
   }
 }
 
-/** Expansion renders the original exchanges of a non-Main background round. */
-function BackgroundRoundLine({ line, ...props }: LineProps & { line: Extract<ChatLine, { kind: "supervision" }> }) {
+/** Expansion renders the original exchanges of a folded supervision or rollover-brief round. */
+function BackgroundRoundLine({ line, ...props }: LineProps & { line: RoundLine }) {
   const { scope } = useChatContext();
   const key = roundKey(scope, line.id);
   const [open, setOpen] = useExpanded(key);
@@ -135,14 +136,19 @@ function BackgroundRoundLine({ line, ...props }: LineProps & { line: Extract<Cha
     setOpen(true);
     return () => setOpen(false);
   });
+  const rollover = line.kind === "rollover";
+  const state = line.live ? "running" : "done";
+  const label = t(rollover
+    ? (line.live ? "chat-lines.rollover_brief_running" : "chat-lines.rollover_brief_done")
+    : "chat-lines.supervision_trace");
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-supervision={line.live ? "running" : "done"}>
+    <section className="flex min-w-0 flex-col gap-3" {...(rollover ? { "data-rollover-brief": state } : { "data-supervision": state })}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="touch-hit flex w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-left text-[length:var(--chat-secondary)] whitespace-nowrap text-ink-3 hover:text-ink-2">
-        <span className="shrink-0 text-accent-ink">{t("chat-lines.supervision_trace")}{line.live && " · "}</span>
-        {line.live && <span className="min-w-0 truncate">{t("chat-lines.background_running")}</span>}
+        <span className={cx("shrink-0", rollover ? "text-ink-2" : "text-accent-ink")}>{label}{!rollover && line.live && " · "}</span>
+        {!rollover && line.live && <span className="min-w-0 truncate">{t("chat-lines.background_running")}</span>}
         <Chevron open={open} size={14} />
       </button>
-      {open && <div className="flex min-w-0 flex-col gap-3 border-l-2 border-tool-rail pl-3" data-supervision-trace>
+      {open && <div className="flex min-w-0 flex-col gap-3 border-l-2 border-tool-rail pl-3" {...(rollover ? { "data-rollover-brief-trace": "" } : { "data-supervision-trace": "" })}>
         <TranscriptWindow scope={key} rows={line.lines} idOf={traceLineId} estimate={traceLineHeight} kind="work" gap={12} target={target}
           draw={(child) => {
             const active = child === line.lines.at(-1) || (child.kind === "segment" && child.live);

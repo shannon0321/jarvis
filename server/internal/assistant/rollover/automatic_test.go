@@ -22,22 +22,22 @@ func TestFreshWindowPrecedesNativeCheckpoints(t *testing.T) {
 		agent, launcher                 string
 		window, declared, compact, want int
 	}{
-		{"agy", "custom", 1048576, 900000, 0, 450000},
-		{"agy", "agy", 1048576, 900001, 0, 450000},
-		{"agy", "agy", 1048576, 0, 900000, 450000},
-		{"agy", "agy", 1048576, 0, 0, 450000},
-		{"agy", "agy", 1048576, 800000, 0, 450000},
-		{"agy", "agy", 512000, 900000, 0, 384000},
-		{"agy", "agy", 1048576, 900000, 500000, 375000},
-		{"", "agy", 0, 900000, 0, 450000},
+		{"agy", "custom", 1048576, 900000, 0, 800000},
+		{"agy", "agy", 1048576, 900001, 0, 800000},
+		{"agy", "agy", 1048576, 0, 900000, 800000},
+		{"agy", "agy", 1048576, 0, 0, 800000},
+		{"agy", "agy", 1048576, 800000, 0, 700000},
+		{"agy", "agy", 512000, 900000, 0, 412000},
+		{"agy", "agy", 1048576, 900000, 500000, 400000},
+		{"", "agy", 0, 900000, 0, 800000},
 		{"", "agy", 0, 0, 0, 150000},
 		{"agy", "agy", 1048576, 256000, 0, 192000},
 		{"agy", "agy", 1048576, 900000, 200000, 150000},
-		{"codex", "agy", 1048576, 900000, 0, 450000},
-		{"codex", "codex", 512000, 800000, 0, 384000},
+		{"codex", "agy", 1048576, 900000, 0, 800000},
+		{"codex", "codex", 512000, 800000, 0, 412000},
 		{"codex", "codex", 200000, 800000, 0, 150000},
-		{"claude", "claude", 1000000, 800000, 0, 450000},
-		{"claude", "claude", 1000000, 600000, 0, 450000},
+		{"claude", "claude", 1000000, 800000, 0, 700000},
+		{"claude", "claude", 1000000, 600000, 0, 500000},
 	} {
 		row := proto.Session{Status: proto.StatusIdle, Agent: tc.agent, Launcher: tc.launcher, ContextWindow: int32(tc.window), Facets: &proto.SessionFacets{ContextTelemetry: &proto.ContextTelemetry{CompactThresholdTokens: int64(tc.compact)}}}
 		for _, used := range []int{tc.want - 1, tc.want} {
@@ -54,7 +54,7 @@ func TestFreshWindowPrecedesNativeCheckpoints(t *testing.T) {
 }
 
 // The share of its context a conversation is told, and the owner sees, is a share of the point where it goes on in a
-// fresh segment: a switch at half of the model's window comes at 100 percent, not at 55.
+// fresh segment: the reported percentage reaches 100 at the switching point.
 func TestAContextIsMeasuredAgainstWhereItRollsOver(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -63,10 +63,10 @@ func TestAContextIsMeasuredAgainstWhereItRollsOver(t *testing.T) {
 		percent                       int
 		metric                        string
 	}{
-		{"half of the way", 225_000, 1_048_576, 900_000, 9, 50, "225000/450000 tokens"},
-		{"one token short", 449_999, 1_048_576, 900_000, 9, 99, "449999/450000 tokens"},
-		{"at the line", 450_000, 1_048_576, 900_000, 9, 100, "450000/450000 tokens"},
-		{"a long turn past the line", 495_026, 1_048_576, 900_000, 9, 100, "495026/450000 tokens"},
+		{"half of the way", 400_000, 1_048_576, 900_000, 9, 50, "400000/800000 tokens"},
+		{"one token short", 799_999, 1_048_576, 900_000, 9, 99, "799999/800000 tokens"},
+		{"at the line", 800_000, 1_048_576, 900_000, 9, 100, "800000/800000 tokens"},
+		{"a long turn past the line", 845_026, 1_048_576, 900_000, 9, 100, "845026/800000 tokens"},
 		{"a smaller window", 140_000, 200_000, 0, 9, 93, "140000/150000 tokens"},
 		{"no window reported", 75_000, 0, 0, 9, 50, "75000/150000 tokens"},
 		{"no tokens reported", 0, 200_000, 0, 29, 96, "29/30 turns"},
@@ -82,10 +82,10 @@ func TestAContextIsMeasuredAgainstWhereItRollsOver(t *testing.T) {
 
 func TestAnAutomaticRolloverSaysTheContextWasFull(t *testing.T) {
 	t.Parallel()
-	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "box", SessionID: "main", Agent: "agy", ContextWindow: 1_048_576, MainCompactWindow: 900_000, ContextTokens: 495_026, Status: proto.StatusIdle}}}
+	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "box", SessionID: "main", Agent: "agy", ContextWindow: 1_048_576, MainCompactWindow: 900_000, ContextTokens: 845_026, Status: proto.StatusIdle}}}
 	d := New(Dependencies{Host: h})
 	d.OnTurnEnded(t.Context(), "box", "main")
-	if p := d.State().Pending; p == nil || p.ContextPercent != 100 || p.Reason != "automatic rollover at 100% (495026/450000 tokens)" {
+	if p := d.State().Pending; p == nil || p.ContextPercent != 100 || p.Reason != "automatic rollover at 100% (845026/800000 tokens)" {
 		t.Fatalf("pending %+v", p)
 	}
 }
@@ -267,7 +267,7 @@ func TestFreshHandoffNeverOvertakesOwnerOrSurvivesAnEpochChange(t *testing.T) {
 func TestFreshUsageCrossingSurvivesANativeResetBeforeIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		row := proto.Session{SessionID: "main", Agent: "agy", Status: proto.StatusWorking, ContextTokens: 449999, ContextWindow: 1048576}
+		row := proto.Session{SessionID: "main", Agent: "agy", Status: proto.StatusWorking, ContextTokens: 799999, ContextWindow: 1048576}
 		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTargetFromProto("box", "main", row, 900000)}}
 		d := New(Dependencies{Host: h})
 		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 900000)
@@ -275,9 +275,9 @@ func TestFreshUsageCrossingSurvivesANativeResetBeforeIdle(t *testing.T) {
 		h.main.Status, h.main.ContextTokens = proto.StatusIdle, 5000
 		d.OnTurnEnded(t.Context(), "box", "main")
 		if len(h.asked) != 0 {
-			t.Fatal("latched a crossing before 450000 tokens")
+			t.Fatal("latched a crossing before 800000 tokens")
 		}
-		row.ContextTokens = 450000
+		row.ContextTokens = 800000
 		h.main = SessionTargetFromProto("box", "main", row, 900000)
 		h.main.ContextTokens = 5000 // the inventory has advanced before notification delivery
 		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 900000)
@@ -416,7 +416,7 @@ func TestNativeRolloverUsesLegacyReadingsOnlyForLegacyPeers(t *testing.T) {
 	checkPending := func(stage string) {
 		t.Helper()
 		target := SessionTargetFromProto("box", "main", row, declared)
-		if target.ContextTokens != 0 || target.ContextWindow != 0 || target.FullAt() != 450000 || EstimateUsage(target, 0).Full() {
+		if target.ContextTokens != 0 || target.ContextWindow != 0 || target.FullAt() != 700000 || EstimateUsage(target, 0).Full() {
 			t.Errorf("%s borrowed legacy usage: %+v", stage, target)
 		}
 	}
@@ -424,7 +424,7 @@ func TestNativeRolloverUsesLegacyReadingsOnlyForLegacyPeers(t *testing.T) {
 	harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
 		Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(200000),
 	})
-	if target := SessionTargetFromProto("box", "main", row, declared); target.ContextTokens != 200000 || target.ContextWindow != 0 || target.FullAt() != 450000 {
+	if target := SessionTargetFromProto("box", "main", row, declared); target.ContextTokens != 200000 || target.ContextWindow != 0 || target.FullAt() != 700000 {
 		t.Errorf("native count without a window = %+v", target)
 	}
 	row.Facets.ContextBinding = &proto.LaunchBinding{Fingerprint: "other"}
@@ -447,9 +447,9 @@ func TestRolloverDoesNotReplayDeliveredDecisionsAsOwnerMessages(t *testing.T) {
 
 func TestACrossingBelongsToItsSegment(t *testing.T) {
 	t.Parallel()
-	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "box", SessionID: "main", Agent: "agy", ContextWindow: 1048576, MainCompactWindow: 900000, ContextTokens: 709861, Status: proto.StatusWorking, Epoch: 1}}}
+	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "box", SessionID: "main", Agent: "agy", ContextWindow: 1048576, MainCompactWindow: 900000, ContextTokens: 809861, Status: proto.StatusWorking, Epoch: 1}}}
 	d := New(Dependencies{Host: h})
-	d.ObserveUsage(t.Context(), "box", "main", []proto.Session{{SessionID: "main", Agent: "agy", ContextWindow: 1048576, ContextTokens: 709861, Status: proto.StatusWorking}}, 900000)
+	d.ObserveUsage(t.Context(), "box", "main", []proto.Session{{SessionID: "main", Agent: "agy", ContextWindow: 1048576, ContextTokens: 809861, Status: proto.StatusWorking}}, 900000)
 	h.main.Epoch++
 	h.main.Status = proto.StatusIdle
 	h.main.ContextTokens = 1000
@@ -457,9 +457,127 @@ func TestACrossingBelongsToItsSegment(t *testing.T) {
 	if len(h.asked) != 0 {
 		t.Fatal("old crossing survived a segment change")
 	}
-	h.main.ContextTokens = 709861
+	h.main.ContextTokens = 809861
 	d.OnTurnEnded(t.Context(), "box", "main")
 	if len(h.asked) != 1 {
 		t.Fatal("missed the new segment's own crossing")
+	}
+}
+
+func (m *memSeedStore) CompareSetting(_ context.Context, key string, revision int64, value any) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var prev attempt
+	if raw := m.data[key]; raw != nil {
+		if err := json.Unmarshal(raw, &prev); err != nil {
+			return false, err
+		}
+	}
+	if prev.Revision != revision {
+		return false, nil
+	}
+	next, err := json.Marshal(value)
+	if err == nil {
+		m.data[key] = next
+	}
+	return err == nil, err
+}
+
+func TestBriefSurvivesManagerReplacementAndBusyTurnWithoutAnotherPrompt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{
+			MachineID: "box", SessionID: "main", Epoch: 8, ContextWindow: 1048576, MainCompactWindow: 900000,
+			NativeIdentity: contextpolicy.NativeIdentity{Thread: "thread", Generation: "before"}, ContextTokens: 800000, Status: proto.StatusIdle,
+		}}}
+		deps := Dependencies{Host: h, Store: newMemSeedStore()}
+		d := New(deps)
+		d.OnTurnEnded(t.Context(), "box", "main")
+		if len(h.asked) != 1 {
+			t.Fatalf("requests = %v", h.asked)
+		}
+		id := h.asked[0]
+		d.briefTimer.Stop() // predecessor exits while the model is writing
+		h.main.Status = proto.StatusWorking
+		h.main.NativeIdentity.Generation = "after"
+		d = New(deps)
+		d.OnTurnEnded(t.Context(), "box", "main")
+		ack, err := d.RequestRollover(t.Context(), "box", "main", Request{HandoffBrief: HandoffBrief{Notes: "Verify the rollout."}})
+		if err != nil || !ack.Auto || ack.RolloverID != id {
+			t.Fatalf("automatic brief became a second request: %+v, %v", ack, err)
+		}
+		d = New(deps)
+		h.main.Status, h.main.Busy = proto.StatusIdle, true
+		h.main.ContextTokens = 1000
+		d.OnTurnEnded(t.Context(), "box", "main")
+		if len(h.checkpoints) != 0 {
+			t.Fatal("overtook a queued message")
+		}
+		h.main.Busy = false
+		h.cutoverErr = &rpc.Error{Code: assistantwire.CodeConversationBusy}
+		if out := d.OnTurnEnded(t.Context(), "box", "main"); out.Executed || d.State().Pending == nil {
+			t.Fatalf("lost brief to a racing admission: %+v", out)
+		}
+		h.cutoverErr = nil
+		idle := proto.Session{SessionID: "main", Status: proto.StatusIdle}
+		harness.StartContextGeneration(&idle, "thread", "after", nil)
+		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{idle}, 900000)
+		synctest.Wait()
+		if len(h.asked) != 1 || len(h.events) != 1 || h.events[0].RolloverID != id || len(h.checkpoints) != 2 ||
+			h.checkpoints[1].Brief.Notes != "Verify the rollout." || h.cutovers[1].NativeIdentity.Generation != "after" {
+			t.Fatalf("requests=%v, events=%v, checkpoints=%+v", h.asked, h.events, h.checkpoints)
+		}
+	})
+}
+
+func TestRejectedPreparationStopsAutomaticRequestsForTheSourceSegment(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{
+		MachineID: "box", SessionID: "main", Epoch: 7, ContextWindow: 200000, ContextTokens: 160000, Status: proto.StatusIdle,
+	}}}
+	deps := Dependencies{Host: h, Clock: clk, Store: newMemSeedStore()}
+	d := New(deps)
+	d.OnTurnEnded(t.Context(), "box", "main")
+	if _, err := d.HandleTool(t.Context(), "box", "main", []byte(`{"notes":"Keep this brief."}`)); err != nil {
+		t.Fatal(err)
+	}
+	h.cutoverErr = errors.New("preparation refused")
+	for range 9 {
+		d.OnTurnEnded(t.Context(), "box", "main")
+		clk.Advance(cooldown)
+		d = New(deps)
+	}
+	if len(h.asked) != 1 || len(h.cutovers) != 2 || h.checkpoints[1].Brief.Notes != "Keep this brief." || d.State().Pending != nil {
+		t.Fatalf("requests=%v, attempts=%d, pending=%+v", h.asked, len(h.cutovers), d.State().Pending)
+	}
+	h.main.Epoch++
+	d.OnTurnEnded(t.Context(), "box", "main")
+	if len(h.asked) != 2 || h.asked[0] == h.asked[1] {
+		t.Fatalf("a fresh segment needs its own request: %v", h.asked)
+	}
+}
+
+func TestPendingQuestionDefersTheBriefAndOnlyDefiniteRefusalRearmsIt(t *testing.T) {
+	t.Parallel()
+	refusal := &rpc.Error{Code: proto.CodeInteractionPending, Data: json.RawMessage(`{"delivered":"none"}`)}
+	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{
+		MachineID: "box", SessionID: "main", ContextTokens: 160000, Status: proto.StatusIdle,
+	}}, refuse: refusal}
+	deps := Dependencies{Store: newMemSeedStore(), Host: h}
+	d := New(deps)
+	d.OnTurnEnded(t.Context(), "box", "main")
+	if d.State().Pending != nil || len(h.checkpoints) != 0 {
+		t.Fatal("racing interaction caused a switch")
+	}
+	refusal.Data = json.RawMessage(`{"delivered":"unknown"}`)
+	if busy(refusal) {
+		t.Fatal("an uncertain send must not release its reservation")
+	}
+	h.refuse = nil
+	d = New(deps)
+	d.OnTurnEnded(t.Context(), "box", "main")
+	if len(h.asked) != 2 || d.State().Pending == nil {
+		t.Fatal("a definite refusal consumed the request")
 	}
 }

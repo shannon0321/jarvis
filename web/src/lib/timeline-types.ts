@@ -108,6 +108,8 @@ export interface Segment {
 export type ChatLine =
   /** A folded supervision round, including all its segments and notices, never the next real input. */
   | { kind: "supervision"; id: string; lines: ChatLine[]; live: boolean }
+  /** A folded rollover-brief housekeeping round, collapsed calmly across roles. */
+  | { kind: "rollover"; id: string; lines: ChatLine[]; live: boolean }
   /** A message (or none) and the agent's one answer to it: its words in order, a row for each stretch of work between. */
   | { kind: "segment"; id: string; seg: Segment; live: boolean }
   /** A notice of its own line after an exchange: "Interrupted", a model's refusal. */
@@ -119,7 +121,9 @@ export type ChatLine =
   /** A model API error, `count` times in a row (retries between folded in). */
   | { kind: "apiError"; id: string; item: Item; info: APIErrorInfo; count: number };
 
-export const isRoundLine = (line: ChatLine): line is Extract<ChatLine, { kind: "supervision" }> => line.kind === "supervision";
+export type RoundLine = Extract<ChatLine, { kind: "supervision" | "rollover" }>;
+
+export const isRoundLine = (line: ChatLine): line is RoundLine => line.kind === "supervision" || line.kind === "rollover";
 
 export interface ChatLinesOptions {
   /** The agent is at work: the last exchange is the live one. */

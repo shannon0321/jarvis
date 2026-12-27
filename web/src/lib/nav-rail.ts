@@ -2,8 +2,9 @@
 // the independent index without coupling the rail's gestures to transcript loading.
 
 import { NAV_RAIL_METRICS } from "./nav-rail-metrics";
+import { segmentKey } from "./rollover";
 import { isLoopTick, isOwnMessage } from "./turn-input";
-import { type ChatLine, type Segment, type UserMessage } from "./timeline-types";
+import type { ChatLine, Segment, UserMessage } from "./timeline-types";
 
 /** One of your questions in the loaded conversation: what a tick knows. */
 export interface NavRailTick {
@@ -14,8 +15,12 @@ export interface NavRailTick {
   seq?: number;
   /** An unloaded input's ordinal, localized by the component rather than cached in its preview. */
   ordinal?: number;
-  /** The first owner input after the execution segment changed. */
+  /** The first owner input after the execution segment changed (or a boundary-only rollover divider). */
   segmentStart?: number;
+  /** Logical segment key for this tick, when segmented. */
+  segment?: string;
+  /** A committed rollover boundary with no owner input in that segment yet. */
+  boundaryOnly?: boolean;
   /** The question's first line worth showing (quote blocks skipped, trimmed, capped): the preview card and the label. */
   preview: string;
   /** A question with no words of its own (only pictures, files or picked contexts): how many, for a fallback label. */
@@ -46,7 +51,7 @@ function cutUnits(text: string, max: number): string {
  *  other sessions' and other conversations' (`isOwnMessage`), /loop wake-ups (`isLoopTick`) and lines that are not
  *  turns (notices, compactions, recaps, errors) never become ticks; a question with neither words nor attachments has
  *  nothing to show or jump to and is skipped. Only what is loaded counts: the rail never pages history in. */
-export function navRailTicks(lines: ChatLine[]): NavRailTick[] {
+export function navRailTicks(lines: ChatLine[], boundaries: readonly RolloverBoundary[] = [], atStart = false): NavRailTick[] {
   const out: NavRailTick[] = [];
   for (const line of lines) {
     if (line.kind !== "segment") continue;
@@ -58,7 +63,7 @@ export function navRailTicks(lines: ChatLine[]): NavRailTick[] {
     }
     if (read.tick) out.push(read.tick);
   }
-  return out;
+  return mergeRolloverBoundaries(out, boundaries, atStart);
 }
 
 /** Each segment line's tick (null: none), read once per line object. stabilizeLines hands an unchanged line's object
@@ -67,6 +72,42 @@ export function navRailTicks(lines: ChatLine[]): NavRailTick[] {
  *  answer or steps is read again. The ticks are shared: read-only. */
 const ticksOf = new WeakMap<ChatLine, { seg: Segment; user: Segment["user"]; answer: Segment["answer"]; steps: Segment["steps"]; tick: NavRailTick | null }>();
 
+export interface RolloverBoundary {
+  id: string;
+  segment: string;
+  /** Logical sequence of the first item in `segment`. */
+  seq: number;
+}
+
+/** Merge committed rollover boundaries with owner ticks in logical segment/sequence order.
+ *  Segments with an owner tick carry their diamond on that tick; consecutive supervision-first
+ *  segments without an owner tick get a boundary-only diamond jumping directly to their visible divider. */
+export function mergeRolloverBoundaries(ticks: NavRailTick[], boundaries: readonly RolloverBoundary[], atStart = false): NavRailTick[] {
+  const owners = new Set(ticks.map((tick) => tick.segment || tick.seq));
+  const starts = new Set<string | number | undefined>(boundaries.map((b) => b.segment || b.seq));
+  const pending = boundaries.filter((b) => !owners.has(b.segment || b.seq));
+  const out: NavRailTick[] = [];
+  let previous: string | undefined = atStart ? "" : undefined;
+  let number = 1;
+  let next = 0;
+  const insertThrough = (seq: number) => {
+    while (next < pending.length && pending[next].seq <= seq) {
+      const { id, segment, seq: position } = pending[next++];
+      out.push({ id, lineId: id, segment, seq: position, segmentStart: ++number, boundaryOnly: true, preview: "" });
+      previous = segment;
+    }
+  };
+  for (const tick of ticks) {
+    insertThrough(tick.seq ?? Infinity);
+    const key = tick.segment ?? "";
+    const begins = previous === undefined ? starts.has(key || tick.seq) : key !== previous;
+    previous = key;
+    out.push(begins ? { ...tick, segmentStart: ++number } : tick);
+  }
+  insertThrough(Infinity);
+  return out;
+}
+
 function segmentTick(line: Extract<ChatLine, { kind: "segment" }>): NavRailTick | null {
   const msg = line.seg.user;
   if (!msg || !isOwnMessage(msg) || isLoopTick(msg)) return null;
@@ -74,7 +115,17 @@ function segmentTick(line: Extract<ChatLine, { kind: "segment" }>): NavRailTick 
   const attachments = msg.images.length + (msg.files?.length ?? 0) + (msg.photos?.length ?? 0) + msg.contexts.length;
   if (!preview && !attachments) return null;
   const answer = responseExcerpt(line.seg);
-  return { id: line.id, preview, ...(preview ? {} : { attachmentsOnly: attachments }), ...(answer ? { answerExcerpt: answer } : {}) };
+  const first = msg.rawInput?.[0];
+  const segment = segmentKey(first?.id ?? msg.id);
+  return {
+    id: line.id,
+    lineId: line.id,
+    ...(first && first.seq > 0 ? { seq: first.seq } : {}),
+    ...(segment ? { segment } : {}),
+    preview,
+    ...(preview ? {} : { attachmentsOnly: attachments }),
+    ...(answer ? { answerExcerpt: answer } : {}),
+  };
 }
 
 /** Prefer the answer, then visible text from this exchange only. Never inspect tool payloads, private reasoning,

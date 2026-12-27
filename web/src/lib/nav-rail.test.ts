@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chatLines } from "./chat-lines";
 import type { Item } from "./types";
-import { NAV_RAIL_PREVIEW_MAX, activeNavRailOffset, navRailExcerpt, navRailMark, navRailPreview, navRailTicks, planNavRailTicks } from "./nav-rail";
+import { NAV_RAIL_PREVIEW_MAX, activeNavRailOffset, mergeRolloverBoundaries, navRailExcerpt, navRailMark, navRailPreview, navRailTicks, planNavRailTicks } from "./nav-rail";
 import { NAV_RAIL_METRICS as M } from "./nav-rail-metrics";
 
 const u = (seq: number, text: string, extra: Partial<Item> = {}): Item => ({ id: `u${seq}#0`, seq, role: "user", kind: "text", text, ...extra });
@@ -71,6 +71,55 @@ describe("navRailTicks", () => {
   it("drops a question with no words and nothing attached", () => {
     const lines = chatLines([...ask(1, "第一个问题"), { id: "u3#0", seq: 3, role: "user", kind: "text", text: "" } as Item, ...ask(2, "第二个问题"), ...ask(3, "第三个问题")], { role: "assistant" });
     expect(navRailTicks(lines).map((x) => x.preview)).toEqual(["第一个问题", "第二个问题", "第三个问题"]);
+  });
+
+  it("marks actual segment boundaries in loaded-only mode and never creates ticks or markers for rollover briefs alone", () => {
+    const turnId = "rov_0123456789abcdef";
+    const briefOnly: Item[] = [
+      u(1, "First owner question"),
+      a(2, "First reply"),
+      { id: "u3#0", seq: 3, role: "user", kind: "text", text: "Prepare", client_msg_id: `segment-once:${turnId}`, source: { kind: "rollover", turn_id: turnId } },
+      a(4, "Handoff saved."),
+      u(5, "Second owner question"),
+      a(6, "Second reply"),
+    ];
+    const noSwitch = navRailTicks(chatLines(briefOnly, { role: "main" }));
+    expect(noSwitch.map((x) => x.preview)).toEqual(["First owner question", "Second owner question"]);
+    expect(noSwitch.some((x) => x.segmentStart)).toBe(false);
+
+    const committed: Item[] = [
+      ...briefOnly.slice(0, 4),
+      { id: `segment:${turnId}:sup#0`, seq: 5, role: "user", kind: "text", text: "Review", source: { kind: "supervision", turn_id: "review" } },
+      { id: `segment:${turnId}:u6#0`, seq: 6, role: "user", kind: "text", text: "Next segment owner question" },
+      { id: `segment:${turnId}:a7#0`, seq: 7, role: "assistant", kind: "text", text: "Next reply" },
+    ];
+    const switched = navRailTicks(chatLines(committed, { role: "main" }));
+    expect(switched.map((x) => ({ preview: x.preview, segmentStart: x.segmentStart, segment: x.segment }))).toEqual([
+      { preview: "First owner question", segmentStart: undefined, segment: undefined },
+      { preview: "Next segment owner question", segmentStart: 2, segment: turnId },
+    ]);
+  });
+});
+
+describe("mergeRolloverBoundaries", () => {
+  it("merges multiple consecutive supervision-first rollovers with owner ticks in segment/seq order without duplicating owned segments", () => {
+    const ticks = [
+      { id: "seg:u1#0", lineId: "seg:u1#0", seq: 1, ordinal: 1, preview: "First owner" },
+      { id: "seg:segment:rov_4:u4#0", lineId: "seg:segment:rov_4:u4#0", seq: 40, ordinal: 2, segment: "rov_4", segmentStart: 2, preview: "Later owner" },
+    ];
+    const boundaries = [
+      { id: "handoff:segment:rov_2:sup#0", segment: "rov_2", seq: 10 },
+      { id: "handoff:segment:rov_3:sup#0", segment: "rov_3", seq: 20 },
+      { id: "handoff:segment:rov_4:u4#0", segment: "rov_4", seq: 40 },
+      { id: "handoff:segment:rov_5:sup#0", segment: "rov_5", seq: 50 },
+    ];
+    expect(mergeRolloverBoundaries(ticks, boundaries)).toEqual([
+      { id: "seg:u1#0", lineId: "seg:u1#0", seq: 1, ordinal: 1, preview: "First owner" },
+      { id: "handoff:segment:rov_2:sup#0", lineId: "handoff:segment:rov_2:sup#0", seq: 10, segment: "rov_2", segmentStart: 2, boundaryOnly: true, preview: "" },
+      { id: "handoff:segment:rov_3:sup#0", lineId: "handoff:segment:rov_3:sup#0", seq: 20, segment: "rov_3", segmentStart: 3, boundaryOnly: true, preview: "" },
+      { id: "seg:segment:rov_4:u4#0", lineId: "seg:segment:rov_4:u4#0", seq: 40, ordinal: 2, segment: "rov_4", segmentStart: 4, preview: "Later owner" },
+      { id: "handoff:segment:rov_5:sup#0", lineId: "handoff:segment:rov_5:sup#0", seq: 50, segment: "rov_5", segmentStart: 5, boundaryOnly: true, preview: "" },
+    ]);
   });
 });
 

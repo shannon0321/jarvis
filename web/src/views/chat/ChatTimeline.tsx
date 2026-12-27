@@ -251,7 +251,7 @@ export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, project
     return <Fragment key={row.id}>{failed ? <div className="flex flex-col gap-5">{failed}{body}</div> : body}</Fragment>;
   };
   const timelineRenderers = {
-    handoff: (row) => <Suspense fallback={null}><RolloverCard row={row} mid={mid} sid={sid} /></Suspense>,
+    handoff: (row) => <div key={row.id} className="contents" data-line={row.id}><Suspense fallback={null}><RolloverCard row={row} mid={mid} sid={sid} /></Suspense></div>,
     day: (row) => isMain ? <DayLine key={row.id} date={row.date} /> : <div key={row.id} data-day-divider={row.id}><DayLine date={row.date} /></div>,
     feed: (row) => <FeedLineView key={row.id} item={row.item} undone={row.undone} />,
     rule_group: (row) => <FeedGroupView key={row.id} receiptKind={row.receiptKind} items={row.items} />,

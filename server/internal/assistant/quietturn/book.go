@@ -18,9 +18,11 @@ const (
 	Archived = "archived"
 )
 
-// OriginSupervision is the origin whose turns are archived when nothing in them reached the owner. Any other origin
-// (owner, schedule, relay, wake, system) is shown.
-const OriginSupervision = "supervision"
+// Internal rounds are archived when nothing in them reached the owner.
+const (
+	OriginSupervision = "supervision"
+	OriginRollover    = "rollover"
+)
 
 // LateWindow is how long after a turn's end an effect still flips its stamp to shown.
 const LateWindow = 10 * time.Minute

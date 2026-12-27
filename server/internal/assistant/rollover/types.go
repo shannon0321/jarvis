@@ -42,6 +42,11 @@ type Request struct {
 
 // PendingRollover is a deferred cutover armed mid-turn and executed after turn end.
 type PendingRollover struct {
+	RequestedAt       time.Time
+	RetryAt           time.Time
+	saving            bool
+	sending           bool
+	deferred          bool
 	NativeIdentity    contextpolicy.NativeIdentity
 	ContextPercent    int
 	Epoch             int64
@@ -52,8 +57,8 @@ type PendingRollover struct {
 	Reason            string
 	Auto              bool
 	Brief             HandoffBrief
-	Watermark         Watermark
-	CuttingOver       bool
+	Watermark         Watermark `json:"-"`
+	CuttingOver       bool      `json:"-"`
 }
 
 // CheckpointRequest asks for what the segment after SessionID's starts with. Brief is empty when the conversation
@@ -187,6 +192,7 @@ type Host interface {
 
 // Dependencies configures a rollover Domain.
 type Dependencies struct {
+	Store AttemptStore
 	Host  Host
 	Clock Clock
 	Logf  func(string, ...any)

@@ -221,7 +221,9 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 				})
 			}
 			if err := s.acceptInstructionEdit(ctx, machine, dir, *edit); err != nil {
-				return "", false, err
+				// A valid local edit can lose the notes CAS after the node has
+				// prepared the directory. Keep the two results independent.
+				return prep.Cwd, false, err
 			}
 			return s.prepareInstructions(ctx, machine, dir, tmpl, track, onlyChanged, mainTools, edit.FileSHA256)
 		}

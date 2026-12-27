@@ -29,9 +29,11 @@ func newBytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }
 // Domain owns native main-conversation rollover state, deferred cutover, watermark replay,
 // and the context watermark that starts an automatic one.
 type Domain struct {
-	host  Host
-	clock Clock
-	logf  func(string, ...any)
+	store    AttemptStore
+	revision int64
+	host     Host
+	clock    Clock
+	logf     func(string, ...any)
 
 	mu                sync.Mutex
 	pending           *PendingRollover
@@ -62,12 +64,15 @@ func New(deps Dependencies) *Domain {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Domain{
+	d := &Domain{
+		store:          deps.Store,
 		host:           deps.Host,
 		clock:          clk,
 		logf:           logf,
 		cutoverTargets: make(map[string]string),
 	}
+	d.restore()
+	return d
 }
 
 func (d *Domain) now() time.Time { return d.clock.Now().UTC() }
@@ -128,10 +133,11 @@ func (d *Domain) RequestRollover(ctx context.Context, machine, sessionID string,
 
 	now := d.now()
 	d.mu.Lock()
-	if d.pending != nil && d.pending.CuttingOver {
+	if d.pending != nil && (d.pending.CuttingOver || d.pending.saving) {
 		d.mu.Unlock()
 		return RolloverAck{}, errors.New("session_rollover: cutover is already in progress")
 	}
+	d.observeEpochLocked(target)
 	if p := d.pending; p != nil && p.Auto {
 		defer d.mu.Unlock()
 		if req.HandoffBrief.Empty() {
@@ -140,7 +146,23 @@ func (d *Domain) RequestRollover(ctx context.Context, machine, sessionID string,
 		if p.PreviousSessionID != sessionID || p.MachineID != target.MachineID || p.Epoch != target.Epoch {
 			return RolloverAck{}, errors.New("session_rollover: no brief is asked of this conversation now")
 		}
-		p.Brief = req.HandoffBrief // the last one written before the switch counts, however long it took
+		// Acknowledge only after the brief can survive replacement. Keep the
+		// idle path out of this write, including when a late brief is revised.
+		p.saving = true
+		next := *p
+		next.Brief = req.HandoffBrief
+		d.mu.Unlock()
+		err := d.save(ctx, next)
+		d.mu.Lock()
+		p.saving = false
+		if err != nil {
+			return RolloverAck{}, err
+		}
+		if d.pending != p {
+			return RolloverAck{}, errors.New("session_rollover: main changed while saving the brief")
+		}
+		d.stopBriefTimerLocked()
+		p.Brief = next.Brief
 		return RolloverAck{RolloverID: p.ID, PreviousSessionID: sessionID, Auto: true}, nil
 	}
 	if !req.Force && !d.lastRolloverAt.IsZero() && now.Sub(d.lastRolloverAt) < cooldown {
@@ -213,18 +235,33 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 	if err != nil {
 		// An owner input or question may have won admission while collecting state.
 		// Reuse the brief on the next idle edge, without sending another prompt.
-		if p.Auto && busy(err) {
+		if busy(err) {
 			d.mu.Lock()
 			if d.pending != nil && d.pending.ID == p.ID {
 				d.pending.CuttingOver = false
+				d.pending.deferred = true
 			}
 			d.mu.Unlock()
 			return CutoverOutcome{}
 		}
-		// Fail-open: retain the original active session and record the error clearly.
+		// One more attempt at a later quiet boundary can recover a transient
+		// failure before admission. Never spend another turn on the same brief.
+		retry := p.Auto && p.RetryAt.IsZero()
+		if retry {
+			p.RetryAt = d.now().Add(cooldown)
+			if saveErr := d.save(ctx, p); saveErr != nil {
+				d.logf("assistant: rollover: record failure of %s: %v", p.ID, saveErr)
+			}
+		} else {
+			d.finish(ctx, p)
+		}
 		d.mu.Lock()
 		if d.pending != nil && d.pending.ID == p.ID {
-			d.clearPendingLocked()
+			if retry {
+				d.pending.CuttingOver, d.pending.RetryAt = false, p.RetryAt
+			} else {
+				d.clearPendingLocked()
+			}
 		}
 		d.lastCutoverError = err.Error()
 		d.mu.Unlock()
@@ -238,6 +275,7 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		}
 	}
 
+	d.finish(ctx, p)
 	now := d.now()
 	event := RolloverEvent{
 		Type: assistantwire.SessionRolloverEvent, Conversation: cmp.Or(res.NewSessionID, p.PreviousSessionID), RolloverID: p.ID, MachineID: cmp.Or(res.MachineID, p.MachineID),

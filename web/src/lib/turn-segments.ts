@@ -120,7 +120,7 @@ export function projectSegments(items: TimelineItem[], links: ToolAssociations, 
         continue;
       }
       const parsed = it.kind === "text" ? parseUserText(it.text ?? "") : undefined;
-      if (parsed && !parsed.text && !parsed.contexts.length && !parsed.files.length && !parsed.photos.length) continue;
+      if (parsed && !source && !parsed.text && !parsed.contexts.length && !parsed.files.length && !parsed.photos.length) continue;
       // blocks of one transcript line (text + its images) are one message
       if (!cur || !cur.user || cur.user.injected || entry !== lastUserEntry || cur.steps.length || cur.answer) {
         cur = open(`seg:${it.id}`);

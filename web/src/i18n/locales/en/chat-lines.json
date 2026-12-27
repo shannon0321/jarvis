@@ -1,5 +1,7 @@
 {
   "supervision_trace": "Supervision history",
+  "rollover_brief_running": "Preparing handoff brief…",
+  "rollover_brief_done": "Handoff brief",
   "background_running": "Working in the background…",
   "supervision_input": "Original input",
   "recap_open_many_one": "{count} recap from while you were away. Click to view",

@@ -65,11 +65,11 @@ describe("Session info", () => {
   });
 
   it.each([
-    ["zh-Hans", "上下文", "55% · 248K / 450K，满了会自动切换会话", "已用满，这一轮结束就自动切换会话", "40% · 340K / 850K", "已用满，马上自动压缩"],
-    ["en", "Context", "55% · 248K / 450K, then a fresh session", "Full. A fresh session starts when this turn ends", "40% · 340K / 850K", "Full. It compacts next"],
+    ["zh-Hans", "上下文", "55% · 440K / 800K，满了会自动切换会话", "已用满，这一轮结束就自动切换会话", "40% · 340K / 850K", "已用满，马上自动压缩"],
+    ["en", "Context", "55% · 440K / 800K, then a fresh session", "Full. A fresh session starts when this turn ends", "40% · 340K / 850K", "Full. It compacts next"],
   ] as const)("measures a context against where it is full, never against the model's window (%s)", async (lang, name, half, full, agent, agentFull) => {
     await initI18n(lang);
-    // the point the Manager names (450,000 for Main) is less than half of what the model could take
+    // the point the Manager names (800,000 for Main) is below what the model could take
     const row = async (session: Session, context_tokens: number, limit_tokens?: number, compact_threshold_tokens?: number) => {
       info = { session_id: session.session_id, context_tokens };
       await show({ ...session, facets: { context_telemetry: { context_window: 1_048_576, limit_tokens, compact_threshold_tokens } } } as Session);
@@ -80,8 +80,8 @@ describe("Session info", () => {
     const main = { ...claude, session_id: "main-chat", agent: "agy", assistant: true } as Session;
     set({ assistant: { main: "main-chat", machine_id: "m", conversations: [] } as unknown as AssistantInfo });
     try {
-      expect(await row(main, 247_500, 450_000)).toBe(half);
-      expect(await row(main, 495_026, 450_000)).toBe(full);
+      expect(await row(main, 440_000, 800_000)).toBe(half);
+      expect(await row(main, 845_026, 800_000)).toBe(full);
       expect(await row(claude, 340_000, 850_000)).toBe(agent);
       expect(await row(claude, 851_000, 850_000, 850_000)).toBe(agentFull);
       expect(await row(main, 247_500)).toBe("248K tokens"); // a Manager from before the limit: no guess

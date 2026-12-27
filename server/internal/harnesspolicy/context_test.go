@@ -34,12 +34,11 @@ func TestLegacyContextUsageHonorsSmallerReportedLimits(t *testing.T) {
 	}
 }
 
-func TestMainRollsOverAt450kWhateverTheHarness(t *testing.T) {
+func TestMainRolloverReservesRoomBeforeCompaction(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ window, full int }{
-		{1_048_576, 450_000}, {1_000_000, 450_000}, {800_000, 450_000}, {600_000, 450_000},
-		// Below 600k three quarters of the window come first.
-		{599_996, 449_997}, {200_000, 150_000}, {200_001, 150_001}, {0, 0},
+		{1_048_576, 800_000}, {1_000_000, 800_000}, {900_000, 800_000}, {899_999, 799_999},
+		{800_000, 700_000}, {600_000, 500_000}, {400_001, 300_001}, {400_000, 300_000}, {200_000, 150_000}, {200_001, 150_001}, {0, 0},
 	} {
 		if got := MainRolloverTokens(tc.window); got != tc.full {
 			t.Errorf("window %d: full at %d, want %d", tc.window, got, tc.full)

@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 const conversationSegmentsKey = "assistant.segments"
@@ -374,6 +375,23 @@ func (s *Service) logicalSweep(ctx context.Context) {
 	}
 }
 
+func (s *Service) rejectPreparation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, reason string, cause error) error {
+	// Before claiming a start, loss of the connection or Manager leaves
+	// preparation resumable, with the original durable handoff.
+	if ctx.Err() != nil || errors.Is(cause, apierr.ErrOffline) {
+		return cause
+	}
+	op := c.Switch
+	if err := st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", reason); err != nil {
+		return err
+	}
+	s.logicalChanged()
+	if automaticSwitch(op) {
+		s.rolloverStopped(ctx, c.SessionID, op.OperationID)
+	}
+	return cause
+}
+
 func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) error {
 	for _, seg := range c.Segments {
 		if seg.ClosePending {
@@ -417,31 +435,30 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			}
 		}
 		method := "assistant.segment.receipt"
-		if !claimed {
-			var won bool
-			won, err = st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
-			if err != nil {
-				return err
-			}
-			if won {
-				method = "assistant.segment.prepare"
-			}
-		}
 		params := map[string]any{"operation_id": logicalNodeOperation(c, op.OperationID), "launcher": p.Launcher, "model": p.Model, "effort": p.Effort, "permission_mode": p.PermissionMode, "is_main": c.SessionID == s.settings(ctx).Main}
-		if method == "assistant.segment.prepare" {
+		if !claimed {
 			putMainCompactWindow(s.settings(ctx), params)
 			if err := s.logicalContextParams(ctx, p, params); err != nil {
-				_ = st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", err.Error())
-				s.logicalChanged()
-				return err
+				return s.rejectPreparation(ctx, st, c, err.Error(), err)
 			}
 			row, _ := s.session(ctx, c.MachineID, c.SessionID)
 			cwd, err := s.prepareSpace(ctx, p.MachineID, row.Space)
+			// Continuing Main in its own prepared directory does not require
+			// merging two edits to About me. The conflict notice and both edits
+			// stay intact. A directory or managed-file failure supplies no cwd.
 			if err != nil {
-				_ = st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", "preparation unavailable")
-				s.logicalChanged()
+				conflict := rpc.ErrorFrom(err)
+				if !automaticSwitch(op) || cwd == "" || conflict == nil || conflict.Code != assistantwire.CodeInstructionFileConflict {
+					return s.rejectPreparation(ctx, st, c, "preparation unavailable", err)
+				}
+			}
+			// Claim only the irreversible start. A restart during directory
+			// preparation cannot leave us waiting on a nonexistent node receipt.
+			won, err := st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
+			if err != nil || !won {
 				return err
 			}
+			method = "assistant.segment.prepare"
 			params["cwd"] = cwd
 		}
 		var raw json.RawMessage
@@ -477,9 +494,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		})
 		if err != nil {
 			if logicalNotTaken(err) {
-				err := st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", "preparation refused")
-				s.logicalChanged()
-				return err
+				return s.rejectPreparation(ctx, st, c, "preparation refused", nil)
 			}
 			_ = st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "in_doubt", "preparation receipt pending")
 			s.logicalChanged()

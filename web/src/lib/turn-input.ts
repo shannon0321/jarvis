@@ -1,7 +1,7 @@
 import { CONTEXT_RE, FILE_RE } from "./compatibility";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
 import { injectedOf, withoutA2AHead } from "./injected";
-import { messageOrigin, scheduledRunSource, sourceOf } from "./message-source";
+import { isRolloverBriefSource, messageOrigin, scheduledRunSource, sourceOf } from "./message-source";
 import { withoutModelOnlyBlocks } from "./transcript-prose";
 import type { AttachedFile, Context, Segment, UserMessage } from "./timeline-types";
 import type { Item } from "./types";
@@ -13,11 +13,16 @@ export function isUserInput(item: Item): boolean {
 export function inputOrigin(item: Item) {
   const decoded = injectedOf(item);
   const source = sourceOf(item, decoded);
-  // A relay can quote a legacy supervision header. Structured injection remains authoritative.
-  const quotedSupervision = !item.injected && decoded?.state === "supervise" && source && source.kind !== "supervision";
+  const rolloverBrief = isRolloverBriefSource(source);
+  // A relay or rollover brief can quote a legacy supervision header. Structured injection remains authoritative.
+  const quotedSupervision = !item.injected && decoded?.state === "supervise" && (rolloverBrief || (source && source.kind !== "supervision"));
   const injected = quotedSupervision ? null : decoded;
   const origin = messageOrigin(source, injected, item.from);
-  return { injected, source, origin, supervision: origin.kind === "supervision" || injected?.state === "supervise" };
+  return { injected, source, origin, rolloverBrief, supervision: !rolloverBrief && (origin.kind === "supervision" || injected?.state === "supervise") };
+}
+
+export function isRolloverBriefInput(item: Item): boolean {
+  return inputOrigin(item).rolloverBrief;
 }
 
 export function isSupervisionInput(item: Item): boolean {
@@ -84,8 +89,9 @@ export function isOwnMessage(msg: UserMessage): boolean {
   return !msg.source && !msg.injected && !msg.from;
 }
 
-/** A supervision wake: the supervision-report card stands for it, never a message of yours. */
+/** A supervision wake: the supervision-report card stands for it, never a message of yours or a rollover brief. */
 export function isSupervisionWake(msg: UserMessage | undefined): boolean {
+  if (isRolloverBriefSource(msg?.source)) return false;
   return msg?.origin?.kind === "supervision" || msg?.injected?.state === "supervise";
 }
 

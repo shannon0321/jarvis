@@ -8,7 +8,7 @@ import type { AgentStatus } from "./work-groups";
 import { codexChildThread } from "./agent-kind";
 import { codexActivity as upcastCodexActivity, codexTaskName } from "./turn-upcast";
 import { exchangeSteps } from "./turn-segments";
-import { stepPosition, type ChatLine, type Step } from "./timeline-types";
+import { isRoundLine, stepPosition, type ChatLine, type Step } from "./timeline-types";
 import type { Session } from "./types";
 
 /** How a child is going, by its own row: running while it works or waits on the user (or its background work runs),
@@ -80,7 +80,7 @@ export function exchangeStarts(lines: readonly ChatLine[]): ExchangeStart[] {
         const spawned = exchangeSteps(l.seg).flatMap((s) => codexSpawn(s)?.thread || []);
         out.push({ id: l.seg.id, start: l.seg.user?.ts ?? l.seg.start, ...(spawned.length ? { spawned } : {}) });
       }
-      else if (l.kind === "supervision") walk(l.lines);
+      else if (isRoundLine(l)) walk(l.lines);
     }
   };
   walk(lines);

@@ -102,8 +102,8 @@ export function useChatRows({ mid, sid, role, session,
       ? Date.parse(entry.at) <= until : entry.after_seq <= through);
   }, [feed, tr.hasLater, tr.items, earlier.liveItems]);
   const assistantLines = useMemo(
-    () => (isMain ? withHandoffs(displayLines(lines, windowFeed, feedFrom, feedFromSeq, feedPlans, tr.authoritative && !tr.hasMore), tr.rollover?.handoff) : NO_DISPLAY_LINES),
-    [isMain, lines, windowFeed, feedFrom, feedFromSeq, feedPlans, tr.authoritative, tr.hasMore, tr.rollover],
+    () => (isMain ? withHandoffs(displayLines(lines, windowFeed, feedFrom, feedFromSeq, feedPlans, tr.authoritative && !tr.hasMore), tr.hasLater ? undefined : tr.rollover?.handoff) : NO_DISPLAY_LINES),
+    [isMain, lines, windowFeed, feedFrom, feedFromSeq, feedPlans, tr.authoritative, tr.hasMore, tr.hasLater, tr.rollover],
   );
   // the last exchange while the chat is at work, even while a message of yours on its way draws it finished (live needs
   // !outgoing above): its words get no reply bar until the work is over (#5314, SegmentView `busy`)

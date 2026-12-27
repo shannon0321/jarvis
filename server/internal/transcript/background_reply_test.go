@@ -114,3 +114,17 @@ func TestRoutineConversationReplyKeepsExplicitPromotion(t *testing.T) {
 		})
 	}
 }
+
+func TestRolloverConfirmationStaysQuietWithoutHidingOwnerReplies(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{proto.SourceRollover, proto.SourceSupervision} {
+		src := &proto.MessageSource{Kind: kind, TurnID: "rov_0123456789abcdef"}
+		request := proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("Prepare the brief", src), ClientMsgID: "segment-once:" + src.TurnID}
+		reply := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Saved."}
+		owner := proto.Item{Role: "user", Kind: proto.KindText, Text: "Report progress", ClientMsgID: "owner"}
+		if !BackgroundReplyMissing([]proto.Item{request, reply}) || BackgroundReplyMissing([]proto.Item{request, owner, reply}) ||
+			BackgroundReplyMissing([]proto.Item{owner, reply, request}) {
+			t.Fatalf("unexpected push boundary for %s", kind)
+		}
+	}
+}

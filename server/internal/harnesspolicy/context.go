@@ -2,13 +2,13 @@ package harnesspolicy
 
 import "github.com/shannon0321/jarvis/server/internal/proto"
 
-// Every turn of the main conversation sends its whole context again, so a large window costs input on every wake: it
-// goes on in a fresh segment at MainRolloverTrigger on every harness, or at three quarters of a smaller window.
-const MainRolloverTrigger = 450_000
+// Main keeps a quarter of a small window free for the closing turn. A 100k
+// reserve suffices on larger windows, with the same 800k ceiling on every harness.
+const MainRolloverTrigger = 800_000
 
-// MainRolloverTokens is where a main conversation with this effective window is full: it rolls over there.
 func MainRolloverTokens(effectiveWindow int) int {
-	return min(MainRolloverTrigger, (effectiveWindow*3+3)/4)
+	reserve := min(effectiveWindow/4, 100_000)
+	return min(MainRolloverTrigger, effectiveWindow-reserve)
 }
 
 // LegacyContextUsage returns occupied tokens and the smallest known ceiling for the

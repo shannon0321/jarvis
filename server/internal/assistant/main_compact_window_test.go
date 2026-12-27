@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// The main conversation's starts and messages carry the window it is held to (#7314): 400000 while the setting is
+// The main conversation's starts and messages carry the window it is held to (#7314): 900000 while the setting is
 // unset, the saved value otherwise (0 too: the node then follows the launcher); no other conversation carries one.
 func TestMainCompactWindowGoesWithTheMainConversation(t *testing.T) {
 	ctx := context.Background()
@@ -24,7 +24,7 @@ func TestMainCompactWindowGoesWithTheMainConversation(t *testing.T) {
 		set  *int
 		want int
 	}{
-		{"unset", nil, 800_000},
+		{"unset", nil, 900_000},
 		{"off", ptr(0), 0},
 		{"saved", ptr(250_000), 250_000},
 	} {
@@ -129,7 +129,7 @@ func TestMainCompactWindowSetting(t *testing.T) {
 	for _, o := range s.ownSettings() {
 		if o.Key == "assistant.main_compact_window" {
 			key = o.Key
-			if got, _ := o.get(ctx); got != "800000" {
+			if got, _ := o.get(ctx); got != "900000" {
 				t.Fatalf("get while unset: %s", got)
 			}
 		}
@@ -142,7 +142,7 @@ func TestMainCompactWindowSetting(t *testing.T) {
 			t.Fatalf("%s accepted", bad)
 		}
 	}
-	if c, err := s.setMainCompactWindow(ctx, json.RawMessage(`800000`)); err != nil || c.apply != nil {
+	if c, err := s.setMainCompactWindow(ctx, json.RawMessage(`900000`)); err != nil || c.apply != nil {
 		t.Fatalf("the default again: %+v %v", c, err)
 	}
 	c, err := s.setMainCompactWindow(ctx, json.RawMessage(`0`))
@@ -151,9 +151,9 @@ func TestMainCompactWindowSetting(t *testing.T) {
 	}
 	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans} {
 		want := i18n.T(l, "assistant-settings_tool.change_main_compact_window", i18n.Args{
-			"before": i18n.T(l, "assistant-settings_tool.main_compact_window_tokens", i18n.Args{"tokens": 800_000}),
+			"before": i18n.T(l, "assistant-settings_tool.main_compact_window_tokens", i18n.Args{"tokens": 900_000}),
 			"after":  i18n.T(l, "assistant-settings_tool.main_compact_window_launcher")})
-		if got := c.card(l); got != want || strings.Contains(got, "{") || !strings.Contains(got, "800000") {
+		if got := c.card(l); got != want || strings.Contains(got, "{") || !strings.Contains(got, "900000") {
 			t.Fatalf("%s card: %q", l, got)
 		}
 	}
@@ -191,9 +191,9 @@ func TestAppsMeasureAContextAgainstWhereItIsFull(t *testing.T) {
 		return proto.Session{SessionID: sid, Agent: "agy", Status: proto.StatusIdle, State: proto.StateIdle, Facets: facets,
 			Assistant: sid == "main-chat", Cwd: "/home/u/.persona/assistant"}
 	}
-	const window, declared, full = 1_048_576, 900_000, 450_000
+	const window, declared, full = 1_048_576, 900_000, 800_000
 	rows := []proto.Session{
-		row("main-chat", reading(247_500, window, 0)),
+		row("main-chat", reading(440_000, window, 0)),
 		row("compacts", reading(80_000, window, 160_000)),
 		row("no-line", reading(80_000, window, 0)),
 		row("silent", nil),

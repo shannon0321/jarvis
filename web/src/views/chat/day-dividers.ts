@@ -3,7 +3,7 @@
 // The lines keep their order, which is not always the order of their times (a clock that was behind): a line from a
 // day already passed gets no divider of its own, so the days only go forward and each divider (`day-<date>`) is once.
 import { startOfDay } from "../../lib/feed";
-import type { ChatLine } from "../../lib/timeline-types";
+import { isRoundLine, type ChatLine } from "../../lib/timeline-types";
 
 export type ChatDayRow =
   | { kind: "line"; id: string; line: ChatLine }
@@ -11,7 +11,7 @@ export type ChatDayRow =
 
 /** When a line happened, for the day dividers. Mirrors lib/feed's lineTime for the machine transcript's lines. */
 export function chatLineTime(line: ChatLine): number | undefined {
-  if (line.kind === "supervision") return line.lines.map(chatLineTime).find((at) => at !== undefined);
+  if (isRoundLine(line)) return line.lines.map(chatLineTime).find((at) => at !== undefined);
   if (line.kind === "segment") return Date.parse(line.seg.user?.ts ?? line.seg.start ?? "") || undefined;
   if (line.kind === "notice" || line.kind === "apiError" || line.kind === "compact") return Date.parse(line.item.ts ?? "") || undefined;
   return undefined;

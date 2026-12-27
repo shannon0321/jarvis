@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { t } from "../../i18n";
 import { chatRowLocator, loadEarlierForSearch, untilStill } from "../../lib/chat-search";
-import { navRailTicks, type NavRailSource, type NavRailTick } from "../../lib/nav-rail";
+import { navRailTicks, type NavRailSource, type NavRailTick, type RolloverBoundary } from "../../lib/nav-rail";
+import { segmentKey, type HandoffRow } from "../../lib/rollover";
 import type { Item } from "../../lib/types";
 import { indexedNavTicks, USER_INPUT_PAGE_SIZE, userInputRevision, windowUserInputs, type UserInputPosition } from "../../lib/user-input-index";
 import { toast } from "../../ui/atoms";
@@ -10,6 +11,22 @@ import type { SeekInput } from "./transcript-range";
 import { useUserInputs } from "./useUserInputs";
 
 const NO_TICKS: NavRailTick[] = [];
+
+type NavigationRow = Parameters<typeof chatRowLocator>[0][number] | HandoffRow;
+
+function isHandoffRow(row: NavigationRow): row is HandoffRow {
+  return "kind" in row && row.kind === "handoff";
+}
+
+function rolloverBoundaries(rows: readonly NavigationRow[]): RolloverBoundary[] {
+  const out: RolloverBoundary[] = [];
+  for (const row of rows) {
+    if (isHandoffRow(row)) {
+      out.push({ id: row.id, segment: row.snapshot?.to_segment || segmentKey(row.item.id), seq: row.item.seq });
+    }
+  }
+  return out;
+}
 
 interface Options {
   mid: string;
@@ -29,7 +46,7 @@ interface Options {
   hasLater?: boolean;
   loadLater?: () => Promise<symbol | undefined>;
   projectedPage?: symbol;
-  rows: Parameters<typeof chatRowLocator>[0];
+  rows: readonly NavigationRow[];
   scroller: RefObject<HTMLDivElement | null>;
   load: (waitForRetry: boolean) => Promise<symbol | undefined>;
   seekInput?: SeekInput;
@@ -57,10 +74,15 @@ export function useChatNavigation(o: Options) {
   const locator = useMemo(() => chatRowLocator(rows), [rows]);
   const ticks = useMemo(() => {
     if (!enabled) return NO_TICKS;
-    if (index) return indexedNavTicks(index, locator, liveItems);
-    const loaded = locator.rows.flatMap(({ id, line }) => navRailTicks([line]).map((tick) => tick.id === id ? tick : { ...tick, id }));
+    const boundaries = rolloverBoundaries(rows);
+    if (index) return indexedNavTicks(index, locator, liveItems, boundaries);
+    const rowByLine = new Map(locator.rows.map((row) => [row.line.id, row.id]));
+    const loaded = navRailTicks(locator.rows.map((row) => row.line), boundaries, !o.hasMore).map((tick) => {
+      const id = rowByLine.get(tick.id);
+      return !id || id === tick.id ? tick : { ...tick, id, lineId: id };
+    });
     return seq === undefined ? loaded.slice(-USER_INPUT_PAGE_SIZE) : loaded;
-  }, [enabled, index, locator, liveItems, seq]);
+  }, [enabled, index, locator, liveItems, seq, o.hasMore, rows]);
 
   const current = useRef({ options: o, locator });
   const running = useRef<AbortController | null>(null);

@@ -411,6 +411,19 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		map[string]any{"/items/0/more": true, "/items/0/deliveries/0/state": "pending", "/flow_summary/paused_rules": 1},
 		"server/internal/assistant/inboxview/domain.go")
 	stamp := now.Format(time.RFC3339)
+	const checkpoint = "rov_0123456789abcdef"
+	brief := &proto.MessageSource{Kind: proto.SourceRollover, TurnID: checkpoint}
+	rotation := &proto.SessionHandoff{Checkpoint: checkpoint, At: stamp, Reason: "automatic rollover at 100% (800000/800000 tokens)", ContextPercent: 100, FromSegment: "source", ToSegment: checkpoint, Watermark: 42, Sections: []proto.HandoffSection{{Key: "notes", Text: "Check the result."}}}
+	rotationItems := []proto.Item{
+		{ID: "segment:source:request", Seq: 41, Role: "user", Kind: proto.KindText, ClientMsgID: "segment-once:" + checkpoint,
+			Text: prompts.MessageSourceText(prompts.RenderSessionRolloverRequest(checkpoint, "English"), brief)},
+		{ID: "segment:source:confirmation", Seq: 42, Role: "assistant", Kind: proto.KindText, Text: "Handoff saved."},
+		{ID: "segment:" + checkpoint + ":resume", Seq: 43, Role: "user", Kind: proto.KindText, ClientMsgID: "segment-once:review",
+			Text: prompts.MessageSourceText("Review the result.", &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: "review"}), Receipt: &proto.TranscriptReceipt{Handoff: rotation}},
+	}
+	add("items", "items_rollover", "The request is private. A queued review carries the committed boundary.", "items",
+		httpJSON(itemframes.Page{Items: (&Hub{}).withInjected(rotationItems)}), map[string]any{"/items/0/source/kind": proto.SourceRollover, "/items/0/source/turn_id": checkpoint,
+			"/items/2/source/kind": proto.SourceSupervision, "/items/2/receipt/handoff/checkpoint": checkpoint}, "server/internal/assistant/main_handover.go: RequestBrief")
 	handoff := &proto.SessionHandoff{Checkpoint: "rov_abc", At: stamp, Reason: "context", ContextPercent: 94, FromSegment: "source", ToSegment: "rov_abc", Watermark: 42, Sections: []proto.HandoffSection{{Key: "notes", Text: "12% remains"}}}
 	add("item_events", "session_rollover", "A logical handoff preserves the public address.", "event", ws(proto.SessionRolloverWire{Type: assistantwire.SessionRolloverEvent, MachineID: "m1", Conversation: "s1", FromSessionID: "s1", ToSessionID: "s1", Auto: true, At: stamp, SegmentPending: true, RolloverID: handoff.Checkpoint, Handoff: handoff}), map[string]any{"/handoff/context_percent": 94, "/type": "session_rollover"}, "server/internal/assistant/rollover/domain.go: executeCutover")
 	receipt := proto.Item{ID: "segment:rov_abc:resume", Seq: 43, Role: "user", Kind: proto.KindText, FullSize: 9000, Stored: &proto.StoredItem{SourceBytes: 9000, MachineID: "m1", SessionID: "s1", ItemID: "segment:rov_abc:resume", History: "example"}, Receipt: &proto.TranscriptReceipt{Handoff: handoff, Decisions: []proto.ResumedDecision{{ID: "odc_example", Question: "Release?", ActionID: "hold", Answer: "Wait", Note: "Check first", Evidence: []string{"Review pending"}, TodoID: "todo_example", Status: "completed", ResolvedAt: stamp, ClosedAt: stamp}}}, Injected: &proto.Injected{Kind: "system", State: "decision_resumed", Line: "Decision closed"}}

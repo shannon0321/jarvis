@@ -2,7 +2,7 @@ import { formatDate, t } from "../i18n";
 import { untold } from "./decision-receipt";
 import { drawnFeed, mergeInto } from "./feed-content";
 import type { FeedItem, TaskPlan } from "./feed";
-import type { ChatLine } from "./timeline-types";
+import { isRoundLine, type ChatLine } from "./timeline-types";
 import type { Item } from "./types";
 import { bindWorkFeeds, feedTaskPlan, insertWorkFeed, workFeedStep } from "./work-process";
 
@@ -20,7 +20,7 @@ export type DisplayLine =
 
 /** When the user sent the line's message (feed items go before the first message sent after them). */
 function inputTime(line: ChatLine): number | undefined {
-  if (line.kind === "supervision") return line.lines.map(inputTime).find((at) => at !== undefined);
+  if (isRoundLine(line)) return line.lines.map(inputTime).find((at) => at !== undefined);
   if (line.kind !== "segment") return;
   const ts = line.seg.user?.ts ?? line.seg.actionInput?.ts;
   return ts ? Date.parse(ts) : undefined;
@@ -35,7 +35,7 @@ function lineTime(l: DisplayLine): number | undefined {
       return l.items[0] ? Date.parse(l.items[0].item.at) : undefined;
     case "chat": {
       const c = l.line;
-      if (c.kind === "supervision") return inputTime(c);
+      if (isRoundLine(c)) return inputTime(c);
       if (c.kind === "segment") return Date.parse(c.seg.user?.ts ?? c.seg.start ?? "") || undefined;
       if (c.kind === "notice" || c.kind === "apiError" || c.kind === "compact") return Date.parse(c.item.ts ?? "") || undefined;
       return undefined;
@@ -203,7 +203,7 @@ function isWorkCard(item: FeedItem): boolean {
 }
 
 function inputSeq(line: ChatLine): number | undefined {
-  if (line.kind === "supervision") return line.lines.map(inputSeq).find((seq) => seq !== undefined);
+  if (isRoundLine(line)) return line.lines.map(inputSeq).find((seq) => seq !== undefined);
   return line.kind === "segment" ? line.seg.user?.input?.logicalInputSeq ?? (line.seg.user?.rawInput ?? line.seg.actionInput?.rawInput)?.[0]?.seq : undefined;
 }
 

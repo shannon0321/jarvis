@@ -4,7 +4,7 @@
 import { t } from "../i18n";
 import { isLegacySupervisionReport, isSupervisionEnvelope, isSupervisorBrief } from "./injected-compat";
 import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
-import { blocksSyntheticInput, sourceMetadata } from "./message-source";
+import { blocksSyntheticInput, isRolloverBriefSource, sourceMetadata } from "./message-source";
 import type { MessageSource } from "./types";
 
 export interface ReportCriterion {
@@ -157,7 +157,7 @@ function readBlock(block: string) {
 
 /** Read the visible report before the template's handling instructions. The envelope gives the durable links. */
 export function supervisionReport(raw: string, source?: MessageSource): SupervisionReportEntry[] {
-  if ((source && source.kind !== "supervision") || blocksSyntheticInput(sourceMetadata(raw))) return [];
+  if ((source && (source.kind !== "supervision" || isRolloverBriefSource(source))) || blocksSyntheticInput(sourceMetadata(raw))) return [];
   const rest = stripLeadingContexts(raw);
   const text = rest.trim();
   const envelope = parsePersonaEnvelope(text);

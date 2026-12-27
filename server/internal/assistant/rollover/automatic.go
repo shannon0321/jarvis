@@ -2,6 +2,7 @@ package rollover
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -23,62 +24,61 @@ func (d *Domain) ObserveUsage(ctx context.Context, machine, main string, rows []
 			continue
 		}
 		target := SessionTargetFromProto(machine, main, row, window)
-		if target.NativeContext {
-			current, ok := d.host.MainSession(ctx)
-			if !ok || !sameTarget(current, machine, main) || current.NativeIdentity != target.NativeIdentity {
-				return
-			}
-			d.mu.Lock()
-			d.observeEpochLocked(current)
-			d.mu.Unlock()
-		}
+		sample := crossingUsage(target, 0)
 		d.mu.Lock()
-		pending := d.pending
-		ready := pending != nil && pending.Auto && pending.PreviousSessionID == main && !pending.CuttingOver && (pending.Expired || !pending.Brief.Empty())
-		crossed := d.crossing.Full() && d.observedSession == main && d.observedMachine == machine
+		interested := target.NativeContext || sample.Full() || d.pending != nil || d.crossing.Full()
 		d.mu.Unlock()
-		if ready || crossed {
-			if !quiet(row.Status) || target.Busy {
-				return
-			}
-		} else {
-			sample := crossingUsage(target, 0)
-			if pending != nil || !sample.Full() {
-				return
-			}
-			// A later inventory can already contain a reset counter by the
-			// time the async idle check runs. Pin the actual crossing now.
-			current, ok := d.host.MainSession(ctx)
-			if !ok || !sameTarget(current, machine, main) || current.NativeIdentity != target.NativeIdentity {
-				return
-			}
-			d.mu.Lock()
-			d.observeEpochLocked(current)
-			if d.pending == nil {
+		if !interested {
+			return
+		}
+		current, ok := d.host.MainSession(ctx)
+		if !ok || !sameTarget(current, machine, main) || current.NativeIdentity != target.NativeIdentity {
+			return
+		}
+		// The next inventory may already contain a reset counter. Retain
+		// the actual crossing, even while the turn is still working.
+		now := d.now()
+		d.mu.Lock()
+		d.observeEpochLocked(current)
+		var ready bool
+		if p := d.pending; p != nil {
+			d.waitForBriefLocked(p, now)
+			ready = p.ready(now)
+		} else if d.lastHardTriggerAt.IsZero() {
+			if sample.Full() {
 				d.crossing = sample
 			}
-			d.mu.Unlock()
-			if !quiet(current.Status) || current.Busy {
-				return
-			}
+			ready = d.crossing.Full()
 		}
-		go d.automatic(context.WithoutCancel(ctx), machine, main, false)
+		d.mu.Unlock()
+		if ready && quiet(row.Status) && !target.Busy && quiet(current.Status) && !current.Busy {
+			go d.automatic(context.WithoutCancel(ctx), machine, main, false)
+		}
 		return
 	}
 }
 
 func (d *Domain) observeEpochLocked(target SessionTarget) {
-	if d.observedSession != target.SessionID || d.observedEpoch != target.Epoch || d.observedMachine != target.MachineID ||
-		d.observedNative != target.NativeIdentity {
-		d.observedSession, d.observedEpoch, d.observedMachine = target.SessionID, target.Epoch, target.MachineID
-		d.observedNative = target.NativeIdentity
-		d.observedTurns = 0
-		d.crossing = ContextUsage{}
-		d.lastHardTriggerAt = time.Time{}
-		if d.pending != nil && d.pending.Auto && !d.pending.CuttingOver {
-			d.clearPendingLocked()
-		}
+	// Native observation generations fence token samples. Only a logical
+	// segment change supersedes an accepted request for the same conversation.
+	changed := d.observedSession != target.SessionID || d.observedEpoch != target.Epoch || d.observedMachine != target.MachineID
+	if p := d.pending; p != nil && (p.saving || p.CuttingOver) {
+		return
 	}
+	if changed || d.observedNative != target.NativeIdentity {
+		d.observedNative = target.NativeIdentity
+		d.crossing = ContextUsage{}
+	}
+	if changed {
+		d.observedSession, d.observedEpoch, d.observedMachine = target.SessionID, target.Epoch, target.MachineID
+		d.observedTurns = 0
+		d.lastHardTriggerAt, d.putOffAt = time.Time{}, time.Time{}
+		d.clearPendingLocked()
+	}
+}
+
+func (p *PendingRollover) ready(now time.Time) bool {
+	return !p.saving && !p.CuttingOver && !now.Before(p.RetryAt) && (p.deferred || p.Auto && (p.Expired || !p.Brief.Empty()))
 }
 
 func (d *Domain) automatic(ctx context.Context, machine, session string, countTurn bool) CutoverOutcome {
@@ -89,13 +89,16 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 	now := d.now()
 	d.mu.Lock()
 	d.observeEpochLocked(target)
+	if p := d.pending; p != nil {
+		d.waitForBriefLocked(p, now)
+	}
 	if countTurn {
 		d.observedTurns++
 	}
 	usage := crossingUsage(target, d.observedTurns)
 	// AGY and other native backends can reset usage before the turn-end
 	// notification. Retain the crossing for this epoch, never the next one.
-	if d.pending == nil && usage.Full() {
+	if d.pending == nil && d.lastHardTriggerAt.IsZero() && usage.Full() {
 		d.crossing = usage
 	}
 	if target.Busy || !quiet(target.Status) {
@@ -103,16 +106,17 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 		return CutoverOutcome{}
 	}
 	if p := d.pending; p != nil {
-		if !p.Auto || p.CuttingOver || p.PreviousSessionID != session || p.MachineID != target.MachineID || (!p.Expired && p.Brief.Empty()) {
+		if !p.ready(now) || p.PreviousSessionID != session || p.MachineID != target.MachineID || p.Epoch != target.Epoch {
 			d.mu.Unlock()
 			return CutoverOutcome{}
 		}
 		p.CuttingOver = true
 		snap := *p
+		snap.NativeIdentity = target.NativeIdentity
 		d.mu.Unlock()
 		return d.cutOver(ctx, snap)
 	}
-	if !d.crossing.Full() || !d.lastHardTriggerAt.IsZero() && now.Sub(d.lastHardTriggerAt) < cooldown ||
+	if !d.crossing.Full() || !d.lastHardTriggerAt.IsZero() ||
 		!countTurn && now.Sub(d.putOffAt) < briefTimeout {
 		d.mu.Unlock()
 		return CutoverOutcome{}
@@ -120,25 +124,53 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 	usage, d.crossing = d.crossing, ContextUsage{}
 	id := newRolloverID()
 	d.lastHardTriggerAt = now
-	d.pending = &PendingRollover{ID: id, MachineID: target.MachineID, PreviousSessionID: session, Epoch: target.Epoch, NativeIdentity: target.NativeIdentity, Auto: true,
+	p := &PendingRollover{ID: id, RequestedAt: now, saving: true, sending: true, MachineID: target.MachineID, PreviousSessionID: session, Epoch: target.Epoch, NativeIdentity: target.NativeIdentity, Auto: true,
 		ContextPercent: usage.Percent, Reason: fmt.Sprintf("automatic rollover at %d%% (%s)", usage.Percent, usage.Metric)}
-	d.briefTimer = time.AfterFunc(briefTimeout, func() { d.expireBrief(context.Background(), id) })
+	d.pending = p
+	d.mu.Unlock()
+	err := d.save(ctx, *p)
+	d.mu.Lock()
+	if d.pending != p {
+		d.mu.Unlock()
+		return CutoverOutcome{}
+	}
+	p.saving = false
+	if err != nil {
+		d.clearPendingLocked()
+		d.lastCutoverError = err.Error()
+		d.mu.Unlock()
+		d.logf("assistant: rollover: reserve %s: %v", id, err)
+		return CutoverOutcome{Failed: true, Auto: true, Err: err}
+	}
 	d.mu.Unlock()
 
 	send, cancel := context.WithTimeout(ctx, briefTimeout)
 	defer cancel()
-	err := d.host.RequestBrief(send, target, id)
-	if busy(err) {
-		// A turn has begun that the list does not show yet. A switch now would freeze the conversation under it, with its
-		// tools refused and its words lost. The handover is due again at its end, or by the list after a while.
-		d.mu.Lock()
-		if d.pending != nil && d.pending.ID == id {
-			d.clearPendingLocked()
-			d.crossing, d.lastHardTriggerAt, d.putOffAt = usage, time.Time{}, now
-		}
+	err = d.host.RequestBrief(send, target, id)
+	d.mu.Lock()
+	p.sending = false
+	if d.pending != p || p.CuttingOver || p.saving || !p.Brief.Empty() {
 		d.mu.Unlock()
 		return CutoverOutcome{}
 	}
+	if busy(err) {
+		// A definite refusal leaves the crossing due. Only the request
+		// that still owns this slot may release its reservation.
+		p.saving = true
+		d.mu.Unlock()
+		if clearErr := d.save(context.WithoutCancel(ctx), PendingRollover{}); clearErr != nil {
+			d.logf("assistant: rollover: release refused request %s: %v", id, clearErr)
+		}
+		d.mu.Lock()
+		d.clearPendingLocked()
+		d.crossing, d.lastHardTriggerAt, d.putOffAt = usage, time.Time{}, now
+		d.mu.Unlock()
+		return CutoverOutcome{}
+	}
+	if err == nil {
+		d.waitForBriefLocked(p, d.now())
+	}
+	d.mu.Unlock()
 	if err != nil {
 		d.logf("assistant: rollover: brief request failed for %s; using checkpoint", id)
 		return d.expireBrief(ctx, id)
@@ -149,7 +181,14 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 // busy reports a refusal for the sake of a turn or a question under way.
 func busy(err error) bool {
 	var refusal *rpc.Error
-	return errors.As(err, &refusal) && refusal.Code == assistantwire.CodeConversationBusy
+	if !errors.As(err, &refusal) || refusal.Code != assistantwire.CodeConversationBusy && refusal.Code != proto.CodeInteractionPending {
+		return false
+	}
+	if len(refusal.Data) == 0 {
+		return true
+	}
+	var receipt struct{ Delivered string }
+	return json.Unmarshal(refusal.Data, &receipt) == nil && (receipt.Delivered == "" || receipt.Delivered == "none")
 }
 
 // Expiry never interrupts a turn. If work or a question is still live the
@@ -168,10 +207,14 @@ func (d *Domain) expireBrief(ctx context.Context, id string) CutoverOutcome {
 	return d.automatic(ctx, machine, session, false)
 }
 
-func (d *Domain) clearPendingLocked() {
+func (d *Domain) stopBriefTimerLocked() {
 	if d.briefTimer != nil {
 		d.briefTimer.Stop()
 		d.briefTimer = nil
 	}
+}
+
+func (d *Domain) clearPendingLocked() {
+	d.stopBriefTimerLocked()
 	d.pending = nil
 }

@@ -1,5 +1,5 @@
 import type { FeedItem } from "./feed";
-import { stepPosition, type ChatLine, type Step } from "./timeline-types";
+import { isRoundLine, stepPosition, type ChatLine, type Step } from "./timeline-types";
 import { feedTaskPlan, workReceipt } from "./work-actions";
 import { confirmedDelivery } from "./work-receipt";
 
@@ -16,7 +16,7 @@ function indexReceipt(index: ReceiptIndex, id: string, step: ToolStep) {
 
 function mapTimeline(lines: ChatLine[], visit: (step: Step) => Step): ChatLine[] {
   return lines.map((line) => {
-    if (line.kind === "supervision") {
+    if (isRoundLine(line)) {
       const children = mapTimeline(line.lines, visit);
       return children.some((child, i) => child !== line.lines[i]) ? { ...line, lines: children } : line;
     }
@@ -82,7 +82,7 @@ export function bindWorkFeeds(lines: ChatLine[], feed: FeedItem[]) {
 }
 
 export function insertWorkFeed(line: ChatLine, feed: FeedItem): ChatLine {
-  if (line.kind === "supervision") {
+  if (isRoundLine(line)) {
     const index = line.lines.findLastIndex((child) => child.kind === "segment" &&
       (feed.after_seq === undefined
         ? Date.parse(child.seg.user?.ts ?? child.seg.start ?? "") <= Date.parse(feed.at)

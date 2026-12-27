@@ -2,7 +2,7 @@
 // chat's lines, for going to it; paging back and fetching the folded work for the search. The matching itself is
 // chat-search-match.ts, which only the search panel loads (off the first screen).
 import type { Item } from "./types";
-import type { ChatLine, Step } from "./timeline-types";
+import { isRoundLine, type ChatLine, type Step } from "./timeline-types";
 import type { WorkNode } from "./work-groups";
 
 export type SearchCategory = "text" | "quoted" | "thinking" | "tool_name" | "tool_input" | "tool_output" | "event";
@@ -40,6 +40,7 @@ function segmentInputIds(line: Extract<ChatLine, { kind: "segment" }>): string[]
 export function lineItemIds(line: ChatLine): string[] {
   switch (line.kind) {
     case "supervision":
+    case "rollover":
       return line.lines.flatMap(lineItemIds);
     case "segment": {
       const s = line.seg;
@@ -57,7 +58,7 @@ export const inputEntryId = (id: string) => id.split("#", 1)[0];
 type ChatRow = { id: string; line: ChatLine };
 
 function inputIds(line: ChatLine): string[] {
-  if (line.kind === "supervision") return line.lines.flatMap(inputIds);
+  if (isRoundLine(line)) return line.lines.flatMap(inputIds);
   return line.kind === "segment" ? segmentInputIds(line) : [];
 }
 

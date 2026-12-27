@@ -21,7 +21,7 @@ export function isVisibleExchange(item: Item): boolean {
   if (item.kind !== "text" || isCardActionItem(item)) return false;
   if (item.text?.includes("<persona-view-errors") && !withoutViewErrors(item.text).trim()) return false;
   const injected = injectedOf(item);
-  if (item.source?.kind === "supervision" || injected?.state === "supervise") return true;
+  if (item.source?.kind === "supervision" || item.source?.kind === "rollover" || injected?.state === "supervise") return true;
   if (item.queued) return false;
   if (injected) return injected.kind === "followup" && ["once", "daily", "interval"].includes(injected.state ?? "");
   const text = item.text ?? "";

@@ -9,7 +9,7 @@ import { attachedAgentNotices, taskCalls, taskIdentity } from "./task-associatio
 import { isRoundLine, stepPosition, type ChatLine, type ChatLinesOptions, type Segment } from "./timeline-types";
 import { toolAssociations, toolReferences, type ToolAssociations } from "./tool-association";
 import { isAnswerText, noticeNeedsOwnLine } from "./turn-content";
-import { aboutTasks, inputOrigin, isOwnMessage, isOwnerSupervisionInput, isSupervisionInput, isUserInput } from "./turn-input";
+import { aboutTasks, inputOrigin, isOwnMessage, isOwnerSupervisionInput, isRolloverBriefInput, isSupervisionInput, isUserInput } from "./turn-input";
 import { exchangeSteps, groupSourceLabels, segmentIdentity, projectSegments, segments, taskInventoryPulse, viewFeedbackOnly } from "./turn-segments";
 import { supervisionVisible } from "./turn-supervision";
 import { interruptNotice, isTransparentAnswer, runtimeRestartPresentation } from "./turn-upcast";
@@ -66,8 +66,8 @@ export function buildBlocks(items: Item[], relays = false): Block[] {
       const prev: Item | undefined = cur ? cur.ordered[cur.ordered.length - 1] : undefined;
       // Supervision is a separate round even when queued. A later real message must never join its fold.
       const sameMessage = prev && isUserInput(prev) && entry === lastUserEntry;
-      const { origin, supervision: isSupervision } = inputOrigin(it);
-      const supervision = isSupervision ||
+      const { origin, supervision: isSupervision, rolloverBrief } = inputOrigin(it);
+      const supervision = isSupervision || rolloverBrief ||
         origin.kind === "schedule" || (relays && origin.transport === "relay");
       const supervising = supervisionRound;
       if (cur && (sameMessage || (it.queued && !supervision && !supervising))) {
@@ -205,12 +205,20 @@ function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatChe
   // A result can land after another segment or user input; associate it with its original call, not its position.
   const links = toolAssociations(items);
   const plans = planSnapshots(items, prefix?.from, links);
-  // A recap or compaction can split one round into several blocks. Supervision lasts until the next actual input,
-  // not merely until one Turn closes; orphan continuation segments and live prose still belong to that round.
-  let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; placement: SupervisionPlacement } | undefined;
+  // A recap or compaction can split one round into several blocks. Supervision or rollover housekeeping lasts until the
+  // next actual input, not merely until one Turn closes; orphan continuation segments and live prose still belong to it.
+  let round: { kind: "supervision" | "rollover"; lines: ChatLine[]; ordered: Item[]; live: boolean; placement: SupervisionPlacement } | undefined;
   const flush = () => {
     if (!round) return;
-    const { lines: folded, ordered, live, placement } = round;
+    const { kind, lines: folded, ordered, live, placement } = round;
+    if (kind === "rollover") {
+      for (const line of folded) {
+        if (line.kind === "segment") line.seg.supervision = "hide-input";
+      }
+      if (folded.length) out.push({ kind: "rollover", id: folded[0].id, lines: folded, live });
+      round = undefined;
+      return;
+    }
     const shown = opts.role === "agent" ? ordered.some(isOwnerSupervisionInput) : supervisionVisible(ordered, (use) => links.results.get(use.id), live);
     const showClosing = placement === "quiet" && !live && leavesWords(folded);
     // A closing reply can surface on its own. Keep the input's identity for anchors and work association.
@@ -233,9 +241,11 @@ function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatChe
   for (const b of blocks) {
     if (b.kind === "turn" && b.turn.users.length) {
       flush();
-      if (b.turn.users.some(isSupervisionInput)) {
+      if (b.turn.users.some(isRolloverBriefInput)) {
+        round = { kind: "rollover", lines: [], ordered: [], live: false, placement: "fold" };
+      } else if (b.turn.users.some(isSupervisionInput)) {
         const placement = supervisionPlacement[opts.role](b.turn.users);
-        if (placement !== "inline") round = { lines: [], ordered: [], live: false, placement };
+        if (placement !== "inline") round = { kind: "supervision", lines: [], ordered: [], live: false, placement };
       }
     }
     if (b.kind === "row") {
@@ -252,7 +262,7 @@ function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatChe
   const lines = markModelChanges(foldRecaps(foldAPIErrors(out)), prefix?.model);
   let previous: string | undefined;
   for (const line of lines) {
-    if (line.kind === "supervision") {
+    if (isRoundLine(line)) {
       groupSourceLabels(line.lines.filter((child): child is Extract<ChatLine, { kind: "segment" }> => child.kind === "segment").map((child) => child.seg));
     }
     if (line.kind !== "segment" || line.seg.supervision === "hide-input" || !line.seg.user?.source) { previous = undefined; continue; }
@@ -474,7 +484,7 @@ function isRetryLine(l: ChatLine): boolean {
 function foldAPIErrors(lines: ChatLine[]): ChatLine[] {
   const out: ChatLine[] = [];
   for (const line of lines) {
-    if (line.kind === "supervision") {
+    if (isRoundLine(line)) {
       out.push({ ...line, lines: foldAPIErrors(line.lines) });
       continue;
     }

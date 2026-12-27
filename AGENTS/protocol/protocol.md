@@ -5642,9 +5642,10 @@ On the main conversation, the Manager opens a fresh native segment by default. I
 history and task ownership. At the rotation threshold it asks the outgoing agent to write a brief through
 `session_rollover` at a quiet boundary. A confirmed native trigger and usable window on the same basis determine the
 effective limit. Without a confirmed trigger, the compatible window calculation still respects
-`assistant.main_compact_window` (default 800,000, zero follows the launcher).
+`assistant.main_compact_window` (default 900,000, zero follows the launcher).
 
-Main rotates at three quarters of the effective limit rounded up, capped at **450,000 tokens**.
+Main reserves the smaller of a quarter of the effective limit and 100,000 tokens for its closing turn.
+It rotates at the remaining capacity, capped at **800,000 tokens**. A 900,000-token limit reaches that cap.
 A confirmed trigger of 367,000 within a 400,000-token window gives a rotation line of 275,250.
 Older sessions without token telemetry retain the 30-turn rule. The Manager publishes the rotation
 line as `limit_tokens`, so 100% has the same meaning in the UI, the handoff and its reason.
@@ -5653,14 +5654,21 @@ next idle boundary even if the native counter resets. Rotation never cancels act
 
 The brief is separate from the Manager's current task bindings, waits, rules, decision records and recent owner
 quotes, which the Manager reads after the closing turn, for a rollover the agent asked for too. They are the records a
-compaction restores, within the same 16 KiB; the brief has 32 KiB of its own and a longer one is refused. Nothing the
+compaction restores, within the same 16 KiB; the brief has 32 KiB of its own and a longer one is clipped. Nothing the
 source segment was told counts as known to the new one. A refused request or 90 seconds without a brief end the wait:
 the switch comes at the next idle boundary, with the last brief written before it or with that checkpoint alone. The
-Manager stores the handoff with the switch intent, outside the retained operation request. A checkpoint that cannot be
+Manager records one request and its brief per Main epoch across restarts. Native telemetry resets do not
+reopen the request. A busy turn defers it to idle. Before admission, a failed switch can try once more
+after the cooldown with the same brief. The switch intent takes ownership of the handoff at admission,
+outside the retained operation request. A rejected start leaves Main available for an explicit retry. A checkpoint that cannot be
 stored intact leaves the source in place. The first input carries the handoff. During automatic rotation, ordinary
 identified inputs including direct sends receive the durable queue result. A steer still targets only its original
 turn. Explicit client switches keep their existing direct-send refusal. First-turn acceptance releases the old
 segment and clears the handoff. A rejected first delivery restores the source. An unknown outcome awaits a receipt.
+
+The private brief request uses source `rollover` on a node advertising `rollover_input_v1`. Older nodes use
+`supervision` with a rollover turn ID to protect idle admission. Both fold as a handoff brief. Only the
+committed boundary appears on the timeline, including when a supervision message opens the new segment.
 
 The `session_rollover` event identifies the public source and destination. `segment_pending` describes
 a durable intent, not activation. The Manager associates `handoff` with the checkpoint and segment identities.

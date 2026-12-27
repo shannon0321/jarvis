@@ -47,6 +47,7 @@ type Origin string
 // The origins.
 const (
 	Owner       Origin = "owner"       // the owner's own message in this conversation
+	Rollover    Origin = "rollover"    // a private handoff brief
 	Supervision Origin = "supervision" // a supervision round's message
 	Schedule    Origin = "schedule"    // a scheduled run or follow-up
 	Relay       Origin = "relay"       // another conversation's message

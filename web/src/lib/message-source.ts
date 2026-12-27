@@ -35,6 +35,8 @@ export function sourceMetadata(raw: string): { found: boolean; source?: MessageS
         ...(typeof meta.machine_id === "string" ? { machine_id: meta.machine_id } : {}),
         ...(typeof meta.title === "string" ? { title: meta.title } : {}),
         ...(typeof meta.schedule_run_id === "string" ? { schedule_run_id: meta.schedule_run_id } : {}),
+        ...(typeof meta.turn_id === "string" ? { turn_id: meta.turn_id } : {}),
+        ...(typeof meta.push === "string" ? { push: meta.push } : {}),
       } };
     } catch { return { found: true, author: "user" }; }
   }
@@ -75,10 +77,29 @@ export function isRelayContext(context: { kind: string; title?: string; text: st
   return context.kind === "context" && Boolean(body && body[1] === body[5]);
 }
 
+const LEGACY_ROLLOVER_TURN_ID = /^rov_[0-9a-f]{16}$/;
+
+/** Rollover brief requests are internal housekeeping: explicit `rollover` provenance, or legacy `supervision`
+ *  rows from older nodes carrying a rollover `rov_<16 hex>` turn ID. Never classified from assistant prose. */
+export function isRolloverBriefSource(source?: MessageSource): boolean {
+  if (!source) return false;
+  if (source.kind === "rollover") return true;
+  return source.kind === "supervision" && typeof source.turn_id === "string" && LEGACY_ROLLOVER_TURN_ID.test(source.turn_id);
+}
+
 /** Complete legacy relay templates establish provenance only on rows without structured marks. */
 export function sourceOf(item: Item, injected: Injected | null): MessageSource | undefined {
   if (item.source) return typeof item.source.kind === "string" && item.source.kind.trim() ? item.source : undefined;
-  if (item.client_msg_id || item.from) return undefined;
+  if (item.from) return undefined;
+  if (item.client_msg_id) {
+    const metadata = sourceMetadata(item.text ?? "");
+    const src = metadata.source;
+    if (src?.turn_id && (src.kind === "conversation" || src.kind === "supervision" || src.kind === "rollover") &&
+        item.client_msg_id === `segment-once:${src.turn_id}`) {
+      return src;
+    }
+    return undefined;
+  }
   if (item.injected || item.facets) return sourceFromInjection(item.injected);
   const metadata = sourceMetadata(item.text ?? "");
   if (metadata.found) return metadata.source;
@@ -111,6 +132,9 @@ function wireOrigin(value: unknown): MessageOrigin | undefined {
 
 /** Normalize the provenance envelope before choosing any timeline presentation. */
 export function messageOrigin(source?: MessageSource, injected?: Injected | null, peer?: string): MessageOrigin {
+  if (isRolloverBriefSource(source)) {
+    return { kind: "agent", transport: "direct", visibility: "internal", notify: "silent" };
+  }
   const explicit = wireOrigin(source?.origin);
   if (explicit) return explicit;
   const relay = source?.kind === "conversation" || Boolean(peer);

@@ -3,15 +3,20 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatLines } from "../../lib/chat-lines";
+import { displayLines } from "../../lib/feed";
+import { withHandoffs } from "../../lib/rollover";
 import type { Item } from "../../lib/types";
 import { useChatNavigation } from "./use-chat-navigation";
 
+const indexState = vi.hoisted(() => ({
+  current: null as { total: number; inputs: { id: string; seq: number }[]; history: string; logical_segments?: number } | null,
+}));
 const inputs = vi.hoisted(() => Array.from({ length: 730 }, (_, i) => ({
   id: `${i >= 715 ? "segment:restart:" : ""}entry-${i % 715}#0`, seq: i + 1,
 })));
 vi.mock("./useUserInputs", async (original) => ({
   ...await original<typeof import("./useUserInputs")>(),
-  useUserInputs: () => ({ total: inputs.length, inputs, history: "fixture", logical_segments: 2 }),
+  useUserInputs: () => indexState.current ?? { total: inputs.length, inputs, history: "fixture", logical_segments: 2 },
 }));
 vi.mock("../../ui/atoms", async (original) => ({ ...await original<typeof import("../../ui/atoms")>(), toast: vi.fn() }));
 import { toast } from "../../ui/atoms";
@@ -55,6 +60,7 @@ function render(positions: number[], projectedPage?: symbol, scope = "chat/histo
 
 beforeEach(() => {
   vi.clearAllMocks();
+  indexState.current = null;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   load = vi.fn();
@@ -161,5 +167,45 @@ describe("chat navigation", () => {
     await expect(result).resolves.toBe("start");
     expect(onPage).toHaveBeenCalledExactlyOnceWith(1);
     expect(frame).not.toHaveBeenCalled();
+  });
+
+  it("merges consecutive supervision-first rollover dividers into the rail and jumps directly to each mounted divider", async () => {
+    const handoff = (checkpoint: string, from: string) => ({
+      checkpoint, from_segment: from, to_segment: checkpoint,
+      at: "2026-01-02T03:04:05Z", reason: "automatic rollover at 100% (800000/800000 tokens)",
+      context_percent: 100, watermark: 1, sections: [{ key: "notes", text: checkpoint }],
+    });
+    const seqItems: Item[] = [
+      { id: "u1#0", seq: 1, role: "user", kind: "text", text: "Owner one" },
+      { id: "a1#0", seq: 2, role: "assistant", kind: "text", text: "Reply one" },
+      { id: "rov1#0", seq: 3, role: "user", kind: "text", text: "Prepare", client_msg_id: "segment-once:rov_0123456789abcdef", source: { kind: "rollover", turn_id: "rov_0123456789abcdef" } },
+      { id: "rov1a#0", seq: 4, role: "assistant", kind: "text", text: "Handoff saved." },
+      { id: "segment:rov_0123456789abcdef:sup1#0", seq: 10, role: "user", kind: "text", text: "Review 1", source: { kind: "supervision", turn_id: "rev1" }, receipt: { handoff: handoff("rov_0123456789abcdef", "source") } },
+      { id: "segment:rov_0123456789abcdef:a1#0", seq: 11, role: "assistant", kind: "text", text: "Checked 1" },
+      { id: "segment:rov_fedcba9876543210:sup2#0", seq: 20, role: "user", kind: "text", text: "Review 2", source: { kind: "supervision", turn_id: "rev2" }, receipt: { handoff: handoff("rov_fedcba9876543210", "rov_0123456789abcdef") } },
+      { id: "segment:rov_fedcba9876543210:a2#0", seq: 21, role: "assistant", kind: "text", text: "Checked 2" },
+    ];
+    indexState.current = { total: 1, inputs: [{ id: "u1#0", seq: 1 }], history: "rollover-seq", logical_segments: 3 };
+    const rows = withHandoffs(displayLines(chatLines(seqItems, { role: "main" }), []));
+    function RolloverProbe() {
+      const scroller = useRef<HTMLDivElement>(null);
+      controls = useChatNavigation({
+        mid: "local", sid: "main", scope: "main/rollover-seq", enabled: true, loading: false, loadingEarlier: false, error: "",
+        hasMore: false, items: seqItems, liveItems: seqItems, rows, scroller, load, reload: () => {}, mount, begin: () => {}, land, frame, giveUpMs: 2000,
+      });
+      return <div ref={scroller}><div data-chat-content><div data-transcript-window="lines" /></div></div>;
+    }
+    act(() => root.render(<RolloverProbe />));
+    expect(controls.source.ticks.map((entry) => ({ id: entry.id, segmentStart: entry.segmentStart, boundaryOnly: entry.boundaryOnly }))).toEqual([
+      { id: "seg:u1#0", segmentStart: undefined, boundaryOnly: undefined },
+      { id: "handoff:segment:rov_0123456789abcdef:sup1#0", segmentStart: 2, boundaryOnly: true },
+      { id: "handoff:segment:rov_fedcba9876543210:sup2#0", segmentStart: 3, boundaryOnly: true },
+    ]);
+    // Jumping to each visible divider mounts and lands on that exact divider row.
+    await act(async () => { await controls.source.select("handoff:segment:rov_0123456789abcdef:sup1#0"); });
+    expect(land).toHaveBeenLastCalledWith(host.querySelector('[data-line="handoff:segment:rov_0123456789abcdef:sup1#0"] > section'));
+    await act(async () => { await controls.source.select("handoff:segment:rov_fedcba9876543210:sup2#0"); });
+    expect(land).toHaveBeenLastCalledWith(host.querySelector('[data-line="handoff:segment:rov_fedcba9876543210:sup2#0"] > section'));
+    expect(toast).not.toHaveBeenCalled();
   });
 });

@@ -685,4 +685,38 @@ describe("NavRail", () => {
     act(() => { vi.advanceTimersByTime(NAV_RAIL_OBSERVER_MS); });
     expect(boxes[2].getBoundingClientRect).toHaveBeenCalledTimes(1);
   });
+
+  it("renders boundary-only rollover diamonds without inflating owner totals, previews the segment label, and jumps to the divider", async () => {
+    const sc = scrollerWith(700, 600);
+    const jump = vi.fn();
+    const ticks: NavRailTick[] = [
+      { id: "seg:u1#0", lineId: "seg:u1#0", seq: 1, ordinal: 1, preview: "First owner" },
+      { id: "handoff:segment:rov_2:sup#0", lineId: "handoff:segment:rov_2:sup#0", seq: 10, segment: "rov_2", segmentStart: 2, boundaryOnly: true, preview: "" },
+      { id: "seg:segment:rov_3:u2#0", lineId: "seg:segment:rov_3:u2#0", seq: 20, ordinal: 2, segment: "rov_3", segmentStart: 3, preview: "Next owner" },
+    ];
+    act(() => root.render(<NavRail ticks={ticks} scroller={sc} onJump={jump} reset="example/rollover-markers" />));
+    await settle();
+    const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+    expect(rail.dataset.navTotal).toBe("2");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("button[data-tick]")];
+    expect(buttons).toHaveLength(3);
+    // Owner tick 0: bar only, no diamond.
+    expect(buttons[0].querySelector("[data-nav-rollover]")).toBeNull();
+    expect(buttons[0].querySelector("[data-nav-mark]")).not.toBeNull();
+    // Boundary-only tick 1: diamond only, no fake owner bar.
+    expect(buttons[1].dataset.segmentStart).toBe("2");
+    expect(buttons[1].querySelector("[data-nav-rollover]")?.className).toContain("rotate-45");
+    expect(buttons[1].querySelector("[data-nav-mark]")).toBeNull();
+    expect(buttons[1].getAttribute("aria-label")).toBe("会话已交接 · 第 2 段");
+    // Owner tick 2 starting segment 3: diamond + owner bar.
+    expect(buttons[2].dataset.segmentStart).toBe("3");
+    expect(buttons[2].querySelector("[data-nav-rollover]")).not.toBeNull();
+    expect(buttons[2].querySelector("[data-nav-mark]")).not.toBeNull();
+
+    act(() => buttons[1].dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    expect(host.querySelector("[data-nav-preview]")?.textContent).toBe("会话已交接 · 第 2 段");
+    expect(host.querySelector("[data-nav-preview-title]")).toBeNull();
+    act(() => buttons[1].click());
+    expect(jump).toHaveBeenCalledWith("handoff:segment:rov_2:sup#0");
+  });
 });

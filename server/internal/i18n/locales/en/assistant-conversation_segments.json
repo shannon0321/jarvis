@@ -1,4 +1,5 @@
 {
+  "rollover_stopped": "The handoff stopped. You can continue in the current session.",
   "busy": "This conversation is busy. Try again when its current work is finished.",
   "private_segment": "Open this message through its conversation.",
   "unavailable": "This conversation is temporarily unavailable.",

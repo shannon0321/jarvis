@@ -55,6 +55,10 @@ func BackgroundReplyMissing(items []proto.Item) bool {
 			return false
 		}
 	}
+	// The closing line is a receipt to the Manager, even after a reload.
+	if prompts.ItemSource(items[start]).IsRollover() {
+		return !HasUserVisibleAction(items[start+1:])
+	}
 	for i := len(items) - 1; i > start; i-- {
 		item := items[i]
 		if item.Role != "assistant" || item.Narration {
@@ -109,11 +113,11 @@ func lastBackgroundInput(items []proto.Item) (int, bool) {
 		if item.Kind != proto.KindText {
 			continue
 		}
-		if item.ClientMsgID != "" || item.Queued {
-			return i, false
-		}
 		source := prompts.ItemSource(item)
-		if source == nil {
+		if source.IsRollover() {
+			return i, true
+		}
+		if source == nil || item.ClientMsgID != "" || item.Queued {
 			return i, false
 		}
 		switch source.Kind {

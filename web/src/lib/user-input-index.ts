@@ -2,7 +2,8 @@ import { segmentKey } from "./rollover";
 import { injectedOf } from "./injected";
 import { inputEntryId, type chatRowLocator } from "./chat-search";
 import { engineSwitchOf } from "./engine-switch";
-import { navRailPreview, navRailTicks, type NavRailTick } from "./nav-rail";
+import { sourceOf } from "./message-source";
+import { mergeRolloverBoundaries, navRailPreview, navRailTicks, type NavRailTick, type RolloverBoundary } from "./nav-rail";
 import { parseUserText } from "./turn-input";
 import type { UserInputIndex } from "./continuity-wire";
 import type { Item } from "./types";
@@ -58,24 +59,21 @@ export function windowUserInputs(index: UserInputIndex, earliestSeq?: number): U
   return { ...index, inputs: index.inputs.slice(start) };
 }
 
-export function indexedNavTicks(index: UserInputIndex, locator: ReturnType<typeof chatRowLocator>, items: Item[]): NavRailTick[] {
+export function indexedNavTicks(index: UserInputIndex, locator: ReturnType<typeof chatRowLocator>, items: Item[], boundaries: readonly RolloverBoundary[] = []): NavRailTick[] {
   const wanted = new Set(index.inputs.map((input) => inputEntryId(input.id)));
   const loaded = new Map(navRailTicks(locator.rows.map((row) => row.line)).map((tick) => [tick.id, tick]));
   const previews = new Map<string, { text: string; attachments: number }>();
   for (const item of items) {
     if (item.role !== "user" || (item.kind !== "text" && item.kind !== "image") || item.tool_use_id) continue;
     const key = inputEntryId(item.id);
-    if (!wanted.has(key) || !locator.input(item.id) || injectedOf(item)) continue;
+    const injected = injectedOf(item);
+    if (!wanted.has(key) || !locator.input(item.id) || injected || sourceOf(item, injected)) continue;
     const part = item.kind === "image" ? { text: "", attachments: 1 } : inputPreview(item);
     const current = previews.get(key);
     previews.set(key, { text: [current?.text, part.text].filter(Boolean).join("\n"), attachments: (current?.attachments ?? 0) + part.attachments });
   }
-  let segment = 1;
-  let previous = "";
-  return index.inputs.map((input, i) => {
+  const ticks = index.inputs.map((input, i) => {
     const key = segmentKey(input.id);
-    const boundary = key !== previous;
-    previous = key;
     const row = locator.input(input.id);
     const tick = row && loaded.get(row.line.id);
     const details = previews.get(inputEntryId(input.id));
@@ -83,10 +81,11 @@ export function indexedNavTicks(index: UserInputIndex, locator: ReturnType<typeo
     const attachments = details?.attachments ?? tick?.attachmentsOnly;
     return {
       id: `seg:${input.id}`, seq: input.seq, lineId: row?.id, ordinal: index.total - index.inputs.length + i + 1,
-      ...(boundary ? { segmentStart: ++segment } : {}),
+      ...(key ? { segment: key } : {}),
       preview,
       ...(!preview && attachments ? { attachmentsOnly: attachments } : {}),
       ...(tick?.answerExcerpt ? { answerExcerpt: tick.answerExcerpt } : {}),
     };
   });
+  return mergeRolloverBoundaries(ticks, boundaries, index.inputs.length === index.total);
 }

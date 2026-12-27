@@ -316,7 +316,7 @@ func TestAFailedSessionRolloverKeepsMain(t *testing.T) {
 func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	s, f, store, rt := historyFixture(t)
 	ctx := t.Context()
-	row := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Agent: "agy", Launcher: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: "agy", Model: "model-a", Effort: "high", ContextWindow: 1048576, ContextTokens: 709861}
+	row := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Agent: "agy", Launcher: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: "agy", Model: "model-a", Effort: "high", ContextWindow: 1048576, ContextTokens: 809861}
 	f.setSessions("server", row)
 	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = proto.Int(900000) })
 	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
@@ -784,5 +784,133 @@ func TestARefusedBriefFreezesNoConversation(t *testing.T) {
 	b.s.rollover.OnTurnEnded(ctx, b.c.MachineID, b.c.SessionID)
 	if c, err := b.d.LogicalConversation(ctx, b.c.MachineID, b.c.SessionID); err != nil || asked != 1 || c.Switch != nil || b.s.rollover.State().Pending != nil {
 		t.Fatalf("%d requests, handover %+v, %v", asked, c.Switch, err)
+	}
+}
+
+type rolloverNodes struct{ *fleetDevs }
+
+func (rolloverNodes) NodeAnnounced(_, capability string) bool {
+	switch capability {
+	case nodeproto.InstructionSync, nodeproto.RuleNotice, nodeproto.RolloverInput:
+		return true
+	}
+	return false
+}
+
+func TestMainRolloverKeepsDivergedNotesAndQueuedSupervision(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "notes diverged", true: "managed file changed"}[blocked], func(t *testing.T) {
+			replayMainRollover(t, blocked)
+		})
+	}
+}
+
+func replayMainRollover(t *testing.T, blocked bool) {
+	t.Helper()
+	s, f, store, _ := historyFixture(t)
+	ctx := t.Context()
+	const main = "main-chat"
+	row := proto.Session{SessionID: main, Assistant: true, Status: proto.StatusIdle, Agent: "agy", Launcher: "agy",
+		Cwd: "/home/me/.persona/assistant", ContextWindow: 1_048_576, ContextTokens: 800_000}
+	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = proto.Int(900_000) })
+	nodes := rolloverNodes{newFleetDevs()}
+	nodes.add("server", "server").call = func(method string, params json.RawMessage) (any, error) {
+		return f.DeviceCall(ctx, DeviceCall{Device: "server", Method: method, Params: params})
+	}
+	s.devs = nodes
+	f.setSessions("server", row)
+	nodes.setSessions("server", []proto.Session{row})
+	edit := editFrom(assistantwire.NotesVersion{Text: "Original"}, "Local edit")
+	ruleNotes(t, s, "Profile edit")
+	stubInstructionPrepare(f, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
+		if in == nil || in.AcceptedFile != "" {
+			t.Fatal("note conflict was overwritten")
+		}
+		if blocked {
+			return &assistantwire.InstructionResult{Conflict: &assistantwire.InstructionConflict{File: "AGENTS.md", Reason: "managed_file_changed"}}
+		}
+		return &assistantwire.InstructionResult{Edit: &edit}
+	})
+	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
+		return segmentTarget{Registered: true, Engine: "agy|runtime:agy", Prepare: true}, nil
+	})
+	var starts, retires int
+	f.answerNode("assistant.segment.prepare", func(_ string, raw json.RawMessage) (any, error) {
+		var p struct{ Cwd string }
+		if err := json.Unmarshal(raw, &p); err != nil || p.Cwd != row.Cwd {
+			t.Fatalf("candidate workspace = %q, err=%v", p.Cwd, err)
+		}
+		starts++
+		return map[string]any{"session_id": "fresh", "prepared": true}, nil
+	})
+	f.answerNode("assistant.segment.retire", func(string, json.RawMessage) (any, error) {
+		retires++
+		return map[string]bool{"ok": true}, nil
+	})
+	f.answerNode("assistant.segment.restore", func(string, json.RawMessage) (any, error) {
+		return map[string]bool{"ok": true}, nil
+	})
+	s.rollover.OnTurnEnded(ctx, "server", main)
+	if len(f.sends) != 1 {
+		t.Fatalf("brief requests = %d", len(f.sends))
+	}
+	id := f.sends[0]["once_id"].(string)
+	request := proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: "segment-once:" + id, Text: f.sends[0]["text"].(string)}
+	if src := prompts.ItemSource(request); src == nil || src.Kind != proto.SourceRollover || src.TurnID != id {
+		t.Fatalf("handoff attribution = %+v", src)
+	}
+	ack, err := s.rollover.RequestRollover(ctx, "server", main, rollover.Request{HandoffBrief: rollover.HandoffBrief{Notes: "Check the result."}})
+	if err != nil || !ack.Auto || ack.RolloverID != id {
+		t.Fatalf("brief receipt = %+v, err=%v", ack, err)
+	}
+	row.Queued = []string{"A worker finished"}
+	f.setSessions("server", row)
+	nodes.setSessions("server", []proto.Session{row})
+	if out := s.rollover.OnTurnEnded(ctx, "server", main); out.Executed {
+		t.Fatalf("cut over before the queued turn finished: %+v", out)
+	}
+	row.Queued = nil
+	f.setSessions("server", row)
+	nodes.setSessions("server", []proto.Session{row})
+	if out := s.rollover.OnTurnEnded(ctx, "server", main); !out.SegmentPending {
+		t.Fatalf("no durable intent: %+v", out)
+	}
+	c, err := store.LogicalConversation(ctx, "server", main)
+	if err != nil || c.Switch == nil || c.Switch.OperationID != id {
+		t.Fatalf("switch lost the brief identity: %+v, %v", c, err)
+	}
+	err = s.call(ctx, "server", DeviceAssistantSend, map[string]any{"session_id": main, "once_id": "worker-result",
+		"text": "Review the worker result.", "message_source": &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: "worker-result"}}, nil)
+	if err != nil || len(f.sends) != 1 {
+		t.Fatalf("supervision bypassed the switch: sends=%d err=%v", len(f.sends), err)
+	}
+	if blocked {
+		if err := s.advanceLogicalConversation(ctx, store, c); err == nil {
+			t.Fatal("a managed-file change must block preparation")
+		}
+		op, err := store.ConversationSwitch(ctx, "server", main, id)
+		if err != nil || op.Phase != "rejected" || starts != 0 || retires != 0 {
+			t.Fatalf("refusal: %+v, starts=%d retires=%d err=%v", op, starts, retires, err)
+		}
+		// A replacement Manager sees the same full context, but the failed
+		// operation must not ask for a second brief or retire Main.
+		restarted := s.newRolloverDomain()
+		restarted.OnTurnEnded(ctx, "server", main)
+		if restarted.State().Pending != nil || len(f.sends) != 1 {
+			t.Fatal("rejected switch triggered another brief after reload")
+		}
+		return
+	}
+	if err := s.advanceLogicalConversation(ctx, store, c); err != nil {
+		t.Fatalf("rollover blocked before candidate start: %v", err)
+	}
+	c, err = store.LogicalConversation(ctx, "server", main)
+	if err != nil || c.Epoch != 2 || c.Switch != nil || starts != 1 || retires != 1 || len(f.sends) != 2 ||
+		f.sends[1]["session_id"] != "fresh" || f.sends[1]["client_msg_id"] != "segment-once:worker-result" || s.notes(ctx) != "Profile edit" {
+		t.Fatalf("epoch=%d switch=%+v starts=%d retires=%d sends=%d err=%v", c.Epoch, c.Switch, starts, retires, len(f.sends), err)
+	}
+	first := f.sends[1]["text"].(string)
+	if !strings.Contains(first, "Check the result.") || !strings.Contains(first, "Review the worker result.") {
+		t.Fatal("the checkpoint and supervision did not travel together")
 	}
 }

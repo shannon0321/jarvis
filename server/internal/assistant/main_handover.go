@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -142,7 +143,7 @@ func (s *Service) handOverFormerMainTasks(ctx context.Context) {
 }
 
 func (s *Service) newRolloverDomain() *rollover.Domain {
-	return rollover.New(rollover.Dependencies{Host: rolloverHost{s}, Logf: s.logf})
+	return rollover.New(rollover.Dependencies{Host: rolloverHost{s}, Logf: s.logf, Store: storeOf[rollover.AttemptStore](s)()})
 }
 
 func (s *Service) rolloverTool(ctx context.Context, call toolreg.CallContext, _ string, args json.RawMessage) (proto.ToolResult, error) {
@@ -299,11 +300,25 @@ func (h rolloverHost) DeliverMessage(ctx context.Context, machine, newSessionID 
 }
 
 func (h rolloverHost) RequestBrief(ctx context.Context, target rollover.SessionTarget, id string) error {
+	// Older nodes enforce idle admission only for supervision. Their saved
+	// requests remain identifiable by the same rollover turn ID.
+	kind := proto.SourceSupervision
+	machine := h.s.logicalExecutionMachine(ctx, target.MachineID, target.SessionID)
+	if nodes, ok := h.s.physicalDevices().(nodeAnnouncer); ok && nodes.NodeAnnounced(machine, nodeproto.RolloverInput) {
+		kind = proto.SourceRollover
+	}
 	prompt := prompts.RenderSessionRolloverRequest(id, h.s.replyLang(ctx, h.s.hello(ctx).Locale))
 	return h.s.call(ctx, target.MachineID, DeviceAssistantSend, map[string]any{
-		"session_id": target.SessionID, "once_id": id, "text": prompt, "is_main": true, "interject_background": false,
-		"message_source": &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: id},
+		"session_id": target.SessionID, "once_id": id, "text": prompt, "is_main": true, "interject_background": false, holdPushesParam: true,
+		"message_source": &proto.MessageSource{Kind: kind, TurnID: id},
 	}, nil)
+}
+
+func (s *Service) rolloverStopped(ctx context.Context, session, id string) {
+	text := i18n.T(s.lang(ctx), "assistant-conversation_segments.rollover_stopped")
+	if _, err := s.appendFeedOnce(ctx, "rollover-stopped-"+id, session, feedNotice, "", noticeBody{Text: text}); err != nil {
+		s.logf("assistant: rollover: report refusal of %s: %v", id, err)
+	}
 }
 
 func (h rolloverHost) EmitEvent(ctx context.Context, ev rollover.RolloverEvent) {
