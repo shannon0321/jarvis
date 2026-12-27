@@ -1,6 +1,7 @@
 package contextpolicy
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -70,5 +71,25 @@ func TestContextPolicyRejectsMalformedAndUnverifiedValues(t *testing.T) {
 		t.Fatal("accepted a value without native evidence")
 	} else if code, _ := ErrorDetails(err); code != Unverified {
 		t.Fatalf("missing evidence = %v", err)
+	}
+}
+
+func TestContextPolicyToolInputRejectsUnknownMembersAndRPCReadsPastThem(t *testing.T) {
+	t.Parallel()
+	const raw = `{"context_window_tokens":400000,"Auto_Compact_Tokens":300000}`
+	_, err := Decode(json.RawMessage(raw))
+	code, details := ErrorDetails(err)
+	var got detail
+	if err := json.Unmarshal(details, &got); err != nil || code != Unsupported || got.Field != "Auto_Compact_Tokens" {
+		t.Fatalf("strict refusal = %q, %s", code, details)
+	}
+	window := 400000
+	binding := &proto.LaunchBinding{Policy: proto.ContextPolicy{ContextWindowTokens: &window}}
+	compatible := json.RawMessage(`{"context_window_tokens":400000,"future_tokens":300000}`)
+	if err := VerifyRequest(compatible, binding); err != nil {
+		t.Fatalf("compatible RPC policy: %v", err)
+	}
+	if code, _ := ErrorDetails(VerifyRequest(compatible, &proto.LaunchBinding{})); code != StaleBinding {
+		t.Fatalf("RPC with a mismatched binding = %q", code)
 	}
 }

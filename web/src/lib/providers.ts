@@ -2,7 +2,8 @@
 // (cindy's AddProviderWizard: connect → models, the rest folded under "Advanced"; the hub's presets are lib/launcher-presets.ts), its checks, the POST / PUT body, and the import preview of a computer's aliases. Pure: the views
 // in views/settings/Provider*.tsx only render it.
 import { ApiError, errorText } from "./api";
-import { contextPolicy, contextProblem, samePolicy, type ContextDraft, type ContextOptions } from "./context-policy";
+import { contextPolicy, contextProblem, hasEditableContextCapability, matchedContextModel, samePolicy, type ContextDraft, type ContextOptions } from "./context-policy";
+import type { AgentModel } from "./launcher-models";
 import type { SecretReference } from "./secret-reference";
 import { hostOf as urlHost } from "./hubs";
 import { displayNameProblem, launcherNameProblem, testableKey } from "./launcher-presets";
@@ -446,7 +447,15 @@ export function firstConnectProblem(problems: Record<ConnectField, string>): Con
 
 /** `autoName`: the hub makes up a new provider's startup ID when none is typed (`launcher_auto_name`, #5029); an older
  *  hub needs one. */
-export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, hadHeaders = false): FormProblems {
+export function formProblems(
+  f: ProviderForm,
+  isNew: boolean,
+  hadKey = false,
+  autoName = false,
+  hadHeaders = false,
+  nodeModels: readonly AgentModel[] = [],
+  old?: ProviderView | null,
+): FormProblems {
   const fields = connectProblems(f, isNew, hadKey, autoName);
   const reach = fields.base_url || fields.api_key || requestHeaderProblem(f, hadHeaders);
   const connect = fields.display_name || fields.name || reach;
@@ -466,7 +475,7 @@ export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, au
   }
   if (!models) {
     for (const [id, draft] of Object.entries(f.contextEdits ?? {})) {
-      models = contextProblem(draft, providerContextOptions(f, id));
+      models = contextProblem(draft, providerContextOptions(f, id, old, nodeModels));
       if (models) break;
     }
   }
@@ -525,12 +534,32 @@ function modelsOf(f: ProviderForm): ProviderModel[] {
 
 const sameJSON = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function providerContextOptions(f: ProviderForm, model: string, old?: ProviderView | null): ContextOptions {
+export function providerContextModelIds(f: ProviderForm, old: ProviderView | null, nodeModels: readonly AgentModel[] = []): string[] {
+  const ids = new Set<string>();
+  for (const row of nodeModels) {
+    const id = row.id === "default" && row.resolved ? row.resolved : row.id;
+    if (id && hasEditableContextCapability(row.context_capability)) ids.add(id);
+  }
+  for (const [id, declared] of Object.entries(f.contextModels ?? {})) {
+    if (id && hasEditableContextCapability(matchedContextModel(nodeModels, id)?.context_capability ?? declared)) ids.add(id);
+  }
+  for (const id of Object.keys(old?.model_context_policies ?? {})) if (id) ids.add(id);
+  for (const id of Object.keys(f.contextEdits ?? {})) if (id) ids.add(id);
+  return [...ids];
+}
+
+export function providerContextOptions(
+  f: ProviderForm,
+  model: string,
+  old?: ProviderView | null,
+  nodeModels: readonly AgentModel[] = [],
+): ContextOptions {
   const id = model || f.model;
+  const row = matchedContextModel(nodeModels, id);
   const general = f.contextEdits?.[""];
   return {
-    capability: f.contextModels?.[id],
-    effort: f.models.find((m) => m.id === id)?.default_effort || f.effort,
+    capability: row?.context_capability ?? f.contextModels?.[id],
+    effort: f.models.find((m) => m.id === id)?.default_effort || row?.default_effort || f.effort,
     launcher: model ? general ? contextPolicy(general) : old?.context_policy : undefined,
   };
 }

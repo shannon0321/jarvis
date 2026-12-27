@@ -10,7 +10,7 @@ export function StartContext({ context }: { context: ReturnType<typeof useStartC
   const { draft, options, setDraft, problem } = context;
   const [open, setOpen] = useState(Boolean(problem));
   const [window, compact] = contextFields.map((key) => {
-    const field = contextField(key, options, draft[key]);
+    const field = contextField(key, options, draft);
     const value = field.value ? Number(field.value) : field.inherited;
     return !field.valid ? t("context-policy.check") : value ? formatNumber(value) : t("context-policy.native");
   });

@@ -348,6 +348,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const ctxCompacting = sessionContextCompacting(session);
   const ctxSig = [
     Object.values(ctxReading).some((v) => v != null),
+    ctxReading.state ?? "",
     ctxReading.used_tokens != null && Boolean(ctxReading.limit_tokens),
     Boolean(ctxReading.compact_threshold_tokens),
     Boolean(ctxReading.segments?.length),
@@ -356,7 +357,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
     Boolean(lastCompacted || (session.compaction?.state === "done" && session.compaction.finished_at)),
     Boolean(compactAvailable && chat?.onCompact),
     presentRules.length,
-  ].map(Number).join(",");
+  ].map((v) => (typeof v === "string" ? v : Number(v))).join(",");
 
   // One structural order key for the entire inspector body so every section below a changing list glides smoothly
   // on DEPTH instead of jumping in one frame (G4).

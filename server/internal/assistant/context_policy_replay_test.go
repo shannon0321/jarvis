@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,8 +34,11 @@ func contextReplayService(t *testing.T) (*Service, *fakeHub, *fleetDevs, *proto.
 		Window:      &proto.ContextTokenRange{Min: 100000, Max: 900000},
 		AutoCompact: &proto.ContextTokenRange{Min: 10000, Max: 810000},
 	}
-	catalog := proto.LauncherModels{Agent: "codex", CatalogFingerprint: "catalog-revision",
-		Models: []proto.AgentModel{{ID: "fixture-model", Default: true, ContextCapability: capability}}}
+	catalog := proto.LauncherModels{Agent: "codex", CatalogFingerprint: "catalog-revision", AllowTypedModel: new(false),
+		Models: []proto.AgentModel{
+			{ID: "fixture-model", Default: true, ContextCapability: capability},
+			{ID: "other-model", ContextCapability: capability},
+		}}
 	answer := func(method string, raw json.RawMessage) (any, error) {
 		switch method {
 		case assistantwire.DeviceLaunchersModels:
@@ -65,9 +69,67 @@ func contextReplayService(t *testing.T) (*Service, *fakeHub, *fleetDevs, *proto.
 	return s, f, d, capability
 }
 
+func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing.T) {
+	s, _, d, _ := contextReplayService(t)
+	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = new(400000) })
+	const machine = "server"
+	m, ok := s.fleetMachine(machine)
+	if !ok {
+		t.Fatal("fixture machine is missing")
+	}
+	trigger := &proto.LaunchBinding{Fingerprint: "fixture-trigger", Policy: proto.ContextPolicy{AutoCompactTokens: new(360000)}}
+	window := &proto.LaunchBinding{Fingerprint: "fixture-window", Policy: proto.ContextPolicy{ContextWindowTokens: new(512000)}}
+	checks := []struct {
+		name, basis, state, kind string
+		main                     bool
+		binding                  *proto.LaunchBinding
+		window, limit            int64
+	}{
+		{"agent capacity", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.WindowCapacity, false, nil, 512000, 512000},
+		{"agent unconfirmed trigger", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.WindowCapacity, false, trigger, 512000, 512000},
+		{"Main rollover with confirmed capacity", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.MainRollover, true, nil, 512000, 300000},
+		{"Main unconfirmed trigger", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, trigger, 512000, 300000},
+		{"Main unconfirmed window", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, window, 512000, 300000},
+		{"Main unknown basis", "fixture_basis", contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, nil, 512000, 300000},
+		{"Main has only a legacy window", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, "", true, nil, 0, 0},
+	}
+	for _, check := range checks {
+		t.Run(check.name, func(t *testing.T) {
+			id, cwd := "worker", "/code/worker"
+			if check.main {
+				id, cwd = "conv1", m.assistantCwd()
+			}
+			row := proto.Session{SessionID: id, Cwd: cwd, Status: proto.StatusIdle, ContextWindow: 200000, ContextTokens: 10000}
+			harness.StartContextGeneration(&row, "native-"+id, "generation", check.binding)
+			harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+				Basis: check.basis, Evidence: "agy.planner_response", UsableWindowTokens: check.window, UsedTokens: proto.Int64(128000),
+			})
+			payload, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var received proto.Session
+			if err := json.Unmarshal(payload, &received); err != nil {
+				t.Fatal(err)
+			}
+			d.setSessions(machine, []proto.Session{received})
+			published, ok := s.decoratedSession(machine, id)
+			if !ok || published.Facets == nil {
+				t.Fatalf("published session %q is missing", id)
+			}
+			reading := published.Facets.ContextTelemetry
+			if reading == nil || reading.State != check.state || reading.LimitKind != check.kind || reading.LimitTokens != check.limit ||
+				reading.UsedTokens == nil || *reading.UsedTokens != 128000 || reading.UsableWindowTokens != check.window || reading.AutoCompactAtTokens != 0 {
+				t.Fatalf("context reading = %+v", reading)
+			}
+		})
+	}
+}
+
 func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
-	s, _, _, _ := contextReplayService(t)
-	putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": {Launcher: "codex"}}, nil)
+	s, f, _, _ := contextReplayService(t)
+	tiers := map[string]ModelTier{"standard": {Launcher: "codex"}, "review": {Launcher: "codex", Model: "other-model"}}
+	putTierProfiles(t, s, "economy", tiers, tiers)
 	tool := func(action, value string) proto.ToolResult {
 		in := map[string]any{"action": action, "key": "model_profiles.tiers"}
 		if value != "" {
@@ -75,6 +137,33 @@ func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
 		}
 		raw, _ := json.Marshal(in)
 		return s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: raw, MachineID: "server", SessionID: "conv1"})
+	}
+	var initial struct {
+		Context map[string]map[string]contextpolicy.Report
+	}
+	result := tool("get", "")
+	if result.IsError || json.Unmarshal(result.StructuredContent, &initial) != nil {
+		t.Fatalf("initial settings = %+v", result)
+	}
+	for _, profile := range []string{"economy", "performance"} {
+		for name := range tiers {
+			available := initial.Context[profile][name]
+			if available.Capability == nil || available.Capability.AutoCompact == nil || available.Capability.AutoCompact.Max != 810000 ||
+				!contextpolicy.Empty(&available.Requested) || available.AutoCompactSource != contextpolicy.NativeDefault {
+				t.Errorf("unset %s/%s tier's available range = %+v", profile, name, available)
+			}
+		}
+	}
+	f.mu.Lock()
+	reads := 0
+	for _, call := range f.calls {
+		if call.Method == assistantwire.DeviceLaunchersModels {
+			reads++
+		}
+	}
+	f.mu.Unlock()
+	if reads != 1 {
+		t.Errorf("catalog read %d times for tiers of the same launcher", reads)
 	}
 	const change = `{"tier":"standard","launcher":"codex","model":"fixture-model","context_policy":{"auto_compact_tokens":200000}}`
 	checkReport := func(result proto.ToolResult) {
@@ -104,6 +193,44 @@ func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
 		t.Fatalf("settings refusal = %+v", refused)
 	}
 	checkReport(tool("get", ""))
+}
+
+func TestContextPolicyLauncherSavesFromNodeCatalog(t *testing.T) {
+	s, _, _, _ := contextReplayService(t)
+	const name = "fixture-launcher"
+	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		Name: name, Agent: "codex", BaseURL: "https://gateway.example.com", Model: "fixture-model", CompactWindow: 120000, Rev: "legacy-revision",
+	}})
+	const fields = `"kind":"launcher","agent":"codex","api":"messages","args":[],`
+	const currentURL = `"base_url":"https://gateway.example.com",`
+	path := "/api/v1/launchers/" + name
+	for _, tc := range []struct{ input, code string }{
+		{currentURL + `"model":"fixture-model","context_policy":{"auto_compact_tokens":400000}`, contextpolicy.OutOfRange},
+		{currentURL + `"model":"fixture-model","model_context_policies":{"unlisted":{"auto_compact_tokens":200000}}`, contextpolicy.Unverified},
+		{`"base_url":"https://other.example.com","model":"other-model","context_policy":{"auto_compact_tokens":200000}`, contextpolicy.Unverified},
+		{currentURL + `"model":"","context_policy":{"auto_compact_tokens":200000}`, "bad_request"},
+	} {
+		w := request(s, http.MethodPut, path, "{"+fields+tc.input+"}")
+		var rejected struct{ Code string }
+		if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &rejected) != nil || rejected.Code != tc.code {
+			t.Errorf("save %s = %d %s, want %s", tc.input, w.Code, w.Body, tc.code)
+		}
+	}
+	w := request(s, http.MethodPut, path, "{"+fields+currentURL+
+		`"model":"other-model","effort":"high","timeout_ms":8000,"compact_window":140000,`+
+		`"models":[{"id":"other-model","context_window":500000}],`+
+		`"context_policy":{"auto_compact_tokens":200000},"model_context_policies":{"fixture-model":{"context_window_tokens":500000}}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("catalog-backed save = %d %s", w.Code, w.Body)
+	}
+	saved, _ := s.managedNamed(t.Context(), name)
+	byModel := saved.ModelContextPolicies["fixture-model"]
+	if !saved.ContextPolicy.Equal(&proto.ContextPolicy{AutoCompactTokens: new(200000)}) ||
+		!byModel.Equal(&proto.ContextPolicy{ContextWindowTokens: new(500000)}) || saved.Catalog != nil ||
+		saved.Model != "other-model" || saved.Effort != "high" || saved.TimeoutMS != 8000 || saved.CompactWindow != 140000 ||
+		len(saved.Models) != 1 || saved.Models[0].ID != "other-model" || saved.Models[0].ContextWindow != 500000 {
+		t.Fatalf("saved launcher policy = %+v", saved.ManagedLauncher)
+	}
 }
 
 func TestContextPolicySettingsOnlyFencesRunningMismatchAndStoppedRebind(t *testing.T) {
@@ -189,8 +316,21 @@ func TestContextPolicyModelConfigHTTPPreservesValidationDetails(t *testing.T) {
 }
 
 func TestContextPolicyTierHTTP(t *testing.T) {
-	s, _, _, _ := contextReplayService(t)
-	tiers := map[string]ModelTier{"review": {Launcher: "codex", Model: "fixture-model", Speed: "standard"}}
+	s, f, _, cap := contextReplayService(t)
+	const name = "fixture-launcher"
+	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: name, Agent: "codex", Model: "fixture-model"},
+		Share: shareSelected, ScopeMachines: []string{"box", "server"}})
+	failedReads := 0
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(machine string, _ json.RawMessage) (any, error) {
+		if machine == "server" {
+			failedReads++
+			return nil, errors.New("fixture node unreachable")
+		}
+		return proto.LauncherModels{Agent: "codex", CatalogFingerprint: "catalog-revision", Models: []proto.AgentModel{
+			{ID: "default", Resolved: "fixture-model", Default: true, ContextCapability: cap},
+		}}, nil
+	})
+	tiers := map[string]ModelTier{"review": {Launcher: name, Speed: "standard"}}
 	putTierProfiles(t, s, "economy", tiers, tiers)
 	version := func() string {
 		t.Helper()
@@ -203,21 +343,27 @@ func TestContextPolicyTierHTTP(t *testing.T) {
 		}
 		return out.Version
 	}
-	save := func(v, policy string, status int) string {
+	type receipt struct {
+		Policy  json.RawMessage `json:"context_policy"`
+		Code    string
+		Details struct {
+			Field     string
+			Requested int
+			Range     *proto.ContextTokenRange
+		}
+	}
+	save := func(v, policy string, status int) receipt {
 		t.Helper()
 		w := request(s, http.MethodPatch, "/api/v1/model-config/tiers/review/context",
 			`{"profile":"economy","version":"`+v+`","context_policy":`+policy+`}`)
 		if w.Code != status {
 			t.Fatalf("tier save %d %s", w.Code, w.Body)
 		}
-		var result struct {
-			Policy json.RawMessage `json:"context_policy"`
-			Code   string
-		}
+		var result receipt
 		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
-		return string(result.Policy) + result.Code
+		return result
 	}
 	r := httptest.NewRequest(http.MethodPatch, "/api/v1/model-config/tiers/review/context", nil)
 	r.Header.Set(assistantwire.RoleHeader, "extension")
@@ -227,11 +373,16 @@ func TestContextPolicyTierHTTP(t *testing.T) {
 		t.Fatalf("extension write returned %d", denied.Code)
 	}
 	v := version()
-	if code := save(v, `{"auto_compact_tokens":400000}`, 400); code != contextpolicy.OutOfRange {
-		t.Fatalf("refusal: %s", code)
+	failed := save(v, `{"auto_compact_tokens":400000}`, 400)
+	f.mu.Lock()
+	unreachable := failedReads
+	f.mu.Unlock()
+	if unreachable != 1 || failed.Code != contextpolicy.OutOfRange || failed.Details.Field != "auto_compact_tokens" ||
+		failed.Details.Requested != 400000 || failed.Details.Range == nil || failed.Details.Range.Max != 360000 {
+		t.Fatalf("refusal after %d unreachable reads: %+v", unreachable, failed)
 	}
 	const policy = `{"auto_compact_tokens":200000}`
-	if got := save(v, policy, 200); got != policy {
+	if got := string(save(v, policy, 200).Policy); got != policy {
 		t.Fatalf("receipt: %s", got)
 	}
 	save(v, "{}", 409)
@@ -242,11 +393,40 @@ func TestContextPolicyTierHTTP(t *testing.T) {
 		other.ContextPolicy != nil || state.Events[0].By.Kind != "device" {
 		t.Fatalf("tiers %+v, history %+v", ps, state)
 	}
-	if got := save(version(), "{}", 200); got != "{}" {
+	selected, err := s.tierContext(t.Context(), saved)
+	if err != nil || selected.ContextBinding == nil || selected.ContextBinding.Model != "fixture-model" {
+		t.Fatalf("tier default binding = %+v, err = %v", selected.ContextBinding, err)
+	}
+	if got := string(save(version(), "{}", 200).Policy); got != "{}" {
 		t.Fatalf("clear receipt: %s", got)
 	}
 	ps, _ = storedTiers(t, s)
 	if row, _ := tierOf(ps, "economy", "review"); row.ContextPolicy != nil {
 		t.Fatal("clear did not restore inheritance")
+	}
+}
+
+func TestContextPolicyTierHTTPDistinguishesInvalidSelectionAndStoreFailure(t *testing.T) {
+	s, _, _, _ := contextReplayService(t)
+	putTierProfiles(t, s, "economy", map[string]ModelTier{
+		"unlisted": {Launcher: "codex", Model: "unlisted"},
+		"review":   {Launcher: "codex", Model: "fixture-model"},
+	}, nil)
+	save := func(tier string) *httptest.ResponseRecorder {
+		return request(s, http.MethodPatch, "/api/v1/model-config/tiers/"+tier+"/context",
+			`{"profile":"economy","version":"0001-01-01T00:00:00Z","context_policy":{"auto_compact_tokens":200000}}`)
+	}
+	if w := save("unlisted"); w.Code != http.StatusBadRequest {
+		t.Errorf("invalid selection = %d %s", w.Code, w.Body)
+	}
+	s.store().(*memStore).setFailPut(errors.New("fixture store write failed"))
+	if w := save("review"); w.Code != http.StatusInternalServerError {
+		t.Errorf("failed write = %d %s", w.Code, w.Body)
+	}
+	ps, _ := storedTiers(t, s)
+	for _, tier := range []string{"unlisted", "review"} {
+		if row, _ := tierOf(ps, "economy", tier); row.ContextPolicy != nil {
+			t.Errorf("failed save changed %s: %+v", tier, row.ContextPolicy)
+		}
 	}
 }

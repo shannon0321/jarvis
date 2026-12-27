@@ -247,9 +247,18 @@ func (c *codexConn) interrupt(ctx context.Context) error {
 // thread/compacted or a contextCompaction item, or a turn that ends without one.
 func (c *codexConn) compact(ctx context.Context) error {
 	c.mu.Lock()
-	thread := c.threadID
+	thread, idle := c.threadID, c.turnID == ""
+	if idle {
+		c.contextEvents.RequestIdleCompaction()
+	}
 	c.mu.Unlock()
-	return c.call(ctx, "thread/compact/start", map[string]any{"threadId": thread}, nil)
+	err := c.call(ctx, "thread/compact/start", map[string]any{"threadId": thread}, nil)
+	if err != nil && idle {
+		c.mu.Lock()
+		c.contextEvents.CancelIdleCompaction()
+		c.mu.Unlock()
+	}
+	return err
 }
 
 // compacted: Codex compacted the thread; the user's compaction, if one was running, is done.
@@ -257,22 +266,22 @@ func (c *codexConn) compacted(turn, item string) {
 	c.mu.Lock()
 	boundary := c.contextEvents.Boundary(c.turnID, turn, item)
 	c.mu.Unlock()
-	if boundary {
-		c.p.mu.Lock()
-		at := harness.ContextPositionOf(proto.Session{Facets: c.p.liveContext})
-		c.p.observeContextLocked(at, proto.NativeObservation{CompactBoundary: &proto.ContextBoundary{Source: "thread.compacted"}})
-		c.p.mu.Unlock()
-		c.p.ownerOr(c.n).notifySessionsSoon()
+	if !boundary {
+		return
 	}
-	c.p.ownerOr(c.n).contextCompacted(c.p.id) // the snapshots it had seen were summarized away (assistant_context.go)
 	c.p.mu.Lock()
+	at := harness.ContextPositionOf(proto.Session{Facets: c.p.liveContext})
+	c.p.observeContextLocked(at, proto.NativeObservation{CompactBoundary: &proto.ContextBoundary{Source: "thread.compacted"}})
 	manual := c.p.manual
 	c.p.manual, c.p.compacting = false, false
 	c.p.mu.Unlock()
 	c.compactedInTurn(manual) // whether it made room, the next request says (assistant_codex_compaction_loop.go)
+	n := c.p.ownerOr(c.n)
+	n.contextCompacted(c.p.id)
 	if manual {
-		c.p.ownerOr(c.n).compactionEnded(c.p.id, "")
+		n.compactionEnded(c.p.id, "")
 	}
+	n.notifySessionsSoon()
 }
 
 // syncTasks tracks the thread's background terminals so the process stays available while tasks are running.

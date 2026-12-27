@@ -78,16 +78,20 @@ describe("an Agent's row", () => {
     expect(values()).toEqual(["[上下文]", "Opus 5.5", "最高", "unlock"]);
   });
 
-  it("retains a single context value across provisional, confirmed and rolled-over sessions", async () => {
+  it("retains a single context value with compact narrow copy across provisional, confirmed and rolled-over sessions", async () => {
     const context = () => host.querySelector<HTMLButtonElement>("[data-context-value]")!;
     await show({ ...agent, facets: { context_telemetry: { state: "awaiting_confirmation", limit_tokens: 1000, used_tokens: 700 } } });
-    expect(context().textContent).toBe("等待确认");
+    expect(context().querySelector("[data-context-full]")?.textContent).toBe("等待确认");
+    expect(context().querySelector("[data-context-compact]")?.textContent).toBe("待确认");
+    expect(context().getAttribute("aria-label")).toBe("上下文 · 等待确认");
     await show({ ...agent, facets: { context_telemetry: { state: "effective", limit_tokens: 1000, used_tokens: 350 } } });
     expect(context().textContent).toBe("35%");
     await act(async () => { context().click(); await vi.dynamicImportSettled(); });
     expect(document.querySelector("[data-context-details]")?.textContent).toContain("350 / 1,000");
     await show({ ...main, facets: { context_telemetry: { state: "effective", limit_kind: "main_rollover", used_tokens: 500, limit_tokens: 400 } } }, { main: true });
-    expect(context().textContent).toBe("准备换段");
+    expect(context().querySelector("[data-context-full]")?.textContent).toBe("准备换段");
+    expect(context().querySelector("[data-context-compact]")?.textContent).toBe("换段");
+    expect(context().getAttribute("aria-label")).toBe("上下文 · 准备换段");
     expect(document.querySelector("[data-context-details]")).toBeNull();
     expect(host.querySelectorAll("[data-context-value]")).toHaveLength(1);
   });
@@ -103,13 +107,25 @@ describe("an Agent's row", () => {
 });
 
 describe("the main conversation's row", () => {
-  it("keeps the same order and opens the computer without exposing the private working path", async () => {
+  it("keeps the workspace fact visible without opening private .persona folders as a file drawer", async () => {
     await show(main, { main: true });
     expect(place()!.textContent).toBe("Dev box工作区");
-    expect(place()!.querySelector("[data-place-part=directory]")?.getAttribute("title")).not.toContain(".persona");
+    const dir = place()!.querySelector<HTMLElement>("[data-place-part=directory]")!;
+    expect(dir.tagName).toBe("SPAN");
+    expect(dir.getAttribute("title")).not.toContain(".persona");
+    act(() => dir.click());
+    expect(getPanel()).toBeNull();
     expect(place()!.querySelector("button")?.title).toBe("Dev box");
     expect(values()).toEqual(["[上下文]", "[Opus 5.5]", "[高]", "[sparkles]"]);
     expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
+  });
+
+  it("opens the file drawer when Main runs in a real project directory", async () => {
+    await show({ ...main, cwd: "/home/u/app" }, { main: true });
+    const dir = place()!.querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
+    expect(dir.tagName).toBe("BUTTON");
+    act(() => dir.click());
+    expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "m1", cwd: "/home/u/app" });
   });
 });
 
@@ -118,7 +134,7 @@ it("keeps its height while the conversation is not read yet: the computer is kno
   expect(place()!.textContent).toBe("Dev box");
   expect(values()).toEqual([]);
   const setup = host.querySelector("[data-composer-setup]")!;
-  expect(setup.className.split(/\s+/)).toContain("min-h-11");
+  expect(setup.className.split(/\s+/)).toContain("min-h-7");
   const empty = [row().className, setup.className];
   await show(agent);
   expect([row().className, setup.className]).toEqual(empty);
@@ -138,13 +154,24 @@ it("has a computer, a directory and a branch, each after its own mark; what is n
   expect(place()).toBeNull();
 });
 
-it("cuts a long directory first and leaves the computer beside it whole; either keeps some letters, and a short name all of them", async () => {
+it("cuts a long directory first with a readable floor while keeping compact 28px controls and non-overlapping 44px coarse hit targets", async () => {
   await show({ ...agent, repo_root: "/home/u/release-tools" });
   const parts = [...place()!.querySelectorAll<HTMLElement>("[data-place-part]")];
   expect(parts.map((part) => part.textContent)).toEqual(["Dev box", "release-tools", "feat/notes"]);
   expect(yieldsAlone(parts[0])).toBe(false);
   expect(yieldsAlone(parts[1])).toBe(true);
+  expect(place()!.className).toContain("min-w-35");
+  expect(place()!.className).toContain("@max-[340px]/composer:min-w-22");
+  expect(parts[1].className).toContain("@max-[520px]/composer:min-w-17!");
+  expect(parts[1].className).toContain("@max-[340px]/composer:min-w-11!");
   expect(parts.every((part) => part.querySelector(".truncate"))).toBe(true);
+  expect(row().className).toContain("@max-[520px]/composer:data-tight:text-submeta");
+  for (const button of host.querySelectorAll("button")) {
+    const classes = button.className.split(/\s+/);
+    expect(classes).toContain("h-7");
+    expect(classes).toContain("touch-hit");
+    expect(classes.some((c) => c === "pointer-coarse:min-w-11" || c.startsWith("min-w-1"))).toBe(true);
+  }
 });
 
 describe("one line", () => {

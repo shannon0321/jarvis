@@ -180,17 +180,17 @@ func NodeCode(err error) string {
 }
 
 // Call writes the error of a call that went to a machine's node (or further): offline is 503, a session or file the
-// node says is not there (not_found) 404, any other refusal the node coded 409 with its details, anything else 502.
+// node says is not there (not_found) is 404, and a coded refusal carries its status and details.
 func Call(w http.ResponseWriter, err error) {
 	status := http.StatusBadGateway
 	if errors.Is(err, ErrOffline) {
 		status = http.StatusServiceUnavailable
 	}
-	var re *rpc.Error
-	if errors.As(err, &re) && re.Code != "" {
+	re := rpc.ErrorFrom(err)
+	if re != nil && re.Code != "" {
 		status = nodeRefusalStatus(re.Code)
 	}
-	CallStatus(w, status, err)
+	WriteBody(w, status, callStatusBody(w, status, err, re))
 }
 
 func nodeRefusalStatus(code string) int {
@@ -224,9 +224,12 @@ func CallStatus(w http.ResponseWriter, status int, err error) {
 // CallStatusBody is the body CallStatus writes, for a caller that adds to it (a to-do's answer says delivered on
 // every refusal).
 func CallStatusBody(w http.ResponseWriter, status int, err error) map[string]any {
+	return callStatusBody(w, status, err, rpc.ErrorFrom(err))
+}
+
+func callStatusBody(w http.ResponseWriter, status int, err error, re *rpc.Error) map[string]any {
 	code := NodeCode(err)
-	var re *rpc.Error
-	if errors.As(err, &re) && re.Code != "" {
+	if re != nil && re.Code != "" {
 		code = re.Code
 	}
 	body := Body(status, code, err)

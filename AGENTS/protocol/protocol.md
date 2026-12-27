@@ -835,6 +835,8 @@ The original `/api/v1/launchers` stays compatible. Providers gain `kind` (`launc
 - `PUT /api/v1/model-config/purposes/{id}` and compatible `PATCH` take `{revision, provider?, model?, effort?}`; missing fields are unchanged, `null` clears the override, and a revision conflict returns 409. On success they return the same as the single-item GET. `lark.agent` is an editable child of `agent.new` with its own revision and override. Empty selections follow Agents. Other legacy children with empty `fields` remain read-only.
   Every assistant conversation on Claude Code runs on its CLI, and no purpose has a runtime: a `runtime` an older client sends (any value, `null` included, on any purpose) is accepted and ignored, the `assistant` entry has no `runtimes` and no `fields` lists `runtime`. The node's `assistant.send` / `assistant.start` (params the manager fills in from the model configuration) carry no `runtime`, and the node ignores one an older hub still sends.
   Claude assistant creation also accepts `config_dir` (absolute / `~/…`, `"legacy"` or `"default"`); a nonempty selection requires the node capability `assistant_config_dir`. A resumed conversation retains its saved directory, or discovers its old transcript profile before falling back to the old launch resolution. A later `session.send` cannot relocate it.
+- Purposes offering `context_policy`, managed launchers and their `model_context_policies` use positive integer `context_window_tokens` and `auto_compact_tokens`. A supplied policy replaces the overrides at that scope. Send `{}` to inherit both. A start resolves each count independently against the selected model's `context_capability`. The Manager pins the selection for Nodes advertising `context_policy_v1`. The Node checks the catalog revision and binding again before launch.
+- A full device can `PATCH /api/v1/model-config/tiers/{tier}/context` with `{profile, version, context_policy}`. A stale version gives 409. A rejected limit gives 400 with a `context_policy_*` code and field details when available. Saving a default leaves existing sessions on their current binding.
 - `GET /api/v1/launchers/import?machine=<id>` → `{machine, providers:[{name, base_url, auth, has_key, has_headers, has_env, env_names?, skipped_env?, model, models, opus_model, sonnet_model, haiku_model, fable_model, small_model, subagent_model, subagent_force, custom_model?, custom_model_name?, custom_model_description?, effort, compact_window, max_context, proxy, no_proxy, timeout_ms, args, source, own_service, aliases, existing?, create_as?, sources, differs?, variants?}]}`:
   the manager calls that machine's `launchers.zshrc` and merges aliases that call claude into providers by `base_url + key` (the name is the first alias, with invalid characters replaced by `-`; `[1m]` is stripped from model names and the context window recorded as 1000000; the `ANTHROPIC_MODEL`s in one group are merged into `models`; the other settings are the first alias's).
   `existing` is the name of an already saved provider with the same `base_url + key`. `own_service` is `use`: what a created provider gets.
@@ -2429,9 +2431,15 @@ When an Agent is blocked without a hook interaction, the hub reads the screen on
 Full session rows may include `facets.context_telemetry`. The node's CLI adapter supplies measured
 `used_tokens`, the effective `context_window`, the known `compact_threshold_tokens`, and the latest
 request's `input_tokens` (new input), `cached_input_tokens`, `output_tokens`, and `reasoning_tokens`.
-The Manager adds `limit_tokens`, where the conversation is full: the rotation threshold for the main
-conversation, else the smallest limit the row reports. Clients show any share of a context as a share
-of `limit_tokens`, never of the model's window behind it, and hold no rule of their own.
+For a pinned policy, `facets.context_binding` records the requested values and their sources.
+`facets.native_context` ties observations to a thread, generation and binding. A compaction starts
+a new cycle. Occupancy stays unknown until a post-compaction count or a fresh sample arrives.
+The Manager projects the current reading into `context_telemetry`. It chooses `limit_tokens` from
+the usable window and a confirmed trigger on the same basis, or the rollover line for Main.
+`limit_kind` distinguishes `window_capacity`, `regular_compaction` and `main_rollover`.
+Clients show a percentage only with a measured count and a Manager limit when `state` is `effective`
+or absent on an older peer. `awaiting_confirmation` and `mismatch` keep the actual and requested
+values distinct. A capacity reading alone cannot confirm a compaction trigger.
 Omitted values are unknown. Optional `segments` carry `key`, `label_kind`, `tokens`, and `exact`.
 An adapter can report native diagnostic categories with `exact: false`; those segments explain the
 diagnostic and are independent of the measured occupancy. Older clients still receive their context meter.
@@ -5632,13 +5640,14 @@ execution paths. Unknown engine kinds or identity suffixes are rejected.
 
 On the main conversation, the Manager opens a fresh native segment by default. It keeps the public conversation,
 history and task ownership. At the rotation threshold it asks the outgoing agent to write a brief through
-`session_rollover` at a quiet boundary. The effective window is the smallest positive model window, reported compact
-threshold or `assistant.main_compact_window`. The latter defaults to 800,000 and zero follows the launcher.
+`session_rollover` at a quiet boundary. A confirmed native trigger and usable window on the same basis determine the
+effective limit. Without a confirmed trigger, the compatible window calculation still respects
+`assistant.main_compact_window` (default 800,000, zero follows the launcher).
 
-The threshold is **450,000 tokens** on every runtime, and 75% of an effective window under 600,000. For example, a
-reported 512,000-token limit triggers rotation at 384,000 tokens even when the main window is set to 900,000. Without
-token telemetry, 30 observed main turns trigger the request. The threshold is 100% of the context wherever a share is
-told: `limit_tokens`, the handoff's `context_percent` and its reason. An automatic rotation therefore comes at 100%.
+Main rotates at three quarters of the effective limit rounded up, capped at **450,000 tokens**.
+A confirmed trigger of 367,000 within a 400,000-token window gives a rotation line of 275,250.
+Older sessions without token telemetry retain the 30-turn rule. The Manager publishes the rotation
+line as `limit_tokens`, so 100% has the same meaning in the UI, the handoff and its reason.
 A single long turn can still reach native compaction. A crossing observed during that turn remains due at the
 next idle boundary even if the native counter resets. Rotation never cancels active work or answers a pending question.
 

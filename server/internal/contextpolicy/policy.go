@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
@@ -103,23 +104,32 @@ func Equal(a, b *proto.LaunchBinding) bool {
 	return a.Fingerprint == b.Fingerprint
 }
 
-// Decode validates JSON from existing request maps and tool arguments.
+// Decode validates policy input from tool calls and settings.
 func Decode(raw json.RawMessage) (*proto.ContextPolicy, error) {
+	return decode(raw, jsonv2.RejectUnknownMembers(true))
+}
+
+func decode(raw json.RawMessage, opts ...jsonv2.Options) (*proto.ContextPolicy, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
 	var p *proto.ContextPolicy
-	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &p); err != nil {
-			var value *json.UnmarshalTypeError
-			if errors.As(err, &value) {
-				return nil, refusal(OutOfRange, detail{Field: value.Field})
+	if err := jsonv2.Unmarshal(raw, &p, opts...); err != nil {
+		if value, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
+			code := OutOfRange
+			if value.Err == jsonv2.ErrUnknownName {
+				code = Unsupported
 			}
-			return nil, Refuse(OutOfRange)
+			return nil, refusal(code, detail{Field: value.JSONPointer.LastToken()})
 		}
+		return nil, Refuse(OutOfRange)
 	}
 	return p, ValidateValues(p)
 }
 
 func VerifyRequest(raw json.RawMessage, binding *proto.LaunchBinding) error {
-	policy, err := Decode(raw)
+	// Node RPC accepts unknown members from other versions of the Manager.
+	policy, err := decode(raw, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
 	if err != nil || Empty(policy) {
 		return err
 	}

@@ -39,7 +39,7 @@ type message struct {
 
 type Error struct {
 	Message string `json:"message"`
-	// Code and Data are set by handlers that return an *Error themselves, for callers that act on the kind of
+	// Code and Data are set by handlers for callers that act on the kind of
 	// failure (a refused send) rather than show the message.
 	Code string          `json:"code,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`
@@ -72,9 +72,23 @@ func failureMessage(method, code string) string {
 	return message
 }
 
-// WireError is its code and data, for the extension SDK (sdk/go/ext) to send as they are. The SDK finds it through an
-// interface of its own, so nothing in this module names it.
+// WireError exposes the code and data to transports, including the extension SDK.
 func (e *Error) WireError() (string, json.RawMessage) { return e.Code, e.Data }
+
+// ErrorFrom returns the RPC representation of a structured error, if present.
+func ErrorFrom(err error) *Error {
+	if re, ok := errors.AsType[*Error](err); ok {
+		return re
+	}
+	if wire, ok := errors.AsType[interface {
+		error
+		WireError() (string, json.RawMessage)
+	}](err); ok {
+		code, data := wire.WireError()
+		return &Error{Message: err.Error(), Code: code, Data: data}
+	}
+	return nil
+}
 
 var ErrClosed = errors.New("rpc: connection closed")
 
@@ -473,8 +487,7 @@ func (p *Peer) handle(ctx context.Context, m message) {
 		res, err = p.OnRequest(ctx, m.Method, m.Params)
 	}
 	out := message{ID: m.ID}
-	var coded *Error
-	if errors.As(err, &coded) {
+	if coded := ErrorFrom(err); coded != nil {
 		out.Error = coded.withMessage(m.Method)
 	} else if err != nil {
 		out.Error = (&Error{Message: err.Error()}).withMessage(m.Method)

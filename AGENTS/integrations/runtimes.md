@@ -325,14 +325,13 @@ Messages sent while a managed turn is active enter a persistent FIFO. The owner 
 or ask to interrupt the current turn and send the next message. A queued message retries briefly after a
 confirmed refusal. When delivery is uncertain, the queue shows the failure and waits for the owner to inspect
 the transcript. Model changes are saved for the next turn.
-Models with at least one million context tokens default to a 900,000-token checkpoint window. An explicit
-smaller preset is preserved, and larger requests are capped to leave room for model output. The main
-conversation's `assistant.main_compact_window` is bounded only by that room. A server gets the CLI's smallest
-`contextWindow` preset (`256K`, `512K` or `900K`) that holds its window, and the exact window as
-`AGY_CLI_AUTO_COMPACT_OVERRIDE` in its launch environment. A server reads its window when it starts, so a new
-session takes the context size that agy last reported for its model, and a changed window takes effect when
-the next idle turn starts a new server that resumes the conversation. ACP reports only the used tokens and the
-window, so the context meter shows those and no compaction threshold.
+A managed binding selects the `contextWindow` preset (`256K`, `512K` or `900K`) and the
+`AGY_CLI_AUTO_COMPACT_OVERRIDE` trigger independently. An omitted field stays with its native
+default. The model can reserve output space, so check the reported window after launch.
+Without an explicit policy, the existing window setting selects the smallest preset large enough
+for it and supplies the checkpoint override. Changes take effect at a safe server boundary.
+ACP reports occupancy and capacity. A checkpoint advances the observation cycle. Neither a preset
+nor the requested override proves the runtime's automatic trigger.
 
 Permission requests (`session/request_permission`) and question forms (`elicitation/create`) go through
 Persona's interaction protocol, and the owner's answer returns to agy. In default mode the owner decides each

@@ -2,10 +2,12 @@ package plandecode
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -19,14 +21,42 @@ func TestDecodeReadsTaskFieldsIncludingResources(t *testing.T) {
 	t.Parallel()
 	raw := json.RawMessage(`{"tasks":[{"title":"t","prompt":"p","machine":"box","machine_policy":"flexible","cwd":"/code","supervisor":true,"done_when":["a"],
 		"role":"worker","tier":"complex","model":"m","effort":"high","todo_id":"todo_1","part_of":"todo_0","after":["todo_2"],
-		"resources":[{"key":"test-output","mode":"shared"}],"on_done":"wake","attachments":[1,2]}]}`)
+		"resources":[{"key":"test-output","mode":"shared"}],"on_done":"wake","attachments":[1.0,2e0]}]}`)
 	tasks, err := decode(raw)
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("%v %v", tasks, err)
 	}
 	got := tasks[0]
-	if got.MachinePolicy != "flexible" || !got.Supervisor || got.Role != "worker" || got.TodoID != "todo_1" || len(got.Attachments) != 2 || got.OnDone != "wake" || len(got.Resources) != 1 || got.Resources[0].Key != "test-output" || got.Resources[0].Mode != "shared" {
+	if got.MachinePolicy != "flexible" || !got.Supervisor || got.Role != "worker" || got.TodoID != "todo_1" || !slices.Equal(got.Attachments, []int{1, 2}) || got.OnDone != "wake" || len(got.Resources) != 1 || got.Resources[0].Key != "test-output" || got.Resources[0].Mode != "shared" {
 		t.Fatalf("task = %+v", got)
+	}
+}
+
+func TestDecodeReportsTaskAndWorkerPolicyRefusalsIndependently(t *testing.T) {
+	t.Parallel()
+	raw := json.RawMessage(`{"tasks":[{
+		"context_policy":{"auto_compact_token":200},"title":"t","prompt":"p","machine":"box",
+		"workers":[{"title":"a","context_policy":{"auto_compact_tokens":0}},{"title":"b","context_policy":{"context_window_tokens":400}}]
+	}]}`)
+	tasks, _, problems := Decode(raw, prompts.Tool("task_plan").InputSchema, true)
+	if len(problems) != 2 {
+		t.Fatalf("problems = %v", problems)
+	}
+	for i, want := range []struct{ code, path, field string }{
+		{contextpolicy.Unsupported, "task 1/context_policy", "auto_compact_token"},
+		{contextpolicy.OutOfRange, "task 1/workers/0/context_policy", "auto_compact_tokens"},
+	} {
+		code, details := contextpolicy.ErrorDetails(problems[i])
+		var got struct{ Field string }
+		if err := json.Unmarshal(details, &got); err != nil || code != want.code || got.Field != want.field ||
+			!strings.Contains(problems[i].Error(), want.path) {
+			t.Errorf("problem = %v, code = %q, details = %s", problems[i], code, details)
+		}
+	}
+	window := 400
+	if len(tasks) != 1 || tasks[0].Title != "t" || len(tasks[0].Workers) != 2 ||
+		!tasks[0].Workers[1].ContextPolicy.Equal(&proto.ContextPolicy{ContextWindowTokens: &window}) {
+		t.Fatalf("decodable fields were lost: %+v", tasks)
 	}
 }
 
@@ -87,11 +117,14 @@ func TestDecodeRefusesAFieldOutsideTheContractByNameAndTaskNumber(t *testing.T) 
 	if _, err := decode(json.RawMessage(`{"tasks":[{"title":"a","prompt":"p","machine":"box"}],"plan":1}`)); err == nil || !strings.Contains(err.Error(), `"plan"`) {
 		t.Errorf("a field of the call: %v", err)
 	}
+	if _, err := decode(json.RawMessage(`{"tasks":[{"title":"a","prompt":"p","machine":"box","workers":[{"context_polciy":{}}]}]}`)); proto.WorkRefusalCode(err) != proto.WorkErrorInvalidArguments || !strings.Contains(err.Error(), `"context_polciy"`) {
+		t.Errorf("a field of a legacy worker: %v", err)
+	}
 }
 
 func TestTaskPlanSchemaEnforcesPublishedBounds(t *testing.T) {
 	t.Parallel()
-	const prefix = `{"tasks":[{"title":"Review","prompt":"Inspect","machine":"box","cwd":"/work","done_when":["Report"]`
+	const prefix = `{"tasks":[{"prompt":"Inspect","machine":"box","cwd":"/work"`
 	for _, tc := range []struct {
 		name, fields, want string
 	}{
@@ -109,9 +142,14 @@ func TestTaskPlanSchemaEnforcesPublishedBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			raw := prefix + tc.fields + "}]}"
-			if tc.name == "empty plan" {
+			var raw string
+			switch tc.name {
+			case "empty plan":
 				raw = `{"tasks":[]}`
+			case "title":
+				raw = prefix + tc.fields + "}]}"
+			default:
+				raw = prefix + `,"title":"Review"` + tc.fields + "}]}"
 			}
 			_, err := decode(json.RawMessage(raw))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {

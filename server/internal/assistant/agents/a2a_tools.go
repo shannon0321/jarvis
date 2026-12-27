@@ -12,6 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -55,6 +56,9 @@ func (s *Domain) Tool(ctx context.Context, ref Ref, name string, args json.RawMe
 	caller.title = a2aSenderTitle(row)
 	out, err := s.a2aToolCall(ctx, st, cfg, caller, name, args)
 	if err != nil {
+		if result, ok := contextpolicy.RefusalResult(err); ok {
+			return result
+		}
 		return proto.TextResult(i18n.English(err), true)
 	}
 	if text, ok := out.(string); ok {

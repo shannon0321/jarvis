@@ -15,26 +15,23 @@ func SessionTargetFromProto(machine, sessionID string, row proto.Session, mainCo
 		MachineID: machine, SessionID: sessionID, Agent: row.Agent, Launcher: row.Launcher, Model: row.Model, Effort: row.Effort,
 		PermissionMode: row.PermissionMode, Status: row.Status, MainCompactWindow: mainCompactWindow,
 	}
-	target.ContextTokens, target.ContextWindow = harnesspolicy.LegacyContextUsage(row)
-	if o := contextpolicy.Native(row); o != nil || contextpolicy.Binding(row) != nil {
-		t := contextpolicy.Project(row)
-		target.NativeContext = true
-		target.NativeIdentity = contextpolicy.Identity(o)
-		if t.UsedTokens != nil {
-			target.ContextTokens = int(*t.UsedTokens)
-		} else if t.CompactBoundary != nil {
-			target.ContextTokens = 0
-		}
-		if t.UsableWindowTokens > 0 {
-			target.ContextWindow = int(t.UsableWindowTokens)
-			if limit, _ := contextpolicy.ConfirmedLimit(*o); limit > 0 {
-				target.ConfirmedLimit = true
-				target.ContextWindow = int(limit)
-				target.PeakContextTokens = int(o.PeakUsedTokens)
-				if t.UsedTokens == nil {
-					target.ContextTokens = 0
-				}
-			}
+	o := contextpolicy.Native(row)
+	if o == nil && contextpolicy.Binding(row) == nil {
+		target.ContextTokens, target.ContextWindow = harnesspolicy.LegacyContextUsage(row)
+		return target
+	}
+	t := contextpolicy.Project(row)
+	target.NativeContext = true
+	target.NativeIdentity = contextpolicy.Identity(o)
+	target.ContextWindow = int(t.UsableWindowTokens)
+	if t.UsedTokens != nil {
+		target.ContextTokens = int(*t.UsedTokens)
+	}
+	if t.UsableWindowTokens > 0 {
+		if limit, _ := contextpolicy.ConfirmedLimit(*o); limit > 0 {
+			target.ConfirmedLimit = true
+			target.ContextWindow = int(limit)
+			target.PeakContextTokens = int(o.PeakUsedTokens)
 		}
 	}
 	return target

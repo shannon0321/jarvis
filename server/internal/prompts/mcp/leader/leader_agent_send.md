@@ -14,7 +14,7 @@ Stop, follow up or resume. Changing context limits (tokens) requires owner appro
     },
     "text": {"type": "string"},
     "interrupt": {"type": "boolean"},
-    "context_policy": {"type": "object", "properties": {
+    "context_policy": {"type": "object", "additionalProperties": false, "properties": {
       "context_window_tokens": {"type": "integer", "minimum": 1},
       "auto_compact_tokens": {"type": "integer", "minimum": 1}
     }},

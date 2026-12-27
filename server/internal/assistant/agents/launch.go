@@ -83,6 +83,13 @@ type Start struct {
 	// Title and Ran: the started session's title and launcher.
 	Title string `json:"title,omitempty"`
 	Ran   string `json:"ran,omitempty"`
+	// Refusal carries structured details alongside the existing failure text.
+	Refusal *startRefusal `json:"refusal,omitempty"`
+}
+
+type startRefusal struct {
+	Code    string          `json:"code"`
+	Details json.RawMessage `json:"details,omitempty"`
 }
 
 func (l *Start) pick() Run {
@@ -354,6 +361,9 @@ func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2a
 		}
 	}
 	if m.State == a2aFailed {
+		if refusal := m.Start.Refusal; refusal != nil {
+			return a2aCreated{}, &rpc.Error{Message: m.Why, Code: refusal.Code, Data: refusal.Details}
+		}
 		return a2aCreated{}, errors.New(m.Why)
 	}
 	out := a2aCreated{Ref: m.target(), InputID: a2aDeliveryID(m.ID), Title: cmp.Or(m.Start.Label, m.Start.Title),
@@ -395,10 +405,10 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		}
 		// Settled here, after the caller's wait is over: a failure is sent to it as a notice.
 		if sess, ok, _ := s.nodes.Session(ctx, m.TargetMachine, m.TargetSession); ok {
-			return s.a2aLaunched(ctx, st, m, sess, sess.StartError != "", sess.StartError, true)
+			return s.a2aLaunched(ctx, st, m, sess, sess.StartError != "", nil, true)
 		}
 		if s.clock.Now().Sub(m.Attempted) > s.startTimeout()+time.Minute {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, "", true) // no answer and no session: unknown
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, nil, true) // no answer and no session: unknown
 		}
 		return nil
 	}
@@ -416,17 +426,17 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		caller, _ := s.a2aListed(ctx, m.source())
 		current, err := s.resolveRun(ctx, m.Start, caller)
 		if err != nil {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err, false)
 		}
 		if run.Launcher != "" && !run.sameSelection(current) {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, "The active tier changed while the Agent was queued; call a2a_create again.", false)
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, errors.New("The active tier changed while the Agent was queued; call a2a_create again."), false)
 		}
 		run = current
 	}
 	named := Named{Model: m.Start.Model != "" || m.Start.Tier != "" && run.Model != "",
 		Launcher: m.Start.Launcher != "", ByMain: m.Start.ByMain}
 	if err := s.launches.Prepare(ctx, dev, run, named, request); err != nil {
-		return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
+		return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err, false)
 	}
 	if request["host"] == proto.HostAgy {
 		m.TargetSession = "agy-" + m.TargetSession
@@ -460,15 +470,11 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		if out.Session.SessionID == "" && !definite {
 			return // unknown: the worker settles it from the computer's session list
 		}
-		why := ""
-		if definite {
-			why = err.Error()
-		}
 		keep, stop := s.clock.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
 		latest, readErr := decodeMessage(st.A2AGet(keep, msgID))
 		if readErr == nil && latest != nil && latest.Start.Pending && !latest.settled() {
-			if err := s.a2aLaunched(keep, st, latest, out.Session, definite, why, false); err != nil {
+			if err := s.a2aLaunched(keep, st, latest, out.Session, definite, err, false); err != nil {
 				s.logf("A2A launch %s: %v", msgID, err)
 			}
 		}
@@ -487,19 +493,32 @@ func a2aNotStarted(why string) string {
 	return "The Agent did not start: " + textfmt.Clip(why, 1000)
 }
 
-// a2aLaunched records how m's start ended: session started, or the start failed (why, "" when unknown). A failure
+// a2aLaunched records the session or failure (a nil cause is possible when discovering the outcome later). A failure
 // reaches the caller as a notice when it stopped waiting (Start.Detached) or the outcome came late (after its wait
 // ended for sure); a caller still waiting reads it in its answer. A save that meets a change made meanwhile (a caller
 // detaching) reads the message again and records the same outcome.
-func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, failed bool, why string, late bool) error {
+func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, failed bool, cause error, late bool) error {
+	var why string
+	var refusal *startRefusal
+	if failed {
+		why = session.StartError
+		if cause != nil {
+			why = cause.Error()
+		}
+		why = a2aNotStarted(why)
+		if code, details := contextpolicy.ErrorDetails(cause); code != "" {
+			refusal = &startRefusal{Code: code, Details: details}
+		}
+	}
 	for range 5 {
 		m.Start.Pending = false
+		m.Start.Refusal = refusal
 		var err error
 		switch {
 		case failed && (late || m.Start.Detached):
-			err = s.fail(ctx, st, m, a2aNotStarted(why))
+			err = s.fail(ctx, st, m, why)
 		case failed:
-			m.State, m.Why = a2aFailed, a2aNotStarted(why)
+			m.State, m.Why = a2aFailed, why
 			err = s.save(ctx, st, m, 0)
 		default:
 			m.TargetSession = session.SessionID

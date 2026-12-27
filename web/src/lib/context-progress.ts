@@ -18,5 +18,8 @@ export function contextProgress(session: Session, main = false, legacyCount?: nu
   const label = mismatch ? t("chat-modelpill.context_mismatch") : pending ? t("chat-modelpill.context_wait")
     : compacting ? t("chat-modelpill.context_compacting") : percent === 100 && rollover ? t("chat-modelpill.context_rollover")
     : percent == null ? t("chat-modelpill.context_unknown") : `${percent}%`;
-  return { reading, used, limit, percent, label, compacting, compacts, rollover, mismatch };
+  const compactLabel = mismatch ? t("chat-modelpill.context_mismatch_short") : pending ? t("chat-modelpill.context_wait_short")
+    : compacting ? t("chat-modelpill.context_compacting_short") : percent === 100 && rollover ? t("chat-modelpill.context_rollover_short")
+    : label;
+  return { reading, used, limit, percent, label, compactLabel, compacting, compacts, rollover, pending, mismatch };
 }

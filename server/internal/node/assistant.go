@@ -1042,8 +1042,9 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 	if request.Valid {
 		if request.Tokens > 0 {
 			p.context = request.Tokens
-			at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
-			p.observeContextLocked(at, proto.NativeObservation{NativeModel: request.Model, Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(request.Tokens))})
+			row := proto.Session{Facets: p.liveContext}
+			model := claudecontext.ContextModel(row, request.Model)
+			p.observeContextLocked(harness.ContextPositionOf(row), proto.NativeObservation{NativeModel: model, Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(request.Tokens))})
 		}
 		if request.Model != "" {
 			p.replyModel, p.repliedAt = request.Model, time.Now()
@@ -1108,7 +1109,7 @@ func (o claudeAssistantOutput) Result(failed bool, result string, models map[str
 	}
 	p.mu.Lock()
 	if !failed && !transcript.ClaudeInterruptDiagnostic(result) {
-		if window := models[p.replyModel]; window > 0 {
+		if window := claudecontext.ModelUsageFor(p.replyModel, models); window > 0 {
 			row := proto.Session{Facets: p.liveContext}
 			p.observeContextLocked(harness.ContextPositionOf(row), claudecontext.ResultContextSample(row, p.replyModel, window))
 		}

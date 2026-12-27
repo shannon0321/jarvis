@@ -9,6 +9,10 @@ import (
 func (r *Runtime) compact(ctx context.Context, s *companionSession, thread string) error {
 	progress := &proto.Compaction{State: proto.CompactionRunning, StartedAt: r.cfg.Clock.Now().UTC()}
 	r.mu.Lock()
+	idle := s.turn == ""
+	if idle {
+		s.contextEvents.RequestIdleCompaction()
+	}
 	s.row.Compaction = progress
 	r.publishLocked()
 	r.mu.Unlock()
@@ -16,6 +20,9 @@ func (r *Runtime) compact(ctx context.Context, s *companionSession, thread strin
 	if err != nil {
 		r.mu.Lock()
 		if s.row.Compaction == progress {
+			if idle {
+				s.contextEvents.CancelIdleCompaction()
+			}
 			s.row.Compaction = nil
 			r.publishLocked()
 		}

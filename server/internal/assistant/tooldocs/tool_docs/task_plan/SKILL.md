@@ -1,6 +1,7 @@
 ---
 summary: Dispatch coding Agents onto tracked, supervised tasks with explicit machine, cwd, and checkable done_when criteria.
 shared_topics:
+  - context-policy
   - dispatch-shapes
   - supervision-model
 ---
@@ -29,4 +30,5 @@ Use `task_plan` to dispatch one or more coding Agents on tracked deliverables (i
 - **No auto-worktree**: `task_plan` starts directly in `cwd`. Only ask the Agent to create a git worktree when parallel write tasks edit the same repository concurrently.
 - **Receipt means queued, not running**: check the resulting to-do state before reporting startup, and never retry an identical refused plan unchanged.
 - **Owner model overrides**: pass `<launcher>/<model>` (or `<launcher>/` to pin only the launcher) in `model` only when the owner named one; otherwise pick a `tier` from `machines_list`.
+- Use `tasks[].context_policy` for an approved window or automatic compaction trigger. Omit either count to inherit it. The supervisor uses its own tier.
 - **Titles**: keep `title` short in the owner's language, with no model name or machine name.

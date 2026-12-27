@@ -62,8 +62,8 @@ export function ContextFacts({ session, progress }: { session: Session; progress
 
 export function ContextUsageDialog({ open, onClose, session, main }: { open: boolean; onClose: () => void; session: Session; main: boolean }) {
   const progress = contextProgress(session, main);
-  const { label, percent, used, limit, mismatch } = progress;
-  const detail = mismatch ? t("context-policy.difference") : progress.reading.state === "awaiting_confirmation" ? t("context-policy.awaiting")
+  const { label, percent, used, limit, pending, mismatch } = progress;
+  const detail = mismatch ? t("context-policy.difference") : pending ? t("context-policy.awaiting")
     : percent == null ? t("context-policy.no_limit") : progress.rollover ? t("context-policy.until_rollover")
     : progress.compacts ? t("context-policy.until_compact") : t("context-policy.until_full");
   return (

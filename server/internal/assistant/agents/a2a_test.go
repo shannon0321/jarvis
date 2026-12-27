@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -452,8 +453,8 @@ func TestA2AToolsTakeOnlyTheirPeerFields(t *testing.T) {
 	}
 }
 
-// a2aCreated reads what a2a_create answered, running the launch the way the delivery worker does.
-func a2aCreateOK(t *testing.T, s *Domain, h *a2aTestHub, st *testStore, from Caller, args map[string]any) a2aCreated {
+// a2aCreateThroughWorker runs a new start through the tool and the delivery worker.
+func a2aCreateThroughWorker(t *testing.T, s *Domain, h *a2aTestHub, st *testStore, from Caller, args map[string]any) proto.ToolResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -477,7 +478,12 @@ func a2aCreateOK(t *testing.T, s *Domain, h *a2aTestHub, st *testStore, from Cal
 	}
 	st.waitForUpdate(t, "the start's outcome", func() bool { return !a2aReload(t, st, id).Start.Pending })
 	h.clock.ticks <- h.clock.Now()
-	res := <-result
+	return <-result
+}
+
+func a2aCreateOK(t *testing.T, s *Domain, h *a2aTestHub, st *testStore, from Caller, args map[string]any) a2aCreated {
+	t.Helper()
+	res := a2aCreateThroughWorker(t, s, h, st, from, args)
 	var out a2aCreated
 	if res.IsError || json.Unmarshal([]byte(resultText(res)), &out) != nil {
 		t.Fatalf("a2a_create: %s", resultText(res))
@@ -510,6 +516,141 @@ func TestA2ACreateStartsAPeerWhereTheCallerWorks(t *testing.T) {
 	var retried a2aCreated
 	if failed || json.Unmarshal([]byte(again), &retried) != nil || retried != out || len(h.started()) != 1 {
 		t.Fatalf("retry %q, starts %d", again, len(h.started()))
+	}
+}
+
+func TestA2ACreateReturnsStructuredContextPolicyRefusals(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, _ := a2aFixture(t)
+	for _, tc := range []struct{ member, code, field string }{
+		{`"auto_compact_token":400`, contextpolicy.Unsupported, "auto_compact_token"},
+		{`"auto_compact_tokens":0`, contextpolicy.OutOfRange, "auto_compact_tokens"},
+	} {
+		args := json.RawMessage(`{"prompt":"Inspect the parser.","context_policy":{` + tc.member + `}}`)
+		result := s.Tool(t.Context(), from.Ref, "a2a_create", args)
+		var body struct {
+			Code    string
+			Details struct{ Field string }
+		}
+		if err := json.Unmarshal(result.StructuredContent, &body); err != nil || !result.IsError ||
+			body.Code != tc.code || body.Details.Field != tc.field {
+			t.Errorf("a2a_create with %s = %+v, structured content = %s", tc.member, result, result.StructuredContent)
+		}
+	}
+	if starts := h.started(); len(starts) != 0 {
+		t.Fatalf("refused tool calls started Agents: %v", starts)
+	}
+}
+
+func TestA2ACreateReplaysContextPolicyRefusalsAfterAdmission(t *testing.T) {
+	t.Parallel()
+	capability := &proto.ModelContextCapability{Contract: "thread_context_v1", Version: "fixture", Evidence: "fixture",
+		Window: &proto.ContextTokenRange{Min: 100000, Max: 800000}}
+	for _, tc := range []struct {
+		name, code            string
+		requested, max, calls int
+		capability            *proto.ModelContextCapability
+		nodeError             error
+	}{
+		{name: "out of range at prepare", code: contextpolicy.OutOfRange, requested: 900000, max: 800000, capability: capability},
+		{name: "unverified at prepare", code: contextpolicy.Unverified, requested: 400000},
+		{name: "refused by node", code: contextpolicy.OutOfRange, requested: 400000, max: 300000, calls: 1, capability: capability,
+			nodeError: &rpc.Error{Code: contextpolicy.OutOfRange, Message: "The catalog limit changed.",
+				Data: json.RawMessage(`{"field":"context_window_tokens","requested":400000,"range":{"min":100000,"max":300000}}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h, st, cfg, from, _ := a2aFixture(t)
+			h.prepare = func(run Run) error {
+				_, err := contextpolicy.Bind(run.Launcher, run.Model, run.Effort, "fixture-catalog", tc.capability, nil,
+					contextpolicy.Layer{Policy: run.ContextPolicy, Source: contextpolicy.Override})
+				return err
+			}
+			h.startErr = tc.nodeError
+			args := map[string]any{"prompt": "Review the parser.", "context_policy": map[string]int{"context_window_tokens": tc.requested}}
+			first := a2aCreateThroughWorker(t, s, h, st, from, args)
+			var body struct {
+				Code    string
+				Details struct {
+					Field     string
+					Requested int
+					Range     *proto.ContextTokenRange
+				}
+			}
+			if err := json.Unmarshal(first.StructuredContent, &body); err != nil || !first.IsError ||
+				body.Code != tc.code || body.Details.Field != "context_window_tokens" || body.Details.Requested != tc.requested {
+				t.Fatalf("initial tool receipt = %+v, details = %s", first, first.StructuredContent)
+			}
+			if tc.max != 0 && (body.Details.Range == nil || body.Details.Range.Max != tc.max) {
+				t.Fatalf("range missing from receipt: %s", first.StructuredContent)
+			}
+			rows, err := st.A2AStarts(t.Context(), from.Owner, time.Time{})
+			if err != nil || len(rows) != 1 || rows[0].State != a2aFailed {
+				t.Fatalf("stored launch = %v, %v", rows, err)
+			}
+			s = h.domain(t, st)
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replayed, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+			if err != nil || replayed.ID != rows[0].ID {
+				t.Fatalf("retry admitted a different launch: %+v, %v", replayed, err)
+			}
+			again := s.Tool(t.Context(), from.Ref, "a2a_create", raw)
+			if !again.IsError || resultText(again) != resultText(first) || string(again.StructuredContent) != string(first.StructuredContent) {
+				t.Fatalf("replayed tool receipt = %+v, details = %s", again, again.StructuredContent)
+			}
+			if err := s.ProcessMessage(t.Context(), rows[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			if starts := h.started(); len(h.named) != 1 || len(starts) != tc.calls || a2aBounceOf(t, st, rows[0].ID) != nil {
+				t.Fatalf("retry prepared %d times, called Node %d times", len(h.named), len(starts))
+			}
+			if tc.requested > capability.Window.Max {
+				args["context_policy"] = map[string]int{"context_window_tokens": 400000}
+				corrected := a2aCreateOK(t, s, h, st, from, args)
+				if corrected.Session == "" || len(h.started()) != 1 {
+					t.Fatalf("corrected policy start = %+v", corrected)
+				}
+			}
+		})
+	}
+}
+
+func TestA2ACreatePreparesSamePolicyAgainAfterStaleBinding(t *testing.T) {
+	t.Parallel()
+	s, h, st, cfg, from, _ := a2aFixture(t)
+	h.startErr = &rpc.Error{Code: contextpolicy.StaleBinding, Message: "The launch catalog changed.", Data: json.RawMessage(`{}`)}
+	args := map[string]any{"prompt": "Review the parser.", "context_policy": map[string]int{"context_window_tokens": 400000}}
+	first := a2aCreateThroughWorker(t, s, h, st, from, args)
+	var refusal struct{ Code string }
+	if err := json.Unmarshal(first.StructuredContent, &refusal); err != nil || !first.IsError || refusal.Code != contextpolicy.StaleBinding {
+		t.Fatalf("initial refusal = %s", first.StructuredContent)
+	}
+	// The catalog can now prepare a binding the Node will accept.
+	h.mu.Lock()
+	h.startErr = nil
+	h.mu.Unlock()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry.State != a2aQueued {
+		t.Fatalf("retry %s has state %s, want queued", retry.ID, retry.State)
+	}
+	if err := s.ProcessMessage(t.Context(), retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.waitForUpdate(t, "the retried start", func() bool { return a2aReload(t, st, retry.ID).settled() })
+	created, err := s.a2aCreateResult(t.Context(), st, a2aReload(t, st, retry.ID))
+	starts := h.started()
+	if err != nil || created.Session == "" || len(h.named) != 2 || len(starts) != 2 ||
+		starts[0]["session_id"] == starts[1]["session_id"] || starts[1]["session_id"] != created.Session {
+		t.Fatalf("retried launch = %+v, %v, preparations = %d, starts = %v", created, err, len(h.named), starts)
 	}
 }
 
@@ -623,24 +764,34 @@ func TestA2ACreateSaysWhyAnAgentDidNotStart(t *testing.T) {
 		t.Fatalf("refused start: %v", err)
 	}
 
-	h.startErr = nil
-	h.startedSessionID = "never-listed"
-	raw, _ = json.Marshal(map[string]any{"prompt": "Edit the other one.", "launcher": "codex"})
-	unknown, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unknown.State, unknown.Attempted = a2aSending, h.clock.Now()
-	if err := s.save(t.Context(), st, unknown, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	h.clock.now = h.clock.now.Add(s.startTimeout() + 2*time.Minute)
-	if err := s.ProcessMessage(t.Context(), unknown.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := a2aReload(t, st, unknown.ID); got.State != a2aFailed || got.Why != "Persona could not confirm the Agent started." ||
-		a2aBounceOf(t, st, unknown.ID) == nil {
-		t.Fatalf("an unknown start: %+v", got)
+	for _, tc := range []struct{ prompt, startError, want string }{
+		{"Edit the other one.", "", "Persona could not confirm the Agent started."},
+		{"Edit the last one.", "the launcher crashed", "The Agent did not start: the launcher crashed"},
+	} {
+		raw, _ := json.Marshal(map[string]any{"prompt": tc.prompt, "launcher": "codex"})
+		pending, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending.State, pending.Attempted = a2aSending, h.clock.Now()
+		if err := s.save(t.Context(), st, pending, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if tc.startError != "" {
+			h.mu.Lock()
+			h.sessions[pending.TargetMachine] = append(h.sessions[pending.TargetMachine], proto.Session{
+				SessionID: pending.TargetSession, StartError: tc.startError,
+			})
+			h.mu.Unlock()
+		}
+		h.clock.now = h.clock.now.Add(s.startTimeout() + 2*time.Minute)
+		if err := s.ProcessMessage(t.Context(), pending.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := a2aReload(t, st, pending.ID); got.State != a2aFailed || got.Why != tc.want || got.Start.Refusal != nil ||
+			a2aBounceOf(t, st, pending.ID) == nil {
+			t.Fatalf("reconciled start: %+v", got)
+		}
 	}
 }
 
@@ -1020,7 +1171,7 @@ func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
 	if !m.Start.Detached {
 		t.Fatalf("not detached: %+v", m.Start)
 	}
-	if err := s.a2aLaunched(t.Context(), st, m, proto.Session{}, true, "the launcher crashed", false); err != nil {
+	if err := s.a2aLaunched(t.Context(), st, m, proto.Session{}, true, errors.New("the launcher crashed"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := a2aReload(t, st, m.ID); got.State != a2aFailed || a2aBounceOf(t, st, m.ID) == nil {

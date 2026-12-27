@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
@@ -558,8 +559,8 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			setNativeContext(&current, n)
 			row := (*proto.Session)(&current.sessionRow)
 			sample := contextUsageSample(*row, u.Size)
-			if n.contextExport == 0 && u.Used >= 0 {
-				sample.Basis, sample.UsedTokens = "native_usage", proto.Int64(u.Used)
+			if n.contextCycles == 0 && u.Used >= 0 {
+				sample.Basis, sample.UsedTokens = contextpolicy.BasisNativeUsage, proto.Int64(u.Used)
 			}
 			if sample.UsedTokens != nil || u.Size > 0 {
 				live = harness.ObserveContext(row, harness.ContextPositionOf(*row), sample) || live

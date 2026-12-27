@@ -130,11 +130,43 @@ func (u contextUsage) observation() proto.NativeObservation {
 		AutoCompactAtTokens: threshold, AutoCompactEnabled: u.CompactionActive, Evidence: "get_context_usage"}
 }
 
-// ResultContextSample reads the active model's capacity from modelUsage. When a
-// summary already measured the usable window for this model, it owns that value.
+// ModelUsageFor prefers the active model's exact key, then an unambiguous
+// equivalent spelling. Result usage can also contain other models' entries.
+func ModelUsageFor[T any](model string, models map[string]T) T {
+	var match T
+	matches := 0
+	for id, usage := range models {
+		if proto.SameLauncherModel(id, model) {
+			if id == model {
+				return usage
+			}
+			match = usage
+			matches++
+		}
+	}
+	if matches == 1 {
+		return match
+	}
+	var zero T
+	return zero
+}
+
+// ContextModel keeps observations on the same model when Claude changes its
+// spelling between the stream and the result.
+func ContextModel(row proto.Session, model string) string {
+	if prior := contextpolicy.Native(row); prior != nil && proto.SameLauncherModel(model, prior.NativeModel) {
+		return prior.NativeModel
+	}
+	return model
+}
+
+// ResultContextSample reads the active model's capacity from modelUsage. A
+// summary owns the usable window while the reported capacity stays the same.
 func ResultContextSample(row proto.Session, model string, window int64) proto.NativeObservation {
+	model = ContextModel(row, model)
 	sample := proto.NativeObservation{NativeModel: model, SelectedWindowTokens: window}
-	if prior := contextpolicy.Native(row); prior == nil || prior.NativeModel != model || prior.UsableWindowTokens == 0 {
+	if prior := contextpolicy.Native(row); prior == nil || prior.NativeModel != model || prior.UsableWindowTokens == 0 ||
+		prior.SelectedWindowTokens > 0 && prior.SelectedWindowTokens != window {
 		sample.UsableWindowTokens, sample.Evidence = window, "result.modelUsage"
 	}
 	return sample

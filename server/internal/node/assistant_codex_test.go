@@ -938,6 +938,35 @@ func TestAssistantCodexRecoveryUsesTheLiveAppServer(t *testing.T) {
 	}
 }
 
+func TestAssistantCodexTurnCompletionWithoutID(t *testing.T) {
+	n := codexTestNode(t)
+	p, c, _ := newFakeCodex(t, n, t.TempDir())
+	p.id, c.threadID = testThread, testThread
+	p.busy, p.ownerTurn = true, true
+
+	const failure = "The model request was refused"
+	terminal := map[string]any{"threadId": testThread, "turn": map[string]any{"id": "", "status": "failed",
+		"error": map[string]string{"message": failure}}}
+	codexEvent(t, c, "turn/completed", terminal)
+	p.mu.Lock()
+	busy, owner, err := p.busy, p.ownerTurn, p.turnError
+	p.mu.Unlock()
+	if busy || owner || err != failure {
+		t.Fatalf("first completion left busy=%t, owner=%t, error=%q", busy, owner, err)
+	}
+
+	codexEvent(t, c, "turn/started", map[string]any{"threadId": testThread, "turn": map[string]string{"id": "identified-turn"}})
+	codexEvent(t, c, "turn/completed", terminal)
+	codexEvent(t, c, "turn/completed", map[string]any{"threadId": testThread,
+		"turn": map[string]string{"id": "different-turn", "status": "completed"}})
+	p.mu.Lock()
+	busy, err = p.busy, p.turnError
+	p.mu.Unlock()
+	if !busy || err != "" || c.turn() != "identified-turn" {
+		t.Fatalf("unmatched completions changed the active turn: busy=%t, turn=%q, error=%q", busy, c.turn(), err)
+	}
+}
+
 // A Codex assistant turn that fails on the model service reports its error and kind on the session until the next turn
 // starts (#2571).
 func TestAssistantCodexTurnError(t *testing.T) {

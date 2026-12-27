@@ -493,9 +493,18 @@ func (r *Runtime) reserveSetup(ctx context.Context, id string, n *native) (func(
 	}
 }
 
-// profileFor keeps the legacy configured window and applies the two independent
-// settings from the session's pinned binding at the next server start.
+// profileFor resolves the session settings the CLI will read at server start.
 func (r *Runtime) profileFor(s row) ServerProfile {
+	p := ServerProfile{ReadOnly: s.PermissionMode == proto.ModePlan, Bypass: s.PermissionMode == proto.ModeBypass, Assistant: s.Assistant}
+	if binding := contextpolicy.Binding(proto.Session(s.sessionRow)); binding != nil && !contextpolicy.Empty(&binding.Policy) {
+		launch, _ := harness.ACPContext().Bind(binding) // verified before the binding becomes part of the row
+		p.ContextPreset = launch.Preset
+		if len(launch.Env) > 0 {
+			_, p.CompactOverride, _ = strings.Cut(launch.Env[0], "=")
+		}
+		return p
+	}
+
 	window, configured := s.Window, s.Main && s.Window > 0
 	if window == 0 && r.cfg.Window != nil {
 		window = uint32(max(r.cfg.Window(s.SessionID, s.Launcher, s.Model), 0))
@@ -506,14 +515,7 @@ func (r *Runtime) profileFor(s row) ServerProfile {
 		}
 		window = min(window, size-65_536)
 	}
-	p := ServerProfile{ReadOnly: s.PermissionMode == proto.ModePlan, Bypass: s.PermissionMode == proto.ModeBypass, Window: window, Assistant: s.Assistant}
-	if binding := contextpolicy.Binding(proto.Session(s.sessionRow)); binding != nil {
-		launch, _ := harness.ACPContext().Bind(binding) // verified before the binding becomes part of the row
-		p.ContextPreset = launch.Preset
-		if len(launch.Env) > 0 {
-			_, p.CompactOverride, _ = strings.Cut(launch.Env[0], "=")
-		}
-	}
+	p.Window = window
 	return p
 }
 

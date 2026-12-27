@@ -157,6 +157,17 @@ func TestAgyTranscriptCheckpointResetsContextAndRewindExcludesAbandoned(t *testi
 	}
 }
 
+func TestAgyExportDoesNotAssignThePreviousModelsUsageToTheCurrentModel(t *testing.T) {
+	t.Parallel()
+	const fixture = `{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","model":"fixture-model","input_tokens":132000,"model_context_window":512000}` + "\n" +
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"fixture-next"}` + "\n"
+	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
+	snapshot := mapAgySteps(steps, time.Time{}, nil).NativeContext()
+	if snapshot.Model != "fixture-next" || snapshot.Used != 0 || snapshot.Window != 0 {
+		t.Fatalf("switched model export = %+v", snapshot)
+	}
+}
+
 func TestAgyContextWindowAndPolicyParsing(t *testing.T) {
 	t.Parallel()
 	// Transcript with explicit model_context_window uses it as native window.

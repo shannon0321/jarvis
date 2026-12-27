@@ -82,6 +82,22 @@ func TestLookupLevel2ReturnsPerToolAndSharedTopics(t *testing.T) {
 	}
 }
 
+func TestContextPolicyGuideIsSharedByAuthorizedTools(t *testing.T) {
+	t.Parallel()
+	store := New(Options{})
+	for _, name := range []string{"task_plan", "agent_send", "a2a_create", "persona_settings"} {
+		cat := Catalog{Tools: []proto.Tool{{Name: name}}}
+		index, failed := store.Lookup(cat, Request{Name: name})
+		if failed || !strings.Contains(index, "`context-policy`:") {
+			t.Fatalf("%s has no context policy topic", name)
+		}
+		guide, failed := store.Lookup(cat, Request{Name: name, Topic: "context-policy"})
+		if failed || !strings.Contains(guide, "auto_compact_tokens") || !strings.Contains(guide, "context_policy_requires_rebind") {
+			t.Fatalf("%s could not resolve the context policy guide", name)
+		}
+	}
+}
+
 func TestLookupEnforcesPermissionsAndTeachingErrors(t *testing.T) {
 	t.Parallel()
 	store := New(Options{})

@@ -124,9 +124,9 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now, comp
       <div ref={root} className="shrink-0">
         <button ref={trigger} type="button" data-composer-quota aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
           title={quota.label} aria-label={quota.label} onClick={() => setOpen(!open)} onMouseDown={(e) => e.preventDefault()}
-          className="flex size-11 flex-col items-center justify-center gap-0.5 rounded-chip px-1 tabular-nums text-ink-2 hover:bg-hover">
-          <span>{shown(quota.used)}</span>
-          <Meter used={quota.used} label={quota.label} line />
+          className="touch-hit flex h-7 pointer-coarse:min-w-11 flex-col items-center justify-center gap-0.5 rounded-chip px-(--pad,4px) leading-none tabular-nums motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover focus-visible:z-10">
+          <span className={cx("font-medium", valueTone(quota.used))}>{shown(quota.used)}</span>
+          <span className="w-7"><Meter used={quota.used} label={quota.label} line /></span>
         </button>
         {open && <UsagePopover id={panelId} accounts={live} onClose={() => setOpen(false)} />}
       </div>

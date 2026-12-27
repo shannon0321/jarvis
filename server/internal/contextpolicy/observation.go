@@ -12,6 +12,8 @@ const (
 	RegularCompaction    = "regular_compaction"
 	WindowCapacity       = "window_capacity"
 	MainRollover         = "main_rollover"
+	BasisNativeUsage     = "native_usage"
+	BasisExportedInput   = "exported_input"
 )
 
 // Native returns the observation for the row's currently pinned binding.
@@ -54,8 +56,7 @@ func ConfirmedLimit(o proto.NativeObservation) (int64, string) {
 	return 0, ""
 }
 
-// Project uses the active native counter and only a confirmed compatible limit.
-// The raw request counters remain available separately as a breakdown.
+// Project pairs the active native counter with a compatible trigger or window.
 func Project(row proto.Session) proto.ContextTelemetry {
 	var t proto.ContextTelemetry
 	if row.Facets != nil && row.Facets.ContextTelemetry != nil {
@@ -74,14 +75,14 @@ func Project(row proto.Session) proto.ContextTelemetry {
 	t.ContextWindow, t.CompactThresholdTokens = o.UsableWindowTokens, o.AutoCompactAtTokens
 	t.CompactBoundary = o.CompactBoundary
 	t.LimitTokens, t.LimitKind = ConfirmedLimit(*o)
-	if t.LimitTokens > 0 && t.UsedTokens != nil {
-		t.State = Effective
-	}
 	if t.LimitTokens == 0 && t.UsableWindowTokens > 0 {
 		t.LimitTokens, t.LimitKind = t.UsableWindowTokens, WindowCapacity
 	}
-	if t.LimitTokens == 0 && b == nil && t.UsedTokens != nil && row.ContextWindow > 0 {
-		t.ContextWindow, t.LimitTokens, t.LimitKind = int64(row.ContextWindow), int64(row.ContextWindow), WindowCapacity
+	if t.LimitTokens > 0 && t.UsedTokens != nil {
+		switch o.Basis {
+		case BasisTotal, BasisNativeUsage, BasisExportedInput:
+			t.State = Effective
+		}
 	}
 	if b != nil {
 		p := b.Policy
@@ -91,7 +92,8 @@ func Project(row proto.Session) proto.ContextTelemetry {
 		case p.AutoCompactTokens != nil && (o.AutoCompactEnabled != nil && !*o.AutoCompactEnabled ||
 			o.AutoCompactAtTokens > 0 && o.AutoCompactAtTokens != int64(*p.AutoCompactTokens)):
 			t.State = Mismatch
-		case p.ContextWindowTokens != nil && o.SelectedWindowTokens == 0:
+		case p.ContextWindowTokens != nil && o.SelectedWindowTokens == 0,
+			p.AutoCompactTokens != nil && t.LimitKind != RegularCompaction:
 			t.State = AwaitingConfirmation
 		}
 	}
@@ -154,5 +156,8 @@ func Usage(row proto.Session) (used, limit int) {
 	if t.UsedTokens != nil {
 		used = int(*t.UsedTokens)
 	}
-	return used, int(t.LimitTokens)
+	if t.State == Effective {
+		limit = int(t.LimitTokens)
+	}
+	return used, limit
 }

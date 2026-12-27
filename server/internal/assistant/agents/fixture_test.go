@@ -89,6 +89,7 @@ type a2aTestHub struct {
 	sendErr          error // the node's answer to session.send
 	resumeErr        error // and to a resume
 	startErr         error // and to an Agent's start
+	prepare          func(Run) error
 	delivered        string
 	inputReceipt     proto.InputReceipt
 	echoes           map[string]bool // client_msg_ids the node has seen
@@ -338,6 +339,9 @@ func (h *a2aTestHub) Prepare(_ context.Context, _ assistantwire.Device, run Run,
 	run.Apply(params)
 	if params["launcher"] == "agy" {
 		params["host"] = proto.HostAgy
+	}
+	if h.prepare != nil {
+		return h.prepare(run)
 	}
 	return nil
 }

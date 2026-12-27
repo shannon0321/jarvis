@@ -176,13 +176,15 @@ func observeContext(row *proto.Session, at ContextPosition, sample proto.NativeO
 	}
 	prev := row.Facets.NativeContext
 	next := *prev
+	if sample.NativeModel != "" && prev.NativeModel != "" && sample.NativeModel != prev.NativeModel {
+		next = proto.NativeObservation{
+			NativeThread: prev.NativeThread, Generation: prev.Generation, BindingFingerprint: prev.BindingFingerprint,
+			Cycle: prev.Cycle, Sequence: prev.Sequence,
+		}
+	}
 	next.Sequence++
-	if sample.NativeModel != "" && sample.NativeModel != next.NativeModel {
+	if sample.NativeModel != "" {
 		next.NativeModel = sample.NativeModel
-		next.PeakUsedTokens, next.CompactBoundary = 0, nil
-		next.SelectedWindowTokens, next.NominalWindowTokens, next.UsableWindowTokens = 0, 0, 0
-		next.UsedTokens, next.AutoCompactEnabled = nil, nil
-		next.AutoCompactAtTokens = 0
 	}
 	if sample.Basis != "" && sample.Basis != next.Basis {
 		next.Basis = sample.Basis

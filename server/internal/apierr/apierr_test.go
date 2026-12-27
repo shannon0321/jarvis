@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -359,6 +362,39 @@ func TestCallKeepsOtherRefusals(t *testing.T) {
 	plain := errors.New("boom")
 	if OnMachine(plain, "mbp") != plain {
 		t.Error("a plain error is changed")
+	}
+}
+
+func TestCallPreservesContextPolicyDetailsLocallyAndThroughRPC(t *testing.T) {
+	_, refusal := contextpolicy.Decode(json.RawMessage(`{"auto_compact_tokens":0}`))
+	callerConn, nodeConn := net.Pipe()
+	defer callerConn.Close()
+	defer nodeConn.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	caller, node := rpc.New("caller", callerConn), rpc.New("node", nodeConn)
+	node.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
+		return nil, fmt.Errorf("launch: %w", refusal)
+	}
+	go func() { _ = caller.Serve(ctx, callerConn) }()
+	go func() { _ = node.Serve(ctx, nodeConn) }()
+	remote := caller.Call(ctx, "session.start", nil, nil)
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"local", refusal}, {"RPC", remote}} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			body := call(t, langWriter{rec, i18n.ZhHans}, rec, tc.err)
+			details, _ := body["details"].(map[string]any)
+			if rec.Code != http.StatusBadRequest || body["code"] != contextpolicy.OutOfRange ||
+				details["field"] != "auto_compact_tokens" || details["requested"] != float64(0) {
+				t.Fatalf("HTTP refusal = %d %v", rec.Code, body)
+			}
+			if tc.name == "local" && body["error"] != i18n.Localize(refusal, i18n.ZhHans) {
+				t.Fatalf("local refusal lost its translation: %v", body)
+			}
+		})
 	}
 }
 

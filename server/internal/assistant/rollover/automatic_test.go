@@ -371,10 +371,10 @@ func TestNativeContextReplayAcrossCheckpointsAndRollover(t *testing.T) {
 func TestNativeContextReplayUnconfirmedTriggerKeepsMainRollover(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		row := proto.Session{SessionID: "main", Status: proto.StatusWorking}
+		row := proto.Session{SessionID: "main", Status: proto.StatusWorking, ContextTokens: 300000, ContextWindow: 200000}
 		harness.StartContextGeneration(&row, "thread", "generation", nil)
 		harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
-			Basis: "native_usage", UsableWindowTokens: 512000, UsedTokens: proto.Int64(300000),
+			Basis: contextpolicy.BasisNativeUsage, UsableWindowTokens: 512000, UsedTokens: proto.Int64(300000),
 		})
 		target := SessionTargetFromProto("box", "main", row, 400000)
 		usage := EstimateUsage(target, 0)
@@ -384,8 +384,14 @@ func TestNativeContextReplayUnconfirmedTriggerKeepsMainRollover(t *testing.T) {
 		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: target}}
 		d := New(Dependencies{Host: h})
 		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 400000)
+		harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+			CompactBoundary: &proto.ContextBoundary{Source: "fixture"},
+		})
 		row.Status = proto.StatusIdle
 		h.main = SessionTargetFromProto("box", "main", row, 400000)
+		if got := EstimateUsage(h.main, 0); got.Metric != "" || h.main.FullAt() != 300000 {
+			t.Fatalf("checkpoint projected stale usage: target = %+v, usage = %+v", h.main, got)
+		}
 		d.OnTurnEnded(t.Context(), "box", "main")
 		if len(h.asked) != 1 {
 			t.Fatal("Main did not request its brief at the compatible threshold")
@@ -396,6 +402,33 @@ func TestNativeContextReplayUnconfirmedTriggerKeepsMainRollover(t *testing.T) {
 			t.Fatalf("cutovers = %d", len(h.cutovers))
 		}
 	})
+}
+
+func TestNativeRolloverUsesLegacyReadingsOnlyForLegacyPeers(t *testing.T) {
+	t.Parallel()
+	const declared = 800000
+	row := proto.Session{SessionID: "main", ContextTokens: 200000, ContextWindow: 240000}
+	if target := SessionTargetFromProto("box", "main", row, declared); target.FullAt() != 180000 || !EstimateUsage(target, 0).Full() {
+		t.Fatalf("legacy rollover = %+v", target)
+	}
+	binding := &proto.LaunchBinding{Fingerprint: "current"}
+	harness.StartContextGeneration(&row, "thread", "next-generation", binding)
+	checkPending := func(stage string) {
+		t.Helper()
+		target := SessionTargetFromProto("box", "main", row, declared)
+		if target.ContextTokens != 0 || target.ContextWindow != 0 || target.FullAt() != 450000 || EstimateUsage(target, 0).Full() {
+			t.Errorf("%s borrowed legacy usage: %+v", stage, target)
+		}
+	}
+	checkPending("new generation")
+	harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+		Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(200000),
+	})
+	if target := SessionTargetFromProto("box", "main", row, declared); target.ContextTokens != 200000 || target.ContextWindow != 0 || target.FullAt() != 450000 {
+		t.Errorf("native count without a window = %+v", target)
+	}
+	row.Facets.ContextBinding = &proto.LaunchBinding{Fingerprint: "other"}
+	checkPending("binding mismatch")
 }
 
 func TestRolloverDoesNotReplayDeliveredDecisionsAsOwnerMessages(t *testing.T) {

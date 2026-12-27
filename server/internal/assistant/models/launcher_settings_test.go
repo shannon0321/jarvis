@@ -70,6 +70,9 @@ func testLauncherSettingsHarness(t *testing.T, knownMachines ...string) (*Domain
 			}
 			return in.ScopeInput.Check(func(id string) bool { return slices.Contains(knownMachines, id) })
 		},
+		CheckContext: func(_ context.Context, in LauncherInput, _ *StoredLauncher, proposed StoredLauncher) error {
+			return in.CheckContext(proposed, nil)
+		},
 		Save: func(ctx context.Context, in LauncherInput, old *StoredLauncher) (StoredLauncher, error) {
 			list, err := d.ReadStoredLaunchers(ctx)
 			if err != nil {
@@ -81,6 +84,9 @@ func testLauncherSettingsHarness(t *testing.T, knownMachines ...string) (*Domain
 			}
 			saved, err := d.PrepareLauncher(in, prev, seal)
 			if err != nil {
+				return StoredLauncher{}, err
+			}
+			if err := in.CheckContext(saved, nil); err != nil {
 				return StoredLauncher{}, err
 			}
 			keys, err := d.ReadMachineKeys(ctx)

@@ -22,8 +22,12 @@
   "pick_dropped": "「{launcher}」跑不了 Persona 对话，已换回默认",
   "context_label": "上下文 · {value}",
   "context_wait": "等待确认",
+  "context_wait_short": "待确认",
   "context_mismatch": "未匹配",
+  "context_mismatch_short": "未匹配",
   "context_compacting": "压缩中",
+  "context_compacting_short": "压缩中",
   "context_rollover": "准备换段",
+  "context_rollover_short": "换段",
   "context_unknown": "上下文"
 }

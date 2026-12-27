@@ -1,6 +1,7 @@
 ---
 summary: Spawn a peer Agent session for peer-to-peer collaboration (not a substitute for task_plan deliverables).
 shared_topics:
+  - context-policy
   - dispatch-shapes
 ---
 
@@ -11,6 +12,7 @@ Use `a2a_create` to start a peer Agent session for ad-hoc collaboration or speci
 ## When to use
 
 - Spawning a peer helper from a Worker or collaborating session when no warm peer exists (`a2a_sessions` first).
+- Pass `context_policy` only for approved token overrides on the new peer. Each omitted count inherits independently.
 - Running bounded peer collaboration with explicit `scope`, `deliverable`, and optional `max_turns`.
 
 ## When NOT to use

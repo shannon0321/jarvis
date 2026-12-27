@@ -268,7 +268,7 @@ func (s *Service) manageLaunchers(ctx context.Context, call ToolCall, raw json.R
 func (s *Service) launcherControl() models.LauncherControl {
 	return models.LauncherControl{
 		Approve: s.waitPreparedCard, Random: randomHex, Main: s.mainLauncherNow, Lock: &s.models.mu, ImportPreview: s.importPreview, Import: s.importAliases,
-		Validate: s.validateLauncher, Seal: s.sealKeyReferences, Save: s.saveLauncher, Delete: s.deleteLauncher,
+		Validate: s.validateLauncher, CheckContext: s.checkLauncherContext, Seal: s.sealKeyReferences, Save: s.saveLauncher, Delete: s.deleteLauncher,
 		Taken: func(ctx context.Context, list []storedLauncher, name string) bool {
 			return slices.ContainsFunc(s.launcherViewsFrom(ctx, s.zshrcLaunchers(ctx, false), list), func(v LauncherView) bool { return v.Name == name })
 		},

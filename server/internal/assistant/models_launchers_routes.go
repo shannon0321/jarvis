@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
@@ -236,6 +237,10 @@ func (s *Service) launcherRoutes() {
 		}
 		saved, err := s.saveLauncher(r.Context(), in, old)
 		if err != nil {
+			if errors.Is(err, approvalops.ErrStale) {
+				apierr.WriteCode(w, http.StatusConflict, "model_config_conflict", i18n.Err("assistant-models.err_conflict"))
+				return
+			}
 			status := http.StatusInternalServerError
 			if errors.Is(err, models.ErrChatProtocolChange) || errors.Is(err, models.ErrAPITransport) || errors.Is(err, models.ErrChatTransport) || errors.Is(err, models.ErrChatLaunchSettings) || errors.Is(err, models.ErrRuntimeHeaders) || errors.Is(err, models.ErrScopeEmpty) {
 				status = http.StatusBadRequest

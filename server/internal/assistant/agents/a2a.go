@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -120,6 +121,12 @@ func (m *message) settled() bool {
 	return m.State == a2aDelivered || m.State == a2aFailed || m.State == a2aObserved
 }
 
+func (m *message) retainsFailureReceipt() bool {
+	// A stale binding needs a fresh preparation against the current catalog.
+	return m.Input.State == proto.InputExpired ||
+		m.Start != nil && m.Start.Refusal != nil && m.Start.Refusal.Code != contextpolicy.StaleBinding
+}
+
 func decodeMessage(row *db.A2ARow, err error) (*message, error) {
 	if row == nil || err != nil {
 		return nil, err
@@ -138,9 +145,9 @@ func (m *message) encode() error {
 }
 
 // save stores m if nobody changed it since it was read. The worker looks at it again at next, never once it settled.
-// A failed message gives up its request key, so that the same text sent again is a new message.
+// A failure eligible for another attempt releases its request key.
 func (s *Domain) save(ctx context.Context, st Store, m *message, next time.Duration) error {
-	if m.State == a2aFailed && m.Owner != noticeOwner && m.Input.State != proto.InputExpired {
+	if m.State == a2aFailed && m.Owner != noticeOwner && !m.retainsFailureReceipt() {
 		m.Request = "failed-" + m.ID
 	}
 	if err := m.encode(); err != nil {
@@ -187,7 +194,7 @@ func (s *Domain) a2aFind(ctx context.Context, st Store, c Caller, to Ref, text s
 		if err != nil {
 			return nil, nil, err
 		}
-		if m != nil && now.Sub(m.Created) < a2aRetryWindow && (m.State != a2aFailed || m.Input.State == proto.InputExpired) {
+		if m != nil && now.Sub(m.Created) < a2aRetryWindow && (m.State != a2aFailed || m.retainsFailureReceipt()) {
 			return m, keys, nil
 		}
 	}
@@ -275,6 +282,10 @@ func a2aRetryKeys(to Ref, text string, start *Start, now time.Time) []string {
 	}
 	for _, f := range fields {
 		fmt.Fprintf(h, "%d:%s\n", len(f), f)
+	}
+	if start != nil && !contextpolicy.Empty(start.ContextPolicy) {
+		data, _ := json.Marshal(start.ContextPolicy)
+		fmt.Fprintf(h, "context_policy:%s\n", data)
 	}
 	sum := hex.EncodeToString(h.Sum(nil)[:16])
 	window := now.Unix() / int64(a2aRetryWindow/time.Second)

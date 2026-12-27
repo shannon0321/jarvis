@@ -51,9 +51,10 @@ func TestContextPolicyValidateSelectionInheritsPerField(t *testing.T) {
 func TestContextPolicyLauncherRefusesEachUndeclaredExplicitPolicy(t *testing.T) {
 	l := StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "fixture", Model: "default",
 		ContextPolicy: &proto.ContextPolicy{AutoCompactTokens: new(200000)}}}
+	in := LauncherInput{ContextPolicy: l.ContextPolicy}
 	wantUnverified := func() {
 		t.Helper()
-		if code, _ := contextpolicy.ErrorDetails(validateDeclaredContext(l)); code != contextpolicy.Unverified {
+		if code, _ := contextpolicy.ErrorDetails(in.CheckContext(l, nil)); code != contextpolicy.Unverified {
 			t.Fatalf("undeclared explicit policy: %q", code)
 		}
 	}
@@ -62,7 +63,7 @@ func TestContextPolicyLauncherRefusesEachUndeclaredExplicitPolicy(t *testing.T) 
 		"default": {Contract: "thread_context_v1", Version: "0.177.3", Evidence: "fixture", MeterBasis: "total",
 			DefaultWindowTokens: 400000, AutoCompact: &proto.ContextTokenRange{Min: 1, Max: 360000}},
 	}}
-	if err := validateDeclaredContext(l); err != nil {
+	if err := in.CheckContext(l, nil); err != nil {
 		t.Fatal(err)
 	}
 	l.ModelContextPolicies = map[string]proto.ContextPolicy{"another-model": {AutoCompactTokens: new(150000)}}

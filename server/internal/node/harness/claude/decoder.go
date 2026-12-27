@@ -792,7 +792,7 @@ func (d *decoder) setContext(used, window int, request *usage) {
 	}
 	if request != nil && used > 0 {
 		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
-			NativeModel: s.row.Model, Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
+			NativeModel: ContextModel(s.row, s.row.Model), Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
 	}
 	if window > 0 {
 		s.row.ContextWindow = proto.Tokens32(window)
@@ -1059,21 +1059,16 @@ func (d *decoder) result(child string, e envelope) {
 	if child == "" {
 		s.row.Compaction = nil
 	}
-	model := s.row.Model
+	nativeModel := s.row.Model
+	model := nativeModel
 	if child == "" && d.w != nil && d.w.limits.ID != "" {
 		model = d.w.limits.ID
 		s.row.Model = model
 	}
-	window := 0
-	var nativeModel string
 	uses := make([]proto.TokenUsage, 0, len(e.ModelUsage))
 	for _, id := range slices.Sorted(maps.Keys(e.ModelUsage)) {
 		u := e.ModelUsage[id]
 		uses = append(uses, usage{u.Input, u.Output, u.CacheRead, u.CacheWrite}.tokens(e.UUID, id))
-		if id == model || len(e.ModelUsage) == 1 {
-			window = u.Window
-			nativeModel = id
-		}
 	}
 	if len(uses) == 0 && e.Usage != nil {
 		uses = append(uses, e.Usage.tokens(e.UUID, model))
@@ -1113,8 +1108,15 @@ func (d *decoder) result(child string, e envelope) {
 		s.launch.ResumeID, s.launch.ResumeAt, s.launch.Fork = "", "", false
 		s.pending = nil
 	}
-	if !failed && !interrupted && window > 0 {
-		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ResultContextSample(s.row, nativeModel, int64(window)))
+	window := 0
+	if !failed && !interrupted {
+		if reported := ModelUsageFor(nativeModel, e.ModelUsage).Window; reported > 0 {
+			window = reported
+			sample := ResultContextSample(s.row, nativeModel, int64(reported))
+			if harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), sample) {
+				window = int(contextpolicy.Native(s.row).UsableWindowTokens)
+			}
+		}
 	}
 	d.setContext(0, window, nil)
 	for _, u := range uses {

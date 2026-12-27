@@ -964,7 +964,7 @@ func (s *Service) startRoutes() {
 		var refused *pickError
 		switch {
 		case errors.As(err, &refused):
-			apierr.Write(w, refused.status, refused.err)
+			writeModelSettingsError(w, refused.status, refused.err)
 			return
 		case err != nil:
 			apierr.Call(w, err)

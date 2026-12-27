@@ -46,7 +46,7 @@ describe("the two values", () => {
   it("are flat on the page: no frame and no ground at rest, a soft one under the pointer and while the choice is open", () => {
     for (const value of [...pill({ open: "level" }).children]) {
       const names = value.className.split(/\s+/);
-      expect(names).toEqual(expect.arrayContaining(["hover:bg-hover", "aria-expanded:bg-hover-2", "min-w-11", "h-11"]));
+      expect(names).toEqual(expect.arrayContaining(["hover:bg-hover", "aria-expanded:bg-hover-2", "touch-hit", "h-7"]));
       expect(names.filter((name) => /^(border|shadow|bg-)/.test(name))).toEqual([]);
     }
     expect([...pill({ open: "level" }).children].map((value) => value.getAttribute("aria-expanded"))).toEqual(["false", "true"]);

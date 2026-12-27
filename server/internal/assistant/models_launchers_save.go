@@ -12,6 +12,7 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -47,6 +48,28 @@ func (s *Service) saveLauncher(ctx context.Context, in launcherInput, old *store
 	if proto.IsExternalLauncher(in.Name) {
 		return storedLauncher{}, i18n.Err("external-adapter.purpose_unsupported")
 	}
+	var l storedLauncher
+	if in.EditsContext() {
+		// The Node can pull the saved provider while it reads the catalog. Resolve the proposal before locking writes.
+		list, err := s.readStoredLaunchers(ctx)
+		if err != nil {
+			return storedLauncher{}, err
+		}
+		old, err = in.Previous(list, old != nil)
+		if err != nil {
+			return storedLauncher{}, err
+		}
+		l, err = s.catalog.PrepareLauncher(in, old, s.sealKey)
+		if err != nil {
+			return l, err
+		}
+		if err := s.checkLauncherContext(ctx, in, old, l); err != nil {
+			return storedLauncher{}, err
+		}
+		if old != nil {
+			in.ExpectedRevision = old.Revision()
+		}
+	}
 	s.models.mu.Lock()
 	locked := true
 	defer func() {
@@ -62,9 +85,11 @@ func (s *Service) saveLauncher(ctx context.Context, in launcherInput, old *store
 	if err != nil {
 		return storedLauncher{}, err
 	}
-	l, err := s.catalog.PrepareLauncher(in, old, s.sealKey)
-	if err != nil {
-		return l, err
+	if !in.EditsContext() {
+		l, err = s.catalog.PrepareLauncher(in, old, s.sealKey)
+		if err != nil {
+			return l, err
+		}
 	}
 	keys, err := s.readMachineKeys(ctx)
 	if err != nil {
@@ -208,4 +233,30 @@ func (s *Service) validateLauncher(ctx context.Context, in launcherInput) error 
 		return err
 	}
 	return s.checkVia(in)
+}
+
+func (s *Service) checkLauncherContext(ctx context.Context, in launcherInput, old *storedLauncher, proposed storedLauncher) error {
+	return in.CheckContext(proposed, func() proto.LauncherModels {
+		if old == nil || !proposed.SameContextCatalog(*old) || len(in.MachineKeys)+len(in.MachineKeyReferences) != 0 {
+			return proto.LauncherModels{}
+		}
+		ctx, cancel := context.WithTimeout(ctx, modelcatalog.ManagerReadTimeout)
+		defer cancel()
+		var usable []string
+		for _, d := range s.devices(ctx) {
+			if d.Online && s.nodeContextPolicy(d.ID) && s.usableOnAsking(ctx, *old, d.ID, false) && s.usableOnAsking(ctx, proposed, d.ID, false) {
+				usable = append(usable, d.ID)
+			}
+		}
+		machine, ok := s.pickMachine(ctx, usable, "")
+		if !ok {
+			return proto.LauncherModels{}
+		}
+		// This existing Node read supplies the current catalog fingerprint without the picker's last-seen fallback.
+		catalog, err := s.launcherModelRows(ctx, machine, proposed.Name, false)
+		if err != nil || catalog.Agent != proposed.AgentType() {
+			return proto.LauncherModels{}
+		}
+		return catalog
+	})
 }

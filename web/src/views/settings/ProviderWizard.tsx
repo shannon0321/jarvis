@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { assignByDefault, displayNameProblem, launcherNameProblem } from "../../lib/launcher-presets";
+import { providerModels, type AgentModel } from "../../lib/launcher-models";
+import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { providerTitle } from "../../lib/provider-names";
 import { PASTE_FEATURE, type EditDraft, type FoundAlias } from "../../lib/provider-paste";
 import { formScope, scopeProblem, scopeShown, scopeSummary } from "../../lib/provider-scope";
@@ -23,6 +25,7 @@ import { CUSTOM, useProviderWizardSelection } from "./use-provider-wizard-select
 import { t } from "../../i18n";
 
 type Step = "pick" | "key" | "done" | "connect" | "models" | "devices";
+const EMPTY_MODELS: readonly AgentModel[] = [];
 const stepTitle = (s: Step) =>
   ({
     pick: t("settings-providerwizard.step_pick"),
@@ -112,6 +115,10 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
   const machines = useStore((s) => s.machines);
   const keyRefs = useStore((s) => hubHas(s.features, "launcher_secret_references"));
   const autoAuth = useStore((s) => hubHas(s.features, AUTH_AUTO_FEATURE));
+  const pickedManager = useChosenManager();
+  const knownDefault = useKnownDefault();
+  const manager = pickedManager ?? knownDefault ?? "";
+  const [nodeCatalog, setNodeCatalog] = useState<{ key: string; models: readonly AgentModel[] } | null>(null);
 
   const form = useProviderWizardForm(old, draft, autoAuth, opening);
   const { f, setF, scope, setScope, clearLegacyChat, setClearLegacyChat } = form;
@@ -119,6 +126,20 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     useProviderWizardSelection(open, isNew, link, setF, onEditWith);
   const { save: persist, busy, error: saveError, added, clearSaveError } = useProviderWizardSave(opening, onSaved);
   const step: Step = added ? "done" : currentStep;
+
+  const launcherName = open && old?.name && f.kind === "launcher" ? old.name : "";
+  const catalogKey = launcherName ? `${manager}\0${launcherName}` : "";
+  useEffect(() => {
+    if (!catalogKey || step !== "models" || nodeCatalog?.key === catalogKey) return;
+    const controller = new AbortController();
+    void providerModels(`launcher.${launcherName}`, { manager: manager || undefined, signal: controller.signal }).then(
+      (res) => { if (!controller.signal.aborted && res) setNodeCatalog({ key: catalogKey, models: res.models }); },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [catalogKey, launcherName, manager, step, nodeCatalog?.key]);
+  const nodeModels = catalogKey && nodeCatalog?.key === catalogKey ? nodeCatalog.models : EMPTY_MODELS;
+
   const pasteRead = useProviderPasteRead(open && step === "pick" && pasting, paste, setPaste);
   const { keyTest, retest } = usePresetKeyTest(open && step === "key" ? preset : undefined, pf);
   const { readiness, pending } = useReadiness(isNew);
@@ -127,7 +148,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
   const assign = assignSet ?? assignByDefault(works, keyResult);
 
   const hasLegacyChat = Object.keys(legacyChatClears(old)).length > 0;
-  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers);
+  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, nodeModels, old);
   const probes = useGatewayProbes({ open, active: step === "connect", choice, f, old, blocked: hasLegacyChat || !!problems.reach, setF });
   const foundModels = !!probes.found && !probes.found.error && probes.found.n > 0;
   const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName);
@@ -331,7 +352,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
         {step === "devices" && <ProviderScope scope={scope} setScope={setScope} old={old} kind={f.kind} agent={f.agent} />}
 
         {step === "models" && (
-          <ProviderWizardModels f={f} setF={setF} set={form.set} old={old} folds={modelFolds} setFolds={setModelFolds}
+          <ProviderWizardModels f={f} setF={setF} set={form.set} old={old} nodeModels={nodeModels} folds={modelFolds} setFolds={setModelFolds}
             updateModel={form.updateModel} makeDefault={form.makeDefault} addModel={form.addModel} />
         )}
 

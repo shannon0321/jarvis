@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestOrdinaryTurnContextInjectsZeroBytes(t *testing.T) {
@@ -27,6 +29,38 @@ func TestOrdinaryTurnContextInjectsZeroBytes(t *testing.T) {
 	if st, _ := n.state.Get(id); st.AwaitingFirstMessage {
 		t.Fatal("delivery of the first message was not recorded")
 	}
+}
+
+func TestAssistantClaudeResultMatchesOnlyTheActiveModel(t *testing.T) {
+	n := assistantNode(t)
+	const id = "11111111-2222-4333-8444-555555555555"
+	p := &assistantProc{id: id, agent: "claude"}
+	row := proto.Session{}
+	harness.StartContext(&row, id, nil)
+	p.liveContext = row.Facets
+	stream := func(lines ...string) {
+		t.Helper()
+		n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n"))
+	}
+	check := func(model string, used, window int64) {
+		t.Helper()
+		p.mu.Lock()
+		o := *p.liveContext.NativeContext
+		p.mu.Unlock()
+		if o.NativeModel != model || o.UsedTokens == nil || *o.UsedTokens != used ||
+			o.SelectedWindowTokens != window || o.UsableWindowTokens != window {
+			t.Fatalf("context = %+v, want %q with %d / %d", o, model, used, window)
+		}
+	}
+	stream(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"example[1m]","usage":{"input_tokens":1500}}}}`,
+		`{"type":"result","subtype":"success","modelUsage":{"example":{"contextWindow":1000000},"side-model":{"contextWindow":200000}}}`)
+	check("example[1m]", 1500, 1000000)
+	stream(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","model":"example","usage":{"input_tokens":2200}}}}`,
+		`{"type":"result","subtype":"success","modelUsage":{"side-model":{"contextWindow":200000}}}`)
+	check("example[1m]", 2200, 1000000)
+	stream(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m3","model":"new-model","usage":{"input_tokens":700}}}}`,
+		`{"type":"result","subtype":"success","modelUsage":{"example":{"contextWindow":1000000}}}`)
+	check("new-model", 700, 0)
 }
 
 type stdinBuf struct{ bytes.Buffer }

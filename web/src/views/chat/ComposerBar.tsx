@@ -14,16 +14,16 @@ import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { ComposerQuota } from "../UsageBars";
 
-/** Each value owns a full touch target. On narrow screens the quota moves here with the sidebar out of view. */
+/** Compact 28 px row with non-overlapping 44 px coarse-pointer hit areas (`touch-hit` + `pointer-coarse:min-w-11`). On narrow screens the nearest quota joins the left and long models yield before directories. */
 export function ComposerBar({ place, children }: { place?: ReactNode; children?: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   const narrow = useMedia(NARROW);
   useTight(row);
   return (
-    <div ref={row} data-composer-bar className="relative mt-1 flex min-w-0 items-center gap-x-3 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:pl-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[320px]/composer:[--pad:.15em]">
+    <div ref={row} data-composer-bar className="relative mt-1.5 flex min-w-0 items-center gap-x-3 pr-1.5 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:px-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[520px]/composer:data-tight:[--pad:.2em] @max-[340px]/composer:-mx-3 @max-[340px]/composer:[--pad:.15em]">
       {narrow && <ComposerQuota />}
       {place}
-      <div data-composer-setup className="flex min-h-11 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
+      <div data-composer-setup className="flex min-h-7 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
     </div>
   );
 }
@@ -54,10 +54,10 @@ function useTight(row: RefObject<HTMLDivElement | null>) {
  *  word beside it, and that is enough for a browser to end that word in "…" too. */
 export const YIELDS = "shrink-[1000000]";
 
-const VALUE = "flex h-11 min-w-11 items-center justify-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap";
+const VALUE = "flex h-7 items-center justify-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap";
 
 /** One value of the row. `onOpen` opens its choice; without it there is nothing to choose, and the words are only there to be read. */
-export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = true, open, onOpen, popup = "menu", disabled, buttonRef, children, ...data }: {
+export function BarValue({ label, title, tone, shrinks = "shrink-0 pointer-coarse:min-w-11", arrow = true, open, onOpen, popup = "menu", disabled, buttonRef, children, ...data }: {
   /** What it is and what it is now, for a screen reader. */
   label: string;
   title?: string;
@@ -96,7 +96,7 @@ export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = tru
       // the caret stays in the message box (Tab still reaches the value)
       onMouseDown={(e) => e.preventDefault()}
       onClick={onOpen}
-      className={cx(shape, tone ?? "text-ink-2 hover:text-ink aria-expanded:text-ink", "motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover focus-visible:rounded-chip! disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-hover-2")}
+      className={cx(shape, tone ?? "text-ink-2 hover:text-ink aria-expanded:text-ink", "touch-hit motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover focus-visible:z-10 focus-visible:rounded-chip! disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-hover-2")}
     >
       {children}
       {arrow && <Icon name="chevron" size={10} className="shrink-0 text-ink-3 @max-[520px]/composer:hidden" />}
@@ -104,7 +104,7 @@ export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = tru
   );
 }
 
-/** Place names shrink inside their own buttons, keeping the icons and the full accessible names. */
+/** Place names shrink inside their own controls, keeping icons, non-overlapping 44 px coarse hit areas and a readable directory floor. */
 function PlacePart({ mark, word, title, onOpen, className, part }: {
   mark: IconName;
   word: string;
@@ -113,10 +113,14 @@ function PlacePart({ mark, word, title, onOpen, className, part }: {
   className?: string;
   part: "computer" | "directory" | "branch";
 }) {
-  const shape = cx("flex h-11 min-w-11 items-center gap-1 rounded-chip px-(--pad) whitespace-nowrap", className);
-  const words = <><Icon name={mark} size={14} className="shrink-0" /><span className="truncate">{word}</span></>;
+  const shape = cx(
+    "flex h-7 min-w-0 items-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap",
+    onOpen && "touch-hit pointer-coarse:min-w-11 motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover hover:text-ink focus-visible:z-10",
+    className,
+  );
+  const words = <><Icon name={mark} size={14} className="shrink-0" /><span className="min-w-0 truncate">{word}</span></>;
   return onOpen
-    ? <button data-place-part={part} type="button" className={cx(shape, "hover:bg-hover hover:text-ink")} title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>{words}</button>
+    ? <button data-place-part={part} type="button" className={shape} title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>{words}</button>
     : <span data-place-part={part} className={shape} title={title}>{words}</span>;
 }
 
@@ -131,9 +135,9 @@ export function BarPlace({ computer, computerMark = "machine", directory, branch
 }) {
   if (!computer && !directory) return null;
   return (
-    <div data-composer-place className={cx("flex grow basis-0 items-center", computer && directory ? "min-w-28 @max-[520px]/composer:min-w-25" : "min-w-11")}>
+    <div data-composer-place className={cx("flex max-w-full grow basis-0 items-center", computer && directory ? "min-w-35 @max-[340px]/composer:min-w-22" : "min-w-11")}>
       {computer && <PlacePart part="computer" mark={computerMark} word={computer} title={computer} onOpen={onComputer} />}
-      {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={YIELDS} />}
+      {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={cx(YIELDS, "@max-[520px]/composer:min-w-17! @max-[340px]/composer:min-w-11!")} />}
       {branch && <PlacePart part="branch" mark="branch" word={branch} className="max-w-40 min-w-0 shrink-[1000000] @max-[520px]/composer:hidden" />}
     </div>
   );

@@ -315,6 +315,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			s.turnUsage = nil
 		}
 		s.restrictedState.NoteTurnStarted()
+		s.contextEvents.BindIdleCompactionTurn(e.Turn.ID, s.lastTurn)
 		s.turn, s.row.Status = e.Turn.ID, proto.StatusWorking
 		s.toolsOf(e.Turn.ID)
 		s.row.SetTurnPhase(proto.TurnPhaseThinking, "")
@@ -328,8 +329,13 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		if e.Turn.ID == "" {
 			return "malformed_turn", nil, nil
 		}
+		if s.turn == "" || s.turn == e.Turn.ID {
+			if s.lastTurn == e.Turn.ID || !s.contextEvents.CompleteTurn(s.turn, e.Turn.ID) {
+				return "", nil, nil
+			}
+			s.lastTurn = e.Turn.ID
+		}
 		defer r.keepLocked() // the session was used now: a restart lists it for as long again (companion_store.go)
-		s.lastTurn = e.Turn.ID
 		if !slices.Contains(s.turns, e.Turn.ID) {
 			s.turns = append(s.turns, e.Turn.ID)
 		}
@@ -440,10 +446,16 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 	case "item/started", "item/completed":
 		if e.Item.Type == "contextCompaction" {
 			if method == "item/started" {
+				if s.turn == "" {
+					s.contextEvents.BindIdleCompactionTurn(e.TurnID, s.lastTurn)
+					return "", nil, nil
+				}
+				if s.turn != cmp.Or(e.TurnID, s.turn) {
+					return "", nil, nil
+				}
 				s.row.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: r.cfg.Clock.Now().UTC()}
-			} else {
-				s.row.Compaction = nil
-				s.noteContextBoundary(e.TurnID, e.Item.ID)
+			} else if !s.noteContextBoundary(e.TurnID, e.Item.ID) {
+				return "", nil, nil
 			}
 		}
 		if s.turn != "" && s.turn == e.TurnID {
@@ -468,10 +480,15 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 	case "turn/plan/updated":
 		p.planLocked(s, e)
 	case "thread/tokenUsage/updated":
-		s.tokenUsage(e)
+		if s.contextEvents.Accept(s.turn, s.lastTurn, e.TurnID, e.TokenUsage.Total.Tokens) {
+			s.tokenUsage(e)
+		} else {
+			changed = false
+		}
 	case "thread/compacted":
-		s.row.Compaction = nil
-		s.noteContextBoundary(e.TurnID, "")
+		if !s.noteContextBoundary(e.TurnID, "") {
+			return "", nil, nil
+		}
 		r.upsertLocked(s, -1, proto.Item{TS: r.cfg.Clock.Now().UTC(), Role: "system", Kind: proto.KindNotice,
 			Facets: &proto.ItemFacets{TurnID: e.TurnID, Notice: &proto.NoticeFacet{Code: proto.NoticeCodeCompacted}}})
 	case "item/commandExecution/terminalInteraction", "process/exited", "backgroundEvent":
@@ -636,11 +653,7 @@ func (p *companion) reasoningDeltaLocked(s *companionSession, summary bool, e na
 func (s *companionSession) tokenUsage(event nativeEvent) {
 	last := event.TokenUsage.Last
 	telemetry := event.TokenUsage.Reading()
-	tokens := int64(-1)
-	if telemetry.UsedTokens != nil {
-		tokens = *telemetry.UsedTokens
-	}
-	if s.contextEvents.Accept(cmp.Or(s.turn, s.lastTurn), event.TurnID, event.TokenUsage.Total.Tokens, tokens) {
+	if telemetry.UsedTokens != nil && *telemetry.UsedTokens >= 0 {
 		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ContextSample(s.row, telemetry, s.contextConfig))
 	}
 	if total := event.TokenUsage.Total.Tokens; total > s.usageTotal {

@@ -59,6 +59,7 @@ func (d *Domain) create(w http.ResponseWriter, r *http.Request) {
 | Bodies are bounded | Always `http.MaxBytesReader`; the hub and `extmgr` have `decodeJSONBody` helpers |
 | Replies | `apierr.WriteJSON`; errors `apierr.Write(w, status, err)` or `apierr.WriteCode(w, status, "stable_code", err)` |
 | Error codes are API | The web app branches on `code`. You never rename one; you add a new one |
+| Structured refusals | A domain error may expose `WireError() (string, json.RawMessage)`. RPC and HTTP relay the same code and details through `rpc.ErrorFrom`. Wrap the cause with `%w` so it survives the call. |
 | Text a person reads | `i18n.Err("namespace.key")`: the edge localizes it to the request's language (`08`). Validation messages for developers stay plain English |
 | Who may call | Check the caller's role in the handler (`userOnly`, the to-do scope wrapper); the hub passes it in a header |
 | The store | A narrow interface declared beside the handler and satisfied by `*db.DB` (`04`) |

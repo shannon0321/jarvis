@@ -497,7 +497,11 @@ func (s *Service) addHeldRows(machine string, list []proto.Session, held map[str
 // another one's CLI compacts it, else its window. 0 when nothing says.
 func contextLimit(cfg Settings, machine string, row proto.Session) int {
 	if row.Assistant && row.SessionID == cfg.Main && machine == cfg.mainRouteMachine() {
-		return rollover.SessionTargetFromProto(machine, cfg.Main, row, mainCompactWindowOf(cfg)).FullAt()
+		target := rollover.SessionTargetFromProto(machine, cfg.Main, row, mainCompactWindowOf(cfg))
+		if target.NativeContext && target.ContextWindow == 0 {
+			return 0
+		}
+		return target.FullAt()
 	}
 	_, limit := harnesspolicy.LegacyContextUsage(row)
 	return limit

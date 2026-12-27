@@ -1,7 +1,8 @@
 import { useId, useMemo, useState } from "react";
-import { contextDraft } from "../../lib/context-policy";
+import { contextDraft, hasEditableContextCapability, matchedContextModel } from "../../lib/context-policy";
+import type { AgentModel } from "../../lib/launcher-models";
 import { ContextFields } from "../ContextFields";
-import { AUTO_CHECK, EFFORT_LEVELS, providerContextOptions, type ProviderView, type FormModel, type ProviderForm } from "../../lib/providers";
+import { AUTO_CHECK, EFFORT_LEVELS, providerContextModelIds, providerContextOptions, type ProviderView, type FormModel, type ProviderForm } from "../../lib/providers";
 import { applyTiers, checkedIds, hasTiers, setTier, tierAdvice, tierLines, tiersSplit, type TierAdvice, type TierRow, type Tiers, type TierSlot } from "../../lib/provider-tiers";
 import { effortLabel } from "../../lib/routines";
 import { composing } from "../../lib/send-history";
@@ -16,17 +17,24 @@ import { t } from "../../i18n";
 
 type ModelActions = Pick<ReturnType<typeof useProviderWizardForm>, "updateModel" | "makeDefault" | "addModel">;
 
-export function ProviderWizardModels({ f, setF, set, old, folds, setFolds, ...actions }: ModelActions &
+export function ProviderWizardModels({ f, setF, set, old, nodeModels = [], folds, setFolds, ...actions }: ModelActions &
   Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF" | "set"> & {
     old: ProviderView | null;
+    nodeModels?: readonly AgentModel[];
     folds: { advanced: boolean; tiers: boolean };
     setFolds: React.Dispatch<React.SetStateAction<{ advanced: boolean; tiers: boolean }>>;
   }) {
+  const contextIds = f.kind === "launcher" ? providerContextModelIds(f, old, nodeModels) : [];
+  const showContext = f.kind === "launcher" && (
+    contextIds.length > 0
+    || Boolean(old?.context_policy && Object.keys(old.context_policy).length)
+    || Boolean(f.contextEdits && Object.keys(f.contextEdits).length)
+    || hasEditableContextCapability(providerContextOptions(f, "", old, nodeModels).capability)
+  );
   return (
     <div className="flex flex-col gap-3">
       <ModelList f={f} {...actions} />
-      {f.kind === "launcher" && (f.contextModels || old?.context_policy || old?.model_context_policies) &&
-        <LauncherContext f={f} old={old} setF={setF} />}
+      {showContext && <LauncherContext f={f} old={old} ids={contextIds} nodeModels={nodeModels} setF={setF} />}
       {hasTiers(f) && <ClaudeTiers f={f} setF={setF} saved={!!old} open={folds.tiers} onToggle={() => setFolds((current) => ({ ...current, tiers: !current.tiers }))} />}
       <Disclosure title={t("settings-providerwizard.advanced")} open={folds.advanced} onToggle={() => setFolds((current) => ({ ...current, advanced: !current.advanced }))}
         badge={folds.advanced ? undefined : hasTiers(f) ? t("settings-providerwizard.advanced_badge_claude") : t("settings-providerwizard.advanced_badge")}>
@@ -36,20 +44,25 @@ export function ProviderWizardModels({ f, setF, set, old, folds, setFolds, ...ac
   );
 }
 
-function LauncherContext({ f, old, setF }: Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF"> & { old: ProviderView | null }) {
+function LauncherContext({ f, old, ids, nodeModels, setF }: Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF"> & {
+  old: ProviderView | null;
+  ids: readonly string[];
+  nodeModels: readonly AgentModel[];
+}) {
   const [model, setModel] = useState("");
-  const ids = new Set([...Object.keys(f.contextModels ?? {}), ...Object.keys(old?.model_context_policies ?? {})]);
-  const saved = model ? old?.model_context_policies?.[model] : old?.context_policy;
+  const selected = model && ids.includes(model) ? model : "";
+  const saved = selected ? old?.model_context_policies?.[selected] : old?.context_policy;
+  const labelOf = (id: string) => f.models.find((m) => m.id === id)?.name || matchedContextModel(nodeModels, id)?.name || id;
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-card bg-surface p-3 shadow-hairline" data-launcher-context>
       <h3 className="text-meta font-medium text-ink">{t("context-policy.title")}</h3>
       <select className="focus-ring min-h-11 w-full rounded-control bg-inset px-2 text-reading text-ink" aria-label={t("context-policy.scope")}
-        value={model} onChange={(e) => setModel(e.target.value)}>
+        value={selected} onChange={(e) => setModel(e.target.value)}>
         <option value="">{t("context-policy.general")}</option>
-        {[...ids].map((id) => <option key={id} value={id}>{f.models.find((m) => m.id === id)?.name || id}</option>)}
+        {ids.map((id) => <option key={id} value={id}>{labelOf(id)}</option>)}
       </select>
-      <ContextFields options={providerContextOptions(f, model, old)} draft={f.contextEdits?.[model] ?? contextDraft(saved)}
-        onChange={(draft) => setF((form) => ({ ...form, contextEdits: { ...form.contextEdits, [model]: draft } }))} />
+      <ContextFields options={providerContextOptions(f, selected, old, nodeModels)} draft={f.contextEdits?.[selected] ?? contextDraft(saved)}
+        onChange={(draft) => setF((form) => ({ ...form, contextEdits: { ...form.contextEdits, [selected]: draft } }))} />
       <p className="text-submeta text-ink-2">{t("context-policy.future")}</p>
     </section>
   );

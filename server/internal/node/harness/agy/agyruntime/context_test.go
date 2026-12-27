@@ -2,12 +2,105 @@ package agyruntime
 
 import (
 	"testing"
+	"testing/synctest"
 
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestAGYContextKeepsItsWindowWhenTheFirstExportNamesTheModel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var snapshot agy.ContextSnapshot
+		f := newFixture(t, func(cfg *RuntimeConfig) {
+			cfg.ContextHistory = func(string) agy.ContextSnapshot { return snapshot }
+		})
+		id, agent := f.started(t, nil)
+		prompt := f.prompted(t, agent, id, "hello", "", 0)
+		snapshot = agy.ContextSnapshot{Sequence: 1}
+		agent.update(t, map[string]any{"sessionUpdate": "usage_update", "used": 128000, "size": 512000})
+		synctest.Wait()
+		if o := contextpolicy.Native(proto.Session(f.session(id).sessionRow)); o == nil || o.UsableWindowTokens != 512000 ||
+			o.UsedTokens == nil || *o.UsedTokens != 128000 || o.Basis != contextpolicy.BasisNativeUsage {
+			t.Fatalf("ACP usage = %+v", o)
+		}
+
+		snapshot = agy.ContextSnapshot{Sequence: 2, Model: "fixture-model", Used: 132000}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		row := proto.Session(f.session(id).sessionRow)
+		if o := contextpolicy.Native(row); o == nil || o.NativeModel != "fixture-model" || o.UsableWindowTokens != 512000 {
+			t.Fatalf("first model name discarded the ACP window: %+v", o)
+		}
+		checkCapacity := func(row proto.Session, used int64) {
+			t.Helper()
+			if reading := contextpolicy.Project(row); reading.State != contextpolicy.Effective || reading.LimitKind != contextpolicy.WindowCapacity ||
+				reading.LimitTokens != 512000 || reading.UsedTokens == nil || *reading.UsedTokens != used ||
+				reading.Basis != contextpolicy.BasisExportedInput || reading.AutoCompactAtTokens != 0 {
+				t.Fatalf("exported capacity reading = %+v, want %d occupied tokens", reading, used)
+			}
+		}
+		checkCapacity(row, 132000)
+
+		prompt = f.prompted(t, agent, id, "checkpoint", "", 1)
+		snapshot = agy.ContextSnapshot{Sequence: 3, Cycles: 1, Model: "fixture-model", Pre: 132000}
+		agent.update(t, map[string]any{"sessionUpdate": "usage_update", "used": 132000, "size": 512000})
+		synctest.Wait()
+		row = proto.Session(f.session(id).sessionRow)
+		if reading := contextpolicy.Project(row); reading.UsedTokens != nil || reading.State != contextpolicy.AwaitingConfirmation || reading.CompactBoundary == nil {
+			t.Fatalf("the checkpoint reused the pre-checkpoint occupation: %+v", reading)
+		}
+		snapshot = agy.ContextSnapshot{Sequence: 4, Cycles: 1, Model: "fixture-model", Used: 24000}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		checkCapacity(proto.Session(f.session(id).sessionRow), 24000)
+
+		prompt = f.prompted(t, agent, id, "switch model", "", 2)
+		snapshot = agy.ContextSnapshot{Sequence: 5, Cycles: 1, Model: "fixture-next", Used: 20000}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		row = proto.Session(f.session(id).sessionRow)
+		if o := contextpolicy.Native(row); o == nil || o.NativeModel != "fixture-next" || o.UsableWindowTokens != 0 ||
+			o.UsedTokens == nil || *o.UsedTokens != 20000 {
+			t.Fatalf("model switch context = %+v", o)
+		}
+		if reading := contextpolicy.Project(row); reading.LimitTokens != 0 || reading.State != contextpolicy.AwaitingConfirmation {
+			t.Fatalf("model switch projected the preceding window: %+v", reading)
+		}
+		f.close()
+	})
+}
+
+func TestAGYContextPolicyPartialOverrideDoesNotApplyTheLegacyWindow(t *testing.T) {
+	t.Parallel()
+	preset := proto.ContextWindowChoice{Tokens: 512000, UsableTokens: 480000, NativeSetting: "512K"}
+	capability := proto.ModelContextCapability{Contract: "acp_context_v1", Version: "1.6.4", Evidence: "fixture", DefaultWindowTokens: 512000,
+		MeterBasis: contextpolicy.BasisTotal, Windows: []proto.ContextWindowChoice{preset}, AutoCompact: &proto.ContextTokenRange{Min: 1, Max: 480000}}
+	for _, tc := range []struct {
+		name            string
+		policy          proto.ContextPolicy
+		preset, compact string
+	}{
+		{name: "window", policy: proto.ContextPolicy{ContextWindowTokens: new(512000)}, preset: "512K"},
+		{name: "compact", policy: proto.ContextPolicy{AutoCompactTokens: new(400000)}, compact: "400000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding, err := contextpolicy.Bind("fixture", "model", "", "revision", &capability, nil, contextpolicy.Layer{Policy: &tc.policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := row{nativeRow: nativeRow{Main: true, Window: 256000}}
+			setContextBinding(&s, binding)
+			profile := (&Runtime{}).profileFor(s)
+			if profile.Window != 0 || profile.ContextPreset != tc.preset || profile.CompactOverride != tc.compact {
+				t.Fatalf("partial policy leaked the legacy checkpoint window: %+v", profile)
+			}
+		})
+	}
+}
 
 func TestContextPolicyAGYPresetKeepsNativeReserveAndIndependentOverride(t *testing.T) {
 	preset := proto.ContextWindowChoice{Tokens: 900000, UsableTokens: 786432, NativeSetting: "900K"}
@@ -30,7 +123,7 @@ func TestContextPolicyAGYPresetKeepsNativeReserveAndIndependentOverride(t *testi
 	}
 	row := (*proto.Session)(&s.sessionRow)
 	sample := contextUsageSample(*row, 786432)
-	sample.Basis, sample.UsedTokens = "native_usage", proto.Int64(300001)
+	sample.Basis, sample.UsedTokens = contextpolicy.BasisNativeUsage, proto.Int64(300001)
 	harness.ObserveContext(row, harness.ContextPositionOf(*row), sample)
 	if o := contextpolicy.Native(*row); o.SelectedWindowTokens != 900000 || o.UsableWindowTokens != 786432 {
 		t.Fatalf("native windows = %+v", o)

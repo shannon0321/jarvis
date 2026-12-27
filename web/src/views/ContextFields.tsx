@@ -14,7 +14,7 @@ export function ContextFields({ draft, options, onChange }: {
     <div className="@container/fields" data-context-fields>
       <div className="grid min-w-0 gap-3 @min-[34rem]/fields:grid-cols-2">
         {contextFields.map((key) => {
-          const { value, label, inherited, choices, source, hint, editable, valid } = contextField(key, options, draft[key]);
+          const { value, label, inherited, choices, source, hint, editable, valid } = contextField(key, options, draft);
           const set = (next: string) => onChange({ ...draft, [key]: next });
           const field = id + key;
           const placeholder = inherited != null ? formatNumber(inherited) : t("context-policy.native");

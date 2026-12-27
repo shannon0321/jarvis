@@ -1,4 +1,4 @@
-List domains or keys by prefix. Describe before edits. Writes apply immediately with a revert token. Probe self changes. A failed next turn reverts them. Use native cards for connections, gateways and secrets. Keep secrets out of chat. Respect owner scope and authorization quotes. context_policy replaces overrides for new starts. Set context_window_tokens (capacity) or auto_compact_tokens (trigger) as positive integers. Omit the object to keep current overrides. Send {} to inherit both. Check sources and native confirmation.
+List domains or keys by prefix. Describe before edits. Writes apply immediately with a revert token. Probe self changes. A failed next turn reverts them. Use native cards for connections, gateways and secrets. Keep secrets out of chat. Respect owner scope and authorization quotes. See tool_info("persona_settings") for context_policy, model uses and rollback.
 
 ```json
 {

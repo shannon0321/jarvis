@@ -211,7 +211,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Stop, follow up, or resume. Context overrides require a stopped Agent and owner approval.",
+    "description": "Stop, follow up or resume. Changing context limits (tokens) requires owner approval and a stopped Agent.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -233,6 +233,7 @@
         },
         "context_policy": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "context_window_tokens": {
               "type": "integer",

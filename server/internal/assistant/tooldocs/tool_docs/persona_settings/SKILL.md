@@ -1,6 +1,7 @@
 ---
 summary: Inspect and update Persona settings, extensions, launchers, model bindings, tool_policy, hooks, mcp_sources, and standing authorizations.
 shared_topics:
+  - context-policy
   - read-pagination
   - standing-instructions
 ---
@@ -15,6 +16,7 @@ Use `persona_settings` to inspect (`list`, `describe`, `get`), dry-run (`dry_run
 - Reading a key's exact schema, risk level, apply semantics, and current value (`action: "describe", key: "..."` — ALWAYS `describe` before changing!).
 - Changing settings, extensions (`extension.<id>`), managed launchers (`launchers`), model bindings (`models.<use>`), `tool_policy`, `hooks`, `mcp_sources`, `lego_bundle`, `connections.a2a`, or `assistant.standing_authorizations` when the owner asks.
 - Undoing a previous receipt-backed write (`action: "revert", value: "<revert_token>"`).
+- For context limits, describe the target key and check its supported fields first. A supplied `context_policy` replaces that scope’s overrides for future starts. Send `{}` to restore inheritance.
 
 ## When NOT to use
 

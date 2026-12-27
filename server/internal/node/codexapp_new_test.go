@@ -16,6 +16,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/desktop"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -139,6 +140,21 @@ func TestACodexAppStartRefusesWhatTheAppCannotRun(t *testing.T) {
 	_, err := startCodexApp(t, n, map[string]any{"cwd": dir, "launcher": "codex-app", "prompt": "hi"})
 	if code, data := refusalOf(t, err); code != "codex_read_only" || data["delivered"] != deliveredNone {
 		t.Fatalf("no App: %v", err)
+	}
+}
+
+func TestCodexAppStartRefusesBoundContextBeforeOpeningDesktop(t *testing.T) {
+	shellLaunchers(t)
+	n := &Node{home: t.TempDir()}
+	p := runtimeStartParams{Launcher: codexAppLauncher, ContextBinding: &proto.LaunchBinding{}, Prompt: "Inspect"}
+	session, err, handled := n.startInCodexApp(t.Context(), p, "")
+	if code, _ := contextpolicy.ErrorDetails(err); !handled || session != nil || code != contextpolicy.Unsupported {
+		t.Fatalf("desktop start = (%v, %v, %t), code = %q", session, err, handled, code)
+	}
+	// An identically named shell launcher still belongs to the normal start path.
+	shellLaunchers(t, codexAppLauncher)
+	if _, err, handled := n.startInCodexApp(t.Context(), p, ""); handled || err != nil {
+		t.Fatalf("shell launcher claimed by desktop: %v (%t)", err, handled)
 	}
 }
 

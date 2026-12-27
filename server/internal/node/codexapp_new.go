@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
@@ -129,6 +130,9 @@ func (n *Node) startInCodexApp(ctx context.Context, p runtimeStartParams, nameHi
 }
 
 func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHint string) (*proto.Session, error) {
+	if p.ContextBinding != nil {
+		return nil, contextpolicy.Refuse(contextpolicy.Unsupported)
+	}
 	if n.sessionScope != nil {
 		return nil, refusal("desktop_scope_unavailable", "Desktop sessions are unavailable in a scoped node.", nil)
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -259,13 +258,13 @@ func (s *Service) updateTierContext(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := ProfileActor{Kind: "device", Name: r.Header.Get(assistantwire.DeviceNameHeader)}
 	tier := r.PathValue("tier")
-	err = s.saveTierContext(r.Context(), in.Profile, tier, *in.Version, policy, actor)
-	if errors.Is(err, approvalops.ErrStale) {
+	status, err := s.saveTierContext(r.Context(), in.Profile, tier, *in.Version, policy, actor)
+	if status == http.StatusConflict {
 		apierr.WriteCode(w, http.StatusConflict, "model_config_conflict", i18n.Err("assistant-models.err_conflict"))
 		return
 	}
 	if err != nil {
-		writeModelSettingsError(w, http.StatusInternalServerError, err)
+		writeModelSettingsError(w, status, err)
 		return
 	}
 	apierr.WriteJSON(w, assistantwire.TierContextReceipt{Tier: tier, Profile: in.Profile, Policy: *policy})

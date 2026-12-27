@@ -546,7 +546,29 @@ func (s *Service) askLauncherModels(ctx context.Context, machine, name string, r
 	return s.readLauncherCatalog(ctx, machine, name, refresh, false)
 }
 
+type launcherCatalogMemoKey struct{}
+
+// launcherCatalogMemo pins one directory read per source while projecting settings for one launcher.
+type launcherCatalogMemo map[[2]string]struct {
+	catalog proto.LauncherModels
+	err     error
+}
+
 func (s *Service) readLauncherCatalog(ctx context.Context, machine, name string, refresh, reprobe bool) (proto.LauncherModels, error) {
+	memo, _ := ctx.Value(launcherCatalogMemoKey{}).(launcherCatalogMemo)
+	if memo == nil || refresh {
+		return s.loadLauncherCatalog(ctx, machine, name, refresh, reprobe)
+	}
+	key := [2]string{machine, name}
+	entry, ok := memo[key]
+	if !ok {
+		entry.catalog, entry.err = s.loadLauncherCatalog(ctx, machine, name, false, false)
+		memo[key] = entry
+	}
+	return entry.catalog, entry.err
+}
+
+func (s *Service) loadLauncherCatalog(ctx context.Context, machine, name string, refresh, reprobe bool) (proto.LauncherModels, error) {
 	if err := s.launcherScopeErr(ctx, machine, name); err != nil {
 		return proto.LauncherModels{}, err
 	}

@@ -49,6 +49,7 @@ type codexConn struct {
 	mu                  sync.Mutex
 	asks                map[string]context.CancelFunc // server request id → the phone question waiting for it
 	turnID              string                        // the turn running, "" when idle
+	lastTurnID          string                        // last native completion
 	files               map[string][]string           // fileChange item id → paths, for the approval card
 	mcpCalls            map[string]codexMCPCall       // mcpToolCall item id → the call, for its approval's hooks
 	threadID            string

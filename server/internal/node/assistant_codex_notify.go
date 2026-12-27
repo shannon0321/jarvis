@@ -48,6 +48,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case appserver.TurnStarted:
 		n.ttft.armIfUnarmed(p.id, time.Now(), ev.Turn.ID)
 		c.mu.Lock()
+		c.contextEvents.BindIdleCompactionTurn(ev.Turn.ID, c.lastTurnID)
 		c.turnID = ev.Turn.ID
 		c.loop = codexCompactionLoop{}
 		c.mu.Unlock()
@@ -67,6 +68,14 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			n.emitDelta(p.id, "")
 		}
 	case appserver.ItemStarted:
+		if ev.Item.Type == "contextCompaction" {
+			c.mu.Lock()
+			if c.turnID == "" {
+				c.contextEvents.BindIdleCompactionTurn(ev.TurnID, c.lastTurnID)
+			}
+			c.mu.Unlock()
+			return
+		}
 		if ev.Item.Type == "fileChange" {
 			c.mu.Lock()
 			c.files[ev.Item.ID] = ev.Item.Paths()
@@ -114,19 +123,20 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			n.ttft.firstToken(p.id, time.Now(), ev.TurnID)
 		}
 	case appserver.TokenUsageUpdated:
-		n.prefixObserver().Request(p.id, c.turnModel(), fmt.Sprint(ev.TokenUsage.Total.Tokens), ev.TokenUsage.Reading())
-		if input := ev.TokenUsage.Last.Input; input != nil {
-			c.noteRequest(*input, ev.TokenUsage.Window, c.turnModel())
+		model := c.turnModel()
+		if input := ev.TokenUsage.Last.Input; input != nil && *input >= 0 {
 			c.mu.Lock()
-			valid := c.contextEvents.Accept(c.turnID, ev.TurnID, ev.TokenUsage.Total.Tokens, *input)
-			model := c.speedModel
+			valid := c.contextEvents.Accept(c.turnID, "", ev.TurnID, ev.TokenUsage.Total.Tokens)
 			config := c.contextConfig
 			c.mu.Unlock()
 			if valid {
+				reading := ev.TokenUsage.Reading()
+				n.prefixObserver().Request(p.id, model, fmt.Sprint(ev.TokenUsage.Total.Tokens), reading)
+				c.noteRequest(*input, ev.TokenUsage.Window, model)
 				p.mu.Lock()
 				row := proto.Session{Facets: p.liveContext, Model: model}
 				at := harness.ContextPositionOf(row)
-				updated := p.observeContextLocked(at, codex.ContextSample(row, ev.TokenUsage.Reading(), config))
+				updated := p.observeContextLocked(at, codex.ContextSample(row, reading, config))
 				p.mu.Unlock()
 				if updated {
 					n.notifySessionsSoon()
@@ -156,11 +166,12 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case appserver.TurnCompleted:
 		c.mu.Lock()
 		activeTurn := c.turnID
-		if activeTurn != "" && activeTurn != ev.Turn.ID {
+		if ev.Turn.ID != "" && ev.Turn.ID == c.lastTurnID || activeTurn != "" && activeTurn != ev.Turn.ID ||
+			!c.contextEvents.CompleteTurn(activeTurn, ev.Turn.ID) {
 			c.mu.Unlock()
 			return
 		}
-		c.turnID = ""
+		c.turnID, c.lastTurnID = "", ev.Turn.ID
 		c.mu.Unlock()
 		n.ttft.clearPending(p.id)
 		if activeTurn == "" {

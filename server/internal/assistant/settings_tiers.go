@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
@@ -17,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tiersync"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -119,10 +124,17 @@ func (s *Service) tierContext(ctx context.Context, tier ModelTier) (models.Selec
 			continue
 		}
 		selected, err := s.selectLaunchContext(ctx, machine, req, nil, tier)
-		if err == nil {
+		if err == nil && selected.ContextCapability != nil {
 			return selected, nil
 		}
-		admission = err
+		if err != nil {
+			// A later computer without evidence does not supersede a concrete policy refusal.
+			prior, _ := contextpolicy.ErrorDetails(admission)
+			code, _ := contextpolicy.ErrorDetails(err)
+			if prior == "" || prior == contextpolicy.Unverified || code != "" && code != contextpolicy.Unverified {
+				admission = err
+			}
+		}
 	}
 	return models.Selection{}, admission
 }
@@ -132,26 +144,57 @@ func (s *Service) tierContextSettingsDetails(ctx context.Context) any {
 	if err != nil {
 		return nil
 	}
-	out := map[string]map[string]contextpolicy.Report{}
+	type target struct {
+		profile, name string
+		tier          ModelTier
+	}
+	groups := map[string][]target{}
 	for _, profile := range profiles.Profiles {
-		tiers := map[string]contextpolicy.Report{}
 		for name, tier := range profile.Tiers {
-			managed, _ := s.managedNamed(ctx, tier.Launcher)
-			if contextpolicy.Empty(tier.ContextPolicy) && (managed.Catalog == nil || len(managed.Catalog.ContextModels) == 0) {
-				continue
-			}
-			selected, err := s.tierContext(ctx, tier)
-			requested, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: tier.ContextPolicy})
-			report := contextpolicy.Describe(contextpolicy.TierDefault, requested, selected.ContextBinding, nil, selected.ContextCapability)
-			if code, _ := contextpolicy.ErrorDetails(err); code != "" {
-				report.Reason = code
-			}
-			tiers[name] = report
-		}
-		if len(tiers) > 0 {
-			out[profile.ID] = tiers
+			groups[tier.Launcher] = append(groups[tier.Launcher], target{profile.ID, name, tier})
 		}
 	}
+	// A single read budget covers the settings report, including cold catalogs.
+	ctx, cancel := context.WithTimeout(ctx, modelcatalog.ManagerReadTimeout)
+	defer cancel()
+	out := map[string]map[string]contextpolicy.Report{}
+	var mu sync.Mutex
+	var reads errgroup.Group
+	reads.SetLimit(4)
+	for _, group := range groups {
+		if ctx.Err() != nil {
+			break
+		}
+		reads.Go(func() error {
+			ctx := context.WithValue(ctx, launcherCatalogMemoKey{}, launcherCatalogMemo{})
+			for _, target := range group {
+				if ctx.Err() != nil {
+					break
+				}
+				tier := target.tier
+				selected, err := s.tierContext(ctx, tier)
+				if contextpolicy.Empty(tier.ContextPolicy) && selected.ContextCapability == nil {
+					managed, _ := s.managedNamed(ctx, tier.Launcher)
+					if managed.Catalog == nil || len(managed.Catalog.ContextModels) == 0 {
+						continue
+					}
+				}
+				requested, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: tier.ContextPolicy})
+				report := contextpolicy.Describe(contextpolicy.TierDefault, requested, selected.ContextBinding, nil, selected.ContextCapability)
+				if code, _ := contextpolicy.ErrorDetails(err); code != "" {
+					report.Reason = code
+				}
+				mu.Lock()
+				if out[target.profile] == nil {
+					out[target.profile] = map[string]contextpolicy.Report{}
+				}
+				out[target.profile][target.name] = report
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	_ = reads.Wait()
 	return map[string]any{"context": out}
 }
 
@@ -192,32 +235,41 @@ func tierProfiles(profiles []ModelProfile) []settings.TierProfile {
 
 // The web editor changes only the displayed profile and tier. The proposal checks
 // the store revision again after catalog validation, without holding a lock over I/O.
-func (s *Service) saveTierContext(ctx context.Context, profile, tier string, version time.Time, policy *proto.ContextPolicy, actor ProfileActor) error {
+func (s *Service) saveTierContext(ctx context.Context, profile, tier string, version time.Time, policy *proto.ContextPolicy, actor ProfileActor) (int, error) {
 	ps, _, err := s.readModelProfiles(ctx)
 	if err != nil {
-		return err
+		return http.StatusInternalServerError, err
 	}
 	state, err := s.readModelProfileState(ctx)
 	if err != nil {
-		return err
+		return http.StatusInternalServerError, err
 	}
 	i := slices.IndexFunc(ps.Profiles, func(p ModelProfile) bool { return p.ID == profile })
 	if i < 0 || state.Active != profile || !ps.Profiles[i].UpdatedAt.Equal(version) {
-		return approvalops.ErrStale
+		return http.StatusConflict, approvalops.ErrStale
 	}
 	if row, ok := ps.Profiles[i].Tiers[tier]; !ok || proto.IsExternalLauncher(row.Launcher) {
-		return approvalops.ErrStale
+		return http.StatusConflict, approvalops.ErrStale
 	}
 	edit := settings.TierEdit{Tier: tier, Profiles: []string{profile}, ContextPolicy: policy}
 	proposal, err := s.settingsTool.ProposeTierEdit(tierProfiles(ps.Profiles), ps.Revision, edit)
-	if err != nil || proposal.Unchanged() {
-		return err
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	if proposal.Unchanged() {
+		return http.StatusOK, nil
 	}
 	if err := s.checkTierContext(ctx, proposal); err != nil {
-		return err
+		return http.StatusBadRequest, err
 	}
 	_, err = s.saveTierEdit(ctx, proposal, actor)
-	return err
+	if err == nil {
+		return http.StatusOK, nil
+	}
+	if errors.Is(err, approvalops.ErrStale) {
+		return http.StatusConflict, err
+	}
+	return http.StatusInternalServerError, err
 }
 
 func (s *Service) checkTierContext(ctx context.Context, proposal settings.TierProposal) error {

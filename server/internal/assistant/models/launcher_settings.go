@@ -24,12 +24,13 @@ import (
 // LauncherControl connects the settings tool to the Web editor's transactions
 // and the Manager's native owner approval coordinator.
 type LauncherControl struct {
-	Approve  func(context.Context, proto.Interaction, approval.Operation) (approval.Outcome, error)
-	Random   func(int) string
-	Validate func(context.Context, LauncherInput) error
-	Save     func(context.Context, LauncherInput, *StoredLauncher) (StoredLauncher, error)
-	Delete   func(context.Context, string, string) (bool, int, error)
-	Taken    func(context.Context, []StoredLauncher, string) bool
+	Approve      func(context.Context, proto.Interaction, approval.Operation) (approval.Outcome, error)
+	Random       func(int) string
+	Validate     func(context.Context, LauncherInput) error
+	CheckContext func(context.Context, LauncherInput, *StoredLauncher, StoredLauncher) error
+	Save         func(context.Context, LauncherInput, *StoredLauncher) (StoredLauncher, error)
+	Delete       func(context.Context, string, string) (bool, int, error)
+	Taken        func(context.Context, []StoredLauncher, string) bool
 	// Main is the launcher the main conversation runs on: removing it would leave the main conversation nothing to run
 	// on, so remove refuses it until the main conversation is switched to another (assistant.launcher checks that one).
 	Main func(context.Context) string
@@ -240,6 +241,9 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		proposed = *old
 	} else {
 		proposed, err = d.PrepareLauncher(v.pending(in), old, pendingSeal)
+		if err == nil {
+			err = c.CheckContext(ctx, in, old, proposed)
+		}
 		if err != nil {
 			if refusal, ok := contextpolicy.RefusalResult(err); ok {
 				return refusal

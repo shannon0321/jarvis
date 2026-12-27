@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -466,11 +467,6 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l.KeySealed = in.KeyRefSealed
 	}
 	in.applyProvider(&l)
-	if in.ContextPolicy != nil || in.ModelContextPolicies != nil || in.ContextModels != nil {
-		if err := validateDeclaredContext(l); err != nil {
-			return StoredLauncher{}, err
-		}
-	}
 	if l.CatalogOnly && (len(l.Args) > 0 || l.Kind == "api" || l.AgentType() != "claude" || !l.MessagesBase() || l.BaseURL == "" || !slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == l.Model })) {
 		return StoredLauncher{}, i18n.Err("assistant-models_launchers.err_model_required")
 	}
@@ -520,7 +516,43 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	return l, nil
 }
 
-func validateDeclaredContext(l StoredLauncher) error {
+func (in LauncherInput) EditsContext() bool {
+	return in.ContextPolicy != nil || in.ModelContextPolicies != nil || in.ContextModels != nil
+}
+
+// SameContextCatalog reports whether the saved launcher can supply catalog evidence for the proposed settings.
+// Scope is checked separately for each computer.
+func (l StoredLauncher) SameContextCatalog(old StoredLauncher) bool {
+	if l.Name != old.Name || l.AgentType() != old.AgentType() || !slices.Equal(l.Args, old.Args) ||
+		cmp.Or(l.Kind, "launcher") != cmp.Or(old.Kind, "launcher") || cmp.Or(l.API, "messages") != cmp.Or(old.API, "messages") ||
+		l.LaunchBaseURL() != old.LaunchBaseURL() || l.Proxy != old.Proxy || l.NoProxy != old.NoProxy ||
+		l.BearerAuth() != old.BearerAuth() || l.KeySealed != old.KeySealed || l.HeadersSealed != old.HeadersSealed || l.EnvSealed != old.EnvSealed ||
+		l.CatalogOnly != old.CatalogOnly || l.CustomModel != old.CustomModel || l.SmallModel != old.SmallModel ||
+		l.OpusModel != old.OpusModel || l.SonnetModel != old.SonnetModel || l.HaikuModel != old.HaikuModel || l.FableModel != old.FableModel {
+		return false
+	}
+	// A static or engine-provided catalog uses only the explicit capability declarations from Catalog.
+	spec := func(l StoredLauncher) proto.CatalogSpec {
+		v := *cmp.Or(l.Catalog, &proto.CatalogSpec{})
+		if l.CatalogOnly || v.Source.Kind == "" {
+			v = proto.CatalogSpec{ContextModels: v.ContextModels}
+		}
+		if len(v.ContextModels) == 0 {
+			v.ContextModels = nil
+		}
+		return v
+	}
+	return reflect.DeepEqual(spec(l), spec(old)) && (!l.CatalogOnly || slices.EqualFunc(l.Models, old.Models, func(a, b proto.ProviderModel) bool {
+		return a.ID == b.ID && a.ContextWindow == b.ContextWindow && a.MaxOutputTokens == b.MaxOutputTokens &&
+			a.DefaultEffort == b.DefaultEffort && a.NoEffort == b.NoEffort && slices.Equal(a.Efforts, b.Efforts) && slices.Equal(a.AllEfforts, b.AllEfforts)
+	}))
+}
+
+// CheckContext validates policy edits against declarations and exact model rows reported by the launcher.
+func (in LauncherInput) CheckContext(l StoredLauncher, read func() proto.LauncherModels) error {
+	if !in.EditsContext() {
+		return nil
+	}
 	configured := make(map[string]proto.ContextPolicy, len(l.ModelContextPolicies)+1)
 	if !contextpolicy.Empty(l.ContextPolicy) {
 		configured[l.Model] = proto.ContextPolicy{}
@@ -533,8 +565,10 @@ func validateDeclaredContext(l StoredLauncher) error {
 	if len(configured) > 0 && l.Kind == "api" {
 		return contextpolicy.Refuse(contextpolicy.Unsupported)
 	}
+	var catalog proto.LauncherModels
 	for _, model := range slices.Sorted(maps.Keys(configured)) {
 		var capability *proto.ModelContextCapability
+		revision := l.Revision()
 		if l.Catalog != nil {
 			if declared, ok := l.Catalog.ContextModels[model]; ok {
 				capability = &declared
@@ -545,7 +579,16 @@ func validateDeclaredContext(l StoredLauncher) error {
 		if i := slices.IndexFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == model }); i >= 0 {
 			effort = cmp.Or(l.Models[i].DefaultEffort, effort)
 		}
-		if _, err := contextpolicy.Bind(l.Name, model, effort, l.Revision(), capability, nil,
+		if capability == nil {
+			if read != nil {
+				catalog, read = read(), nil
+			}
+			_, row := matchSelection(catalog.Models, model, false, false)
+			if contextpolicy.MatchesModel(row, model) {
+				capability, revision, effort = row.ContextCapability, catalog.CatalogFingerprint, cmp.Or(effort, row.DefaultEffort)
+			}
+		}
+		if _, err := contextpolicy.Bind(l.Name, model, effort, revision, capability, nil,
 			contextpolicy.Layer{Policy: &policy, Source: contextpolicy.LauncherModelDefault},
 			contextpolicy.Layer{Policy: l.ContextPolicy, Source: contextpolicy.LauncherDefault}); err != nil {
 			return err

@@ -3,9 +3,12 @@ package plandecode
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -40,9 +43,23 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 	if !isObject || len(wire) == 0 {
 		return nil, nil, problems
 	}
+	var input struct {
+		Tasks []json.RawMessage `json:"tasks"`
+	}
+	if err := jsonv2.Unmarshal(args, &input); err != nil {
+		return nil, nil, append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("arguments: %w", err)))
+	}
 	if briefsOptional {
 		itemSchema["required"] = []any{"title", "prompt", "machine"}
 	}
+	itemProperties := itemSchema["properties"].(map[string]any)
+	// Legacy fields are read even though they are no longer advertised.
+	for _, field := range []string{"workers", "machine_policy", "part_of"} {
+		itemProperties[field] = map[string]any{}
+	}
+	itemProperties["role"] = map[string]any{"type": "string"}
+	// Policy validation supplies a context-specific refusal for both tasks and workers.
+	itemProperties["context_policy"] = map[string]any{}
 	var parent *planwire.Parent
 	ref, hasRef := top["part_of"].(string)
 	group, hasGroup := top["group"].(string)
@@ -54,14 +71,7 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		at := fmt.Sprintf("task %d", i+1)
 		before := len(problems)
 		fields, _ := raw.(map[string]any)
-		role, hasRole := fields["role"]
-		delete(fields, "role")
-		workers, hasWorkers := fields["workers"] // no longer offered: several Agents are several subtasks of one request
-		delete(fields, "workers")
-		policy, hasPolicy := fields["machine_policy"] // no longer offered: old calls still set it
-		delete(fields, "machine_policy")
 		if value, given := fields["part_of"]; given {
-			delete(fields, "part_of")
 			if v, ok := value.(string); ok {
 				v = strings.TrimSpace(v)
 				if v != "" && (!strings.HasPrefix(v, "todo_") || len(v) == len("todo_") || strings.IndexFunc(v, unicode.IsSpace) >= 0) {
@@ -75,56 +85,26 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 				problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: part_of should be a string", at)))
 			}
 		}
-		contextRequest, contextErr := takeContextPolicy(fields)
-		if contextErr != nil {
-			problems = append(problems, fmt.Errorf("%s: %w", at, contextErr))
-		}
 		for problem := range jsonsubset.Violations(itemSchema, raw, at) {
 			problems = append(problems, schemaProblem(problem))
 		}
-		if hasRole {
-			fields["role"] = role
-			if _, ok := role.(string); !ok {
-				problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: role should be a string", at)))
+		schemaOK := len(problems) == before
+		readPolicy := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, policy **proto.ContextPolicy) error {
+			value, err := dec.ReadValue()
+			if err != nil {
+				return err
 			}
-		}
-		var workerPolicies []*proto.ContextPolicy
-		if hasWorkers {
-			if list, ok := workers.([]any); ok {
-				workerPolicies = make([]*proto.ContextPolicy, len(list))
-				for j, rawWorker := range list {
-					field, _ := rawWorker.(map[string]any)
-					workerPolicy, err := takeContextPolicy(field)
-					if err != nil {
-						problems = append(problems, fmt.Errorf("%s worker %d: %w", at, j+1, err))
-					}
-					workerPolicies[j] = workerPolicy
-				}
+			*policy, err = contextpolicy.Decode(value)
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s%s: %w", at, dec.StackPointer(), err))
 			}
-			fields["workers"] = workers
-		}
-		if hasPolicy {
-			fields["machine_policy"] = policy
-		}
-		// JSON Schema integers include values spelled 1.0 or 1e0.
-		if attachments, ok := fields["attachments"].([]any); ok {
-			for j, value := range attachments {
-				if n, ok := value.(json.Number); ok {
-					if f, err := n.Float64(); err == nil && f == math.Trunc(f) && f > 0 && f < float64(math.MaxInt) {
-						attachments[j] = int(f)
-					}
-				}
-			}
-		}
-		data, _ := json.Marshal(raw)
-		err := json.Unmarshal(data, &tasks[i])
-		tasks[i].ContextPolicy = contextRequest
-		for j, workerPolicy := range workerPolicies {
-			if j < len(tasks[i].Workers) {
-				tasks[i].Workers[j].ContextPolicy = workerPolicy
-			}
-		}
-		if err != nil && len(problems) == before {
+			return nil
+		})
+		err := jsonv2.Unmarshal(input.Tasks[i], &tasks[i], jsonv2.RejectUnknownMembers(true),
+			json.ReportErrorsWithLegacySemantics(true), // Keep decoding fields for contextual validation.
+			jsonv2.WithUnmarshalers(jsonv2.JoinUnmarshalers(readPolicy, jsonv2.UnmarshalFunc(attachmentIndex))))
+		tasks[i].PartOf = "" // The legacy value was consumed as the plan's parent.
+		if err != nil && schemaOK {
 			problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: %w", at, err)))
 		}
 	}
@@ -135,14 +115,17 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 	return tasks, parent, problems
 }
 
-func takeContextPolicy(fields map[string]any) (*proto.ContextPolicy, error) {
-	value, exists := fields["context_policy"]
-	if !exists {
-		return nil, nil
+// JSON Schema integers include values spelled 1.0 or 1e0.
+func attachmentIndex(raw []byte, index *int) error {
+	err := json.Unmarshal(raw, index)
+	if err == nil {
+		return nil
 	}
-	delete(fields, "context_policy")
-	raw, _ := json.Marshal(value)
-	return contextpolicy.Decode(raw)
+	if f, parseErr := strconv.ParseFloat(string(raw), 64); parseErr == nil && f == math.Trunc(f) && f > 0 && f < float64(math.MaxInt) {
+		*index = int(f)
+		return nil
+	}
+	return err
 }
 
 // schemaProblem is a schema violation with its refusal code: over a length or a count is too long, any other is an

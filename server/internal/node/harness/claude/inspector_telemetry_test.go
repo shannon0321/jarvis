@@ -217,3 +217,70 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 		t.Fatalf("context window = %d", switchedRow.ContextWindow)
 	}
 }
+
+func TestClaudeNativeCompactionDenominatorSurvivesResultModelAliases(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, streamModel, resultModel string
+		window, threshold              int64
+	}{
+		{"400K", "gateway/example", "example", 400000, 367000},
+		{"1M", "example[1m]", "example", 1000000, 967000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := connect(t)
+			_ = take(t, f.ctx, f.hello)
+			p := f.start(t, "Inspect usage", nil)
+			_ = take(t, f.ctx, p.received)
+			p.emit(t, `{"type":"system","subtype":"init","claude_code_version":"2.1.330"}`)
+
+			for turn := 1; turn <= 2; turn++ {
+				streamModel, resultModel := tc.streamModel, tc.resultModel
+				if turn == 2 {
+					f.call(t, "session.send", map[string]string{"session_id": sid, "text": "Inspect again"}, nil)
+					_ = take(t, f.ctx, p.received)
+					streamModel, resultModel = resultModel, streamModel
+				}
+				input := int64(1000 * turn)
+				p.emit(t,
+					fmt.Sprintf(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"message-%d","model":%q,"usage":{"input_tokens":%d}}}}`,
+						turn, streamModel, input),
+					fmt.Sprintf(`{"type":"result","subtype":"success","modelUsage":{%q:{"contextWindow":%d},"side-model":{"contextWindow":64000}}}`,
+						resultModel, tc.window))
+
+				var control struct {
+					ID      string `json:"request_id"`
+					Request struct{ Subtype string }
+				}
+				raw := take(t, f.ctx, p.received)
+				if err := json.Unmarshal(raw, &control); err != nil || control.Request.Subtype != "get_context_usage" {
+					t.Fatalf("get_context_usage request = %s (%v)", raw, err)
+				}
+				before := waitRow(t, f, func(row proto.Session) bool {
+					o := contextpolicy.Native(row)
+					return row.Status == proto.StatusIdle && o != nil && o.UsedTokens != nil && *o.UsedTokens == input
+				})
+				if o := contextpolicy.Native(before); o.SelectedWindowTokens != tc.window || o.NativeModel != tc.streamModel {
+					t.Fatalf("turn %d result lost the active model or window: %+v", turn, o)
+				}
+				if got := contextpolicy.Project(before); turn == 2 && (got.LimitTokens != tc.threshold || got.LimitKind != contextpolicy.RegularCompaction) {
+					t.Fatalf("the second result changed the confirmed denominator: %+v", got)
+				}
+
+				summary := input + 200
+				p.emit(t, fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"totalTokens":%d,"rawMaxTokens":%d,"maxTokens":%d,"autoCompactThreshold":%d,"isAutoCompactEnabled":true}}}`,
+					control.ID, summary, tc.window, tc.window, tc.threshold))
+				row := waitRow(t, f, func(row proto.Session) bool {
+					o := contextpolicy.Native(row)
+					return o != nil && o.UsedTokens != nil && *o.UsedTokens == summary
+				})
+				got := contextpolicy.Project(row)
+				if got.UsableWindowTokens != tc.window || got.LimitTokens != tc.threshold ||
+					got.LimitKind != contextpolicy.RegularCompaction || got.State != contextpolicy.Effective {
+					t.Fatalf("turn %d native usage = %+v, want window %d and limit %d", turn, got, tc.window, tc.threshold)
+				}
+			}
+		})
+	}
+}

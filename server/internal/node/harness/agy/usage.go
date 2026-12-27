@@ -185,6 +185,9 @@ func (u *agyTranscriptUsage) observeCheckpoint(at time.Time) {
 
 func (u *agyTranscriptUsage) observePlanner(step agyStep) (proto.TokenUsage, bool) {
 	if model := step.normalizedModel(); model != "" {
+		if u.model != "" && u.model != model {
+			u.contextTokens, u.contextWindow = 0, 0
+		}
 		u.model = model
 		if at := nativeTime(step.CreatedAt); !at.IsZero() {
 			u.modelAt = at

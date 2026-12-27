@@ -47,7 +47,7 @@ func applyContextHistoryLocked(s *row, n *native, snapshot agy.ContextSnapshot) 
 	setNativeContext(s, n)
 	row := (*proto.Session)(&s.sessionRow)
 	sample := proto.NativeObservation{
-		NativeModel: snapshot.Model, Basis: "exported_input", NominalWindowTokens: int64(snapshot.Window),
+		NativeModel: snapshot.Model, NominalWindowTokens: int64(snapshot.Window),
 	}
 	cycles := snapshot.Cycles - n.contextCycles
 	if cycles > 0 {
@@ -59,6 +59,9 @@ func applyContextHistoryLocked(s *row, n *native, snapshot agy.ContextSnapshot) 
 	}
 	if snapshot.Used > 0 {
 		sample.UsedTokens, sample.Evidence = proto.Int64(int64(snapshot.Used)), "agy.planner_response"
+	}
+	if sample.UsedTokens != nil || cycles > 0 {
+		sample.Basis = contextpolicy.BasisExportedInput
 	}
 	harness.ObserveContextBoundaries(row, harness.ContextPositionOf(*row), cycles, sample)
 	n.contextExport, n.contextCycles = snapshot.Sequence, snapshot.Cycles

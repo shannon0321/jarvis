@@ -221,6 +221,34 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     expect(host.querySelector("[data-overview-runtime]")).toBeNull();
   });
 
+  it("shows pending and mismatch context states from contextProgress without a provisional progress bar", async () => {
+    upsertSession(baseSession({
+      facets: {
+        context_telemetry: { state: "awaiting_confirmation", limit_tokens: 900_000 },
+        context_binding: { fingerprint: "f1", catalog_fingerprint: "c1", launcher: "claude", model: "sonnet", policy: { context_window_tokens: 900_000 }, window_source: "call" },
+      },
+    }));
+    await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+    expect(host.querySelector("[data-overview-context] [role=progressbar]")).toBeNull();
+    const pending = host.querySelector("[data-overview-context-state=pending]")!;
+    expect(pending.textContent).toContain(t("chat-modelpill.context_wait"));
+    expect(pending.textContent).toContain(t("context-policy.awaiting"));
+
+    upsertSession(baseSession({
+      facets: {
+        context_telemetry: { state: "mismatch", used_tokens: 20_000, limit_tokens: 80_000, usable_window_tokens: 200_000 },
+        context_binding: { fingerprint: "f2", catalog_fingerprint: "c1", launcher: "claude", model: "sonnet", policy: { context_window_tokens: 900_000 }, window_source: "call" },
+      },
+    }));
+    await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+    expect(host.querySelector("[data-overview-context] [role=progressbar]")).toBeNull();
+    const mismatch = host.querySelector("[data-overview-context-state=mismatch]")!;
+    expect(mismatch.textContent).toContain(t("chat-modelpill.context_mismatch"));
+    expect(mismatch.textContent).toContain(t("context-policy.difference"));
+    expect(mismatch.innerHTML).toContain("text-red");
+    expect(host.querySelector("[data-context-facts]")?.textContent).toContain("900,000");
+  });
+
   it("hides foreground, background, and subagents completely (0px) when idle with zero live data", async () => {
     upsertSession(baseSession({
       status: "idle",

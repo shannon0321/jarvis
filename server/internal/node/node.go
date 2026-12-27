@@ -1633,9 +1633,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return n.creationResult(resumed, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 		}
 		if p.ResumeSessionID == "" {
-			if p.ContextBinding != nil && isCodexAppLauncher(p.Launcher) {
-				return nil, contextpolicy.Refuse(contextpolicy.Unsupported)
-			}
 			if s, err, ok := n.startInCodexApp(ctx, rp, p.NameHint); ok { // a new chat in the Codex App (codexapp_new.go)
 				return n.creationResult(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 			}

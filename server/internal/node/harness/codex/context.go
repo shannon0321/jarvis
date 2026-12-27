@@ -162,14 +162,43 @@ func ContextSample(row proto.Session, reading proto.ContextTelemetry, thread Thr
 // ContextEvents orders the native thread's usage and deduplicates the two
 // app-server encodings of a compaction. It belongs under the thread lock.
 type ContextEvents struct {
-	total, boundaryTotal int64
-	turn, item           string
-	afterBoundary        bool
-	threadBoundary       bool
+	total              int64
+	boundaryTurn, item string
+	afterBoundary      bool
+	threadBoundary     bool
+	idleRequested      bool
+	idleTurn           string
 }
 
-func (e *ContextEvents) Accept(active, turn string, total, input int64) bool {
-	if active == "" || turn != active || input < 0 || total < e.total || e.afterBoundary && total <= e.boundaryTotal {
+// RequestIdleCompaction records the request before sending thread/compact/start.
+func (e *ContextEvents) RequestIdleCompaction() {
+	e.idleRequested, e.idleTurn = true, ""
+}
+
+func (e *ContextEvents) CancelIdleCompaction() {
+	e.idleRequested, e.idleTurn = false, ""
+}
+
+// BindIdleCompactionTurn takes the turn from turn/started or the start of the
+// compaction item. Completion frames alone cannot claim the request.
+func (e *ContextEvents) BindIdleCompactionTurn(turn, last string) {
+	if e.idleRequested && e.idleTurn == "" && turn != last {
+		e.idleTurn = turn
+	}
+}
+
+// CompleteTurn retires a pending request even when its turn never compacted.
+func (e *ContextEvents) CompleteTurn(active, turn string) bool {
+	if e.idleRequested && turn != cmp.Or(active, e.idleTurn) {
+		return false
+	}
+	e.CancelIdleCompaction()
+	return true
+}
+
+func (e *ContextEvents) Accept(active, last, turn string, total int64) bool {
+	if turn == "" || turn != cmp.Or(active, e.idleTurn, last) ||
+		total < e.total || e.afterBoundary && total == e.total {
 		return false
 	}
 	e.total = total
@@ -178,11 +207,15 @@ func (e *ContextEvents) Accept(active, turn string, total, input int64) bool {
 }
 
 func (e *ContextEvents) Boundary(active, turn, item string) bool {
-	if active == "" || turn != "" && turn != active {
+	active = cmp.Or(active, e.idleTurn)
+	turn = cmp.Or(turn, active)
+	if active == "" || turn != active {
 		return false
 	}
-	if e.turn == active {
+	if e.boundaryTurn == turn {
 		switch {
+		case turn == e.idleTurn:
+			return false // one native compaction per manual turn
 		case item != "" && item == e.item:
 			return false
 		case item == "" && e.item != "" && !e.threadBoundary:
@@ -190,20 +223,28 @@ func (e *ContextEvents) Boundary(active, turn, item string) bool {
 			return false
 		case e.afterBoundary && item == "":
 			return false
-		case e.threadBoundary && e.item == "":
+		case item != "" && e.threadBoundary && e.item == "":
 			e.item = item
 			return false
 		}
 	}
-	e.turn, e.item, e.afterBoundary, e.boundaryTotal = active, item, true, e.total
+	e.boundaryTurn, e.item, e.afterBoundary = turn, item, true
 	e.threadBoundary = item == ""
 	return true
 }
 
-func (s *companionSession) noteContextBoundary(turn, item string) {
-	if !s.contextEvents.Boundary(cmp.Or(s.turn, s.lastTurn), turn, item) {
-		return
+func (s *companionSession) noteContextBoundary(turn, item string) bool {
+	if !s.contextEvents.Boundary(s.turn, turn, item) {
+		return false
 	}
 	harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
 		CompactBoundary: &proto.ContextBoundary{Source: "thread.compacted"}})
+	s.row.Compaction = nil
+	s.row.ContextTokens = 0
+	if s.row.Facets != nil {
+		facets := *s.row.Facets
+		facets.Context, facets.ContextTelemetry = nil, nil
+		s.row.Facets = &facets
+	}
+	return true
 }

@@ -7,6 +7,7 @@ import { formatTokens as abbreviateTokens } from "../../lib/tokens";
 import { ContextFacts } from "./ContextUsageDialog";
 import type { Session } from "../../lib/types";
 import { Collapse, cx, toast, useNow } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 
 export const overviewRow = "flex min-h-8 min-w-0 items-center gap-2.5 text-meta";
@@ -108,7 +109,7 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   const compactedAt = last && Date.parse(last) >= Date.parse(lastCompacted ?? last) ? last : lastCompacted;
   const now = useNow(60_000, Boolean(compactedAt));
   const progress = contextProgress(session);
-  const { reading, used, limit, percent: share, compacts, compacting } = progress;
+  const { reading, used, limit, percent: share, label, compacts, compacting, pending: awaiting, mismatch } = progress;
   if (!Object.values(reading).some((value) => value != null) && session.output_tokens == null && !onCompact && !compacting && !compactedAt && !rules.length) return null;
 
   // A long turn can pass the Manager's limit. CSS fits the segments to the bar.
@@ -169,6 +170,15 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
           </span>
         )}
       </div>
+      {(awaiting || mismatch) && (
+        <div className="mt-1.5 flex items-start gap-1.5 text-label" data-overview-context-state={mismatch ? "mismatch" : "pending"}>
+          <Icon name={mismatch ? "alertCircle" : "clock"} size={13} className={cx("mt-0.5 shrink-0", mismatch ? "text-red" : "text-ink-3")} />
+          <div className="min-w-0">
+            <p className={cx("font-medium", mismatch ? "text-red" : "text-ink-2")}>{label}</p>
+            <p className="mt-0.5 text-ink-3">{t(mismatch ? "context-policy.difference" : "context-policy.awaiting")}</p>
+          </div>
+        </div>
+      )}
       {used != null && full && share != null && (
         <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-3/15" role="progressbar"
           aria-label={t("chat-sessioninfo.context")} aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}

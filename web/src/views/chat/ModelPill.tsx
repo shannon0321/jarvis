@@ -68,7 +68,7 @@ export function ModelPill({ current, next, loading, failed, unknownModel, disabl
         data-model-pill={moves ? "pending" : failed ? "failed" : unknown && loading ? "loading" : "ready"}
         label={t(moves ? "chat-modelpill.aria_pending" : "chat-modelpill.aria", { model: spoken })}
         title={both ?? [words(shown), failed && !unknown && t("chat-modelpill.failed")].filter(Boolean).join(" · ")}
-        shrinks={cx("min-w-18 @max-[520px]/composer:min-w-14", YIELDS)} open={open === "model"} onOpen={onModel && ((e) => onModel(e.currentTarget))} popup="dialog" disabled={disabled} buttonRef={modelRef}
+        shrinks={cx("min-w-18 @max-[520px]/composer:min-w-12 @max-[340px]/composer:min-w-11", YIELDS)} open={open === "model"} onOpen={onModel && ((e) => onModel(e.currentTarget))} popup="dialog" disabled={disabled} buttonRef={modelRef}
       >
         {moves && <Icon name="clock" size={12} className="shrink-0 text-ink-3" />}
         {/* a name that is known stands still while its list is read, unless nothing can be pressed until then */}
