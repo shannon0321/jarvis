@@ -1266,6 +1266,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 			}
 		}
 	}
+	var inheritedModel string
 	if l == "" {
 		c, known := s.session(ctx, machine, sid)
 		if known && c.SourceKind == proto.SourceRuntime {
@@ -1294,7 +1295,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 					model = *c.RequestedModel
 				}
 				if proto.ValidModelID(model) {
-					p["model"] = model
+					p["model"], inheritedModel = model, model
 				}
 			}
 		}
@@ -1332,7 +1333,19 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	if _, err := s.finishMainChatModel(ctx, machine, purpose, p, pickedLauncher); err != nil {
 		return err
 	}
-	return s.validateChatSelection(ctx, machine, p, asked, picked)
+	err := s.validateChatSelection(ctx, machine, p, asked || l != "", picked)
+	var refusal *i18n.Message
+	if !picked && inheritedModel != "" && p["launcher"] == l && p["model"] == inheritedModel &&
+		errors.As(err, &refusal) && refusal.Key == "assistant-models.err_selection_unlisted" {
+		s.logf("[%s] %s: model %s is not in %s's list any more, using its default", machine, short(sid), inheritedModel, l)
+		delete(p, "model")
+		if err := s.applyPickedModel(ctx, p); err != nil {
+			return err
+		}
+		leaveLauncherNote(ctx, i18n.T(lang, "assistant-start.model_missing", i18n.Args{"model": inheritedModel, "launcher": l}))
+		return nil
+	}
+	return err
 }
 
 func (s *Service) validateChatSelection(ctx context.Context, machine string, params map[string]any, explicitLauncher, explicitModel bool) error {

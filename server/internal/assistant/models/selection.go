@@ -21,7 +21,8 @@ type SelectionRequest struct {
 	DefaultChoices                  string
 }
 
-type CatalogReader func(ctx context.Context, refresh bool) (proto.LauncherModels, error)
+// CatalogReader uses the picker's freshness window when checking a miss.
+type CatalogReader func(ctx context.Context, reprobe bool) (proto.LauncherModels, error)
 
 // ValidateSelection admits the launcher, then checks the exact catalog used by the picker.
 func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogReader) (string, error) {
@@ -57,10 +58,6 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 	if req.RequireDefault && model == "" && req.Model == "" {
 		return "", i18n.ErrEnglish("assistant-models.err_selection_default", i18n.Args{"launcher": req.Launcher, "models": candidateModels(catalog.Models), "choices": req.DefaultChoices})
 	}
-	policy := modelcatalog.ForLauncher(req.Launcher, catalog.Agent).Catalog
-	if !req.ExplicitModel && (row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)) {
-		return "", i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
-	}
 	if row.ID == "" && req.Model != "" {
 		// A known closed catalog stays closed even when it was empty or its refresh failed.
 		unknown := catalog.AllowTypedModel == nil && (err != nil || len(catalog.Models) == 0)
@@ -68,6 +65,10 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			return "", i18n.ErrEnglish("assistant-models.err_selection_unlisted", i18n.Args{"model": req.Model, "launcher": req.Launcher, "models": candidateModels(catalog.Models)})
 		}
 		model = req.Model
+	}
+	policy := modelcatalog.ForLauncher(req.Launcher, catalog.Agent).Catalog
+	if !req.ExplicitModel && (row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)) {
+		return "", i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
 	}
 	if req.Effort != "" {
 		levels := row.Efforts

@@ -57,7 +57,8 @@ done
 // Automatic recovery consumes a cached catalog and never starts a model probe.
 func seedRecoveryCatalog(t *testing.T, n *Node) {
 	t.Helper()
-	_, err := n.modelCatalogCache().Read(t.Context(), n.launcherModelsKey("claude", "claude"), n.executionFingerprint("claude", modelExecution{}), true, time.Second, func(context.Context, bool) (proto.LauncherModels, error) {
+	_, kind, revision := n.catalogSpec("claude", "claude")
+	_, err := n.modelCatalogCache().Read(t.Context(), n.launcherModelsKey("claude", kind), revision, true, time.Second, func(context.Context, bool) (proto.LauncherModels, error) {
 		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}}}, nil
 	})
 	if err != nil {
@@ -69,11 +70,11 @@ func seedRecoveryCatalog(t *testing.T, n *Node) {
 // set only when it changes, so the node asks for it before the restart (#3495).
 func TestAssistantFallbackAsksClaudeForItsTasks(t *testing.T) {
 	f := cliTest(t)
-	seedRecoveryCatalog(t, f.n)
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "bin", "claude"), []byte("#!/bin/sh\n"+claudeLikeCLI), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	f.prepareRecoveryLauncher(t)
+	seedRecoveryCatalog(t, f.n)
 	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "original request", nil, "", "")
 	if err != nil {
 		t.Fatal(err)

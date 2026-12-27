@@ -181,8 +181,8 @@ func (s *Service) validateSelection(ctx context.Context, machine string, req mod
 	if req.Model != "" {
 		req.Remembered = s.isCustomModel(ctx, machine, req.Launcher, req.Model)
 	}
-	return models.ValidateSelection(ctx, req, func(ctx context.Context, refresh bool) (proto.LauncherModels, error) {
-		catalog, err := s.askLauncherModels(ctx, machine, req.Launcher, refresh)
+	return models.ValidateSelection(ctx, req, func(ctx context.Context, reprobe bool) (proto.LauncherModels, error) {
+		catalog, err := s.readLauncherCatalog(ctx, machine, req.Launcher, false, reprobe)
 		if catalog.CatalogFingerprint == "" {
 			catalog.Agent = cmp.Or(s.launcherCLISeen(ctx, machine, req.Launcher), catalog.Agent)
 		}

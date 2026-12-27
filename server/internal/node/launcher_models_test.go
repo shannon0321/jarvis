@@ -319,3 +319,25 @@ func TestDeclaredLauncherCatalogReplay(t *testing.T) {
 		t.Fatal("a catalog change invalidated the execution fingerprint")
 	}
 }
+
+func TestCatalogFingerprintTracksColdPATHLauncher(t *testing.T) {
+	n, dir := testNode(t)
+	withShellLaunchers(t, "claude")
+	name := "wrapper-example"
+	executable := filepath.Join(dir, name)
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(executable, []byte("version-a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(100, 0)
+	if err := os.Chtimes(executable, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	_, _, first := n.catalogSpec(name, "claude")
+	if err := os.Chtimes(executable, stamp, stamp.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, next := n.catalogSpec(name, "claude"); next == first {
+		t.Fatal("an executable on PATH kept its old catalog fingerprint")
+	}
+}

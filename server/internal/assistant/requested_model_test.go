@@ -30,7 +30,6 @@ func TestSendKeepsRequestedModelAfterGatewayEcho(t *testing.T) {
 			f.setSessions("server", c)
 			params := map[string]any{"text": "next turn"}
 			if tc.explicit != "" {
-				params["launcher"] = "gw"
 				params["model"] = tc.explicit
 			}
 			ctx, note := withLauncherNote(context.Background())
@@ -46,7 +45,7 @@ func TestSendKeepsRequestedModelAfterGatewayEcho(t *testing.T) {
 	}
 }
 
-func TestMissingRequestedModelRefusesSend(t *testing.T) {
+func TestMissingRequestedModelExplainsFallback(t *testing.T) {
 	for _, lang := range []i18n.Lang{"en", "zh-Hans"} {
 		t.Run(string(lang), func(t *testing.T) {
 			s, f := mainChatFixture(t)
@@ -54,10 +53,13 @@ func TestMissingRequestedModelRefusesSend(t *testing.T) {
 			f.agentModels = map[string][]proto.AgentModel{"gw": {{ID: "m1"}}}
 			f.setSessions("server", proto.Session{SessionID: "side", Assistant: true, Launcher: "gw", Model: "gateway/echo", RequestedModel: &requested})
 			ctx, note := withLauncherNote(context.Background())
-			_, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Lang: string(lang), Params: map[string]any{"text": "next turn"}})
-			want := i18n.T(lang, "assistant-models.err_selection_unlisted", i18n.Args{"model": requested, "launcher": "gw", "models": "m1"})
-			if err == nil || i18n.Localize(err, lang) != want || *note != "" {
-				t.Fatalf("send error=%v note=%q; want %q", err, *note, want)
+			p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Lang: string(lang), Params: map[string]any{"text": "next turn"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := i18n.T(lang, "assistant-start.model_missing", i18n.Args{"model": requested, "launcher": "gw"})
+			if p["model"] != nil || p["launcher"] != "gw" || *note != want {
+				t.Fatalf("params=%v note=%q; want %q", p, *note, want)
 			}
 		})
 	}

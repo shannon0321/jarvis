@@ -14,11 +14,11 @@ import (
 // A worker can hold the fallback that answered. Main and supervisor conversations keep their configured model (#12169).
 func TestAssistantStaysOnTheFallbackThatAnswered(t *testing.T) {
 	f := cliTest(t)
-	seedRecoveryCatalog(t, f.n)
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "bin", "claude"), []byte("#!/bin/sh\n"+claudeLikeCLI), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	f.prepareRecoveryLauncher(t)
+	seedRecoveryCatalog(t, f.n)
 	configured := modelExecution{Model: "primary-model", Fingerprint: "fp-main"}
 	cwd := t.TempDir()
 	id, err := f.n.assistantSend(context.Background(), "", cwd, "claude", "original request", nil, "", "", configured)

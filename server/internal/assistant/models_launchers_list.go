@@ -543,6 +543,10 @@ func (s *Service) launcherComputers(ctx context.Context, name string) []string {
 
 // askLauncherModels supplies the same projected native rows to admission and the picker.
 func (s *Service) askLauncherModels(ctx context.Context, machine, name string, refresh bool) (proto.LauncherModels, error) {
+	return s.readLauncherCatalog(ctx, machine, name, refresh, false)
+}
+
+func (s *Service) readLauncherCatalog(ctx context.Context, machine, name string, refresh, reprobe bool) (proto.LauncherModels, error) {
 	if err := s.launcherScopeErr(ctx, machine, name); err != nil {
 		return proto.LauncherModels{}, err
 	}
@@ -576,23 +580,33 @@ func (s *Service) askLauncherModels(ctx context.Context, machine, name string, r
 		return res, nil
 	}
 	if s.models.picker == nil || !d.Online || proto.IsExternalLauncher(name) {
-		return project(load(ctx, refresh))
+		return project(load(ctx, refresh || reprobe))
 	}
+	host, _ := ctx.Value(launcherModelHostKey{}).(string)
+	configured, _ := s.configuredLauncher(ctx, machine, name)
+	key := strings.Join([]string{machine, name, launcherPurpose(ctx), host, managed.Revision(), configured.AgentType}, "\x00")
 	var current struct {
 		Revisions       map[string]string `json:"catalog_revisions"`
 		AllowTypedModel *bool             `json:"allow_typed_model"`
 	}
 	if announced && nodes.NodeAnnounced(machine, nodeproto.CatalogRevisions) {
 		if err := s.call(ctx, machine, DeviceLaunchersList, s.launcherParams(ctx, machine, name, map[string]any{"catalog_revision_only": true}), &current); err != nil {
-			return proto.LauncherModels{}, err
+			if !refresh {
+				if saved, ok := s.models.picker.Last(key); ok {
+					return project(saved, nil)
+				}
+			}
+			return project(load(ctx, refresh || reprobe))
 		}
 	}
-	fingerprint := current.Revisions[name]
-	host, _ := ctx.Value(launcherModelHostKey{}).(string)
-	key := strings.Join([]string{machine, name, launcherPurpose(ctx), host}, "\x00")
-	configured, _ := s.configuredLauncher(ctx, machine, name)
-	revision := strings.Join([]string{fingerprint, managed.Revision(), configured.AgentType}, "\x00")
-	res, err := s.models.picker.Read(ctx, key, revision, refresh, modelcatalog.NodeRPCReadTimeout, load)
+	revision := cmp.Or(current.Revisions[name], d.Version)
+	var res proto.LauncherModels
+	var err error
+	if reprobe {
+		res, err = s.models.picker.Reprobe(ctx, key, revision, modelcatalog.NodeRPCReadTimeout, load)
+	} else {
+		res, err = s.models.picker.Read(ctx, key, revision, refresh, modelcatalog.NodeRPCReadTimeout, load)
+	}
 	res.AllowTypedModel = cmp.Or(res.AllowTypedModel, current.AllowTypedModel)
 	return project(res, err)
 }

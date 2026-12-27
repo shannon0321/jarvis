@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/node/applaunch"
@@ -53,7 +55,17 @@ func TestPickerCatalogRevisionReplay(t *testing.T) {
 		reads++
 		return json.Marshal([]proto.AgentModel{{ID: id}})
 	}})
-	f.answerNode(DeviceLaunchersList, func(_ string, _ json.RawMessage) (any, error) {
+	var revisionDown bool
+	f.answerNode(DeviceLaunchersList, func(_ string, raw json.RawMessage) (any, error) {
+		var ask struct {
+			CatalogRevisionOnly bool `json:"catalog_revision_only"`
+		}
+		if err := json.Unmarshal(raw, &ask); err != nil {
+			return nil, err
+		}
+		if revisionDown && ask.CatalogRevisionOnly {
+			return nil, errors.New("revision temporarily unavailable")
+		}
 		revision := catalogsrc.Fingerprint(spec, bin, "", "")
 		return map[string]any{"launchers": applaunch.Merge(nil, registered),
 			"catalog_revisions": map[string]string{name: revision}}, nil
@@ -89,6 +101,11 @@ func TestPickerCatalogRevisionReplay(t *testing.T) {
 	if err := os.Chtimes(bin, at, at); err != nil {
 		t.Fatal(err)
 	}
+	revisionDown = true
+	if got := read("model-a"); got != before || reads != 1 {
+		t.Fatalf("revision failure discarded the saved catalog %q after %d source reads", got, reads)
+	}
+	revisionDown = false
 	if after := read(id); after == before || reads != 2 {
 		t.Fatalf("stale fingerprint %q after %d source reads", after, reads)
 	}
@@ -178,4 +195,71 @@ func TestSelectionEntryPointsReplay(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSelectionReprobeSharesPickerFreshness(t *testing.T) {
+	f := newFakeHub().withMachine()
+	s := newTestService(t, f)
+	start := time.Unix(100, 0)
+	var age atomic.Int64
+	s.models.picker = modelcatalog.NewCache("", func() time.Time {
+		return start.Add(time.Duration(age.Load()))
+	}, t.Logf)
+	var forced atomic.Int32
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, raw json.RawMessage) (any, error) {
+		var ask struct{ Refresh bool }
+		if err := json.Unmarshal(raw, &ask); err != nil {
+			return nil, err
+		}
+		if ask.Refresh {
+			forced.Add(1)
+		}
+		return proto.LauncherModels{Agent: "claude", AllowTypedModel: new(false),
+			Models: []proto.AgentModel{{ID: "available"}}}, nil
+	})
+	miss := func(model string, want int32) {
+		t.Helper()
+		_, err := s.validateSelection(t.Context(), "server", models.SelectionRequest{Launcher: "claude", Model: model})
+		if err == nil || forced.Load() != want {
+			t.Fatalf("selection of %q: %v, %d forced probes, want %d", model, err, forced.Load(), want)
+		}
+	}
+	miss("unlisted", 0) // A cold read already obtained a fresh catalog.
+	age.Store(int64(29 * time.Second))
+	miss("another-unlisted", 0)
+	age.Store(int64(30 * time.Second))
+	miss("unlisted", 1)
+	miss("another-unlisted", 1)
+	r := request(s, "GET", "/api/v1/machines/server/launchers/claude/models?refresh=1", "")
+	if r.Code != 200 || forced.Load() != 2 {
+		t.Fatalf("manual refresh: %d %s, %d forced probes", r.Code, r.Body, forced.Load())
+	}
+}
+
+func TestLegacyPickerInvalidatesOnNodeVersion(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.devices = []Device{{ID: "server", Online: true, Version: "1.0.0", ClaudeVersion: "2.0.0"}}
+	s := newTestService(t, f)
+	s.models.picker = modelcatalog.NewCache("", time.Now, t.Logf)
+	model := "original"
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, _ json.RawMessage) (any, error) {
+		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: model}}}, nil
+	})
+	read := func(want string) {
+		t.Helper()
+		out, err := s.askLauncherModels(t.Context(), "server", "claude", false)
+		if err != nil || len(out.Models) != 1 || out.Models[0].ID != want {
+			t.Fatalf("legacy catalog: %+v, %v, want %q", out, err, want)
+		}
+	}
+	read("original")
+	model = "updated"
+	f.mu.Lock()
+	f.devices[0].ClaudeVersion = "2.1.0"
+	f.mu.Unlock()
+	read("original")
+	f.mu.Lock()
+	f.devices[0].Version = "1.1.0"
+	f.mu.Unlock()
+	read("updated")
 }

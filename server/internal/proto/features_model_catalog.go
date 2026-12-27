@@ -3,6 +3,7 @@ package proto
 // CatalogSpec describes one launcher's discovery sources and selection policy.
 type CatalogSpec struct {
 	Source            CatalogSource     `json:"source"`
+	FallbackSource    *CatalogSource    `json:"fallback_source,omitempty"`
 	SupplementSource  *CatalogSource    `json:"supplement_source,omitempty"`
 	WatchFiles        []string          `json:"watch_files,omitempty"`
 	AllowTypedModel   *bool             `json:"allow_typed_model,omitempty"`

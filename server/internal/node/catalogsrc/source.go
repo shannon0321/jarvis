@@ -55,10 +55,10 @@ func Fingerprint(spec modelcatalog.CatalogSpec, execPath, managedRev, extraEnv s
 	write := json.NewEncoder(hash).Encode
 	_ = write([]string{"v1", managedRev, extraEnv})
 	_ = write(spec)
-	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
-		execPath = resolved
-	}
 	stamp := func(path string) {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			path = resolved
+		}
 		_ = write(path)
 		if info, err := os.Stat(path); err == nil {
 			_ = write([2]int64{info.ModTime().UnixNano(), info.Size()})
@@ -66,7 +66,7 @@ func Fingerprint(spec modelcatalog.CatalogSpec, execPath, managedRev, extraEnv s
 	}
 	stamp(execPath)
 	watch := slices.Clone(spec.WatchFiles)
-	for _, source := range []*modelcatalog.Source{&spec.Source, spec.SupplementSource} {
+	for _, source := range []*modelcatalog.Source{&spec.Source, spec.FallbackSource, spec.SupplementSource} {
 		if source != nil && source.Kind == "file" {
 			watch = append(watch, source.Path, source.DefaultFrom)
 		}
@@ -90,7 +90,13 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 			supplemental, _ = r.read(ctx, *spec.SupplementSource, spec.Policy, refresh)
 		}()
 	}
-	out, err := r.read(ctx, spec.Source, spec.Policy, refresh)
+	source := spec.Source
+	out, err := r.read(ctx, source, spec.Policy, refresh)
+	if err != nil && spec.FallbackSource != nil && ctx.Err() == nil {
+		if fallback, fallbackErr := r.read(ctx, *spec.FallbackSource, spec.Policy, refresh); fallbackErr == nil {
+			out, err, source = fallback, nil, *spec.FallbackSource
+		}
+	}
 	if done != nil {
 		<-done
 		if len(supplemental.Models) > 0 {
@@ -115,7 +121,7 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 		for _, alias := range sortedAliases(spec.Aliases, row.ID) {
 			row.Aliases = append(row.Aliases, alias)
 		}
-		if row.Efforts == nil && len(row.Variants) == 0 && spec.Source.Kind == "exec" {
+		if row.Efforts == nil && len(row.Variants) == 0 && source.Kind == "exec" {
 			row.Efforts, row.DefaultEffort = policy.DefaultEfforts, policy.DefaultEffort
 		}
 	}

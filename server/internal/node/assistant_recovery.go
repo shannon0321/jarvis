@@ -450,7 +450,8 @@ func assistantExecutionForModel(execution modelExecution, list proto.LauncherMod
 // assistantRecoveryModels reads existing launcher metadata for an automatic continuation.
 var assistantRecoveryModels = func(n *Node, p *assistantProc, launcher string) proto.LauncherModels {
 	res := proto.LauncherModels{Agent: p.agent}
-	if cached, ok := n.modelCatalogCache().Peek(n.launcherModelsKey(launcher, p.agent), n.executionFingerprint(launcher, modelExecution{}), false); ok {
+	_, kind, revision := n.catalogSpec(launcher, p.agent)
+	if cached, ok := n.modelCatalogCache().Peek(n.launcherModelsKey(launcher, kind), revision, false); ok {
 		return cached
 	}
 	if managed, ok := n.managedLauncher(launcher); ok && len(managed.Models) > 0 {

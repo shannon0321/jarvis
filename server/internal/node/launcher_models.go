@@ -113,7 +113,9 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	spec, kind, revision := n.catalogSpec(name, agentType)
 	key := n.launcherModelsKey(name, kind)
 	var h *runtimeConn
-	if spec.Source.Kind == "protocol" {
+	if spec.Source.Kind == "protocol" ||
+		spec.FallbackSource != nil && spec.FallbackSource.Kind == "protocol" ||
+		spec.SupplementSource != nil && spec.SupplementSource.Kind == "protocol" {
 		h = n.launcherDriver(name, kind)
 		if h != nil && h.builtin == "" {
 			key += "\x00" + h.id()
@@ -232,10 +234,12 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 	}
 	spec.Source.Path = expand(spec.Source.Path)
 	spec.Source.DefaultFrom = expand(spec.Source.DefaultFrom)
-	if source := spec.SupplementSource; source != nil && source.Kind == "file" {
-		copy := *source
-		copy.Path, copy.DefaultFrom = expand(source.Path), expand(source.DefaultFrom)
-		spec.SupplementSource = &copy
+	for _, optional := range []**modelcatalog.Source{&spec.FallbackSource, &spec.SupplementSource} {
+		if source := *optional; source != nil && source.Kind == "file" {
+			copy := *source
+			copy.Path, copy.DefaultFrom = expand(source.Path), expand(source.DefaultFrom)
+			*optional = &copy
+		}
 	}
 	launcherCache.Lock()
 	path := cmp.Or(launcherCache.scripts[name], launcherCache.native[name])
@@ -247,6 +251,9 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 		path, _ = exec.LookPath(expand(declared.Command[0]))
 	} else {
 		binary := nativePath(name)
+		if path == "" && binary == "" {
+			path, _ = exec.LookPath(name)
+		}
 		if binary == "" && kind != name {
 			binary = nativePath(kind)
 		}
@@ -259,7 +266,8 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 }
 
 func (n *Node) catalogEnvironment(name string, spec modelcatalog.CatalogSpec) map[string]string {
-	if spec.Source.Kind != "http" && (spec.SupplementSource == nil || spec.SupplementSource.Kind != "http") {
+	sources := []*modelcatalog.Source{&spec.Source, spec.FallbackSource, spec.SupplementSource}
+	if !slices.ContainsFunc(sources, func(s *modelcatalog.Source) bool { return s != nil && s.Kind == "http" }) {
 		return nil
 	}
 	env := map[string]string{}
@@ -269,7 +277,7 @@ func (n *Node) catalogEnvironment(name string, spec modelcatalog.CatalogSpec) ma
 		}
 	}
 	if l, ok := n.managedLauncher(name); ok {
-		if spec.Source.AuthMode != "messages_env" && (spec.SupplementSource == nil || spec.SupplementSource.AuthMode != "messages_env") {
+		if !slices.ContainsFunc(sources, func(s *modelcatalog.Source) bool { return s != nil && s.AuthMode == "messages_env" }) {
 			for _, pair := range managedEnv(l) {
 				if key, value, ok := strings.Cut(pair, "="); ok {
 					env[key] = value

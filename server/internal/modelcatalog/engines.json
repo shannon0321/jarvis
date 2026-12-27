@@ -10,6 +10,9 @@
         "parser": "tsv",
         "timeout_ms": 15000
       },
+      "fallback_source": {
+        "kind": "protocol"
+      },
       "allow_typed_model": false,
       "policy": {
         "collapse_named_aliases": true,

@@ -84,10 +84,32 @@ func (c *Cache) Peek(key, revision string, fresh bool) (proto.LauncherModels, bo
 	return e.Catalog, e.Revision == revision && len(e.Catalog.Models) != 0 && c.now().Sub(e.At) < maxAge
 }
 
+// Last returns the last catalog when the current revision cannot be checked.
+func (c *Cache) Last(key string) (proto.LauncherModels, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	saved := c.slot(key).entry.Catalog
+	return saved, len(saved.Models) != 0
+}
+
 // Read serves a saved catalog during revalidation, and one of any age while its source has no answer (Antigravity's driver
 // knows its models only once a session has opened). An explicit refresh waits for the current result.
 // Each revision has one independently bounded probe, even if all of its callers disconnect.
 func (c *Cache) Read(ctx context.Context, key, revision string, refresh bool, timeout time.Duration,
+	probe func(context.Context, bool) (proto.LauncherModels, error),
+) (proto.LauncherModels, error) {
+	return c.read(ctx, key, revision, refresh, false, timeout, probe)
+}
+
+// Reprobe checks an unlisted selection against a fresh catalog. Recent results
+// and the failure backoff cover every model on this launcher.
+func (c *Cache) Reprobe(ctx context.Context, key, revision string, timeout time.Duration,
+	probe func(context.Context, bool) (proto.LauncherModels, error),
+) (proto.LauncherModels, error) {
+	return c.read(ctx, key, revision, true, true, timeout, probe)
+}
+
+func (c *Cache) read(ctx context.Context, key, revision string, refresh, reprobe bool, timeout time.Duration,
 	probe func(context.Context, bool) (proto.LauncherModels, error),
 ) (proto.LauncherModels, error) {
 	c.mu.Lock()
@@ -102,7 +124,9 @@ func (c *Cache) Read(ctx context.Context, key, revision string, refresh bool, ti
 	saved := s.entry.Catalog
 	now := c.now()
 	usable := len(saved.Models) != 0 && now.Sub(s.entry.At) < catalogKeepFor
-	if !refresh && usable && (now.Sub(s.entry.At) < catalogFreshFor || now.Sub(s.lastError) < refreshBackoff) {
+	backingOff := now.Sub(s.lastError) < refreshBackoff
+	if !refresh && usable && (now.Sub(s.entry.At) < catalogFreshFor || backingOff) ||
+		reprobe && len(saved.Models) != 0 && (now.Sub(s.entry.At) < refreshBackoff || backingOff) {
 		c.mu.Unlock()
 		return saved, nil
 	}
