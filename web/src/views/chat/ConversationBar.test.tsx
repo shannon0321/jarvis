@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The row under the box of a conversation: at its left where the words go, at its right the model, the thinking effort and the
-// permission, the same three in the same order for Main and for an Agent. It keeps its place while there is nothing to say yet.
+// permission, the context sits beside the model in Main and in an Agent. It keeps its place while there is nothing to say yet.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,18 +62,34 @@ const values = () => [...host.querySelector("[data-composer-setup]")!.children].
 });
 
 describe("an Agent's row", () => {
-  it("has where it works, and three presses", async () => {
+  it("opens the computer and the folder independently and keeps the model controls together", async () => {
     await show(agent);
     expect([...place()!.querySelectorAll(".truncate")].map((part) => part.textContent)).toEqual(["Dev box", "app", "feat/notes"]);
-    expect(place()!.querySelector("button")!.title).toBe("Dev box\n~/app\n~/app/web\n文件和 Git");
-    expect(values()).toEqual(["[Opus 5.5]", "[最高]", "[palm]"]);
-    act(() => place()!.querySelector("button")!.click());
+    expect(place()!.querySelector("[data-place-part=computer]")?.tagName).toBe("BUTTON");
+    const folder = place()!.querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
+    expect(folder.title).toBe("Dev box\n~/app\n~/app/web\n文件和 Git");
+    expect(values()).toEqual(["[上下文]", "[Opus 5.5]", "[最高]", "[palm]"]);
+    act(() => folder.click());
     expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "a1", cwd: agent.cwd });
   });
 
   it("is there to be read while its computer is out of reach", async () => {
     await show({ ...agent, permission_mode: "bypassPermissions" }, { away: true });
-    expect(values()).toEqual(["Opus 5.5", "最高", "unlock"]);
+    expect(values()).toEqual(["[上下文]", "Opus 5.5", "最高", "unlock"]);
+  });
+
+  it("retains a single context value across provisional, confirmed and rolled-over sessions", async () => {
+    const context = () => host.querySelector<HTMLButtonElement>("[data-context-value]")!;
+    await show({ ...agent, facets: { context_telemetry: { state: "awaiting_confirmation", limit_tokens: 1000, used_tokens: 700 } } });
+    expect(context().textContent).toBe("等待确认");
+    await show({ ...agent, facets: { context_telemetry: { state: "effective", limit_tokens: 1000, used_tokens: 350 } } });
+    expect(context().textContent).toBe("35%");
+    await act(async () => { context().click(); await vi.dynamicImportSettled(); });
+    expect(document.querySelector("[data-context-details]")?.textContent).toContain("350 / 1,000");
+    await show({ ...main, facets: { context_telemetry: { state: "effective", limit_kind: "main_rollover", used_tokens: 500, limit_tokens: 400 } } }, { main: true });
+    expect(context().textContent).toBe("准备换段");
+    expect(document.querySelector("[data-context-details]")).toBeNull();
+    expect(host.querySelectorAll("[data-context-value]")).toHaveLength(1);
   });
 
   it("leaves the caret in the message box", async () => {
@@ -87,11 +103,12 @@ describe("an Agent's row", () => {
 });
 
 describe("the main conversation's row", () => {
-  it("has the same three in the same order; its place is no press, and Persona's own folder is no place", async () => {
+  it("keeps the same order and opens the computer without exposing the private working path", async () => {
     await show(main, { main: true });
-    expect(place()!.textContent).toBe("Dev box");
-    expect(place()!.querySelector("button")).toBeNull();
-    expect(values()).toEqual(["[Opus 5.5]", "[高]", "[sparkles]"]);
+    expect(place()!.textContent).toBe("Dev box工作区");
+    expect(place()!.querySelector("[data-place-part=directory]")?.getAttribute("title")).not.toContain(".persona");
+    expect(place()!.querySelector("button")?.title).toBe("Dev box");
+    expect(values()).toEqual(["[上下文]", "[Opus 5.5]", "[高]", "[sparkles]"]);
     expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
   });
 });
@@ -101,7 +118,7 @@ it("keeps its height while the conversation is not read yet: the computer is kno
   expect(place()!.textContent).toBe("Dev box");
   expect(values()).toEqual([]);
   const setup = host.querySelector("[data-composer-setup]")!;
-  expect(setup.className.split(/\s+/)).toContain("min-h-7");
+  expect(setup.className.split(/\s+/)).toContain("min-h-11");
   const empty = [row().className, setup.className];
   await show(agent);
   expect([row().className, setup.className]).toEqual(empty);
@@ -123,10 +140,11 @@ it("has a computer, a directory and a branch, each after its own mark; what is n
 
 it("cuts a long directory first and leaves the computer beside it whole; either keeps some letters, and a short name all of them", async () => {
   await show({ ...agent, repo_root: "/home/u/release-tools" });
-  expect([...place()!.querySelectorAll("svg")].map(({ parentElement: part }) => [part!.textContent, yieldsAlone(part!), part!.style.gridTemplateColumns]))
-    .toEqual([["Dev box", false, "auto max-content"], ["release-tools", true, "auto minmax(7ch, max-content)"], ["feat/notes", false, "auto minmax(7ch, max-content)"]]);
-  // the place itself never goes under what its parts keep, so a long model name gives way after them
-  expect(place()!.classList).toContain("min-w-min");
+  const parts = [...place()!.querySelectorAll<HTMLElement>("[data-place-part]")];
+  expect(parts.map((part) => part.textContent)).toEqual(["Dev box", "release-tools", "feat/notes"]);
+  expect(yieldsAlone(parts[0])).toBe(false);
+  expect(yieldsAlone(parts[1])).toBe(true);
+  expect(parts.every((part) => part.querySelector(".truncate"))).toBe(true);
 });
 
 describe("one line", () => {

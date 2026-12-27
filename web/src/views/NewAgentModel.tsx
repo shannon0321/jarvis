@@ -18,6 +18,8 @@ import { toast } from "../ui/atoms";
 import { lazyOverlay } from "../ui/LazyOverlay";
 
 const ModelPanel = lazyOverlay(() => import("../ui/model-panel/ModelPanel").then((m) => m.ModelPanel));
+import { StartContext } from "./new-agent/StartContext";
+import type { useStartContext } from "./new-agent/use-start-context";
 import { LevelMenu } from "./chat/LevelMenu";
 import { ModelPill, type SetupPart } from "./chat/ModelPill";
 
@@ -44,6 +46,7 @@ export interface NewAgentModelProps {
   /** They couldn't be read (#10952): the pill shows its failed state instead of the spinner, and a click reads again. */
   onRetry?: () => void;
   choice: ModelChoice;
+  context?: ReturnType<typeof useStartContext>;
   /** The launcher the start runs on: the one picked, else the one Model settings › New agent runs; "": none known. */
   runs: string;
   /** Model settings › New agent as it applies now; null: not followed. */
@@ -128,7 +131,7 @@ export function NewAgentModel(props: NewAgentModelProps) {
 /** The panel, or the levels of thinking alone, while it is open: the computer's launchers with their lists, read again behind the ones shown once per
  *  opening (the one that runs first; not the ones that can't start here, whose rows are off anyway; at most three at a
  *  time, as each may start its agent's CLI on the computer). */
-function NewAgentPanel({ mid, launchers, choice, runs, configured, unavailable, follow, ultracode, onChoice, onFollow, onHelp, onConfigure, part, anchor, onClose, onRecheck }: NewAgentModelProps & { part: SetupPart; anchor: HTMLElement; onClose: () => void; onRecheck: (id: string) => Promise<void> }) {
+function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unavailable, follow, ultracode, onChoice, onFollow, onHelp, onConfigure, part, anchor, onClose, onRecheck }: NewAgentModelProps & { part: SetupPart; anchor: HTMLElement; onClose: () => void; onRecheck: (id: string) => Promise<void> }) {
   const version = useModelLists();
   const requested = useRef(new Set<string>());
   useEffect(() => {
@@ -167,6 +170,8 @@ function NewAgentPanel({ mid, launchers, choice, runs, configured, unavailable, 
       onReload={(provider) => void readModels(mid, provider, { refresh: true, first: provider === runs })}
       onForget={onForget}
       onRecheck={onRecheck}
+      header={context && (context.options.capability || context.policy || context.options.launcher || context.options.model || context.options.purpose) &&
+        <StartContext context={context} />}
       currentExtra={ultracode}
       follow={follow && { ...follow, onFollow: () => (onFollow(), true) }}
       engines

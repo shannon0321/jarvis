@@ -6,7 +6,7 @@ import { MANAGER_HEADER } from "./manager-choice";
 import type { CandidateUpdate } from "./model-candidates";
 import { providerAgent, providerName, runtimeLabel, type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody } from "./model-config";
 import { listedModeOption, PERMISSION_MODES, type ModeOption } from "./session-actions";
-import type { Machine } from "./types";
+import type { ContextPolicy, Machine, TierContextReceipt } from "./types";
 
 /** Older hubs omit launch; keep their known launcher purposes readable without using inheritance-group names. */
 function purposeLaunch(p: ModelPurpose): ModelPurpose["launch"] {
@@ -223,7 +223,13 @@ export function resetPatch(p: ModelPurpose): Record<string, string | number | nu
   return cleared;
 }
 
-export function saveModelPurpose(p: ModelPurpose, patch: Record<string, string | number | null | CandidateUpdate>, manager?: string): Promise<ModelPurposeBody> {
+export function saveTierContext(manager: string, profile: string, version: string, tier: string, context_policy: ContextPolicy) {
+  return api<TierContextReceipt>(`/model-config/tiers/${enc(tier)}/context`, {
+    method: "PATCH", json: { profile, version, context_policy }, headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
+  });
+}
+
+export function saveModelPurpose(p: ModelPurpose, patch: Record<string, string | number | null | CandidateUpdate | ContextPolicy>, manager?: string): Promise<ModelPurposeBody> {
   return api(`/model-config/purposes/${enc(p.id)}`, { method: "PATCH", json: patch, headers: manager ? { [MANAGER_HEADER]: manager } : undefined });
 }
 

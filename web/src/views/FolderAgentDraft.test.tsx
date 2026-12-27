@@ -151,14 +151,15 @@ describe("FolderAgentDraft New Session layout", () => {
   it("says under the box where the words go, follows the choice, and opens the folder's choice from there", async () => {
     state.machines[1] = { ...state.machines[1], os: "linux" };
     await draw();
-    const place = () => host.querySelector<HTMLElement>("[data-composer-bar] [data-composer-place] button")!;
+    const place = () => host.querySelector<HTMLElement>("[data-composer-bar] [data-composer-place]")!;
+    const folder = () => place().querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
     const marks = () => [...place().querySelectorAll("svg")].map((mark) => mark.getAttribute("data-icon"));
-    expect([place().textContent, place().title, marks()]).toEqual(["dev-boxalpha", "dev-box\n/workspace/alpha", ["machine", "folder"]]);
+    expect([place().textContent, folder().title, marks()]).toEqual(["dev-boxalpha", "dev-box\n/workspace/alpha", ["machine", "folder"]]);
     act(() => host.querySelector<HTMLButtonElement>("[data-testid=card-choose-device]")!.click());
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((item) => item.textContent?.includes("laptop"))!.click());
     // a computer is drawn as what it is, in the card as under the box
     expect([place().textContent?.startsWith("laptop"), marks()[0], host.querySelector("[data-testid=card-choose-device] svg")!.getAttribute("data-icon")]).toEqual([true, "server", "server"]);
-    act(() => place().click());
+    act(() => folder().click());
     await flush();
     expect(document.querySelector("[role=dialog]")?.textContent).toContain(t("newagent.folder"));
   });

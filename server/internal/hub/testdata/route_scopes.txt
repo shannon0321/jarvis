@@ -255,6 +255,7 @@ agents.read          GET /api/v1/workspaces
 -                    PATCH /api/v1/machines/{mid}/files/entry
 -                    PATCH /api/v1/managers/{id}
 -                    PATCH /api/v1/model-config/purposes/{id}
+-                    PATCH /api/v1/model-config/tiers/{tier}/context
 todos.write          PATCH /api/v1/todos/{id}
 -                    PATCH /api/v1/todos/{id}/decisions/{did}
 a2a.callback         POST /api/v1/a2a/callbacks/{task_id}

@@ -52,24 +52,13 @@ function ElapsedTag({ since }: { since: number }) {
 
 /** Shared one-line telemetry content rendered inside AgentLiveStrip (desktop rail) and RailStrip (1024px/390px fold). */
 export function AgentStripContent({ summary }: { summary: LiveStripSummary }) {
-  const { contextPercent, contextTone, compacting, foreground, backgroundActive, subagentsActive } = summary;
-  const chipTone = contextTone === "danger"
-    ? "bg-red-tint text-red"
-    : contextTone === "warn"
-      ? "bg-amber/15 text-attention"
-      : "bg-field text-ink-2";
-
+  const { compacting, foreground, backgroundActive, subagentsActive } = summary;
   const counts: string[] = [];
   if (backgroundActive > 0) counts.push(t("cockpit.inspector_bg_count", { count: backgroundActive }));
   if (subagentsActive > 0) counts.push(t("cockpit.inspector_subagent_count", { count: subagentsActive }));
 
   return (
     <>
-      {contextPercent != null && (
-        <span data-live-context className={cx("shrink-0 rounded-chip px-1.5 py-0.5 text-submeta leading-none font-medium tabular-nums", chipTone)}>
-          {`${contextPercent}%`}
-        </span>
-      )}
       {compacting ? (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-ink">
           <Spinner size={11} className="shrink-0 text-status-working" />

@@ -4,6 +4,7 @@
   "aria_effort": "Select thinking effort. Current: {effort}",
   "aria_effort_pending": "Select thinking effort. Next message: {effort}",
   "current_and_next": "Current: {current}\nNext message: {next}",
+  "workspace": "Workspace",
   "effort": "Thinking effort",
   "loading": "Loading model…",
   "failed": "Model loading failed",
@@ -18,5 +19,11 @@
   "follow_default": "Follow default",
   "undo_pick": "Undo pick",
   "provider_gone": "This provider isn't on this computer anymore",
-  "pick_dropped": "{launcher} can't run Persona chats, so this chat is back on the default"
+  "pick_dropped": "{launcher} can't run Persona chats, so this chat is back on the default",
+  "context_label": "Context · {value}",
+  "context_wait": "Pending",
+  "context_mismatch": "Mismatch",
+  "context_compacting": "Compacting",
+  "context_rollover": "Next segment",
+  "context_unknown": "Context"
 }

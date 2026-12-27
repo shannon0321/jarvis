@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { contextProgress } from "./context-progress";
 import { foregroundTools, liveStripSummary } from "./agent-live-summary";
 import { inspectorBackgroundItems, inspectorSubagents } from "./agent-inspector";
 import { helpersAtWork } from "./background-work";
@@ -140,7 +141,7 @@ describe("inspectorSubagents & Model B helpersAtWork parity", () => {
 });
 
 describe("liveStripSummary", () => {
-  it("reports context tone, foreground command, and active background/subagent counts, and handles idle empty sessions", () => {
+  it("leaves the context percentage to the composer and reports foreground, background and idle state", () => {
     const now = Date.parse("2026-12-25T10:10:00Z");
     const busy = baseSession({
       facets: { context_telemetry: { used_tokens: 340_000, limit_tokens: 850_000 } },
@@ -149,8 +150,6 @@ describe("liveStripSummary", () => {
     });
     const summary = liveStripSummary(busy, [{ id: "c1", label: "go test ./internal/hub", startedAt: now - 72_000, isCommand: true }], now);
     expect(summary).toMatchObject({
-      contextPercent: 40,
-      contextTone: "normal",
       backgroundActive: 1,
       subagentsActive: 1,
       hasTelemetry: true,
@@ -158,11 +157,12 @@ describe("liveStripSummary", () => {
     });
 
     const high = baseSession({ facets: { context_telemetry: { used_tokens: 920_000, limit_tokens: 1_000_000 } } });
-    expect(liveStripSummary(high, [], now).contextTone).toBe("danger");
+    expect(contextProgress(busy).percent).toBe(40);
+    expect(contextProgress(high).percent).toBe(92);
+    expect(summary).not.toHaveProperty("contextPercent");
 
     const blank = baseSession({ status: "idle", state: "idle" });
     expect(liveStripSummary(blank, [], now)).toMatchObject({
-      contextPercent: undefined,
       foreground: undefined,
       backgroundActive: 0,
       subagentsActive: 0,

@@ -19,7 +19,7 @@ type StartForm = {
   destination: Pick<ReturnType<typeof useNewAgentDestination>, "mid" | "manager" | "credential" | "targetOnline" | "workspace" | "workspaceCurrent">;
   desktop: Pick<ReturnType<typeof useDesktopDestination>, "createDir" | "directory" | "desktopProjectId" | "placeable">;
   model: Pick<ReturnType<typeof useNewAgentModel>,
-    "choice" | "mode" | "catalog" | "entry" | "launcher" | "agent" | "desktopStart" | "startOptions" | "behavior"
+    "choice" | "context" | "mode" | "catalog" | "entry" | "launcher" | "agent" | "desktopStart" | "startOptions" | "behavior"
     | "presetUnavailable" | "permissionMode" | "ultracode" | "ultracodeShown" | "ultracodeBlocked">;
   draft: Parameters<typeof launchDraft>[0] & Pick<ReturnType<typeof useNewAgentDraft>, "clear" | "attachDocument" | "removeDocument">;
   preset?: NewAgentPreset | null;
@@ -50,6 +50,7 @@ function submitLaunch({ destination, desktop, model, draft, preset }: StartForm)
   const id = launchAgent({
     machineId: mid, cwd: workspace?.cwd ?? desktop.directory, createDir: !workspace && desktop.createDir ? true : undefined, workspaceId: desktopStart ? undefined : workspace?.workspaceId,
     desktopProjectId: desktop.desktopProjectId, launcher: draft.projectDocument || desktopStart ? launcher : choice.launcher, ...picks,
+    contextPolicy: model.context.policy,
     launcherDefaultEffort: defaultEffort || undefined, permissionMode: permissionMode || undefined, ultracode,
     ...(behavior.inline ? { launcher, agentType: agent, inlinePrompt: true } : undefined), // the launcher shown, whose CLI it names
     displayLauncher: launcher || undefined, displayEngine: launcher ? agentId(agent) : undefined,
@@ -84,7 +85,7 @@ export function useNewAgentStart(open: boolean, onClose: () => void, form: Start
 
   const hasFirst = draft.prompt.trim() || draft.attachments.length || projectDocument || draft.forwards.length;
   const canStart = !model.catalog.loading && !model.presetUnavailable && workspaceCurrent && targetOnline && desktop.placeable
-    && !documentBlocked && (!model.behavior.needsFirst || Boolean(hasFirst));
+    && !documentBlocked && !model.context.problem && (!model.behavior.needsFirst || Boolean(hasFirst));
 
   const dismiss = () => {
     submitted.current = true;

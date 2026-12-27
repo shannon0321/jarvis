@@ -31,6 +31,7 @@ import { Button, cx, Dialog, Menu, toast, useMenu } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { PageHead } from "../ui/PageHead";
 import { Composer, type Outgoing } from "./chat/Composer";
+import { useStartContext } from "./new-agent/use-start-context";
 import { BarPlace, ComposerBar } from "./chat/ComposerBar";
 import { useChatColumn } from "./chat/ChatColumn";
 import { NewAgentFolder } from "./NewAgentFolder";
@@ -128,6 +129,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
   const hostCurrent = desktopStart || Boolean(pinnedDesktopSource) || (terminalWorkspace?.host || "herdr") === "herdr";
   const followed = followedBinding(picked, configured);
   const models = useModelList(mid, runs);
+  const context = useStartContext(true, choice, followed, launcher, models.list);
   const defaultModels = useModelList(mid, configuredProvider);
   const agent = launcherAgent(runs, launchers, models.list);
   const modes = startModes(agent, launcher);
@@ -143,6 +145,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
     : placeStatus === "unavailable" ? { label: t("newagent.draft_destination_changed"), onClick: retryCatalog }
     : placeStatus === "loading" || (launcherPinned && !currentOptions && !failed) ? { label: t("common.loading") }
     : !launcherReady ? { label: t("chat-modelpill.failed"), onClick: retryCatalog }
+    : context.problem ? { label: context.problem }
     : folderMissing ? { label: t("newagent.pick_folder"), onClick: () => setFolderDialogOpen(true) }
     : undefined;
 
@@ -242,6 +245,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
         launcher: desktopStart ? runs : picked, ...picks, permissionMode,
         displayLauncher: runs || undefined, displayEngine: runs ? agentId(agent) : undefined,
         displayModel: resolvedStartModel({ model: picks.model, followed, launcher, list: models.list }),
+        contextPolicy: context.policy,
         launcherDefaultEffort: Boolean(models.list?.supports_start_effort) && Boolean(picked) && !picks.effort || undefined,
         ...target, text: message.text, attachments,
       }, { replace: true });
@@ -262,7 +266,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
   const modelControl = (
     <NewAgentModel mid={mid} manager={manager} launchers={launchers} ready={Boolean(currentOptions)}
       onRetry={failed ? retryCatalog : undefined}
-      choice={choice} runs={runs} configured={configured} unavailable={currentOptions?.list.unavailable}
+      context={context} choice={choice} runs={runs} configured={configured} unavailable={currentOptions?.list.unavailable}
       follow={configured ? { active: !choice.launcher, label: t("newagent.follow_row"), detail: formatFollowDetail(configured, configuredProvider, defaultModels.list, launchers) } : undefined}
       fallback={t("chat-modelpill.default_model")} onChoice={changeChoice}
       onFollow={() => changeChoice({ launcher: "", model: "", effort: "" })}
@@ -356,7 +360,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
           onSend={send}
           // where the words go, as under every message box; a press chooses the folder again
           bar={<ComposerBar place={<BarPlace computer={machineLabel} computerMark={computerIcon(machine)} directory={cwd ? projectName({ cwd }) : undefined}
-            title={[machineLabel, cwd].filter(Boolean).join("\n")} onOpen={() => setFolderDialogOpen(true)} />}>{modelControl}{permissionControl}</ComposerBar>} />
+            title={[machineLabel, cwd].filter(Boolean).join("\n")} onComputer={deviceMenu.open} onOpen={() => setFolderDialogOpen(true)} />}>{modelControl}{permissionControl}</ComposerBar>} />
       </div>
 
       {deviceMenu.anchor && (

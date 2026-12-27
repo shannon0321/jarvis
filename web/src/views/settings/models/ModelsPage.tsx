@@ -20,6 +20,7 @@ import { AccountsCard, useAccounts } from "./AccountsCard";
 import { Advanced } from "./Advanced";
 import { launcherMachines, useLaunchers, type LauncherView } from "./launchers";
 import { useModelNames, type Placed } from "./names";
+import { ContextSettings } from "./ContextSettings";
 import { UsesCard } from "./UsesCard";
 
 // The provider wizard and the import open on a click, so their chunks (with ProviderPaste and ProviderScope, which only
@@ -147,6 +148,7 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
         <h2 className="mb-2 px-1 text-sm font-semibold text-ink">{t("settings-models.uses")}</h2>
         {config.error ? <Failed text={config.error} busy={false} onRetry={() => void config.load()} />
           : config.data ? <UsesCard manager={manager} config={config.data} names={names} onChanged={() => void config.load()} /> : <Loading />}
+        {config.data && <ContextSettings manager={manager} config={config.data} names={names} launchers={list ?? NOTHING} onChanged={() => void config.load()} />}
       </section>
       <section id="settings-providers" className="scroll-mt-4">
         <h2 className="mb-2 px-1 text-sm font-semibold text-ink">{t("settings-models.accounts")}</h2>

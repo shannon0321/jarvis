@@ -213,6 +213,8 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &proto.RowsPage{}
 	case "queue_edit":
 		target = &proto.QueueEdit{}
+	case "tier_context":
+		target = &assistantwire.TierContextReceipt{}
 	case "launcher_models":
 		target = &proto.LauncherModels{}
 	case "inbox":
@@ -365,6 +367,9 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		httpJSON(assistantwire.RecoveryRevert{Reverted: true, Recovery: assistantwire.Recovery{Current: onProbation.LastKnownGood.MainSetup,
 			LastKnownGood: onProbation.LastKnownGood}}), map[string]any{"/reverted": true, "/recovery/current/launcher": "example-old",
 			"/recovery/can_revert": false}, "server/internal/assistantwire/recovery.go")
+	add("launcher_models", "tier_context_saved", "A tier save confirms only the requested override.", "tier_context",
+		httpJSON(assistantwire.TierContextReceipt{Profile: "daily", Tier: "review", Policy: proto.ContextPolicy{AutoCompactTokens: new(200000)}}),
+		map[string]any{"/profile": "daily", "/tier": "review", "/context_policy/auto_compact_tokens": 200000}, "server/internal/assistant/models_routes.go: updateTierContext")
 	add("launcher_models", "normalized_effort_catalog", "A node advertises an ordered model catalog with effort choices and compatible native IDs.", "launcher_models",
 		httpJSON(proto.LauncherModels{Agent: "example", DisplayName: "Example launcher", CatalogOrder: true, SupportsStartEffort: true, AllowTypedModel: new(false), CatalogFingerprint: "0123456789abcdef0123456789abcdef", Models: []proto.AgentModel{
 			{ID: "example-low", Name: "Example model", CompactName: "Example", Family: "example", Efforts: []string{"low", "high"}, DefaultEffort: "low",

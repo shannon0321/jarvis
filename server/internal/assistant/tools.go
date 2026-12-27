@@ -347,7 +347,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 			return proto.ToolResult{}, err
 		}
 		if !onlyText || a.Interrupt {
-			return proto.ToolResult{}, errors.New("a conversation takes only text: task, handoff, model, effort, attachments and interrupt are for Agents")
+			return proto.ToolResult{}, errors.New("a conversation takes only text. Use an Agent for task, handoff, model, effort, context_policy, attachments or interrupt")
 		}
 		return s.toolConversationSend(ctx, self, cv, a.Text)
 	}
@@ -364,7 +364,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	if a.Interrupt {
 		if !onlyText {
-			return proto.ToolResult{}, errors.New("interrupt takes only text: task, handoff, model, effort, attachments go with a send without it")
+			return proto.ToolResult{}, errors.New("interrupt accepts only optional follow-up text. Send task, handoff, model, effort, context_policy or attachments separately")
 		}
 		return s.interruptSendGuarded(ctx, machine, self, am, c, a.Text, args, nil)
 	}
@@ -380,7 +380,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		return proto.ToolResult{}, err
 	}
 	if !settingsOnly && (a.Model != "" || a.Effort != "" || setsContext) && (a.Handoff != nil || exitText(a.Text)) {
-		return proto.ToolResult{}, fmt.Errorf("model and effort require a regular work message")
+		return proto.ToolResult{}, fmt.Errorf("use model, effort or context_policy with a regular work message or omit text for settings only")
 	}
 	// A terminal Agent that ended without an owner's Stop takes only the owner's own message on its node: for this
 	// tool it is stopped too, and resume brings it back (exitedTerminal).

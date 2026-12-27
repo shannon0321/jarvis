@@ -114,6 +114,9 @@ export interface ModelConfigurationBody {
   providers: ModelProvider[];
   /** What the Agents of each kind of task start on, in the model profile in use; none from an older hub. */
   tiers?: ModelTier[];
+  tiers_profile?: { id: string; name: string };
+  /** Present when the manager accepts edits to the active profile at this version. */
+  tier_context_version?: string;
 }
 export interface ModelPurposeBody {
   purpose: ModelPurpose;

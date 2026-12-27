@@ -24,9 +24,10 @@ type ComposerProps = {
   folderName: string;
   cwd: string;
   controls: ReactNode;
+  focusStep: (step: number) => void;
 };
 
-export function NewAgentComposer({ draft, input, slashTarget, onStart, machineName, computerMark, folderName, cwd, controls }: ComposerProps) {
+export function NewAgentComposer({ draft, input, slashTarget, onStart, machineName, computerMark, folderName, cwd, controls, focusStep }: ComposerProps) {
   const { prompt, setPrompt, attachments, removeAttachment, forwards, removeForwards, addFiles } = draft;
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -79,7 +80,7 @@ export function NewAgentComposer({ draft, input, slashTarget, onStart, machineNa
           </div>
         </div>
       </div>
-      <ComposerBar place={<BarPlace computer={machineName} computerMark={computerMark} directory={folderName} title={cwd.trim() || undefined} />}>{controls}</ComposerBar>
+      <ComposerBar place={<BarPlace computer={machineName} computerMark={computerMark} directory={folderName} onComputer={() => focusStep(1)} onOpen={() => focusStep(2)} title={cwd.trim() || undefined} />}>{controls}</ComposerBar>
     </div>
   );
 }

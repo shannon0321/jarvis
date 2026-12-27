@@ -1,4 +1,4 @@
-Stop, follow up, or resume. Context overrides require a stopped Agent and owner approval.
+Stop, follow up or resume. Changing context limits (tokens) requires owner approval and a stopped Agent.
 
 ```json
 {

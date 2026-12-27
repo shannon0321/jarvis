@@ -458,6 +458,8 @@ func (s *Service) machineLauncherRoutes() {
 			j := slices.IndexFunc(stored, func(m storedLauncher) bool { return m.Name == l.Name })
 			if j >= 0 && proto.CanonicalLauncherSource(l.Source) == "persona" {
 				shown[i].DisplayName = stored[j].DisplayName
+				shown[i].ContextPolicy = stored[j].ContextPolicy
+				shown[i].ModelContextPolicies = stored[j].ModelContextPolicies
 			}
 			shown[i].DisplayName = modelcatalog.DisplayName(l.Name, l.AgentType, shown[i].DisplayName)
 		}

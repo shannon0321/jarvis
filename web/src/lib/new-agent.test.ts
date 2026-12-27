@@ -282,6 +282,21 @@ describe("本地优先启动", () => {
     });
   });
 
+  it("sends only the one-time context override and keeps a rejected launch out of the message queue", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({
+      code: "context_policy_out_of_range", details: { field: "auto_compact_tokens", requested: 367000, range: { min: 1000, max: 300000 } },
+    }, 400)).mockResolvedValueOnce(response({ session }));
+    vi.stubGlobal("fetch", fetcher);
+    const id = launchAgent({ ...input, contextPolicy: { auto_compact_tokens: 367000 } });
+    await advanceDelivery(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).context_policy).toEqual({ auto_compact_tokens: 367000 });
+    expect(getState().launches[id]).toMatchObject({ phase: "failed", text: input.text, error: expect.stringContaining("300,000") });
+    launchAgent({ ...input, inlinePrompt: true });
+    await advanceDelivery(0);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).not.toHaveProperty("context_policy");
+  });
+
   it("requests the native agy effort with no effort override", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ session })).mockResolvedValueOnce(response({}));
     vi.stubGlobal("fetch", fetcher);

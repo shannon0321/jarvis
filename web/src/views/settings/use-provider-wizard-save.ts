@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { errorText } from "../../lib/api";
+import { contextError } from "../../lib/context-errors";
 import { assignByDefault, presetRunsClaude, presetTitle, type AddResult, type LauncherPreset, type PresetForm } from "../../lib/launcher-presets";
 import { forgetProviderNames, providerTitle } from "../../lib/provider-names";
 import { saveGateway, savePreset, type ProviderScopeDraft } from "../../lib/provider-wizard-api";
@@ -44,7 +44,7 @@ export function useProviderWizardSave(opening: RefObject<AbortSignal | null>, on
         }
       }
     } catch (error) {
-      if (!signal.aborted) setState({ type: "error", error: errorText(error) });
+      if (!signal.aborted) setState({ type: "error", error: contextError(error) });
     }
   }
 

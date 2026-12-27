@@ -7,7 +7,7 @@ export function overviewContextReading(session: Session): ContextTelemetry {
   const measured = meter && meter.source !== "estimated" && meter.used > 0 ? meter.used : undefined;
   return {
     ...native,
-    used_tokens: native?.used_tokens ?? measured ?? session.context_tokens,
+    used_tokens: native?.used_tokens ?? (native?.state ? undefined : measured ?? session.context_tokens),
     input_tokens: native?.input_tokens ?? meter?.input_tokens ?? session.input_tokens,
     cached_input_tokens: native?.cached_input_tokens ?? meter?.cache_read_tokens ?? session.cache_read_tokens,
     cache_write_tokens: native?.cache_write_tokens ?? session.cache_write_tokens,

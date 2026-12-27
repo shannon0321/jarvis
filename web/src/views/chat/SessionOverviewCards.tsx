@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { formatNumber, t } from "../../i18n";
-import { contextShare, sessionContextCompacting } from "../../lib/context-usage";
+import { contextProgress } from "../../lib/context-progress";
 import { errorText } from "../../lib/api";
 import { ago, baseName } from "../../lib/format";
 import { formatTokens as abbreviateTokens } from "../../lib/tokens";
-import { overviewContextReading } from "../../lib/session-overview-data";
+import { ContextFacts } from "./ContextUsageDialog";
 import type { Session } from "../../lib/types";
 import { Collapse, cx, toast, useNow } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
@@ -107,19 +107,12 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   const last = session.compaction?.state === "done" ? session.compaction.finished_at : undefined;
   const compactedAt = last && Date.parse(last) >= Date.parse(lastCompacted ?? last) ? last : lastCompacted;
   const now = useNow(60_000, Boolean(compactedAt));
-  const reading = overviewContextReading(session);
-  const compacting = sessionContextCompacting(session);
+  const progress = contextProgress(session);
+  const { reading, used, limit, percent: share, compacts, compacting } = progress;
   if (!Object.values(reading).some((value) => value != null) && session.output_tokens == null && !onCompact && !compacting && !compactedAt && !rules.length) return null;
 
-  const used = reading.used_tokens;
-  const limit = reading.limit_tokens || undefined; // where it is full: the Manager's word, never worked out here
-  // a long turn can run past the limit: the bar is full then, and its parts are parts of what is in it
-  const full = limit && Math.max(limit, used ?? 0);
-  const share = used != null && limit ? contextShare(used, limit) : undefined;
-  const compacts = Boolean(reading.compact_threshold_tokens); // known to compact by itself once it is full
-  // in words once it is full: a turn can run past the limit, and no figures of that make a hundred percent
-  const said = share == null ? undefined : share < 100 ? t("chat-sessionoverview.used", { percent: share }) : t(compacts ? "chat-sessionoverview.full_compacts" : "chat-sessionoverview.full");
-  const shareTone = share == null ? "text-ink" : share >= 90 ? "text-red" : share >= 80 ? "text-attention" : "text-ink";
+  // A long turn can pass the Manager's limit. CSS fits the segments to the bar.
+  const full = share == null ? undefined : limit;
   const singleFill = share != null && share >= 90 ? "bg-red" : share != null && share >= 80 ? "bg-amber" : blue;
 
   const segments = (reading.segments ?? []).flatMap((part) => {
@@ -154,7 +147,7 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
     || (mcp.count > 0 && mcp.names.length > 0) || (memory.count > 0 && memory.names.length > 0)
     || (skills.count > 0 && skills.names.length > 0) || rules.length > 0;
 
-  const ahead = compacting ? t("chat-sessioninsights.compacting") : used != null && limit && used < limit
+  const ahead = compacting ? t("chat-sessioninsights.compacting") : share != null && used != null && limit && used < limit
     ? t(compacts ? "chat-sessionoverview.left_compacts" : "chat-sessionoverview.left", { tokens: formatTokens(limit - used) }) : undefined;
   const lastCompact = compactedAt && t("chat-sessionoverview.last_compact", { time: ago(compactedAt, now) });
   const outlookText = ahead ?? lastCompact;
@@ -170,30 +163,23 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
     <section className="inspector-section" data-overview-context>
       <div className="flex items-baseline justify-between gap-2 tabular-nums">
         <h3 className={overviewHeading}>{t("chat-sessioninfo.context")}</h3>
-        {used != null && !said && (
+        {used != null && (
           <span className="whitespace-nowrap text-meta text-ink-3">
-            {limit ? `${formatTokens(used)} / ${formatTokens(limit)}` : t("chat-sessioninfo.tokens", { value: formatTokens(used) })}
+            {full ? `${formatTokens(used)} / ${formatTokens(full)}` : t("chat-sessioninfo.tokens", { value: formatTokens(used) })}
           </span>
         )}
       </div>
-      {used != null && said && (
-        <div className="mt-1.5 flex items-baseline justify-between gap-2 tabular-nums">
-          <strong className={cx("text-card-title font-semibold", shareTone)}>{said}</strong>
-          {share !== 100 && <span className="ml-auto whitespace-nowrap text-meta text-ink-3">
-            {limit ? `${formatTokens(used)} / ${formatTokens(limit)}` : t("chat-sessioninfo.tokens", { value: formatTokens(used) })}
-          </span>}
-        </div>
-      )}
       {used != null && full && share != null && (
         <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-3/15" role="progressbar"
           aria-label={t("chat-sessioninfo.context")} aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}
-          aria-valuetext={said}>
+          aria-valuetext={share < 100 ? t("chat-sessionoverview.used", { percent: share }) : t(compacts ? "chat-sessionoverview.full_compacts" : "chat-sessionoverview.full")}>
           {(inBar.length ? inBar : [{ key: "used", label: "", tokens: used, color: singleFill }]).map((part) => (
             <span key={part.key} data-overview-segment-fill={part.label_kind ?? part.key}
-              className={cx("overview-context-fill shrink-0", part.color)} style={{ width: `${100 * part.tokens / full}%` }} />
+              className={cx("overview-context-fill", part.color)} style={{ width: `${100 * part.tokens / full}%` }} />
           ))}
         </div>
       )}
+      <ContextFacts session={session} progress={progress} />
       {(outlookText || onCompact) && (
         <div className="mt-2 flex items-center justify-between gap-2">
           <p className="min-w-0 text-label tabular-nums text-ink-3" data-overview-outlook title={ahead ? undefined : compactedAt}>

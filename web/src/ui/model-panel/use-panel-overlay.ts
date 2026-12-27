@@ -85,6 +85,15 @@ export function usePanelOverlay(
     });
   });
 
+  // A disclosure in the header changes the panel height without rendering the panel itself.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => replace());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   // the keyboard sliding in on a phone, a window that changes height: placed again; one that changes width: closed
   useEffect(() => {
     let w = innerWidth;

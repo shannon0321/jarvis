@@ -2,9 +2,8 @@
 // unfinished foreground tool calls (with sanitized short command names) and one-line telemetry summary.
 import { t } from "../i18n";
 import { backgroundWork } from "./background-work";
-import { contextShare, sessionContextCompacting } from "./context-usage";
+import { sessionContextCompacting } from "./context-usage";
 import { baseName, stateOf } from "./format";
-import { overviewContextReading } from "./session-overview-data";
 import { describeTool, isKindTitle } from "./tool-registry";
 import { personaCall, pickSubject, toolWords } from "./turn-labels";
 import { exchangeSteps, segments } from "./turn-segments";
@@ -26,8 +25,6 @@ export interface ForegroundCommand {
 }
 
 export interface LiveStripSummary {
-  contextPercent?: number;
-  contextTone: "normal" | "warn" | "danger";
   compacting: boolean;
   foreground?: {
     kind: "terminal" | "tool" | "working" | "waiting";
@@ -126,13 +123,8 @@ export function liveStripSummary(
   turnPhaseText?: string,
 ): LiveStripSummary {
   if (!session) {
-    return { contextTone: "normal", compacting: false, backgroundActive: 0, subagentsActive: 0, hasTelemetry: false };
+    return { compacting: false, backgroundActive: 0, subagentsActive: 0, hasTelemetry: false };
   }
-  const reading = overviewContextReading(session);
-  const used = reading.used_tokens;
-  const limit = reading.limit_tokens || undefined;
-  const contextPercent = used != null && limit ? contextShare(used, limit) : undefined;
-  const contextTone = contextPercent == null ? "normal" : contextPercent >= 90 ? "danger" : contextPercent >= 80 ? "warn" : "normal";
   const compacting = sessionContextCompacting(session);
 
   let foreground: LiveStripSummary["foreground"];
@@ -159,8 +151,8 @@ export function liveStripSummary(
   const subagentsActive = work?.subagents ?? 0;
   const endedBg = (session.background_ended?.length ?? 0) + (session.workflows?.filter((w) => !w.running).length ?? 0);
   const endedSub = (session.subagents?.filter((a) => !a.running).length ?? 0);
-  const hasTelemetry = contextPercent != null || compacting || foreground != null
+  const hasTelemetry = compacting || foreground != null
     || backgroundActive > 0 || endedBg > 0 || subagentsActive > 0 || endedSub > 0;
 
-  return { contextPercent, contextTone, compacting, foreground, backgroundActive, subagentsActive, hasTelemetry };
+  return { compacting, foreground, backgroundActive, subagentsActive, hasTelemetry };
 }

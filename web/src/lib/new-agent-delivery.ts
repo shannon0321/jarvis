@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { agentId } from "./agent-kind";
 import { ApiError, errorText, isAbort, isTransient, sessionPath } from "./api";
 import { quotePath, releaseAttachments, sendFile } from "./attachments";
+import { contextError } from "./context-errors";
 import { withFiles } from "./composer-files";
 import type { AttachedFile } from "./timeline-types";
 import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "./image-limits";
@@ -58,6 +59,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
       desktop_project_id: launch.desktopProjectId || undefined,
       launcher: launch.launcher || undefined, agent_type: launch.agentType,
       model: launch.model || undefined,
+      ...(launch.contextPolicy && { context_policy: launch.contextPolicy }),
       launcher_default_effort: launch.launcherDefaultEffort,
       permission_mode: launch.permissionMode || undefined,
     };
@@ -182,7 +184,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     const noUltracode = creating && launch.ultracode === true && ultracodeRefused(e);
     update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && gap, ...(gap ? {} : { ...launchOpIds(), promptSentAt: undefined }),
       ...(noUltracode ? { ultracode: undefined } : {}),
-      error: noUltracode ? t("ultracode.start_refused", { error: ultracodeErrorText(e) }) : t(creating ? "lib-new-agent.start_failed" : sending ? "lib-new-agent.first_message_failed" : "lib-new-agent.attachments_failed", { error: errorText(e) }),
+      error: noUltracode ? t("ultracode.start_refused", { error: ultracodeErrorText(e) }) : t(creating ? "lib-new-agent.start_failed" : sending ? "lib-new-agent.first_message_failed" : "lib-new-agent.attachments_failed", { error: creating ? contextError(e) : errorText(e) }),
       clearable: e instanceof ApiError && e.code === "input_draft" && typeof e.body.clearable === "string" ? e.body.clearable : undefined,
       draft: e instanceof ApiError && e.code === "input_draft" ? String(e.body.draft ?? "") : undefined,
       shellWaiting: e instanceof ApiError && e.code === "shell_waiting" ? e.body : undefined,

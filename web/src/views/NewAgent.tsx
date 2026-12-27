@@ -119,6 +119,7 @@ export function NewAgent({ open, onClose, preset }: NewAgentProps) {
               computerMark={computerIcon(machine)}
               folderName={folderName}
               cwd={cwd}
+              focusStep={(step) => formTop.current?.querySelector<HTMLElement>(`[data-new-agent-step="${step}"] :is(input, button):enabled`)?.focus()}
               controls={<NewAgentModelPicker open={open} mid={mid} manager={purposeManager} {...modelActions} />}
             />
             <NewAgentModelNotes {...modelActions} />

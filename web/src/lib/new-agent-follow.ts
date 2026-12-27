@@ -29,6 +29,7 @@ export function resolveFollowBinding(
   if (hubDefault && hubDefault.provider) {
     return {
       provider: launcherProviderId(hubDefault.provider),
+      ...(hubDefault.context_policy && { context_policy: hubDefault.context_policy }),
       ...(hubDefault.model ? { model: hubDefault.model } : {}),
       ...(hubDefault.effort ? { effort: hubDefault.effort } : {}),
       ...(hubDefault.permission_mode ? { permission_mode: hubDefault.permission_mode } : {}),

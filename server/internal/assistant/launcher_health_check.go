@@ -201,7 +201,9 @@ func (s *Service) healthLines(ctx context.Context, machine string) string {
 // Persona-managed provider's own name replaces (launcher_auto_name).
 type launcherWithHealth struct {
 	proto.Launcher
-	Health *launcherHealthView `json:"health,omitempty"`
+	ContextPolicy        *proto.ContextPolicy           `json:"context_policy,omitempty"`
+	ModelContextPolicies map[string]proto.ContextPolicy `json:"model_context_policies,omitempty"`
+	Health               *launcherHealthView            `json:"health,omitempty"`
 }
 
 type launcherHealthView struct {

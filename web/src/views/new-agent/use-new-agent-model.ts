@@ -17,6 +17,7 @@ import { readModels } from "../../lib/session-models";
 import { startBlocked, ultracodeStartOffered } from "../../lib/ultracode";
 import type { Machine } from "../../lib/types";
 import { useModelList } from "../NewAgentModel";
+import { useStartContext } from "./use-start-context";
 import { useNewAgentLaunchers, type LaunchCatalog } from "./use-new-agent-launchers";
 
 const followChoice: ModelChoice = { launcher: "", model: "", effort: "" };
@@ -166,6 +167,7 @@ export function useNewAgentModel(open: boolean, target: ModelTarget, features: s
     });
   }, [checkingEffort, effortsKey, setChoice]);
 
+  const context = useStartContext(open, choice, followed, entry, models.list);
   const modes = startModes(agent, entry);
   // Claude Code's mode is remembered for the computer; another CLI's is picked for this start only (#8261).
   const picked = behavior.savesMode ? mode : providerMode;
@@ -175,7 +177,7 @@ export function useNewAgentModel(open: boolean, target: ModelTarget, features: s
   const ultracodeBlocked = ultracodeShown ? startBlocked(target.machine?.online ? target.machine.claude_version : undefined) : "";
 
   return {
-    ...selection, models, launcher, entry, agent, desktopStart, behavior,
+    ...selection, models, launcher, entry, agent, desktopStart, behavior, context,
     startOptions: { agent, list: models.list, followed, launcher: entry },
     modes, pickMode: behavior.savesMode ? setMode : setProviderMode, permissionMode, ultracodeShown, ultracodeBlocked,
   };

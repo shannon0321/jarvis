@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+import { contextPolicy, samePolicy } from "./context-policy";
 import { api, enc, errorText } from "./api";
 import { presetBody, presetDefaultModel, presetTestBody, type AddResult, type LauncherPreset, type PresetForm } from "./launcher-presets";
 import type { PasteResult } from "./provider-paste";
@@ -66,7 +68,11 @@ export async function saveGateway(form: ProviderForm, stored: ProviderView | nul
     ...(scope && scopeBody(scope.form, stored, scope.machines)),
   };
   const result = stored
-    ? await api<AddResult>(`/launchers/${enc(stored.name)}`, { method: "PUT", json })
-    : await post<AddResult>("/launchers", json);
+    ? await api<{ launcher: ProviderView }>(`/launchers/${enc(stored.name)}`, { method: "PUT", json })
+    : await post<{ launcher: ProviderView }>("/launchers", json);
+  for (const [model, draft] of Object.entries(form.contextEdits ?? {})) {
+    const saved = model ? result.launcher?.model_context_policies?.[model] : result.launcher?.context_policy;
+    if (!result.launcher || !samePolicy(saved, contextPolicy(draft))) throw new Error(t("context-policy.stale"));
+  }
   return result?.launcher ?? { name: form.name.trim(), display_name: form.display_name.trim() };
 }

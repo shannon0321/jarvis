@@ -37,6 +37,7 @@ export interface AgentLaunch {
   effort?: string;
   /** Keep the launcher's native effort even when Model settings configures this launcher. */
   launcherDefaultEffort?: boolean;
+  contextPolicy?: import("./types").ContextPolicy;
   /** Claude Code's permission mode for this start ("New agent"'s "Permission mode"); none: the launcher's own. */
   permissionMode?: string;
   /** The exact herdr workspace; absent for an ordinary folder start. */
@@ -75,7 +76,7 @@ export interface AgentLaunch {
 }
 
 /** Starts an agent and opens its conversation at once; `replace` takes the current page's place in the history. */
-export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "createDir" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
+export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "createDir" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "contextPolicy" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
   const launch: AgentLaunch = { ...input, id: `local-${uuid()}`, phase: "creating", uploaded: {}, ...launchOpIds() };
   putLaunch(launch);
   const route = { name: "session" as const, mid: launch.machineId, sid: launch.id };

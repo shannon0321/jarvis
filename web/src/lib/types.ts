@@ -567,7 +567,15 @@ export type Interaction = WebView<Core.InteractionWire, InteractionView>;
 /** The assistant's context on a question it left to the user (Interaction.delegate). */
 export type Delegate = Core.DelegateWire;
 
+export interface TierContextReceipt {
+  profile: string;
+  tier: string;
+  context_policy: import("./turn-model-wire").ContextPolicy;
+}
+
 export interface Launcher {
+  context_policy?: import("./turn-model-wire").ContextPolicy;
+  model_context_policies?: Record<string, import("./turn-model-wire").ContextPolicy>;
   harness?: HarnessCapabilities;
   name: string;
   /** A verified separate runtime channel, independent of ordinary Assistant support. */

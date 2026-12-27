@@ -123,7 +123,7 @@ describe("Owner hard boundary: 32px AgentLiveStrip", () => {
       expect(strip).not.toBeNull();
       expect(strip.className).toContain("h-8");
       expect(strip.className).toContain("sticky");
-      expect(strip.textContent).toContain("40%");
+      expect(strip.textContent).not.toContain("40%"); // the composer owns the compact percentage
       expect(strip.textContent).toContain("go test ./internal/hub");
       expect(strip.textContent).toContain("1 后台");
       expect(strip.textContent).toContain("1 子代理");
@@ -209,7 +209,8 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
         { key: "messages", label_kind: "messages", tokens: 230_000, exact: false },
       ],
     });
-    expect(host.querySelector("[data-overview-context] strong")?.textContent).toBe("40% 已用");
+    expect(host.querySelector("[data-overview-context] [role=progressbar]")?.getAttribute("aria-valuetext")).toBe("40% 已用");
+    expect(host.querySelector("[data-overview-context]")?.textContent).toContain("340K / 850K");
     expect(host.querySelector("[data-overview-outlook]")?.textContent).toBe("还剩 510K，满了会自动压缩");
     // Breakdown starts collapsed!
     expect(host.querySelector("[data-overview-segment]")).toBeNull();

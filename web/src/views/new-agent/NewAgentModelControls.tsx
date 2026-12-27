@@ -53,6 +53,7 @@ export function NewAgentModelPicker({ open, mid, manager, model, onDismiss, focu
           ready={catalog.ready}
           onRetry={catalog.failure ? () => { catalog.retry(); focusMessage(); } : undefined}
           choice={choice}
+          context={model.context}
           runs={launcher}
           configured={catalog.configured}
           unavailable={catalog.skipped}
@@ -90,6 +91,7 @@ export function NewAgentModelNotes({ model, onDismiss, focusMessage }: ModelActi
 
   return (
     <>
+      {model.context.problem && <p role="alert" className="mt-2 text-label text-red">{model.context.problem}</p>}
       {hasNotes && (
         <div aria-live="polite" className="mt-2 flex flex-col gap-1">
           {bypass && <Note data-testid="new-agent-bypass" icon="warning" tone="red">{BYPASS_WARNING}</Note>}

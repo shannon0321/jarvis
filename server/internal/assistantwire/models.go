@@ -12,6 +12,13 @@ import (
 // providers, their voice models, their quota readers) and hands those over as data; the hub.json sections about
 // models come in the hello (HubModels).
 
+// TierContextReceipt confirms a saved override. An empty policy restores inheritance.
+type TierContextReceipt struct {
+	Profile string              `json:"profile"`
+	Tier    string              `json:"tier"`
+	Policy  proto.ContextPolicy `json:"context_policy"`
+}
+
 // HubModels are the models' baselines the manager goes by: its manager.json's "ai", inbox.triage_ai / judge_ai, kb.ai
 // laid over the hello (an older hub sends its hub.json's; the
 // API categories' baselines when nothing is chosen for them; key files are paths, read where the manager runs), and
@@ -146,6 +153,7 @@ var modelRoutes = []string{
 	"GET /api/v1/model-config/purposes/{id}",
 	"GET /api/v1/model-config/providers/{id}/models",
 	"PATCH /api/v1/model-config/purposes/{id}",
+	"PATCH /api/v1/model-config/tiers/{tier}/context",
 	"PUT /api/v1/model-config/purposes/{id}",
 	"GET /api/v1/launchers",
 	"GET /api/v1/launchers/presets",

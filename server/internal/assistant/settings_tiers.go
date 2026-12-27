@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
@@ -83,13 +84,7 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 	}); err != nil {
 		return nil, err
 	}
-	checkContext := func(ctx context.Context) error {
-		return proposal.CheckContext(func(tier ModelTier) error {
-			_, err := s.tierContext(ctx, tier)
-			return err
-		})
-	}
-	if err := checkContext(ctx); err != nil {
+	if err := s.checkTierContext(ctx, proposal); err != nil {
 		return nil, err
 	}
 	if proposal.Unchanged() {
@@ -99,14 +94,14 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{applyChecksProposal: true, cardText: proposal.Card, apply: func(ctx context.Context) (string, error) {
-		if err := checkContext(ctx); err != nil {
+		if err := s.checkTierContext(ctx, proposal); err != nil {
 			return "", err
 		}
 		var bindings []tiersync.Binding // read before the save, while the old tier still names them
 		if edit.ApplyToIdleSessions {
 			bindings = s.tierBindings(ctx, s.supervisionTiers(ctx), edit.Tier)
 		}
-		out, err := s.saveTierEdit(ctx, proposal)
+		out, err := s.saveTierEdit(ctx, proposal, ProfileActor{Kind: "assistant"})
 		if err != nil || !edit.ApplyToIdleSessions {
 			return out, err
 		}
@@ -195,7 +190,44 @@ func tierProfiles(profiles []ModelProfile) []settings.TierProfile {
 	return tiers
 }
 
-func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierProposal) (string, error) {
+// The web editor changes only the displayed profile and tier. The proposal checks
+// the store revision again after catalog validation, without holding a lock over I/O.
+func (s *Service) saveTierContext(ctx context.Context, profile, tier string, version time.Time, policy *proto.ContextPolicy, actor ProfileActor) error {
+	ps, _, err := s.readModelProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	state, err := s.readModelProfileState(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(ps.Profiles, func(p ModelProfile) bool { return p.ID == profile })
+	if i < 0 || state.Active != profile || !ps.Profiles[i].UpdatedAt.Equal(version) {
+		return approvalops.ErrStale
+	}
+	if row, ok := ps.Profiles[i].Tiers[tier]; !ok || proto.IsExternalLauncher(row.Launcher) {
+		return approvalops.ErrStale
+	}
+	edit := settings.TierEdit{Tier: tier, Profiles: []string{profile}, ContextPolicy: policy}
+	proposal, err := s.settingsTool.ProposeTierEdit(tierProfiles(ps.Profiles), ps.Revision, edit)
+	if err != nil || proposal.Unchanged() {
+		return err
+	}
+	if err := s.checkTierContext(ctx, proposal); err != nil {
+		return err
+	}
+	_, err = s.saveTierEdit(ctx, proposal, actor)
+	return err
+}
+
+func (s *Service) checkTierContext(ctx context.Context, proposal settings.TierProposal) error {
+	return proposal.CheckContext(func(tier ModelTier) error {
+		_, err := s.tierContext(ctx, tier)
+		return err
+	})
+}
+
+func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierProposal, actor ProfileActor) (string, error) {
 	s.models.mu.Lock()
 	defer s.models.mu.Unlock()
 	ps, seeded, err := s.modelProfilesLocked(ctx)
@@ -218,7 +250,7 @@ func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierPropos
 	if seeded {
 		s.catalog.SeedProfile(&state)
 	}
-	state.Record(ModelProfileEvent{At: now, Action: "save", By: ProfileActor{Kind: "assistant"}, Changed: changed})
+	state.Record(ModelProfileEvent{At: now, Action: "save", By: actor, Changed: changed})
 	ps.Revision++
 	if err := s.putModelProfileSettings(ctx, map[string]any{models.ProfilesKey: ps, models.ProfileStateKey: state}); err != nil {
 		return "", err

@@ -3,6 +3,7 @@ package assistant
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -184,5 +185,68 @@ func TestContextPolicyModelConfigHTTPPreservesValidationDetails(t *testing.T) {
 			refused.Details.Requested == nil || *refused.Details.Requested != 0 {
 			t.Fatalf("%s refusal: %d %s", method, w.Code, w.Body)
 		}
+	}
+}
+
+func TestContextPolicyTierHTTP(t *testing.T) {
+	s, _, _, _ := contextReplayService(t)
+	tiers := map[string]ModelTier{"review": {Launcher: "codex", Model: "fixture-model", Speed: "standard"}}
+	putTierProfiles(t, s, "economy", tiers, tiers)
+	version := func() string {
+		t.Helper()
+		w := request(s, http.MethodGet, "/api/v1/model-config", "")
+		var out struct {
+			Version string `json:"tier_context_version"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Version == "" {
+			t.Fatalf("config %d %s", w.Code, w.Body)
+		}
+		return out.Version
+	}
+	save := func(v, policy string, status int) string {
+		t.Helper()
+		w := request(s, http.MethodPatch, "/api/v1/model-config/tiers/review/context",
+			`{"profile":"economy","version":"`+v+`","context_policy":`+policy+`}`)
+		if w.Code != status {
+			t.Fatalf("tier save %d %s", w.Code, w.Body)
+		}
+		var result struct {
+			Policy json.RawMessage `json:"context_policy"`
+			Code   string
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return string(result.Policy) + result.Code
+	}
+	r := httptest.NewRequest(http.MethodPatch, "/api/v1/model-config/tiers/review/context", nil)
+	r.Header.Set(assistantwire.RoleHeader, "extension")
+	denied := httptest.NewRecorder()
+	s.ServeHTTP(denied, r)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("extension write returned %d", denied.Code)
+	}
+	v := version()
+	if code := save(v, `{"auto_compact_tokens":400000}`, 400); code != contextpolicy.OutOfRange {
+		t.Fatalf("refusal: %s", code)
+	}
+	const policy = `{"auto_compact_tokens":200000}`
+	if got := save(v, policy, 200); got != policy {
+		t.Fatalf("receipt: %s", got)
+	}
+	save(v, "{}", 409)
+	ps, state := storedTiers(t, s)
+	saved, _ := tierOf(ps, "economy", "review")
+	other, _ := tierOf(ps, "performance", "review")
+	if !saved.ContextPolicy.Equal(&proto.ContextPolicy{AutoCompactTokens: new(200000)}) || saved.Speed != "standard" ||
+		other.ContextPolicy != nil || state.Events[0].By.Kind != "device" {
+		t.Fatalf("tiers %+v, history %+v", ps, state)
+	}
+	if got := save(version(), "{}", 200); got != "{}" {
+		t.Fatalf("clear receipt: %s", got)
+	}
+	ps, _ = storedTiers(t, s)
+	if row, _ := tierOf(ps, "economy", "review"); row.ContextPolicy != nil {
+		t.Fatal("clear did not restore inheritance")
 	}
 }

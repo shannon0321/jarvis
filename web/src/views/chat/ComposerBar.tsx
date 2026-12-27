@@ -9,23 +9,21 @@
 // And it is one line. On the owner's phone it took two, and at 13:15 that day they asked for all of it in one line, the permission as an
 // icon alone, and smaller type for the whole of it rather than a second line.
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { NARROW, useMedia } from "../../lib/viewport";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { ComposerQuota } from "../UsageBars";
 
-/** The row, 28 px high whatever it says, so that the box over it never moves with a word. The values stand whole, and the place takes what
- *  they leave: at least the 15 rem a computer and a directory need, which a very long model name gives up. A narrow box (a phone) has no
- *  arrows and no branch, and while its words do not fit (`useTight`) they are smaller and closer. Past that the directory ends in "…", then
- *  the computer, and last a very long model name. `--pad`: half the room between two parts.
- *  To a finger the last value's field reaches past it towards the edge of the screen. So for one the row's own box runs 16 px into the
- *  page's margin and pads that back, and no field is outside the row. In a narrow box it pads a pixel more: the smaller the type, the
- *  narrower that value and the further its field reaches, to 20.65 px. */
+/** Each value owns a full touch target. On narrow screens the quota moves here with the sidebar out of view. */
 export function ComposerBar({ place, children }: { place?: ReactNode; children?: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
+  const narrow = useMedia(NARROW);
   useTight(row);
   return (
-    <div ref={row} data-composer-bar className="mt-1.5 flex min-w-0 items-center gap-x-4.5 pr-1.5 pl-5 text-label text-ink-3 [--pad:.5em] pointer-coarse:-mr-4 pointer-coarse:pr-5.5 @max-[520px]/composer:gap-x-[calc(2*var(--pad))] @max-[520px]/composer:pr-1 @max-[520px]/composer:pl-3 @max-[520px]/composer:[--pad:.42em] @max-[520px]/composer:data-tight:text-[11px] @max-[520px]/composer:data-tight:[--pad:.35em] @max-[320px]/composer:data-tight:text-[10.5px] pointer-coarse:@max-[520px]/composer:pr-5.25">
+    <div ref={row} data-composer-bar className="relative mt-1 flex min-w-0 items-center gap-x-3 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:pl-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[320px]/composer:[--pad:.15em]">
+      {narrow && <ComposerQuota />}
       {place}
-      <div data-composer-setup className="-ml-(--pad) flex min-h-7 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
+      <div data-composer-setup className="flex min-h-11 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
     </div>
   );
 }
@@ -56,7 +54,7 @@ function useTight(row: RefObject<HTMLDivElement | null>) {
  *  word beside it, and that is enough for a browser to end that word in "…" too. */
 export const YIELDS = "shrink-[1000000]";
 
-const VALUE = "flex h-7 items-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap";
+const VALUE = "flex h-11 min-w-11 items-center justify-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap";
 
 /** One value of the row. `onOpen` opens its choice; without it there is nothing to choose, and the words are only there to be read. */
 export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = true, open, onOpen, popup = "menu", disabled, buttonRef, children, ...data }: {
@@ -98,8 +96,7 @@ export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = tru
       // the caret stays in the message box (Tab still reaches the value)
       onMouseDown={(e) => e.preventDefault()}
       onClick={onOpen}
-      // to a finger the last one reaches out towards the edge of the screen, not over the one before it
-      className={cx(shape, tone ?? "text-ink-2 hover:text-ink aria-expanded:text-ink", "touch-hit transition-colors duration-150 last:pointer-coarse:before:right-[min(0px,calc(100%-44px))] last:pointer-coarse:before:left-0 hover:bg-hover focus-visible:rounded-chip! disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-hover-2")}
+      className={cx(shape, tone ?? "text-ink-2 hover:text-ink aria-expanded:text-ink", "motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover focus-visible:rounded-chip! disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-hover-2")}
     >
       {children}
       {arrow && <Icon name="chevron" size={10} className="shrink-0 text-ink-3 @max-[520px]/composer:hidden" />}
@@ -107,36 +104,37 @@ export function BarValue({ label, title, tone, shrinks = "shrink-0", arrow = tru
   );
 }
 
-/** One part of it. A name that has to give way keeps its mark and `least` of its room, in digits: 7 are five letters and the "…". One that is
- *  hardly longer than that stands whole. */
-function PlacePart({ mark, word, least = 7, className }: { mark: IconName; word: string; least?: number; className?: string }) {
-  return (
-    <span className={cx("grid items-center gap-x-1", className)} style={{ gridTemplateColumns: `auto ${word.length > 7 ? `minmax(${least}ch, max-content)` : "max-content"}` }}>
-      <Icon name={mark} size={14} />
-      <span className="truncate">{word}</span>
-    </span>
-  );
+/** Place names shrink inside their own buttons, keeping the icons and the full accessible names. */
+function PlacePart({ mark, word, title, onOpen, className, part }: {
+  mark: IconName;
+  word: string;
+  title?: string;
+  onOpen?: (e: MouseEvent<HTMLButtonElement>) => void;
+  className?: string;
+  part: "computer" | "directory" | "branch";
+}) {
+  const shape = cx("flex h-11 min-w-11 items-center gap-1 rounded-chip px-(--pad) whitespace-nowrap", className);
+  const words = <><Icon name={mark} size={14} className="shrink-0" /><span className="truncate">{word}</span></>;
+  return onOpen
+    ? <button data-place-part={part} type="button" className={cx(shape, "hover:bg-hover hover:text-ink")} title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>{words}</button>
+    : <span data-place-part={part} className={shape} title={title}>{words}</span>;
 }
 
-/** Where the words go, each part after its mark: on a computer, in a directory, and on a branch where that has room too. `computerMark`:
- *  what the computer is drawn as, as everywhere else (lib/computer-icon.ts). `onOpen`: a press shows the files there. */
-export function BarPlace({ computer, computerMark = "machine", directory, branch, title, onOpen }: { computer: string; computerMark?: IconName; directory?: string; branch?: string; title?: string; onOpen?: () => void }) {
+export function BarPlace({ computer, computerMark = "machine", directory, branch, title, onOpen, onComputer }: {
+  computer: string;
+  computerMark?: IconName;
+  directory?: string;
+  branch?: string;
+  title?: string;
+  onOpen?: () => void;
+  onComputer?: (e: MouseEvent<HTMLButtonElement>) => void;
+}) {
   if (!computer && !directory) return null;
-  const words = (
-    // one line high and wrapping: a branch that does not fit is on a second line, out of sight
-    <span className="flex h-7 flex-wrap items-center gap-x-3 overflow-hidden leading-7">
-      <span className="flex max-w-full items-center gap-x-[calc(2*var(--pad))]">
-        {computer && <PlacePart mark={computerMark} word={computer} least={5} />}
-        {directory && <PlacePart mark="folder" word={directory} className={YIELDS} />}
-      </span>
-      {branch && <PlacePart mark="branch" word={branch} className="max-w-40 @max-[520px]/composer:hidden" />}
-    </span>
-  );
   return (
-    <div data-composer-place className="flex max-w-full min-w-min grow basis-0">
-      {onOpen
-        ? <button type="button" title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen} className="touch-hit min-w-0 rounded-chip text-left transition-colors duration-150 hover:text-ink">{words}</button>
-        : <span title={title} className="min-w-0">{words}</span>}
+    <div data-composer-place className={cx("flex grow basis-0 items-center", computer && directory ? "min-w-28 @max-[520px]/composer:min-w-25" : "min-w-11")}>
+      {computer && <PlacePart part="computer" mark={computerMark} word={computer} title={computer} onOpen={onComputer} />}
+      {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={YIELDS} />}
+      {branch && <PlacePart part="branch" mark="branch" word={branch} className="max-w-40 min-w-0 shrink-[1000000] @max-[520px]/composer:hidden" />}
     </div>
   );
 }

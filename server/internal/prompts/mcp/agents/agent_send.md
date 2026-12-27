@@ -1,4 +1,4 @@
-Message an Agent or assign task. Resume with task unless it holds your open one. Queued text follows the turn. Check held, expired or unconfirmed input. Conversations take text alone. Settings require owner approval.
+Message or assign. Resume with task unless this Agent holds your open task. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.
 
 ```json
 {
@@ -8,7 +8,7 @@ Message an Agent or assign task. Resume with task unless it holds your open one.
     "session_id": {"type": "string"},
     "text": {
       "type": "string",
-      "description": "Omit to interrupt or apply settings."
+      "description": "Omit for interrupt or settings alone."
     },
     "interrupt": {
       "type": "boolean",
@@ -22,7 +22,7 @@ Message an Agent or assign task. Resume with task unless it holds your open one.
     "context_policy": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Token overrides. Omit fields to inherit. Rebind when stopped.",
+      "description": "Total window and auto-compaction trigger in tokens. Omitted fields stay pinned. Change only when stopped.",
       "properties": {
         "context_window_tokens": {"type": "integer", "minimum": 1},
         "auto_compact_tokens": {"type": "integer", "minimum": 1}
@@ -38,7 +38,7 @@ Message an Agent or assign task. Resume with task unless it holds your open one.
       "type": "object",
       "required": ["todo_id", "receiving_todo_id", "head", "check", "until"],
       "additionalProperties": false,
-      "description": "Receiver checks stopped todo_id. Give its to-do, full SHA, check (≤200c) and duration.",
+      "description": "Check stopped todo_id. Give receiver, full SHA, check (≤200c) and duration.",
       "properties": {
         "todo_id": { "type": "string" },
         "receiving_todo_id": { "type": "string" },

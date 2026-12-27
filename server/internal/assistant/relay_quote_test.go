@@ -62,10 +62,11 @@ func TestAgentSendToAConversationRefusesAgentArguments(t *testing.T) {
 	s, f := newQuietService(t)
 	conversationPair(f)
 	for name, extra := range map[string]map[string]any{
-		"task":        {"task": map[string]any{"title": "x"}},
-		"interrupt":   {"interrupt": true},
-		"model":       {"model": "gpt-x"},
-		"attachments": {"attachments": []int{1}},
+		"task":           {"task": map[string]any{"title": "x"}},
+		"interrupt":      {"interrupt": true},
+		"context_policy": {"context_policy": map[string]any{"auto_compact_tokens": 120000}},
+		"model":          {"model": "gpt-x"},
+		"attachments":    {"attachments": []int{1}},
 	} {
 		args := map[string]any{"session_id": "conv1", "text": "hi"}
 		for k, v := range extra {

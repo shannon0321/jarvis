@@ -2,6 +2,7 @@
 // (cindy's AddProviderWizard: connect → models, the rest folded under "Advanced"; the hub's presets are lib/launcher-presets.ts), its checks, the POST / PUT body, and the import preview of a computer's aliases. Pure: the views
 // in views/settings/Provider*.tsx only render it.
 import { ApiError, errorText } from "./api";
+import { contextPolicy, contextProblem, samePolicy, type ContextDraft, type ContextOptions } from "./context-policy";
 import type { SecretReference } from "./secret-reference";
 import { hostOf as urlHost } from "./hubs";
 import { displayNameProblem, launcherNameProblem, testableKey } from "./launcher-presets";
@@ -116,6 +117,9 @@ export interface FormModel {
 }
 
 export interface ProviderForm {
+  contextModels?: ProviderView["context_models"];
+  /** Only edited policies. The empty key is the launcher's general default. */
+  contextEdits?: Record<string, ContextDraft>;
   kind: "launcher" | "api";
   agent: "claude" | "codex" | "agy";
   api: ProviderAPI;
@@ -239,6 +243,7 @@ export function formFromView(v: ProviderView): ProviderForm {
   if (v.model && !models.some((m) => m.id === v.model)) models.unshift(formModel({ id: v.model }));
   return {
     ...newForm(),
+    contextModels: v.context_models,
     kind: v.kind ?? "launcher",
     agent: (v.agent as ProviderForm["agent"]) || "claude",
     api: v.api ?? "messages",
@@ -459,6 +464,12 @@ export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, au
     if (models) break;
     ids.add(id);
   }
+  if (!models) {
+    for (const [id, draft] of Object.entries(f.contextEdits ?? {})) {
+      models = contextProblem(draft, providerContextOptions(f, id));
+      if (models) break;
+    }
+  }
   if (!models && !f.model.trim()) models = checked.length ? t("lib-providers.pick_default") : t("lib-providers.add_model");
   else if (!models && !ids.has(f.model.trim())) models = t("lib-providers.default_unchecked");
 
@@ -513,6 +524,16 @@ function modelsOf(f: ProviderForm): ProviderModel[] {
 }
 
 const sameJSON = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function providerContextOptions(f: ProviderForm, model: string, old?: ProviderView | null): ContextOptions {
+  const id = model || f.model;
+  const general = f.contextEdits?.[""];
+  return {
+    capability: f.contextModels?.[id],
+    effort: f.models.find((m) => m.id === id)?.default_effort || f.effort,
+    launcher: model ? general ? contextPolicy(general) : old?.context_policy : undefined,
+  };
+}
 
 /** #2455's fields as the hub takes them (the pointer ones: left out keeps what is stored). */
 function extraFields(f: ProviderForm): Record<string, unknown> {
@@ -580,6 +601,18 @@ export function providerBody(f: ProviderForm, old: ProviderView | null, clearLeg
     if (chat && ["proxy", "no_proxy", "timeout_ms", "compact_window", "max_context", "opus_model", "sonnet_model", "haiku_model", "fable_model", "subagent_force"].includes(k)) continue;
     if (before ? !sameJSON(before[k], v) : v !== "" && v !== 0 && v !== false && !(Array.isArray(v) && v.length === 0)) body[k] = v;
   }
+  let policies: ProviderView["model_context_policies"];
+  for (const [id, draft] of Object.entries(f.contextEdits ?? {})) {
+    const policy = contextPolicy(draft);
+    if (!id) {
+      if (!samePolicy(policy, old?.context_policy)) body.context_policy = policy;
+    } else if (!samePolicy(policy, old?.model_context_policies?.[id])) {
+      policies ??= { ...old?.model_context_policies };
+      if (Object.keys(policy).length) policies[id] = policy;
+      else delete policies[id];
+    }
+  }
+  if (policies) body.model_context_policies = policies;
   if (f.headers_touched) body.headers = f.headers.trim();
   if (!chat && f.env_touched) body.env = f.env.replace(/\s+$/, ""); // the start kept: the hub's line numbers match the box
   // The hub migrates affected purpose aliases in the same transaction as these clears.

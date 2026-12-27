@@ -1,4 +1,4 @@
-Queue work in the owner's language. Give each task a scope and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. For same-directory follow-up or shared results use agent_send(task.todo_id). Model settings require owner approval.
+Plan in the owner's language. Give scope and done_when. Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Follow up in place with agent_send(task.todo_id). Model overrides need owner approval.
 
 ```json
 {
@@ -38,10 +38,10 @@ Queue work in the owner's language. Give each task a scope and done_when. Group 
           "effort": {"type": "string"},
           "context_policy": {
             "type": "object", "additionalProperties": false,
-            "description": "Token counts. Omit fields to inherit.",
+            "description": "Positive token counts for this task. Omit either to inherit from the matching tier, launcher model, launcher, then catalog. The supervisor uses its own tier.",
             "properties": {
-              "context_window_tokens": {"type": "integer", "minimum": 1},
-              "auto_compact_tokens": {"type": "integer", "minimum": 1}
+              "context_window_tokens": {"type": "integer", "minimum": 1, "description": "Requested total window."},
+              "auto_compact_tokens": {"type": "integer", "minimum": 1, "description": "Trigger for automatic compaction of active context, within the usable window."}
             }
           },
           "todo_id": {

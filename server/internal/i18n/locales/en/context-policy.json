@@ -1,8 +1,8 @@
 {
-  "context_policy_unsupported": "The selected launcher and model cannot apply {field}.",
-  "context_policy_out_of_range": "The requested {field} is outside the supported token range.",
-  "context_policy_unverified": "The selected launcher and model have no verified binding for {field}.",
-  "context_policy_requires_rebind": "Apply this context policy when the Agent can safely rebind its native session.",
-  "context_policy_stale_binding": "The context binding has changed. Refresh the launcher and model selection before retrying.",
+  "context_policy_unsupported": "This model and launcher cannot set {field}. Omit it or select a supported model.",
+  "context_policy_out_of_range": "Use a positive integer token count for {field} within the reported range or choices.",
+  "context_policy_unverified": "No verified limit for {field} at this effort. Check the model catalog or omit the override.",
+  "context_policy_requires_rebind": "Retry on a stopped agent with no queued input, background work or pending questions.",
+  "context_policy_stale_binding": "Context settings changed. Refresh the launcher and model selection before retrying.",
   "context_policy_rebind": "Apply context settings on resume. Requested values {requested}."
 }

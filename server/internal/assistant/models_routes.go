@@ -11,7 +11,9 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -191,6 +193,7 @@ func (s *Service) modelConfigRoutes() {
 		s.addModelUsage(ctx, purposes)
 		out := map[string]any{"purposes": purposes, "providers": providers}
 		if p, tiers := s.profileTiers(ctx); len(tiers) > 0 { // as the New Agent form's, whatever computer has their launchers
+			out["tier_context_version"] = p.UpdatedAt
 			out["tiers"], out["tiers_profile"] = tiers, map[string]string{"id": p.ID, "name": p.Name}
 		}
 		apierr.WriteJSON(w, out)
@@ -229,4 +232,41 @@ func (s *Service) modelConfigRoutes() {
 	}
 	s.handle("PATCH /api/v1/model-config/purposes/{id}", update)
 	s.handle("PUT /api/v1/model-config/purposes/{id}", update)
+	s.handle("PATCH /api/v1/model-config/tiers/{tier}/context", s.updateTierContext)
+}
+
+func (s *Service) updateTierContext(w http.ResponseWriter, r *http.Request) {
+	if !userOnly(w, r) {
+		return
+	}
+	var in struct {
+		Profile string
+		Version *time.Time
+		Policy  json.RawMessage `json:"context_policy"`
+	}
+	if err := decodeBody(w, r, &in, 4096); err != nil {
+		writeBodyErr(w, err, err)
+		return
+	}
+	policy, err := contextpolicy.Decode(in.Policy)
+	if err != nil {
+		writeModelSettingsError(w, http.StatusBadRequest, err)
+		return
+	}
+	if policy == nil || in.Profile == "" || in.Version == nil {
+		apierr.Write(w, http.StatusBadRequest, errors.New("profile, version and context_policy are required"))
+		return
+	}
+	actor := ProfileActor{Kind: "device", Name: r.Header.Get(assistantwire.DeviceNameHeader)}
+	tier := r.PathValue("tier")
+	err = s.saveTierContext(r.Context(), in.Profile, tier, *in.Version, policy, actor)
+	if errors.Is(err, approvalops.ErrStale) {
+		apierr.WriteCode(w, http.StatusConflict, "model_config_conflict", i18n.Err("assistant-models.err_conflict"))
+		return
+	}
+	if err != nil {
+		writeModelSettingsError(w, http.StatusInternalServerError, err)
+		return
+	}
+	apierr.WriteJSON(w, assistantwire.TierContextReceipt{Tier: tier, Profile: in.Profile, Policy: *policy})
 }

@@ -342,12 +342,12 @@ func FormatTiers(profiles []TierProfile, active string) string {
 // ModelTiersValue is the shape of model_profiles.tiers' set value, as the setting's list entry says it.
 const ModelTiersValue = `{"tier": a name (lowercase letters, digits, _ -), "launcher": a launcher name, "model": a model id ("" the launcher's default), ` +
 	`"effort": a level ("" the launcher's), "speed": standard | fast | ultrafast ("" the launcher's), ` +
-	`"context_policy": {context_window_tokens?, auto_compact_tokens?} (positive integers, omit to inherit), ` +
+	`"context_policy": {context_window_tokens?, auto_compact_tokens?} (positive token counts, replaces this tier's overrides, {} restores inheritance), ` +
 	`"permission_mode": default | acceptEdits | plan | auto | bypassPermissions ("" the launcher's), "description": when to use it (one line, at most 100 characters), ` +
 	`"title": the kind of work as the user calls it, in their language, which Settings shows in place of the name (at most 24 characters), ` +
 	`"profiles": [profile ids] (default: every profile), "remove": true to delete it, "apply_to_idle_sessions": true to also move ` +
 	`the idle sessions of open tasks on the tier to its new model}; a field left out keeps the tier's own ` +
-	`(a different launcher drops the old model, effort, speed and permission_mode), a new tier needs its launcher`
+	`(a different launcher drops model, effort, speed, permission_mode and context_policy), a new tier needs its launcher`
 
 // CheckTiers is what saving tiers needs (normalized in place): names, a launcher each, model ids, effort levels
 // and one-line descriptions. Whether a launcher exists is the editor's to check (settings_tiers.go): a ~/.zshrc one

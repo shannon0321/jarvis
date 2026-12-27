@@ -1,5 +1,29 @@
 [
   {
+    "name": "tier_context_saved",
+    "description": "A tier save confirms only the requested override.",
+    "source": [
+      "server/internal/assistant/models_routes.go: updateTierContext"
+    ],
+    "derived": true,
+    "decoder": "tier_context",
+    "input": {
+      "profile": "daily",
+      "tier": "review",
+      "context_policy": {
+        "auto_compact_tokens": 200000
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/context_policy/auto_compact_tokens": 200000,
+        "/profile": "daily",
+        "/tier": "review"
+      }
+    }
+  },
+  {
     "name": "normalized_effort_catalog",
     "description": "A node advertises an ordered model catalog with effort choices and compatible native IDs.",
     "source": [

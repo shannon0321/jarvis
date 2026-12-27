@@ -3,14 +3,15 @@
 // chat-sessioninfo namespace, which the first screen's catalog leaves to the rest) (#8261).
 import { useEffect, useState } from "react";
 import { api, errorText, sessionPath } from "../../lib/api";
-import { contextShare } from "../../lib/context-usage";
+import { contextProgress } from "../../lib/context-progress";
+import { contextFacts } from "./ContextUsageDialog";
 import { isMainSession } from "../../lib/conversation-role";
 import { ago, externalLink, resumeCommand, shortPath } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { effortTitle, listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/tokens";
-import type { ContextTelemetry, Session } from "../../lib/types";
+import type { Session } from "../../lib/types";
 import { Button, copyText, cx, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { AlwaysPermissions } from "./AlwaysPermissions";
@@ -37,11 +38,10 @@ interface SessionInfo {
 }
 
 /** How full the context is, and for Main what comes then; in words once it is. The count alone while the Manager names no limit. */
-function contextText(used: number, reading: ContextTelemetry | undefined, isMain: boolean): string {
-  const limit = reading?.limit_tokens;
-  if (!limit) return tokens(used);
-  if (used >= limit) return t(isMain ? "chat-sessioninfo.context_full_switches" : reading.compact_threshold_tokens ? "chat-sessioninfo.context_full_compacts" : "chat-sessioninfo.context_full");
-  return t(isMain ? "chat-sessioninfo.context_switches" : "chat-sessioninfo.context_of", { percent: contextShare(used, limit), used: formatTokens(used), limit: formatTokens(limit) });
+function contextText({ used, limit, percent, reading, label, rollover, compacts }: ReturnType<typeof contextProgress>) {
+  if (percent == null || !limit || used == null) return reading.state ? label : tokens(used);
+  if (percent === 100) return t(rollover ? "chat-sessioninfo.context_full_switches" : compacts ? "chat-sessioninfo.context_full_compacts" : "chat-sessioninfo.context_full");
+  return t(rollover ? "chat-sessioninfo.context_switches" : "chat-sessioninfo.context_of", { percent, used: formatTokens(used), limit: formatTokens(limit) });
 }
 
 // Token counts as the Machines page and the apps write them (1.2K, 1.23M: lib/tokens.ts) with a localized unit; "" for a
@@ -70,13 +70,14 @@ export function SessionInfoDialog({ session, title, machineName, open, onClose, 
 
   // counts nobody gives (#8261) are left out, not shown as zeros; a session that lists its own modes runs in one of them
   const counted = info && !info.usage_unknown ? info : undefined;
+  const progress = contextProgress(session, isMain, counted?.context_tokens);
   const listed = listedModesOf(session);
   const mode = listed ? listedModeOption(info?.permission_mode && listed.includes(info.permission_mode) ? info.permission_mode : "default").title : modeTitle(info?.permission_mode);
   // a value in code, and what its button copies
   const groups: { title: string; rows: [string, string | undefined, boolean?, string?][] }[] = info
     ? [
         { title: t("chat-sessioninfo.group_run"), rows: [[t("chat-sessioninfo.model"), info.model], [t("chat-sessioninfo.launcher"), info.launcher || session.launcher], [t("chat-sessiondialogs.permission_mode"), mode], [t("chat-sessioninfo.effort"), effortTitle(info.effort)], [t("chat-sessioninfo.version"), info.version, true]] },
-        { title: t("chat-sessioninfo.group_usage"), rows: [[t("chat-sessioninfo.context"), counted?.context_tokens ? contextText(counted.context_tokens, session.facets?.context_telemetry, isMain) : ""], [t("chat-sessioninfo.output"), tokens(counted?.output_tokens)], [t("chat-sessioninfo.turns"), counted?.turns !== undefined ? String(counted.turns) : ""], [t("chat-sessioninfo.compaction"), counted?.compactions ? t("chat-sessioninfo.compactions", { count: counted.compactions }) : ""], [t("chat-sessioninfo.started"), info.started_at && ago(info.started_at)], [t("chat-sessioninfo.last_activity"), info.last_activity && ago(info.last_activity)]] },
+        { title: t("chat-sessioninfo.group_usage"), rows: [[t("chat-sessioninfo.context"), contextText(progress)], ...contextFacts(session, progress), [t("chat-sessioninfo.output"), tokens(counted?.output_tokens)], [t("chat-sessioninfo.turns"), counted?.turns !== undefined ? String(counted.turns) : ""], [t("chat-sessioninfo.compaction"), counted?.compactions ? t("chat-sessioninfo.compactions", { count: counted.compactions }) : ""], [t("chat-sessioninfo.started"), info.started_at && ago(info.started_at)], [t("chat-sessioninfo.last_activity"), info.last_activity && ago(info.last_activity)]] },
         { title: t("chat-sessioninfo.group_location"), rows: [[t("chat-sessioninfo.machine"), machineName], [t("chat-sessiondialogs.folder"), info.cwd ? shortPath(info.cwd) : undefined, true, info.cwd], [t("chat-sessioninfo.branch"), info.git_branch, true], [t("chat-sessioninfo.transcript"), info.transcript_path ? shortPath(info.transcript_path) : undefined, true]] },
       ]
     : [];
@@ -131,8 +132,8 @@ export function SessionInfoDialog({ session, title, machineName, open, onClose, 
               <div className="divide-y divide-line overflow-hidden rounded-[10px] bg-inset shadow-hairline">
                 {rows.map(([k, v, mono, copy]) => (
                   <div key={k} className="flex items-center gap-3 px-3 py-1.5 text-[12.5px]">
-                    <span className="w-16 shrink-0 text-ink-3">{k}</span>
-                    <span title={v} className={cx("min-w-0 flex-1 truncate text-ink", mono && "font-mono text-[12px]")}>
+                    <span className="max-w-[42%] min-w-16 shrink-0 text-ink-3">{k}</span>
+                    <span title={v} className={cx("min-w-0 flex-1 text-ink", mono ? "truncate font-mono text-[12px]" : "[overflow-wrap:anywhere]")}>
                       {v}
                     </span>
                     {copy && <IconButton icon="copy" label={t("chat-sessioninfo.copy_folder")} size={20} iconSize={12} className="shrink-0" onClick={() => void copyText(copy)} />}
