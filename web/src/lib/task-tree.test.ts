@@ -110,6 +110,19 @@ describe("the baton", () => {
     const released = { released_at: at };
     expect(has(task([agent("work", released), agent("lead", { source: "leader", ...released })], { done_at: at, ...sup({ state: "accepted" }) }), working())).toEqual({ work: "works:handed", lead: "checks:handed" });
   });
+
+  it("keeps the recorded reviewer across a changed seat and the assigned supervisor during a wait", () => {
+    const parent = task([agent("next", { source: "leader" }), { ...lead, released_at: at }], { id: "parent" });
+    const piece = (patch: object) => task([agent("work", { source: "worker", via: parent.id })], { part_of: parent.id, ...sup(patch) });
+    const on = (todo: Todo) => has(todo, working(), { others: [parent], live: false });
+    const accepted = { ...piece({ state: "accepted", supervisor: "box/next", reviews: [{ at, verdict: "accepted", reviewer: "box/lead" }] }), done_at: at };
+    expect(on(accepted)).toEqual({ work: "works:handed", lead: "checks:handed" });
+    expect(on({ ...piece({ state: "accepted", reviews: [{ at, verdict: "accepted", reviewer: "main" }] }), done_at: at }))
+      .toEqual({ work: "works:handed", lead: "checks:handed" });
+    expect(on(piece({ state: "parked", parked: { until: at } }))).toEqual({ work: "works:waits", lead: "checks:waits" });
+    expect(on(piece({ supervisor: "main" }))).toEqual({ work: "works:waits" });
+    expect(on(task([], sup({})))).toEqual({ lead: "checks:waits" });
+  });
 });
 
 it("has a goal's supervisor Agent checking what a part of a topic handed in, and nobody else's work", () => {

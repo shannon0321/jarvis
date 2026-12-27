@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -104,18 +105,39 @@ func (s *Service) askConclusionOutcome(ctx context.Context, t Todo, in conclusio
 	return s.postAsk(ctx, t, a)
 }
 
-// completionUplink presents a closed request root's conclusion card directly to the owner (Lark or Web UI) and wakes
-// the conversation above only for on_done "wake" or when the card could not be presented directly.
-func (s *Service) completionUplink(ctx context.Context, id string, card bool) {
+// completionUplink sends one conclusion above for an explicit wake, a stranded request or an undelivered root card.
+func (s *Service) completionUplink(ctx context.Context, id string, card bool, remaining []Todo) {
 	t, ok := s.todoNow(id)
 	if !ok || t.DoneAt == nil {
 		return
 	}
 	root := card && s.requestRoot(t)
 	presented := !root || s.completionCard(ctx, t)
-	if t.Supervision != nil && t.Supervision.OnDone == uplink.OnDoneWake || root && !presented {
+	if !presented || t.Supervision != nil && t.Supervision.OnDone == uplink.OnDoneWake || s.onlyWaitsRemain(ctx, remaining) {
 		s.wakeAbove(ctx, t)
 	}
+}
+
+// A finished set belongs to parent closeout. An unfinished set needs a handoff when no piece can advance.
+func (s *Service) onlyWaitsRemain(ctx context.Context, remaining []Todo) bool {
+	if len(remaining) == 0 {
+		return false
+	}
+	s.fillTodoHolds(remaining)
+	now := s.closeoutNow()
+	closed := func(id string) bool { t, ok := s.todos.Snapshot(id); return ok && t.DoneAt != nil }
+	for _, piece := range remaining {
+		if piece.FailedStart() || piece.Holds.Card && !piece.Holds.Owner {
+			return false
+		}
+		if v := piece.Supervision; v != nil && supervision.StillWaiting(v.ControlPhaseFor(piece), v.Parking(), now, closed) {
+			continue
+		}
+		if !s.awaitingPrerequisites(ctx, piece) {
+			return false
+		}
+	}
+	return true
 }
 
 // wakeAbove tells the conversation above that closed to-do t ended: one signal per closing.

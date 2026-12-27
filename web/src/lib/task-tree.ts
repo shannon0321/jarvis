@@ -5,7 +5,7 @@ import { taskOfAgent } from "./agent-tasks";
 import { byPart, isSupervisorAgent, ownerAgent } from "./todo-members";
 import { descendantsOf } from "./todo-parts";
 import type { TodoPlace } from "./todo-place";
-import { handedIn, latestSupervisorOf, turnTaking, workerDoes, type TurnPart } from "./todo-supervisor";
+import { handedIn, supervisionAgentOf, turnTaking, workerDoes, type TurnPart } from "./todo-supervisor";
 import { byTime } from "./times";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
 
@@ -22,7 +22,7 @@ export function agentNodes(todo: Todo, todos: readonly Todo[], { asking, live, l
   const checks = (agent: TodoAgent) => isSupervisorAgent(agent) || agentKey(agent) === sup?.supervisor;
   const put = (agent: TodoAgent, does: string, at: AgentPart["at"]) => nodes.set(agentKey(agent), { agent, does, at, checks: checks(agent) });
   if (todo.done_at) {
-    const did = ownerAgent(todo), checked = latestSupervisorOf(todo);
+    const did = ownerAgent(todo), checked = supervisionAgentOf(todo, todos);
     if (did) put(did, "", "handed");
     if (checked) put(checked, sup?.state === "accepted" ? t("cockpit.turn_passed") : "", "handed");
   } else {
@@ -46,10 +46,16 @@ export function agentNodes(todo: Todo, todos: readonly Todo[], { asking, live, l
       const now = at(agent);
       put(agent, checks(agent) || !live ? "" : agent.assignment?.state === "done" ? t("todos.member_part_done") : now === "works" ? workerDoes(todo) : "", now);
     }
-    for (const { agent, does } of turnTaking(todo, todos, asking) ?? []) {
+    const turns = turnTaking(todo, todos, asking);
+    for (const { agent, does } of turns ?? []) {
       const now = at(agent), checking = checkedBy(agent) ?? inCheck[0];
       // nobody is said to be at work who is not seen to be
       put(agent, now === "works" && checking && checking !== todo ? t("cockpit.turn_checking", { round: (checking.supervision?.round ?? 0) + 1 }) : now === "waits" && does === workerDoes(todo) ? "" : does, now);
+    }
+    // A parked or unstarted worker has no turn, but it still has a supervisor.
+    if (!turns && !parts.length && sup?.supervisor) {
+      const lead = supervisionAgentOf(todo, todos);
+      if (lead && !nodes.has(agentKey(lead))) put(lead, "", at(lead));
     }
   }
   for (const agent of todo.agents ?? []) {

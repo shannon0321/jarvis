@@ -559,12 +559,16 @@ func (s *Service) todosWhere(ctx context.Context, conversation string, keep func
 		}
 	}
 	todoRead.Close()
+	s.fillTodoHolds(list)
+	return list
+}
+
+func (s *Service) fillTodoHolds(list []Todo) {
 	held := make([]*Todo, len(list))
 	for i := range list {
 		held[i] = &list[i]
 	}
 	s.fillHolds(held...)
-	return list
 }
 
 // todoView is todo id as the apps get it.

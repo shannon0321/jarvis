@@ -163,6 +163,8 @@ describe("who accepted", () => {
     expect(acceptedBy(accepted("judge", "main"))).toBe("hub");
     expect(acceptedBy(accepted(undefined, "m/lead"))).toBe("supervisor_agent");
     expect(acceptedBy(accepted(undefined, "main"))).toBe("conversation");
+    expect(acceptedBy({ ...accepted(undefined, "m/lead"), agents: [] })).toBe("supervisor_agent");
+    expect(acceptedBy(todo({ supervisor: "m/lead", state: "accepted", reviews: [{ at: "now", verdict: "accepted", reviewer: "main" }] }))).toBe("conversation");
   });
 
   it("names nobody while no acceptance stands", () => {

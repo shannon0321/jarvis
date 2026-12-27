@@ -3,8 +3,9 @@
 // ledger says none of it and reads as it did.
 import { t } from "../i18n";
 import { agentPlace } from "./agent-role";
-import { acceptanceStands, checklist, latestReview, type CheckKind, type ChecklistEntry } from "./supervision";
-import { criterionOwners, isSupervisorAgent, teamMembers } from "./todo-members";
+import { checklist, type CheckKind, type ChecklistEntry } from "./supervision";
+import { criterionOwners, teamMembers } from "./todo-members";
+import { acceptanceActor } from "./todo-supervisor";
 import type { Todo } from "./todos";
 
 /** Who recorded a criterion's evidence: the hub (a typed check it ran, or its judgment), the supervisor Agent, Main where
@@ -76,12 +77,9 @@ export function criterionRows(todo: Todo): CriterionRow[] {
 export type Acceptor = "hub" | "supervisor_agent" | "conversation";
 
 export function acceptedBy(todo: Todo): Acceptor | undefined {
-  const sup = todo.supervision;
-  if (!sup || !acceptanceStands(todo)) return undefined;
-  const by = latestReview(sup)?.by;
-  if (by === "hub" || by === "judge") return "hub";
-  const agent = (todo.agents ?? []).some((a) => isSupervisorAgent(a) && `${a.machine_id}/${a.session_id}` === sup.supervisor);
-  return agent ? "supervisor_agent" : "conversation";
+  const by = acceptanceActor(todo);
+  if (!by) return undefined;
+  return by.kind === "hub" ? "hub" : by.kind === "run" ? "supervisor_agent" : "conversation";
 }
 
 export function acceptedByLabel(who: Acceptor): string {

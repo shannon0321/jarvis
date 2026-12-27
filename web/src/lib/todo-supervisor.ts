@@ -6,9 +6,10 @@
 // checked everything, the root waits for the main conversation's review (`pending_review` since `pending_since`), whose
 // verdicts are the root's own reviews.
 import { t } from "../i18n";
-import { controlWaitLabel, reviewState } from "./supervision";
+import { acceptanceStands, controlWaitLabel, latestReview, reviewState } from "./supervision";
 import { memberAgents } from "./todo-members";
 import { ancestorsOf } from "./todo-parts";
+import type { TodoActor } from "./todo-view-wire";
 import { isCancelled, type Todo, type TodoAgent } from "./todos";
 import type { Interaction, Session } from "./types";
 
@@ -86,18 +87,24 @@ export function latestSupervisorOf(todo: Pick<Todo, "agents">): TodoAgent | unde
   return best;
 }
 
-/** Resolve the supervisor Agent backing this to-do (active, former, on its root, or from `supervision.supervisor`). */
-export function supervisionAgentOf(todo: Todo, role: SupervisionRole | undefined): TodoAgent | undefined {
-  const own = latestSupervisorOf(todo);
-  if (own) return own;
-  if (role?.kind === "worker" && role.root) {
-    const rootLead = latestSupervisorOf(role.root);
-    if (rootLead) return rootLead;
-  }
-  const parsed = parseSupervisorRef(todo.supervision?.supervisor);
-  if (!parsed) return undefined;
-  const matching = (todo.agents ?? []).find((a) => a.machine_id === parsed.machine_id && a.session_id === parsed.session_id);
-  return matching ?? { machine_id: parsed.machine_id, session_id: parsed.session_id, linked_at: todo.created_at, source: "leader" };
+/** The final verdict names its author. A list row carries only the latest review, and old reviews lack a reviewer. */
+export function acceptanceActor(todo: Todo): TodoActor | undefined {
+  if (!acceptanceStands(todo)) return undefined;
+  const verdict = todo.supervision_log?.verdict;
+  if (verdict?.final) return verdict.by;
+  const review = latestReview(todo.supervision);
+  if (review?.by === "hub" || review?.by === "judge") return { kind: "hub" };
+  const run = parseSupervisorRef(review?.reviewer ?? todo.supervision?.supervisor);
+  return run ? { kind: "run", run } : { kind: "persona" };
+}
+
+/** A supervisor who accepted a piece keeps the link even after a handover. A Main or Hub verdict leaves its supervisor in place. */
+export function supervisionAgentOf(todo: Todo, todos: readonly Todo[]): TodoAgent | undefined {
+  const run = acceptanceActor(todo)?.run ?? parseSupervisorRef(todo.supervision?.supervisor);
+  if (!run) return todo.supervision?.supervisor ? undefined : latestSupervisorOf(todo);
+  const match = (a: TodoAgent) => ref(a) === ref(run);
+  return todo.agents?.find(match) ?? rootOf(todo, todos)?.agents?.find(match)
+    ?? { ...run, linked_at: todo.created_at, source: "leader" };
 }
 
 /** The worker to-dos of a supervised root, oldest first: a worker row names the root (`via`), or the ledger names one of
@@ -167,7 +174,7 @@ export function turnTaking(todo: Todo, todos: readonly Todo[], asking: boolean):
     const over = [...agent ? [{ agent, does: t("cockpit.turn_leads") }] : [], ...watcher ? [{ agent: watcher, does: t("cockpit.turn_watches") }] : []];
     return over.length ? over : undefined;
   }
-  const supervisor = sup && supervisionAgentOf(todo, supervisionRole(todo, todos));
+  const supervisor = sup && supervisionAgentOf(todo, todos);
   if (!agent || !supervisor || ref(agent) === ref(supervisor)) return undefined;
   const works = (does: string): TurnPart => ({ agent, does });
   const checks = (does: string): TurnPart => ({ agent: supervisor, does });

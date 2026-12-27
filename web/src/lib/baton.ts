@@ -5,7 +5,7 @@ import { latestReview } from "./supervision";
 import { timeMs } from "./times";
 import { ownerAgent } from "./todo-members";
 import { MAX_PART_DEPTH } from "./todo-parts";
-import { supervisionAgentOf, supervisionRole } from "./todo-supervisor";
+import { supervisionAgentOf } from "./todo-supervisor";
 import { closedUndone, type Todo, type TodoAgent } from "./todos";
 
 export interface Baton {
@@ -25,7 +25,7 @@ export function batonOf(row: MissionRow, state: TaskState, todos: readonly Todo[
   const { todo } = row, sup = todo?.supervision;
   if (!todo || row.group || todo.done_at) return undefined;
   const works = ownerAgent(todo), closes = sup?.state === "ready_for_main_closeout";
-  const checks = closes || mainHasIt(todo) ? "main" : sup?.supervisor ? supervisionAgentOf(todo, supervisionRole(todo, todos)) ?? "main" : undefined;
+  const checks = closes || mainHasIt(todo) ? "main" : sup?.supervisor ? supervisionAgentOf(todo, todos) ?? "main" : undefined;
   const has = row.asking ? "owner" : state === "handed" ? "checks" : state === "live" ? "works" : state === "waits" && row.wait?.kind === "outside" ? "outside" : "nobody";
   if (has === "nobody" && !works) return undefined;
   return {

@@ -77,20 +77,20 @@ try {
           await task.waitFor({ state: "visible" });
           if (owner) {
             // it is asked over Main's message box; on a phone the task lies over that, and its own words lead there
-            assert.equal(await task.locator("[data-todo-action-panel]").count(), 0);
-            if (narrow) await task.locator("[data-task-end] [data-ask]").tap();
-            const panel = page.locator("[data-decision-dock] [data-todo-action-panel]");
+            assert.equal(await task.locator("[data-card-frame] button[aria-pressed]").count(), 0);
+            if (narrow) await task.locator("[data-ask]").tap();
+            const panel = page.locator("[data-decision-dock] [data-open-need]");
             await panel.waitFor({ state: "visible" });
-            const submit = panel.getByRole("button", { name: "Submit answer" });
-            assert.ok(await submit.isDisabled());
-            const wait = panel.getByRole("button", { name: /Wait/ });
+            const submit = panel.getByRole("button", { name: "Confirm & send" });
+            assert.equal(await submit.count(), 0);
+            const wait = panel.locator("button[aria-pressed]").filter({ hasText: "Wait" });
             if (narrow) await wait.tap();
             else {
               await wait.focus();
               await page.keyboard.press("Enter");
             }
-            assert.ok(await submit.isDisabled());
-            await panel.getByRole("checkbox").check();
+            await submit.waitFor({ state: "visible" });
+            assert.deepEqual(writes, []);
             await submit.click();
             await page.locator("[data-decision-dock]").waitFor({ state: "detached" });
             if (!narrow) await task.getByText("Answer recorded and delivered to the original session.").waitFor();

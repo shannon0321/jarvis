@@ -244,7 +244,7 @@ func (s *Service) closeContainer(ctx context.Context, parent Todo, children []To
 			s.logf("parent_closeout: feed for %s: %v", parent.ID, err)
 		}
 	}
-	s.completionUplink(ctx, parent.ID, card)
+	s.completionUplink(ctx, parent.ID, card, nil)
 }
 
 // evaluateParentCloseoutForChild checks the part_of parent of childID, whose state or place just changed.

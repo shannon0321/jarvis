@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Who is on a task, as one tree: whoever checks it, by what that came to; under it the Agent that does the work, by what it runs on, and
 // under each the ones it brought in, by their names. Every fact is said once. The store is real, the hub faked, the data made up.
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { getCockpit, setWhole } from "../../lib/cockpit";
 import { clock } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
@@ -59,8 +60,8 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
-  for (const name of getCockpit().whole) setWhole(name, false);
   await act(async () => root.unmount());
+  for (const name of getCockpit().whole) setWhole(name, false);
   host.remove();
   reset();
   vi.unstubAllGlobals();
@@ -215,6 +216,37 @@ describe("its first line", () => {
     expect(first().slice(0, 2)).toEqual(["waiting", word("todos.verdict_waiting", t("todos.verdict_held", { what: gate.summary, who: gate.actor }))]);
     expect(q<HTMLAnchorElement>("[data-task-team] a")!.href).toBe(gate.link);
     expect([q("[data-task-evidence]"), host.textContent!.split(gate.summary).length - 1]).toEqual([null, 1]);
+  });
+
+  it.each(["en", "zh-Hans"] as const)("links the inherited reviewer of accepted work in %s, even without the parent row", async (lang) => {
+    await initI18n(lang);
+    const { cases } = JSON.parse(readFileSync("../spec/fixtures/supervision-log/cases.json", "utf8")) as
+      { cases: { name: string; expected: { supervision: TodoSupervisionLog } }[] };
+    const log = cases.find((c) => c.name === "accepted_by_parent_supervisor")!.expected.supervision;
+    const parent = task({ id: "goal", title: "Billing", agents: [agent("lead", { source: "leader" })] });
+    const child = task({ part_of: parent.id, agents: [agent("work", { source: "worker", via: parent.id, released_at: at(1) })],
+      done_at: at(1), view: todoView("completed"), supervision_log: log, supervision: { supervisor: "box/lead", state: "accepted" } });
+    try {
+      for (const others of [[parent], []]) {
+        await open(child, [], others);
+        expect(line().dataset.supervisor).toBe("box/lead");
+        expect(first()).toEqual(["verified", t("todos.verdict_accepted"), [t("todos.verdict_by_agent"), clock(log.verdict!.at)].join(" · ")]);
+        expect(host.textContent).not.toContain(t("todos.verdict_by_main"));
+        expect(q('[data-open-todo="goal"]')?.textContent).toBe(others.length ? t("todos.supervised_by", { title: parent.title }) : undefined);
+      }
+    } finally {
+      await act(async () => { await initI18n("zh-Hans"); });
+    }
+  });
+
+  it("keeps the supervisor link when Main or a Hub check accepts the work", async () => {
+    const supervised = { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "box/lead", state: "accepted" as const } };
+    for (const agents of [[agent("lead", { source: "leader", released_at: at(1) })], [agent("work", { source: "worker", via: "goal" })]]) {
+      await open(task({ ...supervised, agents, supervision_log: { verdict: said("verified", 1, { by: main, final: true }), log: [] } }));
+      expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_agent"), t("todos.verdict_main_at", { time: clock(at(1)) })].join(" · ")]);
+      await open(task({ ...supervised, agents, supervision_log: { verdict: said("verified", 1, { by: { kind: "hub" }, final: true }), log: [] } }));
+      expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_hub"), clock(at(1))].join(" · ")]);
+    }
   });
 
   it("is a supervisor Agent's where one has it, and says so of what Main ruled over its head", async () => {

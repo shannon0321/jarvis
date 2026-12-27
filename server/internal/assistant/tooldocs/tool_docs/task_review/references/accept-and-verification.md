@@ -11,7 +11,8 @@ summary: Accepting tasks with criterion evidence, supervisor-to-Main closeout ha
 - **Delivery gate**: Persona checks linked issues for closure; independently verify required PR, CI, and live deployment evidence before accepting.
 - **Worktrees**: confirm any git worktree created for the task is cleanly removed (`git worktree remove` and `git branch -d`, never `--force` or `-D`) once merged.
 - **Supervisor vs Main accept**:
-  - A Supervisor Agent's `accept` closes ordinary subtasks in its tree.
+  - Accepting an ordinary subtask closes it. Main gets one completion notice for `on_done: "wake"` or when only waiting siblings remain. Parallel work stays quiet. When all pieces finish, parent closeout takes over.
+  - If the result leaves the parent waiting for an owner decision or sign-off, first send Main the question, options and recommendation via `report_to_supervisor(kind="question", todo_id=<parent>)`. Use `blocked` for an action and `ask_escalate` for an existing card. Accept only independently complete work. Leave the affected task open for the answer.
   - For root goals, non-subtasks, subtasks declaring irreversible `effects` (or unblocking one), or tasks with an open owner decision, the Supervisor's `accept` keeps the task open and queues its evidence for Main — end your turn and do not open a question while Main reviews (use `report_to_supervisor(progress)` if extra context is needed).
   - Main checks the submitted proofs and calls `task_review` with `accept: {}` to reuse current valid proofs (and supplies fresh probes only for expired `fresh_required` criteria; within 10 minutes of the supervisor's check and within `ttl`, no re-probe is required).
 - **Tab closing**: when the owner opted in, acceptance closes idle Agent tabs automatically; report whether closed, skipped, or pending, and never close tabs manually.

@@ -59,6 +59,8 @@ export interface TaskReview {
   /** "reviewer": a rework the independent reviewer's findings started (#2173); "hub": accepted by the hub's own checks;
    *  "judge": the done judge's acceptance; absent: the supervisor's. */
   by?: string;
+  /** The conversation ID or supervisor Agent's machine/session that gave this review. */
+  reviewer?: string;
   round?: number;
   rework_kind?: string;
   checks?: ReviewCheck[];

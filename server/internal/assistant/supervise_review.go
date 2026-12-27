@@ -275,6 +275,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	var v Supervision
 	// A final verdict and the close it gives are one write; what comes of the close waits until the verdict is reported.
 	var follow func(context.Context)
+	var remaining []Todo
 	closes := (verdict == reviewAccepted || verdict == reviewCancelled) && t.DoneAt == nil
 	reason := cmp.Or(clip(oneLine(note), 80), "验收通过")
 	if verdict == reviewCancelled && !cannot {
@@ -312,6 +313,12 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			if byAgent && (s.ownerWaits(current) || !slices.Equal(s.waitersOf(current), waiters)) {
 				stale = errors.New("the task changed during review; read todo_get and review it again")
 				return false
+			}
+			if parent := requestIDOf(&current); byAgent && parent != "" {
+				// Read in close order. Two parallel acceptances cannot both be the last active piece.
+				remaining = s.openTodos(ctx, func(other *Todo) bool {
+					return other.ID != current.ID && other.ID != parent && !isOutsideDecisionTodo(other.ID) && workerParentOf(*other, parent) == parent
+				})
 			}
 			return check == nil || check(current)
 		}
@@ -451,9 +458,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			if acceptedHere = verdict == reviewAccepted; acceptedHere && !byAgent { // accepted and closed (availability_supervision.go)
 				s.taskReviewed(ctx, self, t.ID, verdict, v)
 			}
-			if byAgent { // its request tells the owner, and on_done "wake" the conversation above
+			if byAgent {
 				s.dropTaskReport(t.ID)
-				s.completionUplink(ctx, t.ID, true)
+				s.completionUplink(ctx, t.ID, true, remaining)
 			} else if cannot || ledger && acceptedHere {
 				// The conclusion is the one push about it: its card, not a line in the task report (#1226).
 				s.dropTaskReport(t.ID)

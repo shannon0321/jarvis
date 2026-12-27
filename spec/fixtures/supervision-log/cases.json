@@ -2,6 +2,65 @@
   "version": 1,
   "cases": [
     {
+      "name": "accepted_by_parent_supervisor",
+      "description": "A worker has no leader row of its own. Its review names the supervisor of the parent.",
+      "source": "supervision/log.go reviewed",
+      "input": {
+        "state": "accepted",
+        "reviews": [
+          {
+            "at": "2026-12-01T10:00:10Z",
+            "verdict": "accepted",
+            "reviewer": "box/lead"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T10:00:10Z",
+            "kind": "verified",
+            "by": {
+              "kind": "run",
+              "run": {
+                "machine_id": "box",
+                "session_id": "lead"
+              }
+            },
+            "final": true
+          },
+          "log": [
+            {
+              "at": "2026-12-01T10:00:10Z",
+              "kind": "verified",
+              "by": {
+                "kind": "run",
+                "run": {
+                  "machine_id": "box",
+                  "session_id": "lead"
+                }
+              },
+              "final": true
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Accepted",
+            "log": [
+              "Accepted｜"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "验收通过",
+            "log": [
+              "验收通过｜"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "runs_that_said_nothing",
       "description": "What the owner saw on 12-25: messages to the worker printed under \"no summary\", and rows without a change. The messages are in no verdict; the two waits keep their words.",
       "source": "the owner's picture of 2026-12-25, words invented",

@@ -8,6 +8,29 @@ import (
 	"time"
 )
 
+func TestOnlyOutstandingHoldsCountAsWaitingAtAcceptance(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100, 0)
+	closed := func(id string) bool { return id == "accepted" }
+	for _, tc := range []struct {
+		phase string
+		park  *TaskReview
+		wait  bool
+	}{
+		{Running, nil, false},
+		{ReadyForReview, nil, false},
+		{WaitingHuman, nil, true},
+		{WaitingExternal, nil, true},
+		{WaitingExternal, &TaskReview{Until: now}, false},
+		{WaitingExternal, &TaskReview{Until: now.Add(time.Hour), After: []string{"accepted"}}, false},
+		{WaitingExternal, &TaskReview{Until: now.Add(time.Hour), After: []string{"accepted", "pending"}}, true},
+	} {
+		if got := StillWaiting(tc.phase, tc.park, now, closed); got != tc.wait {
+			t.Errorf("phase %s, park %+v: waiting = %t", tc.phase, tc.park, got)
+		}
+	}
+}
+
 func TestAWaitAfterPredecessorsDefaultsToThePredecessorKind(t *testing.T) {
 	t.Parallel()
 	v, err := ReadVerdict(json.RawMessage(`{"todo_id":"t1","wait":{"in":"2d","after":[" t2 ",""]}}`))

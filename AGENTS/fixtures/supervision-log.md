@@ -8,7 +8,7 @@ log (`server/internal/assistant/supervision/log.go`) and the web app's words (`w
 
 | File | What it pins | Cases |
 | --- | --- | --- |
-| `cases.json` | A ledger → its verdicts, the one that stands, and their words | 15 |
+| `cases.json` | A ledger → its verdicts, the one that stands, and their words | 16 |
 
 ## Format
 

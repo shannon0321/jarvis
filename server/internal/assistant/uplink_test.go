@@ -192,6 +192,65 @@ func TestAPieceUnderAnOpenParentClosesWithoutWakingMainOrAConclusion(t *testing.
 	}
 }
 
+func TestSupervisorHandoffOnSubtaskAcceptance(t *testing.T) {
+	for _, tc := range []struct {
+		name, sibling string
+		wake, notify  bool
+	}{
+		{"last active piece", "waiting", false, true},
+		{"explicit wake during parallel work", "working", true, true},
+		{"both causes still send once", "waiting", true, true},
+		{"sibling just unblocked", "after", false, false},
+		{"parent closeout takes over", "closed", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, parent, parts := seatRequest(t, nil, "report", "release")
+			_, lead := attach(t, s, f, parent.ID)
+			holdDigests(s)
+			id, other := parts[0].ID, parts[1].ID
+			switch tc.sibling {
+			case "closed":
+				leadAccepts(t, s, lead, other)
+			case "waiting", "after":
+				wait := map[string]any{"in": "1h", "label": "Release window"}
+				if tc.sibling == "after" {
+					wait = map[string]any{"in": "1h", "after": []string{id}}
+				}
+				res := leadCall(s, lead, "task_review", map[string]any{"todo_id": other, "wait": wait})
+				if res.IsError || todoNow(s, other).Supervision.Parking() == nil {
+					t.Fatalf("park: %s", resultText(res))
+				}
+			}
+			if tc.wake {
+				if _, _, err := s.updateSupervision(t.Context(), id, func(v *Supervision) bool { v.OnDone = uplink.OnDoneWake; return true }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := len(f.noticesTo("conv1"))
+			res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
+			if res.IsError || !strings.Contains(resultText(res), "accepted and closed") || strings.Contains(resultText(res), "not woken") {
+				t.Fatalf("acceptance receipt: %s", resultText(res))
+			}
+			flushParentCloseoutDigest(s)
+			flushParentCloseoutDigest(s)
+			got := f.noticesTo("conv1")[n:]
+			if !tc.notify {
+				if len(got) != 0 {
+					t.Fatalf("unexpected wake: %q", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0], "signal=accepted") || !strings.Contains(got[0], "Accepted by its supervisor Agent") ||
+				!strings.Contains(got[0], `todo_get(id="`+id+`")`) || strings.Contains(got[0], "verified: report done") {
+				t.Fatalf("expected one compact pointer to the accepted piece, got %q", got)
+			}
+			if todoNow(s, parent.ID).DoneAt != nil || todoNow(s, other).DoneAt != nil || askOf(s, id) != nil {
+				t.Fatal("the handoff closed other work or sent an owner card")
+			}
+		})
+	}
+}
+
 func TestTheOwnersConfirmationIsKeptWhenASupervisorAgentAccepts(t *testing.T) {
 	for _, owner := range []bool{false, true} {
 		t.Run(fmt.Sprint("owner verifies ", owner), func(t *testing.T) {

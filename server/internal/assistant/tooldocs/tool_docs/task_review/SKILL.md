@@ -30,4 +30,5 @@ Use `task_review` to advance, send back, park, verify, or close a supervised to-
 - **Match current 1-based criterion numbers**: stale numbers from an edited `done_when` list are refused.
 - **Confirm clean worktree removal** before accepting a code task that created a git worktree.
 - **Rework cap**: 3 consecutive stalled rounds (`repeated_error`) or 10 total rounds are refused — escalate, accept as-is if low-value nitpicks, or close instead.
-- **After `accept` or `wait`, stop** your supervision turn cleanly unless another task needs attention.
+- **Before accepting a piece that needs owner sign-off for the next step**, wake Main on the open parent with `report_to_supervisor(kind="question", todo_id=...)`. Give the decision and your recommendation. Proof and progress alone do not ask Main.
+- Stop after `accept` or `wait` unless another task needs attention.
