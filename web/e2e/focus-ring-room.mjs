@@ -81,7 +81,13 @@ try {
           }, i);
           if (!focused) continue;
           await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-          const m = await page.evaluate((i) => window.__ring.measure(i), i);
+          const m = await page.evaluate(async (i) => {
+            // Even with reduced motion the outline can still be transitioning from the browser default.
+            const outlines = document.activeElement.getAnimations().filter((a) =>
+              a instanceof CSSTransition && a.transitionProperty.startsWith("outline-"));
+            await Promise.allSettled(outlines.map((a) => a.finished));
+            return window.__ring.measure(i);
+          }, i);
           if (m.skip) continue;
           counts[where].checked++;
           if (m.none) { counts[where].noRing++; continue; }

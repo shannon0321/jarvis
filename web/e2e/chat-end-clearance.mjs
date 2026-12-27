@@ -158,8 +158,9 @@ try {
         // skipped layout (content-visibility) are drawn
         const mid = await page.evaluate(async () => {
           const sc = document.querySelector("main [data-chat-scroll]");
-          const sections = document.querySelectorAll("main section[data-segment]");
-          const section = sections[2];
+          // Independent handoffs also have a segment. Measure a reply and the actual next section.
+          const sections = [...sc.querySelectorAll("section[data-segment]")];
+          const section = sections.filter((s) => s.querySelector("[data-answer]"))[2];
           sc.scrollTop += section.getBoundingClientRect().top - sc.getBoundingClientRect().top - 40;
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           await new Promise((r) => setTimeout(r, 300));
@@ -169,7 +170,7 @@ try {
           const g = range.getBoundingClientRect(), box = section.getBoundingClientRect();
           const clip = parseFloat(getComputedStyle(section).overflowClipMargin) || 0;
           // the next exchange (each sits in a wrapper of its own, so not the next sibling)
-          const next = sections[3].getBoundingClientRect();
+          const next = sections[sections.indexOf(section) + 1].getBoundingClientRect();
           return { glyphBottom: g.bottom, paintBottom: box.bottom + clip, nextTop: next.top, height: g.height };
         });
         assert.ok(mid.height > 0, `${where}: a middle reply has its time`);
