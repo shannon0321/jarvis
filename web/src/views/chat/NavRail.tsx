@@ -71,6 +71,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
   const shows = fine && !phone;
   const [height, setHeight] = useState(0);
   const [right, setRight] = useState(0);
+  const [width, setWidth] = useState<number>(M.width);
   const [visible, setVisible] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -107,7 +108,6 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
   const dirty = useRef(true);
   const checkResize = useRef(false);
   const pendingObserver = useRef<"mutation" | "height" | null>(null);
-  const lastClearance = useRef<string | null>(null);
   const lastContentWidth = useRef<number | null>(null);
   const lastTick = useRef<{ id: string; line: HTMLElement; row: HTMLElement; top: number } | null>(null);
   const observerTimer = useRef(0);
@@ -153,16 +153,13 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
         observerTimer.current = 0;
       }
       setHeight(Math.max(0, scroller.clientHeight - M.padding * 2));
-      setRight(Math.max(0, scroller.offsetWidth - scroller.clientWidth) + M.edgeGap);
       const content = chatContent(scroller);
       lastContentWidth.current = content.clientWidth;
-      // Wide chats already have a margin. Add only the missing clearance, keeping that column centered.
-      const margin = Math.max(0, (scroller.clientWidth - content.clientWidth) / 2);
-      const clearance = `${Math.max(0, M.width + M.edgeGap + M.endInset - margin)}px`;
-      if (clearance !== lastClearance.current) {
-        lastClearance.current = clearance;
-        scroller.style.setProperty("--chat-nav-clearance", clearance);
-      }
+      // The navigator fits between the resize edge and the scrollbar, never inside the conversation.
+      const margin = (scroller.clientWidth - content.clientWidth) / 2;
+      const gap = Math.min(M.edgeGap, Math.max(M.endInset, margin - M.width - M.endInset));
+      setRight((scroller.offsetWidth - scroller.clientWidth) / 2 + gap);
+      setWidth(Math.min(M.width, margin - gap - M.endInset));
       const top = scroller.getBoundingClientRect().top;
       const scrollTop = scroller.scrollTop;
       let nextLast: { id: string; line: HTMLElement; row: HTMLElement; top: number } | null = null;
@@ -187,10 +184,16 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
     if (!frame.current) frame.current = requestAnimationFrame(measure);
   }, [measure]);
 
+  // Release the old scroller's frame before layout schedules a measurement for its replacement.
+  useLayoutEffect(() => () => {
+    if (frame.current) cancelAnimationFrame(frame.current);
+    frame.current = 0;
+  }, [schedule]);
+
   useLayoutEffect(() => {
     dirty.current = true;
     schedule();
-  }, [ticks, scroller, schedule]);
+  }, [ticks, schedule]);
 
   const hasTicks = ticks.length > 0;
   useEffect(() => {
@@ -266,8 +269,6 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
     return () => {
       scroller.removeEventListener("scroll", scroll);
       for (const event of HAND) scroller.removeEventListener(event, hand);
-      scroller.style.removeProperty("--chat-nav-clearance");
-      lastClearance.current = null;
       lastContentWidth.current = null;
       lastTick.current = null;
       checkResize.current = false;
@@ -276,8 +277,6 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
       mutations.disconnect();
       clearTimeout(observerTimer.current);
       observerTimer.current = 0;
-      if (frame.current) cancelAnimationFrame(frame.current);
-      frame.current = 0;
     };
   }, [scroller, shows, hasTicks, schedule, wake]);
 
@@ -307,8 +306,6 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
     clearTimeout(observerTimer.current);
     observerTimer.current = 0;
     jumpRun.current++;
-    if (frame.current) cancelAnimationFrame(frame.current);
-    frame.current = 0;
   }, []);
 
   const indexOf = (id: string | null) => id === null ? -1 : ticks.findIndex((tick) => tick.id === id);
@@ -378,7 +375,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
       data-visible={visible}
       tabIndex={0}
       className={cx("absolute inset-y-0 z-10 flex flex-col justify-center py-6 transition-opacity duration-200 motion-reduce:transition-none", visible || pending ? "opacity-100" : "opacity-0")}
-      style={{ right, width: M.width }}
+      style={{ right, width }}
       onMouseEnter={() => {
         hovered.current = true;
         if (!drag.current) setWindowCenter(preview ?? active);
@@ -498,7 +495,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
             <span
               aria-hidden
               data-nav-mark={mark.state}
-              className={cx("shrink-0 rounded-full transition-[width,height,background-color,opacity] duration-150 motion-reduce:transition-none", tick.id === marked ? "bg-ink" : isPreview ? "bg-ink-2" : "bg-ink-3")}
+              className={cx("min-w-0 rounded-full transition-[width,height,background-color,opacity] duration-150 motion-reduce:transition-none", tick.id === marked ? "bg-ink" : isPreview ? "bg-ink-2" : "bg-ink-3")}
               style={{ width: mark.width, height: mark.height, opacity: mark.opacity }}
             />
           </button>
@@ -515,7 +512,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
           data-nav-rail-preview
           className="pointer-events-auto absolute z-20 cursor-pointer text-left"
           // Padding connects the card's hit box to the rail without a timer or an unhoverable gap.
-          style={{ right: M.width, width: M.previewWidth + M.previewGap, paddingRight: M.previewGap, maxWidth: `calc(100vw - ${M.width * 2}px)` }}
+          style={{ right: "100%", width: M.previewWidth + M.previewGap, paddingRight: M.previewGap, maxWidth: `calc(100vw - ${M.width * 2}px)` }}
         >
           <span data-nav-preview-surface className="block rounded-nav-preview border border-line bg-surface shadow-nav-preview" style={{ padding: M.previewPadding }}>
             {previewTick.segmentStart && <span className="mb-1 block text-label font-medium text-accent-ink">{t("chat-navrail.segment", { number: previewTick.segmentStart })}</span>}

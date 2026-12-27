@@ -32,12 +32,14 @@ import { Icon } from "../ui/icons";
 import { PageHead } from "../ui/PageHead";
 import { Composer, type Outgoing } from "./chat/Composer";
 import { BarPlace, ComposerBar } from "./chat/ComposerBar";
+import { useChatColumn } from "./chat/ChatColumn";
 import { NewAgentFolder } from "./NewAgentFolder";
 import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { NewAgentMode } from "./NewAgentMode";
 import { settingsHref } from "../lib/settings-href";
 
 export function FolderAgentDraft({ draft }: { draft: Draft }) {
+  const column = useChatColumn();
   const machines = useScopedMachines();
   const [mid, setMid] = useState(draft.machine);
   const [cwd, setCwd] = useState(draft.cwd);
@@ -283,7 +285,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
   }));
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-col bg-page" data-testid="folder-agent-draft">
+    <section {...column} className="chat-layout flex h-full min-h-0 min-w-0 flex-col bg-page" data-testid="folder-agent-draft">
       <PageHead><h1 className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{t("newagent.title")}</h1></PageHead>
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-6">
@@ -345,7 +347,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
         </div>
       </div>
 
-      <div className="mx-auto flex w-full max-w-[820px] shrink-0 flex-col justify-end gap-1.5 px-4 pb-3 max-sm:[:root:not([data-kb])_&]:pb-[max(12px,env(safe-area-inset-bottom))] sm:px-8 sm:pb-4 [@media(max-height:500px)]:pb-2">
+      <div className="chat-column flex shrink-0 flex-col justify-end gap-1.5 pb-3 max-sm:[:root:not([data-kb])_&]:pb-[max(12px,env(safe-area-inset-bottom))] sm:pb-4 [@media(max-height:500px)]:pb-2">
         <Composer draftKey={draftKey} machineId={mid} agent={agent} autoFocus commands={[]}
           slashTarget={online && hostCurrent && !desktopStart && launcher ? launchSlashTarget(mid, runs, cwd, launcher.harness?.slash_commands === true) : undefined}
           deferredAttachments={draft.attachments} placeholder={t("newagent.prompt_placeholder")}

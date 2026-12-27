@@ -17,7 +17,7 @@ export function SessionFacetStrip({ diagnostics, interactiveTerminal, onOpenTerm
     <>
       {diagnostics && <SessionDiagnosticsSummary diagnostics={diagnostics} />}
       {onOpenTerminal && (
-        <div className="mx-auto w-full max-w-[820px] px-5 pt-3 sm:px-8">
+        <div className="chat-column pt-3">
           <InteractiveTerminalCallout terminal={interactiveTerminal} onOpen={onOpenTerminal} />
         </div>
       )}

@@ -100,24 +100,27 @@ describe("NavRail", () => {
     expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain("678");
   });
 
-  it("separates the hit strip from native and overlay scrollbars and clears narrow content padding on unmount", async () => {
+  it("fits the hit strip between the column edge and native or overlay scrollbars", async () => {
     const sc = scrollerWith(500, 600);
-    Object.defineProperty(sc, "offsetWidth", { value: 510 });
+    // The scroller reserves 10px on each side. Its centered content leaves 22px inside each gutter.
+    Object.defineProperty(sc, "offsetWidth", { value: 520 });
     const content = document.createElement("div");
     content.dataset.chatContent = "";
-    Object.defineProperty(content, "clientWidth", { value: 500 });
+    Object.defineProperty(content, "clientWidth", { value: 456 });
     sc.append(content);
     act(() => root.render(<NavRail ticks={[tick(1), tick(2)]} scroller={sc} onJump={() => {}} reset="example/gutter" />));
     await settle();
-    expect(host.querySelector<HTMLElement>("[data-nav-rail]")!.style.right).toBe(`${10 + M.edgeGap}px`);
-    expect(sc.style.getPropertyValue("--chat-nav-clearance")).toBe(`${M.width + M.edgeGap + M.endInset}px`);
-    act(() => root.render(null));
-    expect(sc.style.getPropertyValue("--chat-nav-clearance")).toBe("");
-    const overlay = scrollerWith(500, 600);
-    Object.defineProperty(overlay, "offsetWidth", { value: 500 });
+    const rail = () => host.querySelector<HTMLElement>("[data-nav-rail]")!.style;
+    expect(parseFloat(rail().right)).toBeGreaterThanOrEqual(10);
+    expect(parseFloat(rail().width)).toBeGreaterThan(0);
+    expect(parseFloat(rail().right) + parseFloat(rail().width)).toBe(32 - M.endInset);
+
+    const overlay = scrollerWith(700, 600);
+    Object.defineProperty(overlay, "offsetWidth", { value: 700 });
+    overlay.append(content);
     act(() => root.render(<NavRail ticks={[tick(1), tick(2)]} scroller={overlay} onJump={() => {}} reset="example/overlay" />));
     await settle();
-    expect(host.querySelector<HTMLElement>("[data-nav-rail]")!.style.right).toBe(`${M.edgeGap}px`);
+    expect([rail().right, rail().width]).toEqual([`${M.edgeGap}px`, `${M.width}px`]);
   });
 
   it("draws none on a phone, even with a mouse, and leaves the words their margin", async () => {
@@ -131,7 +134,6 @@ describe("NavRail", () => {
     act(() => root.render(<NavRail ticks={[tick(1), tick(2), tick(3)]} scroller={sc} onJump={() => {}} reset="example/phone" />));
     await settle();
     expect(host.querySelector("[data-nav-rail]")).toBeNull();
-    expect(sc.style.getPropertyValue("--chat-nav-clearance")).toBe("");
   });
 
   it("rearms a frame cancelled by StrictMode's initial effect replay", async () => {
@@ -511,7 +513,7 @@ describe("NavRail", () => {
     for (const child of boxes) expect(child.getBoundingClientRect).not.toHaveBeenCalled();
   });
 
-  it("skips full layout reads and redundant clearance writes during streaming tail mutations while keeping scroll, hover and jump intact", async () => {
+  it("skips full layout reads and scroller style writes during streaming tail mutations while keeping scroll, hover and jump intact", async () => {
     const sc = scrollerWith(700, 600);
     const content = document.createElement("div");
     content.dataset.chatContent = "";
@@ -530,9 +532,7 @@ describe("NavRail", () => {
     const setPropSpy = vi.spyOn(sc.style, "setProperty");
     act(() => root.render(<NavRail ticks={boxes.map((_, i) => tick(i))} scroller={sc} onJump={jump} reset="example/stream-tail" />));
     await settle();
-    expect(setPropSpy).toHaveBeenCalledWith("--chat-nav-clearance", expect.any(String));
-
-    setPropSpy.mockClear();
+    expect(setPropSpy).not.toHaveBeenCalled();
     for (const child of boxes) vi.mocked(child.getBoundingClientRect).mockClear();
 
     // Stream DOM nodes into the last tick's body, an untracked assistant `[data-line]` reply after it,
@@ -578,7 +578,7 @@ describe("NavRail", () => {
     vi.useFakeTimers();
     let scWidth = 700;
     let scHeight = 600;
-    let contentWidth = 700;
+    let contentWidth = 636;
     const sc = document.createElement("div");
     Object.defineProperty(sc, "clientWidth", { get: () => scWidth });
     Object.defineProperty(sc, "clientHeight", { get: () => scHeight });
@@ -609,7 +609,7 @@ describe("NavRail", () => {
 
     // Burst of height-only content growth (streaming) + auto-scroll within the throttle window.
     for (let n = 1; n <= 5; n++) {
-      finePointer.fireResize([{ target: content, contentRect: { width: 700, height: 800 + n * 24 } }]);
+      finePointer.fireResize([{ target: content, contentRect: { width: contentWidth, height: 800 + n * 24 } }]);
       act(() => { sc.scrollTop = 700 + n * 24; sc.dispatchEvent(new Event("scroll")); });
       act(() => { vi.advanceTimersByTime(32); });
     }
@@ -625,7 +625,7 @@ describe("NavRail", () => {
 
     // An earlier row shifts (e.g., image load above the tail): the spot-check detects the tail moved and re-measures all rows.
     for (let i = 3; i < tops.length; i++) tops[i] += 150;
-    finePointer.fireResize([{ target: content, contentRect: { width: 700, height: 1100 } }]);
+    finePointer.fireResize([{ target: content, contentRect: { width: contentWidth, height: 1100 } }]);
     act(() => { vi.advanceTimersByTime(NAV_RAIL_OBSERVER_MS + 32); });
     for (const child of boxes) expect(child.getBoundingClientRect).toHaveBeenCalled();
     act(() => { sc.scrollTop = 440; sc.dispatchEvent(new Event("scroll")); });
@@ -633,14 +633,15 @@ describe("NavRail", () => {
     // Row 3 is now at top 450, so scrollTop 440 + activeOffset 40 = 480 selects tick 3 instead of tick 4.
     expect(host.querySelector('[aria-current="true"]')?.getAttribute("data-tick")).toBe("3");
 
-    // Window / scroller resize re-measures immediately on the next frame and updates clearance when width changes.
-    setPropSpy.mockClear();
+    // A wider margin gives the navigator its full hit area on the next frame.
+    const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+    expect(parseFloat(rail.style.width)).toBeLessThan(M.width);
     scWidth = 1200;
     scHeight = 500;
     contentWidth = 880;
     finePointer.fireResize([{ target: sc, contentRect: { width: 1200, height: 500 } }]);
     act(() => { vi.advanceTimersByTime(32); });
-    expect(setPropSpy).toHaveBeenCalledWith("--chat-nav-clearance", "0px");
+    expect([rail.style.width, rail.style.right]).toEqual([`${M.width}px`, `${M.edgeGap}px`]);
   });
 
   it("re-measures when an earlier disclosure mutates and coalesces bursts inside earlier rows", async () => {

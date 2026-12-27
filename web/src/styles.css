@@ -513,11 +513,26 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   }
   [data-chat-scroll][data-scrollbar-visible="true"] { scrollbar-color: var(--ink-3) transparent; }
 }
-/* The navigator's measured clearance grows only where the centered column's existing margin is insufficient. */
-[data-chat-scroll] > [data-chat-content] { padding-right: max(calc(var(--spacing) * 5), var(--chat-nav-clearance, 0px)); }
-@media (min-width: 768px) {
-  [data-chat-scroll] > [data-chat-content] { padding-right: max(calc(var(--spacing) * 8), var(--chat-nav-clearance, 0px)); }
+/* Measure against the session so the scroller, dock and resize edges share a center even with native scrollbars. */
+.chat-layout { container: session / inline-size; --chat-gutter: calc(8 * var(--spacing)); }
+@media (max-width: 767px) { .chat-layout { --chat-gutter: calc(4 * var(--spacing)); } }
+[data-chat-scroll], [data-start-pending] { scrollbar-gutter: stable both-edges; }
+.chat-column {
+  margin-inline: auto;
+  width: min(var(--chat-column-width), 100cqi - 2 * var(--chat-gutter));
 }
+.chat-edge::after {
+  content: "";
+  position: absolute;
+  inset-block: calc(4 * var(--spacing));
+  width: 1px;
+  background: var(--line-strong);
+  opacity: 0;
+  transition: opacity var(--dur-touch) var(--ease-out-strong);
+}
+.chat-edge:first-child::after { left: 0; }
+.chat-edge:last-child::after { right: 0; }
+.chat-edge:is(:hover, :active, :focus-visible)::after { opacity: 1; }
 /* The keyboard focus ring (AGENTS/design/DESIGN_SYSTEM.md 2.9, AGENTS/07 rule 12): one outline for every button, link and
    summary, from these tokens (--focus-ring-color is set only by a surface that needs another colour: the accent). It
    reaches width + offset past its control, so a box that clips keeps `p-ring` round its controls, or its flush rows ring
@@ -571,9 +586,6 @@ button:disabled { cursor: default; }
 [data-answer] .prose-j:lang(zh),
 [data-answer] .prose-j.prose-compact,
 [data-answer] .chat-source-body .prose-j { font-family: var(--font-sans); letter-spacing: normal; }
-/* A reply's words keep a reading width; code, tables, diagrams, pictures and cards, and a list or quote holding one,
-   take the column. */
-[data-answer] .prose-j > :is(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote):not(:has(pre, table, img, video, [data-mermaid], .card-ui)) { max-width: 680px; }
 .prose-j > :first-child { margin-top: 0; }
 .prose-j > :last-child { margin-bottom: 0; }
 .prose-j p { margin: .65em 0; }

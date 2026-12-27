@@ -195,9 +195,8 @@ Spacing is Tailwind's 4 px scale (`--spacing`). Values this document names:
 
 | Value | Where |
 | --- | --- |
-| 680 px | the widest a reply's paragraphs, lists, headings and quotes run; code, tables, diagrams, pictures and cards take the column |
 | `--sidebar-row` 30 px, 44 px on coarse pointers | a row of the left column (`rowClass`, `views/SidebarParts.tsx`), open or folded to the dock |
-| 720 px | the main conversation's column |
+| 720 px (520–1080) | Main and Agent conversations share one centered column for prose, rich content and the composer. The pane keeps 32 px on each side, 16 px on phones. |
 | 372 px (300–560) | the right column with a task until its left edge is dragged, as the sidebar's right one is (284, 240–480; `ColumnResize.tsx`); in a smaller window it gives way first, then the sidebar, never the chat's 440. Under 1280 px (`RAIL_FITS`) it is a 32 px strip, and floats at the right edge once opened |
 | 600 px (344 and more) | the right column with a file, Git or a link; under 1024 px it floats, 520 px wide |
 | 48 px | the one row over every page, in the middle, in the column and on a phone |
@@ -358,6 +357,10 @@ Use the design-system component, not a lookalike. Features keep a few local piec
 a new screen reuses the one beside it.
 
 ### 3.1 Chat surfaces
+
+- On desktop, either edge of the conversation shows a neutral line on hover or keyboard focus. Dragging moves both edges equally.
+  Arrow keys adjust the width, Home and End reach its limits, and a double-click or Enter restores 720 px. The choice stays in this
+  browser across conversations. A narrower pane only limits what fits on screen. The message navigator stays in the right margin.
 
 - Composer (`views/chat/Composer.tsx`): one text field that grows with the draft, what is attached to it, `+`, and send or stop. Its
   overlays are `ComposerPanel.tsx` (`+` and `@`) and `SlashPalette.tsx` (`/`). They open above whatever the chat keeps over the box

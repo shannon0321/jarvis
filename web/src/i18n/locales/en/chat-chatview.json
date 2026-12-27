@@ -1,4 +1,5 @@
 {
+  "resize_label": "Resize conversation",
   "row_unavailable": "This message or action couldn’t be displayed.",
   "start_phase_spawned": "Process started",
   "start_phase_signing_in": "Signing in",

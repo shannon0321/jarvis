@@ -17,6 +17,7 @@ import { noteSent, outboxMessage } from "../lib/outbox";
 import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
 import { Button, cx, EASE, Loading, Menu, useMenu } from "../ui/atoms";
 import { Icon } from "../ui/icons";
+import { ChatEdges, useChatColumn } from "./chat/ChatColumn";
 import { ChatView, Header } from "./chat/ChatView";
 import { UserBubble } from "./chat/SegmentView";
 import { Composer, type Outgoing } from "./chat/Composer";
@@ -118,6 +119,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 /** The main conversation's start page: the centered box with the example questions, or, for the main conversation this tab
  *  just cleared (`cleared`, as Cindy's /clear leaves an empty chat), the conversation's own layout with nothing in it yet. */
 function Starter({ cleared }: { cleared?: boolean }) {
+  const column = useChatColumn();
   const assistant = useStore((s) => s.assistant);
   const manager = useShownManager();
   const selectedLauncher = usePickedLauncher(NEW_CONVERSATION);
@@ -233,15 +235,15 @@ function Starter({ cleared }: { cleared?: boolean }) {
   );
   return (
     // data-new-conversation: the page the shared sync scenarios start a conversation from (spec/fixtures/sync, #1382)
-    <div className="flex h-full flex-col" data-new-conversation>
+    <div {...column} className="chat-layout flex h-full flex-col" data-new-conversation>
       {/* the conversation page's own header, as it will read once the conversation is there */}
       <Header title={mainTitle} machineName="" main />
-      <div className={docked ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
+      <div className={docked ? "relative flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
         <div className={docked ? "contents" : "motion-arrive w-full max-w-[640px]"}>
           {sending ? (
             // the conversation page's middle (ChatView): the message where its bubble will be, "Preparing" where the answer comes
             <div className="relative min-h-0 flex-1 overflow-y-auto" data-start-pending>
-              <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7 px-5 pt-6 pb-10" style={{ animation: `fade-up ${MOVE_MS}ms ${EASE} ${MOVE_MS / 2}ms both` }}>
+              <div className="chat-column flex flex-col gap-7 pt-6 pb-10" style={{ animation: `fade-up ${MOVE_MS}ms ${EASE} ${MOVE_MS / 2}ms both` }}>
                 {/* what the conversation page opens with, before and after its transcript comes (ChatView's `opening`) */}
                 <div className="text-center text-[11.5px] text-ink-3">{t("chat-chatview.chat_start")}</div>
                 <DayLine date={startOfDay(sending.at)} />
@@ -268,14 +270,14 @@ function Starter({ cleared }: { cleared?: boolean }) {
           )}
           {/* files go to the assistant's machine, as in its conversations (iOS StarterComposer) */}
           {!sending && (gate.step || failure || gate.readiness?.mode === "chat_only") && (
-            <div className={cx("mb-2.5 flex flex-col gap-2", docked && "mx-auto w-full max-w-[760px] px-4 sm:px-5")}>
+            <div className={cx("mb-2.5 flex flex-col gap-2", docked && "chat-column")}>
               {failure ? <FailureCard failure={failure} onClose={() => setFailure(null)} onHelp={gate.help} onConfirm={gate.confirm} /> : <ReadinessCard gate={gate} />}
               <ChatOnlyNote gate={gate} />
             </div>
           )}
           {gate.dialog}
           {/* the box: in the page's middle, or docked at the bottom as the conversation's (ChatView's dock) while the start is on its way */}
-          <div ref={box} className={docked ? "mx-auto flex w-full max-w-[760px] flex-col justify-end gap-1.5 px-4 pb-3 sm:px-5 sm:pb-4 [@media(max-height:500px)]:pb-2" : undefined}>
+          <div ref={box} className={docked ? "chat-column flex flex-col justify-end gap-1.5 pb-3 sm:pb-4 [@media(max-height:500px)]:pb-2" : undefined}>
             <Composer key={seed} blocked={offline ? undefined : gate.blocked} disabled={Boolean(offline) || Boolean(sending)} draftKey={newMainDraft()} placeholder={offline ? offline.composer : t("chat-chatview.ask_placeholder")} machineId={assistant?.machine_id} mention={mention} onSend={start} autoFocus commands={commands} bar={bar} />
           </div>
           {!docked && (
@@ -302,6 +304,7 @@ function Starter({ cleared }: { cleared?: boolean }) {
             </Suspense>
           )}
         </div>
+        {docked && <ChatEdges column={column.id} />}
       </div>
     </div>
   );

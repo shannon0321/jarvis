@@ -1,4 +1,5 @@
 {
+  "resize_label": "调整聊天宽度",
   "row_unavailable": "这条消息或操作暂时无法显示。",
   "start_phase_spawned": "进程已启动",
   "start_phase_signing_in": "登录中",

@@ -5,6 +5,7 @@
 // open it again, so the choice is kept in this browser (a reload keeps it) without leaving anyone stuck without a
 // sidebar. Maximizing (⌘⇧↵) still hides it outright, for this page only.
 import { useSyncExternalStore } from "react";
+import { keepChoice, storedValue } from "./compatibility";
 import { uiPrefChanged } from "./ui-prefs";
 
 export interface Layout {
@@ -123,7 +124,7 @@ function keptWidth(key: string, first: number, min: number, max: number, changed
   const clamp = (w: number) => Math.round(Math.max(min, Math.min(max, w)));
   const stored = () => {
     try {
-      const n = Number(typeof localStorage === "undefined" ? null : localStorage.getItem(key));
+      const n = Number(storedValue(key));
       return n > 0 ? clamp(n) : first;
     } catch {
       return first;
@@ -135,13 +136,9 @@ function keptWidth(key: string, first: number, min: number, max: number, changed
     width = next;
     subscribers.forEach((f) => f());
   };
-  const keep = (next: number, write: (storage: Storage) => void) => {
-    try {
-      write(localStorage);
-    } catch {
-      // storage refused (private mode): the width lasts this page only
-    }
-    publish(next);
+  const keep = (next: number | null) => {
+    keepChoice(key, next === null ? null : String(next));
+    publish(next ?? first);
     changed?.();
   };
   // another tab dragging it
@@ -160,9 +157,9 @@ function keptWidth(key: string, first: number, min: number, max: number, changed
     /** The width asked for (dragged, or remembered); what is drawn is `fit`, which also fits the window. */
     get,
     use: () => useSyncExternalStore(subscribe, get, get),
-    set: (w: number) => keep(clamp(w), (storage) => storage.setItem(key, String(clamp(w)))),
+    set: (w: number) => keep(clamp(w)),
     /** Back to the first width (a double-click on the edge, or Enter on it): nothing is kept. */
-    reset: () => keep(first, (storage) => storage.removeItem(key)),
+    reset: () => keep(null),
     /** The width drawn for the one asked for: within its bounds and within `room`, what the window has left once the page
      *  and what stands on its other side have what they need. */
     fit: (want: number, room: number) => Math.round(Math.max(min, Math.min(want, max, room))),
@@ -174,6 +171,8 @@ export type KeptWidth = ReturnType<typeof keptWidth>;
 export const sidebarColumn = keptWidth("persona.sidebarWidth", 284, 240, 480, uiPrefChanged);
 /** The task rail standing beside a conversation (views/cockpit/RailHost.tsx): at its least a question still has its choices. */
 export const railColumn = keptWidth("persona.railWidth", 372, 300, 560);
+/** Main and Agent conversations share one reading width in this browser. */
+export const chatColumn = keptWidth("persona.chatColumnWidth", 720, 520, 1080);
 
 /** Changes panel columns: preserve the former tree default and leave readable diff space (#10477). */
 export const CHANGES_TREE_DEFAULT = 192;

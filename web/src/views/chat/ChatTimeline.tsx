@@ -73,7 +73,7 @@ export function ChatTimeline({ mid, sid, main, partial, scroll, actions, search,
   sid: string;
   /** A part of what it shows is still being read. */
   partial: boolean;
-  /** The main conversation: a narrower column, and its tasks light up with the rail. */
+  /** In the main conversation, tasks light up with the rail. */
   main?: boolean;
   scroll: Pick<ReturnType<typeof useChatScroll>, "scrollRef" | "onScroll" | "viewport" | "scroller" | "landRow" | "scrollEl" | "away" | "newSince" | "toEnd">;
   actions: ChatActions;
@@ -100,7 +100,7 @@ export function ChatTimeline({ mid, sid, main, partial, scroll, actions, search,
           <ChatActionsContext.Provider value={actions}>
             <div
               data-chat-content
-              className={cx("mx-auto flex w-full flex-col gap-5 px-5 pt-5 pb-fade-end sm:pt-7", main ? "max-w-[760px]" : "max-w-[820px] sm:px-8", (chatFlash > 0 || mountEnter) && "motion-arrive", (landing || waits) && "invisible")}
+              className={cx("chat-column flex flex-col gap-5 pt-5 pb-fade-end sm:pt-7", (chatFlash > 0 || mountEnter) && "motion-arrive", (landing || waits) && "invisible")}
               onAnimationEnd={mountEnter ? (e) => { if (e.target === e.currentTarget && e.animationName === "arrive") setMountEnter(false); } : undefined}
             >
               <AwaitedCode.Provider value={code}>{children}</AwaitedCode.Provider>

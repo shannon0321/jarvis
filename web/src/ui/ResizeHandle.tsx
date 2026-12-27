@@ -1,5 +1,4 @@
-// The drag handle on a column's edge (role="separator"): the side panel's left edge and the sidebar's right edge
-// ("The sidebar's width"). A mouse, a finger or a pen drags it (the pointer is captured,
+// The drag handle on a column's edge (role="separator"). A mouse, a finger or a pen drags it (the pointer is captured,
 // so the drag goes on over an iframe or outside the window), the arrow keys / Home / End move it from the keyboard,
 // and a double-click or Enter puts the default width back. The column's owner keeps the width; the handle reports it.
 import { useEffect, useRef, useState } from "react";
@@ -11,6 +10,8 @@ export const RESIZE_STEP = 16;
 export function ResizeHandle(props: {
   /** The column's edge the handle is on: dragging away from the column widens it. */
   edge: "left" | "right";
+  /** Both edges of a centered column travel the same distance in opposite directions. */
+  centered?: boolean;
   value: number;
   min: number;
   max: number;
@@ -35,7 +36,7 @@ export function ResizeHandle(props: {
   // taken away mid-drag (the sidebar folded, the panel closed): let go of the window and the cursor, keep nothing
   useEffect(() => () => release.current?.(), []);
   const clamp = (w: number) => Math.round(Math.max(latest.current.min, Math.min(latest.current.max, w)));
-  const wider = edge === "right" ? 1 : -1;
+  const wider = (edge === "right" ? 1 : -1) * (props.centered ? 2 : 1);
 
   const start = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || release.current) return;

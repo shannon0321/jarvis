@@ -7,6 +7,7 @@ import { useStore, putLaunch } from "../lib/store";
 import { releaseAttachments } from "../lib/attachments";
 import { AttachmentTray } from "../ui/AttachmentTray";
 import { Button, Loading } from "../ui/atoms";
+import { useChatColumn } from "./chat/ChatColumn";
 import { PageHead } from "../ui/PageHead";
 import { t } from "../i18n";
 
@@ -14,6 +15,7 @@ import { t } from "../i18n";
 const ShellQuestion = lazy(() => import("./ShellQuestionCard"));
 
 export function StartingAgent({ launch }: { launch: AgentLaunch }) {
+  const column = useChatColumn();
   const machine = useStore((s) => s.machines.find((m) => m.id === launch.machineId));
   const [text, setText] = useState(launch.text);
   const [launcher, setLauncher] = useState(launch.launcher);
@@ -36,12 +38,12 @@ export function StartingAgent({ launch }: { launch: AgentLaunch }) {
   };
   const label = launch.phase === "creating" ? t("startingagent.creating") : launch.phase === "uploading" ? t("startingagent.uploading") : t("startingagent.sending");
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div {...column} className="chat-layout flex h-full min-w-0 flex-col">
       <PageHead>
         <div className="min-w-0 flex-1"><h1 className="truncate text-[14px] leading-snug font-semibold text-ink">{t("startingagent.title")}</h1><p className="truncate text-[11.5px] leading-tight text-ink-3" title={providerIdNote(runsOn) ? subtitle(providerLabel(runsOn)) : undefined}>{subtitle(providerTitle(runsOn))}</p></div>
       </PageHead>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-5 pt-6 pb-10 sm:px-8">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-start-pending>
+        <div className="chat-column flex flex-col gap-7 pt-6 pb-10">
           {(launch.text || launch.attachments.length > 0) && <div className="flex flex-col items-end gap-1.5 pl-[12%]">
             <AttachmentTray attachments={launch.attachments} onRemove={editable ? (id) => {
               releaseAttachments(launch.attachments.filter((a) => a.id === id));

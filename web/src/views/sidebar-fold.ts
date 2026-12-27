@@ -11,7 +11,7 @@ import { DEPTH, LAND, play } from "./cockpit/motion";
 /** The dock's width. */
 const DOCK = 56;
 /** What of the page slides after an edge that moves beside it. A page that is no conversation slides whole. */
-const PARTS = "[data-chat-title-row], [data-chat-title-row] + div > *, [data-strip], [data-chat-scroll], [data-nav-rail], [data-jump-pill], [data-search-return], [data-chat-dock]";
+const PARTS = "[data-chat-title-row], [data-chat-title-row] + div > *, [data-strip], [data-chat-scroll], [data-nav-rail], [data-jump-pill], [data-search-return], [data-chat-dock], [data-chat-edges]";
 /** What the open sidebar has beside the icons of its head, which are never faded, or they would blink; and all that is under it. */
 const WORDS = "[data-assistant-switcher] > span:last-of-type, [data-sidebar-head] .sidebar-row > :not(:first-child), [data-new-agent], [data-fold-sidebar], [data-agents-view], [data-row-scroller], [data-usage-bars]";
 /** The dock's own, that the open sidebar has elsewhere or nowhere. */

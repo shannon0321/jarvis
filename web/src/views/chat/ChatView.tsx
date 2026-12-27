@@ -17,6 +17,7 @@ import { ViewLayer } from "../session/ViewLayer";
 import { ChatComposerSlot } from "./ChatComposerSlot";
 import { ChatContext } from "./chat-context";
 import { ChatDeliveryTail, DraftRefusalDialog } from "./ChatDeliveryTail";
+import { ChatEdges, useChatColumn } from "./ChatColumn";
 import { ChatDock, ChatDockCards, ChatDockNotices, DecisionTail } from "./ChatDock";
 import { Header } from "./ChatHeader";
 import { useRailControls } from "../cockpit/rail-context";
@@ -68,6 +69,7 @@ export function ChatView(props: ChatViewProps) {
 
 function Conversation({ mid, sid, starting: launching, inPage, embedded,
   offline, mainCache, landAt }: ChatViewProps) {
+  const column = useChatColumn();
   const chat = useChatSession({ mid, sid, inPage, offline, landAt });
   const { session, detail, recovering, role, isMain, archivedHere, named, machineName, away, subagents, offlineLine, refusedNoRow } = chat;
   const narrow = useMedia(NARROW);
@@ -159,7 +161,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   const rounds = useMemo(() => (tr.hasLater ? segments(tr.items) : segs).filter((segment) => segment.user).length, [tr.hasLater, tr.items, segs]);
   return (
     <LinkManager.Provider value={session?.manager ?? mainCache?.manager}>
-      <div className="@container/session flex h-full min-w-0 flex-col">
+      <div {...column} className="chat-layout flex h-full min-w-0 flex-col">
         {!embedded && (
           <Header
             session={chat.gone ? archivedHere : named}
@@ -213,7 +215,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
               </ChatTimeline>
 
               <ChatDock
-                main={isMain && !embedded} focus={focus} dockAbove={recovery.dockAbove} picking={Boolean(picker)} onInput={recap.onDockInput}
+                focus={focus} dockAbove={recovery.dockAbove} picking={Boolean(picker)} onInput={recap.onDockInput}
                 pills={progress.pills}
                 composer={
                   <>
@@ -246,6 +248,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
                   afterSetup={voiceState === "ended" && <VoiceEnded owner={voiceOwner} />} beforeGoal={recovery.banner}
                 />
               </ChatDock>
+              {!embedded && !narrow && <ChatEdges column={column.id} />}
             </ViewLayer>
             <ChatTerminalLayers mid={mid} sid={sid} session={session} terminal={terminal} termLayer={focus.termLayer} />
           </div>

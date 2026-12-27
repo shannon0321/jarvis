@@ -8,7 +8,6 @@ import { lazyPage } from "../../lib/lazy-page";
 import { useEchoes } from "../../lib/decision-echo";
 import type { CodedFailure } from "../../lib/readiness";
 import type { Session } from "../../lib/types";
-import { cx } from "../../ui/atoms";
 import { StatusMark } from "../../ui/StatusMark";
 import { Icon } from "../../ui/icons";
 import { CompactionStrip } from "../assistant/AssistantChat";
@@ -28,9 +27,7 @@ const GoalBar = lazy(() => import("./GoalBar").then((m) => ({ default: m.GoalBar
 const InteractionDraftNotice = lazyPage(() => import("./InteractionDraftNotice").then((m) => m.InteractionDraftNotice));
 const ContextRestartNotice = lazyPage(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
 const ModelFallbackCard = lazy(() => import("./ModelFallbackCard").then((m) => ({ default: m.ModelFallbackCard })));
-export function ChatDock({ main, focus, dockAbove, picking, onInput, pills, children, composer }: {
-  /** The main conversation reads in a narrower column. */
-  main?: boolean;
+export function ChatDock({ focus, dockAbove, picking, onInput, pills, children, composer }: {
   focus: Pick<ReturnType<typeof useChatDockFocus>, "short" | "onDockFocus" | "onDockBlur">;
   dockAbove: React.RefObject<HTMLDivElement | null>;
   picking: boolean;
@@ -43,7 +40,7 @@ export function ChatDock({ main, focus, dockAbove, picking, onInput, pills, chil
   return (
     <div
       data-chat-dock
-      className={cx("mx-auto flex max-h-(--dock-max) w-full flex-col justify-end gap-1.5 px-4 pb-3 max-sm:[:root:not([data-kb])_&]:pb-[max(12px,env(safe-area-inset-bottom))] sm:pb-4 [@media(max-height:500px)]:pb-2", main ? "max-w-[760px] sm:px-5" : "max-w-[820px] sm:px-8")}
+      className="chat-column flex max-h-(--dock-max) flex-col justify-end gap-1.5 pb-3 max-sm:[:root:not([data-kb])_&]:pb-[max(12px,env(safe-area-inset-bottom))] sm:pb-4 [@media(max-height:500px)]:pb-2"
       style={{ "--dock-max": DOCK_MAX } as React.CSSProperties}
       onInput={onInput}
       onFocus={onDockFocus}
