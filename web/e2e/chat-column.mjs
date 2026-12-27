@@ -12,7 +12,7 @@ const health = await fetch(new URL("/api/v1/health", base), { signal: AbortSigna
 assert.equal((await health.json()).version, "mock");
 const chat = new URL("/s/macbook/a1f3c2d4-0000-4000-8000-000000000006?token=mock", base);
 const items = [
-  "How wide is the conversation?",
+  '<persona-context kind="context" title="Review the conversation layout on wide and narrow screens with the details panel open" url="/todos/layout" todo_id="layout">\n\n</persona-context>\n\nHow wide is the conversation?',
   "The reading column starts at 720 pixels. Drag either edge to adjust it.",
   "How can I reset it?",
   "Double-click either edge to restore the original width.",
@@ -28,6 +28,11 @@ async function check(page, width, theme) {
   await reply.waitFor();
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator("html").evaluate((el) => el.classList.contains("dark")), theme === "dark");
+  const gap = await content.locator('[data-task-ref="layout"]').evaluate((ref) => {
+    const words = ref.closest("[data-hit-target]").querySelector("[data-bubble-text]");
+    return words.getBoundingClientRect().right - ref.lastElementChild.getBoundingClientRect().right;
+  });
+  assert.ok(Math.abs(gap) < 1, `Long task title should use the full bubble line, gap ${gap}px`);
   const edges = page.locator("main [data-chat-edges] [role=separator]");
   const shot = () => page.screenshot({ path: join(output, `chat-column-${width}-${theme}.png`) });
   if (width === 390) {

@@ -219,9 +219,8 @@ button.ck-tray { transition: box-shadow var(--dur-touch) var(--ease-out-strong);
 [data-task-anchor][data-lit="work"] { background: var(--lit); box-shadow: 0 0 0 4px var(--lit), 0 0 0 5px var(--lit-ring); }
 [data-task-anchor][data-lit="needs"] { background: var(--lit-needs); box-shadow: 0 0 0 4px var(--lit-needs), 0 0 0 5px var(--lit-needs-ring); }
 
-/* ── The task a message is about: one quiet line in the bubble, and in the box it was typed in. The width is a plain
-   length: a percentage would stop capping the bubble's natural width. ── */
-.ck-ref { display: flex; align-items: center; gap: 6px; width: fit-content; min-width: 0; max-width: min(336px, 100% + 16px); margin: -4px -8px 2px; padding: 4px 8px; border-radius: var(--radius-control); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; color: var(--ink-3); text-align: start; }
+/* The task title can use the full line. The button's padding extends into the bubble's gutters. */
+.ck-ref { display: flex; align-items: center; gap: 6px; width: fit-content; min-width: 0; max-width: calc(100% + 16px); margin: -4px -8px 2px; padding: 4px 8px; border-radius: var(--radius-control); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; color: var(--ink-3); text-align: start; }
 button.ck-ref { transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong); }
 @media (hover: hover) { button.ck-ref:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); } }
 /* the name of the subtask is the useful half: its parent gives way first */
