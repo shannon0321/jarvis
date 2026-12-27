@@ -3,6 +3,8 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -267,11 +269,11 @@ func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t 
 	}
 	if !s.isMain(ctx, sid) { // only the owner's Agents launcher and tiers, with a profile in use or without
 		own, err := s.agentLaunchers(ctx)
-		if err == nil {
-			err = own.admit(name)
-		}
 		if err != nil {
 			return err
+		}
+		if !own.configured(name) {
+			return own.refusal(name)
 		}
 	}
 	if err := s.launcherScopeErr(ctx, m.ID, name); err != nil {
@@ -279,6 +281,37 @@ func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t 
 	}
 	t.Launcher, t.NamedLauncher, t.Model = name, name, model
 	return nil
+}
+
+// taskModelHint offers qualified choices from catalogs already read for the target computer.
+func (s *Service) taskModelHint(ctx context.Context, m Device, t *PlanTask, err error) error {
+	var refusal *i18n.Message
+	if s.models.picker == nil || t.Model == "" || t.Launcher != "" || t.Tier != "" ||
+		!errors.As(err, &refusal) || refusal.Key != "assistant-models.err_selection_unlisted" {
+		return err
+	}
+	var choices []string
+	for _, launcher := range s.lastSeenLaunchers(ctx, m.ID) {
+		name := launcher.Name
+		if name == refusal.Args["launcher"] || proto.IsExternalLauncher(name) ||
+			s.launcherScopeErr(ctx, m.ID, name) != nil || s.admitTaskLauncher(ctx, t, m, name) != nil {
+			continue
+		}
+		managed, _ := s.managedNamed(ctx, name)
+		if managed.Kind == "api" && !messagesAPI(managed.API) {
+			continue
+		}
+		catalog, known := s.models.picker.Last(s.launcherCatalogKey(ctx, m.ID, name, managed.Revision()))
+		if known && catalog.Locked == "" && models.ListedModel(catalog.Models, t.Model, false) {
+			choices = append(choices, name+"/"+t.Model)
+		}
+	}
+	if len(choices) == 0 {
+		return err
+	}
+	slices.Sort(choices)
+	hint := i18n.ErrEnglish("assistant-tasks.retry_model_without_launcher")
+	return fmt.Errorf("%w %s %s", err, hint, strings.Join(slices.Compact(choices), ", "))
 }
 
 // launcherSomewhere: name is a launcher: a CLI's own or one kept in Persona, one that machine lists now, or one that some

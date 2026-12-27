@@ -35,6 +35,7 @@ describe("Persona's own tools", () => {
       expect(verbs(words, "inbox_list", "inbox_mark")).toBe(2);
       expect(verbs(words, "watch_register", "watch_list", "watch_cancel")).toBe(3);
       expect(verbs(words, "lease_acquire", "lease_release", "lease_list")).toBe(3);
+      expect(verbs(words, "persona_call", "tool_info")).toBe(2);
     }
   });
 
@@ -50,6 +51,7 @@ describe("Persona's own tools", () => {
     expect(personaSubject(personaCall(call("mcp__persona__decision_get", { id: "odc_1" }))!)).toBe("");
     // nor by a tool or a resource it only loads or holds
     expect(personaSubject(personaCall(call("mcp__persona__persona_call", { query: "todo_get" }))!)).toBe("");
+    expect(personaSubject(personaCall(call("mcp__persona__tool_info", { name: "task_plan" }))!)).toBe("");
     expect(personaSubject(personaCall(call("mcp__persona__lease_acquire", { key: "deploy" }))!)).toBe("");
   });
 

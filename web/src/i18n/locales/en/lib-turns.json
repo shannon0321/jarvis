@@ -14,6 +14,7 @@
   "tool_subagent": "Subagent",
   "tool_todos": "To-dos",
   "tool_load_tools": "Couldn't get a tool it needed",
+  "persona_tool_info": "Couldn't read tool details",
   "tool_skill": "Skill",
   "tool_question": "Question",
   "persona_agent_read": "Read agent chat",

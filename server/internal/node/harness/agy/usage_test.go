@@ -182,7 +182,7 @@ func TestAgyContextWindowAndPolicyParsing(t *testing.T) {
 	// A threshold only Persona's configuration names is not what the CLI confirmed: the meter keeps the
 	// reported window and real usage, and the telemetry names no compaction threshold.
 	var s proto.Session
-	h.ApplyWithPolicy(&s, false, ContextPolicy{AutoCompactAt: 1_000_000})
+	h.ApplyWithPolicy(&s, false, ContextUsagePolicy{AutoCompactAt: 1_000_000})
 	if s.ContextWindow != 1_048_576 || s.Facets.Context.Window != 1_048_576 || s.Facets.Context.AutoCompactAt != 1_048_576 ||
 		s.Facets.Context.Used != 200_000 || s.Facets.Context.Source != proto.ContextSourceReported {
 		t.Fatalf("ApplyWithPolicy native = window:%d facets:%+v", s.ContextWindow, s.Facets.Context)
@@ -197,7 +197,7 @@ func TestAgyContextWindowAndPolicyParsing(t *testing.T) {
 	}
 	// Once the runtime reads the threshold back, it is the meter's and the telemetry's.
 	s = proto.Session{}
-	h.ApplyWithPolicy(&s, false, ContextPolicy{AutoCompactAt: 1_000_000, AutoCompactConfirmed: true})
+	h.ApplyWithPolicy(&s, false, ContextUsagePolicy{AutoCompactAt: 1_000_000, AutoCompactConfirmed: true})
 	if s.Facets.Context.AutoCompactAt != 1_000_000 || s.Facets.Context.Window != 1_048_576 {
 		t.Fatalf("confirmed threshold meter = %+v", s.Facets.Context)
 	}
@@ -288,7 +288,7 @@ func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
 		ActivityAt:    &liveAt,
 		UpdatedAt:     liveAt,
 	}
-	proj.ApplyWithPolicy(&s, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	proj.ApplyWithPolicy(&s, false, ContextUsagePolicy{Window: 1_000_000, WindowNative: true})
 	if s.ContextTokens != 120_000 || s.Facets.Context.Used != 120_000 ||
 		s.Facets.ContextTelemetry.UsedTokens == nil || *s.Facets.ContextTelemetry.UsedTokens != 120_000 {
 		t.Fatalf("lagging disk export regressed live context: tokens=%d meter=%+v tel=%+v",
@@ -307,7 +307,7 @@ func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-25T10:00:06Z","model":"gemini-4-neon-xhigh","content":"Turn 2 done.","input_tokens":30000,"cache_read_tokens":120000,"output_tokens":300}` + "\n"
 	steps2, _ := parseAgySteps([]byte(turn2), agyTestID)
 	proj2 := mapAgySteps(steps2, time.Time{}, nil)
-	proj2.ApplyWithPolicy(&s, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	proj2.ApplyWithPolicy(&s, false, ContextUsagePolicy{Window: 1_000_000, WindowNative: true})
 	if s.ContextTokens != 150_000 || s.Facets.Context.Used != 150_000 ||
 		s.Facets.ContextTelemetry.InputTokens == nil || *s.Facets.ContextTelemetry.InputTokens != 30_000 {
 		t.Fatalf("caught-up disk export did not apply: tokens=%d tel=%+v", s.ContextTokens, s.Facets.ContextTelemetry)
@@ -330,7 +330,7 @@ func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
 		ContextTokens: 500_000,
 		UpdatedAt:     time.Date(2026, 12, 25, 10, 0, 1, 0, time.UTC),
 	}
-	compProj.ApplyWithPolicy(&stalePre, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	compProj.ApplyWithPolicy(&stalePre, false, ContextUsagePolicy{Window: 1_000_000, WindowNative: true})
 	if stalePre.ContextTokens != 0 {
 		t.Fatalf("stale pre-compaction context was not cleared after checkpoint: %d", stalePre.ContextTokens)
 	}
@@ -341,7 +341,7 @@ func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
 		ContextTokens: 32_000,
 		UpdatedAt:     time.Date(2026, 12, 25, 10, 0, 4, 0, time.UTC),
 	}
-	compProj.ApplyWithPolicy(&freshPost, false, ContextPolicy{Window: 1_000_000, WindowNative: true})
+	compProj.ApplyWithPolicy(&freshPost, false, ContextUsagePolicy{Window: 1_000_000, WindowNative: true})
 	if freshPost.ContextTokens != 32_000 || freshPost.Facets.Context.Used != 32_000 {
 		t.Fatalf("post-compaction live ACP context regressed to %d", freshPost.ContextTokens)
 	}

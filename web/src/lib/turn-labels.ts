@@ -319,6 +319,7 @@ const PERSONA_TOOLS: Record<string, PersonaTool> = {
   session_rollover: { verb: "persona_rollover", aside: true },
   schedule_state_set: { verb: "persona_note", aside: true },
   persona_call: { verb: "tool_load_tools", aside: true, wraps: true },
+  tool_info: { verb: "persona_tool_info", aside: true },
   lease_acquire: { verb: "persona_lease", aside: true },
   lease_renew: { verb: "persona_lease", aside: true },
   lease_release: { verb: "persona_lease_release", aside: true },

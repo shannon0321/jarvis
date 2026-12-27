@@ -243,6 +243,9 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		if m, ok := s.machineByName(ctx, t.Machine); ok {
 			fit, configuredMode, err := s.fitPlanTask(ctx, t)
 			if err != nil {
+				if s.isMain(ctx, sessionID) {
+					err = s.taskModelHint(ctx, m, t, err)
+				}
 				problems = appendTaskError(problems, i, err)
 				continue
 			}

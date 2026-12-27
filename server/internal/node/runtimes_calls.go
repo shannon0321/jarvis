@@ -545,7 +545,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			if runtimeModel == "" {
 				runtimeModel, _ = history.Model()
 			}
-			history.FillInfoWithPolicy(info, n.agyContextPolicy(p.SessionID, runtimeLauncher, runtimeModel, runtimeWindow))
+			history.FillInfoWithPolicy(info, n.agyContextUsagePolicy(p.SessionID, runtimeLauncher, runtimeModel, runtimeWindow))
 		}
 		// Not in its list (an older session it still has): what the node knows without the list.
 		return info, nil, true

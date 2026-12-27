@@ -1,4 +1,4 @@
-Dispatch workers. Returns to-do IDs. part_of defaults to your root.
+Dispatch subtasks within your supervised request. Use part_of for an open parent in your tree. It defaults to your root. Returns to-do IDs.
 
 ```json
 {

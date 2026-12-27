@@ -13,6 +13,7 @@
   "tool_subagent": "子 Agent",
   "tool_todos": "待办",
   "tool_load_tools": "没拿到要用的工具",
+  "persona_tool_info": "没能读取工具说明",
   "tool_skill": "技能",
   "tool_question": "提问",
   "persona_agent_read": "读 Agent 对话",

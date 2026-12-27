@@ -732,9 +732,10 @@ func TestDeliveredPredecessorDoesNotAcknowledgeASeparateTurn(t *testing.T) {
 
 // One member's dedup hit cannot hide it in a mixed batch nor let another member's delivery acknowledge it.
 func TestMixedDedupBatchDeliversEveryPending(t *testing.T) {
+	ctx := t.Context()
 	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
+	freezeDigestTimers(ctx, s)
 	old := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "mixed-old", Detail: "旧的用户决定", At: time.Now()}
 	newer := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: "start_failed", Key: "mixed-new", Detail: "新的未判断停止", At: time.Now()}
 	s.signal(old)
@@ -742,8 +743,7 @@ func TestMixedDedupBatchDeliversEveryPending(t *testing.T) {
 	s.signal(newer)
 	// The first stretch was already extracted for its undelivered attempt; a restart restores both durable members.
 	simulateSupervisionRestart(t, s)
-	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
-	s.sendDigest(context.Background())
+	s.sendDigest(ctx)
 	got := strings.Join(f.noticesTo("conv1"), "\n")
 	if !strings.Contains(got, old.Detail) || !strings.Contains(got, newer.Detail) {
 		t.Fatalf("the mixed batch dropped a pending member:\n%s", got)

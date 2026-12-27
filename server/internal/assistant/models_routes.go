@@ -231,7 +231,7 @@ func (s *Service) modelConfigRoutes() {
 	}
 	s.handle("PATCH /api/v1/model-config/purposes/{id}", update)
 	s.handle("PUT /api/v1/model-config/purposes/{id}", update)
-	s.handle("PATCH /api/v1/model-config/tiers/{tier}/context", s.updateTierContext)
+	s.handle(assistantwire.TierContextPatch, s.updateTierContext)
 }
 
 func (s *Service) updateTierContext(w http.ResponseWriter, r *http.Request) {

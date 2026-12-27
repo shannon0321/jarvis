@@ -7,10 +7,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -348,6 +351,7 @@ func overrideHub(t *testing.T) (*Service, *fakeHub) {
 		"claude":  {{ID: "claude-example", Default: true}},
 	}
 	f.mu.Unlock()
+	lastSeen(t, s, f.zshrc)
 	putTierProfiles(t, s, "economy", map[string]ModelTier{"quick": {Launcher: "gateway", Model: "gw-quick", Effort: "high"}}, nil)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	if err := s.putSetting(t.Context(), launchersManagedKey, []storedLauncher{{ManagedLauncher: proto.ManagedLauncher{
@@ -365,20 +369,33 @@ func overridePlan(machine, model string, more ...string) json.RawMessage {
 // Main names a launcher for the owner as "<launcher>/<model>", one that no tier uses among them: the task runs on it with
 // that model, and the plan keeps both. It once ran the default launcher, which was sent the whole as its model.
 func TestMainNamesATasksLauncherWithItsModel(t *testing.T) {
-	for _, c := range []struct{ name, model, tier, launcher, sent string }{
-		{"no tier uses it", "relay/relay-large", "", "relay", "relay-large"},
-		{"over a tier", "relay/relay-large", "quick", "relay", "relay-large"},
-		{"its own default model", "relay/", "", "relay", ""},
-		{"a model its list lacks", "relay/relay-next", "", "relay", "relay-next"},
-		{"a tier's own launcher", "gateway/gw-model", "", "gateway", "gw-model"},
-		{"a vendor is no launcher", "vendor/model-a", "", "gateway", "vendor/model-a"},
-		{"an id that begins like one", "claude/gw-routed", "", "gateway", "claude/gw-routed"},
-		{"an API provider starts no Agent", "vendorapi/model-a", "", "gateway", "vendorapi/model-a"},
-		{"a model no launcher lists", "gw-next", "quick", "gateway", "gw-next"},
+	for _, c := range []struct {
+		name, model, tier, launcher, sent string
+		remembered, refused               bool
+	}{
+		{name: "no tier uses it", model: "relay/relay-large", launcher: "relay", sent: "relay-large"},
+		{name: "over a tier", model: "relay/relay-large", tier: "quick", launcher: "relay", sent: "relay-large"},
+		{name: "its own default model", model: "relay/", launcher: "relay"},
+		{name: "a model its list lacks", model: "relay/relay-next", launcher: "relay", sent: "relay-next"},
+		{name: "a tier's own launcher", model: "gateway/gw-model", launcher: "gateway", sent: "gw-model"},
+		{name: "a vendor is no launcher", model: "vendor/model-a", launcher: "gateway", sent: "vendor/model-a", remembered: true},
+		{name: "an id that begins like one", model: "claude/gw-routed", launcher: "gateway", sent: "claude/gw-routed"},
+		{name: "an API provider starts no Agent", model: "vendorapi/model-a", launcher: "gateway", sent: "vendorapi/model-a", remembered: true},
+		{name: "an unverified model on a tier", model: "gw-next", tier: "quick", refused: true},
+		{name: "a remembered model on a tier", model: "gw-next", tier: "quick", launcher: "gateway", sent: "gw-next", remembered: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, f := overrideHub(t)
+			if c.remembered {
+				s.rememberCustomModel(t.Context(), "box", c.launcher, c.model)
+			}
 			res, err := s.toolTaskPlan(t.Context(), "conv1", overridePlan("box", c.model, `,"tier":"`+c.tier+`"`))
+			if c.refused {
+				if err == nil || !strings.Contains(err.Error(), "Model gw-next is not available on launcher gateway") || len(startsOf(f)) != 0 {
+					t.Fatalf("unverified model = %v, starts = %v", err, startsOf(f))
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -407,8 +424,8 @@ func TestATasksLauncherAndModelAreCheckedBeforeAnythingStarts(t *testing.T) {
 		{"a scope that denies it", "conv1", "server", "relay/relay-large", "", "server"},
 		{"another conversation", "side1", "box", "relay/relay-large", "",
 			`not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": gateway/gw-quick; the Agents' launcher: gateway/gw-model)`},
-		{"another launcher's model", "conv1", "box", "relay-large", "", `on box these do: relay. Give model as "<launcher>/relay-large"`},
-		{"another launcher's model for a tier", "conv1", "box", "relay-large", "quick", `launcher "gateway" runs this task`},
+		{"another launcher's model", "conv1", "box", "relay-large", "", `relay/relay-large`},
+		{"another launcher's model for a tier", "conv1", "box", "relay-large", "quick", `Model relay-large is not available on launcher gateway`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, f := overrideHub(t)
@@ -416,12 +433,36 @@ func TestATasksLauncherAndModelAreCheckedBeforeAnythingStarts(t *testing.T) {
 			f.zshrc["server"] = f.zshrc["box"]
 			f.mu.Unlock()
 			setLaunchPolicy(t, s, &launchpolicy.Rules{Machines: map[string]launchpolicy.Scope{"server": {DenyLaunchers: []string{"relay"}}}})
-			_, err := s.toolTaskPlan(t.Context(), c.conversation, overridePlan(c.machine, c.model, `,"tier":"`+c.tier+`"`))
+			var calls []DeviceCall
+			ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &calls)
+			if c.name == "another launcher's model" {
+				s.models.picker = modelcatalog.NewCache("", time.Now, t.Logf)
+				if _, err := s.askLauncherModels(t.Context(), "box", "relay", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := s.toolTaskPlan(ctx, c.conversation, overridePlan(c.machine, c.model, `,"tier":"`+c.tier+`"`))
 			if err == nil || !strings.Contains(err.Error(), "Task plan rejected") || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("want a rejection with %q, got %v", c.want, err)
 			}
 			if starts := startsOf(f); len(starts) != 0 {
 				t.Fatalf("started %v", starts)
+			}
+			if c.name == "another launcher's model" {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				for _, call := range calls {
+					if call.Method != assistantwire.DeviceLaunchersModels {
+						continue
+					}
+					var ask struct{ Name string }
+					if err := json.Unmarshal(call.Params, &ask); err != nil {
+						t.Fatal(err)
+					}
+					if ask.Name == "relay" {
+						t.Fatalf("hint asked the alternative launcher %q", ask.Name)
+					}
+				}
 			}
 		})
 	}
@@ -472,10 +513,13 @@ func TestAWorkerRunsItsOwnTiersModel(t *testing.T) {
 // The model named for a task is checked against each worker's launcher too.
 func TestAWorkersLauncherIsNotSentAnothersModel(t *testing.T) {
 	s, f := overrideHub(t)
-	saveTier(t, s, "review", ModelTier{Launcher: "relay", Model: "relay-small"})
+	putTierProfiles(t, s, "economy", map[string]ModelTier{
+		"quick":  {Launcher: "gateway", Model: "gw-quick", Effort: "high"},
+		"review": {Launcher: "relay", Model: "relay-small"},
+	}, nil)
 	workers := `,"workers":[{"title":"app","prompt":"Build it.","tier":"quick"},{"title":"reviewer","prompt":"Review it.","tier":"review"}]`
 	_, err := s.toolTaskPlan(t.Context(), "conv1", overridePlan("box", "gw-model", workers))
-	if err == nil || !strings.Contains(err.Error(), `worker 2: launcher "relay" runs this task and does not list model "gw-model"`) || len(startsOf(f)) != 0 {
+	if err == nil || !strings.Contains(err.Error(), `worker 2: Model gw-model is not available on launcher relay`) || len(startsOf(f)) != 0 {
 		t.Fatalf("want a rejection of worker 2, got %v and starts %v", err, startsOf(f))
 	}
 }

@@ -621,8 +621,9 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	responding := proto.Session{MachineID: "m1", SessionID: "responding", UpdatedAt: now,
 		Facets: &proto.SessionFacets{TurnPhase: proto.TurnPhaseResponding}}
 	window, compact := 1000000, 367000
+	const nativeModel = "example-model[1m]"
 	capability := &proto.ModelContextCapability{Contract: "fixture_context_v1", Version: "1.2.3", Evidence: "fixture",
-		Window:      &proto.ContextTokenRange{Min: 200000, Max: window},
+		Windows:     []proto.ContextWindowChoice{{Tokens: window, NativeModel: nativeModel, UsableTokens: 950000}},
 		AutoCompact: &proto.ContextTokenRange{Min: 100000, Max: 950000}, UsablePercent: 95, MeterBasis: contextpolicy.BasisTotal}
 	legacy := contextpolicy.LegacyContext(proto.ManagedLauncher{MaxContext: 400000, CompactWindow: 350000})
 	binding, err := contextpolicy.Bind("example", "example-model", "high", "example-revision", capability, legacy, contextpolicy.Layer{
@@ -634,7 +635,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	responding.Facets.ContextBinding = binding
 	responding.Facets.NativeContext = &proto.NativeObservation{
 		NativeThread: "example-thread", Generation: "example-generation", BindingFingerprint: binding.Fingerprint,
-		Sequence: 6, Cycle: 2, Basis: contextpolicy.BasisTotal, NativeModel: "example-model",
+		Sequence: 6, Cycle: 2, Basis: contextpolicy.BasisTotal, NativeModel: nativeModel,
 		UsedTokens: proto.Int64(128450), SelectedWindowTokens: int64(window),
 		UsableWindowTokens: 950000, AutoCompactAtTokens: int64(compact), AutoCompactEnabled: proto.Bool(true),
 		CompactBoundary: &proto.ContextBoundary{Source: "fixture", Trigger: "auto", PreTokens: proto.Int64(369000), PostTokens: proto.Int64(120000)},
@@ -650,7 +651,8 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			"/sessions/0/facets/turn_phase": "thinking", "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
 			"/sessions/0/facets/background_tasks/items/0/can_stop": true, "/sessions/0/subagents/0/status": "completed",
 			"/sessions/1/facets/turn_phase": "responding", "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
-			"/sessions/1/facets/native_context/cycle": 2, "/sessions/1/facets/context_telemetry/state": "effective",
+			"/sessions/1/facets/context_binding/window_choice/native_model": nativeModel,
+			"/sessions/1/facets/native_context/cycle":                       2, "/sessions/1/facets/context_telemetry/state": "effective",
 			"/sessions/1/facets/context_telemetry/used_tokens": 128450, "/sessions/1/facets/context_telemetry/limit_tokens": 367000,
 			"/sessions/1/facets/context_telemetry/compact_boundary/post_tokens": 120000},
 		"server/internal/proto/session.go: Session", "server/internal/proto/turnmodel_gen.go: SessionFacets",

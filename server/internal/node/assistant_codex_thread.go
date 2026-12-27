@@ -21,7 +21,7 @@ import (
 // thread/resume for an existing one.
 func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, startupMode ...string) error {
 	n := c.p.ownerOr(c.n)
-	var init codex.ContextSource
+	var init codex.ThreadContextSource
 	if err := c.call(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "persona", "title": "Persona", "version": "1"},
 		"capabilities": map[string]any{"experimentalApi": true, "requestAttestation": false},

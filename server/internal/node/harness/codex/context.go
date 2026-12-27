@@ -32,19 +32,19 @@ func ThreadContextConfig(binding *proto.LaunchBinding, effort string) (map[strin
 	return config, nil
 }
 
-// ContextSource is the native app-server identity returned by initialize.
-type ContextSource struct {
+// ThreadContextSource reads thread context using the app-server identity returned by initialize.
+type ThreadContextSource struct {
 	Home      string `json:"codexHome"`
 	UserAgent string `json:"userAgent"`
 }
 
-func (s ContextSource) version() string {
+func (s ThreadContextSource) version() string {
 	client, _, _ := strings.Cut(s.UserAgent, " ")
 	_, version, _ := strings.Cut(client, "/")
 	return version
 }
 
-func (s ContextSource) models(path string) map[string]modelcatalog.CodexCachedModel {
+func (s ThreadContextSource) models(path string) map[string]modelcatalog.CodexCachedModel {
 	version := s.version()
 	if version == "" || s.Home == "" {
 		return nil
@@ -79,7 +79,7 @@ type ThreadContext struct {
 	version string
 }
 
-func (s ContextSource) ReadThreadContext(ctx context.Context, call func(context.Context, string, any, any) error, cwd string, overrides map[string]any) ThreadContext {
+func (s ThreadContextSource) ReadThreadContext(ctx context.Context, call func(context.Context, string, any, any) error, cwd string, overrides map[string]any) ThreadContext {
 	if s.Home == "" || s.version() == "" {
 		return ThreadContext{}
 	}

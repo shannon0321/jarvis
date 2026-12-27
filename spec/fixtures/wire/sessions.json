@@ -409,11 +409,11 @@
             },
             "native_context": {
               "native_thread": "example-thread",
-              "binding_fingerprint": "573fa7844ec3cb9a1e16242d3651c5e35cbd82d48d7d97cf95b1bb00c6c8a17c",
+              "binding_fingerprint": "e482ad030c04c3e078e0362acc11efd55316ccf6414670601fff3cf3f553c113",
               "generation": "example-generation",
               "sequence": 6,
               "cycle": 2,
-              "native_model": "example-model",
+              "native_model": "example-model[1m]",
               "basis": "total",
               "used_tokens": 128450,
               "selected_window_tokens": 1000000,
@@ -428,7 +428,7 @@
               }
             },
             "context_binding": {
-              "fingerprint": "573fa7844ec3cb9a1e16242d3651c5e35cbd82d48d7d97cf95b1bb00c6c8a17c",
+              "fingerprint": "e482ad030c04c3e078e0362acc11efd55316ccf6414670601fff3cf3f553c113",
               "catalog_fingerprint": "example-revision",
               "launcher": "example",
               "model": "example-model",
@@ -443,10 +443,13 @@
                 "contract": "fixture_context_v1",
                 "version": "1.2.3",
                 "evidence": "fixture",
-                "window": {
-                  "min": 200000,
-                  "max": 1000000
-                },
+                "windows": [
+                  {
+                    "tokens": 1000000,
+                    "native_model": "example-model[1m]",
+                    "usable_tokens": 950000
+                  }
+                ],
                 "auto_compact": {
                   "min": 100000,
                   "max": 950000
@@ -458,6 +461,11 @@
                 "version": "managed_launcher_v1",
                 "max_context": 400000,
                 "compact_window": 350000
+              },
+              "window_choice": {
+                "tokens": 1000000,
+                "native_model": "example-model[1m]",
+                "usable_tokens": 950000
               }
             }
           },
@@ -481,6 +489,7 @@
         "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
         "/sessions/0/subagents/0/status": "completed",
         "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
+        "/sessions/1/facets/context_binding/window_choice/native_model": "example-model[1m]",
         "/sessions/1/facets/context_telemetry/compact_boundary/post_tokens": 120000,
         "/sessions/1/facets/context_telemetry/limit_tokens": 367000,
         "/sessions/1/facets/context_telemetry/state": "effective",

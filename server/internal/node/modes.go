@@ -1,7 +1,6 @@
 package node
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,31 +126,37 @@ func unknownEffort(effort string) error {
 // validLauncherModes is validModesFor for launcher, which runs kind: its catalog may name a level before the CLI's
 // declaration does.
 func (n *Node) validLauncherModes(ctx context.Context, launcher, kind, mode, effort string) error {
-	if err := validModesFor(kind, mode, ""); err != nil {
+	if err := validModesFor(kind, mode, ""); err != nil || effort == "" || effort == effortAuto {
 		return err
 	}
-	if err := validModesFor(kind, "", effort); err != nil && !slices.Contains(n.catalogEfforts(ctx, launcher, kind), effort) {
-		return err
+	if _, known := harnesspolicy.EngineOf(kind); (known || kind == "") && validModesFor(kind, "", effort) == nil {
+		return nil
 	}
-	return nil
+	if slices.Contains(n.catalogEfforts(ctx, launcher, kind), effort) {
+		return nil
+	}
+	return unknownEffort(effort)
 }
 
-// An assistant's custom launcher name does not identify its agent. Only resolve the launcher for a level that Claude Code
-// does not declare: ordinary levels remain a cheap check.
+// A runtime supplies its launcher's agent and catalog. Native launchers can
+// accept their common levels without probing the shell.
 func (n *Node) validAssistantModes(ctx context.Context, launcher, mode, effort string) error {
-	if err := validModes(mode, ""); err != nil || validModes("", effort) == nil {
+	if err := validModes(mode, ""); err != nil || effort == "" || effort == effortAuto {
 		return err
 	}
 	launcher = launcherOr(launcher, "claude")
+	if runtime := n.assistantRuntime(launcher); runtime != nil {
+		catalog, _ := launcherModelsOf(runtime, launcher)
+		return n.validLauncherModes(ctx, launcher, catalog.Agent, "", effort)
+	}
+	if validModes("", effort) == nil {
+		return nil
+	}
 	agent, err := n.assistantAgent(ctx, launcher)
 	if err != nil {
 		return err
 	}
-	if agent == assistantOnRuntime { // the CLI or the agent of its own that the runtime runs
-		runs, _ := launcherModelsOf(n.assistantRuntime(launcher), launcher)
-		agent = cmp.Or(runs.Agent, n.agentKindOf(launcher, ""))
-	}
-	return n.validLauncherModes(ctx, launcher, agent, mode, effort)
+	return n.validLauncherModes(ctx, launcher, agent, "", effort)
 }
 
 // modeFlags are the claude flags starting a session with a mode / effort (values already validated).

@@ -93,6 +93,7 @@ beforeEach(() => {
   calls.length = 0;
   startReply = () => json({ session: { machine_id: "m", session_id: "s" } });
   vi.stubGlobal("fetch", vi.fn(hub));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

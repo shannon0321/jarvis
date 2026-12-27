@@ -568,7 +568,7 @@ func TestTheRowSaysWhatTheLatestCallDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		row := proto.Session{Activity: "在编译", ActivityAt: new(testClock{}.Now())} // what an earlier read left
-		h.ApplyWithPolicy(&row, false, ContextPolicy{})
+		h.ApplyWithPolicy(&row, false, ContextUsagePolicy{})
 		since := ""
 		if row.ActivityAt != nil {
 			since = row.ActivityAt.UTC().Format(time.RFC3339)

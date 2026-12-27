@@ -139,7 +139,7 @@ type companion struct {
 	receiving          atomic.Int32
 	primary            *companionSession
 	threads            map[string]*companionSession
-	contextSource      ContextSource
+	contextSource      ThreadContextSource
 }
 
 type wallClock struct{}

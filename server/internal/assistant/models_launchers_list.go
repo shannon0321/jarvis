@@ -604,9 +604,7 @@ func (s *Service) loadLauncherCatalog(ctx context.Context, machine, name string,
 	if s.models.picker == nil || !d.Online || proto.IsExternalLauncher(name) {
 		return project(load(ctx, refresh || reprobe))
 	}
-	host, _ := ctx.Value(launcherModelHostKey{}).(string)
-	configured, _ := s.configuredLauncher(ctx, machine, name)
-	key := strings.Join([]string{machine, name, launcherPurpose(ctx), host, managed.Revision(), configured.AgentType}, "\x00")
+	key := s.launcherCatalogKey(ctx, machine, name, managed.Revision())
 	var current struct {
 		Revisions       map[string]string `json:"catalog_revisions"`
 		AllowTypedModel *bool             `json:"allow_typed_model"`
@@ -631,6 +629,12 @@ func (s *Service) loadLauncherCatalog(ctx context.Context, machine, name string,
 	}
 	res.AllowTypedModel = cmp.Or(res.AllowTypedModel, current.AllowTypedModel)
 	return project(res, err)
+}
+
+func (s *Service) launcherCatalogKey(ctx context.Context, machine, name, managedRevision string) string {
+	host, _ := ctx.Value(launcherModelHostKey{}).(string)
+	configured, _ := s.configuredLauncher(ctx, machine, name)
+	return strings.Join([]string{machine, name, launcherPurpose(ctx), host, managedRevision, configured.AgentType}, "\x00")
 }
 
 // launcherModelRows reads the target node's rows before the picker merges gateway models, routes and aliases.

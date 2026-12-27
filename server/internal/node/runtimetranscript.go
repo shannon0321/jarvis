@@ -349,11 +349,9 @@ func (h *runtimeConn) setAgyRefLocked(id string, ref agy.Ref) {
 	h.agys[id] = ref
 }
 
-// agyContextPolicy is the session's model window. It names no auto-compaction threshold: the configured ones
-// (main_compact_window, the launcher, the environment, settings.json) are only what Persona asked agy for, and ACP
-// reports none back.
-func (n *Node) agyContextPolicy(id, explicitLauncher, model string, runtimeWindow int) agy.ContextPolicy {
-	var policy agy.ContextPolicy
+// agyContextUsagePolicy supplies the session's model window for usage reporting.
+func (n *Node) agyContextUsagePolicy(id, explicitLauncher, model string, runtimeWindow int) agy.ContextUsagePolicy {
+	var policy agy.ContextUsagePolicy
 	if runtimeWindow > 0 {
 		policy.Window, policy.WindowNative = runtimeWindow, true
 	} else if l, ok := n.sessionManagedLauncher(id, explicitLauncher); ok {
@@ -367,7 +365,7 @@ func (n *Node) agyContextPolicy(id, explicitLauncher, model string, runtimeWindo
 func (n *Node) mergeRuntimeAgy(s *proto.Session, ref agy.Ref) {
 	if ref.Conversation == "" {
 		if s.Agent == agyAgent && s.ContextWindow == 0 {
-			policy := n.agyContextPolicy(s.SessionID, s.Launcher, s.Model, 0)
+			policy := n.agyContextUsagePolicy(s.SessionID, s.Launcher, s.Model, 0)
 			s.ContextWindow = proto.Tokens32(agy.WindowForModel(s.Model, policy.Window))
 		}
 		return
@@ -377,7 +375,7 @@ func (n *Node) mergeRuntimeAgy(s *proto.Session, ref agy.Ref) {
 		if model == "" {
 			model, _ = h.Model()
 		}
-		policy := n.agyContextPolicy(s.SessionID, s.Launcher, model, int(s.ContextWindow))
+		policy := n.agyContextUsagePolicy(s.SessionID, s.Launcher, model, int(s.ContextWindow))
 		h.ApplyWithPolicy(s, false, policy)
 		agy.ExpireTimers(s, time.Now())
 		n.agyCheckpointed(s.SessionID, h)

@@ -63,10 +63,7 @@ func (n *Node) launcherModelsKey(name, agent string) string {
 // catalogEfforts are the efforts in the catalog that launcher name, which runs kind, last answered with: whoever offers a
 // level to pick has read it. Its driver is asked where nothing is kept any more (modelcatalog.Cache keeps a day).
 func (n *Node) catalogEfforts(ctx context.Context, name, kind string) (efforts []string) {
-	if known := n.agentKindOf(name, ""); known != "" && known != kind {
-		return nil
-	}
-	catalog, _ := n.launcherModels(ctx, name, kind, false)
+	catalog, _ := n.launcherModels(ctx, name, "", false)
 	if catalog.Agent != kind {
 		return nil
 	}
@@ -126,13 +123,25 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	if proto.IsExternalLauncher(name) {
 		return n.externalLauncherModels(ctx, name, refresh)
 	}
+	// A registered launcher uses its owner's catalog even when the runtime
+	// runs a CLI whose built-in companion also answers model requests.
+	owner := n.runtimeOf(name)
+	if owner != nil && owner.builtin == "" {
+		advertised, _ := launcherModelsOf(owner, name)
+		agentType = advertised.Agent
+	} else {
+		owner = nil
+	}
 	spec, kind, revision := n.catalogSpec(name, agentType)
 	key := n.launcherModelsKey(name, kind)
 	var h *runtimeConn
 	if spec.Source.Kind == "protocol" ||
 		spec.FallbackSource != nil && spec.FallbackSource.Kind == "protocol" ||
 		spec.SupplementSource != nil && spec.SupplementSource.Kind == "protocol" {
-		h = n.launcherDriver(name, kind)
+		h = owner
+		if h == nil {
+			h = n.launcherDriver(name, kind)
+		}
 		if h != nil && h.builtin == "" {
 			key += "\x00" + h.id()
 		}

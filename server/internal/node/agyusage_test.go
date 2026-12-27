@@ -168,7 +168,7 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 	}
 	// The configured window is only what Persona asked agy for; nothing read it back over ACP, so the policy names no
 	// threshold and the meter reports the window and real usage.
-	if policy := n.agyContextPolicy(sid, "", "gemini-4-neon-xhigh", 1_048_576); policy != (agy.ContextPolicy{Window: 1_048_576, WindowNative: true}) {
+	if policy := n.agyContextUsagePolicy(sid, "", "gemini-4-neon-xhigh", 1_048_576); policy != (agy.ContextUsagePolicy{Window: 1_048_576, WindowNative: true}) {
 		t.Fatalf("main context policy = %+v, want the reported window and no threshold", policy)
 	}
 	if row.Facets == nil || row.Facets.Context == nil || row.Facets.Context.Window != 1_048_576 || row.Facets.Context.Used != 250_000 ||
@@ -196,7 +196,7 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(n.agyDataRoot(), "settings.json"), []byte(`{"contextWindow":"900K"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if policy := n.agyContextPolicy(sid, "", "gemini-4-neon-xhigh", 1_048_576); policy.AutoCompactAt != 0 || policy.AutoCompactConfirmed {
+	if policy := n.agyContextUsagePolicy(sid, "", "gemini-4-neon-xhigh", 1_048_576); policy.AutoCompactAt != 0 || policy.AutoCompactConfirmed {
 		t.Fatalf("settings.json contextWindow became a threshold: %+v", policy)
 	}
 	row = listed(t, n)[sid]
@@ -204,7 +204,7 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 		t.Fatalf("settings.json contextWindow reached the meter: %+v %+v", row.Facets.Context, row.Facets.ContextTelemetry)
 	}
 	t.Setenv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "800K")
-	if policy := n.agyContextPolicy(sid, "", "gemini-4-neon-xhigh", 0); policy.AutoCompactAt != 0 || policy.AutoCompactConfirmed {
+	if policy := n.agyContextUsagePolicy(sid, "", "gemini-4-neon-xhigh", 0); policy.AutoCompactAt != 0 || policy.AutoCompactConfirmed {
 		t.Fatalf("AGY_CLI_AUTO_COMPACT_OVERRIDE became a threshold: %+v", policy)
 	}
 	row = listed(t, n)[sid]

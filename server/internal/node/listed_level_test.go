@@ -128,27 +128,53 @@ func TestAConversationOnACompanionTakesItsCLIsLevels(t *testing.T) {
 // A runtime's own agent runs the assistant at what the runtime lists for it, and one that runs a CLI at that CLI's levels:
 // neither is Claude Code.
 func TestAConversationOnARuntimeTakesWhatItLists(t *testing.T) {
-	for _, tc := range []struct {
-		agent, level string
-		taken        bool
-	}{{"demo", "deep", true}, {"codex", "ultra", true}, {"demo", "huge", false}} {
-		n := codexTestNode(t)
-		n.runtimes = newRuntimeRegistry()
-		n.runtimeHost = &RuntimeHost{reg: n.runtimes, autoCompanions: true}
-		h := switchRuntimeFixture(t, n, "demo", func(method string, _ map[string]any) (any, error) {
-			switch method {
-			case "launchers.models":
-				return proto.LauncherModels{Agent: tc.agent, Models: []proto.AgentModel{{ID: "example", Efforts: []string{"high", "deep"}}}}, nil
-			case "session.start":
-				return map[string]any{"session": proto.Session{SessionID: "demo-1", Status: proto.StatusIdle, Agent: tc.agent}}, nil
+	for _, agent := range []string{"demo", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			n := codexTestNode(t)
+			n.runtimes = newRuntimeRegistry()
+			n.runtimeHost = &RuntimeHost{reg: n.runtimes, autoCompanions: true}
+			started := make(chan any, 1)
+			h := switchRuntimeFixture(t, n, "demo", func(method string, request map[string]any) (any, error) {
+				switch method {
+				case "launchers.models":
+					efforts := []string{"high"}
+					if request["launcher"] == "demo" {
+						efforts = append(efforts, "deep")
+					}
+					return proto.LauncherModels{Agent: agent, Models: []proto.AgentModel{{ID: "example", Efforts: efforts}}}, nil
+				case "session.start":
+					started <- request["effort"]
+					return map[string]any{"session": proto.Session{SessionID: "demo-" + identity.NewUUID(), Status: proto.StatusIdle, Agent: agent}}, nil
+				}
+				return map[string]any{}, nil
+			})
+			h.builtin, h.hello.Agent, h.hello.Caps.Assistant, h.hello.Caps.Models = "", agent, true, true
+			h.hello.Launchers = []runtimeLauncher{{Name: "other-demo"}}
+			withFakeHub(t, n)
+			for _, tc := range []struct {
+				launcher, level string
+				taken           bool
+			}{
+				{"demo", "deep", true},
+				{"demo", "high", true},
+				{"other-demo", "deep", false},
+				{"demo", "huge", false},
+				{"demo", "low", agent == "codex"},
+				{"demo", "ultra", agent == "codex"},
+			} {
+				execution := modelExecution{Effort: tc.level, UseEffort: true, Fingerprint: "configured"}
+				_, err := n.assistantSend(t.Context(), "", t.TempDir(), tc.launcher, "hello", nil, proto.ModeBypass, tc.level, execution)
+				if tc.taken {
+					if err != nil || len(started) != 1 {
+						t.Fatalf("%s with %q: start = %v, requests = %d", tc.launcher, tc.level, err, len(started))
+					}
+					if got := <-started; got != tc.level {
+						t.Fatalf("%s started with %q, want %q", tc.launcher, got, tc.level)
+					}
+				} else if rpcCode(err) != "invalid_argument" || len(started) != 0 {
+					t.Fatalf("%s with undeclared effort %q: start = %v, requests = %d", tc.launcher, tc.level, err, len(started))
+				}
 			}
-			return map[string]any{}, nil
 		})
-		h.builtin, h.hello.Agent, h.hello.Caps.Assistant, h.hello.Caps.Models = "", tc.agent, true, true
-		withFakeHub(t, n)
-		_, err := n.assistantSend(t.Context(), "", t.TempDir(), "demo", "hello", nil, proto.ModeBypass, tc.level, modelExecution{Effort: tc.level, UseEffort: true, Fingerprint: "configured"})
-		if (err == nil) != tc.taken {
-			t.Errorf("a runtime's %s at %s: %v, want it taken: %v", tc.agent, tc.level, err, tc.taken)
-		}
 	}
 }

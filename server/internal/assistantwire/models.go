@@ -146,6 +146,9 @@ const CodeNoLauncher = "no_launcher"
 // CodeNoGateway: models.launcher_http's launcher has no gateway address of its own (it uses the official API).
 const CodeNoGateway = "no_gateway"
 
+// TierContextPatch edits a tier’s context overrides in the active profile.
+const TierContextPatch = "PATCH /api/v1/model-config/tiers/{tier}/context"
+
 // modelRoutes are the model configuration's routes the assistant answers (models_routes.go,
 // models_launchers_routes.go there).
 var modelRoutes = []string{
@@ -153,7 +156,7 @@ var modelRoutes = []string{
 	"GET /api/v1/model-config/purposes/{id}",
 	"GET /api/v1/model-config/providers/{id}/models",
 	"PATCH /api/v1/model-config/purposes/{id}",
-	"PATCH /api/v1/model-config/tiers/{tier}/context",
+	TierContextPatch,
 	"PUT /api/v1/model-config/purposes/{id}",
 	"GET /api/v1/launchers",
 	"GET /api/v1/launchers/presets",

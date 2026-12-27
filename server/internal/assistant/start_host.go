@@ -79,11 +79,15 @@ func (s *Service) agentLaunchers(ctx context.Context) (agentLaunchers, error) {
 
 // admit checks the launchers an Agent can select from the owner's configuration.
 func (a agentLaunchers) admit(launcher string) error {
-	if a.profile == nil || a.binding.Provider == launcherProvider(launcher) ||
-		slices.ContainsFunc(slices.Collect(maps.Values(a.profile.Tiers)), func(t ModelTier) bool { return t.Launcher == launcher }) {
+	if a.profile == nil || a.configured(launcher) {
 		return nil
 	}
 	return a.refusal(launcher)
+}
+
+func (a agentLaunchers) configured(launcher string) bool {
+	return a.binding.Provider == launcherProvider(launcher) ||
+		a.profile != nil && slices.ContainsFunc(slices.Collect(maps.Values(a.profile.Tiers)), func(t ModelTier) bool { return t.Launcher == launcher })
 }
 
 // refusal names what the Agent may use instead, so that the next call is right.

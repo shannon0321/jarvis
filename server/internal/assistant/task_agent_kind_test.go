@@ -2,10 +2,12 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -31,13 +33,27 @@ func startAgentKindPlanTask(t *testing.T, s *Service, task PlanTask) Todo {
 // not add a node round trip or change the launch the plan asked for.
 func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 	s, f := newTaskService(t)
+	const cwd, canonical = "/code/app", "/repos/app"
 	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "gemini"}}
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(string, json.RawMessage) (any, error) {
+		return proto.LauncherModels{Agent: "gemini", Models: []proto.AgentModel{{ID: "model-from-plan", Efforts: []string{"high"}}}}, nil
+	})
+	f.answerNode("workspace.resolve", func(machine string, raw json.RawMessage) (any, error) {
+		var in struct {
+			Path     string `json:"path"`
+			Terminal bool   `json:"terminal"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil || machine != "box" || in.Path != cwd || in.Terminal {
+			t.Errorf("workspace.resolve on %s with %s, want a directory check for %s", machine, raw, cwd)
+		}
+		return proto.Workspace{ID: canonical, Source: "directory", SourceID: canonical, Title: "app", Cwd: canonical, Online: true, Available: true}, nil
+	})
 	f.startReply = func(_ map[string]any, sess *proto.Session) {
 		sess.Agent = "codex"
 	}
 	before := f.callCount()
 	todo := startAgentKindPlanTask(t, s, PlanTask{
-		Title: "Record the started kind", Prompt: "Inspect the regression", Machine: "box", Cwd: "/code/app",
+		Title: "Record the started kind", Prompt: "Inspect the regression", Machine: "box", Cwd: cwd,
 		Permission: "plan", Launcher: "codex", Model: "model-from-plan", Effort: "high",
 	})
 	f.mu.Lock()
@@ -54,13 +70,13 @@ func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 		t.Fatalf("session.start calls = %d, want one", len(starts))
 	}
 	start := starts[0]
-	if start["launcher"] != "codex" || start["model"] != "model-from-plan" || start["effort"] != "high" || start["permission_mode"] != proto.ModePlan {
+	if start["cwd"] != cwd || start["launcher"] != "codex" || start["model"] != "model-from-plan" || start["effort"] != "high" || start["permission_mode"] != proto.ModePlan {
 		t.Fatalf("recording the kind changed the planned start: %+v", start)
 	}
 	if _, added := start["agent"]; added {
 		t.Fatalf("recording the kind added a session.start parameter: %+v", start)
 	}
-	want := []string{DeviceLaunchersList, "worktree.status", DeviceSessionsList, DeviceSessionStart}
+	want := []string{DeviceLaunchersList, assistantwire.DeviceLaunchersModels, "workspace.resolve", DeviceSessionsList, DeviceSessionStart}
 	// The asynchronous todo-token sync may also list the new task's machine after linking.
 	if !slices.Equal(methods, want) && !slices.Equal(methods, append(slices.Clone(want), DeviceSessionsList)) {
 		t.Fatalf("planned start and link node RPCs = %v, want %v with at most one post-link token sync", methods, want)

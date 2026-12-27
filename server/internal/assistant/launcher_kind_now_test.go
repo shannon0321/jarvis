@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -141,15 +142,24 @@ func TestAStoredProvidersTaskKeepsItsMode(t *testing.T) {
 func TestAPeerLikeItsCaller(t *testing.T) {
 	s, f, _ := modelService(t)
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "claude", Source: "zshrc"}, {Name: "pi", Source: "pi", Agent: "pi"}}}
-	f.agentModels = map[string][]proto.AgentModel{"pi": {{ID: "m-usual", Default: true}}}
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, _ json.RawMessage) (any, error) {
+		return proto.LauncherModels{Agent: "pi", CatalogFingerprint: "fixture-catalog",
+			Models: []proto.AgentModel{{ID: "m-usual", Default: true, Efforts: []string{"off", "low"}}}}, nil
+	})
 	s.zshrcLaunchers(t.Context(), true)
 	run, err := agents.ResolveRun(agents.Run{}, agents.Run{}, proto.Session{SessionID: "x", Status: proto.StatusWorking, Agent: "pi", Launcher: "pi",
 		Model: "m-usual", Effort: "off", Efforts: []string{"off", "low"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.preparePeerLaunch(t.Context(), Device{ID: "server", Name: "server"}, run, agents.Named{}, map[string]any{}); err != nil {
-		t.Error(err)
+	machine, params := Device{ID: "server", Name: "server"}, map[string]any{}
+	if err := s.preparePeerLaunch(t.Context(), machine, run, agents.Named{}, params); err != nil ||
+		params["launcher"] != "pi" || params["model"] != "m-usual" || params["effort"] != "off" {
+		t.Fatalf("inherited start = %+v, %v", params, err)
+	}
+	run.Effort = "unlisted"
+	if err := s.preparePeerLaunch(t.Context(), machine, run, agents.Named{Launcher: true, Model: true}, map[string]any{}); err == nil {
+		t.Fatal("an unlisted explicit effort was accepted")
 	}
 }
 

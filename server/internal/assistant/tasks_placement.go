@@ -60,6 +60,12 @@ func (t *PlanTask) noteWhy(note string) {
 	t.Why = tasks.NotePlacement(t.Why, note)
 }
 
+// admitTaskLauncher applies the owner's machine scope to a task's launcher and workspace.
+func (s *Service) admitTaskLauncher(ctx context.Context, t *PlanTask, m Device, launcher string) error {
+	return s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: t.Cwd,
+		Launcher: launcher, Tags: launchpolicy.TaskTags(roleOf(t), false, t.Project, t.Repo)})
+}
+
 // fitTaskLauncher holds t's resolved launcher (params, resolveStart's) to what m has (fitLauncher): a default m lacks
 // is swapped for one it has, which t then names, without a tier that no longer applies, and its why says so. An
 // explicit tier (or a policy preset) whose launcher m lacks is refused there instead, with no swap and no start
@@ -67,11 +73,8 @@ func (t *PlanTask) noteWhy(note string) {
 // Allow all), using the same launcher list rather than another probe.
 func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, own startPick, params map[string]any) (startAgent, error) {
 	// The owner's scope for m, when planned and again before each start; a resolved workspace was checked as planned.
-	admit := func(launcher string) error {
-		return s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: t.Cwd, Launcher: launcher, Tags: launchpolicy.TaskTags(roleOf(t), false, t.Project, t.Repo)})
-	}
 	if t.WorkspaceResolved == nil {
-		if err := admit(t.Launcher); err != nil {
+		if err := s.admitTaskLauncher(ctx, t, m, t.Launcher); err != nil {
 			return startAgent{}, err
 		}
 	}
@@ -80,7 +83,7 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 		return agent, err
 	}
 	if resolved, _ := params["launcher"].(string); t.WorkspaceResolved == nil && resolved != "" && resolved != t.Launcher {
-		if err := admit(resolved); err != nil {
+		if err := s.admitTaskLauncher(ctx, t, m, resolved); err != nil {
 			return startAgent{}, err
 		}
 	}

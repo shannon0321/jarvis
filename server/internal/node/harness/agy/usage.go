@@ -19,9 +19,8 @@ const (
 	gptOSSContextWindow = 131_072
 )
 
-// ContextPolicy overrides how ApplyWithPolicy and FillInfoWithPolicy resolve the model's
-// context window and auto-compaction threshold for an Antigravity session.
-type ContextPolicy struct {
+// ContextUsagePolicy supplies the window and measured threshold for the session's usage projection.
+type ContextUsagePolicy struct {
 	Window       int  // explicit model window (from ACP usage_update or managed launcher), 0 to infer
 	WindowNative bool // true when Window came directly from runtime telemetry (ACP usage_update)
 	// AutoCompactAt is the auto-compaction threshold the CLI applies, as read back from the ACP runtime; 0 to
@@ -35,7 +34,7 @@ type ContextPolicy struct {
 }
 
 // compactAt is the auto-compaction threshold the runtime confirmed, or 0 when none was read back.
-func (p ContextPolicy) compactAt() int {
+func (p ContextUsagePolicy) compactAt() int {
 	if !p.AutoCompactConfirmed {
 		return 0
 	}
@@ -234,12 +233,12 @@ func (h *Projection) NativeContext() ContextSnapshot {
 
 // Apply fills the transcript-owned state, without overwriting the runtime's controls or turn error.
 func (h *Projection) Apply(s *proto.Session, pane bool) {
-	h.ApplyWithPolicy(s, pane, ContextPolicy{})
+	h.ApplyWithPolicy(s, pane, ContextUsagePolicy{})
 }
 
 // ApplyWithPolicy fills the transcript-owned state using policy for the model's context window
 // and auto-compaction threshold when supplied.
-func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy ContextPolicy) {
+func (h *Projection) ApplyWithPolicy(s *proto.Session, pane bool, policy ContextUsagePolicy) {
 	u := &h.usage
 	model := u.model
 	if !pane && s.Model != "" {
@@ -431,7 +430,7 @@ func mergeEndedTasks(history, live []proto.BackgroundTask) []proto.BackgroundTas
 	return ended[max(0, len(ended)-8):]
 }
 
-func (h *Projection) FillInfoWithPolicy(info map[string]any, policy ContextPolicy) {
+func (h *Projection) FillInfoWithPolicy(info map[string]any, policy ContextUsagePolicy) {
 	var s proto.Session
 	if model, _ := info["model"].(string); model != "" {
 		s.Model = model

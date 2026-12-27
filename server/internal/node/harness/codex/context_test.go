@@ -39,7 +39,7 @@ func TestContextPolicyCodexDefaultAndBoundThreadsReadTheirOwnLimits(t *testing.T
 	if err := os.WriteFile(filepath.Join(home, "models_cache.json"), []byte(cache), 0600); err != nil {
 		t.Fatal(err)
 	}
-	native := ContextSource{Home: home, UserAgent: "fixture/0.177.3"}
+	native := ThreadContextSource{Home: home, UserAgent: "fixture/0.177.3"}
 	read := func(_ context.Context, method string, params, out any) error {
 		if method != "config/read" || params.(map[string]any)["cwd"] != "/fixture" {
 			t.Fatalf("context read: %s %v", method, params)
