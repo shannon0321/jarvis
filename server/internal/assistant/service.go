@@ -1201,6 +1201,7 @@ func (s *Service) finishTurn(ctx context.Context, r SessionRef, stamped bool) {
 		return
 	}
 	s.agents.Wake()
+	s.conditions.SessionsChanged()
 	if stamped {
 		s.publish(context.WithoutCancel(ctx))
 	}
@@ -1254,6 +1255,7 @@ func (s *Service) InteractionResolved(ctx context.Context, r InteractionResolved
 // SessionsChanged: messages from other conversations go to those no longer running; the todos follow the list
 // (todo_sessions.go).
 func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
+	s.conditions.SessionsChanged()
 	if f := s.sessionsSeen; f != nil {
 		f(d)
 	}

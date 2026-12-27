@@ -3,13 +3,211 @@ package assistant
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+type fixedConditionClock struct{ at time.Time }
+
+func (c fixedConditionClock) Now() time.Time                     { return c.at }
+func (fixedConditionClock) After(time.Duration) <-chan time.Time { return nil }
+
+func pinConditionClock(s *Service) {
+	s.conditions = conditions.New(conditions.Dependencies{
+		Store: storeOf[conditions.Store](s), Host: conditionHost{s},
+		Clock: fixedConditionClock{time.Now()}, Logf: s.logf,
+	})
+}
+
+func stepConditions(t *testing.T, s *Service) {
+	t.Helper()
+	if err := s.conditions.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConditionSessionAddressesWakeOnAnUnreadTurnEnd(t *testing.T) {
+	ctx := t.Context()
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	pinConditionClock(s)
+	f.devices = []Device{{ID: "server", Online: true}, {ID: "box", Online: true}}
+	peer := proto.Session{MachineID: "box", SessionID: "peer", Status: proto.StatusWorking}
+	f.setSessions("box", peer)
+	register := func(id, machine, target string) proto.ToolResult {
+		t.Helper()
+		return s.mcpCallRun(ctx, "server", "conv1", "watch_register", mustJSON(map[string]any{
+			"kind": "event", "subject": "session_id", "subject_id": id, "machine": machine, "target": target, "wake_on_change": true,
+		}), true)
+	}
+	for _, bad := range []struct{ id, machine, want string }{
+		{"box/absent", "", "session subject not found"},
+		{"box/", "", "session_id is required"},
+		{"box/nested/peer", "", "not a session id"},
+		{"box/peer", "server", "machine conflicts"},
+	} {
+		res := register(bad.id, bad.machine, "idle")
+		if !res.IsError || !strings.Contains(resultText(res), bad.want) {
+			t.Fatalf("register %s on %s: %+v", bad.id, bad.machine, res)
+		}
+	}
+	var ids []string
+	for _, address := range []struct{ id, machine string }{{"box/peer", ""}, {"peer", "box"}} {
+		res := register(address.id, address.machine, "idle")
+		var watch assistantwire.WatchSummary
+		if res.IsError || json.Unmarshal([]byte(resultText(res)), &watch) != nil || watch.Observation != proto.StatusWorking {
+			t.Fatalf("register %s: %+v", address.id, res)
+		}
+		ids = append(ids, watch.ID)
+	}
+	stepConditions(t, s) // Both watches now have a scheduled backoff.
+	peer.Status, peer.State = proto.StatusDone, proto.StateUnread
+	f.setSessions("box", peer)
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "box", Sessions: []proto.Session{peer}})
+	stepConditions(t, s)
+	if pending := s.conditions.Watches(ctx, conditions.Ref{Machine: "server", Session: "conv1"}, ""); len(pending) != 0 {
+		t.Fatalf("completion did not advance both watches at the same clock instant: %+v", pending)
+	}
+	stepConditions(t, s)
+	stepConditions(t, s)
+	sends := sendOnces(f)
+	if len(sends) != 2 {
+		t.Fatalf("want one wake per watch, got %v", sends)
+	}
+	for _, id := range ids {
+		if !slices.ContainsFunc(sends, func(p map[string]any) bool {
+			msg, _ := p["text"].(string)
+			return p["client_msg_id"] == id && p["session_id"] == "conv1" && strings.Contains(msg, "Session: box/peer. Observed: done.")
+		}) {
+			t.Fatalf("missing addressed completion for %s: %v", id, sends)
+		}
+	}
+
+	for _, check := range []struct {
+		status   string
+		archived bool
+		target   string
+	}{
+		{proto.StatusDone, false, "finished"},
+		{proto.StatusIdle, false, "finished"},
+		{proto.StatusOffline, false, "finished"},
+		{proto.StatusInterrupted, false, "finished"},
+		{proto.StatusIdle, true, "finished"},
+		{proto.StatusOffline, false, "ended"},
+		{proto.StatusIdle, true, "ended"},
+	} {
+		peer.Status, peer.Archived = check.status, check.archived
+		f.setSessions("box", peer)
+		res := register("box/peer", "", check.target)
+		if res.IsError || !strings.Contains(resultText(res), `"state":"matched"`) {
+			t.Fatalf("register %s against %+v: %+v", check.target, check, res)
+		}
+	}
+	// Already-matched session registrations resolve in the tool answer and do not send duplicate wakes later.
+	stepConditions(t, s)
+	stepConditions(t, s)
+	if got := sendOnces(f); len(got) != 2 {
+		t.Fatalf("already-matched registrations emitted duplicate wakes: %v", got)
+	}
+}
+
+func TestA2ACreateOpeningWatchFollowsMainHandoverAndAbnormalEnd(t *testing.T) {
+	ctx := t.Context()
+	store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+	s, f := newQuietServiceOn(t, store)
+	store.process = s.agents.ProcessMessage
+	pinConditionClock(s)
+	f.devices = []Device{{ID: "server", Online: true}, {ID: "box", Online: true}}
+	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
+	f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: "demo-model"}}}
+	f.startReply = func(args map[string]any, row *proto.Session) {
+		row.MachineID, row.SessionID, row.Launcher = "box", args["session_id"].(string), "codex"
+		row.Status, row.Starting = proto.StatusIdle, true
+		f.sessions["box"] = []proto.Session{*row}
+	}
+	f.setSessions("server",
+		proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{MachineID: "server", SessionID: "conv2", Assistant: true, Status: proto.StatusIdle},
+	)
+
+	res := s.mcpCallRun(ctx, "server", "conv1", "a2a_create", json.RawMessage(
+		`{"machine_id":"box","cwd":"/project","launcher":"codex","model":"demo-model","prompt":"Audit the module."}`), true)
+	var created struct {
+		Session string `json:"session_id"`
+	}
+	if res.IsError || json.Unmarshal([]byte(resultText(res)), &created) != nil || created.Session == "" {
+		t.Fatalf("a2a_create: %+v", res)
+	}
+	stepConditions(t, s)
+	s.handOverMainTasks(ctx, "conv1", "conv2")
+	peer := proto.Session{MachineID: "box", SessionID: created.Session, Status: proto.StatusInterrupted}
+	f.setSessions("box", peer)
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "box", Sessions: []proto.Session{peer}})
+	stepConditions(t, s)
+	stepConditions(t, s)
+	if got := sendOnces(f); len(got) != 1 || got[0]["session_id"] != "conv2" ||
+		!strings.Contains(got[0]["text"].(string), "Session: box/"+created.Session+". Observed: interrupted.") {
+		t.Fatalf("want interrupted completion wake on successor Main conv2, got %v", got)
+	}
+}
+
+func TestA2ACreateWakesMainOnceWhenItsStandalonePeerFinishes(t *testing.T) {
+	ctx := t.Context()
+	store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+	s, f := newQuietServiceOn(t, store)
+	store.process = s.agents.ProcessMessage
+	pinConditionClock(s)
+	f.devices = []Device{{ID: "server", Online: true}, {ID: "box", Online: true}}
+	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
+	f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: "demo-model"}}}
+	f.startReply = func(args map[string]any, row *proto.Session) {
+		row.MachineID, row.SessionID, row.Launcher = "box", args["session_id"].(string), "codex"
+		row.Status, row.Starting = proto.StatusIdle, true
+		f.sessions["box"] = []proto.Session{*row}
+	}
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusWorking})
+
+	res := s.mcpCallRun(ctx, "server", "conv1", "a2a_create", json.RawMessage(
+		`{"machine_id":"box","cwd":"/project","launcher":"codex","model":"demo-model","prompt":"Inspect the design without editing."}`), true)
+	var created struct {
+		Session string `json:"session_id"`
+	}
+	if res.IsError || json.Unmarshal([]byte(resultText(res)), &created) != nil || created.Session == "" {
+		t.Fatalf("a2a_create: %+v", res)
+	}
+	if todo := s.activeTodoOf("box", created.Session); todo != "" {
+		t.Fatalf("standalone peer acquired a to-do: %s", todo)
+	}
+	stepConditions(t, s)
+	watches := s.conditions.Watches(ctx, conditions.Ref{Machine: "server", Session: "conv1"}, "")
+	if len(watches) != 1 || watches[0].State != "waiting" || watches[0].Observation != proto.StatusWorking {
+		t.Fatalf("launch did not arm a watch for its opening turn: %+v", watches)
+	}
+	pinConditionClock(s) // The completion watch survives a Manager replacement.
+	peer := proto.Session{MachineID: "box", SessionID: created.Session, Status: proto.StatusDone, State: proto.StateUnread}
+	f.setSessions("box", peer)
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "box", Sessions: []proto.Session{peer}})
+	stepConditions(t, s)
+	stepConditions(t, s)
+	if len(sendOnces(f)) != 0 {
+		t.Fatal("the watch interrupted a busy Main")
+	}
+	main := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}
+	f.setSessions("server", main)
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{main}})
+	stepConditions(t, s)
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "box", Sessions: []proto.Session{peer}})
+	stepConditions(t, s)
+	if got := sendOnces(f); len(got) != 1 || got[0]["session_id"] != "conv1" || got[0]["client_msg_id"] != watches[0].ID ||
+		!strings.Contains(got[0]["text"].(string), "Session: box/"+created.Session+". Observed: done.") {
+		t.Fatalf("want one peer completion wake to Main, got %v", got)
+	}
+}
 
 func TestConditionMCPQuiescesAnAttachedTaskAndWakesItsSessionOnce(t *testing.T) {
 	ctx := t.Context()

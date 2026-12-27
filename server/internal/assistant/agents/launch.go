@@ -329,7 +329,7 @@ func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2a
 		return a2aCreated{}, errors.New(m.Why)
 	}
 	out := a2aCreated{Ref: m.target(), InputID: a2aDeliveryID(m.ID), Title: cmp.Or(m.Start.Label, m.Start.Title),
-		Launcher: textfmt.FirstNonEmpty(m.Start.Ran, m.Start.Run.Launcher, m.Start.Launcher), Role: m.Start.Role}
+		Launcher: textfmt.FirstNonEmpty(m.Start.Ran, m.Start.Run.Launcher, m.Start.Launcher), Role: m.Start.Role, Note: m.Why}
 	if m.Start.Pending {
 		out.Session = ""
 		out.Note = "It is still starting. Its first message to you, or Persona's notice if it does not start, comes as a new message."
@@ -477,6 +477,12 @@ func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session 
 			m.TargetSession = session.SessionID
 			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
 			m.State, m.Why = a2aDelivered, ""
+			if m.Start.ByMain && m.Start.ParentTask == "" && session.StartError == "" && s.watchOpening != nil {
+				if watchErr := s.watchOpening(ctx, m.ID, m.source(), m.target()); watchErr != nil {
+					s.logf("A2A opening watch %s: %v", m.ID, watchErr)
+					m.Why = "completion watch registration failed"
+				}
+			}
 			err = s.save(ctx, st, m, 0)
 		}
 		if !errors.Is(err, errA2AConflict) {

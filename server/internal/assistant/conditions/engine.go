@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -38,10 +39,11 @@ var ErrTargetBusy = errors.New("target session is busy")
 type Domain struct {
 	d Dependencies
 
-	mu     sync.Mutex
-	cached atomic.Pointer[State] // replaced whole under mu, read without it
-	kick   chan struct{}
-	http   *http.Client
+	mu              sync.Mutex
+	cached          atomic.Pointer[State] // replaced whole under mu, read without it
+	kick            chan struct{}
+	http            *http.Client
+	sessionsChanged atomic.Bool
 }
 
 func New(d Dependencies) *Domain {
@@ -124,14 +126,49 @@ func (d *Domain) Signal() {
 	}
 }
 
+// SessionsChanged advances session event watches without waiting for their next scheduled check.
+func (d *Domain) SessionsChanged() {
+	d.sessionsChanged.Store(true)
+	d.Signal()
+}
+
 func (d *Domain) Register(ctx context.Context, owner Ref, probe Probe, timeout time.Duration, change bool) (Watch, string, error) {
 	if err := Validate(probe, timeout); err != nil {
 		return Watch{}, "", err
 	}
+	var sample proto.ConditionSample
+	if probe.SessionEvent() {
+		var err error
+		sample, err = d.d.Host.Probe(ctx, owner, probe)
+		if err != nil {
+			return Watch{}, "", fmt.Errorf("cannot check the session subject: %w", err)
+		}
+		if sample.State == "missing" || sample.State == "deleted" {
+			return Watch{}, "", errors.New("session subject not found; use a listed session_id or machine/session_id")
+		}
+	}
+	return d.register(ctx, "watch_"+secret(), owner, probe, timeout, change, sample)
+}
+
+// WatchOpening tracks the first turn of a confirmed peer launch. The launch ID identifies the same wake on retry.
+func (d *Domain) WatchOpening(ctx context.Context, launchID string, owner, peer Ref) error {
+	probe := Probe{ConditionProbe: proto.ConditionProbe{Kind: "event"}, Subject: "session_id", Machine: peer.Machine, ID: peer.Session, Target: "finished"}
+	_, _, err := d.register(ctx, "watch_"+launchID, owner, probe, maxLifetime, false, proto.ConditionSample{})
+	return err
+}
+
+func (d *Domain) register(ctx context.Context, id string, owner Ref, probe Probe, timeout time.Duration, change bool, sample proto.ConditionSample) (Watch, string, error) {
 	now := d.d.Clock.Now().UTC()
 	w := Watch{
-		WatchSummary: assistantwire.WatchSummary{ID: "watch_" + secret(), Kind: probe.Kind, State: waiting, Deadline: now.Add(timeout)},
+		WatchSummary: assistantwire.WatchSummary{ID: id, Kind: probe.Kind, State: waiting, Deadline: now.Add(timeout)},
 		Owner:        owner, Probe: probe, Change: change, Next: now,
+	}
+	if sample.State != "" {
+		w.Observation, w.StateHash = sample.State, fingerprint(sample)
+		if sample.Matched {
+			w.State = matched
+			return w, "", nil
+		}
 	}
 	var token string
 	if probe.Kind == "webhook" {
@@ -149,6 +186,9 @@ func (d *Domain) Register(ctx context.Context, owner Ref, probe Probe, timeout t
 func (d *Domain) insertWatch(ctx context.Context, w Watch) error {
 	full := false
 	if err := d.update(ctx, func(s *State) bool {
+		if _, exists := s.Watches[w.ID]; exists {
+			return false
+		}
 		full = len(s.Watches) >= 2048
 		if full {
 			return false
@@ -222,6 +262,7 @@ func complete(w *Watch, outcome string) {
 }
 
 func (d *Domain) Step(ctx context.Context) error {
+	sessionEvent := d.sessionsChanged.Swap(false)
 	if d.d.Local != nil {
 		if err := d.d.Local(ctx); err != nil {
 			d.d.Logf("conditions: local observation unavailable")
@@ -246,7 +287,7 @@ func (d *Domain) Step(ctx context.Context) error {
 			continue
 		}
 		if w.State == waiting {
-			if err := d.observe(ctx, w, now); err != nil {
+			if err := d.observe(ctx, w, now, sessionEvent && w.Probe.SessionEvent()); err != nil {
 				return err
 			}
 		} else if w.Pending && !now.Before(w.Next) {
@@ -261,7 +302,7 @@ func (d *Domain) Step(ctx context.Context) error {
 	return nil
 }
 
-func (d *Domain) observe(ctx context.Context, w Watch, now time.Time) error {
+func (d *Domain) observe(ctx context.Context, w Watch, now time.Time, signaled bool) error {
 	if !d.d.Host.Alive(ctx, w.Owner) {
 		return d.record(ctx, w, canceled, proto.ConditionSample{}, now)
 	}
@@ -271,7 +312,7 @@ func (d *Domain) observe(ctx context.Context, w Watch, now time.Time) error {
 	if !now.Before(w.Deadline) {
 		return d.record(ctx, w, expired, proto.ConditionSample{}, now)
 	}
-	if w.Probe.Kind == "webhook" || now.Before(w.Next) {
+	if w.Probe.Kind == "webhook" || !signaled && now.Before(w.Next) {
 		return nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, min(8*time.Second, w.Deadline.Sub(now)))
@@ -293,12 +334,50 @@ func (d *Domain) observe(ctx context.Context, w Watch, now time.Time) error {
 		outcome = expired
 	} else if err != nil {
 		sample.State = "unavailable"
-	} else if sample.Matched && !w.Change {
+	} else if sample.Matched && (!w.Change || w.Probe.SessionEvent()) {
 		outcome = matched
-	} else if (w.Change || w.Probe.Kind == "process") && w.StateHash != "" && w.StateHash != fingerprint(sample) {
+	} else if (w.Change || w.Probe.Kind == "process") && w.StateHash != "" && w.StateHash != fingerprint(sample) &&
+		!(w.Probe.SessionEvent() && w.Observation == "missing") {
 		outcome = changed
 	}
-	return d.record(ctx, w, outcome, sample, now)
+	if signaled && now.Before(w.Next) && outcome == "" && sample.State == w.Observation {
+		return nil
+	}
+	if err := d.record(ctx, w, outcome, sample, now); err != nil {
+		return err
+	}
+	if outcome != "" {
+		d.Signal()
+	}
+	return nil
+}
+
+// ReassignSession moves standalone session watches (such as Main's) from a replaced conversation to its successor.
+func (d *Domain) ReassignSession(ctx context.Context, fromSession, toMachine, toSession string) error {
+	if fromSession == "" || toSession == "" || fromSession == toSession {
+		return nil
+	}
+	moved := false
+	err := d.update(ctx, func(s *State) bool {
+		for id, w := range s.Watches {
+			if w.Stream || w.Owner.Todo != "" || w.Owner.Session != fromSession {
+				continue
+			}
+			if toMachine != "" {
+				w.Owner.Machine = toMachine
+			}
+			w.Owner.Session = toSession
+			if w.Pending {
+				w.Attempts, w.Next = 0, time.Time{}
+			}
+			s.Watches[id], moved = w, true
+		}
+		return moved
+	})
+	if err == nil && moved {
+		d.Signal()
+	}
+	return err
 }
 
 func (d *Domain) record(ctx context.Context, old Watch, outcome string, sample proto.ConditionSample, now time.Time) error {

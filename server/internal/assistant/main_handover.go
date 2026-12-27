@@ -36,6 +36,12 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 	if from == "" || to == "" || from == to || s.isLeaderRef(from) {
 		return 0
 	}
+	if s.conditions != nil {
+		toMachine := s.canonical(s.settings(ctx).mainRouteMachine())
+		if err := s.conditions.ReassignSession(ctx, from, toMachine, to); err != nil {
+			s.logf("assistant: hand over watches from %s to %s: %v", short(from), short(to), err)
+		}
+	}
 	moved := 0
 	for _, t := range s.todosOf(ctx, "*") {
 		if t.DoneAt != nil || t.Cancelled() {

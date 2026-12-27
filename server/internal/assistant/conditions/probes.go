@@ -18,6 +18,32 @@ import (
 
 const MaxBody = 128 << 10
 
+func (p Probe) SessionEvent() bool { return p.Kind == "event" && p.Subject == "session_id" }
+
+// SessionSample keeps the reported status and matches turn completion independently of whether it was seen.
+func SessionSample(row proto.Session, target string) proto.ConditionSample {
+	status := row.Status
+	switch {
+	case row.Archived:
+		status = "archived"
+	case status == proto.StatusBlocked || row.PendingInteractions > 0:
+		status = proto.StatusBlocked
+	case row.Starting:
+		status = proto.StatusWorking
+	}
+	match := status == target
+	switch target {
+	case proto.StatusIdle:
+		match = status == proto.StatusDone || status == proto.StatusIdle
+	case "finished":
+		match = status == proto.StatusDone || status == proto.StatusIdle ||
+			status == proto.StatusOffline || status == proto.StatusInterrupted || status == "archived"
+	case "ended":
+		match = status == proto.StatusOffline || status == proto.StatusInterrupted || status == "archived"
+	}
+	return proto.ConditionSample{State: status, Matched: match}
+}
+
 // Validate checks a session's probe. Per-watch arguments are the manager's own (ValidateStream): a session selects a
 // configured command and cannot extend it.
 func Validate(p Probe, timeout time.Duration) error {

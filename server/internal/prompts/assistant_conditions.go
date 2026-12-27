@@ -5,6 +5,7 @@ import "github.com/shannon0321/jarvis/server/internal/proto"
 // ConditionWake identifies the deterministic edge that resumed a conversation.
 type ConditionWake struct {
 	ID, State, Hash, Lease string
+	Session, Observation   string
 	Connection             bool
 }
 

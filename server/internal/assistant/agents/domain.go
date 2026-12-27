@@ -136,6 +136,7 @@ type Dependencies struct {
 	NewSessionID    func() string
 	NewID           func() string
 	LaunchConfirmed func(context.Context, string, proto.Session)
+	WatchOpening    func(ctx context.Context, launchID string, caller, peer Ref) error
 	StartTimeout    func() time.Duration
 	// Peers: nil leaves external peers out of the A2A tools.
 	Peers Peers
@@ -180,6 +181,7 @@ type Domain struct {
 	newSessionID    func() string
 	newID           func() string
 	launchConfirmed func(context.Context, string, proto.Session)
+	watchOpening    func(context.Context, string, Ref, Ref) error
 	startTimeout    func() time.Duration
 	hooks           Hooks
 	logf            func(string, ...any)
@@ -197,7 +199,7 @@ func New(deps Dependencies) *Domain {
 		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
 		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission, hooks: deps.Hooks,
 		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
-		launchConfirmed: deps.LaunchConfirmed, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, roles: deps.Roles,
+		launchConfirmed: deps.LaunchConfirmed, watchOpening: deps.WatchOpening, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, roles: deps.Roles,
 		wake: make(chan struct{}, 1),
 	}
 }

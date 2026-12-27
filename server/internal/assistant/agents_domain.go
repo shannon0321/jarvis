@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
@@ -31,6 +32,11 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 				s.linksChanged(ctx)
 				s.todosChanged(ctx)
 			}
+		},
+		WatchOpening: func(ctx context.Context, id string, caller, peer agents.Ref) error {
+			return s.conditions.WatchOpening(ctx, id,
+				conditions.Ref{Machine: s.canonical(caller.Machine), Session: caller.Session},
+				conditions.Ref{Machine: s.canonical(peer.Machine), Session: peer.Session})
 		},
 		StartTimeout: func() time.Duration { return agentStartTimeout }, Logf: s.logf, Peers: s.peerA2A, Standing: agentStanding{s},
 		Roles: agentRoles{s},

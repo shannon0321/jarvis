@@ -655,6 +655,18 @@ func TestA2ACreateReservesTheNativeAntigravitySessionID(t *testing.T) {
 	}
 }
 
+// A watch registration error does not hold a confirmed peer launch unsettled; a2a_create still returns the session with a note.
+func TestA2ACreateSettlesLaunchEvenWhenOpeningWatchFails(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, _ := a2aFixture(t)
+	h.main = from.Ref
+	s.watchOpening = func(context.Context, string, Ref, Ref) error { return errors.New("watch limit reached") }
+	out := a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Inspect the module.", "launcher": "codex"})
+	if out.Session == "" || !strings.Contains(out.Note, "completion watch registration failed") {
+		t.Fatalf("expected settled session with watch warning, got %+v", out)
+	}
+}
+
 // a2a_sessions lists the peers a message can reach: running sessions and those that ended without the owner's Stop,
 // never the caller itself.
 func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {

@@ -3,10 +3,13 @@ package conditions
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Machines is what authorizing a session's probe asks about the computers.
@@ -35,6 +38,26 @@ func AuthorizeOn(m Machines, owner Ref, assistant bool) Authorize {
 		if p.Machine != "" {
 			machine = m.Canonical(p.Machine)
 		}
+		if p.SessionEvent() {
+			id := strings.TrimSpace(p.ID)
+			if named, session, qualified := strings.Cut(id, "/"); qualified {
+				if named == "" || strings.ContainsFunc(named, func(r rune) bool {
+					return unicode.IsSpace(r) || unicode.IsControl(r)
+				}) {
+					return errors.New("session subject_id must be machine/session_id or a bare session_id")
+				}
+				target := m.Canonical(named)
+				if p.Machine != "" && machine != target {
+					return errors.New("machine conflicts with the machine in subject_id")
+				}
+				machine, id = target, session
+			}
+			session, err := proto.ParseSessionID(id)
+			if err != nil {
+				return err
+			}
+			p.ID = string(session)
+		}
 		if machine != owner.Machine && (!assistant || p.Kind == "file" || !m.Trusted(ctx, machine)) {
 			return errors.New("this session is not authorized to probe that computer")
 		}
@@ -61,5 +84,13 @@ func WakeMessage(w Watch) string {
 	if w.Probe.Kind == "lease" {
 		lease = w.Probe.Target
 	}
-	return prompts.RenderConditionWake(prompts.ConditionWake{ID: w.ID, State: w.State, Hash: w.StateHash, Lease: lease})
+	wake := prompts.ConditionWake{ID: w.ID, State: w.State, Hash: w.StateHash, Lease: lease}
+	if w.Probe.SessionEvent() {
+		wake.Session = w.Probe.ID
+		if w.Probe.Machine != "" && !strings.Contains(wake.Session, "/") {
+			wake.Session = w.Probe.Machine + "/" + wake.Session
+		}
+		wake.Observation = w.Observation
+	}
+	return prompts.RenderConditionWake(wake)
 }

@@ -1230,15 +1230,27 @@ func (h conditionHost) Probe(ctx context.Context, owner conditions.Ref, p condit
 			}
 		}
 	} else {
+		// Older watches stored a qualified id verbatim and defaulted machine to the caller's.
+		if strings.Contains(p.ID, "/") {
+			if p.Machine == owner.Machine {
+				p.Machine = ""
+			}
+			if err := conditions.AuthorizeOn(h, owner, h.s.assistantCaller(ctx, owner.Machine, owner.Session))(ctx, &p); err != nil {
+				return proto.ConditionSample{}, err
+			}
+		}
 		row, ok, err := h.s.sessionNow(ctx, p.Machine, p.ID)
 		if err != nil {
 			return proto.ConditionSample{}, err
 		}
 		if ok {
-			status = row.Status
-			if row.Archived {
-				status = "archived"
-			}
+			return conditions.SessionSample(row, p.Target), nil
+		}
+		if h.s.computerState(p.Machine).state == standingComputerOffline {
+			return proto.ConditionSample{}, errUnlisted
+		}
+		if h.s.sessionDeleted(ctx, p.Machine, p.ID) {
+			return proto.ConditionSample{State: "deleted", Matched: p.Target == "finished" || p.Target == "ended" || p.Target == "deleted"}, nil
 		}
 	}
 	return proto.ConditionSample{State: status, Matched: status == p.Target}, nil

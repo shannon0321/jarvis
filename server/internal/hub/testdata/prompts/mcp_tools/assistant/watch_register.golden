@@ -1,6 +1,6 @@
 {
   "name": "watch_register",
-  "description": "Wait for a condition without polling from the conversation. Register it, then finish the turn. Persona resumes this session once on a match, a meaningful change when requested, or timeout. A webhook returns a single-use callback URL. Keep that URL private.",
+  "description": "Register a condition, then finish the turn unless state is already matched. Persona wakes once on match, change, or timeout. Keep webhook URLs private.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -22,7 +22,7 @@
       },
       "wake_on_change": {
         "type": "boolean",
-        "description": "Establish a baseline on the first sample and wake when its state or selected value changes. Automatic for file mtime."
+        "description": "Wake on a change from the first sample. Session targets also wake on a match. Automatic for file mtime."
       },
       "machine": {
         "type": "string",
@@ -85,11 +85,12 @@
         ]
       },
       "subject_id": {
-        "type": "string"
+        "type": "string",
+        "description": "For sessions, use a listed machine/session_id or a bare session_id on machine."
       },
       "target": {
         "type": "string",
-        "description": "State the subject must reach."
+        "description": "For sessions: idle matches done/idle; finished also matches ended (offline, interrupted, archived)."
       }
     },
     "required": [

@@ -1,6 +1,6 @@
 {
   "name": "a2a_create",
-  "description": "Start a peer Agent; reuse a warm one with a2a_send. Defaults: your computer, directory, launcher, model, effort (another computer needs cwd). Prefer a tier (a2a_sessions presets: true); unless you are Main, a launcher must be the Agents' or an active tier's. Returns its address.",
+  "description": "Start a peer Agent (returns its address; Main wakes when a standalone peer's first turn ends). Use task_plan for supervised work, a2a_send for warm peers. Defaults: your computer, cwd and run settings (remote needs cwd). Prefer a tier; Agents need an approved launcher.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
