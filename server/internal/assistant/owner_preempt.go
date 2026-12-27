@@ -235,26 +235,50 @@ func (s *Service) workerQuestionAuthority(ctx context.Context, a ownerfence.Acti
 	return ownerfence.WorkerQuestionError(isLeader, false, waitingOnLeader)
 }
 
+type agentSendTextKey struct{}
+
+// withAgentSend carries only the sender's own words through delivery. A generated review instruction
+// uses the same transport but is not a reply to an open question.
+func withAgentSend(ctx context.Context, text string) context.Context {
+	return context.WithValue(ctx, agentSendTextKey{}, text)
+}
+
 func (s *Service) supervisedWriteDelivered(ctx context.Context, machine, method string, params any) {
-	if a, ok := ownerfence.ActionOf(ctx); ok && s.canonical(machine) == a.Target.Machine {
-		if session, text := ownerfence.WriteTarget(method, params); session == a.Target.Session && strings.TrimSpace(text) != "" && !exitText(text) {
-			// A supervisor Agent asks about subtasks it does not sit on, too. First: the message may name the to-do it does
-			// sit on, whose question the next lines end.
-			ctx = context.WithoutCancel(ctx)
-			to := leaderRef(a.Target.Machine, a.Target.Session)
-			s.mainAnswered(ctx, a.Supervisor.Session, to, text, a.StartedAt)
-			if t, ok := s.taskOf(ctx, a.Target.Machine, a.Target.Session); ok {
-				s.mainAdvancedTask(ctx, a.Supervisor.Session, t, a.StartedAt)
-				s.supervise.runs.NoteEffect(a.Supervisor.Session, t.ID, supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: to}, time.Now())
-				s.supervise.toldTurns.Answered(t.ID, a.Supervisor.Session)
-				s.answerWorkerInput(ctx, t, a, to, text)
-			}
-		}
+	a, ok := ownerfence.ActionOf(ctx)
+	if !ok || s.canonical(machine) != a.Target.Machine {
+		return
 	}
+	session, payload := ownerfence.WriteTarget(method, params)
+	if session != a.Target.Session || strings.TrimSpace(payload) == "" || exitText(payload) {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	// A supervisor can sit on a hand-made goal with only its parts under supervision.
+	t, ok := s.todoOfSession(ctx, a.Target.Machine, session)
+	if !ok {
+		return
+	}
+	to := leaderRef(a.Target.Machine, session)
+	s.supervise.runs.NoteEffect(a.Supervisor.Session, t.ID, supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: to}, time.Now())
+	s.supervise.toldTurns.Answered(t.ID, a.Supervisor.Session)
+	text, sent := ctx.Value(agentSendTextKey{}).(string)
+	if !sent {
+		return
+	}
+	if isTodoSupervisorTurn(t, a.Target.Machine, session) {
+		s.mainAnswered(ctx, a, to, text)
+		return
+	}
+	s.mainAdvancedTask(ctx, a.Supervisor.Session, t, a.StartedAt)
+	s.answerWorkerInput(ctx, t, a, to, text)
 }
 
 func (s *Service) answerWorkerInput(ctx context.Context, t Todo, a ownerfence.Action, to, text string) {
-	if t.Supervision == nil || len(t.Supervision.Control.Inputs) == 0 {
+	if t.Supervision == nil {
+		return
+	}
+	q, ok := t.Supervision.Control.Inputs[to]
+	if !ok || q.At.After(a.StartedAt) {
 		return
 	}
 	by := a.Supervisor.Session
@@ -263,19 +287,15 @@ func (s *Service) answerWorkerInput(ctx context.Context, t Todo, a ownerfence.Ac
 	} else if !supervision.AssignedToConversation(supervisorOf(t), by) && !s.isMain(ctx, by) {
 		return
 	}
-	choice := redact.Strict(text, redactedMark)
-	var question supervision.WorkerInput
-	s.changeReports(ctx, t.ID, func(current Todo, c *supervision.Control) bool {
-		q, ok := c.Inputs[to]
-		if !ok || q.At.After(a.StartedAt) || !current.HeldBy(a.Target.Machine, a.Target.Session, q.At) || supervisorOf(current) != supervisorOf(t) {
+	reply := reportReply(by, to, q.ID, q.Text, text)
+	if s.changeReports(ctx, t.ID, func(current Todo, c *supervision.Control) bool {
+		if c.Inputs[to] != q || !current.HeldBy(a.Target.Machine, a.Target.Session, q.At) || supervisorOf(current) != supervisorOf(t) {
 			return false
 		}
-		question = q
 		delete(c.Inputs, to)
-		c.Answers = supervision.KeepAnswer(c.Answers, supervision.Answer(by, to, choice, time.Now().UTC()))
+		reply.keep(c)
 		return true
-	})
-	if question.Text != "" {
-		s.supervisorDecisions(ctx, t.ID, by, question.ID, []proto.QuestionAnswer{{Question: question.Text, Answer: choice}}, "")
+	}) {
+		s.supervisorDecisions(ctx, t.ID, reply)
 	}
 }

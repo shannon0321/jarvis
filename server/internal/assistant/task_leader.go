@@ -684,9 +684,13 @@ func (s *Service) openQuestions(ctx context.Context, t Todo) []Todo {
 
 // mainAdvancedTask ends the question open about t once the conversation it went to acted on t.
 func (s *Service) mainAdvancedTask(ctx context.Context, self string, t Todo, at time.Time) {
-	if (s.isMain(ctx, self) || s.ownsTodo(ctx, self, t, false)) && s.conversationAbove(ctx, t) == self {
+	if s.canAnswerEscalation(ctx, self, t) {
 		s.endEscalation(ctx, t.ID, at)
 	}
+}
+
+func (s *Service) canAnswerEscalation(ctx context.Context, self string, t Todo) bool {
+	return (s.isMain(ctx, self) || s.ownsTodo(ctx, self, t, false)) && s.conversationAbove(ctx, t) == self
 }
 
 // askedBy are the open to-dos Agent ref ("machine/session") has a question open about: the one it sits on, or subtasks
@@ -695,15 +699,33 @@ func (s *Service) askedBy(ctx context.Context, ref string) []Todo {
 	return s.openTodos(ctx, func(t *Todo) bool { q, from := t.OpenQuestion(); return q != nil && from == ref })
 }
 
-// mainAnswered ends what Agent ref asked that a message text of conversation self to it answers: the questions about the
-// to-dos text names, else all of them.
-func (s *Service) mainAnswered(ctx context.Context, self, ref, text string, at time.Time) {
+// mainAnswered settles the questions the reply names, or all this supervisor asked when it names none.
+func (s *Service) mainAnswered(ctx context.Context, a ownerfence.Action, ref, text string) {
 	asked := s.askedBy(ctx, ref)
 	if named := slices.DeleteFunc(slices.Clone(asked), func(t Todo) bool { return !strings.Contains(text, t.ID) }); len(named) > 0 {
 		asked = named
 	}
 	for _, t := range asked {
-		s.mainAdvancedTask(ctx, self, t, at)
+		e := t.Supervision.Escalation
+		if e.At.After(a.StartedAt) || !s.canAnswerEscalation(ctx, a.Supervisor.Session, t) {
+			continue
+		}
+		id := supervision.EventIdentity(supervision.Signal{Todo: t.ID, Kind: sigWorkerInput, Machine: a.Target.Machine, Session: a.Target.Session, At: e.At})
+		reply := reportReply(a.Supervisor.Session, ref, id, cmp.Or(e.Body, e.Text), text)
+		_, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(current Todo) bool {
+			q, from := current.OpenQuestion()
+			return from == ref && q.At.Equal(e.At) && current.Origin == t.Origin &&
+				supervisorOf(current) == supervisorOf(t) && current.Supervision.Above == t.Supervision.Above
+		}, func(v *Supervision) bool {
+			v.Escalation = nil
+			reply.keep(&v.Control)
+			return true
+		})
+		if err != nil {
+			s.logf("task %s: answer escalation: %v", t.ID, err)
+		} else if changed {
+			s.supervisorDecisions(ctx, t.ID, reply)
+		}
 	}
 }
 
@@ -1530,6 +1552,7 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 			}
 		}
 	}()
+	ctx = withAgentSend(ctx, a.Text)
 	if a.Interrupt {
 		m, ok := s.device(ctx, agent.MachineID)
 		if !ok {

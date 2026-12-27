@@ -1,0 +1,49 @@
+{
+  "verdict": {
+    "at": "2026-12-01T09:10:00Z",
+    "kind": "steer",
+    "by": {
+      "kind": "persona"
+    },
+    "says": "Send the daily report.",
+    "to": {
+      "machine_id": "box",
+      "session_id": "s1"
+    },
+    "signals": [
+      "worker_input"
+    ]
+  },
+  "log": [
+    {
+      "at": "2026-12-01T09:10:00Z",
+      "kind": "steer",
+      "by": {
+        "kind": "persona"
+      },
+      "says": "Send the daily report.",
+      "to": {
+        "machine_id": "box",
+        "session_id": "s1"
+      },
+      "signals": [
+        "worker_input"
+      ]
+    },
+    {
+      "at": "2026-12-01T09:00:00Z",
+      "kind": "steer",
+      "by": {
+        "kind": "persona"
+      },
+      "says": "Use the east region.",
+      "to": {
+        "machine_id": "box",
+        "session_id": "s1"
+      },
+      "signals": [
+        "worker_input"
+      ]
+    }
+  ]
+}

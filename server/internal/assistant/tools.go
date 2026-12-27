@@ -362,6 +362,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	if c.Assistant {
 		return proto.ToolResult{}, fmt.Errorf("that is an assistant conversation, not a coding agent")
 	}
+	ctx = withAgentSend(ctx, a.Text)
 	if a.Interrupt {
 		if !onlyText {
 			return proto.ToolResult{}, errors.New("interrupt accepts only optional follow-up text. Send task, handoff, model, effort, context_policy or attachments separately")

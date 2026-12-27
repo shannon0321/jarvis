@@ -414,10 +414,14 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 
 // ---- the answers, as the task's decisions ----
 
-// askAnswered keeps a supervisor's answer to a card of task todo (interaction_answer on a routed card) as the
-// task's decision: the agent's call, not the user's, made by conversation self.
-func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.Interaction, answers map[string]string, reason string) {
-	pairs := proto.QuestionAnswers(ix, proto.Resolution{Answers: answers})
+// A delivered reply has one excerpt for the timeline and one decision per question.
+type supervisorReply struct {
+	supervision.WorkerAnswer
+	source, reason string
+	pairs          []proto.QuestionAnswer
+}
+
+func newSupervisorReply(by, to, source string, pairs []proto.QuestionAnswer, reason string) supervisorReply {
 	reason = redact.Strict(reason, redactedMark)
 	choices := make([]string, 0, len(pairs))
 	for i := range pairs {
@@ -426,37 +430,50 @@ func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.I
 		choices = append(choices, pairs[i].Answer)
 	}
 	detail := strings.Join(choices, " · ")
-	if detail == "" {
-		return
-	}
-	if why := oneLine(reason); why != "" {
+	if why := oneLine(reason); detail != "" && why != "" {
 		detail += " — " + why
 	}
-	answer := supervision.Answer(self, leaderRef(ix.MachineID, ix.SessionID), detail, time.Now().UTC())
-	s.changeReports(ctx, todo, func(_ Todo, c *supervision.Control) bool {
-		c.Answers = supervision.KeepAnswer(c.Answers, answer)
-		return true
-	})
-	s.supervisorDecisions(ctx, todo, self, ix.ID, pairs, reason)
+	return supervisorReply{WorkerAnswer: supervision.Answer(by, to, detail, time.Now().UTC()), source: source, pairs: pairs, reason: reason}
 }
 
-func (s *Service) supervisorDecisions(ctx context.Context, todo, self, source string, pairs []proto.QuestionAnswer, reason string) {
+func reportReply(by, to, source, question, text string) supervisorReply {
+	return newSupervisorReply(by, to, source, []proto.QuestionAnswer{{Question: question, Answer: text}}, "")
+}
+
+func (r supervisorReply) keep(c *supervision.Control) {
+	c.Answers = supervision.KeepAnswer(c.Answers, r.WorkerAnswer)
+}
+
+func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.Interaction, answers map[string]string, reason string) {
+	pairs := proto.QuestionAnswers(ix, proto.Resolution{Answers: answers})
+	reply := newSupervisorReply(self, leaderRef(ix.MachineID, ix.SessionID), ix.ID, pairs, reason)
+	if reply.Detail == "" {
+		return
+	}
+	s.changeReports(ctx, todo, func(_ Todo, c *supervision.Control) bool {
+		reply.keep(c)
+		return true
+	})
+	s.supervisorDecisions(ctx, todo, reply)
+}
+
+func (s *Service) supervisorDecisions(ctx context.Context, todo string, reply supervisorReply) {
 	st := s.todoDB()
 	if st == nil {
 		return
 	}
 	at := decisionNow()
 	wrote := false
-	for i, q := range pairs {
+	for i, q := range reply.pairs {
 		c := decisionText(q.Answer)
 		if c == "" {
 			continue
 		}
 		ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
-			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reason), Source: db.DecisionSupervisor,
-			SourceSession: self, SourceMessage: source, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
+			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reply.reason), Source: db.DecisionSupervisor,
+			SourceSession: reply.By, SourceMessage: reply.source, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
 		if err != nil {
-			s.logf("decisions: todo %s, answer %s: %v", todo, source, err)
+			s.logf("decisions: todo %s, answer %s: %v", todo, reply.source, err)
 			return
 		}
 		wrote = wrote || ok

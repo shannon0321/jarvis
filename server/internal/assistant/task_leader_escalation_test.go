@@ -133,7 +133,7 @@ func TestASupervisorsQuestionWaitsOnMainUntilAnswered(t *testing.T) {
 
 	// Main's message is delivered into the supervisor's session: the question is settled, and an outside wait is
 	// allowed again.
-	sent, err := s.supervisoryAction(t.Context(), "server", root.Origin, "box", "s1")
+	sent, err := s.supervisoryAction(withAgentSend(t.Context(), "Approved: go live."), "server", root.Origin, "box", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
 		}
 	}
 	ask("Which deployment should the worker verify?")
-	ctx, err := s.supervisoryAction(t.Context(), "server", root.Origin, agent.MachineID, agent.SessionID)
+	ctx, err := s.supervisoryAction(withAgentSend(t.Context(), "Verify the staging deployment."), "server", root.Origin, agent.MachineID, agent.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"encoding/json"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -157,6 +159,75 @@ func TestSupervisorAnswersReachTheTaskLog(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMainRepliesToSupervisorQuestionsStayOnTheGoal(t *testing.T) {
+	ctx, store := t.Context(), todoTestDB(t)
+	s, _, goal, _ := escalatingLeaderOn(t, store)
+	replies := []struct{ question, answer string }{
+		{"Which region?", "Use the east region."},
+		{"Which report?", "Send the daily report."},
+	}
+	for _, r := range replies {
+		escalate(t, s, "question", r.question)
+		s.sendDigest(ctx)
+		key := s.sessionKey("server", goal.Origin)
+		s.supervise.runs.Started(key, time.Now())
+		if _, err := runJSON(t, s, goal.Origin, "agent_send", map[string]any{"session_id": "s1", "text": r.answer}); err != nil {
+			t.Fatal(err)
+		}
+		s.recordSupervisionRuns(ctx, s.supervise.runs.Ended(key, time.Now())...)
+	}
+	detail := itemLog(t, s, goal.ID)
+	if len(detail.Log) != len(replies) || !detail.Log[0].At.After(detail.Log[1].At) {
+		t.Fatalf("goal timeline = %+v", detail.Log)
+	}
+	env := &todoEnv{t: t, s: s}
+	rows, _, err := s.todoRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{env.must("GET", "/api/v1/todos", "").Body.String(),
+		env.must("GET", "/api/v1/todos?rows=1", "").Body.String(), string(mustMarshalJSON(t, rows))} {
+		for _, r := range replies {
+			if strings.Contains(body, r.answer) {
+				t.Fatal("a private reply reached a list or pushed row")
+			}
+		}
+	}
+	if got := itemLog(t, s, goal.ID); !reflect.DeepEqual(got, detail) {
+		t.Fatalf("timeline after list and push = %+v", got.Log)
+	}
+	s, _ = newQuietServiceOn(t, store)
+	if got := itemLog(t, s, goal.ID); !reflect.DeepEqual(got, detail) {
+		t.Fatalf("timeline after reload = %+v", got.Log)
+	}
+	runs := storedRuns(t, s, goal.ID)
+	decisions, err := s.todoDB().ListTodoDecisions(ctx, goal.ID, false)
+	if err != nil || len(runs) != len(replies) || len(decisions) != len(replies) {
+		t.Fatalf("runs = %+v, decisions = %+v, %v", runs, decisions, err)
+	}
+	for i, r := range replies {
+		if detail.Log[len(replies)-1-i].Says != r.answer || runs[i].Summary.Detail != r.answer || decisions[i].Question != r.question || decisions[i].Choice != r.answer {
+			t.Fatalf("run = %+v, decision = %+v", runs[i], decisions[i])
+		}
+	}
+	// The task panel replays the same GET response with fixed clock times.
+	for i := range detail.Log {
+		detail.Log[i].At = time.Date(2026, 12, 1, 9, 10-i*10, 0, 0, time.UTC)
+	}
+	if detail.Verdict != nil {
+		detail.Verdict.At = detail.Log[0].At
+	}
+	const path = "../../../spec/fixtures/supervision-log/main-replies.json"
+	got := append(asJSON(t, detail), '\n')
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else if want, err := os.ReadFile(path); err != nil || string(got) != string(want) {
+		t.Fatalf("goal replies differ from %s (UPDATE_GOLDEN=1 writes it): %v\n%s", path, err, got)
 	}
 }
 

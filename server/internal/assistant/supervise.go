@@ -483,25 +483,27 @@ func withoutLooks(v *Supervision) {
 }
 
 // Reports and their replies leave updated_at alone: it names the review the task waits for.
-func (s *Service) changeReports(ctx context.Context, id string, change func(Todo, *todorecord.Control) bool) {
+func (s *Service) changeReports(ctx context.Context, id string, change func(Todo, *todorecord.Control) bool) bool {
 	s.supervise.writeMu.Lock()
 	defer s.supervise.writeMu.Unlock()
 	cur, ok := s.todoNow(id)
 	if !ok || cur.DoneAt != nil || cur.Supervision == nil {
-		return
+		return false
 	}
 	control := &cur.Supervision.Control
 	if !change(cur, control) {
-		return
+		return false
 	}
 	if err := s.persistSupervision(ctx, cur.Supervision.Row(id)); err != nil {
 		s.logf("task %s: keep report: %v", id, err)
+		return false
 	}
 	todoEdit := s.todos.Edit()
 	if item := todoEdit.Item(id); item != nil && item.Supervision != nil {
 		item.Supervision.Control = *control
 	}
 	todoEdit.Close()
+	return true
 }
 
 func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session string, report todorecord.DoneReport) {

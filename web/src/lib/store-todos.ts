@@ -146,7 +146,12 @@ function applyTodos(todos: PromiseSettledResult<{ todos: Todo[] }>, fresh: () =>
   if (!fresh()) return; // a later answer is in place, or this one belongs to a login reset() ended
   if (todos.status === "fulfilled") {
     const list = todos.value.todos ?? [];
-    for (const t of list) if (t.manager) noteItemManager(todoPath(t), t.manager);
+    // Even the untrimmed list omits the supervision log. Read it with the item on hubs that serve detail.
+    const hasDetail = state.features.includes("todo_view");
+    for (const t of list) {
+      if (t.manager) noteItemManager(todoPath(t), t.manager);
+      if (hasDetail && t.supervision && !t.light) t.light = true;
+    }
     failures = 0;
     showTodos(list);
     return;

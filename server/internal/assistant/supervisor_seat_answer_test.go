@@ -70,9 +70,12 @@ func TestMainsAnswerToASeatedSupervisorSettlesItsSubtasksQuestion(t *testing.T) 
 			waits(false, docs)
 
 			// A message that names a subtask answers that one alone.
-			answer("For " + page + ": region A.")
+			answer("For " + page + ": region A. token=sample")
 			waits(false, page, docs)
 			waits(true, tests, export)
+			if log := itemLog(t, s, page).Log; len(log) != 1 || log[0].Says != "For "+page+": region A. token=[redacted]" {
+				t.Fatalf("subtask replies = %+v", log)
+			}
 			until := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 			if res := leadCall(s, lead, "task_review", withTodo(page, waitTaskArgs("Wait for the region to be up", until, ""))); res.IsError {
 				t.Fatalf("waiting on the answered subtask: %s", resultText(res))
@@ -82,7 +85,7 @@ func TestMainsAnswerToASeatedSupervisorSettlesItsSubtasksQuestion(t *testing.T) 
 			}
 
 			// One that names none answers all this Agent asked, and nothing another Agent asked.
-			sent, err := s.supervisoryAction(t.Context(), "server", "conv1", lead.MachineID, lead.SessionID)
+			sent, err := s.supervisoryAction(withAgentSend(t.Context(), "Use the shared runner."), "server", "conv1", lead.MachineID, lead.SessionID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,20 +101,33 @@ func TestMainsAnswerToASeatedSupervisorSettlesItsSubtasksQuestion(t *testing.T) 
 			s.supervisedWriteDelivered(sent, lead.MachineID, DeviceSessionSend, sendParams(lead.SessionID, "Use the shared runner.", false))
 			waits(true, docs, export)
 
-			// Naming the request the Agent sits on answers that one alone, as for a subtask.
-			ask(lead, root.ID, "Ship it all together?")
-			answer("On " + root.ID + ": yes.")
-			waits(false, root.ID)
-			waits(true, docs, export)
+			if res := leadCall(s, lead, "report_to_supervisor", map[string]any{"kind": "blocked", "todo_id": root.ID, "text": "Waiting for release clearance."}); res.IsError {
+				t.Fatal(resultText(res))
+			}
 
-			// The message that resumes a stopped Agent answers as well.
-			resumed, err := s.supervisoryAction(t.Context(), "server", "conv1", lead.MachineID, lead.SessionID)
+			// A review uses the same delivery path, but does not answer either question.
+			review, err := s.supervisoryAction(t.Context(), "server", "conv1", lead.MachineID, lead.SessionID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.supervisedWriteDelivered(resumed, lead.MachineID, DeviceSessionStart, map[string]any{"resume_session_id": lead.SessionID, "prompt": "Publish it."})
+			s.supervisedWriteDelivered(review, lead.MachineID, DeviceSessionSend, sendParams(lead.SessionID, "Rework the draft.", false))
+			waits(true, root.ID, docs, export)
+
+			// A message resuming the Agent can answer just the named part, leaving the goal's block open.
+			text := "For " + docs + ": publish it."
+			resumed, err := s.supervisoryAction(withAgentSend(t.Context(), text), "server", "conv1", lead.MachineID, lead.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.supervisedWriteDelivered(resumed, lead.MachineID, DeviceSessionStart, map[string]any{"resume_session_id": lead.SessionID, "prompt": text})
 			waits(false, docs)
+			waits(true, root.ID, export)
+			answer("On " + root.ID + ": yes.")
+			waits(false, root.ID)
 			waits(true, export)
+			if log := itemLog(t, s, root.ID).Log; len(log) != 1 || log[0].Says != "On "+root.ID+": yes." {
+				t.Fatalf("goal replies = %+v", log)
+			}
 		})
 	}
 }

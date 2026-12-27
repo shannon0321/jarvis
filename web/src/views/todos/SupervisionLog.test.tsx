@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The record of a task's supervision: a line for what was concluded, one quiet line for looks that came to nothing new, and behind a line
 // what it rests on. And what a finished task leaves to see: how it went out, and the files its checks name.
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,12 +11,13 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 });
 import { t } from "../../i18n";
-import { setWhole } from "../../lib/cockpit";
 import { clock } from "../../lib/format";
-import { getState, reset } from "../../lib/store";
-import type { TodoVerdict } from "../../lib/todo-view-wire";
+import { flushRows, rowsFrame, rowsHello } from "../../lib/rows/store";
+import { getState, refreshTodos, reset } from "../../lib/store";
+import type { TodoSupervisionLog, TodoVerdict } from "../../lib/todo-view-wire";
 import type { Todo } from "../../lib/todos";
-import { TaskDetails, unfoldDetails } from "../../test-support/task-details";
+import { foldDetails, TaskDetails, unfoldDetails } from "../../test-support/task-details";
+import { todoView } from "../../test-support/todo-view";
 import { SupervisionLog } from "./SupervisionLog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,7 +43,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  setWhole("t log", false);
+  foldDetails();
+  vi.useRealTimers();
   reset();
   history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
@@ -113,4 +116,58 @@ it("of finished work the page has in sight that it is live and the files its che
   expect(host.querySelector("[data-testid=todo-live]")!.textContent).toBe(t("cockpit.shipped"));
   await act(async () => { await vi.waitFor(() => expect(host.textContent).toContain("light.png")); });
   expect(host.textContent).not.toContain("gone.png");
+});
+
+it("keeps Main's two answers on the goal while list and pushed rows refresh its detail", async () => {
+  const supervision = JSON.parse(readFileSync("../spec/fixtures/supervision-log/main-replies.json", "utf8")) as TodoSupervisionLog;
+  const goal = todo({ manager: "assistant", origin: "main", view: todoView("agent_running"),
+    agents: [{ machine_id: "box", session_id: "s1", source: "leader", linked_at: at(500) }],
+    supervision: { supervisor: "main", done_when: ["Prepare the report"] } });
+  const child = todo({ id: "part", title: "Check the totals", manager: goal.manager, part_of: goal.id, view: todoView("agent_running") });
+  const set = { kind: "todo", scope: goal.manager, digest: "d1" };
+  let resolve: ((res: Response) => void) | undefined;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/todos/t")) return new Promise<Response>((done) => { resolve = done; });
+    if (url.endsWith("/todos")) return Response.json({ todos: [goal, child] });
+    if (url.includes("/rows?")) return Response.json({ event_stream: "s", event_seq: 1,
+      sets: [{ ...set, rows: [goal, child].map((row) => ({ id: row.id, row })) }] });
+    return Response.json(url.endsWith("/repositories") ? { schema_version: 1, manager: goal.manager, todo_id: goal.id, revision: 1, repositories: [] } : {});
+  });
+  const expectReplies = () => {
+    expect(lines().map((line) => line.dataset.logLine)).toEqual(["steer", "steer"]);
+    for (const [i, answer] of supervision.log.entries()) {
+      const text = button(lines()[i]).textContent;
+      expect(text).toContain(t("todos.verdict_answered"));
+      expect(text).toContain(answer.says);
+      expect(text).toContain(clock(answer.at));
+    }
+  };
+  const answerDetail = async () => {
+    expect(resolve).toBeDefined();
+    await act(async () => { resolve!(Response.json({ todo: goal, supervision })); resolve = undefined; });
+    await settle();
+  };
+  Object.assign(getState(), { features: ["todo_view"], conn: "online" });
+  await act(async () => { await refreshTodos(); });
+  await act(async () => root.render(<TaskDetails selectedId={goal.id} />));
+  await answerDetail();
+  await unfoldDetails();
+  expectReplies();
+  await act(async () => { await refreshTodos(); });
+  expectReplies();
+  await answerDetail();
+  await act(async () => {
+    rowsHello({ sets: [set], legacy: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    flushRows();
+  });
+  await answerDetail();
+  await act(async () => {
+    rowsFrame({ ...set, base: set.digest, digest: "d2", rows: [{ id: goal.id, row: { ...goal, updated_at: at(0) } }] });
+    flushRows();
+  });
+  expectReplies();
+  await answerDetail();
+  expectReplies();
 });
