@@ -382,6 +382,106 @@
       }
     },
     {
+      "name": "answers_to_the_same_worker",
+      "description": "Main answered a card, then replied to a report from the same worker. Each answer has its own time.",
+      "source": "ask_route.go askAnswered and owner_preempt.go supervisedWriteDelivered",
+      "input": {
+        "runs": [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "to": "box/work",
+              "detail": "CSV — Required for import"
+            },
+            "actor": "server/conv-main"
+          },
+          {
+            "at": "2026-12-01T09:10:00Z",
+            "signals": [
+              "worker_input"
+            ],
+            "summary": {
+              "action": "worker_message",
+              "to": "box/work",
+              "detail": "Keep the original time zone."
+            },
+            "actor": "server/conv-main"
+          }
+        ]
+      },
+      "expected": {
+        "supervision": {
+          "verdict": {
+            "at": "2026-12-01T09:10:00Z",
+            "kind": "steer",
+            "by": {
+              "kind": "persona"
+            },
+            "says": "Keep the original time zone.",
+            "to": {
+              "machine_id": "box",
+              "session_id": "work"
+            },
+            "signals": [
+              "worker_input"
+            ]
+          },
+          "log": [
+            {
+              "at": "2026-12-01T09:10:00Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "Keep the original time zone.",
+              "to": {
+                "machine_id": "box",
+                "session_id": "work"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            },
+            {
+              "at": "2026-12-01T09:00:00Z",
+              "kind": "steer",
+              "by": {
+                "kind": "persona"
+              },
+              "says": "CSV — Required for import",
+              "to": {
+                "machine_id": "box",
+                "session_id": "work"
+              },
+              "signals": [
+                "worker_input"
+              ]
+            }
+          ]
+        },
+        "words": {
+          "en": {
+            "standing": "Answered its question: Keep the original time zone. → work",
+            "log": [
+              "Answered its question｜Keep the original time zone. → work",
+              "Answered its question｜CSV — Required for import → work"
+            ]
+          },
+          "zh-Hans": {
+            "standing": "答复了提问：Keep the original time zone. → work",
+            "log": [
+              "答复了提问｜Keep the original time zone. → work",
+              "答复了提问｜CSV — Required for import → work"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "sent_back_in_an_ordinary_turn",
       "description": "More than a quarter of all verdicts are given outside a supervision run. A run after it changed nothing, and the round still stands.",
       "source": "supervision/log.go reviewed, gapsOf; supervision/verdict.go Rework.Note",

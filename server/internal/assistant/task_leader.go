@@ -1729,7 +1729,7 @@ func (s *Service) leaderAnswerWorkerQuestion(ctx context.Context, lead TodoAgent
 		if !ok {
 			return proto.ToolResult{}, true, s.questionOutcome(ctx, ix.MachineID, ix.SessionID, ix.ID, err).ToolError(ix.ID)
 		}
-		s.askAnswered(ctx, task.ID, lead.SessionID, ix, answers, "")
+		s.askAnswered(ctx, task.ID, leaderRef(lead.MachineID, lead.SessionID), ix, answers, "")
 		receipt := proto.WorkReceipt{V: 1, Tool: "agent_send", MachineID: ix.MachineID, SessionID: ix.SessionID, InteractionID: ix.ID, Delivery: "delivered"}
 		res, err := toolreg.WorkResult(fmt.Sprintf("Answered worker question %s.", ix.ID), receipt, nil)
 		return res, true, err

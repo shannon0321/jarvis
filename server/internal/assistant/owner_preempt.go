@@ -240,12 +240,42 @@ func (s *Service) supervisedWriteDelivered(ctx context.Context, machine, method 
 		if session, text := ownerfence.WriteTarget(method, params); session == a.Target.Session && strings.TrimSpace(text) != "" && !exitText(text) {
 			// A supervisor Agent asks about subtasks it does not sit on, too. First: the message may name the to-do it does
 			// sit on, whose question the next lines end.
-			s.mainAnswered(context.WithoutCancel(ctx), a.Supervisor.Session, leaderRef(a.Target.Machine, a.Target.Session), text, a.StartedAt)
+			ctx = context.WithoutCancel(ctx)
+			to := leaderRef(a.Target.Machine, a.Target.Session)
+			s.mainAnswered(ctx, a.Supervisor.Session, to, text, a.StartedAt)
 			if t, ok := s.taskOf(ctx, a.Target.Machine, a.Target.Session); ok {
-				s.mainAdvancedTask(context.WithoutCancel(ctx), a.Supervisor.Session, t, a.StartedAt)
-				s.supervise.runs.NoteEffect(a.Supervisor.Session, t.ID, supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: leaderRef(a.Target.Machine, a.Target.Session)}, time.Now())
+				s.mainAdvancedTask(ctx, a.Supervisor.Session, t, a.StartedAt)
+				s.supervise.runs.NoteEffect(a.Supervisor.Session, t.ID, supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: to}, time.Now())
 				s.supervise.toldTurns.Answered(t.ID, a.Supervisor.Session)
+				s.answerWorkerInput(ctx, t, a, to, text)
 			}
 		}
+	}
+}
+
+func (s *Service) answerWorkerInput(ctx context.Context, t Todo, a ownerfence.Action, to, text string) {
+	if t.Supervision == nil || len(t.Supervision.Control.Inputs) == 0 {
+		return
+	}
+	by := a.Supervisor.Session
+	if supervisorOf(t) == leaderRef(a.Supervisor.Machine, by) {
+		by = supervisorOf(t)
+	} else if !supervision.AssignedToConversation(supervisorOf(t), by) && !s.isMain(ctx, by) {
+		return
+	}
+	choice := redact.Strict(text, redactedMark)
+	var question supervision.WorkerInput
+	s.changeReports(ctx, t.ID, func(current Todo, c *supervision.Control) bool {
+		q, ok := c.Inputs[to]
+		if !ok || q.At.After(a.StartedAt) || !current.HeldBy(a.Target.Machine, a.Target.Session, q.At) || supervisorOf(current) != supervisorOf(t) {
+			return false
+		}
+		question = q
+		delete(c.Inputs, to)
+		c.Answers = supervision.KeepAnswer(c.Answers, supervision.Answer(by, to, choice, time.Now().UTC()))
+		return true
+	})
+	if question.Text != "" {
+		s.supervisorDecisions(ctx, t.ID, by, question.ID, []proto.QuestionAnswer{{Question: question.Text, Answer: choice}}, "")
 	}
 }

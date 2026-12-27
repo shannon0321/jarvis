@@ -414,7 +414,7 @@ func (s *Service) recordSupervisionRuns(ctx context.Context, updates ...supervis
 			}
 			v := t.Supervision
 			if update.Finished {
-				update.Run.Summary = update.Summarize(id, v.Reviews, v.Escalation)
+				update.Run.Summary = update.Summarize(id, v.Reviews, v.Escalation, v.Control.Answers...)
 			}
 			if !update.Apply(id, &v.Runs, &v.RunStartedAt, &v.RunStartedSignals) {
 				continue
@@ -454,7 +454,7 @@ func (s *Service) supervisionLog(t Todo) *assistantwire.TodoSupervisionLog {
 	// A piece is supervised by the Agent of the whole, and one that was taken off stays the actor of what it did: by the rows of
 	// every to-do, looked up once for each supervisor.
 	agents := map[string]bool{}
-	in := supervision.LogInput{State: v.State, DoneWhen: v.DoneWhen, Reviews: v.Reviews, Runs: v.Runs, Escalation: v.Escalation, Closed: t.DoneAt != nil,
+	in := supervision.LogInput{State: v.State, DoneWhen: v.DoneWhen, Reviews: v.Reviews, Runs: v.Runs, Answers: v.Control.Answers, Escalation: v.Escalation, Closed: t.DoneAt != nil,
 		Agent: func(ref string) bool {
 			agent, known := agents[ref]
 			if !known {
@@ -470,38 +470,61 @@ func (s *Service) supervisionLog(t Todo) *assistantwire.TodoSupervisionLog {
 	return &log
 }
 
-// withoutLooks leaves what a supervisor said at each look to the read of the one to-do (supervisionLog): a list does not grow by it.
+// Keep looks and answer excerpts on the detail page. Lists only need the kind of follow-up.
 func withoutLooks(v *Supervision) {
 	if v != nil {
 		for i := range v.Runs {
 			v.Runs[i].Look = nil
+			if v.Runs[i].Summary.Action == supervision.EffectWorkerMessage {
+				v.Runs[i].Summary.Detail = ""
+			}
 		}
 	}
 }
 
-// keepDoneReport writes worker machine/session's done report into task t's ledger (Control.Reported). updated_at stays: it
-// names the review a task waits for, and a report is none.
-func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session string, report todorecord.DoneReport) {
+// Reports and their replies leave updated_at alone: it names the review the task waits for.
+func (s *Service) changeReports(ctx context.Context, id string, change func(Todo, *todorecord.Control) bool) {
 	s.supervise.writeMu.Lock()
 	defer s.supervise.writeMu.Unlock()
-	cur, ok := s.todoNow(t.ID)
+	cur, ok := s.todoNow(id)
 	if !ok || cur.DoneAt != nil || cur.Supervision == nil {
 		return
 	}
-	control := cur.Supervision.Control.Clone()
-	if control.Reported == nil {
-		control.Reported = map[string]todorecord.DoneReport{}
+	control := &cur.Supervision.Control
+	if !change(cur, control) {
+		return
 	}
-	control.Reported[s.sessionKey(machine, session)] = report
-	cur.Supervision.Control = control
-	if err := s.persistSupervision(ctx, cur.Supervision.Row(t.ID)); err != nil {
-		s.logf("task %s: keep the done report: %v", t.ID, err)
+	if err := s.persistSupervision(ctx, cur.Supervision.Row(id)); err != nil {
+		s.logf("task %s: keep report: %v", id, err)
 	}
 	todoEdit := s.todos.Edit()
-	if item := todoEdit.Item(t.ID); item != nil && item.Supervision != nil {
-		item.Supervision.Control = control
+	if item := todoEdit.Item(id); item != nil && item.Supervision != nil {
+		item.Supervision.Control = *control
 	}
 	todoEdit.Close()
+}
+
+func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session string, report todorecord.DoneReport) {
+	ref := s.sessionKey(machine, session)
+	s.changeReports(ctx, t.ID, func(_ Todo, c *todorecord.Control) bool {
+		if c.Reported == nil {
+			c.Reported = map[string]todorecord.DoneReport{}
+		}
+		c.Reported[ref] = report
+		delete(c.Inputs, ref)
+		return true
+	})
+}
+
+func (s *Service) keepWorkerInput(ctx context.Context, g superviseSignal) {
+	ref := s.sessionKey(g.Machine, g.Session)
+	s.changeReports(ctx, g.Todo, func(_ Todo, c *todorecord.Control) bool {
+		if c.Inputs == nil {
+			c.Inputs = make(map[string]todorecord.WorkerInput)
+		}
+		c.Inputs[ref] = todorecord.WorkerInput{ID: supervision.EventIdentity(g.SignalValue()), At: g.At.UTC(), Text: ownerWords(g.Detail)}
+		return true
+	})
 }
 
 // noteProgress keeps p as supervised task id's progress (in memory, no ledger write: see Supervision.Progress) and

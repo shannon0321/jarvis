@@ -8,7 +8,7 @@ log (`server/internal/assistant/supervision/log.go`) and the web app's words (`w
 
 | File | What it pins | Cases |
 | --- | --- | --- |
-| `cases.json` | A ledger → its verdicts, the one that stands, and their words | 16 |
+| `cases.json` | A ledger → its verdicts, the one that stands, and their words | 17 |
 
 ## Format
 
@@ -26,15 +26,14 @@ All data is made up. `UPDATE_GOLDEN=1` with the Go test rewrites `expected.super
 
 - A review is an entry, whoever gave it and in whatever turn (`sent_back_in_an_ordinary_turn`). A run that gave one only
   adds to it why the supervisor was called (`checked_then_accepted`); any other run is an entry by its recorded effect.
-- A message to an Agent is never told. Runs of before kept it as their detail (`runs_that_said_nothing`); newer ones keep
-  whom it went to (`message_and_the_next_look`).
+- A reply to a worker's question names the action and keeps its own answer and time. Old instructions without a recipient
+  stay private (`runs_that_said_nothing`). A reply without an excerpt still names the action (`wait_that_is_over`).
 - A wait on an Agent at work is no review: its sentence and its time stay with the run as its `look`, and the kind of a
   fault stands beside `worker_fault` (`looks_that_said_something`).
 - The verdict that stands follows the to-do's state: `accepted_…`, `sent_back_…`, `waits_…`, `called_off`. An open
   question goes before it (`question_to_the_conversation_above`), and work handed in since has none (`handed_in_again`).
   While the to-do simply goes on it is the last thing the supervisor did or said; a wait or a question that is over says
   nothing any more, nor does what was before it (`wait_that_is_over`, `question_to_the_owner`).
-- A run without an effect the ledger knows is a `heartbeat`. It says that nothing was concluded, not that nothing happened:
-  an answer to a card, for one, is kept as a decision.
+- A run without an effect the ledger knows is a `heartbeat`. A supervisor's answer to a card is a steer and a decision.
 - On the page, looks in a row are one line, and so are messages in a row that would read the same. A look has no word before what it
   says, and what is somebody's own words is told as it was written, in whatever language.

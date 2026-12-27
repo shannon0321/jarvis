@@ -1,6 +1,6 @@
 // What a task's supervision came to, in the owner's words. The manager reads the verdicts from the ledger
 // (server/internal/assistant/supervision/log.go) and says what each is; here it is put in words once, for the line over the
-// task's Agents and for the log. Nothing is read out of a message, and there is none in it.
+// task's Agents and for the log.
 import { t } from "../i18n";
 import { supervisionSignals } from "./supervision-signals";
 import type { TodoRunRef, TodoVerdict } from "./todo-view-wire";
@@ -10,6 +10,8 @@ export interface VerdictWords {
   word: string;
   /** What there is to say of it; "" where the word says all. */
   says: string;
+  /** Keep a recorded answer with its action and time, even if two excerpts read alike. */
+  answered?: boolean;
   /** The Agent it was handed to, by its name on the page. */
   to?: string;
 }
@@ -26,8 +28,10 @@ export function verdictWords(v: TodoVerdict, nameOf: (to: TodoRunRef | undefined
       return { word: v.round ? t("chat-supervisionreport.sent_back_round", { round: v.round }) : t("todos.verdict_rework"),
         says: v.points ? t("todos.verdict_points", { first: says, count: v.points.length }) : says };
     case "steer": {
-      const did = v.signals?.includes("worker_input") ? "todos.verdict_answered" : v.signals?.includes("worker_fault") ? "todos.verdict_resumed" : "todos.verdict_told";
-      return { word: t("todos.verdict_steer"), says: says || t(did), to: nameOf(v.to) };
+      const to = nameOf(v.to), question = v.signals?.includes("worker_input");
+      if (question && says) return { word: t("todos.verdict_answered"), says, to, answered: true };
+      const did = question ? "todos.verdict_answered" : v.signals?.includes("worker_fault") ? "todos.verdict_resumed" : "todos.verdict_told";
+      return { word: t("todos.verdict_steer"), says: says || t(did), to };
     }
     case "waiting":
       return { word: t("todos.verdict_waiting"), says: !v.on || says.includes(v.on) ? says : says ? t("todos.verdict_held", { who: v.on, what: says }) : v.on };
@@ -42,7 +46,8 @@ export function verdictWords(v: TodoVerdict, nameOf: (to: TodoRunRef | undefined
 
 /** The same in one line. What a message or a look did says it without the word. */
 export function verdictLine(v: TodoVerdict, words: VerdictWords): string {
-  const line = v.kind === "steer" || v.kind === "heartbeat" ? words.says : words.says ? t("todos.verdict_line", { word: words.word, says: words.says }) : words.word;
+  const plain = v.kind === "heartbeat" || (v.kind === "steer" && !words.answered);
+  const line = plain ? words.says : words.says ? t("todos.verdict_line", { word: words.word, says: words.says }) : words.word;
   return words.to ? `${line} → ${words.to}` : line;
 }
 
@@ -55,9 +60,10 @@ export function logLines(log: readonly TodoVerdict[], nameOf: Parameters<typeof 
   for (const v of log) {
     if (!KINDS.includes(v.kind)) continue;
     const words = verdictWords(v, nameOf), last = lines.at(-1);
-    const joins = last?.kind === v.kind && (v.kind === "heartbeat" || v.kind === "steer" && last.says === words.says && last.to === words.to);
+    const joins = last?.kind === v.kind && (v.kind === "heartbeat" ||
+      v.kind === "steer" && !words.answered && !last.answered && last.says === words.says && last.to === words.to);
     if (joins) last.verdicts.push(v);
-    else lines.push({ key: `${v.at} ${v.kind}`, kind: v.kind, ...words, verdicts: [v] });
+    else lines.push({ key: `${v.at} ${v.kind} ${v.by.run?.session_id ?? v.by.kind} ${v.to?.session_id ?? ""}`, kind: v.kind, ...words, verdicts: [v] });
   }
   return lines.map((line) => {
     const count = line.verdicts.length;

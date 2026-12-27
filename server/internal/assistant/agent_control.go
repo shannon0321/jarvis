@@ -949,6 +949,7 @@ func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind,
 				s.recordBriefCompletion(ctx, t, briefCompletionReport, now)
 			}
 		} else {
+			s.keepWorkerInput(ctx, g)
 			s.signal(g)
 		}
 	}

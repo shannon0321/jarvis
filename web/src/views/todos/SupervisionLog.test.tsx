@@ -69,6 +69,22 @@ it("shows all that is missing behind a line that sends back, with what was found
   expect(location.pathname).toBe("/s/box/helper");
 });
 
+it("shows each answer with its action and time, and keeps replies without an excerpt readable", async () => {
+  const to = { machine_id: "box", session_id: "work" };
+  const reply = (minutes: number, says?: string) => verdict("steer", minutes, { to, signals: ["worker_input"], says });
+  await show([reply(1, "Keep the time zone"), reply(2, "Send CSV"), reply(3), verdict("steer", 4, { to, says: "Check the totals" })]);
+  expect(lines()).toHaveLength(4);
+  for (const [index, answer] of ["Keep the time zone", "Send CSV", ""].entries()) {
+    const text = button(lines()[index]).textContent;
+    expect(text).toContain(t("todos.verdict_answered"));
+    expect(text).toContain(answer);
+    expect(text).toContain(clock(at(index + 1)));
+    expect(text).toContain("→ Agent work");
+  }
+  expect(button(lines()[3]).textContent).toContain("Check the totals");
+  expect(button(lines()[3]).textContent).not.toContain(t("todos.verdict_answered"));
+});
+
 it("keeps the older lines behind one, unless a single one is left", async () => {
   const many = (count: number) => Array.from({ length: count }, (_, i) => verdict("rework", i * 10 + 1, { round: count - i, says: `Gap ${i}` }));
   await show(many(7));

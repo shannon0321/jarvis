@@ -22,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/redact"
 )
 
 // A managed question stays with the AI that can answer it or pass it up, for askroute.HolderWait at most
@@ -416,22 +417,46 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 // askAnswered keeps a supervisor's answer to a card of task todo (interaction_answer on a routed card) as the
 // task's decision: the agent's call, not the user's, made by conversation self.
 func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.Interaction, answers map[string]string, reason string) {
+	pairs := proto.QuestionAnswers(ix, proto.Resolution{Answers: answers})
+	reason = redact.Strict(reason, redactedMark)
+	choices := make([]string, 0, len(pairs))
+	for i := range pairs {
+		pairs[i].Question = redact.Strict(pairs[i].Question, redactedMark)
+		pairs[i].Answer = redact.Strict(pairs[i].Answer, redactedMark)
+		choices = append(choices, pairs[i].Answer)
+	}
+	detail := strings.Join(choices, " · ")
+	if detail == "" {
+		return
+	}
+	if why := oneLine(reason); why != "" {
+		detail += " — " + why
+	}
+	answer := supervision.Answer(self, leaderRef(ix.MachineID, ix.SessionID), detail, time.Now().UTC())
+	s.changeReports(ctx, todo, func(_ Todo, c *supervision.Control) bool {
+		c.Answers = supervision.KeepAnswer(c.Answers, answer)
+		return true
+	})
+	s.supervisorDecisions(ctx, todo, self, ix.ID, pairs, reason)
+}
+
+func (s *Service) supervisorDecisions(ctx context.Context, todo, self, source string, pairs []proto.QuestionAnswer, reason string) {
 	st := s.todoDB()
 	if st == nil {
 		return
 	}
 	at := decisionNow()
 	wrote := false
-	for i, q := range ix.Questions {
-		c := decisionText(answers[q.Question])
+	for i, q := range pairs {
+		c := decisionText(q.Answer)
 		if c == "" {
 			continue
 		}
 		ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
 			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reason), Source: db.DecisionSupervisor,
-			SourceSession: self, SourceMessage: ix.ID, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
+			SourceSession: self, SourceMessage: source, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
 		if err != nil {
-			s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)
+			s.logf("decisions: todo %s, answer %s: %v", todo, source, err)
 			return
 		}
 		wrote = wrote || ok

@@ -45,6 +45,20 @@ type DoneReport struct {
 	Evidence []string  `json:"evidence,omitempty"`
 }
 
+// WorkerInput is the question or blocker a worker reported, open until its supervisor replies.
+type WorkerInput struct {
+	ID   string    `json:"id"`
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+// WorkerAnswer is one delivered reply. A turn can answer several questions or have no supervision run at all.
+type WorkerAnswer struct {
+	At time.Time `json:"at"`
+	By string    `json:"by"`
+	RunSummary
+}
+
 func (c Control) Processed(event string) bool {
 	_, ok := c.ProcessedEvents[event]
 	return ok
@@ -161,7 +175,9 @@ type Control struct {
 	Liveness        *LivenessState                          `json:"liveness,omitempty"`
 	Readonly        bool                                    `json:"readonly,omitempty"`
 	// Reported are the workers' done reports, by machine/session: a worker's exit after one is the end of its work.
-	Reported map[string]DoneReport `json:"reported,omitempty"`
+	Reported map[string]DoneReport  `json:"reported,omitempty"`
+	Inputs   map[string]WorkerInput `json:"worker_inputs,omitempty"`
+	Answers  []WorkerAnswer         `json:"worker_answers,omitempty"`
 	// OwnSpecRev is the latest specification revision the supervisor wrote itself after reading or writing every
 	// revision before it (OwnSpecWrite): no news to it (SpecNews).
 	OwnSpecRev int `json:"own_spec_rev,omitempty"`
@@ -174,6 +190,8 @@ func (c Control) Clone() Control {
 	c.ProcessedEvents = maps.Clone(c.ProcessedEvents)
 	c.Execution = maps.Clone(c.Execution)
 	c.Reported = maps.Clone(c.Reported)
+	c.Inputs = maps.Clone(c.Inputs)
+	c.Answers = slices.Clone(c.Answers)
 	if c.Liveness != nil {
 		l := c.Liveness.Clone()
 		c.Liveness = &l

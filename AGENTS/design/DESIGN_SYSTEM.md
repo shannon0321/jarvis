@@ -971,7 +971,7 @@ tests read and a preview can serve.
     by themselves where they hold the Agent in the middle, and the root's also where nothing under it is at work; a press stands.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
     and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
-    recorded; no model sums them up, and no message to an Agent is ever shown as one.
+    recorded. A reply to a worker's question shows the answer with its time. Other instructions stay in the Agent's conversation.
   - *A goal has that line while anybody checks a part of it*: the latest verdict on a part, with the part's name, until something is concluded
     of the whole; under it who checks its parts (a supervisor Agent on the goal, else Main) and how many are open under them.
   - *Who does the work is what it runs on* (`lib/agent-runs.ts`): computer · directory · model · thinking effort, after its mark and its maker's logo, in

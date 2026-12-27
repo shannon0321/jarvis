@@ -47,8 +47,8 @@ function Line({ todo, line }: { todo: Todo; line: LogLine }) {
       <button type="button" disabled={!behind} aria-expanded={behind ? open : undefined} onClick={() => setOpen(!open)}
         className="flex w-full items-start gap-2.5 rounded-control px-2.5 py-1.5 text-left text-meta leading-5 focus-ring-inset enabled:hover:bg-hover [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-3">
         <VerdictMark kind={mark} />
-        <span className={cx("min-w-0 flex-1 [overflow-wrap:anywhere]", quiet ? "text-ink-3" : "text-ink-2", !open && "line-clamp-2")}>
-          {word && <strong className="font-medium text-ink">{word}</strong>}{word && says && "  "}{says}{to && ` → ${to}`}
+        <span className={cx("min-w-0 flex-1 [overflow-wrap:anywhere]", quiet ? "text-ink-3" : "text-ink-2", !open && (line.answered ? "line-clamp-3" : "line-clamp-2"))}>
+          {word && <strong className="font-medium text-ink">{word}</strong>}{word && says && (line.answered ? <br /> : "  ")}{says}{to && ` → ${to}`}
         </span>
         <span className="shrink-0 text-label leading-5 text-ink-3 tabular-nums">{when(verdicts)}</span>
         <Chevron open={open} from="down" className={cx("mt-1 text-ink-3", !behind && "invisible")} />

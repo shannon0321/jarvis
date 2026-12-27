@@ -304,7 +304,7 @@ func (e *ParkEvidence) Clone() *ParkEvidence {
 type RunSummary struct {
 	Action string `json:"action"`
 	Detail string `json:"detail,omitempty"`
-	// To is the Agent (machine/session) a message went to. The message itself is in that Agent's conversation, never here.
+	// To is the Agent (machine/session) a message went to. A reply to a worker input carries its excerpt in Detail.
 	To string `json:"to,omitempty"`
 }
 

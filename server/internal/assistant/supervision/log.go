@@ -13,16 +13,15 @@ import (
 
 // ---- what a supervision came to ----
 //
-// The owner is told conclusions, not turns. A ledger keeps them in two places: its reviews, more than a quarter of which
-// are given in an ordinary turn of the main conversation, and its supervision runs, most of which conclude nothing. The
-// log is both as one list. It holds only what was recorded: a verdict, a wait, a question, a reason. No model sums it up,
-// and what a supervisor writes to an Agent is not in it.
+// Reviews and replies can come in ordinary turns. Each gets its own entry, together with what called for it
+// when it came in a supervision run. A run with neither is told by its recorded effect.
 
 // LogInput is what the log of a to-do's supervision is read from.
 type LogInput struct {
 	State      string
 	DoneWhen   []string
 	Reviews    []TaskReview
+	Answers    []WorkerAnswer
 	Runs       []Run
 	Escalation *Escalation
 	// Looked is the latest wait on an Agent that was at work, which is no review; nil when the latest ruling is another.
@@ -43,7 +42,10 @@ const logLine = 300 // characters of what a verdict says
 
 // ReadLog works out the verdicts of a supervision, newest first, and the one that stands.
 func ReadLog(in LogInput) assistantwire.TodoSupervisionLog {
-	log := make([]assistantwire.TodoVerdict, 0, len(in.Reviews)+len(in.Runs))
+	log := make([]assistantwire.TodoVerdict, 0, len(in.Answers)+len(in.Reviews)+len(in.Runs))
+	for _, a := range in.Answers {
+		log = append(log, in.ran(Run{At: a.At, Actor: a.By, Summary: a.RunSummary, Signals: []string{"worker_input"}}))
+	}
 	from := map[int]int{} // the entry of each review
 	for i, r := range in.Reviews {
 		if v, ok := in.reviewed(r); ok {
@@ -54,8 +56,17 @@ func ReadLog(in LogInput) assistantwire.TodoSupervisionLog {
 	for _, run := range in.Runs {
 		gave := false
 		for i, r := range in.Reviews {
-			if at, ok := from[i]; ok && gaveReview(run, r) {
+			if at, ok := from[i]; ok && givenBy(run, r.Reviewer, r.At) {
 				gave, log[at].Signals = true, MergeSignals(log[at].Signals, run.Signals)
+			}
+		}
+		for i, a := range in.Answers {
+			if givenBy(run, a.By, a.At) {
+				log[i].Signals = MergeSignals(log[i].Signals, run.Signals)
+				if run.Look != nil {
+					log[i].Until = run.Look.Until
+				}
+				gave = true
 			}
 		}
 		if !gave {
@@ -70,10 +81,10 @@ func ReadLog(in LogInput) assistantwire.TodoSupervisionLog {
 	return assistantwire.TodoSupervisionLog{Verdict: in.standing(log), Log: log}
 }
 
-// gaveReview: review r was given in supervision run run, by whoever ran it.
-func gaveReview(run Run, r TaskReview) bool {
+// Given in this supervision run by the supervisor that ran it.
+func givenBy(run Run, by string, at time.Time) bool {
 	_, conversation, _ := strings.Cut(run.Actor, "/")
-	return r.Reviewer != "" && (run.Actor == "" || r.Reviewer == run.Actor || r.Reviewer == conversation) && during(run, r.At)
+	return by != "" && (run.Actor == "" || by == run.Actor || by == conversation) && during(run, at)
 }
 
 func during(run Run, at time.Time) bool {
@@ -143,15 +154,21 @@ func (in LogInput) ran(run Run) assistantwire.TodoVerdict {
 			v.Kind = assistantwire.TodoVerdictKindSteer // a message to the worker, and when to look at it again
 		}
 	case EffectWorkerMessage:
-		v.Kind = assistantwire.TodoVerdictKindSteer // runs of before kept the message as their detail
+		v.Kind = assistantwire.TodoVerdictKindSteer
+		if did.To != "" { // legacy runs without a recipient kept the raw instruction here
+			v.Says = says
+		}
 	default:
 		v.Kind = assistantwire.TodoVerdictKindHeartbeat
 	}
 	if v.Kind == assistantwire.TodoVerdictKindSteer {
 		v.To = runRef(did.To)
 	}
-	if l := run.Look; l != nil && (v.Says == "" || v.Kind == assistantwire.TodoVerdictKindSteer) { // beside a verdict it is not what that says
-		v.Says, v.Until = cmp.Or(sentence(l.Says), v.Says), l.Until
+	if l := run.Look; l != nil && (v.Says == "" || v.Kind == assistantwire.TodoVerdictKindSteer) {
+		v.Until = l.Until
+		if did.Action != EffectWorkerMessage || v.Says == "" {
+			v.Says = cmp.Or(sentence(l.Says), v.Says)
+		}
 	}
 	return v
 }

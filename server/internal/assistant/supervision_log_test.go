@@ -67,7 +67,7 @@ func TestALookAtAnAgentAtWorkKeepsItsSentence(t *testing.T) {
 	}
 }
 
-// What a supervisor writes to a worker is in the worker's conversation. The run keeps that it wrote, and to whom.
+// An ordinary nudge stays in the worker's conversation. The run keeps that it wrote, and to whom.
 func TestAMessageToAWorkerIsNotKeptAsItsRunsSummary(t *testing.T) {
 	s, f, todo, w := zeroStallTask(t)
 	f.setSessions(w.MachineID, workerRow(w, proto.StatusWorking, time.Now()))
@@ -76,7 +76,7 @@ func TestAMessageToAWorkerIsNotKeptAsItsRunsSummary(t *testing.T) {
 		if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": w.SessionID, "text": words}); err != nil {
 			t.Fatal(err)
 		}
-	}, sigWorkerInput)
+	}, sigCheckDue)
 	runs := storedRuns(t, s, todo.ID)
 	if len(runs) != 1 || runs[0].Summary != (supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: w.MachineID + "/" + w.SessionID}) {
 		t.Fatalf("stored runs = %+v", runs)
@@ -84,6 +84,100 @@ func TestAMessageToAWorkerIsNotKeptAsItsRunsSummary(t *testing.T) {
 	log := s.supervisionLog(todoNow(s, todo.ID))
 	if v := log.Verdict; v == nil || v.Kind != assistantwire.TodoVerdictKindSteer || v.Says != "" || v.To == nil || v.To.SessionID != w.SessionID {
 		t.Fatalf("standing verdict = %+v", v)
+	}
+}
+
+func TestSupervisorAnswersReachTheTaskLog(t *testing.T) {
+	for _, actor := range []string{"server/conv1", "box/s1"} {
+		for _, tool := range []string{"interaction_answer", "agent_send"} {
+			t.Run(actor+"/"+tool, func(t *testing.T) {
+				var s *Service
+				var f *fakeHub
+				var task Todo
+				var w TodoAgent
+				if actor == "box/s1" {
+					s, f, _, task = escalatingLeader(t)
+					w, _ = workerAgent(task)
+				} else {
+					s, f, task, w = zeroStallTask(t)
+					f.setSessions(w.MachineID, workerRow(w, proto.StatusWorking, time.Now()))
+				}
+				ctx := t.Context()
+				const question = "Which region first?"
+				args := map[string]any{"session_id": w.SessionID}
+				choice, want := "East", "East — Closest to the users"
+				if tool == "interaction_answer" {
+					ix := askOn("ix_region", question, false, "East", "West")
+					ix.MachineID, ix.SessionID = w.MachineID, w.SessionID
+					f.withQueue(ix)
+					s.fleet.mu.Lock()
+					s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
+					s.fleet.mu.Unlock()
+					s.announce(ix)
+					args["interaction_id"], args["answers"], args["reason"] = ix.ID, map[string]string{question: choice}, "Closest to\n the users"
+				} else {
+					report := s.agentTool(ctx, w.MachineID, w.SessionID, "report_to_supervisor", mustMarshalJSON(t, map[string]string{"kind": "question", "text": question}))
+					if report.IsError {
+						t.Fatal(resultText(report))
+					}
+					args["text"] = "Start in the East.\nUse token=example."
+					choice, want = "Start in the East.\nUse token=[redacted]", "Start in the East. Use token=[redacted]"
+					if actor == "box/s1" {
+						args["todo_id"], args["next_check_in"], args["summary"] = task.ID, "45m", "Checking again after the export"
+					}
+				}
+				s.sendDigest(ctx)
+				s.supervise.runs.Started(actor, time.Now())
+				if actor == "box/s1" {
+					if result := leaderCall(s, tool, args); result.IsError {
+						t.Fatal(resultText(result))
+					}
+				} else if _, err := runJSON(t, s, "conv1", tool, args); err != nil {
+					t.Fatal(err)
+				}
+				s.recordSupervisionRuns(ctx, s.supervise.runs.Ended(actor, time.Now().Add(time.Millisecond))...)
+				runs := storedRuns(t, s, task.ID)
+				if len(runs) != 1 || runs[0].Summary.Detail != want || runs[0].Summary.Action != supervision.EffectWorkerMessage {
+					t.Fatalf("runs = %+v, want %q", runs, want)
+				}
+				log := itemLog(t, s, task.ID).Log
+				if len(log) != 1 || log[0].Kind != "steer" || log[0].Says != want || !slices.Contains(log[0].Signals, sigWorkerInput) ||
+					log[0].To == nil || log[0].To.SessionID != w.SessionID || log[0].At.Before(runs[0].At) {
+					t.Fatalf("wire = %+v", log)
+				}
+				if args["next_check_in"] != nil && log[0].Until.IsZero() {
+					t.Fatal("lost the next check beside the answer")
+				}
+				if body := (&todoEnv{t: t, s: s}).must("GET", "/api/v1/todos?rows=1", "").Body.String(); strings.Contains(body, want) {
+					t.Fatal("answer excerpt escaped into the task list")
+				}
+				rows, err := s.todoDB().ListTodoDecisions(ctx, task.ID, false)
+				if err != nil || len(rows) != 1 || rows[0].Question != question || rows[0].Choice != choice {
+					t.Fatalf("decisions = %+v, %v", rows, err)
+				}
+			})
+		}
+	}
+}
+
+func TestWorkerQuestionSurvivesRestartAndIsAnsweredOnlyOnce(t *testing.T) {
+	store := todoTestDB(t)
+	s, _, _, task := escalatingLeaderOn(t, store)
+	w, _ := workerAgent(task)
+	if result := s.agentTool(t.Context(), w.MachineID, w.SessionID, "report_to_supervisor", json.RawMessage(`{"kind":"question","text":"Which format?"}`)); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	s, f := newQuietServiceOn(t, store)
+	holdDigests(s)
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle}, workerRow(w, proto.StatusWorking, time.Now()))
+	for _, text := range []string{"CSV", "An ordinary nudge"} {
+		if res := leaderCall(s, "agent_send", map[string]any{"todo_id": task.ID, "text": text}); res.IsError {
+			t.Fatal(resultText(res))
+		}
+	}
+	log := itemLog(t, s, task.ID).Log
+	if len(log) != 1 || log[0].Says != "CSV" {
+		t.Fatalf("ordinary turn log = %+v", log)
 	}
 }
 

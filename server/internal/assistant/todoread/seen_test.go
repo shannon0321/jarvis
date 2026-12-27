@@ -128,6 +128,17 @@ func TestOwnTodoUpdateRefreshesTheWritersReadMark(t *testing.T) {
 	}
 }
 
+func TestDecisionsWithoutQuestionsShowJustTheChoice(t *testing.T) {
+	t.Parallel()
+	snap := Snapshot{Decisions: []DecisionReading{
+		{Row: db.TodoDecisionRow{Choice: "Keep both formats"}},
+		{Row: db.TodoDecisionRow{Question: "Which first?", Choice: "CSV"}},
+	}}
+	if got := snap.Render(time.UTC); !strings.Contains(got, "decisions in force:\n- Keep both formats\n- Which first? → CSV\n") {
+		t.Fatal(got)
+	}
+}
+
 func TestOverviewCapsEvidenceAndDecisionsUnlessAsked(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)

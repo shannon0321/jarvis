@@ -217,7 +217,11 @@ func WriteDecision(b *strings.Builder, d db.TodoDecisionRow, earlierOutcome, pri
 	if earlierOutcome {
 		question = "Earlier phase outcome"
 	}
-	fmt.Fprintf(b, "- %s → %s", textfmt.Clip(textfmt.OneLine(question), 160), textfmt.Clip(textfmt.OneLine(d.Choice), 160))
+	b.WriteString("- ")
+	if q := textfmt.OneLine(question); q != "" {
+		b.WriteString(textfmt.Clip(q, 160) + " → ")
+	}
+	b.WriteString(textfmt.Clip(textfmt.OneLine(d.Choice), 160))
 	if !at.IsZero() {
 		phase := "current completion"
 		if prior {

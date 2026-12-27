@@ -5,17 +5,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/todorecord"
-
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // The run summaries of a supervisor's effects that no review or escalation records.
 const (
 	// NoEffect: the run changed nothing on the to-do that the ledger can see.
 	NoEffect = "no_effect"
-	// EffectWorkerMessage: the supervisor's message reached the to-do's worker (To). Its words are not kept: they are in the
-	// worker's conversation, and are no conclusion.
+	// EffectWorkerMessage names the worker reached (To). Only an answer has a Detail.
 	EffectWorkerMessage = "worker_message"
 	// EffectScheduledCheck: the supervisor armed the to-do's next check (also a parked review's summary).
 	EffectScheduledCheck = "scheduled_check"
@@ -25,6 +23,10 @@ const (
 
 type RunSummary = todorecord.RunSummary
 
+func Answer(by, to, detail string, at time.Time) WorkerAnswer {
+	return WorkerAnswer{At: at, By: by, RunSummary: RunSummary{Action: EffectWorkerMessage, To: to, Detail: sentence(detail)}}
+}
+
 // RunEffect is one effect a supervisor had on a to-do while its run went on, noted where the tool call was handled.
 type RunEffect struct {
 	RunSummary
@@ -33,15 +35,17 @@ type RunEffect struct {
 
 // Summarize uses the observed turn boundary and the source of the persisted action. Main's reviews use its
 // conversation id; leader actions use machine/session. A review or escalation in the run wins over the run's other
-// effects on todo (Effects); without either the latest effect is the summary.
-func (u RunUpdate) Summarize(todo string, reviews []TaskReview, escalation *Escalation) RunSummary {
+// effects on todo. An answer stands ahead of a nudge or the next scheduled check.
+func (u RunUpdate) Summarize(todo string, reviews []TaskReview, escalation *Escalation, answers ...WorkerAnswer) RunSummary {
 	_, conversation, _ := strings.Cut(u.Source, "/")
 	summary := RunSummary{Action: NoEffect}
 	var latest time.Time
 	set := func(at time.Time, actor string, did RunSummary) {
 		if actor != "" && (actor == u.Source || actor == conversation) && !at.Before(u.Run.At) && at.Before(u.EndedAt) && at.After(latest) {
 			latest, summary = at, did
-			summary.Detail = textfmt.Clip(textfmt.OneLine(did.Detail), 200)
+			if did.Action != EffectWorkerMessage {
+				summary.Detail = textfmt.Clip(textfmt.OneLine(did.Detail), 200)
+			}
 		}
 	}
 	for _, review := range reviews {
@@ -53,6 +57,12 @@ func (u RunUpdate) Summarize(todo string, reviews []TaskReview, escalation *Esca
 	}
 	if e := escalation; e != nil {
 		set(e.At, e.From, RunSummary{Action: e.Kind, Detail: e.Text})
+	}
+	if summary.Action != NoEffect {
+		return summary
+	}
+	for _, a := range answers {
+		set(a.At, a.By, a.RunSummary)
 	}
 	if summary.Action != NoEffect {
 		return summary

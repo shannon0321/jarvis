@@ -37,6 +37,7 @@ func (v *Supervision) settle(state string, at time.Time) {
 	v.State, v.Parked, v.PendingSince = state, nil, nil
 	v.NextCheckAt, v.CheckNote, v.Escalation = nil, "", nil
 	v.Control.Closeout, v.Control.Execution, v.Control.Liveness, v.Control.Reported = nil, nil, nil, nil
+	v.Control.Inputs = nil
 }
 
 // ControlPhaseFor is where to-do t's supervision stands: its stage (projection.StageOf), by the holds of the ledger and of

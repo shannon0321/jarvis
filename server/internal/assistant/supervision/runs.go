@@ -13,6 +13,10 @@ import (
 )
 
 type Run = todorecord.Run
+type WorkerAnswer = todorecord.WorkerAnswer
+type WorkerInput = todorecord.WorkerInput
+
+const historyLimit = 50
 
 // KeepRun adds a completed turn to an oldest-first history of at most 50 unique runs. Two supervisors on one computer can
 // begin within the same list, which gives both turns one time.
@@ -30,7 +34,12 @@ func KeepRun(history []Run, run Run) []Run {
 	}
 	history = append(slices.Clone(history), run)
 	slices.SortFunc(history, func(a, b Run) int { return a.At.Compare(b.At) })
-	return slices.Clone(history[max(0, len(history)-50):])
+	return slices.Clone(history[max(0, len(history)-historyLimit):])
+}
+
+// KeepAnswer retains the same depth of answer history as run history, independently of turn boundaries.
+func KeepAnswer(history []WorkerAnswer, answer WorkerAnswer) []WorkerAnswer {
+	return append(slices.Clone(history[max(0, len(history)+1-historyLimit):]), answer)
 }
 
 // Targets records why this delivery woke the supervisor for each affected task.

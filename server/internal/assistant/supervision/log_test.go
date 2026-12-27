@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,7 +98,7 @@ func TestALookIsNothingToWhoSchedulesByTheRuns(t *testing.T) {
 var logAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // A look stands beside what else its turn did, and takes no words from it: a question is what was asked, a rework what is missing
-// (its review can be gone: 20 are kept, and 50 runs), a park a wait. Only a message has none, and says what the look did.
+// (its review can be gone: 20 are kept, and 50 runs), a park a wait. A nudge without an answer says what the look did.
 func TestALookTakesNoWordsFromWhatItsTurnDid(t *testing.T) {
 	t.Parallel()
 	look := &todorecord.Look{Says: "It goes on", Until: logAt.Add(time.Hour)}
@@ -110,12 +111,30 @@ func TestALookTakesNoWordsFromWhatItsTurnDid(t *testing.T) {
 		{RunSummary{Action: EffectScheduledCheck, Detail: "The change is approved"}, assistantwire.TodoVerdictKindWaiting, "The change is approved"},
 		{RunSummary{Action: EffectScheduledCheck, Detail: "It goes on", To: "box/work"}, assistantwire.TodoVerdictKindSteer, "It goes on"},
 		{RunSummary{Action: EffectWorkerMessage, To: "box/work"}, assistantwire.TodoVerdictKindSteer, "It goes on"},
+		{RunSummary{Action: EffectWorkerMessage, To: "box/work", Detail: "Keep CSV"}, assistantwire.TodoVerdictKindSteer, "Keep CSV"},
 		{RunSummary{Action: NoEffect}, assistantwire.TodoVerdictKindHeartbeat, "It goes on"},
 	} {
 		log := ReadLog(LogInput{Runs: []Run{{At: logAt, DurationMs: 30000, Actor: "server/conv1", Summary: c.did, Look: look}}}).Log
 		if len(log) != 1 || log[0].Kind != c.kind || log[0].Says != c.says {
 			t.Errorf("%s: %+v", c.did.Action, log)
 		}
+	}
+}
+
+func TestAnswersStandAloneAndSurviveAReviewInTheSameRun(t *testing.T) {
+	t.Parallel()
+	run := Run{At: logAt, Actor: "box/lead", DurationMs: 10000, Signals: []string{"check_due"}}
+	answers := []WorkerAnswer{
+		Answer("box/lead", "box/a", "First", logAt.Add(-time.Second)),
+		Answer("box/lead", "box/b", "Second", logAt.Add(time.Second)),
+		Answer("box/lead", "box/a", strings.Repeat("界", 500), logAt.Add(2*time.Second)),
+	}
+	review := TaskReview{At: logAt.Add(3 * time.Second), Reviewer: run.Actor, Verdict: "accepted"}
+	log := ReadLog(LogInput{Runs: []Run{run}, Answers: answers, Reviews: []TaskReview{review}}).Log
+	if len(log) != 4 || !log[0].Final || log[1].Says != strings.Repeat("界", logLine)+"…" ||
+		log[2].Says != "Second" || log[2].To.SessionID != "b" || log[3].Says != "First" ||
+		!slices.Equal(log[1].Signals, []string{"worker_input", "check_due"}) || !slices.Equal(log[3].Signals, []string{"worker_input"}) {
+		t.Fatalf("log = %+v", log)
 	}
 }
 
