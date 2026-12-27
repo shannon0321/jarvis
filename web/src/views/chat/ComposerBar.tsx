@@ -1,14 +1,5 @@
-// The row under a message box, the same in the main conversation, in an Agent's, for a new Agent and for a first message. At its right
-// how the words are taken: the model, how hard it thinks, what it may do without asking. At its left where they go. Flat words on the
-// page: each value is a press of its own and opens its choice over the row.
-//
-// It stays in sight under every box. The owner asked for exactly this row on 2026-11-12 (#5324). On 2026-12-25 it had moved into the
-// title's menu for some hours, and the owner asked twice for it back, by name: the model, the thinking effort, the computer and the
-// directory. None of the four may be missing, on a phone neither.
-//
-// And it is one line. On the owner's phone it took two, and at 13:15 that day they asked for all of it in one line, the permission as an
-// icon alone, and smaller type for the whole of it rather than a second line.
-// The owner's ask (2026-12-27) keeps CLI quota in the sidebar, including on phones. The ring here is for conversation context.
+// The owner's ask (2026-12-27) keeps context, model, effort and permission on one line. The ring opens
+// Session info with the computer and directory. Only a new Agent draft picks them here. Quota stays in the sidebar.
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -106,36 +97,32 @@ function PlacePart({ mark, word, title, onOpen, className, part }: {
   mark: IconName;
   word: string;
   title?: string;
-  onOpen?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onOpen: (e: MouseEvent<HTMLButtonElement>) => void;
   className?: string;
-  part: "computer" | "directory" | "branch";
+  part: "computer" | "directory";
 }) {
-  const shape = cx(
-    "flex h-7 min-w-0 items-center gap-1 rounded-chip px-(--pad) @max-[420px]/composer:gap-0.5 leading-7 whitespace-nowrap",
-    onOpen && "touch-hit pointer-coarse:min-w-11 motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover hover:text-ink focus-visible:z-10",
-    className,
+  return (
+    <button data-place-part={part} type="button" title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}
+      className={cx(VALUE, "touch-hit min-w-0 pointer-coarse:min-w-11 motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover hover:text-ink focus-visible:z-10", className)}>
+      <Icon name={mark} size={14} className="shrink-0" />
+      <span className="min-w-0 truncate">{word}</span>
+    </button>
   );
-  const words = <><Icon name={mark} size={14} className="shrink-0" /><span className="min-w-0 truncate">{word}</span></>;
-  return onOpen
-    ? <button data-place-part={part} type="button" className={shape} title={title} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>{words}</button>
-    : <span data-place-part={part} className={shape} title={title}>{words}</span>;
 }
 
-export function BarPlace({ computer, computerMark = "machine", directory, branch, title, onOpen, onComputer }: {
+export function BarPlace({ computer, computerMark, directory, title, onOpen, onComputer }: {
   computer: string;
-  computerMark?: IconName;
+  computerMark: IconName;
   directory?: string;
-  branch?: string;
   title?: string;
-  onOpen?: () => void;
-  onComputer?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onOpen: () => void;
+  onComputer: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   if (!computer && !directory) return null;
   return (
     <div data-composer-place className={cx("flex max-w-full grow basis-0 items-center", computer && directory ? "min-w-35 @max-[420px]/composer:min-w-34 @max-[340px]/composer:min-w-22" : "min-w-11")}>
       {computer && <PlacePart part="computer" mark={computerMark} word={computer} title={computer} onOpen={onComputer} />}
       {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={cx(YIELDS, "@max-[520px]/composer:min-w-17! @max-[420px]/composer:min-w-16! @max-[340px]/composer:min-w-11!")} />}
-      {branch && <PlacePart part="branch" mark="branch" word={branch} className="max-w-40 min-w-0 shrink-[1000000] @max-[520px]/composer:hidden" />}
     </div>
   );
 }

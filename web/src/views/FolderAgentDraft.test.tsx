@@ -77,7 +77,7 @@ describe("FolderAgentDraft New Session layout", () => {
             { id: "w3", machine_id: "box-1", source: "herdr", source_id: "sp3", cwd: "/trees/one", workspace_kind: "worktree", branch: "one" },
           ] }));
         }
-        if (url.includes("/dirs?")) return new Response(JSON.stringify({ path: "/workspace", entries: [] }));
+        if (url.includes("/dirs?")) return new Response(JSON.stringify({ path: "/workspace", entries: [{ name: "gamma", path: "/workspace/gamma" }] }));
         if (url.includes("/launchers/codex/models")) {
           return new Response(JSON.stringify({
             agent: "codex",
@@ -148,20 +148,23 @@ describe("FolderAgentDraft New Session layout", () => {
     vi.restoreAllMocks();
   });
 
-  it("says under the box where the words go, follows the choice, and opens the folder's choice from there", async () => {
+  it("switches computers and opens the folder picker from the unsent draft bar", async () => {
     state.machines[1] = { ...state.machines[1], os: "linux" };
     await draw();
     const place = () => host.querySelector<HTMLElement>("[data-composer-bar] [data-composer-place]")!;
     const folder = () => place().querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
     const marks = () => [...place().querySelectorAll("svg")].map((mark) => mark.getAttribute("data-icon"));
     expect([place().textContent, folder().title, marks()]).toEqual(["dev-boxalpha", "dev-box\n/workspace/alpha", ["machine", "folder"]]);
-    act(() => host.querySelector<HTMLButtonElement>("[data-testid=card-choose-device]")!.click());
+    act(() => place().querySelector<HTMLButtonElement>("[data-place-part=computer]")!.click());
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((item) => item.textContent?.includes("laptop"))!.click());
     // a computer is drawn as what it is, in the card as under the box
     expect([place().textContent?.startsWith("laptop"), marks()[0], host.querySelector("[data-testid=card-choose-device] svg")!.getAttribute("data-icon")]).toEqual([true, "server", "server"]);
     act(() => folder().click());
     await flush();
     expect(document.querySelector("[role=dialog]")?.textContent).toContain(t("newagent.folder"));
+    act(() => host.querySelector<HTMLElement>('[data-folder="/workspace/gamma"]')!.click());
+    expect(folder().title).toBe("laptop\n/workspace/gamma");
+    expect(host.querySelector("[role=dialog]")).toBeNull();
   });
 
   it("gives a finger 44 px on every choice in the card", async () => {
@@ -193,7 +196,7 @@ describe("FolderAgentDraft New Session layout", () => {
     const choices = host.querySelector("[data-composer-bar]")!;
     const card = host.querySelector("[data-testid=new-session-projects]")!, place = choices.querySelector("[data-composer-place]")!;
     for (const word of ["dev-box", "alpha"]) {
-      // once to be chosen, once where the words go (the row under every message box), and nowhere else
+      // The project card and the draft pickers agree.
       expect([card.textContent!.split(word).length - 1, place.textContent!.split(word).length - 1, host.textContent!.split(word).length - 1]).toEqual([1, 1, 2]);
     }
 

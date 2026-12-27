@@ -1,9 +1,6 @@
-// What a conversation runs on and how hard it thinks: the first two values of the row under a message box (ComposerBar.tsx, #5032,
-// after Cindy's model selector). The model opens the unified model panel (ui/model-panel/ModelPanel.tsx), the thinking effort its
-// levels (LevelMenu.tsx). The Agent's mark comes first and only once (#5497). The composer card is a container: under 520 px the
-// launcher's name gives way, under 420 px a model with a shorter name of its own has that one, and only a name that leaves no room for a
-// shortened computer and directory is cut. What was chosen for the next message stands there with a clock until that message goes; the
-// tooltip says what runs until then.
+// The model opens the model panel and the thinking effort opens the level menu. Under 520 px the launcher
+// name gives way, and under 420 px the model uses its short name. A clock marks a choice for the next
+// message. The tooltip says what runs until then.
 import { memo, type Ref } from "react";
 import { t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";

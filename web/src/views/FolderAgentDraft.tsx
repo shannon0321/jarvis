@@ -358,7 +358,6 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
           mention={{ cwd, self: draftKey, fileManager: manager, files: () => [] }}
           blocked={blocked}
           onSend={send}
-          // where the words go, as under every message box; a press chooses the folder again
           bar={<ComposerBar place={<BarPlace computer={machineLabel} computerMark={computerIcon(machine)} directory={cwd ? projectName({ cwd }) : undefined}
             title={[machineLabel, cwd].filter(Boolean).join("\n")} onComputer={deviceMenu.open} onOpen={() => setFolderDialogOpen(true)} />}>{modelControl}{permissionControl}</ComposerBar>} />
       </div>

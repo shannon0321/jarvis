@@ -368,24 +368,21 @@ a new screen reuses the one beside it.
   overlays are `ComposerPanel.tsx` (`+` and `@`) and `SlashPalette.tsx` (`/`). They open above whatever the chat keeps over the box
   (the tray, a goal), never across it. From `+` with a mouse on a wide screen and nothing over the box it grows out of the box; on a
   finger's screen it too stands above the box and the row under it, and has a ✕.
-- **The row under the box** (`ComposerBar.tsx`) is the same in the main conversation, an Agent's, New Agent and a first message, and it
-  stays in sight: the owner looks there for the model, the thinking effort, the computer and the directory, and none of the four may be
-  missing at any width. At its right stand the model with its maker's logo, the effort and the permission, each a press that opens its
-  own choice over the row. At its left, in quiet ink, stands where the words go: the computer, the project's directory and the branch
-  (`lib/session-place.ts`), never a folder made up for a worktree nor a branch that is only an id. Its tip has the whole paths, and a
-  press shows the files there. CLI quota summaries stay in the sidebar footer, including in the phone drawer. No composer shows them.
-- It is one line of 28 px at every width, whatever it says: the message box never moves with a word under it. It is flat: words on the page,
-  no frame, no ground at rest, 12 px between the parts, 10 in a narrow box. The parts of the place have a small mark before them.
-- In a conversation the 18 px ring next to the model opens Session info in the right column or on its own phone page.
+- **The row under the box** (`ComposerBar.tsx`) keeps the context ring, model, thinking effort and permission together
+  in Main and Agent chats (the owner's ask, 2026-12-27). Only an unsent New Agent draft has computer and directory
+  pickers on the left. CLI quota stays at the foot of the sidebar, including in the phone drawer.
+- The row stays on one line of 28 px at every width. It is flat, with no frame or ground at rest.
+- The 18 px context ring opens Session info in the right column or on its own phone page. Below context usage,
+  show the work computer, full working directory and branch when present. Open the computer or project files from
+  their values. Long paths wrap and copy in full.
   The arc is blue, orange from 80% or during compaction, and red from 90% or on a mismatch. A broken circle means
   the share is unknown. Its tip and spoken label give token counts and rollover state without a percentage.
   Main starts on Tasks. Task pages have no session status button.
   Session info groups subagents and background tasks once each, with finished work folded and empty groups hidden.
 - The permission is the symbol its row in the menu has, an open padlock for Full access.
   Its tip says its name and what it means. Full access is red, and the modes that act or plan by themselves have their own colour.
-- What gives way, in this order: the branch, which a narrow box (under 520 px, a phone) never has; there the size of the whole row, 12 px to
-  11, or 10.5 on the narrowest, and the room between the parts with it; the directory, then the computer, which end in "…" after a few
-  letters; last a very long model name. The effort and the permission never do.
+- In a narrow box, shrink spacing and type to fit. In drafts the directory gives way before the computer.
+  A long model name shortens last. Effort and permission stay whole.
 - A small chevron marks what can be chosen, and what can only be read has none and quieter ink. The permission has none, nor has anything in a
   narrow box. A clock stands before what waits for the next message.
 - Bubbles: the user's own message is `--user-bubble`; a relayed message and a tool's inline detail stay
@@ -1129,7 +1126,7 @@ lists done, not applicable or deviated with the reason, and attach the evidence 
 2. **Less means gone.** Does the change delete more than it adds, and leave nothing behind a switch? If something was
    called ugly: was leaving it out tried before drawing it better?
 3. **What is in force is in sight, a rare choice is behind the `…`.** Does everything that says "this is how it is now"
-   stand where it acts, however seldom it is changed (model, level, computer, folder, quota)?
+   stand where it acts (model and level in chat, computer and folder in drafts and Session info, quota in the sidebar)?
 4. **Who has the baton is always in sight, and it is true.** With the title covered, does every piece of work under way
    say who has it and whom it waits for next? Do the parts add up to the total? A page that says what is not so is an
    incident, not a blemish.

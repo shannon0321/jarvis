@@ -178,6 +178,7 @@ describe("beside the page", () => {
     await open();
     await click(link("/s/mac/s1"));
     expect(seen()).toEqual(["/s/mac/s1", "standing", "inspector", "Ship the release"]);
+    expect([...rail()!.querySelectorAll("[data-session-location] dd")].map((row) => row.textContent)).toEqual(["MacBook", "/code"]);
     await click(wayBack());
     expect(seen()).toEqual(["/s/mac/s1", "standing", "t1", "Collector"]);
     await click(wayBack());

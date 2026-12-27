@@ -1,9 +1,9 @@
 // Session info in the right column or phone page for the selected conversation.
-// 1. Context usage (Manager limit_tokens, /compact, default-collapsed breakdown)
+// 1. Context usage, compaction and the session's work location.
 // 2. Foreground running commands / wait / interactive terminal (sanitized commandName, jumpToCall)
 // 3. Background commands & tasks (3-tier running / waiting / ended inside one flat Glide, 700ms DrawnTick, 2s log tail)
 // 4. CLI internal subagents (Model A + Model B with model & activity parity, 3-tier inside one flat Glide)
-// 5. On-demand changes, team/sides, independent output files, and quiet copyable path/branch footer.
+// 5. On-demand changes, team/sides and independent output files.
 // Blocks with no data hide completely (0px).
 import "./AgentInspector.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +26,7 @@ import { usePathLinks } from "../../lib/path-presence";
 import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { navigate } from "../../lib/router";
 import { stopBackgroundTask } from "../../lib/session-actions";
+import { placeOf } from "../../lib/session-place";
 import { stateName } from "../../lib/state-labels";
 import { getSession, useStore } from "../../lib/store";
 import { followChildSession, followSubagentLink } from "../../lib/subagent-link";
@@ -35,13 +36,14 @@ import type { BackgroundTaskSnapshot, Item, Machine, Session } from "../../lib/t
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { waitLine, waitOf } from "../../lib/waits";
 import { tsMs, workDuration } from "../../lib/work-groups";
-import { Button, Collapse, copyText, cx, IconButton, Spinner, toast, useNow } from "../../ui/atoms";
+import { Button, Collapse, cx, IconButton, Spinner, toast, useNow } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { PageHead, usePhonePage } from "../../ui/PageHead";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { StatusMark } from "../../ui/StatusMark";
 import { RenameDialog, SessionInfoDialog } from "../chat/SessionDialogs";
+import { SessionLocation } from "../chat/SessionLocation";
 import { OverviewContext, overviewButton, overviewRow } from "../chat/SessionOverviewCards";
 import { turnPhaseWords } from "../chat/WorkGroup";
 import type { TaskStep } from "../../lib/entry";
@@ -234,7 +236,6 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const phone = usePhonePage() !== null;
   const [infoOpen, setInfoOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const [copiedPath, setCopiedPath] = useState(false);
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [fgShowAll, setFgShowAll] = useState(false);
   const [bgWaitingUserOpen, setBgWaitingUserOpen] = useState<boolean | null>(null);
@@ -340,7 +341,8 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const subSpins = !fgSpins && !bgSpins && subs.running.length > 0;
 
   const renames = phone && !main && sessionCanRename(session);
-  const pathText = [shortPath(cwd), session.branch].filter(Boolean).join(" · ");
+  const files = cwd && placeOf(session, machineName).directory
+    ? () => { if (current()) openPanel({ kind: "files", mid, sid, cwd }); } : undefined;
 
   // Key on OverviewContext's rendered structural sections so arriving telemetry figures glide the card below smoothly
   // instead of jumping 113 px (G4, insp-context), while leaving noop text/timestamp updates zero-motion.
@@ -362,7 +364,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   // One structural order key for the entire inspector body so every section below a changing list glides smoothly
   // on DEPTH instead of jumping in one frame (G4).
   const inspectorOrder = [
-    `ctx:${ctxSig}`,
+    `ctx:${ctxSig}`, machineName, cwd, session.branch,
     hasForeground ? `fg:${Boolean(interactiveTerm)}:${fgShowAll ? fgTools.length : Math.min(fgTools.length, MAX_DIRECT_FOREGROUND)}:${working}:${Boolean(wait)}` : "no-fg",
     hasBackground ? [
       bgHold.topActive.map((i) => i.id).join(","),
@@ -378,16 +380,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
     changes ? `ch:${changes.files.length}` : "",
     chat?.team || chat?.sides || renames ? `more:${Boolean(chat?.team)}:${chat?.sides?.count ?? 0}:${renames}` : "",
     independentOutputs.length ? `out:${independentOutputs.length}:${outputsOpen}` : "",
-    pathText ? "path" : "",
   ].join("|");
-
-  const copyFooterPath = () => {
-    if (!cwd) return;
-    void copyText(cwd).then(() => {
-      setCopiedPath(true);
-      window.setTimeout(() => setCopiedPath(false), 1500);
-    });
-  };
 
   return (
     <aside data-agent-inspector className="flex min-h-0 flex-1 flex-col bg-canvas max-sm:bg-page">
@@ -424,6 +417,11 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
                 rules={presentRules}
                 openRule={openRule}
               />
+            </div>
+
+            <div data-flip="insp-location" className="px-4 pb-3">
+              <SessionLocation machineName={machineName} cwd={cwd} branch={session.branch}
+                onComputer={() => navigate({ name: "machine", mid })} onFiles={files} />
             </div>
 
             {hasLiveSurface && (
@@ -565,23 +563,6 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
                   </ul>
                 </Collapse>
               </section>
-            )}
-
-            {pathText && (
-              <footer data-flip="insp-footer" className="inspector-section relative z-1" data-inspector-footer>
-                <button
-                  type="button"
-                  data-rail-stop
-                  data-inspector-copy-path
-                  onClick={copyFooterPath}
-                  title={cwd}
-                  aria-label={t(copiedPath ? "chat-sessionoverview.copied" : "chat-sessionoverview.copy_path")}
-                  className={cx(overviewRow, overviewButton, "-mx-2 w-[calc(100%+16px)] px-2 text-label text-ink-3")}
-                >
-                  <span className="min-w-0 flex-1 truncate font-mono text-submeta">{pathText}</span>
-                  <Icon name={copiedPath ? "check" : "copy"} size={13} className={cx("shrink-0", copiedPath ? "text-green" : "text-ink-3")} />
-                </button>
-              </footer>
             )}
           </Glide>
         </div>

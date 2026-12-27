@@ -125,7 +125,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   });
   const { actions, picker, endPick, forwardFrom } = messageActions;
   const composer = useChatComposer(mid, sid, {
-    isMain, embedded, clears: chat.clears, session, named: chat.gone ? archivedHere : named, machineName, away, items: tailItems,
+    isMain, embedded, clears: chat.clears, session, named: chat.gone ? archivedHere : named, away, items: tailItems,
   });
   const recovery = useChatRecovery({
     mid, sid, session, isMain, lines: projection.latestLines, items: tailItems, transcriptItems: latest.items, focusComposer: focus.focusComposer,

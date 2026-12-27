@@ -4,7 +4,6 @@
   "aria_effort": "选择思考强度。当前：{effort}",
   "aria_effort_pending": "选择思考强度。下条消息：{effort}",
   "current_and_next": "当前：{current}\n下条消息：{next}",
-  "workspace": "工作区",
   "effort": "思考强度",
   "loading": "正在读取模型…",
   "failed": "模型读取失败",

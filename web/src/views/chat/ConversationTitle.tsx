@@ -1,6 +1,5 @@
-// A conversation's name, which is the button of its menu. The menu has where it works, and then what can be done with an Agent, the
-// same as from its row (AgentMenus.tsx). What is rarely wanted is behind Details. What it runs on, what it may do and
-// where it works stand under its box (ComposerBar.tsx), and are not said here again.
+// The conversation title opens its menu. Model and permission controls stay under the box.
+// Session info shows where the conversation runs.
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { appArchiveDeps, restoreAgent, useArchived } from "../../lib/agent-archives";

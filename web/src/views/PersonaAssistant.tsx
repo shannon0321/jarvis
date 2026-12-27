@@ -4,7 +4,6 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import type { MentionSource } from "./chat/ComposerPanel";
 import { startConversation } from "../lib/assistant-start";
 import { storePageDraft } from "../lib/drafts";
-import { computerIcon } from "../lib/computer-icon";
 import { mainConversation } from "../lib/conversation-role";
 import { feedCacheScope } from "../lib/feed-cache";
 import { startOfDay } from "../lib/feed";
@@ -21,11 +20,10 @@ import { ChatEdges, useChatColumn } from "./chat/ChatColumn";
 import { ChatView, Header } from "./chat/ChatView";
 import { UserBubble } from "./chat/SegmentView";
 import { Composer, type Outgoing } from "./chat/Composer";
-import { BarPlace, ComposerBar } from "./chat/ComposerBar";
+import { ComposerBar } from "./chat/ComposerBar";
 import { AssistantModelPill } from "./chat/ModelPill";
 import { ModeValue } from "./chat/mode-chip";
 import { pickerIcon } from "../lib/header-mode";
-import { machineWithHub } from "../lib/mesh";
 import { BYPASS_MODE, BYPASS_WARNING, PERMISSION_MODES } from "../lib/session-actions";
 import { PersonaAvatar } from "./assistant/Persona";
 import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate } from "./assistant/Readiness";
@@ -223,15 +221,13 @@ function Starter({ cleared }: { cleared?: boolean }) {
     : SUGGESTIONS.map((x) => ({ key: x, title: x, onClick: () => fill(x) }));
   const setup = Boolean(gate.step);
   const mid = assistant?.machine_id ?? "";
-  const machineName = useStore((s) => (mid ? machineWithHub(mid, s.machines) : ""));
-  const computerMark = useStore((s) => computerIcon(s.machines.find((m) => m.id === mid)));
   const bar = useMemo(
     () => (
-      <ComposerBar place={<BarPlace computer={machineName} computerMark={computerMark} />}>
+      <ComposerBar>
         {assistant && !sending && <><AssistantModelPill mainStart />{!setup && <StarterPermissionChip value={starterMode} onChange={setStarterMode} />}</>}
       </ComposerBar>
     ),
-    [machineName, computerMark, assistant, sending, setup, starterMode],
+    [assistant, sending, setup, starterMode],
   );
   return (
     // data-new-conversation: the page the shared sync scenarios start a conversation from (spec/fixtures/sync, #1382)

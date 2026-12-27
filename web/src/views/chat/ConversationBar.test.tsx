@@ -1,23 +1,20 @@
 // @vitest-environment jsdom
-// The row under the box of a conversation: at its left where the words go, at its right the model, the thinking effort and the
-// permission, the context sits beside the model in Main and in an Agent. It keeps its place while there is nothing to say yet.
+// Main and Agent chats keep one line of controls. Only a new Agent draft picks where to run.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { column } from "../../lib/entry";
-import { getPanel } from "../../lib/panel";
 import { resetModelListsForTests } from "../../lib/session-models";
 import { getState, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { modeIn, setupIn, yieldsAlone } from "../../test-support/bar-values";
-import { ComposerBar } from "./ComposerBar";
+import { BarPlace, ComposerBar } from "./ComposerBar";
 
 vi.hoisted(() => {
   (globalThis as Record<string, unknown>).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 });
 
 const { ConversationBar } = await import("./ConversationBar");
-const { BarPlace } = await import("./ComposerBar");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -52,7 +49,7 @@ afterEach(() => {
 });
 
 async function show(session: Session | null, more: { main?: boolean; away?: boolean } = {}) {
-  act(() => root.render(<ConversationBar session={session} main={more.main ?? false} machineName="Dev box" away={more.away ?? false} />));
+  act(() => root.render(<ConversationBar session={session} main={more.main ?? false} away={more.away ?? false} />));
   await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
 }
 const row = () => host.querySelector<HTMLElement>("[data-composer-bar]")!;
@@ -65,15 +62,10 @@ const values = () => [...host.querySelector("[data-composer-setup]")!.children].
 });
 
 describe("an Agent's row", () => {
-  it("opens the computer and the folder independently and keeps the model controls together", async () => {
+  it("keeps only the ring and model, effort and permission controls", async () => {
     await show(agent);
-    expect([...place()!.querySelectorAll(".truncate")].map((part) => part.textContent)).toEqual(["Dev box", "app", "feat/notes"]);
-    expect(place()!.querySelector("[data-place-part=computer]")?.tagName).toBe("BUTTON");
-    const folder = place()!.querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
-    expect(folder.title).toBe("Dev box\n~/app\n~/app/web\n文件和 Git");
+    expect(place()).toBeNull();
     expect(values()).toEqual(["[ring]", "[Opus 5.5]", "[最高]", "[palm]"]);
-    act(() => folder.click());
-    expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "a1", cwd: agent.cwd });
   });
 
   it("is there to be read while its computer is out of reach", async () => {
@@ -127,32 +119,16 @@ describe("an Agent's row", () => {
   });
 });
 
-describe("the main conversation's row", () => {
-  it("keeps the workspace fact visible without opening private .persona folders as a file drawer", async () => {
-    await show(main, { main: true });
-    expect(place()!.textContent).toBe("Dev box工作区");
-    const dir = place()!.querySelector<HTMLElement>("[data-place-part=directory]")!;
-    expect(dir.tagName).toBe("SPAN");
-    expect(dir.getAttribute("title")).not.toContain(".persona");
-    act(() => dir.click());
-    expect(getPanel()).toBeNull();
-    expect(place()!.querySelector("button")?.title).toBe("Dev box");
-    expect(values()).toEqual(["[ring]", "[Opus 5.5]", "[高]", "[sparkles]"]);
-    expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
-  });
-
-  it("opens the file drawer when Main runs in a real project directory", async () => {
-    await show({ ...main, cwd: "/home/u/app" }, { main: true });
-    const dir = place()!.querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
-    expect(dir.tagName).toBe("BUTTON");
-    act(() => dir.click());
-    expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "m1", cwd: "/home/u/app" });
-  });
+it.each([main.cwd, "/home/u/app"])("keeps Main's controls independent of its directory (%s)", async (cwd) => {
+  await show({ ...main, cwd }, { main: true });
+  expect(place()).toBeNull();
+  expect(values()).toEqual(["[ring]", "[Opus 5.5]", "[高]", "[sparkles]"]);
+  expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
 });
 
-it("keeps its height while the conversation is not read yet: the computer is known already, and the values have their line", async () => {
+it("reserves the controls' height without showing a computer while the conversation loads", async () => {
   await show(null);
-  expect(place()!.textContent).toBe("Dev box");
+  expect(place()).toBeNull();
   expect(values()).toEqual([]);
   const setup = host.querySelector("[data-composer-setup]")!;
   expect(setup.className.split(/\s+/)).toContain("min-h-7");
@@ -161,24 +137,12 @@ it("keeps its height while the conversation is not read yet: the computer is kno
   expect([row().className, setup.className]).toEqual(empty);
 });
 
-it("has a computer, a directory and a branch, each after its own mark; what is not known is left out", () => {
-  const drawn = (props: Parameters<typeof BarPlace>[0]) => {
-    act(() => root.render(<BarPlace {...props} />));
-    return [...(place()?.querySelectorAll("svg") ?? [])].map((mark) => [mark.parentElement!.textContent, mark.innerHTML]);
-  };
-  const all = drawn({ computer: "Dev box", directory: "app", branch: "main" });
-  expect(all.map(([words]) => words)).toEqual(["Dev box", "app", "main"]);
-  expect(new Set(all.map(([, mark]) => mark)).size).toBe(3);
-  expect(drawn({ computer: "Dev box", branch: "main" })).toEqual([all[0], all[2]]);
-  expect(drawn({ computer: "", directory: "app" })).toEqual([all[1]]);
-  expect(drawn({ computer: "" })).toEqual([]);
-  expect(place()).toBeNull();
-});
-
-it("cuts a long directory first with a readable floor while keeping compact 28px controls and non-overlapping 44px coarse hit targets", async () => {
-  await show({ ...agent, repo_root: "/home/u/release-tools" });
-  const parts = [...place()!.querySelectorAll<HTMLElement>("[data-place-part]")];
-  expect(parts.map((part) => part.textContent)).toEqual(["Dev box", "release-tools", "feat/notes"]);
+it("keeps draft pickers usable when a long directory gives way on a phone", () => {
+  act(() => root.render(
+    <ComposerBar place={<BarPlace computer="Dev box" computerMark="server" directory="release-tools" onComputer={vi.fn()} onOpen={vi.fn()} />} />,
+  ));
+  const parts = [...place()!.querySelectorAll<HTMLElement>("button")];
+  expect(parts.map((part) => part.textContent)).toEqual(["Dev box", "release-tools"]);
   expect(yieldsAlone(parts[0])).toBe(false);
   expect(yieldsAlone(parts[1])).toBe(true);
   expect(place()!.className).toContain("min-w-35");

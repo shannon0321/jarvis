@@ -120,6 +120,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
   it("shows the first message through a slow start and opens the main conversation in place", async () => {
     await act(async () => root.render(<PersonaAssistant />));
     expect(host.textContent).toContain("有什么要我做的？");
+    expect(host.querySelector("[data-composer-bar]")!.querySelector("[data-composer-place]")).toBeNull();
 
     vi.useFakeTimers();
     await send();

@@ -4,7 +4,6 @@
   "aria_effort": "Select thinking effort. Current: {effort}",
   "aria_effort_pending": "Select thinking effort. Next message: {effort}",
   "current_and_next": "Current: {current}\nNext message: {next}",
-  "workspace": "Workspace",
   "effort": "Thinking effort",
   "loading": "Loading model…",
   "failed": "Model loading failed",

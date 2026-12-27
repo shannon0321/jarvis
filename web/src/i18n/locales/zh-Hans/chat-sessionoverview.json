@@ -42,8 +42,6 @@
   "background_ended": "{count} 项已结束",
   "background_all_ended": "后台任务 · {count} 项已结束",
   "open_task": "所属任务：{title}",
-  "copy_path": "复制路径",
-  "copied": "已复制",
   "messages": "消息",
   "system_prompt": "系统提示词",
   "mcp_instructions": "MCP 服务器指令",

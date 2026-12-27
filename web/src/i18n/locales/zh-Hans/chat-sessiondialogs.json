@@ -1,6 +1,6 @@
 {
   "permission_mode": "权限模式",
-  "folder": "目录",
+  "folder": "工作目录",
   "renamed": "已重命名",
   "change_failed": "没改成：{error}",
   "change_unconfirmed": "95 秒内没有收到切换结果。改动可能已经生效，请检查当前设置后再试。",

@@ -42,8 +42,6 @@
   "background_ended": "{count} ended",
   "background_all_ended": "Background tasks · {count} ended",
   "open_task": "Task: {title}",
-  "copy_path": "Copy path",
-  "copied": "Copied",
   "messages": "Messages",
   "system_prompt": "System prompt",
   "mcp_instructions": "MCP server instructions",

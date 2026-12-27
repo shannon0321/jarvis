@@ -130,7 +130,7 @@ export const Composer = memo(function Composer({
   carryDraft?: boolean;
   /** A draft with no Agent yet owns its pictures across navigation and delays uploads until Send. */
   deferredAttachments?: { images: DraftImage[] };
-  /** The row under the box: how its words are taken, and where they go (ComposerBar.tsx). */
+  /** The controls under the box (ComposerBar.tsx). */
   bar?: React.ReactNode;
   suggestion?: string;
   /** The suggestion is risky (Session.suggestion_risky): it is only filled in, with no one-tap send. */

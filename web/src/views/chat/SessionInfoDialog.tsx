@@ -6,15 +6,16 @@ import { api, errorText, sessionPath } from "../../lib/api";
 import { contextProgress } from "../../lib/context-progress";
 import { contextFacts } from "./ContextFacts";
 import { isMainSession } from "../../lib/conversation-role";
-import { ago, externalLink, resumeCommand, shortPath } from "../../lib/format";
+import { ago, externalLink, resumeCommand } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { effortTitle, listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/tokens";
 import type { Session } from "../../lib/types";
-import { Button, copyText, cx, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
+import { Button, copyText, cx, Dialog, Loading, toast } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { AlwaysPermissions } from "./AlwaysPermissions";
+import { SessionLocation } from "./SessionLocation";
 
 interface SessionInfo {
   session_id?: string;
@@ -73,12 +74,10 @@ export function SessionInfoDialog({ session, title, machineName, open, onClose, 
   const progress = contextProgress(session, isMain, counted?.context_tokens);
   const listed = listedModesOf(session);
   const mode = listed ? listedModeOption(info?.permission_mode && listed.includes(info.permission_mode) ? info.permission_mode : "default").title : modeTitle(info?.permission_mode);
-  // a value in code, and what its button copies
-  const groups: { title: string; rows: [string, string | undefined, boolean?, string?][] }[] = info
+  const groups: { title: string; rows: [string, string | undefined, boolean?][] }[] = info
     ? [
         { title: t("chat-sessioninfo.group_run"), rows: [[t("chat-sessioninfo.model"), info.model], [t("chat-sessioninfo.launcher"), info.launcher || session.launcher], [t("chat-sessiondialogs.permission_mode"), mode], [t("chat-sessioninfo.effort"), effortTitle(info.effort)], [t("chat-sessioninfo.version"), info.version, true]] },
         { title: t("chat-sessioninfo.group_usage"), rows: [[t("chat-sessioninfo.context"), contextText(progress)], ...contextFacts(session, progress), [t("chat-sessioninfo.output"), tokens(counted?.output_tokens)], [t("chat-sessioninfo.turns"), counted?.turns !== undefined ? String(counted.turns) : ""], [t("chat-sessioninfo.compaction"), counted?.compactions ? t("chat-sessioninfo.compactions", { count: counted.compactions }) : ""], [t("chat-sessioninfo.started"), info.started_at && ago(info.started_at)], [t("chat-sessioninfo.last_activity"), info.last_activity && ago(info.last_activity)]] },
-        { title: t("chat-sessioninfo.group_location"), rows: [[t("chat-sessioninfo.machine"), machineName], [t("chat-sessiondialogs.folder"), info.cwd ? shortPath(info.cwd) : undefined, true, info.cwd], [t("chat-sessioninfo.branch"), info.git_branch, true], [t("chat-sessioninfo.transcript"), info.transcript_path ? shortPath(info.transcript_path) : undefined, true]] },
       ]
     : [];
 
@@ -130,19 +129,26 @@ export function SessionInfoDialog({ session, title, machineName, open, onClose, 
             <section key={g.title}>
               <h3 className="mb-1 text-submeta font-medium text-ink-3">{g.title}</h3>
               <div className="divide-y divide-line overflow-hidden rounded-[10px] bg-inset shadow-hairline">
-                {rows.map(([k, v, mono, copy]) => (
+                {rows.map(([k, v, mono]) => (
                   <div key={k} className="flex items-center gap-3 px-3 py-1.5 text-[12.5px]">
                     <span className="max-w-[42%] min-w-16 shrink-0 text-ink-3">{k}</span>
                     <span title={v} className={cx("min-w-0 flex-1 text-ink", mono ? "truncate font-mono text-[12px]" : "[overflow-wrap:anywhere]")}>
                       {v}
                     </span>
-                    {copy && <IconButton icon="copy" label={t("chat-sessioninfo.copy_folder")} size={20} iconSize={12} className="shrink-0" onClick={() => void copyText(copy)} />}
                   </div>
                 ))}
               </div>
             </section>
           );
         })}
+        {info && (
+          <section>
+            <h3 className="mb-1 text-submeta font-medium text-ink-3">{t("chat-sessioninfo.group_location")}</h3>
+            <div className="rounded-card bg-inset px-3 shadow-hairline">
+              <SessionLocation machineName={machineName} cwd={info.cwd} branch={info.git_branch} transcript={info.transcript_path} />
+            </div>
+          </section>
+        )}
       </div>
     </Dialog>
   );

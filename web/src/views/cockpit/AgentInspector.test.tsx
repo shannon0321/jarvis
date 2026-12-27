@@ -103,7 +103,7 @@ const ring = () => host.querySelector<HTMLButtonElement>("[data-context-value]")
 describe("the composer opens Session info", () => {
   it("keeps Main on tasks until the ring is pressed, then groups live and past work under its rollover reading", async () => {
     upsertSession(baseSession({
-      session_id: "main-chat", assistant: true,
+      session_id: "main-chat", assistant: true, cwd: "/home/me/.persona/assistant", repo_root: "", branch: "",
       facets: {
         context_telemetry: { state: "effective", limit_kind: "main_rollover", used_tokens: 500, limit_tokens: 400 },
         background_tasks: { items: [{ id: "watch", title: "Watch tests", detail_command: "npm test", kind: "async_command", status: "running", can_stop: false }] },
@@ -123,6 +123,9 @@ describe("the composer opens Session info", () => {
     await settle();
     expect(ring().getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelectorAll("[data-agent-inspector]")).toHaveLength(1);
+    const place = host.querySelector("[data-session-location]")!;
+    expect([...place.querySelectorAll("dd")].map((row) => row.textContent)).toEqual(["devbox", "/home/me/.persona/assistant"]);
+    expect(place.querySelector("[title='/home/me/.persona/assistant'] [data-rail-stop]")).toBeNull();
     expect(host.querySelector("[data-overview-outlook]")?.textContent).toBe(t("chat-modelpill.context_rollover"));
     expect(host.querySelector("[data-inspector-background]")?.textContent).toContain("npm test");
     expect(host.querySelector("[data-inspector-subagents]")?.textContent).toContain("Reviewer");
@@ -243,8 +246,23 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     expect(host.querySelector("[data-inspector-foreground]")).toBeNull();
     expect(host.querySelector("[data-inspector-background]")).toBeNull();
     expect(host.querySelector("[data-inspector-subagents]")).toBeNull();
-    // Quiet path footer stays present
-    expect(host.querySelector("[data-inspector-footer]")?.textContent).toContain("fix/sync");
+    expect(host.querySelector("[data-session-location]")?.textContent).toContain("fix/sync");
+  });
+
+  it.each([false, true])("copies the full working directory and opens its files (Main %s)", async (main) => {
+    const sid = main ? "main-chat" : "s1";
+    const cwd = "/home/me/.herdr/worktrees/persona/test/src";
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    upsertSession(baseSession({ session_id: sid, assistant: main, cwd }));
+    await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid }} />));
+    const place = host.querySelector("[data-session-location]")!;
+    expect([...place.querySelectorAll("dd")].map((row) => row.textContent)).toEqual(["devbox", cwd, "fix/sync"]);
+    const folder = place.querySelector(`[title='${cwd}']`)!;
+    await act(async () => folder.querySelector<HTMLButtonElement>(`[aria-label="${t("chat-sessioninfo.copy_folder")}"]`)!.click());
+    expect(writeText).toHaveBeenCalledWith(cwd);
+    await act(async () => folder.querySelector<HTMLButtonElement>("[data-rail-stop]")!.click());
+    expect(getPanel()).toMatchObject({ kind: "files", mid: "m1", sid, cwd });
   });
 
   it("jumps to foreground tool card on click and opens background command detail & Model A/B subagent links", async () => {

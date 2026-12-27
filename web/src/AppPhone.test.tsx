@@ -13,7 +13,7 @@ vi.hoisted(() => {
 function Chat({ id }: { id: string }) {
   const row = getSession("mac", id);
   return <div data-conversation={id}><SidebarButton /><RailToggle /><HomeButton /><RailFold />
-    <ConversationBar session={row} main={id === "main"} machineName="MacBook" away={false} />
+    <ConversationBar session={row} main={id === "main"} away={false} />
   </div>;
 }
 vi.mock("./views/PersonaAssistant", () => ({ PersonaAssistant: () => <Chat id="main" /> }));
@@ -163,7 +163,8 @@ describe("one page at a time", () => {
     await open("/");
     const checkBar = () => {
       const bar = page().querySelector("[data-composer-bar]")!;
-      expect(bar.textContent).not.toContain("%");
+      expect(bar.textContent).not.toMatch(/%|MacBook|\bcode\b/);
+      expect(bar.querySelector("[data-composer-place]")).toBeNull();
       expect(bar.querySelector("[role=progressbar]")).toBeNull();
       expect(bar.querySelector("[data-context-value]")).not.toBeNull();
     };
@@ -240,12 +241,13 @@ describe("one page at a time", () => {
   });
 
   const line = () => page().querySelector("[data-rail-strip]")?.textContent;
-  it("the Agent ring opens its inspector as a phone page without an extra status strip", async () => {
-    await open("/s/mac/s1");
-    expect(line()).toBeUndefined();
+  it.each([["/", MAIN], ["/s/mac/s1", "Release worker"]])("opens the session location from the ring on %s", async (path, title) => {
+    await open(path);
+    if (path === "/s/mac/s1") expect(line()).toBeUndefined();
     await press(page().querySelector("[data-context-value]"));
-    expect(page().querySelector("[data-agent-inspector]")).not.toBeNull();
-    expect(back()?.textContent).toBe("Release worker");
+    const location = page().querySelector("[data-agent-inspector] [data-session-location]")!;
+    expect([...location.querySelectorAll("dd")].map((row) => row.textContent)).toEqual(["MacBook", "/code"]);
+    expect(back()?.textContent).toBe(title);
   });
 
   it("hides the phone live strip for a blank idle Agent with zero telemetry", async () => {

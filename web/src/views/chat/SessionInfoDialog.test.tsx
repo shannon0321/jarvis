@@ -52,6 +52,13 @@ afterEach(async () => {
 });
 
 describe("Session info", () => {
+  it("shows the same location once with the transcript from session details", async () => {
+    info = { cwd: "/home/me/app/web", git_branch: "fix/notes", transcript_path: "/tmp/history" };
+    await show(claude);
+    const rows = document.querySelectorAll("[role=dialog] [data-session-location] dd");
+    expect([...rows].map((row) => row.textContent)).toEqual(["Mac", info.cwd, info.git_branch, info.transcript_path]);
+  });
+
   it("leaves out counts nobody gives, and names a listed session's own approval", async () => {
     info = { session_id: "runtime-g1", model: "grok-5", context_tokens: 0, output_tokens: 0, compactions: 0, turns: 0, usage_unknown: true, last_activity: new Date().toISOString() };
     await show(grok);
