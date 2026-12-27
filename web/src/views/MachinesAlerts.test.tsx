@@ -271,7 +271,7 @@ describe("a Mac the assistant cannot drive", () => {
       },
     };
     act(() => root.render(<Machines />));
-    await flush();
+    await act(() => vi.dynamicImportSettled());
 
     expect(requests.filter((r) => r === "GET /api/v1/assistant/wiring/android")).toHaveLength(1);
     const chip = card("Studio Mac")!.querySelector("[data-alert=peripheral]")!;
