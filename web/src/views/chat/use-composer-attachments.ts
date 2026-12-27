@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { fileTooLarge } from "../../lib/attachment-limits";
 import { base64File, releaseAttachments } from "../../lib/attachments";
 import { addFiles as addComposerFiles, MAX_FILES, useComposerFiles } from "../../lib/composer-files";
 import { storeDraftImages, storedDraftImages, type DraftEvent, type DraftImage, type StoredDraftImage } from "../../lib/drafts";
@@ -87,6 +88,13 @@ export function useComposerAttachments({
     ...Array<number>(intake.reading).fill(0),
   ], size, limits());
 
+  const addDocuments = (mid: string, files: File[]) => {
+    const r = addComposerFiles(key, mid, files, Boolean(deferred));
+    if (r.tooMany) toast(t("chat-composer.too_many_files", { max: MAX_FILES }), "error");
+    if (r.tooBig.length) toast(fileTooLarge(), "error");
+    return files.length - r.tooMany - r.tooBig.length;
+  };
+
   // Pictures beyond a message's limits can go to the session's computer as files.
   const spillImages = (files: File[], why: "count" | "bytes") => {
     if (!files.length || !scope.canWrite()) return;
@@ -94,10 +102,8 @@ export function useComposerAttachments({
       toast(why === "count" ? t("chat-composer.too_many_images", { max: limits().per_message }) : t("chat-composer.images_too_large"), "error");
       return;
     }
-    const r = addComposerFiles(key, machineId, files, Boolean(deferred));
-    const went = files.length - r.tooMany;
+    const went = addDocuments(machineId, files);
     if (went > 0) toast(why === "count" ? t("chat-composer.images_as_files", { max: limits().per_message, count: went }) : t("chat-composer.images_bytes_as_files", { count: went }));
-    if (r.tooMany) toast(t("chat-composer.too_many_files", { max: MAX_FILES }), "error");
   };
   const addImage = ({ image, edited }: Extract<DraftEvent, { type: "image" }>) => {
     const room = roomForImage(image.data.length);
@@ -165,11 +171,7 @@ export function useComposerAttachments({
     }
     spillImages(spill.count, "count");
     spillImages(spill.bytes, "bytes");
-    if (machineId && others.length && scope.canWrite()) {
-      const r = addComposerFiles(key, machineId, others, Boolean(deferred));
-      if (r.tooMany) toast(t("chat-composer.too_many_files", { max: MAX_FILES }), "error");
-      if (r.tooBig.length) toast(t("chat-composer.file_too_large"), "error");
-    }
+    if (machineId && others.length && scope.canWrite()) addDocuments(machineId, others);
   };
 
   const addFiles = async (picked: FileList | File[], pasted = false) => {

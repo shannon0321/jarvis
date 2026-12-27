@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -110,7 +113,7 @@ func uploadHubHandler(t *testing.T, handler rpc.Handler) (*Hub, *Machine, http.H
 func TestUploadStreamsChunks(t *testing.T) {
 	f := &uploadNode{}
 	mux := uploadHub(t, f)
-	data := bytes.Repeat([]byte{7}, proto.UploadChunkBytes*2+12345)
+	data := append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte{7}, 12<<20)...)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/machines/m1/files?name=report.pdf", bytes.NewReader(data)))
 	if rec.Code != 200 {
@@ -121,9 +124,13 @@ func TestUploadStreamsChunks(t *testing.T) {
 	if out.Path != "/tmp/report-20261029-153012.pdf" || out.Size != int64(len(data)) {
 		t.Fatalf("%+v", out)
 	}
-	want := []int64{0, proto.UploadChunkBytes, 2 * proto.UploadChunkBytes}
-	if len(f.offsets) != 3 || f.offsets[0] != want[0] || f.offsets[1] != want[1] || f.offsets[2] != want[2] {
+	if len(f.offsets) != 13 {
 		t.Fatalf("offsets %v", f.offsets)
+	}
+	for i, off := range f.offsets {
+		if off != int64(i*proto.UploadChunkBytes) {
+			t.Fatalf("offsets %v", f.offsets)
+		}
 	}
 	if !bytes.Equal(f.data.Bytes(), data) || f.aborted {
 		t.Fatal("data or abort")
@@ -394,5 +401,110 @@ func TestUploadAttachment(t *testing.T) {
 	uploadHub(t, old).ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/machines/m1/files?name=a.pdf&dest=attachment", strings.NewReader("hi")))
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"node_outdated"`) {
 		t.Fatalf("node without uploads: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Exercise the real HTTP handler, manager WebSocket and node RPC framing. The
+// browser post body and the manager call both stay bounded as the PDF grows.
+func TestUploadLargePDFAttachment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		node := &uploadNode{}
+		h, direct, mux := uploadHubOf(t, node)
+		playManager(t, h, func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			if method != devicewire.MethodCall {
+				return map[string]any{}, nil
+			}
+			var p devicewire.NodeCall
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			var out json.RawMessage
+			err := direct.call(ctx, p.Method, p.Params, &out)
+			return out, err
+		})
+		h.devices.mu.Lock()
+		h.devices.upOpen = map[string]bool{devicesOwner: true}
+		h.devices.mu.Unlock()
+		m := h.machineByID("m1")
+		m.mu.Lock()
+		m.peer = &busNode{h: h, id: "m1"}
+		m.mu.Unlock()
+
+		pdf := append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("0123456789abcdef"), 12<<16)...)
+		pdf = append(pdf, "\n%%EOF\n"...)
+		limits := h.hello()["attachment_upload"].(proto.AttachmentUpload)
+		const endpoint = "/api/v1/machines/m1/files?dest=attachment_part"
+		next := ""
+		for off := 0; off < len(pdf); off += int(limits.ChunkBytes) {
+			end := min(off+int(limits.ChunkBytes), len(pdf))
+			path := endpoint
+			if off == 0 {
+				path += "&name=report.pdf&size=" + strconv.Itoa(len(pdf))
+			}
+			req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(pdf[off:end]))
+			req.Header.Set("Upload-Token", next)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("offset %d: %d %s", off, rec.Code, rec.Body)
+			}
+			if end == len(pdf) {
+				var file proto.UploadedFile
+				if err := json.Unmarshal(rec.Body.Bytes(), &file); err != nil || file.Path == "" || file.Size != int64(end) {
+					t.Fatalf("receipt: %s", rec.Body)
+				}
+				break
+			}
+			var progress proto.UploadProgress
+			if err := json.Unmarshal(rec.Body.Bytes(), &progress); err != nil || progress.Next == "" || progress.Received != int64(end) {
+				t.Fatalf("offset %d: invalid progress", off)
+			}
+			next = progress.Next
+		}
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		if len(node.begins) != 1 || node.dests[0] != proto.UploadDestAttachment || node.begins[0]["size"] != float64(len(pdf)) ||
+			!bytes.Equal(node.data.Bytes(), pdf) || node.aborted || len(node.offsets) != 13 || node.calls[len(node.calls)-1] != "file.upload.end" {
+			t.Fatalf("calls %v, offsets %v, bytes %d", node.calls, node.offsets, node.data.Len())
+		}
+	})
+}
+
+func TestUploadAttachmentPartLimitsAndCancellation(t *testing.T) {
+	f := &uploadNode{}
+	h, _, mux := uploadHubOf(t, f)
+	limit := h.hello()["attachment_upload"].(proto.AttachmentUpload)
+	part := make([]byte, limit.ChunkBytes)
+	post := func(size int64, data []byte, token, device string) *httptest.ResponseRecorder {
+		path := "/api/v1/machines/m1/files?dest=attachment_part&name=report.pdf&size=" + strconv.FormatInt(size, 10)
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+		r.Header.Set("Upload-Token", token)
+		r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{ID: device, Role: roleFull}))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec
+	}
+	rec := post(limit.MaxBytes+1, part, "", "one")
+	var refusal struct {
+		Code  string `json:"code"`
+		Limit int64  `json:"limit"`
+	}
+	if rec.Code != http.StatusRequestEntityTooLarge || json.Unmarshal(rec.Body.Bytes(), &refusal) != nil ||
+		refusal.Code != proto.CodeTooLarge || refusal.Limit != proto.MaxUploadBytes || len(f.calls) != 0 {
+		t.Fatalf("oversize: %d %s %v", rec.Code, rec.Body, f.calls)
+	}
+	if rec := post(limit.MaxBytes, part[:1], "", "one"); rec.Code != http.StatusBadRequest || len(f.calls) != 0 {
+		t.Fatalf("short part: %d %v", rec.Code, f.calls)
+	}
+	var receipt proto.UploadProgress
+	rec = post(limit.MaxBytes, part, "", "one")
+	if json.Unmarshal(rec.Body.Bytes(), &receipt) != nil || receipt.Next == "" {
+		t.Fatalf("first part: %d", rec.Code)
+	}
+	if rec := post(0, nil, receipt.Next, "two"); rec.Code != http.StatusConflict || f.aborted {
+		t.Fatal("another device could cancel the upload")
+	}
+	if rec := post(0, nil, receipt.Next, "one"); rec.Code != http.StatusNoContent || !f.aborted {
+		t.Fatal("cancel did not abort the partial upload")
 	}
 }

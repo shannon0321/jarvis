@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ComposerFile } from "../../lib/composer-files";
+import { t } from "../../i18n";
 import { FileTiles } from "./FileTiles";
 
 // A file's ✕ on a phone (#11442): its tap area is the ✕'s column of the tile (touch-hit-corner reaching 8 px left and
@@ -9,6 +10,12 @@ import { FileTiles } from "./FileTiles";
 const file = (state: ComposerFile["state"]): ComposerFile => ({ id: state, name: `${state}.txt`, size: 12, sent: 0, state });
 
 describe("FileTiles", () => {
+  it("shows saving until the final receipt arrives even after all bytes have left the browser", () => {
+    const html = renderToStaticMarkup(<FileTiles draftKey="k" files={[{ ...file("uploading"), sent: 12 }]} />);
+    expect(html).toContain(t("chat-composer.file_saving"));
+    expect(html).not.toContain("100%");
+  });
+
   it("gives a file's ✕ its column for a tap area", () => {
     const html = renderToStaticMarkup(<FileTiles draftKey="k" files={[file("ready"), file("failed")]} />);
     const removes = [...html.matchAll(/<button[^>]*data-remove[^>]*class="([^"]*)"/g)].map((m) => m[1].split(" "));

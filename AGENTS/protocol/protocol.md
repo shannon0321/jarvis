@@ -3210,13 +3210,15 @@ Where the hub has `upload_attachment` the web app uploads with `dest=attachment`
 In the bubble each tag is drawn as a file card (its kind's mark, name, size) above the words, and opens in the file viewer ("File preview").
 
 - `POST /api/v1/machines/{mid}/files?name=<original file name>`, the body is the file itself (`Content-Length` required) → `{path, name, size}`.
-  Limit 200 MB (`proto.MaxUploadBytes`): over that returns 413 `code: too_large` (the web app checks the size right after picking and does not upload).
+  The attachment limit is 200 MiB (`proto.MaxUploadBytes`). A larger file gets HTTP 413 with `code: too_large` and `limit` in bytes. The composer checks the limit before queuing a file.
+- A hello with `attachment_upload` advertises `max_bytes` for one file and `chunk_bytes` for one POST. For attachments larger than one chunk, send sequential raw bodies to the same route with `dest=attachment_part`. The first request supplies `name` and the total `size` in bytes. Each body is one chunk or the remaining bytes, whichever is smaller.
+  Each intermediate reply gives the cumulative `received` and an opaque `next` value. Pass it as the `Upload-Token` header on the next POST to the same machine and from the same device. A zero-length continuation cancels the transfer. Only the final `{path, name, size}` receipt makes the file ready. A rejected continuation (`409 upload_expired`) requires starting the upload again. Hubs without this capability take one raw file per POST.
 - The hub forwards while reading the body: one `file.upload.chunk` per 1 MB (base64 inside one line of JSON), so the whole file never sits in memory or in a single RPC.
   When the client cancels the upload (or disconnects), the hub sends `file.upload.abort` and the node deletes the half-written file; the node also deletes it itself if no chunk arrives for 2 minutes.
 - The node first writes a hidden `.persona-upload-*` file (0600), checks the byte count once everything has arrived, then renames it to `name-YYYYMMDD-HHMMSS.ext` (things like `.tar.gz` count as one extension),
   adding a random `-xxxx` for a clash within the same second. `/`, `\` and control characters in the file name are replaced with `_`, and overlong names are shortened.
 - A node without `file.upload.*` answers 409 `code: node_outdated` ("personad on <machine> is too old… needs redeploying"); a hub without `file_upload` in hello's `features` has no such endpoint (404).
-- If a reverse proxy sits in front, watch its request body limit (some CDNs' free tiers only allow 100 MB).
+- A reverse proxy must accept at least one chunk per request for split attachments. Single-body uploads require the full file to fit.
 - `?dest=terminal` (paste / drag-and-drop in the web terminal): the node doesn't use the system temp directory but stores it in its own `uploads/terminal/<date>/<random>-<file name>`
   (0700 / 0600, cleared at node startup after 7 days), limit 50 MB (`proto.MaxTerminalUploadBytes`; over that also returns 413 `too_large`, with `limit`). Any other `dest` returns 400;
   hubs and nodes without it ignore the parameter and use the temp directory.

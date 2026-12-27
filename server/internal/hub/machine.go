@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/secretkey"
 	"github.com/shannon0321/jarvis/server/internal/streams"
 )
 
@@ -31,8 +32,9 @@ var errOffline = apierr.ErrOffline
 // connect it: the manager does (internal/devices), and a call goes there over the bus (busNode). Tests attach an
 // in-process node as peer instead.
 type Machine struct {
-	cfg MachineConfig
-	hub *Hub
+	cfg          MachineConfig
+	hub          *Hub
+	uploadTokens secretkey.Box // ephemeral, scoped to this machine (upload.go)
 	// named is what the computer is called now: cfg.Name until it is renamed (renameMachineLive, the manager's
 	// report), which changes nothing else of it; read through name().
 	named atomic.Pointer[string]

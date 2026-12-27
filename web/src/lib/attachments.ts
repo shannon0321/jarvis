@@ -1,9 +1,9 @@
 import { api, enc } from "./api";
-import { uuid } from "./format";
+import { attachmentChunk, attachmentLimit } from "./attachment-limits";
+import { bytes, uuid } from "./format";
 import { t } from "../i18n";
 
 export const MAX_IMAGE = 8 * 1024 * 1024;
-const MAX_FILE = 200 * 1024 * 1024;
 
 /** Paste and drop can expose the same files in both views. Prefer the file list when populated. */
 export function transferFiles(data: Pick<DataTransfer, "files" | "items"> | null | undefined): File[] {
@@ -31,11 +31,12 @@ export interface LocalAttachment {
 }
 
 /** `file` as an attachment, refused over MAX_IMAGE for a picture (`imageLimit`: New Agent scales them down, lib/image-scale.ts)
- *  or MAX_FILE for anything else. */
+ *  or the hub's file limit for anything else. */
 export function pickAttachment(file: File, imageLimit = MAX_IMAGE): LocalAttachment {
   const image = file.type.startsWith("image/");
-  if (file.size > (image ? imageLimit : MAX_FILE)) {
-    throw new Error(t(image ? "lib-attachments.too_big_image" : "lib-attachments.too_big_file", { name: file.name }));
+  const limit = image ? imageLimit : attachmentLimit();
+  if (file.size > limit) {
+    throw new Error(image ? t("lib-attachments.too_big_image", { name: file.name }) : t("lib-attachments.too_big_file", { name: file.name, max: bytes(limit) }));
   }
   return { id: uuid(), name: file.name || "image.png", mime: file.type || "application/octet-stream", file, url: image ? URL.createObjectURL(file) : undefined };
 }
@@ -60,6 +61,10 @@ export async function imagePayload(file: Blob): Promise<{ mime: string; data: st
  * agent's files and the terminal's pasted ones. Resolves to the file's absolute path on that machine.
  */
 export async function sendFile(mid: string, file: File, opts: { name?: string; dest?: "terminal" | "attachment"; signal?: AbortSignal } = {}): Promise<string> {
+  if (opts.dest === "attachment" && attachmentChunk()) {
+    const { uploadAttachment } = await import("./file-ops");
+    return (await uploadAttachment(mid, file, opts)).path;
+  }
   const query = `name=${enc(opts.name ?? file.name)}${opts.dest ? `&dest=${opts.dest}` : ""}`;
   const r = await api<{ path: string }>(`/machines/${enc(mid)}/files?${query}`, {
     method: "POST",

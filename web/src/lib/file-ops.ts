@@ -3,6 +3,8 @@ import { CLIENT_HEADERS } from "./compatibility";
 // move, move to the trash and put back. Only home is writable there, and not ~/.persona, ~/.persona or ~/Library (the
 // node checks, `read_only`); a delete goes to the system's trash and can be undone, there is no permanent one.
 import { ApiError, api, CLIENT_PLATFORM, CLIENT_VERSION, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "./api";
+import { attachmentChunk, attachmentLimit, fileTooLarge } from "./attachment-limits";
+import type { UploadProgress } from "./types";
 import { BASE } from "./base";
 import { currentLanguage, t } from "../i18n";
 
@@ -57,17 +59,62 @@ export function uploadToDir(
   return uploadWithProgress(mid, file, q, opts);
 }
 
-/**
- * Sends `file` with a chat message to machine `mid` (AGENTS/protocol/protocol.md "Sending files", #8361), reporting the
- * bytes sent: `dest` "attachment" keeps it beside the chat's pictures, none in
- * the temp directory. Rejects as `uploadToDir` does.
- */
-export function uploadAttachment(
+/** Only the final node receipt makes a file sendable. A part advances progress after the node writes it. */
+export async function uploadAttachment(
   mid: string,
   file: File,
   opts: { name?: string; dest?: string; signal?: AbortSignal; onProgress?: (sent: number, total: number) => void } = {},
 ): Promise<Uploaded> {
-  return uploadWithProgress(mid, file, `name=${enc(opts.name ?? file.name)}${opts.dest ? `&dest=${enc(opts.dest)}` : ""}`, opts);
+  if (file.size > attachmentLimit()) throw new Error(fileTooLarge());
+  const name = enc(opts.name ?? file.name);
+  const chunk = opts.dest === "attachment" && attachmentChunk();
+  try {
+    if (chunk && file.size > chunk) return await uploadParts(mid, name, file, chunk, opts);
+    return await uploadWithProgress(mid, file, `name=${name}${opts.dest ? `&dest=${enc(opts.dest)}` : ""}`, opts);
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    if (e.code === "too_large") throw new Error(fileTooLarge(typeof e.body.limit === "number" ? e.body.limit : undefined));
+    if (e.status === 413) throw new Error(t("chat-composer.upload_size_refused"));
+    if (!e.isJson) throw new Error(t("chat-composer.upload_unconfirmed"));
+    throw e;
+  }
+}
+
+async function uploadParts(
+  mid: string, name: string, file: File, chunk: number,
+  opts: { signal?: AbortSignal; onProgress?: (sent: number, total: number) => void },
+): Promise<Uploaded> {
+  const path = `/machines/${enc(mid)}/files?dest=attachment_part`;
+  const credential = { owner: credentialOwner(), token: getToken() };
+  let next = "";
+  const post = (body: Blob | null, signal?: AbortSignal) => api<Partial<Uploaded & UploadProgress>>(
+    next ? path : `${path}&name=${name}&size=${file.size}`, {
+      method: "POST", signal, body, ...mutationAuth(credential),
+      headers: { "Content-Type": "application/octet-stream", ...(next && { "Upload-Token": next }) },
+    });
+  try {
+    for (let offset = 0; ; offset += chunk) {
+      opts.signal?.throwIfAborted();
+      const end = Math.min(offset + chunk, file.size);
+      const reply = await post(file.slice(offset, end), opts.signal);
+      if (credential.owner !== credentialOwner()) throw new DOMException("aborted", "AbortError");
+      if (end === file.size) return uploadReceipt(reply, file.size);
+      if (reply?.received !== end || typeof reply.next !== "string" || !reply.next) throw new Error(t("chat-composer.upload_unconfirmed"));
+      next = reply.next;
+      opts.onProgress?.(end, file.size);
+    }
+  } catch (e) {
+    // A cancellation between POSTs has no open request for the hub to observe.
+    if (next && credential.owner === credentialOwner()) void post(null).catch(() => {});
+    throw e;
+  }
+}
+
+function uploadReceipt(body: Partial<Uploaded>, expected: number): Uploaded {
+  if (!body?.path || typeof body.path !== "string" || typeof body.name !== "string" || body.size !== expected) {
+    throw new Error(t("chat-composer.upload_unconfirmed"));
+  }
+  return { path: body.path, name: body.name, size: body.size };
 }
 
 /** POST /machines/{mid}/files?<query> over XHR, the bytes sent reported as they go. */
@@ -116,17 +163,16 @@ function uploadWithProgress(
       let body: Record<string, unknown> = {};
       let isJson = false;
       try {
-        const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        const parsed = JSON.parse(xhr.responseText);
         isJson = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
         if (isJson) body = parsed;
       } catch {
-        body = { error: xhr.responseText };
+        // A proxy may answer with plain text or HTML. Only a JSON error belongs in the UI.
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        const { path, name, size } = body;
         return finish(() => {
-          if (typeof path === "string" && typeof name === "string" && typeof size === "number") resolve({ path, name, size });
-          else reject(new TypeError("Invalid upload receipt"));
+          try { resolve(uploadReceipt(body, file.size)); }
+          catch (e) { reject(e); }
         });
       }
       const msg = typeof body.error === "string" && body.error ? body.error : `HTTP ${xhr.status}`;

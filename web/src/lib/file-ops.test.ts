@@ -1,8 +1,11 @@
 // The Files panel's changes (#4883, the interface of #4858): the requests each one sends, an upload's progress, abort
 // and the hub's codes, what a name may be, and the words a failure is told in.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import connection from "../../../spec/fixtures/wire/connection.json";
+import { setAttachmentUpload } from "./attachment-limits";
+import { t } from "../i18n";
 import { ApiError } from "./api";
-import { isNameTaken, moveEntries, nameProblem, opErrorText, parentOf, renameEntry, restoreEntries, trashEntries, uploadToDir, within } from "./file-ops";
+import { isNameTaken, moveEntries, nameProblem, opErrorText, parentOf, renameEntry, restoreEntries, trashEntries, uploadAttachment, uploadToDir, within } from "./file-ops";
 
 /** A stand-in for XMLHttpRequest: what was sent, and the test answers it. */
 class FakeXHR {
@@ -52,6 +55,61 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe("chat attachments", () => {
+  afterEach(() => setAttachmentUpload(undefined));
+
+  it("sends a large PDF in hub-sized parts and waits for the final receipt", async () => {
+    const limits = connection.find((c) => c.name === "hello_features")!.input.attachment_upload!;
+    setAttachmentUpload(limits);
+    const pdf = file("report.pdf", (12 << 20) + 23);
+    let received = 0, next = "";
+    const seen: number[] = [];
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      const body = init.body as Blob;
+      expect(url).toBe("/api/v1/machines/m/files?dest=attachment_part" + (next ? "" : `&name=report.pdf&size=${pdf.size}`));
+      expect(new Headers(init.headers).get("Upload-Token")).toBe(next || null);
+      expect(body.size).toBeLessThanOrEqual(limits.chunk_bytes);
+      expect(seen.at(-1) ?? 0).toBe(received);
+      received += body.size;
+      next = "continue-" + received;
+      return Response.json(received < pdf.size ? { received, next } : { path: "/u/report.pdf", name: pdf.name, size: received });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const out = await uploadAttachment("m", pdf, { dest: "attachment", onProgress: (n) => seen.push(n) });
+    expect(out).toEqual({ path: "/u/report.pdf", name: pdf.name, size: pdf.size });
+    expect(fetcher).toHaveBeenCalledTimes(13);
+    expect(seen.at(-1)).toBe(12 << 20);
+  });
+
+  it("cancels between parts without sending the rest of the file", async () => {
+    setAttachmentUpload({ max_bytes: 32, chunk_bytes: 4 });
+    const controller = new AbortController();
+    const post = vi.fn().mockResolvedValueOnce(Response.json({ received: 4, next: "cancel-this" })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", post);
+    await expect(uploadAttachment("m", file("report.pdf"), { dest: "attachment", signal: controller.signal, onProgress: () => controller.abort() }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].body).toBeNull();
+    expect(post.mock.calls[1][1].headers.get("Upload-Token")).toBe("cancel-this");
+  });
+
+  it.each([
+    [413, "Request Entity Too Large", "chat-composer.upload_size_refused"],
+    [502, "<html>Bad gateway</html>", "chat-composer.upload_unconfirmed"],
+    [200, "<html>Login</html>", "chat-composer.upload_unconfirmed"],
+    [200, JSON.stringify({ name: "report.pdf", path: "/partial", size: 4 }), "chat-composer.upload_unconfirmed"],
+  ] as const)("does not expose a raw %s response after the last progress event", async (status, responseText, key) => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    const pending = uploadAttachment("m", file("report.pdf"), { dest: "attachment" });
+    const x = FakeXHR.last;
+    x.upload.onprogress?.({ loaded: 10, total: 10, lengthComputable: true });
+    Object.assign(x, { status, responseText });
+    x.onload?.();
+    await expect(pending).rejects.toThrow(t(key));
+  });
+});
+
 describe("uploadToDir", () => {
   beforeEach(() => {
     vi.stubGlobal("window", new EventTarget());
@@ -74,7 +132,7 @@ describe("uploadToDir", () => {
   it("rejects a successful HTTP response without an upload receipt", async () => {
     const pending = uploadToDir("m", file("a.txt"), { dir: "/d" });
     FakeXHR.last.answer(200, { size: 10 });
-    await expect(pending).rejects.toThrow(TypeError);
+    await expect(pending).rejects.toThrow(t("chat-composer.upload_unconfirmed"));
   });
 
   it("reports a name conflict and sends a resolution only on explicit retry", async () => {

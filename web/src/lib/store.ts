@@ -6,6 +6,7 @@ import { refreshAgentsDisplay, resetAgentsDisplay } from "./agents-display";
 import { agentsChanged, refreshAgentPrefs, refreshAgentSessions, resetAgents } from "./agents";
 import { clearMemoryPages } from "./feed-cache";
 import { fromShownManager, defaultKnown } from "./manager-choice";
+import { setAttachmentUpload } from "./attachment-limits";
 import { setPublishedImageLimits } from "./image-limits";
 import { A2A_PAIRING_CHANGED } from "./a2a-pairing";
 import { DECISIONS_CHANGED } from "./decisions";
@@ -114,6 +115,7 @@ function onHelloFrame(msg: Record<string, unknown>) {
   // First: what follows reads each list from the pushed rows or by request.
   rowsHello(msg.rows);
   setPublishedImageLimits(msg.image_limits);
+  setAttachmentUpload(msg.attachment_upload);
   setCompatibilityFeatures(features);
   // Set side folding before publishing features, which redraw the lists.
   setSideFold(features.includes(SESSIONS_SIDE_FOLD_FEATURE));

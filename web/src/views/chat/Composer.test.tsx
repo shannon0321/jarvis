@@ -11,6 +11,7 @@ import { toast } from "../../lib/toast";
 import { AGENT_COMMANDS, Composer, type Outgoing } from "./Composer";
 import { onPermissionPicker } from "../../lib/permissions-command";
 import { t } from "../../i18n";
+import { setAttachmentUpload } from "../../lib/attachment-limits";
 import { setPublishedImageLimits } from "../../lib/image-limits";
 
 // a picture is scaled on a canvas (lib/image-scale.ts), which jsdom has not: each read waits on a promise the test
@@ -311,6 +312,22 @@ describe("Composer files", () => {
     expect(uploads).toHaveLength(1);
   };
   const sendButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]');
+
+  it("refuses a PDF over the advertised limit before queuing it", async () => {
+    setAttachmentUpload({ max_bytes: 50 << 20, chunk_bytes: 1 << 20 });
+    try {
+      renderOn("a");
+      const pdf = new File(["%PDF-1.7"], "report.pdf", { type: "application/pdf" });
+      Object.defineProperty(pdf, "size", { value: (50 << 20) + 1 });
+      pickFile(pdf);
+      await act(async () => vi.dynamicImportSettled());
+      expect(tiles()).toEqual([]);
+      expect(uploads).toHaveLength(0);
+      expect(toast).toHaveBeenCalledWith(t("chat-composer.file_too_large", { max: "50.0 MB" }), "error");
+    } finally {
+      setAttachmentUpload(undefined);
+    }
+  });
 
   it("puts nothing in the words and sends the file as a tag after them", async () => {
     const send = vi.fn(async () => true);

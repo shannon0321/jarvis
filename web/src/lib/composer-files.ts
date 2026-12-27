@@ -5,6 +5,7 @@
 // again or remove.
 import { useSyncExternalStore } from "react";
 import { ApiError, credentialOwner, errorText, onCredentialChange } from "./api";
+import { attachmentLimit } from "./attachment-limits";
 import { conversationDeletionScope, conversationKeyDeleted, onConversationDeleted } from "./conversation-deleted";
 import { FILE_RE } from "./compatibility";
 import type { AttachedFile } from "./timeline-types";
@@ -15,8 +16,6 @@ import { toast } from "./toast";
 export const MAX_FILES = 10;
 /** How many upload at once; the others wait their turn. */
 export const TOGETHER = 3;
-/** What the hub takes in one chat upload (proto.MaxUploadBytes). */
-const MAX_FILE_BYTES = 200 * 1024 * 1024;
 
 export interface ComposerFile {
   id: string;
@@ -94,13 +93,17 @@ export function filesBusy(key: string): boolean {
 export function addFiles(key: string, mid: string, picked: File[], deferred = false): { tooMany: number; tooBig: string[] } {
   if (conversationKeyDeleted(key)) return { tooMany: 0, tooBig: [] };
   const room = Math.max(0, MAX_FILES - getComposerFiles(key).length);
-  const tooBig = picked.slice(0, room).filter((f) => f.size > MAX_FILE_BYTES).map((f) => f.name);
-  const taken = picked.slice(0, room).filter((f) => f.size <= MAX_FILE_BYTES);
-  const added = taken.map((blob) => {
+  const tooBig: string[] = [];
+  const added: ComposerFile[] = [];
+  for (const blob of picked.slice(0, room)) {
+    if (blob.size > attachmentLimit()) {
+      tooBig.push(blob.name);
+      continue;
+    }
     const id = `f${++seq}`;
     jobs.set(id, { key, mid, blob, dest: "attachment", owner: currentOwner() });
-    return { id, name: blob.name, size: blob.size, sent: 0, state: deferred ? "local" as const : "waiting" as const };
-  });
+    added.push({ id, name: blob.name, size: blob.size, sent: 0, state: deferred ? "local" : "waiting" });
+  }
   if (added.length) set(key, [...getComposerFiles(key), ...added]);
   pump(key);
   return { tooMany: Math.max(0, picked.length - room), tooBig };
@@ -229,12 +232,12 @@ async function run(id: string) {
       out = await uploadAttachment(job.mid, job.blob, { signal: ctl.signal, onProgress: progress });
     }
     if (jobs.get(id) !== job || job.owner !== currentOwner() || conversationKeyDeleted(job.key)) return;
-    const size = out.size || job.blob.size;
+    const size = out.size;
     jobs.delete(id); // on the machine: the picked file is no longer needed
     update(job.key, id, { state: "ready", sent: size, size, file: { kind: "file", path: out.path, name: job.blob.name, size } });
   } catch (e) {
     if (jobs.get(id) !== job || ctl.signal.aborted) return;
-    const error = e instanceof ApiError && e.code === "too_large" ? t("chat-composer.file_too_large") : errorText(e);
+    const error = errorText(e);
     update(job.key, id, { state: "failed", sent: 0, error });
     toast(t("chat-composer.upload_failed", { error }), "error");
   } finally {

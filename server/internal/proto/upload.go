@@ -23,6 +23,8 @@ const (
 	// (a taken one gets " 2"), where agents read it and nothing sweeps it. The limit is MaxUploadBytes. A node from
 	// before it uses its temp directory instead (the hub falls back), as every chat attachment did before.
 	UploadDestAttachment = "attachment"
+	// UploadDestAttachmentPart is an HTTP part of one UploadDestAttachment on the node.
+	UploadDestAttachmentPart = "attachment_part"
 	// What dest=dir does when the name is taken: "" refuses with CodeExists (409, the app asks), replace overwrites
 	// the file, keep puts it beside as "name 2.ext".
 	UploadConflictReplace = "replace"
@@ -36,6 +38,18 @@ const (
 	CodeTooLarge     = "too_large"
 	CodeNodeOutdated = "node_outdated"
 )
+
+// AttachmentUpload advertises bounded attachment POSTs in hello. Older hubs accept a single body.
+type AttachmentUpload struct {
+	MaxBytes   int64 `json:"max_bytes"`
+	ChunkBytes int64 `json:"chunk_bytes"`
+}
+
+// UploadProgress acknowledges a part written by the node. Only UploadedFile confirms publication.
+type UploadProgress struct {
+	Received int64  `json:"received"`
+	Next     string `json:"next"`
+}
 
 // UploadedFile is where an upload landed on the machine.
 type UploadedFile struct {

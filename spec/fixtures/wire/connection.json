@@ -10,6 +10,10 @@
     "derived": true,
     "decoder": "event",
     "input": {
+      "attachment_upload": {
+        "max_bytes": 209715200,
+        "chunk_bytes": 1048576
+      },
       "build": 0,
       "channel": "",
       "client_id": "000000000001",

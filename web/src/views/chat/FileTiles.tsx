@@ -12,6 +12,7 @@ function status(f: ComposerFile): string {
     case "waiting":
       return t("chat-composer.file_waiting");
     case "uploading":
+      if (f.sent === f.size) return t("chat-composer.file_saving");
       return f.size ? `${bytes(f.sent)} / ${bytes(f.size)}` : bytes(f.sent);
     case "local":
     case "ready":
@@ -51,7 +52,7 @@ export function FileTiles({ draftKey, files }: { draftKey: string; files: Compos
                 {body}
               </button>
             ) : body}
-            {busy && (
+            {busy && f.sent < f.size && (
               <span className="absolute inset-x-2 bottom-1 h-0.5 overflow-hidden rounded-full bg-line" aria-hidden>
                 <span className="block h-full rounded-full bg-accent" style={{ width: `${f.size ? Math.min(100, (f.sent / f.size) * 100) : 0}%` }} />
               </span>

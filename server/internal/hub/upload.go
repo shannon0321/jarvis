@@ -2,10 +2,11 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,29 +16,53 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// uploadFile streams a file from the phone to a machine's temp directory (AGENTS/protocol/protocol.md "Sending files"):
-// POST /api/v1/machines/{mid}/files?name=<file name>, the raw bytes as the body. The body is read a chunk at a time
-// and each chunk is one file.upload.chunk call, so neither side holds the file and no JSON line carries all of it.
-// The app cancelling the request (or going away) aborts the upload and the node removes what it wrote.
-// dest=terminal (the web terminal's paste and drop): the node keeps the file under its Persona
-// directory for a week instead of the temp directory, and the limit is proto.MaxTerminalUploadBytes.
-// dest=dir&dir=<folder>[&cwd=][&conflict=replace|keep] (the app's file browser, AGENTS/protocol/protocol.md "Changing files"): the file
-// keeps its name in that folder, which must be in the home; a taken name is 409 exists unless conflict says what
-// to do, up to proto.MaxDirUploadBytes.
-// dest=attachment (a file sent with a chat message, #8361): the node keeps it beside the chat's pictures in its
-// uploads/<date>/ under its own name; a node from before it gets the upload without dest, into its temp directory, as
-// chat attachments always went, so a send never fails on an old node.
+// An attachment spans bounded HTTP requests. The node owns the partial file and checks
+// sequential offsets. Seal the next offset with the upload ID so a request cannot select
+// another device's upload or a different destination. No file or session table lives here.
+type attachmentCursor struct {
+	Device, ID   string
+	Size, Offset int64
+}
+
+// uploadFile streams a raw POST, or one attachment part, to the same node upload.
 func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
-	name := strings.TrimSpace(r.URL.Query().Get("name"))
-	size := r.ContentLength
-	dest, limit := r.URL.Query().Get("dest"), int64(proto.MaxUploadBytes)
+	q := r.URL.Query()
+	name, dest := strings.TrimSpace(q.Get("name")), q.Get("dest")
+	if r.ContentLength < 0 {
+		writeErr(w, http.StatusLengthRequired, errors.New("Content-Length is required"))
+		return
+	}
+	cur := attachmentCursor{Size: r.ContentLength}
+	limit := int64(proto.MaxUploadBytes)
 	switch dest {
 	case "", proto.UploadDestAttachment:
+	case proto.UploadDestAttachmentPart:
+		dest = proto.UploadDestAttachment
+		device := principalOf(r.Context()).ID
+		if token := r.Header.Get("Upload-Token"); token != "" {
+			raw, err := m.uploadTokens.Open(token)
+			if err != nil || json.Unmarshal([]byte(raw), &cur) != nil || cur.Device != device {
+				writeErrCode(w, http.StatusConflict, "upload_expired", i18n.Err("hub-upload.expired"))
+				return
+			}
+			if r.ContentLength == 0 {
+				m.abortUpload(cur.ID)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		} else {
+			size, err := strconv.ParseInt(q.Get("size"), 10, 64)
+			if err != nil || size <= 0 {
+				writeErr(w, http.StatusBadRequest, errors.New("size is required"))
+				return
+			}
+			cur.Device, cur.Size = device, size
+		}
 	case proto.UploadDestTerminal:
 		limit = proto.MaxTerminalUploadBytes
 	case proto.UploadDestDir:
 		limit = proto.MaxDirUploadBytes
-		if strings.TrimSpace(r.URL.Query().Get("dir")) == "" {
+		if strings.TrimSpace(q.Get("dir")) == "" {
 			writeErr(w, http.StatusBadRequest, errors.New("dir is required"))
 			return
 		}
@@ -46,23 +71,79 @@ func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 	switch {
-	case name == "":
+	case cur.ID == "" && name == "":
 		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
 		return
-	case size < 0:
-		writeErr(w, http.StatusLengthRequired, errors.New("Content-Length is required"))
-		return
-	case size > limit:
+	case cur.Size > limit:
 		writeCode(w, http.StatusRequestEntityTooLarge, proto.CodeTooLarge,
 			i18n.T(h.requestLang(r), "hub-upload.too_large", i18n.Args{"mb": limit >> 20}), map[string]any{"limit": limit})
 		return
+	case q.Get("dest") == proto.UploadDestAttachmentPart && r.ContentLength != min(proto.UploadChunkBytes, cur.Size-cur.Offset):
+		writeErr(w, http.StatusBadRequest, errors.New("wrong attachment part size"))
+		return
 	}
-	ctx := r.Context()
-	step := func(method string, params, out any) error {
-		c, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		return m.call(c, method, params, out)
+	if cur.ID == "" {
+		cur.ID = h.beginUpload(w, r, m, name, dest, cur.Size)
+		if cur.ID == "" {
+			return
+		}
 	}
+	done := false
+	defer func() {
+		if !done {
+			m.abortUpload(cur.ID)
+		}
+	}()
+	body := http.MaxBytesReader(w, r.Body, r.ContentLength)
+	buf := make([]byte, min(proto.UploadChunkBytes, r.ContentLength))
+	for left := r.ContentLength; left > 0; {
+		n, err := io.ReadFull(body, buf[:min(int64(len(buf)), left)])
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		params := map[string]any{"upload_id": cur.ID, "offset": cur.Offset, "data": buf[:n]}
+		if err := m.uploadStep(r.Context(), "file.upload.chunk", params, nil); err != nil {
+			callErr(w, err)
+			return
+		}
+		cur.Offset += int64(n)
+		left -= int64(n)
+	}
+	if cur.Offset < cur.Size {
+		raw, _ := json.Marshal(cur)
+		next, err := m.uploadTokens.Seal(string(raw))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		done = true
+		writeJSON(w, proto.UploadProgress{Received: cur.Offset, Next: next})
+		return
+	}
+	var out proto.UploadedFile
+	if err := m.uploadStep(r.Context(), "file.upload.end", map[string]any{"upload_id": cur.ID}, &out); err != nil {
+		callErr(w, err)
+		return
+	}
+	done = true
+	h.logf("[%s] file from the phone: %d bytes", m.cfg.ID, out.Size)
+	writeJSON(w, out)
+}
+
+func (m *Machine) uploadStep(ctx context.Context, method string, params, out any) error {
+	c, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return m.call(c, method, params, out)
+}
+
+func (m *Machine) abortUpload(id string) {
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = m.call(c, "file.upload.abort", map[string]any{"upload_id": id}, nil)
+}
+
+func (h *Hub) beginUpload(w http.ResponseWriter, r *http.Request, m *Machine, name, dest string, size int64) string {
 	var begin struct {
 		UploadID string `json:"upload_id"`
 		Dest     string `json:"dest"` // echoed by a node that knows dest=dir
@@ -75,75 +156,27 @@ func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 		q := r.URL.Query()
 		beginParams["dir"], beginParams["cwd"], beginParams["conflict"] = q.Get("dir"), q.Get("cwd"), q.Get("conflict")
 	}
-	err := step("file.upload.begin", beginParams, &begin)
+	err := m.uploadStep(r.Context(), "file.upload.begin", beginParams, &begin)
 	if err != nil && dest == proto.UploadDestAttachment && unknownUploadDest(err) {
-		// A node from before dest=attachment refuses it: the temp directory, as before (one that ignores dest opened
-		// it there already).
+		// A node without attachment storage can still open a temporary file.
 		delete(beginParams, "dest")
-		err = step("file.upload.begin", beginParams, &begin)
+		err = m.uploadStep(r.Context(), "file.upload.begin", beginParams, &begin)
 	}
 	if err != nil {
-		// A node from before file.upload.*, or before dest=dir: "unknown upload destination".
 		if h.nodeOutdated(w, r, err, "hub-upload.outdated", i18n.Args{"name": m.name()}) {
-			return
+			return ""
 		}
-		if unknownUploadDest(err) {
-			writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-upload.outdated", i18n.Args{"name": m.name()}), nil)
-			return
+		if !unknownUploadDest(err) {
+			callErr(w, err)
+			return ""
 		}
-		callErr(w, err)
-		return
+	} else if dest == proto.UploadDestDir && begin.Dest != dest {
+		m.abortUpload(begin.UploadID)
+	} else {
+		return begin.UploadID
 	}
-	outdated := func() {
-		writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-upload.outdated", i18n.Args{"name": m.name()}), nil)
-	}
-	if dest == proto.UploadDestDir && begin.Dest != dest { // an old node ignored dest and opened it elsewhere
-		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = m.call(c, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
-		cancel()
-		outdated()
-		return
-	}
-	done := false
-	defer func() {
-		if !done { // not ctx: it is cancelled when the app gives up, which is when this matters most
-			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = m.call(c, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
-		}
-	}()
-	body := http.MaxBytesReader(w, r.Body, size)
-	buf := make([]byte, proto.UploadChunkBytes)
-	var off int64
-	for {
-		n, err := io.ReadFull(body, buf)
-		if n > 0 {
-			if cerr := step("file.upload.chunk", map[string]any{"upload_id": begin.UploadID, "offset": off, "data": buf[:n]}, nil); cerr != nil {
-				callErr(w, cerr)
-				return
-			}
-			off += int64(n)
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			break
-		}
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-	if off != size {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("upload cut short: %d of %d bytes", off, size))
-		return
-	}
-	var out proto.UploadedFile
-	if err := step("file.upload.end", map[string]any{"upload_id": begin.UploadID}, &out); err != nil {
-		callErr(w, err)
-		return
-	}
-	done = true
-	h.logf("[%s] file from the phone: %d bytes", m.cfg.ID, out.Size)
-	writeJSON(w, out)
+	writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-upload.outdated", i18n.Args{"name": m.name()}), nil)
+	return ""
 }
 
 // unknownUploadDest: file.upload.begin was refused by a node that does not know the destination asked for.

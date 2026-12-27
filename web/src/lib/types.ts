@@ -100,6 +100,17 @@ export interface MachineLinkSwitch {
   at?: string;
 }
 
+/** hello.attachment_upload permits sequential attachment parts on the file route. */
+export interface AttachmentUpload {
+  max_bytes: number;
+  chunk_bytes: number;
+}
+
+export interface UploadProgress {
+  received: number;
+  next: string;
+}
+
 /** The hubs of this hub's interconnected group, from the signed-in hello. */
 export interface MeshHub {
   hub_id: string;
