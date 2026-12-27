@@ -141,6 +141,45 @@ func TestCollectMachineStorageHotspotsCoversCategories(t *testing.T) {
 	}
 }
 
+func TestStorageReportsDirtyUnmergedCheckoutOutsideAllowlist(t *testing.T) {
+	deps, home, _ := testStorageDeps(t)
+	repo := filepath.Join(home, "repo")
+	release := filepath.Join(home, "swarm-release", "staging")
+	writeStorageFile(t, filepath.Join(release, "output"), 1234)
+	deps.worktreeDirs = []string{repo}
+	deps.runCmd = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name != "git" || args[0] != "-C" {
+			t.Fatalf("storage scan ran unexpected command %s %v", name, args)
+		}
+		switch strings.Join(args[2:], " ") {
+		case "worktree list --porcelain -z":
+			return []byte("worktree " + repo + "\x00\x00worktree " + release + "\x00\x00"), nil
+		case "symbolic-ref --quiet refs/remotes/origin/HEAD":
+			return []byte("refs/remotes/origin/main\n"), nil
+		case "merge-base --is-ancestor HEAD refs/heads/main":
+			return nil, errors.New("diverged")
+		case "rev-list --count --merges refs/heads/main..HEAD":
+			return []byte("0\n"), nil
+		case "cherry refs/heads/main HEAD":
+			return []byte("+ unique\n- equivalent\n"), nil
+		case "--no-optional-locks -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=matching --ignore-submodules=none":
+			return []byte("?? output\x00"), nil
+		default:
+			t.Fatalf("storage scan ran unexpected Git command %v", args)
+			return nil, nil
+		}
+	}
+	report, partial := scanGitWorktreesHotspot(t.Context(), deps, 4)
+	if partial || len(report.Items) != 1 || report.Cleanable || report.ReclaimableBytes != 0 {
+		t.Fatalf("unexpected storage report %+v", report)
+	}
+	item := report.Items[0]
+	if item.Path != storageTilde(home, release) || item.Bytes != 1234 ||
+		!strings.Contains(item.Detail, "dirty=1 unmerged=1 report_only") {
+		t.Fatalf("incomplete worktree finding %+v", item)
+	}
+}
+
 func TestMachineStorageCleanupValidationAndPreviewAndExecute(t *testing.T) {
 	deps, home, dataDir := testStorageDeps(t)
 	writeStorageFile(t, filepath.Join(home, ".cache", "pip", "a.whl"), 2048)

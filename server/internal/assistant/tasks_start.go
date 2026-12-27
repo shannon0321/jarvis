@@ -106,7 +106,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 		if task.ReservedTodoID == "" && task.ReuseTodo == "" {
 			task.ReservedTodoID = "todo_" + randomHex(8)
 		}
-		if err := s.resolveTaskWorkspace(ctx, task); err != nil {
+		if err := s.validateTaskWorkspace(ctx, task); err != nil {
 			return nil, err
 		}
 		s.resolveTaskRepo(ctx, task)
@@ -163,8 +163,6 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
 		return nil, err
 	}
-	planOwners := map[string]tasks.WorkspaceOwner{}
-	planQueuedKeys := map[string]bool{}
 	var feedTodos []string
 	for _, i := range order {
 		t := &p.Tasks[i]
@@ -234,27 +232,6 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 		t.TodoID = todo.ID
 		t.StartedAgents = []agents.Ref{}
 		t.After = cleanIDs(slices.Concat(t.After, todo.After))
-		if t.Workspace != nil && t.Workspace.Mode == workspaceExisting && (!t.WorkspaceInferred || t.Workspace.Queue) && t.WorkspaceResolved != nil {
-			effMachine := s.effectiveMachine(t.Machine)
-			wsPath := t.WorkspaceResolved.Path
-			wsKey := effMachine + "\x00" + s.taskDirKey(ctx, t.Machine)(wsPath)
-			owner := s.taskWorkspaceOwner(ctx, t.Machine, wsPath, t.TodoID, false)
-			if owner == nil {
-				if prev, ok := planOwners[wsKey]; ok {
-					cp := prev
-					owner = &cp
-				}
-			}
-			if owner != nil && s.shouldQueueExistingWorkspace(ctx, *t, owner) {
-				q := s.workspaceQueueEntry(ctx, taskWorkspaceWait{
-					Machine: effMachine, Path: wsPath, OwnerID: owner.ID, OwnerTitle: owner.Title,
-				}, nil, false, nil)
-				t.Queue = &q
-				planQueuedKeys[wsKey] = true
-			} else if owner == nil && (!t.prerequisiteGated() || len(s.requestBlockers(ctx, *t)) == 0) {
-				planOwners[wsKey] = tasks.WorkspaceOwner{ID: todo.ID, Title: todo.Title}
-			}
-		}
 		if t.Queue == nil && t.prerequisiteGated() {
 			t.Queue = s.prerequisiteQueue(ctx, *t, s.requestBlockers(ctx, *t))
 		}
@@ -314,35 +291,12 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	if dispatch.scoped == nil {
 		s.seatPlan(ctx, p) // scoped dispatch already has a seat and cannot start another supervisor
 	}
-	// Pre-claim workspaces that have a later queued sibling in this same plan so deterministic FIFO order holds
-	// before goroutines reach admitTaskWorkspace.
-	for i := range p.Tasks {
-		task := p.Tasks[i]
-		if task.TodoID == "" || task.Error != "" || task.Queue != nil || task.Workspace == nil ||
-			task.Workspace.Mode != workspaceExisting || (task.WorkspaceInferred && !task.Workspace.Queue) || task.WorkspaceResolved == nil {
-			continue
-		}
-		effMachine := s.effectiveMachine(task.Machine)
-		wsKey := effMachine + "\x00" + s.taskDirKey(ctx, task.Machine)(task.WorkspaceResolved.Path)
-		if planQueuedKeys[wsKey] {
-			s.taskWorkflow.PreclaimWorkspace(ctx, effMachine, task.WorkspaceResolved.Path, task.TodoID)
-		}
-	}
-	var queuedRecheck []tasks.WorkspaceTarget
 	for i := range p.Tasks {
 		if task := p.Tasks[i]; task.TodoID != "" && task.Error == "" {
-			if task.Queue != nil && task.Queue.Key == workspaceQueueKey && task.Queue.Workspace != nil {
-				s.releaseTakenTodo(task.ReuseTodo)
-				queuedRecheck = append(queuedRecheck, tasks.WorkspaceTarget{Machine: task.Queue.Workspace.Machine, Path: task.Queue.Workspace.Path})
-				continue
-			}
 			s.startPlanTaskAsync(p.ID, p.Conversation, i, task, false, func() {
 				s.releaseTakenTodo(task.ReuseTodo) // linked or failed: the todo is no longer in the gap
 			})
 		}
-	}
-	for _, target := range queuedRecheck {
-		s.drainWorkspaceQueue(ctx, target.Machine, target.Path)
 	}
 	return p, nil
 }
@@ -386,7 +340,6 @@ func (s *Service) failPlanSupervision(ctx context.Context, todo Todo, t *PlanTas
 	t.Error = reason
 	// No async start body will run, so release every claim that body would have released.
 	s.releaseTakenTodo(t.ReuseTodo)
-	s.releaseTaskWorkspace(todo.ID)
 	if t.admissionRelease != nil {
 		t.admissionRelease()
 		t.admissionRelease = nil
@@ -493,9 +446,6 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id, role strin
 		if t.ClosedForGood() {
 			return todoReuse{}, notReusable(id, "it is already done")
 		}
-	}
-	if s.workspaceQueuePending(ctx, t) {
-		return todoReuse{}, notReusable(id, "a start for this to-do is already queued for its workspace")
 	}
 	if s.startRemedying(ctx, t) {
 		return todoReuse{}, notReusable(id, "its start has a pending repair: wait for the start result")
@@ -670,9 +620,6 @@ func (s *Service) releaseStoppedAgents(ctx context.Context, id string, stopped [
 	if t, ok := s.todoNow(id); ok {
 		s.settleMemberSignals(ctx, t) // what waits about an Agent that left goes with it
 	}
-	for _, a := range stopped {
-		s.drainWorkspaceQueue(ctx, a.MachineID, a.Cwd)
-	}
 	return nil
 }
 
@@ -736,7 +683,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		push = s.todosPushSoon
 		push()
 	}
-	defer s.releaseTaskWorkspace(t.TodoID)
 	// The admission claim (if the gate took one) is released when this start body ends either way: on success the
 	// agent is linked into the todo by then so the ledger's direction count carries it, and on failure nothing runs.
 	defer func() {
@@ -754,7 +700,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	mid, sid, err := start.Machine, start.Session, start.Err
 	var lost startLinkLost
 	var quota *gatewayQuotaWaitError
-	var wsWait *tasks.WorkspaceBusy
 	if errors.As(err, &quota) {
 		if saveErr := s.persistGatewayWait(ctx, t, quota.queue); saveErr != nil {
 			s.logf("task %s: save gateway quota wait: %v", t.TodoID, saveErr)
@@ -773,7 +718,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		return
 	}
 	t.noteWhy(machinedeploy.AtStart(s.physicalDevices(), mid, sid, t.startedAgent, s.lang(ctx)))
-	if t.Machine != placed || t.Why != placedWhy || t.Permission != placedPermission { // workspace admission already persisted the actual checkout
+	if t.Machine != placed || t.Why != placedWhy || t.Permission != placedPermission {
 		s.updatePlanTask(ctx, planID, i, t)
 	}
 	launched := err == nil
@@ -831,10 +776,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			s.logf("task %s: queued launch unconfirmed, not replaying: %v", t.TodoID, err)
 			return
 		}
-	}
-	if errors.As(err, &wsWait) {
-		s.queueWorkspaceBusy(planID, i, t, wsWait, retry)
-		return
 	}
 	// An admission-gate refusal means the machine or direction is briefly full, not that the start failed: park the
 	// task in the admission queue (no failTodo, no failure receipt) and let the queue loop retry it (task_queue.go).
@@ -1315,9 +1256,8 @@ func (a planLaunchAttempt) Start(ctx context.Context) tasks.LaunchResult {
 	if err != nil {
 		var lost startLinkLost
 		var quota *gatewayQuotaWaitError
-		var occupied *tasks.WorkspaceBusy
 		outcome.LinkRecovered = errors.As(err, &lost) && lost.back
-		outcome.Parked = startStalled(err) || errors.As(err, &quota) || errors.As(err, &occupied)
+		outcome.Parked = startStalled(err) || errors.As(err, &quota)
 		outcome.Unknown = startResultUnknown(err)
 		outcome.Offline = errors.Is(err, errMachineOffline) || errors.Is(err, apierr.ErrOffline)
 	}

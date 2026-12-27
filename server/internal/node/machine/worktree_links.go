@@ -21,7 +21,7 @@ import (
 
 // addWorktree runs `git worktree add` (args, from "worktree") in root for the checkout at dest, then makes its links
 // portable. The node's three ways of adding one use it: a task or "New worktree…" checkout (worktreeByGit), an
-// Agent's own worktree (AddAgentWorktree) and a review copy (SnapshotWorktree).
+// Agent's own worktree (AddAgentWorktree).
 func (n *Service) addWorktree(ctx context.Context, root, dest string, args ...string) error {
 	if _, err := n.gitTimed(ctx, root, 2*time.Minute, args...); err != nil {
 		return err

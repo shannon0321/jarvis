@@ -1205,15 +1205,12 @@ func (s *Service) todoRoutes() {
 
 		now := time.Now().UTC()
 		todoEdit := s.todos.Edit()
-		unlinkedCwd, leaderUnlinked := todoEdit.DismissAgent(todoID, mid, sid, now)
+		_, leaderUnlinked := todoEdit.DismissAgent(todoID, mid, sid, now)
 		todoEdit.Close()
 		finishTodoWrite()
 
 		s.leaderLinksChanged(r.Context(), leaderUnlinked)
 		s.todosChanged(r.Context())
-		if unlinkedCwd != "" {
-			s.drainWorkspaceQueue(r.Context(), mid, unlinkedCwd)
-		}
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
 }
@@ -1524,7 +1521,6 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 	_, hadLeader := todoSupervisorAgent(before)
 	s.leaderLinksChanged(ctx, hadLeader)
 	s.todosChanged(ctx)
-	s.onTodoWorkspaceReleased(ctx, before, false)
 	return true, nil
 }
 
@@ -1687,7 +1683,6 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 		s.stopTaskAgents(ctx, before)
 	}
 	s.askTodoClosed(context.WithoutCancel(ctx), before.ID, row.Title) // a question's to-do closed unanswered (ask_todo.go)
-	s.onTodoWorkspaceReleased(ctx, before, satisfied)
 	s.archiveClosedSupervisorsSoon(ctx)
 	s.evaluateTodoAfterDependents(ctx, before.ID)
 	s.evaluateParentCloseoutForChild(ctx, before.ID)

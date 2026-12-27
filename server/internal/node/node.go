@@ -2090,24 +2090,19 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, err
 			}
 		}
-		return n.machineService().PrepareWorktreeBranch(worktreeLocale(ctx, params), machine.WorktreeTarget(in))
+		return n.machineService().PrepareWorktree(worktreeLocale(ctx, params), in.Kind, in.WorkspaceID, in.Cwd)
 	case methodWorktreeCreate: // a Git worktree of a workspace's repository, opened as a workspace (worktree.go)
 		var in worktreeCreateParams
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
-		if in.ForAgent {
-			if err := n.guardAgentDirectory(ctx, in.Cwd); err != nil {
-				return nil, err
-			}
-		}
 		if in.AutoName {
 			if strings.TrimSpace(in.Branch) != "" || strings.TrimSpace(in.Path) != "" {
 				return nil, errors.New("Choose automatic naming or an explicit branch and path")
 			}
-			return n.machineService().CreateAutomaticWorktree(withAgentWorktree(worktreeLocale(ctx, params), in.ForAgent), in.Kind, in.WorkspaceID, in.Cwd)
+			return n.machineService().CreateAutomaticWorktree(worktreeLocale(ctx, params), in.Kind, in.WorkspaceID, in.Cwd)
 		}
-		return n.machineService().CreateWorktree(withAgentWorktree(worktreeLocale(ctx, params), in.ForAgent), in.Kind, in.WorkspaceID, in.Cwd, in.Branch, in.Path, in.OpenWorkspace)
+		return n.machineService().CreateWorktree(worktreeLocale(ctx, params), in.Kind, in.WorkspaceID, in.Cwd, in.Branch, in.Path, in.OpenWorkspace)
 	case methodWorktreeAdd, methodWorktreeStatus, methodWorktreeRemove: // a new agent's own worktree (agentworktree.go, #6115)
 		ctx = worktreeLocale(ctx, params) // its refusals in the request's language (the hub sends it)
 		switch method {
@@ -2118,7 +2113,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		case methodWorktreeStatus:
 			var in worktreeStatusParams
 			_ = json.Unmarshal(params, &in)
-			if err := n.folderReadable(ctx, in.Cwd); err != nil { // task_plan asks this of a folder first
+			if err := n.folderReadable(ctx, in.Cwd); err != nil {
 				return nil, err
 			}
 			return n.machineService().WorktreeStatus(ctx, in.Kind, in.Cwd)
@@ -2126,10 +2121,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		var in worktreeRemoveParams
 		_ = json.Unmarshal(params, &in)
 		return n.machineService().RemoveWorktree(ctx, in.Kind, in.Path, in.DeleteBranch, in.Force)
-	case methodWorktreeSnapshot: // a reviewer's own copy of an agent's change (reviewsnapshot.go, #2173)
-		var in worktreeSnapshotParams
-		_ = json.Unmarshal(params, &in)
-		return n.machineService().SnapshotWorktree(ctx, in.Kind, in.Cwd, in.NameHint)
 	case "tabs.close":
 		return ok(n.closeTab(ctx, p.Kind, p.TabID))
 	case "tabs.rename":

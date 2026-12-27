@@ -25,7 +25,8 @@ type WorktreeHosts interface {
 
 type CheckoutAgents interface {
 	Refresh(context.Context) error
-	Snapshot() map[string]host.Agent
+	LiveDirectories() []string
+	Spaces() []host.Space
 }
 
 type WorktreeDependencies struct {
@@ -44,14 +45,6 @@ func (n *Service) git(ctx context.Context, dir string, args ...string) (string, 
 
 func (n *Service) gitTimed(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	return n.worktrees.GitTimed(ctx, dir, timeout, args...)
-}
-
-type WorktreeTarget struct {
-	Kind           string
-	WorkspaceID    string
-	Cwd            string
-	Branch         string
-	AllowUntracked bool
 }
 
 type WorkspaceDirectory struct {

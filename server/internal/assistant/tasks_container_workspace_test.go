@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
@@ -1038,43 +1037,4 @@ func TestTaskPlanContainerValidationAndErrors(t *testing.T) {
 			t.Fatalf("unsupported node left orphaned naming plan: %+v", plan)
 		}
 	})
-}
-
-func TestTaskPlanContainerLegacyModesUnchanged(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		workspace string
-		wantMode  string
-	}{
-		{"default omitted", "", workspaceExisting},
-		{"explicit new", `"new"`, workspaceNew},
-		{"explicit existing", `{"existing":"/code/app"}`, workspaceExisting},
-		{"explicit none", `"none"`, workspaceNone},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, f := workspaceTaskService(t)
-				backendCalls := 0
-				f.nodes["workspace.naming.resolve"] = func(string, json.RawMessage) (any, error) {
-					backendCalls++
-					return nil, errors.New("legacy mode must not call workspace.naming.resolve")
-				}
-				f.nodes["task.workspace.prepare"] = func(string, json.RawMessage) (any, error) {
-					backendCalls++
-					return nil, errors.New("legacy mode must not call task.workspace.prepare")
-				}
-				p := workspacePlan(t, s, tc.workspace)
-				if p.Tasks[0].Workspace.Mode != tc.wantMode {
-					t.Fatalf("mode = %q, want %q", p.Tasks[0].Workspace.Mode, tc.wantMode)
-				}
-				if _, err := dispatchStoredPlan(context.Background(), s, p.ID); err != nil {
-					t.Fatal(err)
-				}
-				synctest.Wait()
-				if backendCalls != 0 || len(f.starts) != 1 {
-					t.Fatalf("legacy path changed: backendCalls=%d starts=%d", backendCalls, len(f.starts))
-				}
-			})
-		})
-	}
 }

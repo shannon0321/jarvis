@@ -71,7 +71,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
-	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
@@ -323,7 +322,6 @@ type Service struct {
 	delayedRecoveryMu        sync.Mutex         // one restore pass; tracks entries already armed by this incarnation
 	delayedReceiptsRecovered bool               // initial receipt-claim requeue has completed for this incarnation
 	tasks                    tasksState         // tasks.go
-	worktreeReclaim          idlereap.WorktreeReclaimer
 	// deadlineSweeping: a sweep of the decisions past their deadline is running (decision_deadline.go).
 	deadlineSweeping atomic.Bool
 	askTodos         askTodoBook       // ask_todo.go: the questions nobody answered, now to-dos

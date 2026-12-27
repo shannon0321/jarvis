@@ -5,17 +5,20 @@ import (
 	"encoding/json"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/machine"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func init() { machineRPC(proto.MethodWorktreeReclaim, (*machine.Service).ReclaimWorktrees) }
 
 // The worktree.* methods (Node.handle, #8089); see handle_file.go.
 const (
 	methodWorktreePrepare = "worktree.prepare"
 	methodWorktreeCreate  = "worktree.create"
 
-	methodWorktreeAdd      = "worktree.add"
-	methodWorktreeStatus   = "worktree.status"
-	methodWorktreeRemove   = "worktree.remove"
-	methodWorktreeSnapshot = "worktree.snapshot"
+	methodWorktreeAdd    = "worktree.add"
+	methodWorktreeStatus = "worktree.status"
+	methodWorktreeRemove = "worktree.remove"
 )
 
 // worktreeLocale has the worktree method's refusals worded in the language its request names (locale; the hub sends
@@ -33,9 +36,6 @@ type worktreePrepareParams struct {
 	Kind        string `json:"kind"`
 	WorkspaceID string `json:"workspace_id"`
 	Cwd         string `json:"cwd"`
-	Branch      string `json:"branch"`
-	// AllowUntracked applies only to an automatic task branch in the checkouts folder.
-	AllowUntracked bool `json:"allow_untracked"`
 }
 
 // worktreeCreateParams is worktree.create's request (worktree.go): AutoName for a branch and path of the node's choosing.
@@ -46,9 +46,6 @@ type worktreeCreateParams struct {
 	Branch      string `json:"branch"`
 	Path        string `json:"path"`
 	AutoName    bool   `json:"auto_name"`
-	// ForAgent: the assistant makes this worktree for an Agent it starts there, so its first shell is Persona's
-	// (finished_close.go, #10624). The user's "New worktree…" never sends it.
-	ForAgent bool `json:"for_agent"`
 	// OpenWorkspace defaults to true. A herdr leader task sets false for a checkout whose Agent tab opens in the
 	// task's shared workspace instead (#4786).
 	OpenWorkspace *bool `json:"open_workspace,omitempty"`
@@ -74,11 +71,4 @@ type worktreeRemoveParams struct {
 	Path         string `json:"path"`
 	DeleteBranch bool   `json:"delete_branch"`
 	Force        bool   `json:"force"`
-}
-
-// worktreeSnapshotParams is worktree.snapshot's request (reviewsnapshot.go, #2173).
-type worktreeSnapshotParams struct {
-	Kind     string `json:"kind"`
-	Cwd      string `json:"cwd"`
-	NameHint string `json:"name_hint"`
 }

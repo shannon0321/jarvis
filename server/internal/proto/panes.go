@@ -105,17 +105,6 @@ type WorktreePrepare struct {
 	ChooseParent bool `json:"choose_parent,omitempty"`
 	// AutomaticName permits an unnamed create. The host owns naming when supported, otherwise the node chooses a unique name.
 	AutomaticName bool `json:"automatic_name,omitempty"`
-	// Existing is a successfully inspected clean, idle checkout of the requested branch.
-	// Absent when the branch is not checked out, no branch was requested, or the node predates branch lookup.
-	Existing *WorktreeCheckout `json:"existing,omitempty"`
-}
-
-type WorktreeCheckout struct {
-	Path   string `json:"path"`
-	Branch string `json:"branch"`
-	// InCheckouts: the checkout lies in the folder where checkouts of this repository go (WorktreePrepare.Path), not
-	// the main checkout or a folder of the user's own. Older nodes leave it out.
-	InCheckouts bool `json:"in_checkouts,omitempty"`
 }
 
 // WorktreeAdded is the worktree worktree.add made for a new agent (#6115): its checkout, its branch, the repository's root.
@@ -123,16 +112,6 @@ type WorktreeAdded struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`
 	Root   string `json:"root"`
-}
-
-// WorktreeSnapshot is what worktree.snapshot made (#2173): a detached checkout of Root's HEAD at Path with Root's
-// uncommitted change in it, for a reviewer to read without touching Root. Skipped counts the untracked files left
-// out (over the copy's limits).
-type WorktreeSnapshot struct {
-	Path    string `json:"path"`
-	Root    string `json:"root"`
-	Head    string `json:"head"`
-	Skipped int    `json:"skipped,omitempty"`
 }
 
 // WorktreeStatus is what worktree.status says of a directory (#6115): whether it is a linked Git worktree, whether
@@ -149,6 +128,14 @@ type WorktreeStatus struct {
 	Checkouts  string `json:"checkouts,omitempty"`
 	Dirty      int    `json:"dirty"`
 	Unmerged   int    `json:"unmerged"`
+}
+
+const MethodWorktreeReclaim = "worktree.reclaim"
+
+// WorktreeReclaim carries the Manager's directory references for one computer.
+type WorktreeReclaim struct {
+	Directories []string `json:"directories"`
+	Protected   []string `json:"protected"`
 }
 
 // WorktreeRemoved is what worktree.remove did.

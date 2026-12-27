@@ -92,6 +92,7 @@
   "supervisor_unasked": "「{title}」同时开着 {count} 个子任务，已挂上督办 Agent。要收回，说一声。",
   "supervisor_not_started": "「{title}」的督办 Agent 没开起来：{reason}。先由我来督办，{minutes} 分钟后再试。",
   "request_unconfirmed": "尚未确认是否已启动。如果没有看到智能体，请先检查对应的电脑，再到别处开始这项工作。Persona 不会自动重试此次启动。",
+  "workspace_queue_ended": "此任务原在等待共享检出目录。请重试，以便在已指定的目录启动。",
   "admission_queue_timeout": "排队等待超过 {limit} 仍未启动，放弃本次启动。最后一次原因：{reason}",
   "start_link_lost": "和「{machine}」的连接断了，重连后也没看到任务起来：{reason}",
   "start_machine_busy": "「{machine}」一直连着，但在等待时间内没回应（电脑可能太忙）：{reason}",

@@ -23,6 +23,7 @@ type storageDeps struct {
 	runCmd         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	lookPath       func(string) (string, error)
 	runningProcs   func(ctx context.Context) (storageProcList, error)
+	worktreeDirs   []string
 	activeLogFiles func(ctx context.Context, dirs []string) map[string]bool
 	cleanupTimeout time.Duration
 }
@@ -38,6 +39,14 @@ func (s *Service) defaultStorageDeps() storageDeps {
 	}
 	runCmd := func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	}
+	cwd, _ := os.Getwd()
+	dirs := []string{cwd}
+	if s.worktrees.Agents != nil {
+		for _, space := range s.worktrees.Agents.Spaces() {
+			dirs = append(dirs, space.Cwd, space.ProjectPath)
+		}
+		dirs = append(dirs, s.worktrees.Agents.LiveDirectories()...)
 	}
 	goos := runtime.GOOS
 	return storageDeps{
@@ -56,6 +65,7 @@ func (s *Service) defaultStorageDeps() storageDeps {
 		activeLogFiles: func(ctx context.Context, dirs []string) map[string]bool {
 			return s.collectActiveStorageLogFiles(ctx, goos, dirs)
 		},
+		worktreeDirs:   dirs,
 		cleanupTimeout: storageCleanupDefaultTimeout,
 	}
 }

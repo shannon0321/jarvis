@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -156,7 +157,7 @@ func (s *Service) taskCards(ctx context.Context, items []FeedItem, feedPlans map
 				card.State = "waiting"
 				card.Reason = i18n.T(s.lang(ctx), "assistant-tasks.admission_queued", i18n.Args{
 					"reason": task.Queue.Reason})
-				if task.Queue.Claimed || task.Queue.Key == requestGateKey || task.Queue.Key == workspaceQueueKey {
+				if task.Queue.Claimed || task.Queue.Key == requestGateKey || task.Queue.Key == supervision.WorkspaceQueueKey {
 					card.Reason = task.Queue.Reason
 				}
 				card.UpdatedAt = task.Queue.NextAt

@@ -171,13 +171,6 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	}
 	if e.PartOf != nil || e.After != nil {
 		s.maybeEmitTodoReady(ctx, out)
-		if out.PlanID != "" {
-			if plan, i, err := s.currentPlanAssignment(ctx, out); err == nil {
-				if q := plan.Tasks[i].Queue; q != nil && q.Workspace != nil {
-					s.drainWorkspaceQueue(ctx, q.Workspace.Machine, q.Workspace.Path)
-				}
-			}
-		}
 	}
 	return out, nil
 }
@@ -195,7 +188,6 @@ func (s *Service) deleteTodo(ctx context.Context, id string) error {
 		return err
 	}
 	s.askTodoClosed(context.WithoutCancel(ctx), id, cur.Title) // a question's to-do deleted unanswered (ask_todo.go)
-	s.onTodoWorkspaceReleased(ctx, cur, false)
 	s.evaluateTodoAfterDependents(ctx, id)
 	return nil
 }

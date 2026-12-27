@@ -2282,7 +2282,6 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     "idle_close_hours": 12,
                     # The workspace a dispatched task prefers (#3659); fixing unhelpful session names (#4965): on, at
                     # most once, no regular updates. Left out with MOCK_LEGACY_HUB (Agent Follow-Up, #7005).
-                    "task_workspace_preference": "prefer-existing",
                     "agent_auto_naming": True, "agent_auto_naming_max": 1, "agent_auto_naming_interval_hours": 0,
                     # The sidebar's Recent lists the scheduled tasks' chats too (#8324), off by default;
                     # MOCK_RECENT_TASK_CHATS=1 starts on; =absent is a hub from before it. Left out with MOCK_LEGACY_HUB.
@@ -2303,7 +2302,6 @@ def assistant_state(space="", archived=False):
                    idle_close_hours=cfg["idle_close_hours"],
                    next_suggestions=cfg["next_suggestions"],
                    claude_interactive=cfg["claude_interactive"],
-                   task_workspace_preference=cfg["task_workspace_preference"],
                    agent_auto_naming=cfg["agent_auto_naming"], agent_auto_naming_max=cfg["agent_auto_naming_max"],
                    agent_auto_naming_interval_hours=cfg["agent_auto_naming_interval_hours"],
                    **({} if os.environ.get("MOCK_RECENT_TASK_CHATS") == "absent" else {"recent_task_chats": cfg["recent_task_chats"]}))
@@ -22604,11 +22602,9 @@ class H(BaseHTTPRequestHandler):
             for key, (low, high) in (("agent_auto_naming_max", (1, 1000)), ("agent_auto_naming_interval_hours", (0, 8760))):
                 if key in body and (type(body[key]) is not int or not low <= body[key] <= high):
                     return self.send_json({"error": "%s must be %d–%d" % (key, low, high)}, 400)
-            if "task_workspace_preference" in body and body["task_workspace_preference"] not in ("prefer-existing", "prefer-new"):
-                return self.send_json({"error": "task_workspace_preference must be prefer-existing or prefer-new"}, 400)
             if isinstance(body.get("agent_auto_naming"), bool):
                 ASSISTANT_CONFIG["agent_auto_naming"] = body["agent_auto_naming"]
-            for key in ("agent_auto_naming_max", "agent_auto_naming_interval_hours", "task_workspace_preference"):
+            for key in ("agent_auto_naming_max", "agent_auto_naming_interval_hours"):
                 if key in body:
                     ASSISTANT_CONFIG[key] = body[key]
             if isinstance(body.get("agent_tasks"), bool):

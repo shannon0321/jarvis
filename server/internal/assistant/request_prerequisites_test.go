@@ -152,8 +152,8 @@ func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
 		requestTestBlockers(t, s, plan.ID, 0, prereq.ID)
 		legacyOnly := requestTestPiece(t, s, root, "API reference")
 		oldPlan := PlanTask{TodoID: plan.Tasks[0].TodoID, After: []string{legacyOnly.ID}}
-		if !s.taskWaitsAfter(oldPlan, legacyOnly.ID) {
-			t.Fatal("the workspace queue lost a plan prerequisite under the root's gate")
+		if err := s.checkRequestStart(ctx, oldPlan); err == nil {
+			t.Fatal("the legacy plan started before its prerequisites were accepted")
 		}
 
 		// The top-level prerequisite was manually closed while a grandchild was still open.

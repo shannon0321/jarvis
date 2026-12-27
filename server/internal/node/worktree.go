@@ -2,10 +2,10 @@ package node
 
 import (
 	"context"
-	"maps"
 
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/node/machine"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type spaceDirectory struct {
@@ -46,7 +46,6 @@ func (machineWorktreeHosts) SupportsCheckoutOnly(h host.Host) bool {
 }
 
 func (h machineWorktreeHosts) WorkspaceOpened(ctx context.Context, terminal host.Host, created *host.Created) {
-	h.n.markWorktreeShell(ctx, terminal, created)
 	_ = h.n.refreshHosts(ctx, terminal)
 }
 
@@ -55,10 +54,41 @@ type machineCheckoutAgents struct{ n *Node }
 func (a machineCheckoutAgents) Refresh(ctx context.Context) error {
 	return a.n.refreshHostInventory(ctx, true)
 }
-func (a machineCheckoutAgents) Snapshot() map[string]host.Agent {
+func (a machineCheckoutAgents) LiveDirectories() []string {
+	var dirs []string
+	a.n.mu.Lock()
+	for _, agent := range a.n.agents {
+		if agent.AgentStatus != proto.StatusOffline {
+			dirs = append(dirs, agent.Cwd)
+		}
+	}
+	for _, proc := range a.n.procs {
+		dirs = append(dirs, proc.cwd)
+	}
+	a.n.mu.Unlock()
+	for _, start := range a.n.starts.listed(nil) {
+		if start.Starting {
+			dirs = append(dirs, start.Cwd)
+		}
+	}
+	for _, session := range a.n.runtimes.appendSessions(nil) {
+		if session.Status != proto.StatusOffline {
+			dirs = append(dirs, session.Cwd)
+		}
+	}
+	return dirs
+}
+
+func (a machineCheckoutAgents) Spaces() []host.Space {
 	a.n.mu.Lock()
 	defer a.n.mu.Unlock()
-	return maps.Clone(a.n.agents)
+	var spaces []host.Space
+	for _, layout := range a.n.layouts {
+		for _, space := range layout.spaces {
+			spaces = append(spaces, space)
+		}
+	}
+	return spaces
 }
 
 func (n *Node) agentRunsIn(dir string) bool { return n.machineService().AgentRunsIn(dir) }

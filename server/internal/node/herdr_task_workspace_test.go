@@ -127,7 +127,7 @@ func TestHerdrTaskWorktreeKeepsCheckoutWithoutOpeningWorkspace(t *testing.T) {
 	})
 	res, err := request(t, w.n, "worktree.create", map[string]any{
 		"workspace_id": "w1", "branch": "task/todo-1", "path": dest,
-		"for_agent": true, "open_workspace": false,
+		"open_workspace": false,
 	})
 	if err != nil {
 		t.Fatalf("task checkout failed: %v (calls: %v)", err, w.f.trace())
@@ -223,7 +223,7 @@ func TestHerdrTaskWorktreeWithoutSourceWorkspace(t *testing.T) {
 	w.f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	dest := filepath.Join(w.home, "checkout-without-source")
 	res, err := request(t, w.n, "worktree.create", map[string]any{
-		"cwd": w.repo, "branch": "task/no-source", "path": dest, "for_agent": true, "open_workspace": false,
+		"cwd": w.repo, "branch": "task/no-source", "path": dest, "open_workspace": false,
 	})
 	if err != nil {
 		t.Fatalf("checkout without a source workspace failed: %v", err)

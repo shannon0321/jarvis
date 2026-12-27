@@ -876,8 +876,7 @@ func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a tas
 	a.Effects, read = s.everDeclared(t, plans)
 	a.Unread = !read
 	for id, x := range book {
-		if x.DoneAt != nil || id == t.ID || !slices.ContainsFunc(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), func(dep string) bool { return slices.Contains(ends, dep) }) &&
-			!s.queuedBehind(ctx, id, t, plans) {
+		if x.DoneAt != nil || id == t.ID || !slices.ContainsFunc(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), func(dep string) bool { return slices.Contains(ends, dep) }) {
 			continue
 		}
 		effects, read := s.everDeclared(*x, plans)
@@ -932,25 +931,6 @@ func (s *Service) endsWith(r Todo, parts []parentcloseout.Piece, id string) bool
 		parts[i].Done = parts[i].Done || parts[i].ID == id
 	}
 	return parentcloseout.IsContainer(closeoutParentOf(r), parts) && parentcloseout.Ready(parts)
-}
-
-// queuedBehind: a start of to-do id waits for the directory an Agent of t works in.
-func (s *Service) queuedBehind(ctx context.Context, id string, t Todo, plans []*TaskPlan) bool {
-	for _, p := range plans {
-		for _, task := range p.Tasks {
-			if task.TodoID != id || task.Queue == nil || task.Queue.Workspace == nil {
-				continue
-			}
-			wait := task.Queue.Workspace
-			key := s.taskDirKey(ctx, wait.Machine)
-			if wait.OwnerID == t.ID || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-				return a.Active() && s.effectiveMachine(a.MachineID) == s.effectiveMachine(wait.Machine) && key(a.Cwd) == key(wait.Path)
-			}) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // everDeclared are the irreversible actions to-do t declared in any round one of plans gave it and in any change of its

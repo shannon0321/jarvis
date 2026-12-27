@@ -120,14 +120,11 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			if q == nil {
 				continue
 			}
-			if q.Key == workspaceQueueKey {
-				continue
-			}
 			if q.Gateway != nil {
 				s.retryGatewayWait(cctx, p, i, pt, now)
 				continue
 			}
-			if q.Claimed || q.NextAt.After(now) {
+			if q.Claimed || q.Key != supervision.WorkspaceQueueKey && q.NextAt.After(now) {
 				continue
 			}
 			todo, ok := s.todoNow(pt.TodoID)
@@ -135,6 +132,10 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
 					s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
 				}
+				continue
+			}
+			if q.Key == supervision.WorkspaceQueueKey {
+				s.endQueuedStart(cctx, p, i, pt, q, i18n.T(s.lang(ctx), "assistant-tasks.workspace_queue_ended"))
 				continue
 			}
 			if pt.prerequisiteGated() || len(todo.After) != 0 || q.Key == requestGateKey {
@@ -148,7 +149,6 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			s.retryQueuedStart(cctx, p, i, pt)
 		}
 	}
-	s.sweepWorkspaceQueues(cctx)
 }
 
 // startedSince reports whether an Agent was put on to-do t after at. A start asked for by then is not wanted any more: it
@@ -182,7 +182,7 @@ func (s *Service) olderResourceWait(ctx context.Context, t *PlanTask) bool {
 
 // queueBounded says the generic attempt and time bounds apply. Group, prerequisite, quota and workspace waits manage their own.
 func queueBounded(q *TaskQueue) bool {
-	return q.Key != admissionGroupFullKey && q.Key != requestGateKey && q.Key != gatewayQuotaWaitKey && q.Key != workspaceQueueKey
+	return q.Key != admissionGroupFullKey && q.Key != requestGateKey && q.Key != gatewayQuotaWaitKey && q.Key != supervision.WorkspaceQueueKey
 }
 
 func queueExpired(q *TaskQueue, now time.Time) bool {
@@ -219,11 +219,14 @@ func (s *Service) clearAdmissionQueue(ctx context.Context, planID string, i int,
 	}
 }
 
-// failQueuedStart ends a task that waited past the queue bounds: the todo fails and the ordinary failure receipt goes
-// out once, naming the last gate reason. A saved repair also gets its terminal state and history step.
 func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt PlanTask, q *TaskQueue) {
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_timeout", i18n.Args{
 		"limit": admissionQueueMaxWait.Round(time.Minute).String(), "reason": q.Reason})
+	s.endQueuedStart(ctx, p, i, pt, q, reason)
+}
+
+// endQueuedStart records the end of a queued start and sends the ordinary failure receipt.
+func (s *Service) endQueuedStart(ctx context.Context, p *TaskPlan, i int, pt PlanTask, q *TaskQueue, reason string) {
 	remedied := pt.Start != nil && pt.Start.State == remedying
 	if failed, err := s.failTodoIf(ctx, pt.TodoID, reason, nil); err != nil {
 		s.logf("task %s: admission queue: fail: %v", pt.TodoID, err)

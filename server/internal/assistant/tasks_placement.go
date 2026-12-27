@@ -264,15 +264,17 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}
-	if err := s.admitTaskWorkspace(ctx, t); err != nil {
-		return "", "", err
-	}
 	if t.backendWorkspace() {
+		if err := s.admitBackendTask(ctx, t); err != nil {
+			return "", "", err
+		}
 		defer func() {
 			if err != nil && !startResultUnknown(err) {
 				s.releaseUnusedBackendStart(ctx, t)
 			}
 		}()
+	} else if err := s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.Cwd, t.CreateDir); err != nil {
+		return "", "", err
 	}
 	prompt := t.Prompt
 	if part := t.memberPart(); part != nil && t.TodoID != "" {

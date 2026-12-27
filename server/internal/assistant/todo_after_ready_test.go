@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
@@ -629,4 +630,44 @@ func requireNoTodoReadyQueued(t *testing.T, s *Service, why string) {
 			t.Fatalf("%s: a todo_ready wake for %s is queued", why, g.Todo)
 		}
 	}
+}
+
+func TestATaskThatStartedMeanwhileIsNotReadyToStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dispatchTestService(t)
+		ctx := context.Background()
+		first, err := s.createTodo(ctx, "Step A", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.linkTodoAgent(ctx, first.ID, "box", "sess-a", first.Title, "/code/app", ""); err != nil {
+			t.Fatal(err)
+		}
+		planID := saveStoredPlan(t, s, "conv1", PlanTask{Title: "Step B", Prompt: "Build on Step A", Machine: "box", Cwd: "/code/app", After: []string{first.ID}})
+		plan, err := dispatchStoredPlan(ctx, s, planID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := plan.Tasks[0].TodoID
+		synctest.Wait()
+		before := todoNow(s, id)
+		if len(before.Agents) != 0 || len(f.starts) != 0 {
+			t.Fatalf("precondition: Step B waits for its prerequisite: %+v", before)
+		}
+		if ok, err := s.closeTodo(ctx, first.ID, reviewClose(true, "Accepted Step A"), nil); err != nil || !ok {
+			t.Fatalf("accept A: ok=%v err=%v", ok, err)
+		}
+		s.sweepAdmissionQueue(ctx)
+		synctest.Wait()
+		if len(f.starts) != 1 || len(todoNow(s, id).Agents) != 1 {
+			t.Fatalf("precondition: Step B started and left the queue: %d starts, %+v", len(f.starts), todoNow(s, id))
+		}
+		s.maybeEmitTodoReady(ctx, before)
+		s.supervise.mu.Lock()
+		_, told := s.supervise.Pending[id+"|"+sigTodoReady]
+		s.supervise.mu.Unlock()
+		if told {
+			t.Fatal("a task that has started is announced as ready to start")
+		}
+	})
 }

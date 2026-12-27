@@ -423,29 +423,6 @@ func TestSupervisorPlacementResolvesTheWorkersSourceWorktree(t *testing.T) {
 	}
 }
 
-func TestTheSupervisorDoesNotPreventAWorkerFromAcquiringItsDirectory(t *testing.T) {
-	s, f := newQuietService(t)
-	ctx := t.Context()
-	root := startTaskLeader(t, s, f)
-	if !slices.ContainsFunc(root.Agents, func(a TodoAgent) bool {
-		return a.Source == sourceLeader && a.MachineID == "box" && a.Cwd == "/code/app"
-	}) {
-		t.Fatalf("expected a supervisor in the test directory: %+v", root.Agents)
-	}
-	todo, err := s.createTaskTodo(ctx, "Write the planned patch", "", "conv1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	task := PlanTask{TodoID: todo.ID, Machine: "box", Cwd: "/code/app",
-		Workspace: &TaskWorkspace{Mode: workspaceExisting, Existing: "/code/app", Queue: true}}
-	if err := s.admitTaskWorkspace(ctx, &task); err != nil {
-		t.Fatalf("worker failed to acquire the shared directory: %v", err)
-	}
-	if owner := s.taskWorkspaceOwner(ctx, "box", "/code/app", "", false); owner == nil || owner.ID != todo.ID {
-		t.Fatalf("workspace owner is %+v, expected the worker", owner)
-	}
-}
-
 func TestSupervisorUsesItsRootTitleFromStart(t *testing.T) {
 	s, f := newQuietService(t)
 	root := startTaskLeader(t, s, f)

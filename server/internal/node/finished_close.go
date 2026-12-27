@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"log"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -146,10 +145,7 @@ func (n *Node) closeFinishedRound(ctx context.Context, grace time.Duration, now 
 }
 
 // finishedPanes are the terminals that may be finished Agents' in the snapshots taken at or after since (only pane,
-// when given): owned by Persona, no Agent in them or bound to them, not kept for a retry, not being watched. The first
-// shell of a worktree the assistant made for an Agent (personaWorktreeToken, #10624) is one too, once every other
-// pane of its workspace is such a terminal (or another such shell): never while an Agent, or anything the user
-// opened, is still in that workspace.
+// when given): owned by Persona, no Agent in them or bound to them, not kept for a retry, not being watched.
 func (n *Node) finishedPanes(since time.Time, only string) []finishedPane {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -169,39 +165,11 @@ func (n *Node) finishedPanes(since time.Time, only string) []finishedPane {
 			continue // this host did not answer this round
 		}
 		_, marks := h.(host.MetadataReporter)
-		agentDone := map[string]finishedPane{} // pane -> a finished Agent terminal
-		var roots []host.Agent
 		for _, p := range l.panes {
-			if p.PaneID == "" {
-				continue
-			}
-			if c, ok := n.finishedAgentPaneLocked(h, p, marks, inUse); ok {
-				agentDone[p.PaneID] = c
-			} else if n.worktreeShellLocked(p, marks, inUse) {
-				roots = append(roots, p)
-			}
-		}
-		for _, p := range l.panes {
-			if c, ok := agentDone[p.PaneID]; ok && (only == "" || p.PaneID == only) {
-				out = append(out, c)
-			}
-		}
-		for _, r := range roots {
-			if only != "" && r.PaneID != only {
-				continue
-			}
-			alone := true
-			for _, p := range l.panes {
-				if p.PaneID == "" || p.PaneID == r.PaneID || p.WorkspaceID != r.WorkspaceID {
-					continue
+			if p.PaneID != "" && (only == "" || p.PaneID == only) {
+				if c, ok := n.finishedAgentPaneLocked(h, p, marks, inUse); ok {
+					out = append(out, c)
 				}
-				if _, done := agentDone[p.PaneID]; !done && !slices.ContainsFunc(roots, func(q host.Agent) bool { return q.PaneID == p.PaneID }) {
-					alone = false // an Agent, a start, a viewer or the user's own pane is still here
-					break
-				}
-			}
-			if alone && r.WorkspaceID != "" {
-				out = append(out, finishedPane{p: r, h: h})
 			}
 		}
 	}
@@ -237,18 +205,6 @@ func (n *Node) finishedAgentPaneLocked(h host.Host, p host.Agent, marks bool, in
 		}
 	}
 	return finishedPane{p: p, h: h, id: id}, true
-}
-
-// worktreeShellLocked: p is the first shell of an Agent's worktree (markWorktreeShell), with no Agent in it, not
-// bound to a session and nobody watching it. n.mu held.
-func (n *Node) worktreeShellLocked(p host.Agent, marks bool, inUse map[string]bool) bool {
-	if p.Agent != "" || inUse[p.PaneID] || n.panes[p.PaneID] != "" || n.terms[panePrefix+p.PaneID] != nil {
-		return false
-	}
-	if _, kept := n.keptStarts[p.PaneID]; kept {
-		return false
-	}
-	return marks && p.Tokens[personaWorktreeToken] != "" && p.Tokens[personaTabToken] == ""
 }
 
 // finishedAtRest says whether only a shell is in front of c's pane, and hashes its screen; ok false when the engine

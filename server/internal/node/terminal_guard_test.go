@@ -27,8 +27,6 @@ var paneClosers = map[string]string{
 	"closeNewTab":       "a start whose command never ran",
 	"closeFinished":     "panes.close_finished: the user's Close finished terminals (stopped.go)",
 	"closeFinishedPane": "a finished Agent's terminal after its grace period, rechecked under its recovery lock (finished_close.go, #10111)",
-	"closeWorktreeShells": "the empty first shell of an Agent's worktree, no Agent in it, once that Agent's own tab is open " +
-		"there (personatab.go)",
 }
 
 func TestOnlyUserActionsClosePanes(t *testing.T) {

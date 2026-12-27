@@ -3,9 +3,12 @@ package assistant
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -49,7 +52,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 	doneSeen := doneSeen{}
 	idleSeen := idleSeen{}
 	endedSeen := endedSeen{}
-	var archived time.Time
+	var archived, reaped time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -61,7 +64,12 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		s.closeIdleAgents(ctx, refused, idleSeen)
 		s.closeEndedAgentTerminals(ctx, endedSeen) // Agents that quit, with close_ended_terminals on (agent_terminal_close.go)
 		s.orphanWatch(ctx, time.Now())             // open to-dos whose agents are all gone (tasks_orphan.go)
-		if now := time.Now(); now.Sub(archived) >= autoArchiveEvery {
+		now := time.Now()
+		if now.Sub(reaped) >= time.Hour {
+			reaped = now
+			s.reclaimOrphanWorktrees(ctx, now)
+		}
+		if now.Sub(archived) >= autoArchiveEvery {
 			archived = now
 			s.archiveClosedSessions(ctx, now) // closed sessions idle for days (agent_archive_auto.go)
 		}
@@ -74,21 +82,12 @@ type doneTaskAgent struct {
 	doneAt                      time.Time
 }
 
-func (s *Service) doneTaskSnapshot(p idlereap.ClosedTodo) ([]doneTaskAgent, map[[2]string]bool) {
+func (s *Service) doneTaskSnapshot(p idlereap.ClosedTodo) []doneTaskAgent {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
 	var out []doneTaskAgent
-	active := map[[2]string]bool{}
 	for _, t := range todoRead.Entries() {
-		if t.DoneAt == nil {
-			for _, a := range t.Agents {
-				if a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID != "" && a.Cwd != "" {
-					active[[2]string{a.MachineID, proto.NodeClean(a.Cwd)}] = true
-				}
-			}
-			continue
-		}
-		if !p.Covers(true, t.Origin != "") {
+		if t.DoneAt == nil || !p.Covers(true, t.Origin != "") {
 			continue
 		}
 		for _, a := range t.Agents {
@@ -100,29 +99,28 @@ func (s *Service) doneTaskSnapshot(p idlereap.ClosedTodo) ([]doneTaskAgent, map[
 			}
 		}
 	}
-	return out, active
+	return out
 }
 
-// closeDoneTaskAgents retires closed-task agents and safely reclaims clean, merged isolated worktrees.
+// closeDoneTaskAgents retires closed-task agents.
 func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefused, seen doneSeen) {
 	if !s.todosLoaded() && (s.todoDB() == nil || s.ensureTodosLoaded(ctx) != nil) {
 		return
 	}
 	defer s.closeDoneTaskSpaces(ctx, time.Now(), seen)
 	policy := idlereap.ClosedTodoPolicy(s.settings(ctx).ClosedTodoIdleCloseMinutes, taskCloseIdle)
-	agents, activeDirs := s.doneTaskSnapshot(policy)
+	agents := s.doneTaskSnapshot(policy)
 	if len(agents) == 0 {
 		clear(seen)
 		return
 	}
-	now, wtGrace := time.Now(), idlereap.WorktreeGrace(policy, taskCloseIdle)
+	now := time.Now()
 	reachable := map[string]bool{}
 	for _, d := range s.devices(ctx) {
 		reachable[d.ID] = d.Reachable
 	}
 	lists := map[string]map[string]proto.Session{}
 	done := make(map[[2]string]bool, len(agents))
-	var wtCandidates []idlereap.WorktreeCandidate
 	for _, a := range agents {
 		key := [2]string{a.machine, a.session}
 		done[key] = true // an unreachable machine keeps what was seen
@@ -130,20 +128,10 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 			continue
 		}
 		c, ok := s.doneTaskAgentRow(ctx, lists, a)
-		known := s.doneSessionsKnown(lists, a.machine) // where what runs is not known, the worktree stays
 		if !ok {
-			if known && a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
-				wtCandidates = append(wtCandidates, idlereap.WorktreeCandidate{TodoID: a.todo, Machine: a.machine, Dir: a.cwd, DoneAt: a.doneAt})
-			}
 			continue
 		}
-		running := idlereap.Running(c)
-		w := seen.See(key, a.doneAt, idlereap.SessionRecovering(c), running, now)
-		if running && a.cwd != "" {
-			activeDirs[[2]string{a.machine, proto.NodeClean(a.cwd)}] = true
-		} else if known && idlereap.SessionWorktreeIdle(c) && a.cwd != "" && now.Sub(a.doneAt) >= wtGrace {
-			wtCandidates = append(wtCandidates, idlereap.WorktreeCandidate{TodoID: a.todo, Machine: a.machine, Dir: a.cwd, DoneAt: a.doneAt})
-		}
+		w := seen.See(key, a.doneAt, idlereap.SessionRecovering(c), idlereap.Running(c), now)
 		if w.Resumed || w.Running.IsZero() || !policy.On {
 			continue
 		}
@@ -163,7 +151,6 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 			delete(seen, k)
 		}
 	}
-	s.worktreeReclaim.ReclaimRPC(ctx, now, taskCloseRetry, wtCandidates, activeDirs, s.call, s.logf)
 }
 
 // doneTaskAgentRow is a's session as the apps get it (the state and the cards waiting count). With the fleet in this
@@ -190,19 +177,6 @@ func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[str
 	}
 	c, ok := list[a.session]
 	return c, ok
-}
-
-// doneSessionsKnown: what runs on machine is known, so that a closed task's worktree there may go. With the fleet in
-// this process its node's list is current, past the reconnect wait: a computer is reachable before it has sent one.
-// Otherwise doneTaskAgentRow read the list this pass. A list not known is never an empty one.
-func (s *Service) doneSessionsKnown(lists map[string]map[string]proto.Session, machine string) bool {
-	if !s.fleetOn() || machine == DeviceAll {
-		return lists[machine] != nil
-	}
-	inventory, ok := s.physicalDevices().(interface {
-		SessionInventoryCurrent(string, time.Duration) bool
-	})
-	return ok && inventory.SessionInventoryCurrent(machine, orphanReconnectWait)
 }
 
 // retireAgent asks c's node to stop its agent and keep its terminal (session.stop with retire) and remembers a
@@ -246,4 +220,91 @@ func (s *Service) retireAgent(ctx context.Context, refused taskCloseRefused, who
 		s.logf("%s: close agent %s/%s: %v", who, machine, c.SessionID, err)
 	}
 	return false
+}
+
+// reclaimOrphanWorktrees supplies the ledger's complete directory references. The node checks its live inventory
+// and Git state independently. A legacy node only implements owner-driven removal.
+func (s *Service) reclaimOrphanWorktrees(ctx context.Context, now time.Time) {
+	devices := s.physicalDevices()
+	nodes, ok := devices.(nodeAnnouncer)
+	if !ok || s.ensureTodosLoaded(ctx) != nil {
+		return
+	}
+	machines := map[string]*proto.WorktreeReclaim{}
+	for _, d := range devices.List() {
+		if d.Reachable && !s.isWorkMachine(d.ID) && nodes.NodeAnnounced(d.ID, nodeproto.WorktreeReclaim) {
+			machines[d.ID] = &proto.WorktreeReclaim{Protected: []string{}}
+		}
+	}
+	if len(machines) == 0 {
+		return
+	}
+	add := func(machine, cwd string, protect bool) {
+		if req := machines[s.effectiveMachine(machine)]; req != nil && cwd != "" {
+			req.Directories = append(req.Directories, cwd)
+			if protect {
+				req.Protected = append(req.Protected, cwd)
+			}
+		}
+	}
+	read := s.todos.Read()
+	var todos []Todo
+	for _, t := range read.Entries() {
+		todos = append(todos, copyTodoLocked(t))
+	}
+	read.Close()
+	plans := map[string]*TaskPlan{}
+	for _, t := range todos {
+		protect := t.DoneAt == nil || !idlereap.WorktreeQuiet(now, *t.DoneAt)
+		for _, space := range t.Spaces {
+			add(space.MachineID, space.Space, protect)
+		}
+		for _, a := range t.Agents {
+			add(a.MachineID, a.Cwd, protect)
+		}
+		if !protect || t.PlanID == "" {
+			continue
+		}
+		plan := plans[t.PlanID]
+		if plan == nil {
+			var err error
+			plan, err = s.loadPlan(ctx, t.PlanID)
+			if errors.Is(err, errPlanNotFound) {
+				continue
+			}
+			if err != nil {
+				s.logf("worktree reclaim: read plan %s: %v", t.PlanID, err)
+				return
+			}
+			plans[t.PlanID] = plan
+		}
+		for _, task := range plan.Tasks {
+			if firstNonEmpty(task.TodoID, task.ReuseTodo, task.ReservedTodoID) == t.ID {
+				add(task.Machine, task.Cwd, true)
+				if workspace := task.WorkspaceResolved; workspace != nil {
+					add(firstNonEmpty(workspace.Machine, task.Machine), workspace.Path, true)
+				}
+				for _, worker := range task.Workers {
+					add(firstNonEmpty(worker.Machine, task.Machine), firstNonEmpty(worker.Cwd, task.Cwd), true)
+				}
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(machines)) {
+		req := machines[id]
+		slices.Sort(req.Directories)
+		req.Directories = slices.Compact(req.Directories)
+		slices.Sort(req.Protected)
+		req.Protected = slices.Compact(req.Protected)
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		var removed []string
+		err := s.nodeCall(callCtx, id, proto.MethodWorktreeReclaim, req, &removed)
+		cancel()
+		if err != nil {
+			s.logf("worktree reclaim on %s: %v", id, err)
+		}
+		for _, path := range removed {
+			s.logf("worktree reclaim: removed clean merged worktree on %s at %s", id, path)
+		}
+	}
 }

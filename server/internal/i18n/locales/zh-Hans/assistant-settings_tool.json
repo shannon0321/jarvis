@@ -7,8 +7,6 @@
   "launcher_add": "新增受管启动器",
   "launcher_change": "修改受管启动器（原地址 {url}）",
   "launcher_save": "{action} {name}（{display}）\n{url}\n{agent} · {api} · {model}\n适用范围 {scope} {machines} · 下发方式 {delivery} · 仅限目录 {catalog}\n{key}确认保存、下发设备并同步模型目录？",
-  "title_task_workspace_preference": "派发任务时优先使用",
-  "change_task_workspace_preference": "派发任务时优先使用：{before} → {after}",
   "title_notes": "关于我",
   "title_main_tasks_quiet": "主对话派的任务只在主对话里通知",
   "title_launcher": "Persona 的启动器",

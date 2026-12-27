@@ -426,7 +426,6 @@ func (n *Node) newTab(ctx context.Context, launch host.Launcher, cwd, ws, tabNam
 			if ts != nil && created != nil && created.SpaceID == "" {
 				created.SpaceID = ws
 			}
-			n.closeWorktreeShells(ctx, launch, cmp.Or(created.SpaceID, ws), created.Pane.String()) // the Agent's tab is the worktree's tab now
 		}
 	}
 	if err != nil {

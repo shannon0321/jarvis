@@ -132,14 +132,11 @@ func TestTypedHandleParamsDecodeAsTheSharedStructDid(t *testing.T) {
 		},
 		{
 			name:   methodWorktreePrepare,
-			sample: `{"kind":"herdr","workspace_id":"w1","cwd":"/repo","branch":"b","allow_untracked":true}`,
-			// Branch inspection and untracked-file reuse extend the shared request shape after the typed split.
+			sample: `{"kind":"herdr","workspace_id":"w1","cwd":"/repo"}`,
 			legacy: &struct {
-				Kind           string `json:"kind"`
-				WorkspaceID    string `json:"workspace_id"`
-				Cwd            string `json:"cwd"`
-				Branch         string `json:"branch"`
-				AllowUntracked bool   `json:"allow_untracked"`
+				Kind        string `json:"kind"`
+				WorkspaceID string `json:"workspace_id"`
+				Cwd         string `json:"cwd"`
 			}{},
 			typed: &worktreePrepareParams{},
 			same: func(l, n any) bool {
@@ -148,7 +145,7 @@ func TestTypedHandleParamsDecodeAsTheSharedStructDid(t *testing.T) {
 		},
 		{
 			name:   methodWorktreeCreate,
-			sample: `{"kind":"herdr","workspace_id":"w1","cwd":"/repo","branch":"feat","path":"/wt","auto_name":true,"for_agent":true,"open_workspace":false,"locale":"en"}`,
+			sample: `{"kind":"herdr","workspace_id":"w1","cwd":"/repo","branch":"feat","path":"/wt","auto_name":true,"open_workspace":false,"locale":"en"}`,
 			legacy: &struct {
 				Kind          string `json:"kind"`
 				WorkspaceID   string `json:"workspace_id"`
@@ -156,7 +153,6 @@ func TestTypedHandleParamsDecodeAsTheSharedStructDid(t *testing.T) {
 				Branch        string `json:"branch"`
 				Path          string `json:"path"`
 				AutoName      bool   `json:"auto_name"`
-				ForAgent      bool   `json:"for_agent"` // added after the split (#10624)
 				OpenWorkspace *bool  `json:"open_workspace"`
 			}{},
 			typed: &worktreeCreateParams{},
@@ -202,19 +198,6 @@ func TestTypedHandleParamsDecodeAsTheSharedStructDid(t *testing.T) {
 			typed: &worktreeRemoveParams{},
 			same: func(l, n any) bool {
 				return reflect.DeepEqual(reflect.ValueOf(l).Elem().Convert(reflect.TypeOf(worktreeRemoveParams{})).Interface(), *n.(*worktreeRemoveParams))
-			},
-		},
-		{
-			name:   methodWorktreeSnapshot,
-			sample: `{"kind":"herdr","cwd":"/repo","name_hint":"review","branch":"b"}`,
-			legacy: &struct {
-				Kind     string `json:"kind"`
-				Cwd      string `json:"cwd"`
-				NameHint string `json:"name_hint"`
-			}{},
-			typed: &worktreeSnapshotParams{},
-			same: func(l, n any) bool {
-				return reflect.DeepEqual(reflect.ValueOf(l).Elem().Convert(reflect.TypeOf(worktreeSnapshotParams{})).Interface(), *n.(*worktreeSnapshotParams))
 			},
 		},
 	}

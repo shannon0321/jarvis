@@ -64,9 +64,8 @@ type Settings struct {
 	Former []FormerMain `json:"former_main,omitempty"`
 	// MainTasksQuiet: tasks the main conversation opens are told only there, not pushed, on the Persona Link summary or in
 	// task badges (#1731). nil is on (the default); the view always says what is in effect.
-	MainTasksQuiet          *bool  `json:"main_tasks_quiet,omitempty"`
-	IdleReleaseMinutes      *int   `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
-	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
+	MainTasksQuiet     *bool `json:"main_tasks_quiet,omitempty"`
+	IdleReleaseMinutes *int  `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// MainBackgroundFolded: the apps fold the main conversation's background rounds (another conversation's message,
 	// a scheduled task or follow-up) into one line that opens on request (#4314). nil is on (the default).
 	MainBackgroundFolded *bool `json:"main_background_folded,omitempty"`
@@ -459,11 +458,10 @@ type assistantView struct {
 	IdleAutoCompactMinutes int                `json:"idle_auto_compact_minutes"`
 	IdleAutoCompactTokens  int                `json:"idle_auto_compact_tokens"`
 	// Older web clients can still read the retired settings as off.
-	CacheKeepalive          bool   `json:"cache_keepalive"`
-	CacheKeepaliveMinutes   int    `json:"cache_keepalive_minutes"`
-	CacheKeepaliveMax       int    `json:"cache_keepalive_max"`
-	IdleReleaseMinutes      int    `json:"idle_release_minutes"`
-	TaskWorkspacePreference string `json:"task_workspace_preference"`
+	CacheKeepalive        bool `json:"cache_keepalive"`
+	CacheKeepaliveMinutes int  `json:"cache_keepalive_minutes"`
+	CacheKeepaliveMax     int  `json:"cache_keepalive_max"`
+	IdleReleaseMinutes    int  `json:"idle_release_minutes"`
 	// DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet.
 	DeliveryGate      string `json:"delivery_gate"`
 	DoneNeedsDelivery bool   `json:"done_needs_delivery"`
@@ -516,11 +514,10 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 		IdleReleaseMinutes:          v.idleReleaseMinutes(),
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: s.transcriptionReadyNow(),
-		TaskWorkspacePreference: v.taskWorkspacePreference(),
-		MainBackgroundFolded:    quietOn(v.MainBackgroundFolded),
-		WorkGuide:               v.workGuideOn(),
-		DeliveryGate:            deliveryGateOf(v),
-		DoneNeedsDelivery:       deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(v.idleCloseAfter() / time.Hour),
+		MainBackgroundFolded: quietOn(v.MainBackgroundFolded),
+		WorkGuide:            v.workGuideOn(),
+		DeliveryGate:         deliveryGateOf(v),
+		DoneNeedsDelivery:    deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(v.idleCloseAfter() / time.Hour),
 		ArchiveClosedDays:       int(v.archiveClosedAfter() / (24 * time.Hour)),
 		ReviewSamplePercent:     v.reviewSamplePercent(),
 		InterjectBackground:     v.InterjectBackground != nil && *v.InterjectBackground,

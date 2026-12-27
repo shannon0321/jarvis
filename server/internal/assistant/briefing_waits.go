@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -289,7 +290,7 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 	}
 	if queue != nil {
 		until := queue.NextAt
-		if queue.Key == workspaceQueueKey {
+		if queue.Key == supervision.WorkspaceQueueKey {
 			until = time.Time{}
 		}
 		base.Kind, base.WaitingOn, base.Since, base.Until, base.Reason = "capacity", "capacity", queue.QueuedAt, until, clip(oneLine(queue.Reason), 120)

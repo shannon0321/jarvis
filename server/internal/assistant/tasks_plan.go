@@ -249,7 +249,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		if t.Permission == "" {
 			t.Permission = proto.ModeBypass
 		}
-		if err := s.resolveTaskWorkspace(ctx, t); err != nil {
+		if err := s.validateTaskWorkspace(ctx, t); err != nil {
 			problems = appendTaskError(problems, i, err)
 			continue
 		}
@@ -309,12 +309,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		}
 		if t.Queue != nil && t.Queue.Key == requestGateKey {
 			row.WaitingOn = t.Queue.Blockers
-		}
-		if t.Queue != nil && t.Queue.Key == workspaceQueueKey {
-			row.Queued = t.Queue.Reason
-			if t.Queue.Workspace != nil {
-				row.Queued = workspaceQueueReason(i18n.En, *t.Queue.Workspace, t.Queue.Blockers)
-			}
 		}
 		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && todo.Supervision != nil {
 			receipt.Supervisor = todo.Supervision.Supervisor

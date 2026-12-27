@@ -3,12 +3,13 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"sync/atomic"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -393,190 +394,46 @@ func TestCloseDoneTaskAgentsLoadsPersistedTodosAfterRestart(t *testing.T) {
 	}
 }
 
-// Closed tasks' isolated worktrees are auto-reclaimed ONLY when managed, clean, merged, and not used by open work.
-func TestCloseDoneTaskAgentsReclaimsOnlyCleanMergedManagedWorktrees(t *testing.T) {
-	ctx := context.Background()
-	s, f := newTaskService(t)
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
-
-	addClosed := func(title, sid, cwd string) Todo {
-		t.Helper()
-		td, err := s.createTaskTodo(ctx, title, "notes", "conv1", "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.linkTodoAgent(ctx, td.ID, "box", sid, title, cwd, "claude"); err != nil {
-			t.Fatal(err)
-		}
-		if ok, err := s.autoDoneTodo(ctx, td.ID, "done", time.Now().Add(-time.Hour)); err != nil || !ok {
-			t.Fatalf("auto done %s: %v %v", title, ok, err)
-		}
-		return td
-	}
-
-	addClosed("Clean merged", "s-clean", "/wt/app/persona-clean")
-	addClosed("Dirty tree", "s-dirty", "/wt/app/persona-dirty")
-	addClosed("Unmerged branch", "s-unmerged", "/wt/app/persona-unmerged")
-	addClosed("Main repo", "s-main", "/code/app")
-	addClosed("Shared with open", "s-shared", "/wt/app/persona-shared")
-
-	// Open task sharing /wt/app/persona-shared must protect it from reclaim.
-	openTodo, err := s.createTaskTodo(ctx, "Still open", "notes", "conv1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.linkTodoAgent(ctx, openTodo.ID, "box", "s-open", "open", "/wt/app/persona-shared", "claude"); err != nil {
-		t.Fatal(err)
-	}
-
-	// All closed tasks' agents are offline (stopped).
-	f.setSessions("box")
-	var removed []map[string]any
-	f.nodes = map[string]nodeAnswer{
-		"worktree.status": func(_ string, raw json.RawMessage) (any, error) {
-			var p struct{ Cwd string }
-			_ = json.Unmarshal(raw, &p)
-			switch p.Cwd {
-			case "/wt/app/persona-clean":
-				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: p.Cwd, Root: "/code/app", Branch: "persona/clean", MainBranch: "main"}, nil
-			case "/wt/app/persona-dirty":
-				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: p.Cwd, Root: "/code/app", Branch: "persona/dirty", MainBranch: "main", Dirty: 1}, nil
-			case "/wt/app/persona-unmerged":
-				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: p.Cwd, Root: "/code/app", Branch: "persona/unmerged", MainBranch: "main", Unmerged: 2}, nil
-			case "/wt/app/persona-shared":
-				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: p.Cwd, Root: "/code/app", Branch: "persona/shared", MainBranch: "main"}, nil
-			default:
-				return proto.WorktreeStatus{Worktree: false, Ours: false, Path: p.Cwd}, nil
-			}
-		},
-		"worktree.remove": func(_ string, raw json.RawMessage) (any, error) {
-			var a map[string]any
-			_ = json.Unmarshal(raw, &a)
-			removed = append(removed, a)
-			return proto.WorktreeRemoved{Removed: true, BranchDeleted: true}, nil
-		},
-	}
-
-	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
-	if len(removed) != 1 || removed[0]["path"] != "/wt/app/persona-clean" || removed[0]["delete_branch"] != true || removed[0]["force"] != false {
-		t.Fatalf("removed = %+v, want only /wt/app/persona-clean with delete_branch=true force=false", removed)
-	}
-}
-
-// A machine whose session list cannot be read says nothing of what runs there, so a closed task's worktree stays until
-// the list can be read.
-func TestCloseDoneTaskAgentsKeepsAWorktreeWhileTheSessionListIsUnread(t *testing.T) {
-	ctx := context.Background()
-	s, f := newTaskService(t)
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
-	const cwd = "/wt/app/persona-clean"
-	td, err := s.createTaskTodo(ctx, "Clean merged", "notes", "conv1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.linkTodoAgent(ctx, td.ID, "box", "s-clean", "Clean merged", cwd, "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := s.autoDoneTodo(ctx, td.ID, "done", time.Now().Add(-time.Hour)); err != nil || !ok {
-		t.Fatalf("auto done: %v %v", ok, err)
-	}
-	f.setSessions("box") // once read, the list says the Agent is gone
-	removed := 0
-	f.answerNode("worktree.status", func(string, json.RawMessage) (any, error) {
-		return proto.WorktreeStatus{Worktree: true, Ours: true, Path: cwd, Root: "/code/app", Branch: "persona/clean", MainBranch: "main"}, nil
-	})
-	f.answerNode("worktree.remove", func(string, json.RawMessage) (any, error) {
-		removed++
-		return proto.WorktreeRemoved{Removed: true}, nil
-	})
-
-	f.mu.Lock()
-	f.sessionsFail["box"] = 100 // every try of every pass below
-	f.mu.Unlock()
-	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
-	if removed != 0 {
-		t.Fatalf("removed %d worktrees while the session list was unread", removed)
-	}
-	f.mu.Lock()
-	f.sessionsFail["box"] = 0
-	f.mu.Unlock()
-	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
-	if removed != 1 {
-		t.Fatalf("removed %d worktrees once the list was read and had no such Agent, want 1", removed)
-	}
-}
-
-// currentFleet is fleetDevs that also say, as devices.Devices does, whether a computer's session list is current: the
-// one of its present connection, past the reconnect wait.
-type currentFleet struct {
-	*fleetDevs
-	current atomic.Bool
-	wait    atomic.Int64 // the reconnect wait it was last asked about
-}
-
-func (d *currentFleet) SessionInventoryCurrent(_ string, wait time.Duration) bool {
-	d.wait.Store(int64(wait))
-	return d.current.Load()
-}
-
-// With the fleet in process, a computer is reachable before its session list arrives, and may still show the one of its
-// last connection: a closed task's worktree stays until the list is current, whether its Agent is on it or not.
-func TestCloseDoneTaskAgentsKeepsAWorktreeUntilTheFleetsListIsCurrent(t *testing.T) {
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
-	const cwd = "/wt/app/persona-clean"
-	for name, listed := range map[string][]proto.Session{
-		"no list yet":    nil,
-		"the last one's": {{SessionID: "s-clean", Cwd: cwd, Agent: "claude", Status: proto.StatusOffline}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			f, d := newFakeHub(), &currentFleet{fleetDevs: newFleetDevs()}
-			d.add("box", "Box")
-			d.setSessions("box", listed)
-			f.setSessions("box") // the hub knows the computer for its node calls; the list is the fleet's
-			f.devices = []Device{{ID: "box", Name: "Box", Online: true, Reachable: true}}
-			store := repositorystore.New(todoTestDB(t))
-			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return store }, Devices: d, Logf: testLogf(t)}))
-			td, err := s.createTaskTodo(ctx, "Clean merged", "notes", "conv1", "", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.linkTodoAgent(ctx, td.ID, "box", "s-clean", "Clean merged", cwd, "claude"); err != nil {
-				t.Fatal(err)
-			}
-			if ok, err := s.autoDoneTodo(ctx, td.ID, "done", time.Now().Add(-time.Hour)); err != nil || !ok {
-				t.Fatalf("auto done: %v %v", ok, err)
-			}
-			removed := 0
-			f.answerNode("worktree.status", func(string, json.RawMessage) (any, error) {
-				return proto.WorktreeStatus{Worktree: true, Ours: true, Path: cwd, Root: "/code/app", Branch: "persona/clean", MainBranch: "main"}, nil
-			})
-			f.answerNode("worktree.remove", func(string, json.RawMessage) (any, error) {
-				removed++
-				return proto.WorktreeRemoved{Removed: true}, nil
-			})
-
-			s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
-			if removed != 0 {
-				t.Fatalf("removed %d worktrees while the computer's list was not current", removed)
-			}
-			d.current.Store(true)
-			s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
-			if removed != 1 || time.Duration(d.wait.Load()) != orphanReconnectWait {
-				t.Fatalf("removed %d worktrees once it was, after a wait of %v", removed, time.Duration(d.wait.Load()))
-			}
-		})
-	}
-}
-
-// doneTaskAgents returns agents of closed to-dos covered by p, excluding any active on an open to-do.
 func (s *Service) doneTaskAgents(p idlereap.ClosedTodo) []doneTaskAgent {
-	agents, _ := s.doneTaskSnapshot(p)
-	return agents
+	return s.doneTaskSnapshot(p)
+}
+
+type reclaimFleet struct{ *fleetDevs }
+
+func (reclaimFleet) NodeAnnounced(machine, capability string) bool {
+	return machine == "box" && capability == nodeproto.WorktreeReclaim
+}
+
+func TestWorktreeReclaimSendsOpenTodoReferences(t *testing.T) {
+	fleet := reclaimFleet{newFleetDevs()}
+	fleet.add("box", "box").call = func(string, json.RawMessage) (any, error) { return []string{}, nil }
+	fleet.add("old", "old")
+	service := New(Options{Hub: newFakeHub(), Devices: fleet, Logf: testLogf(t)})
+	ctx := t.Context()
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	edit := service.todos.Edit()
+	for _, todo := range []Todo{
+		{ID: "open", Spaces: []TodoSpace{{MachineID: "box", Space: "workspace-id"}},
+			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/open/subdir"}}},
+		{ID: "recent", DoneAt: new(now.Add(-23 * time.Hour)),
+			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/recent"}}},
+		{ID: "old", DoneAt: new(now.Add(-24 * time.Hour)),
+			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/old"}}},
+	} {
+		edit.Put(todo.ID, &todo)
+	}
+	edit.Close()
+	service.reclaimOrphanWorktrees(ctx, now)
+	calls := fleet.callsTo("box", proto.MethodWorktreeReclaim)
+	if len(calls) != 1 || len(fleet.callsTo("old", proto.MethodWorktreeReclaim)) != 0 {
+		t.Fatalf("expected reclaim only on the capable node: %v", calls)
+	}
+	var req proto.WorktreeReclaim
+	if err := json.Unmarshal(calls[0], &req); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(req.Directories, []string{"/checkouts/old", "/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}) ||
+		!slices.Equal(req.Protected, []string{"/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}) {
+		t.Fatalf("wrong reclaim inventory: %+v", req)
+	}
 }

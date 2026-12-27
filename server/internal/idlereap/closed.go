@@ -143,27 +143,6 @@ func SessionRecovering(c proto.Session) bool {
 	return false
 }
 
-// SessionWorktreeIdle reports whether c is clearly stopped (not running, starting, working, unknown, or interrupted),
-// so its closed task's isolated worktree may be considered for safe auto-reclaim.
-func SessionWorktreeIdle(c proto.Session) bool {
-	if c.Starting || c.PaneID != "" || Running(c) {
-		return false
-	}
-	switch c.Status {
-	case proto.StatusWorking, proto.StatusUnknown, proto.StatusInterrupted:
-		return false
-	}
-	return true
-}
-
-// WorktreeGrace returns the idle grace period before a closed to-do's isolated worktree is checked for reclaim.
-func WorktreeGrace(p ClosedTodo, fallback time.Duration) time.Duration {
-	if p.On {
-		return p.Idle
-	}
-	return fallback
-}
-
 // Refusal records a node's refusal to close an agent so it is not re-asked every minute while unchanged.
 type Refusal struct {
 	Updated, At time.Time

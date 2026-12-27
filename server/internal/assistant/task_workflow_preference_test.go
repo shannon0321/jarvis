@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,148 +87,6 @@ func workflowPreferenceService(t *testing.T) (*Service, *fakeHub) {
 	return s, f
 }
 
-func TestTaskPlanSharedBranchQueuesSeriallyOnOccupiedWorkspace(t *testing.T) {
-	s, f := workflowPreferenceService(t)
-	// Even with global prefer-new, a repository explicitly set to shared_branch reuses and queues serially.
-	setSettings(t, s, func(v *Settings) { v.TaskWorkspacePreference = preferNew })
-	seedRepoWorkflowBinding(t, s, "repo_app", "https://github.com/example/app", repository.TaskWorkflowSharedBranch)
-
-	f.nodes["git.status"] = func(_ string, raw json.RawMessage) (any, error) {
-		return proto.RepositoryIdentity{
-			Version: 1,
-			Cwd:     "/code/app",
-			Root:    "/code/app",
-			IsRepo:  true,
-			Origin:  "github.com/example/app",
-		}, nil
-	}
-
-	// Task 1 omits workspace -> resolves to existing /code/app with queue:true and starts immediately.
-	_, p1 := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-		"title":  "First feature step",
-		"prompt": "Implement step 1",
-	})
-	waitWorkspaceStarts(t, s, f, 1)
-	t1 := p1.Tasks[0]
-	if t1.Workspace == nil || t1.Workspace.Mode != workspaceExisting || !t1.Workspace.Queue || !t1.WorkspaceInferred {
-		t.Fatalf("expected inferred existing+queue workspace for shared_branch, got %+v (inferred=%v)", t1.Workspace, t1.WorkspaceInferred)
-	}
-
-	// Task 2 omits workspace while Task 1 occupies /code/app -> queues serially instead of splitting to new or failing.
-	_, p2 := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-		"title":  "Second feature step",
-		"prompt": "Implement step 2",
-	})
-	waitWorkspaceStarts(t, s, f, 1)
-	t2 := p2.Tasks[0]
-	if t2.Workspace == nil || t2.Workspace.Mode != workspaceExisting || !t2.Workspace.Queue {
-		t.Fatalf("expected inferred existing+queue for task 2, got %+v", t2.Workspace)
-	}
-	todo2, ok := s.todoNow(t2.TodoID)
-	if !ok || todo2.StartError != "" || todo2.DoneAt != nil {
-		t.Fatalf("task 2 should be open and queued without StartError, got %+v", todo2)
-	}
-	loaded2, err := s.loadPlan(context.Background(), p2.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded2.Tasks[0].Queue == nil || loaded2.Tasks[0].Queue.Key != workspaceQueueKey {
-		t.Fatalf("expected task 2 parked in workspace_occupied queue, got %+v", loaded2.Tasks[0].Queue)
-	}
-
-	// Completing Task 1 deterministically dequeues and auto-starts Task 2 on /code/app.
-	done := true
-	if _, err := s.editTodo(context.Background(), t1.TodoID, db.TodoEdit{Done: &done}); err != nil {
-		t.Fatal(err)
-	}
-	waitWorkspaceStarts(t, s, f, 2)
-	loaded2, err = s.loadPlan(context.Background(), p2.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded2.Tasks[0].Queue != nil {
-		t.Fatalf("expected task 2 queue cleared after auto-start, got %+v", loaded2.Tasks[0].Queue)
-	}
-}
-
-func TestTaskPlanIsolatedAndUnsetPreserveExistingDefaults(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		workflow string
-	}{
-		{"unset", ""},
-		{"isolated", repository.TaskWorkflowIsolated},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, f := workflowPreferenceService(t)
-			seedRepoWorkflowBinding(t, s, "repo_app", "https://github.com/example/app", tc.workflow)
-
-			var gitStatusCalls atomic.Int32
-			f.nodes["git.status"] = func(_ string, _ json.RawMessage) (any, error) {
-				gitStatusCalls.Add(1)
-				return proto.RepositoryIdentity{Version: 1, IsRepo: true, Origin: "github.com/example/app"}, nil
-			}
-			f.nodes[DeviceWorktreePrepare] = func(_ string, _ json.RawMessage) (any, error) {
-				return proto.WorktreePrepare{Path: "/worktrees/app"}, nil
-			}
-			f.nodes["worktree.create"] = func(_ string, raw json.RawMessage) (any, error) {
-				var in struct{ Branch string }
-				_ = json.Unmarshal(raw, &in)
-				return proto.WorktreeCreateResult{Path: "/worktrees/app/" + in.Branch, Branch: in.Branch}, nil
-			}
-
-			// First task uses free existing checkout (without queue:true).
-			_, p1 := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-				"title":  "First isolated task",
-				"prompt": "Do work 1",
-			})
-			waitWorkspaceStarts(t, s, f, 1)
-			if p1.Tasks[0].Workspace.Mode != workspaceExisting || p1.Tasks[0].Workspace.Queue {
-				t.Fatalf("expected existing without queue, got %+v", p1.Tasks[0].Workspace)
-			}
-
-			// Second task while occupied splits to workspace:new (unchanged existing behavior).
-			_, p2 := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-				"title":  "Second isolated task",
-				"prompt": "Do work 2",
-			})
-			waitWorkspaceStarts(t, s, f, 2)
-			if p2.Tasks[0].Workspace == nil || p2.Tasks[0].Workspace.Mode != workspaceNew {
-				t.Fatalf("expected workspaceNew on busy checkout, got %+v", p2.Tasks[0].Workspace)
-			}
-			if gitStatusCalls.Load() != 0 {
-				t.Fatalf("expected zero git.status calls when no shared_branch repo exists, got %d", gitStatusCalls.Load())
-			}
-		})
-	}
-}
-
-func TestTaskPlanUsesSharedBranchWithoutPermissionFlag(t *testing.T) {
-	s, f := workflowPreferenceService(t)
-	seedRepoWorkflowBinding(t, s, "repo_app", "https://github.com/example/app", repository.TaskWorkflowSharedBranch)
-	f.nodes["git.status"] = func(_ string, _ json.RawMessage) (any, error) {
-		return proto.RepositoryIdentity{Version: 1, IsRepo: true, Origin: "github.com/example/app"}, nil
-	}
-	f.nodes[DeviceWorktreePrepare] = func(_ string, _ json.RawMessage) (any, error) {
-		return proto.WorktreePrepare{Path: "/worktrees/app"}, nil
-	}
-	f.nodes["worktree.create"] = func(_ string, raw json.RawMessage) (any, error) {
-		var in struct{ Branch string }
-		_ = json.Unmarshal(raw, &in)
-		return proto.WorktreeCreateResult{Path: "/worktrees/app/" + in.Branch, Branch: in.Branch}, nil
-	}
-
-	// Plans with no mode flag follow the repository workspace policy.
-	_, plan := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-		"title":  "Inspect repository",
-		"prompt": "Inspect code",
-	})
-	waitWorkspaceStarts(t, s, f, 1)
-	if plan.Tasks[0].Workspace.Mode != workspaceExisting {
-		t.Fatalf("plan should use existing workspace, got %+v", plan.Tasks[0].Workspace)
-	}
-}
-
 func TestTaskPlanSharedBranchMultiRepoInfersContainerWorkspace(t *testing.T) {
 	h := newContainerTestHarness(t)
 	seedRepoWorkflowBinding(t, h.s, "repo_web", "https://github.com/example/web", repository.TaskWorkflowSharedBranch)
@@ -297,28 +154,5 @@ func TestTaskPlanMultiRepoWithoutSharedBranchDoesNotInferContainer(t *testing.T)
 	})
 	if _, err := h.s.toolTaskPlan(context.Background(), "conv1", raw); err == nil {
 		t.Fatal("expected missing cwd error when repos do not opt into shared_branch")
-	}
-}
-
-func TestTaskPlanSharedBranchSingleRepoViaTodoBinding(t *testing.T) {
-	s, f := workflowPreferenceService(t)
-	setSettings(t, s, func(v *Settings) { v.TaskWorkspacePreference = preferNew })
-	seedRepoWorkflowBinding(t, s, "repo_app", "https://github.com/example/app", repository.TaskWorkflowSharedBranch)
-
-	todo, err := s.createTaskTodoWithRepositories(context.Background(),
-		s.taskTodoRow(context.Background(), "todo_single_shared", "Feature task", "Single bound repo", "conv1", "", ""), []string{"repo_app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// No git.status mock needed when the to-do already binds a single saved repository.
-	_, p := planWorkspaceQueueTask(t, s, "conv1", map[string]any{
-		"title":   "Feature task",
-		"prompt":  "Work on feature branch",
-		"todo_id": todo.ID,
-	})
-	waitWorkspaceStarts(t, s, f, 1)
-	if p.Tasks[0].Workspace == nil || p.Tasks[0].Workspace.Mode != workspaceExisting || !p.Tasks[0].Workspace.Queue || !p.Tasks[0].WorkspaceInferred {
-		t.Fatalf("expected inferred existing+queue via direct todo binding, got %+v", p.Tasks[0].Workspace)
 	}
 }

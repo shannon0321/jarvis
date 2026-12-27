@@ -3,6 +3,7 @@ package machine
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -30,51 +32,93 @@ func scanGitWorktreesHotspot(ctx context.Context, deps storageDeps, maxDepth int
 		cat.Path = storageTilde(deps.home, roots[0])
 	}
 	var items []proto.StorageHotspotItem
-	var totalBytes int64
-	var staleBytes int64
-	prunableRepos := map[string]bool{}
-	partial := false
+	var totalBytes, staleBytes int64
+	prunableRepos, seen := map[string]bool{}, map[string]bool{}
+	repoDirs := append([]string{}, deps.worktreeDirs...)
 	budget := storageMaxWalkEntries
-	scanned := 0
 	cutoff := deps.now().Add(-storageStaleWorktreeAge)
-
+	git := &Service{worktrees: WorktreeDependencies{GitTimed: func(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, min(timeout, storageGitCmdTimeout))
+		defer cancel()
+		out, err := deps.runCmd(ctx, "git", append([]string{"-C", dir}, args...)...)
+		return string(out), err
+	}}}
+	partial := false
+	add := func(wt discoveredWorktree, pruneSource bool) {
+		if seen[wt.path] {
+			return
+		}
+		if ctx.Err() != nil || len(items) == storageMaxWorktreeScans {
+			partial = true
+			return
+		}
+		seen[wt.path] = true
+		sz, _, done := boundedDirSize(ctx, wt.path, maxDepth, &budget)
+		partial = partial || !done
+		totalBytes += sz
+		stale := wt.broken || wt.modTime.Before(cutoff)
+		detail := "active"
+		if wt.broken {
+			detail = "broken"
+		} else if stale {
+			detail = "stale"
+		}
+		if wt.repoRoot != "" && pruneSource {
+			prunableRepos[wt.repoRoot] = true
+		}
+		if wt.repoRoot != "" && !wt.broken {
+			dirty, unmerged := git.worktreeDirtyCount(ctx, wt.path), -1
+			if main := git.worktreeMainRef(ctx, wt.repoRoot); main != "" {
+				_, unmerged = git.worktreeIntegration(ctx, wt.path, main)
+			}
+			detail = fmt.Sprintf("%s dirty=%d unmerged=%d", detail, dirty, unmerged)
+			if !reclaimableWorktreePath(wt.path, pathutil.Real(wt.repoRoot), pathutil.Real(deps.home)) || dirty != 0 || unmerged != 0 {
+				detail += " report_only"
+			} else if stale {
+				staleBytes += sz
+			}
+		}
+		items = append(items, proto.StorageHotspotItem{
+			Label: wt.label, Path: storageTilde(deps.home, wt.path), Bytes: sz, Stale: stale, Detail: detail,
+		})
+	}
+	if deps.home != "" {
+		roots = append(roots, filepath.Join(deps.home, "swarm-release"))
+	}
 	for _, root := range roots {
 		realRoot, err := guardStorageDirAnyRoot([]string{deps.home, deps.dataDir}, root)
 		if err != nil {
 			continue
 		}
-		candidates := discoverWorktreeDirs(realRoot, storageMaxWorktreeScans-scanned)
-		for _, wt := range candidates {
-			if ctx.Err() != nil {
-				partial = true
-				break
+		for _, wt := range discoverWorktreeDirs(realRoot, storageMaxWorktreeScans+1-len(items)) {
+			add(wt, root != filepath.Join(deps.home, "swarm-release"))
+			if wt.repoRoot != "" && !wt.broken {
+				repoDirs = append(repoDirs, wt.repoRoot)
 			}
-			scanned++
-			sz, _, done := boundedDirSize(ctx, wt.path, maxDepth, &budget)
-			if !done {
-				partial = true
+		}
+	}
+	slices.Sort(repoDirs)
+	for _, dir := range slices.Compact(repoDirs) {
+		if ctx.Err() != nil || len(items) == storageMaxWorktreeScans {
+			partial = true
+			break
+		}
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		out, err := git.git(ctx, dir, "worktree", "list", "--porcelain", "-z")
+		if err != nil {
+			continue
+		}
+		first, _, _ := strings.Cut(out, "\x00")
+		repo, _ := strings.CutPrefix(first, "worktree ")
+		for _, path := range linkedWorktreePaths(out) {
+			if seen[path] || path != pathutil.Real(path) {
+				continue
 			}
-			totalBytes += sz
-			stale := wt.broken || wt.modTime.Before(cutoff)
-			if stale {
-				staleBytes += sz
+			if info, err := os.Lstat(path); err == nil && info.IsDir() {
+				add(discoveredWorktree{label: filepath.Base(path), path: path, repoRoot: repo, modTime: info.ModTime()}, false)
 			}
-			if wt.repoRoot != "" {
-				prunableRepos[wt.repoRoot] = true
-			}
-			detail := "active"
-			if wt.broken {
-				detail = "broken"
-			} else if stale {
-				detail = "stale"
-			}
-			items = append(items, proto.StorageHotspotItem{
-				Label:  wt.label,
-				Path:   storageTilde(deps.home, wt.path),
-				Bytes:  sz,
-				Stale:  stale,
-				Detail: detail,
-			})
 		}
 	}
 

@@ -51,10 +51,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if (in.Permission != nil || in.WorkGuide != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
-	if in.TaskWorkspacePreference != "" && !validWorkspacePreference(in.TaskWorkspacePreference) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("task_workspace_preference must be prefer-existing or prefer-new"))
-		return
-	}
 	if len(in.WorkspaceRulesPatch) > 0 {
 		if !s.explicitSettingsTarget(w, r) {
 			return
@@ -206,9 +202,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.IdleReleaseMinutes != nil {
 			v.IdleReleaseMinutes = in.IdleReleaseMinutes
-		}
-		if in.TaskWorkspacePreference != "" {
-			v.TaskWorkspacePreference = in.TaskWorkspacePreference
 		}
 		if in.MainBackgroundFolded != nil {
 			v.MainBackgroundFolded = in.MainBackgroundFolded

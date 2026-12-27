@@ -152,7 +152,7 @@ func (s *Service) afterOf(ctx context.Context, candidate Todo) (out afterState) 
 		}
 	}
 	todoRead.Close()
-	out.ready = len(after) > 0 && len(blockers) == 0 && s.requestStartQueue(ctx, candidate) == nil && !s.workspaceQueuePending(ctx, candidate)
+	out.ready = len(after) > 0 && len(blockers) == 0 && s.requestStartQueue(ctx, candidate) == nil
 	if out.ready {
 		// A start links its Agent before it leaves the queue: looked at in this order, it is seen in one place or the other.
 		cur, ok := s.todoNow(candidate.ID)

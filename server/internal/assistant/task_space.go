@@ -84,23 +84,6 @@ func (s *Service) withTaskSpaceStart(ctx context.Context, t PlanTask, m Device, 
 	return context.WithValue(ctx, taskSpaceCallKey{}, taskSpaceCall{root: root, held: true}), unlock, nil
 }
 
-// taskCheckoutOnly reports whether a new task checkout must not open a workspace of its own. A herdr leader and a
-// worker with a recorded leader workspace use the shared task workspace; all other tasks retain worktree.create's UI.
-func (s *Service) taskCheckoutOnly(ctx context.Context, t PlanTask) bool {
-	root := taskSpaceRoot(t)
-	if root == "" {
-		return false
-	}
-	if _, ok := s.machineByName(ctx, t.Machine); !ok {
-		return false
-	}
-	if t.Role == roleLeader && t.Parent == "" {
-		return true
-	}
-	space, ok := s.taskSpaceOf(ctx, root)
-	return ok && s.canonical(space.Machine) == s.canonical(t.Machine)
-}
-
 func taskSpaceRootFromContext(ctx context.Context) (string, bool) {
 	call, _ := ctx.Value(taskSpaceCallKey{}).(taskSpaceCall)
 	return call.root, call.held

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -87,7 +86,7 @@ func TestWorktreeByGitWritesHomeSpelledLinks(t *testing.T) {
 }
 
 // An Agent's own worktree (worktree.add) and a review copy get the same links.
-func TestWorktreeAddAndReviewSnapshotWriteHomeSpelledLinks(t *testing.T) {
+func TestWorktreeAddWritesHomeSpelledLinks(t *testing.T) {
 	w := worktreeNode(t)
 	real := linkHome(t, &w)
 	ctx := t.Context()
@@ -99,11 +98,7 @@ func TestWorktreeAddAndReviewSnapshotWriteHomeSpelledLinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.repo, "app.txt"), []byte("two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := w.n.machineService().SnapshotWorktree(ctx, "", w.repo, "Review the login")
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertHomeLinks(t, w.home, real, w.repo, snap.Path)
+
 }
 
 // On a home that is no link the links stay byte for byte as git wrote them.
@@ -167,63 +162,6 @@ func TestPortableWorktreeLinksIgnoresPathsOutsideHome(t *testing.T) {
 // worktree.prepare's branch lookup on a linked home: git lists a checkout made through the resolved spelling, and
 // the node answers the checkouts folder's own spelling, says it is in that folder and makes its links portable (the
 // repair of a leftover made before this change). The branch of the main checkout is not in that folder.
-func TestWorktreePrepareBranchReportsCheckoutsSpelling(t *testing.T) {
-	w := worktreeNode(t)
-	real := linkHome(t, &w)
-	prep, err := request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkouts := str(prep["path"])
-	want := filepath.Join(checkouts, "task-todo-x")
-	rest, _ := filepath.Rel(w.home, want)
-	viaReal := filepath.Join(real, rest)
-	if err := os.MkdirAll(filepath.Dir(viaReal), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runPullGit(t, filepath.Join(real, "proj"), "worktree", "add", "-b", "task/todo_x", "--", viaReal)
-
-	got, err := request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo, "branch": "task/todo_x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	existing, _ := got["existing"].(map[string]any)
-	if str(existing["path"]) != want || existing["in_checkouts"] != true || str(existing["branch"]) != "task/todo_x" {
-		t.Fatalf("existing = %v, want path %s in the checkouts folder", existing, want)
-	}
-	assertHomeLinks(t, w.home, real, w.repo, want)
-
-	got, err = request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo, "branch": "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	existing, _ = got["existing"].(map[string]any)
-	if str(existing["path"]) != w.repo || existing["in_checkouts"] == true {
-		t.Fatalf("the main checkout = %v, want %s outside the checkouts folder", existing, w.repo)
-	}
-}
-
-// worktree.prepare's refusals carry their code and the checkout's path, so the hub can tell them apart.
-func TestWorktreePrepareBranchRefusalsAreCoded(t *testing.T) {
-	w := worktreeNode(t)
-	at := filepath.Join(w.home, "retained")
-	runPullGit(t, w.repo, "worktree", "add", "-b", "fix/reuse", "--", at)
-	if err := os.WriteFile(filepath.Join(at, "untracked.txt"), []byte("keep\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo, "branch": "fix/reuse", "locale": "en"})
-	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != proto.CodeCheckoutDirty || !strings.Contains(re.Message, "uncommitted changes") {
-		t.Fatalf("dirty checkout refusal = %v", err)
-	}
-	var data map[string]string
-	if json.Unmarshal(re.Data, &data) != nil || data["path"] != at || data["branch"] != "fix/reuse" {
-		t.Fatalf("refusal data = %s", re.Data)
-	}
-}
-
-// A checkout path that holds something is refused with code worktree_path_taken and its path, in the request's
-// language; the node still never adopts or overwrites it.
 func TestCheckoutPathTakenIsCoded(t *testing.T) {
 	w := worktreeNode(t)
 	dest := mkdir(t, filepath.Join(w.home, "taken"))
@@ -272,28 +210,6 @@ func realSpelledLinks(t *testing.T, real, dest string) bool {
 	t.Helper()
 	forward, back := gitLinks(t, dest)
 	return strings.HasPrefix(forward, real+string(filepath.Separator)) && strings.HasPrefix(back, real+string(filepath.Separator))
-}
-
-// A leftover of the to-do's branch that git made before (links under the resolved home) and that the node refuses as
-// dirty: the refusal names it for a workspace {existing}, so its links are made portable before the refusal, or an
-// Agent's terminal there would find no repository.
-func TestWorktreePrepareBranchRefusalMakesLinksPortable(t *testing.T) {
-	w := worktreeNode(t)
-	real := linkHome(t, &w)
-	at := filepath.Join(real, "left", "task-todo-x")
-	runPullGit(t, filepath.Join(real, "proj"), "worktree", "add", "-b", "task/todo_x", "--", at)
-	if !realSpelledLinks(t, real, at) {
-		t.Fatal("fixture: git should have written the resolved home's spelling")
-	}
-	if err := os.WriteFile(filepath.Join(at, "untracked.txt"), []byte("keep\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo, "branch": "task/todo_x"})
-	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != proto.CodeCheckoutDirty {
-		t.Fatalf("dirty leftover = %v, want %s", err, proto.CodeCheckoutDirty)
-	}
-	assertHomeLinks(t, w.home, real, w.repo, filepath.Join(w.home, "left", "task-todo-x"))
 }
 
 // workspace.resolve for a terminal in a checkout git made before (or a folder inside it) makes its links portable; a

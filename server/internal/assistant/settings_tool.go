@@ -88,11 +88,6 @@ func (s *Service) ownSettings() []ownSetting {
 				return fmt.Sprint(s.settings(ctx).idleReleaseMinutes()), nil
 			},
 			set: s.setIdleReleaseMinutes},
-		{Setting: Setting{Key: "assistant.task_workspace_preference", Title: "Task workspace preference", Actions: getSet,
-			About: "prefer-existing (default): reuse the task directory if free; prefer-new: isolate writable Git tasks. Busy directories default to new; explicit task workspace wins. Paths come from the machine engine",
-			Value: "prefer-existing or prefer-new"},
-			get: func(ctx context.Context) (string, error) { return s.settings(ctx).taskWorkspacePreference(), nil },
-			set: s.setTaskWorkspacePreference},
 		{Setting: Setting{Key: "assistant.main_background_folded", Title: "Fold background rounds", Actions: getSet,
 			About: "on (the default): in the apps, a main-conversation round the user did not start (another conversation's " +
 				"agent_send / conversation_new message, a scheduled task or follow-up) is one line that opens on request, and " +
@@ -383,11 +378,10 @@ func orNone(s string) string { return settings.OrNone(s) }
 // settingTitles are the settings' titles for the card the user approves on, in this file's namespace (Title stays
 // what the assistant reads).
 var settingTitles = map[string]string{standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet",
-	"assistant.idle_release_minutes":      "title_idle_release_minutes",
-	"assistant.task_workspace_preference": "title_task_workspace_preference",
-	"assistant.launcher":                  "title_launcher",
-	"assistant.delivery_gate":             "title_delivery_gate",
-	"assistant.review_sample_percent":     "title_review_sample_percent", "assistant.briefing_waits": "title_briefing_waits",
+	"assistant.idle_release_minutes":  "title_idle_release_minutes",
+	"assistant.launcher":              "title_launcher",
+	"assistant.delivery_gate":         "title_delivery_gate",
+	"assistant.review_sample_percent": "title_review_sample_percent", "assistant.briefing_waits": "title_briefing_waits",
 	"assistant.interject_background": "title_interject_background", "assistant.claude_interactive": "title_claude_interactive", "assistant.agent_tasks": "title_agent_tasks", "assistant.close_ended_terminals": "title_close_ended_terminals", "assistant.inbox_signals": "title_inbox_signals", "inbox.todo_forward.enabled": "title_inbox_todo_forward", "assistant.supervision_batch_minutes": "title_supervision_batch_minutes", "model_profiles.tiers": "title_model_tiers",
 	"assistant.load_all_tools":                "title_load_all_tools",
 	"assistant.meeting_transcription_default": "title_meeting_transcription_default",
@@ -479,32 +473,6 @@ func (s *Service) setMainTasksQuiet(ctx context.Context, v json.RawMessage) (*ow
 		return i18n.T(l, "assistant-settings_tool.change_main_tasks_quiet", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.MainTasksQuiet },
 		"assistant.main_tasks_quiet is %v for tasks opened from now on (existing ones keep theirs).")
-}
-
-func (s *Service) setTaskWorkspacePreference(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil || !validWorkspacePreference(value) {
-		return nil, fmt.Errorf("value must be prefer-existing or prefer-new")
-	}
-	before := s.settings(ctx).taskWorkspacePreference()
-	if before == value {
-		return &ownChange{summary: "assistant.task_workspace_preference is unchanged"}, nil
-	}
-	if s.store() == nil {
-		return nil, fmt.Errorf("no database on this manager")
-	}
-	return &ownChange{
-		cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_task_workspace_preference", i18n.Args{"before": before, "after": value})
-		},
-		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.TaskWorkspacePreference = value; return nil }); err != nil {
-				return "", err
-			}
-			s.settingsChanged(ctx)
-			return "assistant.task_workspace_preference is " + value + " for new task plans", nil
-		},
-	}, nil
 }
 
 func (s *Service) setMainBackgroundFolded(ctx context.Context, v json.RawMessage) (*ownChange, error) {

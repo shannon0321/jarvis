@@ -177,10 +177,9 @@ type PlanTask struct {
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).
 	defaulted bool
 	// inPane is the kept tab this retry starts in. Empty means a new tab.
-	inPane        string
-	planID        string
-	planIndex     int
-	workspaceRepo tasks.RepositoryObservation
+	inPane    string
+	planID    string
+	planIndex int
 	// planFirst: start defaults asked for the self-planning constraint in the prompt (start_defaults.go); never
 	// serialized, this try only.
 	planFirst bool
@@ -340,9 +339,8 @@ type tasksState struct {
 	// planEdits: a plan's lock, by its id, while one of its started tasks changes (patchPlanTask; kept only while held or
 	// waited on, as a card's). The tasks are one blob that movePlan writes whole, so two tasks changing at once (their
 	// starts failing together) would each write back the other's old fields.
-	planEdits        cardLocks
-	reviews          cardLocks
-	workspaceQueueMu sync.Mutex
+	planEdits cardLocks
+	reviews   cardLocks
 	// turns: the turns completion handling took up, kept in the database (task_turns.go).
 	turns turnsState
 	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (silent_turns.go).
@@ -661,9 +659,7 @@ func (s *Service) feedPlans(ctx context.Context, items []FeedItem) map[string]*T
 const repoLookup = tasks.RepositoryLookupTimeout
 
 func (s *Service) resolveTaskRepo(ctx context.Context, t *PlanTask) {
-	request := t.workspaceRequest()
-	s.taskWorkflow.ResolveRepository(ctx, &request)
-	t.Repo, t.workspaceRepo = request.Repo, request.Repository
+	t.Repo = s.taskWorkflow.ResolveRepository(ctx, t.Machine, t.Cwd)
 }
 
 // ---- HTTP ----

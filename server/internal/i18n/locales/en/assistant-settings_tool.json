@@ -7,8 +7,6 @@
   "launcher_add": "Add managed launcher",
   "launcher_change": "Change managed launcher (previous address {url})",
   "launcher_save": "{action} {name} ({display})\n{url}\n{agent} · {api} · {model}\nScope {scope} {machines} · Delivery {delivery} · Catalog only {catalog}\n{key} Save, publish to devices and sync the model catalog?",
-  "title_task_workspace_preference": "Task workspace preference",
-  "change_task_workspace_preference": "Task workspace preference: {before} → {after}",
   "title_notes": "About me",
   "title_main_tasks_quiet": "Notify tasks from the main chat only in the main chat",
   "title_launcher": "Persona’s launcher",

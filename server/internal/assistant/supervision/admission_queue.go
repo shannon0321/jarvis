@@ -21,12 +21,11 @@ type TaskQueue struct {
 	// Retry: the start this record holds was itself a retry, so
 	// its first failure was told already. The queue loop starts it again as the same kind of start; a first start
 	// that waited here and then fails is told as a first start's failure would be.
-	Retry     bool           `json:"retry,omitempty"`
-	Claimed   bool           `json:"claimed,omitempty"`
-	ClaimedAt time.Time      `json:"claimed_at,omitzero"` // when the launch it is claimed for began
-	Blockers  []string       `json:"blockers,omitempty"`
-	Gateway   *GatewayWait   `json:"gateway_wait,omitempty"`
-	Workspace *WorkspaceWait `json:"workspace_wait,omitempty"`
+	Retry     bool         `json:"retry,omitempty"`
+	Claimed   bool         `json:"claimed,omitempty"`
+	ClaimedAt time.Time    `json:"claimed_at,omitzero"` // when the launch it is claimed for began
+	Blockers  []string     `json:"blockers,omitempty"`
+	Gateway   *GatewayWait `json:"gateway_wait,omitempty"`
 }
 
 type GatewayWait struct {
@@ -34,13 +33,6 @@ type GatewayWait struct {
 	Launcher string           `json:"launcher"`
 	Since    time.Time        `json:"since"`
 	Deadline time.Time        `json:"deadline"`
-}
-
-type WorkspaceWait struct {
-	Machine    string `json:"machine"`
-	Path       string `json:"path"`
-	OwnerID    string `json:"owner_id,omitempty"`
-	OwnerTitle string `json:"owner_title,omitempty"`
 }
 
 const (
