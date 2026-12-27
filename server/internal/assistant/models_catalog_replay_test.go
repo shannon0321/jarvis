@@ -51,7 +51,7 @@ func TestPickerCatalogRevisionReplay(t *testing.T) {
 	launcher := registered[0]
 	spec, name, id := *launcher.Catalog, launcher.Name, "model-a"
 	var reads int
-	reader := catalogsrc.New(catalogsrc.Dependencies{Exec: func(context.Context, []string) ([]byte, error) {
+	reader := catalogsrc.New(catalogsrc.Dependencies{Exec: func(context.Context, []string, []string) ([]byte, error) {
 		reads++
 		return json.Marshal([]proto.AgentModel{{ID: id}})
 	}})

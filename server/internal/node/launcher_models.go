@@ -130,8 +130,8 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 			}
 			reader := catalogsrc.New(catalogsrc.Dependencies{
 				Env: n.catalogEnvironment(name, spec),
-				Exec: func(ctx context.Context, argv []string) ([]byte, error) {
-					cmd, err := n.launcherCmd(ctx, name, "", argv...)
+				Exec: func(ctx context.Context, argv, unsetEnv []string) ([]byte, error) {
+					cmd, err := n.launcherCmd(ctx, name, unsetEnvSetup(unsetEnv), argv...)
 					if err != nil {
 						return nil, err
 					}
@@ -235,9 +235,12 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 	spec.Source.Path = expand(spec.Source.Path)
 	spec.Source.DefaultFrom = expand(spec.Source.DefaultFrom)
 	for _, optional := range []**modelcatalog.Source{&spec.FallbackSource, &spec.SupplementSource} {
-		if source := *optional; source != nil && source.Kind == "file" {
+		if source := *optional; source != nil && (source.Kind == "file" || source.DefaultFrom != "") {
 			copy := *source
-			copy.Path, copy.DefaultFrom = expand(source.Path), expand(source.DefaultFrom)
+			if source.Kind == "file" {
+				copy.Path = expand(source.Path)
+			}
+			copy.DefaultFrom = expand(source.DefaultFrom)
 			*optional = &copy
 		}
 	}
@@ -299,4 +302,32 @@ func (n *Node) catalogEnvironment(name string, spec modelcatalog.CatalogSpec) ma
 		maps.Copy(env, ours)
 	}
 	return env
+}
+
+func unsetEnvSetup(names []string) string {
+	var safe []string
+	for _, name := range names {
+		if isEnvIdent(name) {
+			safe = append(safe, name)
+		}
+	}
+	if len(safe) == 0 {
+		return ""
+	}
+	return "unset " + strings.Join(safe, " ") + "; "
+}
+
+func isEnvIdent(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		letter := c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_'
+		digit := c >= '0' && c <= '9'
+		if !letter && (i == 0 || !digit) {
+			return false
+		}
+	}
+	return true
 }

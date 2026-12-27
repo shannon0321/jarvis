@@ -341,3 +341,12 @@ func TestCatalogFingerprintTracksColdPATHLauncher(t *testing.T) {
 		t.Fatal("an executable on PATH kept its old catalog fingerprint")
 	}
 }
+
+func TestUnsetEnvSetupFiltersUnsafeNames(t *testing.T) {
+	if got := unsetEnvSetup([]string{"AGY_ENABLE_HUB", "BAD;rm -rf /", "1INVALID", "FOO_2"}); got != "unset AGY_ENABLE_HUB FOO_2; " {
+		t.Fatalf("unsetEnvSetup = %q", got)
+	}
+	if got := unsetEnvSetup([]string{"", "a-b"}); got != "" {
+		t.Fatalf("unsetEnvSetup unsafe only = %q", got)
+	}
+}

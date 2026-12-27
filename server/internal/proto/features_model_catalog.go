@@ -29,6 +29,7 @@ type CatalogSource struct {
 	Format       string       `json:"format,omitempty"`
 	Argv         []string     `json:"argv,omitempty"`
 	Parser       string       `json:"parser,omitempty"`
+	UnsetEnv     []string     `json:"unset_env,omitempty"`
 	TimeoutMS    int          `json:"timeout_ms,omitempty"`
 	BaseURL      string       `json:"base_url,omitempty"`
 	BaseURLEnv   string       `json:"base_url_env,omitempty"`

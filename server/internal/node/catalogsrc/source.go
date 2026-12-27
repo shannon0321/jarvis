@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
@@ -21,7 +22,7 @@ import (
 )
 
 type Dependencies struct {
-	Exec     func(context.Context, []string) ([]byte, error)
+	Exec     func(context.Context, []string, []string) ([]byte, error)
 	Protocol func(context.Context, bool) (proto.LauncherModels, error)
 	Env      map[string]string
 }
@@ -67,8 +68,14 @@ func Fingerprint(spec modelcatalog.CatalogSpec, execPath, managedRev, extraEnv s
 	stamp(execPath)
 	watch := slices.Clone(spec.WatchFiles)
 	for _, source := range []*modelcatalog.Source{&spec.Source, spec.FallbackSource, spec.SupplementSource} {
-		if source != nil && source.Kind == "file" {
-			watch = append(watch, source.Path, source.DefaultFrom)
+		if source == nil {
+			continue
+		}
+		if source.Kind == "file" {
+			watch = append(watch, source.Path)
+		}
+		if source.DefaultFrom != "" {
+			watch = append(watch, source.DefaultFrom)
 		}
 	}
 	slices.Sort(watch)
@@ -92,9 +99,11 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 	}
 	source := spec.Source
 	out, err := r.read(ctx, source, spec.Policy, refresh)
-	if err != nil && spec.FallbackSource != nil && ctx.Err() == nil {
-		if fallback, fallbackErr := r.read(ctx, *spec.FallbackSource, spec.Policy, refresh); fallbackErr == nil {
+	if (err != nil || len(out.Models) == 0) && spec.FallbackSource != nil && ctx.Err() == nil {
+		if fallback, fallbackErr := r.read(ctx, *spec.FallbackSource, spec.Policy, refresh); fallbackErr == nil && len(fallback.Models) > 0 {
 			out, err, source = fallback, nil, *spec.FallbackSource
+		} else if err == nil && len(out.Models) == 0 && fallbackErr != nil {
+			err = fallbackErr
 		}
 	}
 	if done != nil {
@@ -112,10 +121,16 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 	if spec.Policy != nil {
 		policy = modelcatalog.Policy(*spec.Policy)
 	}
+	defaultModel := spec.DefaultModel
+	if defaultModel == "" && source.DefaultFrom != "" && !slices.ContainsFunc(out.Models, func(m proto.AgentModel) bool { return m.Default }) {
+		defaultModel = readJSONDefaultModel(source.DefaultFrom)
+	}
+	matchedDefault := false
 	for i := range out.Models {
 		row := &out.Models[i]
-		if spec.DefaultModel != "" {
-			row.Default = row.ID == spec.DefaultModel
+		if defaultModel != "" {
+			row.Default = row.ID == defaultModel
+			matchedDefault = matchedDefault || row.Default
 		}
 		row.Aliases = slices.Clone(row.Aliases)
 		for _, alias := range sortedAliases(spec.Aliases, row.ID) {
@@ -125,8 +140,27 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 			row.Efforts, row.DefaultEffort = policy.DefaultEfforts, policy.DefaultEffort
 		}
 	}
+	if !matchedDefault && source.DefaultFrom != "" && source.Kind == "exec" && len(out.Models) > 0 &&
+		!slices.ContainsFunc(out.Models, func(m proto.AgentModel) bool { return m.Default }) {
+		out.Models[0].Default = true
+	}
 	out.AllowTypedModel = cmp.Or(spec.TypedModel(), out.AllowTypedModel)
 	return out, nil
+}
+
+func readJSONDefaultModel(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	var doc struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Model)
 }
 
 func sortedAliases(aliases map[string]string, id string) []string {
@@ -168,7 +202,7 @@ func (r Reader) read(ctx context.Context, source modelcatalog.Source, policy *pr
 		}
 	case "exec":
 		var data []byte
-		data, err = r.deps.Exec(ctx, source.Argv)
+		data, err = r.deps.Exec(ctx, source.Argv, source.UnsetEnv)
 		if err == nil {
 			out.Models, err = parse(bytes.NewReader(data), source.Parser)
 		}

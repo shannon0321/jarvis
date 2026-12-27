@@ -8,6 +8,10 @@
           "models"
         ],
         "parser": "tsv",
+        "default_from": "~/.gemini/antigravity-cli/settings.json",
+        "unset_env": [
+          "AGY_ENABLE_HUB"
+        ],
         "timeout_ms": 15000
       },
       "fallback_source": {
@@ -44,7 +48,8 @@
         ]
       },
       "watch_files": [
-        "~/.gemini/antigravity-cli/settings.json"
+        "~/.gemini/antigravity-cli/settings.json",
+        "~/.local/share/antigravity-cli/bin/agy"
       ]
     }
   },
